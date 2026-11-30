@@ -76,7 +76,28 @@ func kimiD3Watcher(t *testing.T, url string, opted bool) (*onceRun, string, stri
 		t.Fatal("the test process has no identity")
 	}
 	w, ok := newKimiOnce(io.Discard, load, proc.NearestWithoutMarkers, proc.Lookup, os.Getpid)
-	if !ok || w.successionEnabled(t.Context()) != opted {
+	if !ok {
+		t.Fatal("watcher did not load pinned succession setting")
+	}
+	// InspectEvidence's 50ms hold starts before the file open. Pin the clock so a
+	// slow disk cannot turn a damaged proof into an untitled timeout. A held lock
+	// still has to expire, and that test clears this clock for the contended beat.
+	frozen := time.Now()
+	w.sessions.SetBudgetClock(func() time.Time { return frozen })
+	w.sessions.SetRecordWait(func(time.Duration) <-chan time.Time { return nil })
+	// beat is called with a context that has no deadline, so a succession read would
+	// otherwise fail OFF after 25ms. Production run() already has onceLifetime.
+	// A context that has a deadline is passed through unchanged.
+	origEnabled := w.successionEnabled
+	w.successionEnabled = func(ctx context.Context) bool {
+		if _, has := ctx.Deadline(); has {
+			return origEnabled(ctx)
+		}
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		return origEnabled(wait)
+	}
+	if w.successionEnabled(t.Context()) != opted {
 		t.Fatal("watcher did not load pinned succession setting")
 	}
 	if err := w.store.MapSession(pid, self.StartMS, onceSession, time.Second); err != nil {
@@ -363,6 +384,9 @@ func TestKimiWakeD3RetriesLegacyDamageAndLockContention(t *testing.T) {
 	o.bound = true
 	o.target.Bound = binding.Bound{ExecutionID: kimiD3Execution, Generation: 3, HookSeen: true}
 	writeWakeProof(t, base, "3")
+	// The watcher pins the evidence clock. A frozen clock would retry this held
+	// lock forever, so the contended beat is measured on the wall clock.
+	o.w.sessions.SetBudgetClock(nil)
 	unlock, err := o.w.sessions.Lock(time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +396,8 @@ func TestKimiWakeD3RetriesLegacyDamageAndLockContention(t *testing.T) {
 	if stop || len(trace.take()) != 0 {
 		t.Fatalf("contended proof renewed or ended the watcher: %v %t", out, stop)
 	}
+	frozen := time.Now()
+	o.w.sessions.SetBudgetClock(func() time.Time { return frozen })
 	for _, file := range []struct{ suffix, clean string }{{"", "3"}, {".ended", "2"}} {
 		writeWakeProof(t, base+file.suffix, "damaged")
 		if out, stop = o.beat(t.Context()); stop || len(trace.take()) != 0 {
