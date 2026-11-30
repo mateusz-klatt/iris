@@ -15,7 +15,11 @@ const sessionsLockOpenFlags = windows.O_FILE_FLAG_OVERLAPPED
 // Windows inherits the sessions directory's owner-only DACL and has no Unix umask to repair.
 var protectSessionsLock = func(*os.File) error { return nil }
 
-var newSessionsLockEvent = func() (windows.Handle, error) { return windows.CreateEvent(nil, 1, 0, nil) }
+var (
+	newSessionsLockEvent     = func() (windows.Handle, error) { return windows.CreateEvent(nil, 1, 0, nil) }
+	submitSessionsLock       = windows.LockFileEx
+	waitForSessionsLockEvent = windows.WaitForSingleObject
+)
 
 func touchSessionsLock(f *os.File, now time.Time) {
 	ts := windows.NsecToFiletime(now.UnixNano())
@@ -37,7 +41,7 @@ func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool
 		pin.Unpin()
 		_ = windows.CloseHandle(event)
 	}
-	err = windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, op)
+	err = submitSessionsLock(handle, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, op)
 	if err != windows.ERROR_IO_PENDING {
 		finish()
 		return closeIfLockFailed(f, err == nil)
@@ -46,7 +50,7 @@ func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool
 	// WaitForSingleObject takes milliseconds. Round down to stay within the deadline.
 	remaining := max(0, deadline.Sub(now())) / time.Millisecond
 	ms := uint32(min(remaining, windows.INFINITE-1))
-	if status, _ := windows.WaitForSingleObject(event, ms); status == windows.WAIT_OBJECT_0 {
+	if status, _ := waitForSessionsLockEvent(event, ms); status == windows.WAIT_OBJECT_0 {
 		var transferred uint32
 		err := windows.GetOverlappedResult(handle, op, &transferred, false)
 		finish()

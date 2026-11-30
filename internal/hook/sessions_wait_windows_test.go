@@ -15,7 +15,7 @@ import (
 
 const windowsSessionsWaitTestBudget = 5 * time.Second
 
-func windowsSessionsLockWait(t *testing.T) (fileMemory, *os.File, func()) {
+func holdWindowsSessionsLock(t *testing.T) (fileMemory, func()) {
 	t.Helper()
 	m := newFileMemory(t)
 	unlock, err := m.lock(0)
@@ -24,6 +24,12 @@ func windowsSessionsLockWait(t *testing.T) (fileMemory, *os.File, func()) {
 	}
 	release := sync.OnceFunc(unlock)
 	t.Cleanup(release)
+	return m, release
+}
+
+func windowsSessionsLockWait(t *testing.T) (fileMemory, *os.File, func()) {
+	t.Helper()
+	m, release := holdWindowsSessionsLock(t)
 	f, err := os.OpenFile(filepath.Join(m.dir, sessionsLock), os.O_RDWR|sessionsLockOpenFlags, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -32,19 +38,38 @@ func windowsSessionsLockWait(t *testing.T) (fileMemory, *os.File, func()) {
 }
 
 func TestWindowsSessionsLockWaitAcquiresAfterRelease(t *testing.T) {
-	m, waiter, release := windowsSessionsLockWait(t)
-	pending := false
-	if !waitSessionsLock(waiter, time.Now().Add(windowsSessionsWaitTestBudget), func() time.Time {
-		// The wait clock is consulted only after Windows queues the contended request.
-		pending = true
-		release()
-		return time.Now()
-	}) {
-		t.Fatal("queued waiter did not take the released lock")
+	m, release := holdWindowsSessionsLock(t)
+	queued := make(chan struct{})
+	markQueued := sync.OnceFunc(func() { close(queued) })
+	originalWait := waitForSessionsLockEvent
+	t.Cleanup(func() { waitForSessionsLockEvent = originalWait })
+	waitForSessionsLockEvent = func(event windows.Handle, ms uint32) (uint32, error) {
+		// Only an ERROR_IO_PENDING result reaches this wait on the kernel event.
+		markQueued()
+		return originalWait(event, ms)
 	}
-	defer func() { _ = waiter.Close() }()
-	if !pending {
-		t.Fatal("the contended lock was not queued")
+
+	var unlock func()
+	var err error
+	done := make(chan struct{})
+	go func() {
+		unlock, err = m.lock(windowsSessionsWaitTestBudget)
+		close(done)
+	}()
+	select {
+	case <-queued:
+	case <-done:
+		t.Error("contended acquisition returned before the kernel queued it")
+	case <-time.After(windowsSessionsWaitTestBudget + time.Second):
+		t.Error("contended acquisition did not reach the pending checkpoint")
+	}
+	release()
+	<-done
+	if unlock != nil {
+		t.Cleanup(unlock)
+	}
+	if err != nil || unlock == nil {
+		t.Fatalf("queued waiter did not take the released lock: %v", err)
 	}
 	if unlock, err := m.lock(0); !errors.Is(err, failSessionsLock) {
 		if unlock != nil {
@@ -55,7 +80,7 @@ func TestWindowsSessionsLockWaitAcquiresAfterRelease(t *testing.T) {
 }
 
 func TestWindowsSessionsLockWaitExpiresWithHolderStillLocked(t *testing.T) {
-	m, waiter, release := windowsSessionsLockWait(t)
+	m, release := holdWindowsSessionsLock(t)
 	original := newSessionsLockEvent
 	t.Cleanup(func() { newSessionsLockEvent = original })
 	var completed windows.Handle
@@ -74,29 +99,70 @@ func TestWindowsSessionsLockWaitExpiresWithHolderStillLocked(t *testing.T) {
 		t.Cleanup(func() { _ = windows.CloseHandle(completed) })
 		return event, nil
 	}
-	deadline := time.Unix(1_000, 0)
-	pending := false
-	if waitSessionsLock(waiter, deadline, func() time.Time {
-		pending = true
-		return deadline
-	}) {
-		_ = waiter.Close()
-		t.Fatal("queued waiter acquired after its deadline while another handle held the lock")
+	originalWait := waitForSessionsLockEvent
+	t.Cleanup(func() { waitForSessionsLockEvent = originalWait })
+	var waitMS, waitStatus uint32
+	var waitErr error
+	waitForSessionsLockEvent = func(event windows.Handle, ms uint32) (uint32, error) {
+		waitMS = ms
+		waitStatus, waitErr = originalWait(event, ms)
+		return waitStatus, waitErr
 	}
-	if !pending {
-		t.Fatal("the contended lock failed before entering the bounded wait")
+
+	// Keep the budget a whole number of milliseconds at the native wait boundary.
+	// The kernel wait and the elapsed time measurement still use real time.
+	started := time.Now()
+	m.mono = func() time.Time { return started }
+	unlock, err := m.lock(sessionsLockTimeoutTestBudget)
+	elapsed := time.Since(started)
+	if unlock != nil {
+		unlock()
 	}
-	newSessionsLockEvent = original
+	assertSessionsLockTimedOut(t, err, elapsed)
+	if want := uint32(sessionsLockTimeoutTestBudget / time.Millisecond); waitMS != want || waitStatus != uint32(windows.WAIT_TIMEOUT) || waitErr != nil {
+		t.Fatalf("native wait used %d ms, returned status %d, %v; want %d ms and WAIT_TIMEOUT", waitMS, waitStatus, waitErr, want)
+	}
+
 	status, err := windows.WaitForSingleObject(completed, uint32(windowsSessionsWaitTestBudget/time.Millisecond))
 	if err != nil || status != windows.WAIT_OBJECT_0 {
 		t.Fatalf("expired request did not complete while the holder still owned the lock: status %d, %v", status, err)
 	}
 	release()
-	unlock, err := m.lock(windowsSessionsWaitTestBudget)
+	unlock, err = m.lock(0)
 	if err != nil {
 		t.Fatalf("a new acquisition failed after the expired wait and release: %v", err)
 	}
 	unlock()
+}
+
+func TestWindowsSessionsLockWaitClosesFileOnSynchronousError(t *testing.T) {
+	_, waiter, release := windowsSessionsLockWait(t)
+	release()
+	originalSubmit := submitSessionsLock
+	originalWait := waitForSessionsLockEvent
+	t.Cleanup(func() {
+		submitSessionsLock = originalSubmit
+		waitForSessionsLockEvent = originalWait
+	})
+	submitted, waited := false, false
+	submitSessionsLock = func(windows.Handle, uint32, uint32, uint32, uint32, *windows.Overlapped) error {
+		submitted = true
+		return windows.ERROR_LOCK_VIOLATION
+	}
+	waitForSessionsLockEvent = func(event windows.Handle, _ uint32) (uint32, error) {
+		waited = true
+		return originalWait(event, 0)
+	}
+	if waitSessionsLock(waiter, time.Now().Add(windowsSessionsWaitTestBudget), time.Now) {
+		_ = waiter.Close()
+		t.Fatal("acquisition succeeded despite the injected submission error")
+	}
+	if !submitted || waited {
+		t.Fatalf("synchronous error path submitted = %t, waited = %t", submitted, waited)
+	}
+	if fd := waiter.Fd(); fd != ^uintptr(0) {
+		t.Fatalf("synchronous submission error left the lock file open: %v", fd)
+	}
 }
 
 func TestWindowsSessionsLockWaitClosesFileWhenEventCreationFails(t *testing.T) {
