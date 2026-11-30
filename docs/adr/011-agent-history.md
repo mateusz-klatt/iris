@@ -24,8 +24,9 @@ of that row does not skip the next message. Changed scope or a malformed cursor 
 sends can appear on a fresh first page, and removed records disappear.
 
 MCP bodies share ADR 008's 32 KiB JSON-encoded budget and use the inbox's
-`untrusted_data`, `body_truncated`, `body_bytes`, `read_offset` and `body_note`
-conventions. `read` additionally accepts `message_id` instead of `delivery_id` to
+`body_truncated`, `body_bytes`, `read_offset` and `body_note` conventions. Each `history`
+or `thread` message keeps its `sender` and `notice` inside `untrusted_data` with its
+`subject` and `body`. `read` additionally accepts `message_id` instead of `delivery_id` to
 continue either a sent or received body, with the same visibility and byte offsets.
 Neither history, thread nor read fetches a delivery, changes attention, acknowledges
 it or produces a receipt. Only inbox assigns attempts, and only ack settles delivery.
