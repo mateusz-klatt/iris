@@ -620,6 +620,14 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 	if err := m.directory(); err != nil {
 		return err
 	}
+	// Creating and protecting the temporary file does not depend on the told state.
+	// Leave the read, decision and publication in one hold.
+	tmp, prepErr := prepareSessionFile(m.dir, "", m.restrict)
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+	}()
 	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
 	if err != nil {
 		return err
@@ -630,7 +638,17 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 	if !f(&t) {
 		return nil
 	}
-	return m.replace(path, t.line())
+	if prepErr != nil {
+		return prepErr
+	}
+	if err := writePreparedSessionFile(tmp, t.line()); err != nil {
+		return err
+	}
+	err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
+	if err == nil {
+		tmp = ""
+	}
+	return err
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
