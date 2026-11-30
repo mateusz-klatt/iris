@@ -386,7 +386,7 @@ func TestPeekSessionID(t *testing.T) {
 func TestSessionTextDefaults(t *testing.T) {
 	text := SessionText(hubclient.SessionResponse{
 		ExecutionID: "ex_1",
-		Peers:       []hubclient.Peer{{Name: "p"}},
+		Peers:       []hubclient.Peer{{Name: "p", State: "active"}},
 		Claims:      []hubclient.Claim{{Path: "a"}},
 	})
 	for _, want := range []string{"Iris handle: ex_1", "branch -", "until no expiry"} {
