@@ -72,6 +72,77 @@ it("filters the fleet by activity and searchable context without losing inactive
   expect(screen.getByText("iris-wt")).toBeVisible();
 });
 
+it("shares the activity toggle with repositories and keeps duplicate names distinct", async () => {
+  const user = userEvent.setup();
+  const activeId = "rp_0123456789abcdef0123456789abcde1";
+  const inactiveId = "rp_0123456789abcdef0123456789abcde2";
+  const uniqueName = "<img src=x onerror=alert(1)>";
+  const agent = sessionOverview.agents[0]!;
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview,
+    repositories: [
+      { ...sessionOverview.repositories[0]!, name: uniqueName },
+      { id: inactiveId, name: "memories", aliases: [] },
+      { id: activeId, name: "memories", aliases: [] },
+      { id: "rp_empty", name: "empty repository", aliases: [] },
+    ],
+    agents: [
+      agent,
+      { ...agent, id: "ag_current", name: "current-agent", repository_id: activeId },
+      { ...agent, id: "ag_current_2", name: "second-current-agent", repository_id: activeId },
+      { ...agent, id: "ag_old", name: "old-agent", repository_id: inactiveId, state: "lost" },
+    ],
+  })));
+  render(<App connect={() => () => {}} />);
+  const fleet = await screen.findByRole("button", { name: /^Fleet/ });
+  await user.click(fleet);
+  const repositories = within(screen.getByRole("region", { name: "Repositories" }));
+  const projects = within(repositories.getByRole("table", { name: "Repositories" }));
+  const agents = within(screen.getByRole("table", { name: "Agents" }));
+  const toggle = screen.getByRole("checkbox", { name: "Include inactive agents" });
+  const visibleNames = () => projects.getAllByRole("rowheader").map((heading) => heading.textContent);
+
+  expect(toggle).not.toBeChecked();
+  expect(repositories.getByText("2 / 4")).toBeVisible();
+  expect(visibleNames()).toEqual([uniqueName, `memories · ${activeId}`]);
+  expect(projects.getByRole("rowheader", { name: uniqueName }).querySelector("img")).toBeNull();
+  expect(agents.queryByRole("rowheader", { name: "old-agent" })).toBeNull();
+
+  await user.click(toggle);
+  expect(repositories.getByText("4 / 4")).toBeVisible();
+  expect(visibleNames()).toEqual([uniqueName, `memories · ${inactiveId}`, `memories · ${activeId}`, "empty repository"]);
+  expect(agents.getByRole("rowheader", { name: "old-agent" })).toBeVisible();
+  expect(within(fleet).getByText("3")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: /^Claims/ }));
+  await user.click(fleet);
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  expect(repositories.getByText("2 / 4")).toBeVisible();
+  expect(visibleNames()).toEqual([uniqueName, `memories · ${activeId}`]);
+  expect(agents.queryByRole("rowheader", { name: "old-agent" })).toBeNull();
+
+  await user.type(screen.getByRole("searchbox", { name: "Find an agent" }), "old-agent");
+  expect(screen.getByText("No agents match these filters.")).toBeVisible();
+  expect(visibleNames()).toEqual([uniqueName, `memories · ${activeId}`]);
+});
+
+it("shows a zero repository count when every repository is inactive", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview,
+    agents: sessionOverview.agents.map((agent) => ({ ...agent, state: "ended" })),
+  })));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: /^Fleet/ }));
+  const repositories = within(screen.getByRole("region", { name: "Repositories" }));
+  expect(repositories.getByText("0 / 1")).toBeVisible();
+  expect(repositories.queryByRole("table")).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: "Include inactive agents" }));
+  expect(repositories.getByText("1 / 1")).toBeVisible();
+  expect(repositories.getByRole("rowheader", { name: "iris" })).toBeVisible();
+});
+
 it("retries a failed conversation and returns keyboard focus to its list row", async () => {
   const user = userEvent.setup();
   let fails = true;
