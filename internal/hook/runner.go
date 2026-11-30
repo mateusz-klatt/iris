@@ -105,6 +105,10 @@ type Runner struct {
 	// the slot, before it is recorded, and with false before a later outcome waits for that
 	// record. Tests hold the first outcome there to pin the order a preemption could produce.
 	settling func(first bool)
+	// shellFinished is closed when a shell reconcile's worker returns. Nil in production:
+	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
+	// generation publish that follows a stalled breaker write.
+	shellFinished chan struct{}
 }
 
 // Run catches every failure, including panics, and always returns valid output
