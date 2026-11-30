@@ -450,7 +450,7 @@ func (r *Resolver) admitHeld(ctx context.Context, b Bound, allowHookless, opted 
 	return r.admitCandidate(ctx, b, r.processGenerationHeld(b.SessionID), r.processRungHeld(b) > 0, allowHookless, opted, prior)
 }
 
-// refresh checks for repository and session changes with mu held. An opted Rung-3
+// refresh checks for repository and session changes with mu held. A process-bound
 // binding recovers through registration. Other recovering bindings renew their
 // remembered pair and then confirm it through bind.
 func (r *Resolver) refresh(ctx context.Context) (Bound, error) {
@@ -474,7 +474,7 @@ func (r *Resolver) refreshFor(ctx context.Context, native bool) (Bound, error) {
 		if !opted && original.Class.IsHooklessSuccession() {
 			return Bound{}, err
 		}
-		if opted && original.Rung == 3 {
+		if processBoundRecovery(r.Client, original.Rung, opted) {
 			b, err := r.reattachRung3Held(ctx, original, before)
 			if err == nil {
 				r.keepHeld(b)
@@ -504,8 +504,10 @@ func (r *Resolver) refreshFor(ctx context.Context, native bool) (Bound, error) {
 			r.keepHeld(fresh)
 		}
 		b, err = r.bindExecutionHeld(ctx, fresh, opted)
+		// A Codex exec fallback can recover its existing pair without a hook.
+		requiresHook := opted && (original.HookSeen || fresh.HookSeen || original.Rung != 3 || r.Client != "codex")
 		if err == nil && (b.ExecutionID != fresh.ExecutionID || b.Generation != fresh.Generation ||
-			opted && !b.HookSeen && !b.Class.IsHooklessSuccession()) {
+			requiresHook && !b.HookSeen && !b.Class.IsHooklessSuccession()) {
 			return Bound{}, errInvalidCandidate
 		}
 	}
@@ -602,7 +604,7 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 func (r *Resolver) registerRecoveryHeld(ctx context.Context, req hubclient.SessionRequest, rung int, opted bool, before sessionproof.Snapshot) (Bound, error) {
 	var resp hubclient.SessionResponse
 	var err error
-	if opted && rung == 3 {
+	if processBoundRecovery(req.Client, rung, opted) {
 		err = postProcessBound(ctx, r.Hub, "/v1/sessions", req, &resp)
 	} else {
 		resp, err = r.Hub.RegisterSession(ctx, req)
@@ -1001,7 +1003,7 @@ func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
 
 func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, opted bool) (hubclient.Candidate, error) {
 	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
-	if opted && b.Rung == 3 {
+	if processBoundRecovery(r.Client, b.Rung, opted) {
 		return SendProcessHeartbeat(ctx, r.Hub, b.ExecutionID, req)
 	}
 	return r.Hub.Heartbeat(ctx, b.ExecutionID, req)
@@ -1049,28 +1051,29 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary bo
 	if primary && r.bound != b || r.wasLostHeld(b.ExecutionID) {
 		return Bound{}, errLost
 	}
+	if current {
+		b = r.bound
+	}
 	if hubLost(err) {
-		if opted && b.Rung == 3 {
-			if current {
-				fresh, recoveryErr := r.reattachRung3Held(call, b, before)
-				if recoveryErr != nil {
-					return Bound{}, recoveryErr
+		if current && b.HookSeen && processBoundRecovery(r.Client, b.Rung, opted) {
+			fresh, recoveryErr := r.reattachRung3Held(call, b, before)
+			if recoveryErr != nil {
+				if IsCode(recoveryErr, "lost") {
+					// D9 can retry from memory if a local veto clears.
+					r.dropHeld(b)
 				}
-				r.keepHeld(fresh)
-				if primary && (fresh.ExecutionID != b.ExecutionID || fresh.Generation != b.Generation) {
-					return Bound{}, errLost
-				}
-				return fresh, nil
+				return Bound{}, recoveryErr
 			}
-			return Bound{}, err
+			r.keepHeld(fresh)
+			if primary && (fresh.ExecutionID != b.ExecutionID || fresh.Generation != b.Generation) {
+				return Bound{}, errLost
+			}
+			return fresh, nil
 		}
 		r.markLostHeld(b, opted)
 	}
 	if err != nil {
 		return Bound{}, err
-	}
-	if current {
-		b = r.bound
 	}
 	fresh, err := mergeCandidate(b, candidate)
 	if err != nil {

@@ -76,25 +76,9 @@ func TestOptedHeartbeatRecoversWithoutProcessTuple(t *testing.T) {
 			s = restart(t, s, file, clock)
 			expectError(t, s, "validate", hb, "lost")
 
-			// The same row can bind through a native session or through its process.
-			// A process-bound shim explicitly limits its heartbeat to live renewal.
-			hb.ProcessBound = true
-			before := databaseState(t, s)
-			expectError(t, s, "heartbeat", hb, "lost")
-			if databaseState(t, s) != before {
-				t.Fatal("live-only heartbeat resumed a recovering row")
-			}
-
-			hb.ProcessBound = false
 			resumed := call(t, s, "heartbeat", hb)
 			assertHeartbeatResumed(t, s, hb, resumed)
 			assertClassifiedReply(t, resumed, nil, "hook", "initial", true)
-
-			hb.ProcessBound = true
-			live := call(t, s, "heartbeat", hb)
-			if live["execution_id"] != hb.ExecutionID || live["generation"] != hb.Generation || live["lease_ms"] != int64(60000) {
-				t.Fatalf("live-only heartbeat could not renew a live row: %+v", live)
-			}
 		})
 	}
 }

@@ -15,14 +15,16 @@ func TestProcessBoundOnlyRestricts(t *testing.T) {
 		allowBoth
 	)
 	for _, tc := range []struct {
-		name, client                           string
-		single, omitTuple                      bool
-		heartbeatRecovery                      decision
-		registrationLive, registrationRecovery decision
+		name, client                             string
+		single, omitTuple, wrongTuple, newerHook bool
+		heartbeatRecovery                        decision
+		registrationLive, registrationRecovery   decision
 	}{
 		{name: "single", client: "cursor", single: true, heartbeatRecovery: refuse, registrationLive: allowBoth, registrationRecovery: allowBoth},
 		{name: "non_single", client: "claude", omitTuple: true, heartbeatRecovery: allowUnflagged, registrationLive: allowUnflagged, registrationRecovery: allowUnflagged},
-		{name: "codex", client: "codex", single: true, heartbeatRecovery: allowUnflagged, registrationLive: allowBoth, registrationRecovery: allowBoth},
+		{name: "codex", client: "codex", single: true, omitTuple: true, heartbeatRecovery: allowBoth, registrationLive: allowBoth, registrationRecovery: allowBoth},
+		{name: "codex_newer_hook", client: "codex", single: true, newerHook: true, heartbeatRecovery: allowBoth, registrationLive: allowBoth, registrationRecovery: allowBoth},
+		{name: "codex_wrong_tuple", client: "codex", single: true, wrongTuple: true, heartbeatRecovery: allowBoth, registrationLive: refuse, registrationRecovery: refuse},
 		{name: "hookless_child", client: "cursor", single: true, heartbeatRecovery: allowUnflagged, registrationLive: refuse, registrationRecovery: refuse},
 		{name: "d6_fallback", client: "cursor", single: true, heartbeatRecovery: refuse, registrationLive: allowBoth, registrationRecovery: refuse},
 	} {
@@ -49,6 +51,11 @@ func TestProcessBoundOnlyRestricts(t *testing.T) {
 					} else {
 						original = call(t, s, "sessions", registration)
 					}
+					if tc.newerHook {
+						newer := registration
+						newer.SessionID = "newer"
+						call(t, s, "sessions", newer)
+					}
 					identity := Request{ExecutionID: original["execution_id"].(string), Generation: original["generation"].(int64)}
 					req := registration
 					if req.Source == "hook" {
@@ -56,6 +63,9 @@ func TestProcessBoundOnlyRestricts(t *testing.T) {
 					}
 					if tc.omitTuple {
 						req.ClientPID, req.ClientPIDStartMS = 0, 0
+					}
+					if tc.wrongTuple {
+						req.ClientPIDStartMS++
 					}
 					live, recovery := tc.registrationLive, tc.registrationRecovery
 					if route == "heartbeat" {

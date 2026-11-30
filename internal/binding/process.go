@@ -8,6 +8,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
+func processBoundRecovery(client string, rung int, opted bool) bool {
+	return opted && rung == 3 && client != "codex"
+}
+
 // postProcessBound distinguishes a process lookup from a session-ID lookup of
 // the same hook row without changing the request body.
 func postProcessBound(ctx context.Context, h *hubclient.Client, path string, req, reply any) error {

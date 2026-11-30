@@ -423,6 +423,7 @@ With `session_succession` on, process-bound clients use `?process_bound=true` on
 tighten the ordinary checks. An opted process heartbeat cannot resume a recovering
 Execution. Process-bound reattachment must supply the matching PID and start time,
 and a newer process session can veto it. With succession off, clients omit the query.
+Codex clients omit the query, and the hub ignores it for Codex Executions.
 
 Hubs before M2d ignore the query. Its recovery guard takes effect once the hub and
 every writer run Iris 0.1.18. Upgrade them, including processes that write or prune

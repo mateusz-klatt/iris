@@ -2,6 +2,7 @@ package binding
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -345,8 +346,8 @@ func TestRung3ResolverRestartRequiresLocalProcessTuple(t *testing.T) {
 	f.hub.restart(t)
 	start := f.ancestor.StartMS
 	f.ancestor.StartMS = 0
-	if err := f.resolver.Heartbeat(t.Context(), "shim"); !IsCode(err, "lost") || len(f.resolver.gone) != 0 {
-		t.Fatalf("missing process tuple was not a local refusal: %v, gone=%v", err, f.resolver.gone)
+	if err := f.resolver.Heartbeat(t.Context(), "shim"); !IsCode(err, "lost") || !f.resolver.Lost() || len(f.resolver.gone) != 0 {
+		t.Fatalf("missing process tuple did not drop the binding for D9 recovery: %v, binding=%+v, gone=%v", err, f.resolver.bound, f.resolver.gone)
 	}
 	if len(f.requests) != 1 {
 		t.Fatalf("missing process tuple dispatched reattachment: %+v", f.requests)
@@ -355,11 +356,91 @@ func TestRung3ResolverRestartRequiresLocalProcessTuple(t *testing.T) {
 
 	f.ancestor.StartMS = start
 	f.requests = nil
-	if err := f.resolver.Heartbeat(t.Context(), "shim"); err != nil || f.resolver.bound.ExecutionID != f.selection.ExecutionID || f.resolver.Lost() {
-		t.Fatalf("a local refusal blocked later recovery of the same execution: %v, binding=%+v", err, f.resolver.bound)
+	if current, err := f.resolver.Resolve(t.Context(), ""); err != nil || current.ExecutionID != f.selection.ExecutionID || current.Generation != f.selection.Generation || !current.HookSeen || f.resolver.Lost() {
+		t.Fatalf("D9 did not recover the same execution once the tuple returned: %v, binding=%+v", err, current)
 	}
 	if len(f.requests) != 2 {
-		t.Fatalf("retry after a local refusal = %+v, want heartbeat then reattachment", f.requests)
+		t.Fatalf("retry after a local refusal = %+v, want bind then reattachment", f.requests)
+	}
+	f.requireBind(t, 0, http.StatusConflict)
+	f.requireReattach(t, 1, http.StatusOK)
+}
+
+func TestRung3HooklessLostRenewDropsBinding(t *testing.T) {
+	h := newLiveHub(t)
+	client := h.client()
+	var requests []resolverWireRequest
+	recordResolverRequests(client.HTTP, &requests)
+	sessions, _, _ := bindingEvidenceFiles(t)
+	r := &Resolver{
+		Hub: client, Client: "cursor", Host: "host", CWD: t.TempDir(),
+		Getenv: func(string) string { return "" },
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: 42, StartMS: 100, Name: "cursor-agent"}, nil
+		},
+		Evidence: sessions, SuccessionEnabled: enableResolverSuccession,
+	}
+	first, err := r.Resolve(t.Context(), "")
+	if err != nil || first.Rung != 3 || first.HookSeen || !r.own {
+		t.Fatalf("did not create a Rung-3 D6 fallback: %+v, %v", first, err)
+	}
+	h.restart(t)
+	requests = nil
+	if err := r.Heartbeat(t.Context(), "shim"); !hubLost(err) || !r.Lost() || r.bound != (Bound{}) || r.own || !r.gone[first.ExecutionID] {
+		t.Fatalf("confirmed loss left a renewable fallback: %v, binding=%+v, gone=%v", err, r.bound, r.gone)
+	}
+	want := resolverWireRequest{
+		http.MethodPost, "/v1/executions/" + first.ExecutionID + "/heartbeat" + rung3ProcessQuery,
+		`{"generation":1,"source":"shim","succession_proof":true}`, http.StatusConflict,
+	}
+	if len(requests) != 1 || requests[0] != want {
+		t.Fatalf("lost fallback dispatched %+v, want only %+v", requests, want)
+	}
+	requests = nil
+	if err := r.Heartbeat(t.Context(), "shim"); err != nil || len(requests) != 0 {
+		t.Fatalf("subsequent heartbeat retried the lost fallback: %v, requests=%+v", err, requests)
+	}
+	if _, err := r.Resolve(t.Context(), ""); !IsCode(err, "lost") || len(requests) != 1 || requests[0].path != "/v1/bind" {
+		t.Fatalf("D9 tried to replace the lost fallback without a hook: %v, requests=%+v", err, requests)
+	}
+	reg, err := h.s.Call(t.Context(), "sessions", store.Request{
+		Client: r.Client, Host: r.Host, SessionID: "hook-session", Cwd: r.CWD, Worktree: r.CWD,
+		Source: "hook", SingleSession: true, ClientPID: 42, ClientPIDStartMS: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests = nil
+	if current, err := r.Resolve(t.Context(), ""); err != nil || current.ExecutionID != reg["execution_id"] || !current.HookSeen || r.Lost() || len(requests) != 1 || requests[0].path != "/v1/bind" {
+		t.Fatalf("D9 did not bind the later hook session: %+v, %v, requests=%+v", current, err, requests)
+	}
+}
+
+func TestRung3TransientRenewalPreservesBinding(t *testing.T) {
+	f := newRung3RecoveryFixture(t, true)
+	r := f.resolver
+	transportErr := errors.New("temporary transport failure")
+	failedPath := "/v1/executions/" + f.selection.ExecutionID + "/heartbeat"
+	base := r.Hub.HTTP.Transport
+	r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == failedPath {
+			return nil, transportErr
+		}
+		return base.RoundTrip(req)
+	})
+	if err := r.Heartbeat(t.Context(), "shim"); !errors.Is(err, transportErr) || r.bound != f.selection || r.Lost() || len(r.gone) != 0 || len(f.requests) != 0 {
+		t.Fatalf("transient heartbeat changed the binding: %v, binding=%+v, requests=%+v", err, r.bound, f.requests)
+	}
+	f.hub.restart(t)
+	failedPath = "/v1/sessions"
+	if err := r.Heartbeat(t.Context(), "shim"); !errors.Is(err, transportErr) || r.bound != f.selection || r.Lost() || len(r.gone) != 0 || len(f.requests) != 1 {
+		t.Fatalf("transient reattachment changed the binding: %v, binding=%+v, requests=%+v", err, r.bound, f.requests)
+	}
+	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
+	failedPath = ""
+	f.requests = nil
+	if err := r.Heartbeat(t.Context(), "shim"); err != nil || r.bound.ExecutionID != f.selection.ExecutionID || r.bound.Generation != f.selection.Generation || !r.bound.HookSeen || r.Lost() || len(f.requests) != 2 {
+		t.Fatalf("retry did not recover the existing binding: %v, binding=%+v, requests=%+v", err, r.bound, f.requests)
 	}
 	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
 	f.requireReattach(t, 1, http.StatusOK)
@@ -404,7 +485,7 @@ func TestRung3ResolverRechecksEvidenceBeforeRegistration(t *testing.T) {
 					t.Fatalf("local retirement discarded the earlier exact pair: %v, requests=%+v", err, f.requests)
 				}
 				f.requireReattach(t, 1, http.StatusOK)
-			} else if !IsCode(err, "lost") || len(f.requests) != 1 || len(f.resolver.gone) != 0 {
+			} else if !IsCode(err, "lost") || !f.resolver.Lost() || len(f.requests) != 1 || len(f.resolver.gone) != 0 {
 				t.Fatalf("new local evidence failed to veto reattachment: %v, requests=%+v, gone=%v", err, f.requests, f.resolver.gone)
 			}
 			f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
@@ -434,7 +515,7 @@ func TestRung3ResolverRechecksParentAfterRegistration(t *testing.T) {
 		}
 	})
 	b, err := f.resolver.RenewPrimary(t.Context(), f.selection)
-	if !IsCode(err, "lost") || b != (Bound{}) || len(f.resolver.gone) != 0 || len(f.requests) != 2 {
+	if !IsCode(err, "lost") || b != (Bound{}) || !f.resolver.Lost() || len(f.resolver.gone) != 0 || len(f.requests) != 2 {
 		t.Fatalf("reattachment was returned after parent loss: %+v %v, gone=%v, requests=%+v", b, err, f.resolver.gone, f.requests)
 	}
 	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
@@ -451,7 +532,7 @@ func TestRung3ResolverSkipsRegistrationWhenParentExitsDuringHeartbeat(t *testing
 			alive = false
 		}
 	})
-	if err := f.resolver.Heartbeat(t.Context(), "shim"); !IsCode(err, "lost") || len(f.requests) != 1 || len(f.resolver.gone) != 0 {
+	if err := f.resolver.Heartbeat(t.Context(), "shim"); !IsCode(err, "lost") || !f.resolver.Lost() || len(f.requests) != 1 || len(f.resolver.gone) != 0 {
 		t.Fatalf("parent exit triggered recovery or confirmed loss: %v, requests=%+v, gone=%v", err, f.requests, f.resolver.gone)
 	}
 	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
@@ -473,7 +554,7 @@ func TestRung3LateHeartbeatLeavesNewSelectionAlone(t *testing.T) {
 		t.Fatalf("could not select the new destination: %+v %v", current, err)
 	}
 	f.requests = nil
-	if err := r.beatOne(t.Context(), f.selection, "shim"); !IsCode(err, "lost") || r.bound != current || len(r.gone) != 0 || len(f.requests) != 1 {
+	if err := r.beatOne(t.Context(), f.selection, "shim"); !IsCode(err, "lost") || r.bound != current || !r.gone[f.selection.ExecutionID] || len(f.requests) != 1 {
 		t.Fatalf("retiring heartbeat disturbed the current binding: %v, binding=%+v, gone=%v, requests=%+v", err, r.bound, r.gone, f.requests)
 	}
 	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)

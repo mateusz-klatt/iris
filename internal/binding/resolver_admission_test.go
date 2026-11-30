@@ -48,6 +48,137 @@ func TestOptedCodexRootRenewsHookBindingAcrossRestart(t *testing.T) {
 	}
 }
 
+func newCodexExecRecoveryFixture(t *testing.T, hookSeen bool) *rung3RecoveryFixture {
+	t.Helper()
+	ctx := t.Context()
+	f := &rung3RecoveryFixture{hub: newLiveHub(t), ancestor: proc.Ancestor{PID: 42, StartMS: 100, Name: "codex"}}
+	client := f.hub.client()
+	recordResolverRequests(client.HTTP, &f.requests)
+	sessions, _, _ := bindingEvidenceFilesFor(t, "codex")
+	r := &Resolver{
+		Hub: client, Client: "codex", Host: "host", CWD: t.TempDir(),
+		Getenv: func(string) string { return "" }, Ancestor: func() (proc.Ancestor, error) { return f.ancestor, nil },
+		Evidence: sessions, SuccessionEnabled: enableResolverSuccession, ParentAlive: func() bool { return true },
+	}
+	f.resolver = r
+	// Seed the D6 registration so the test can exercise the Codex exec binding
+	// on platforms without Linux's /proc command-line lookup.
+	reg := store.Request{
+		Client: r.Client, Host: r.Host, Cwd: r.CWD, SessionID: "mcp-42-100", Source: "mcp",
+		SingleSession: true, ClientPID: int64(f.ancestor.PID), ClientPIDStartMS: f.ancestor.StartMS, SuccessionProof: true,
+	}
+	if hookSeen {
+		reg.SessionID, reg.Source = "native", "hook"
+	}
+	created, err := f.hub.s.Call(ctx, "sessions", reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.selection, _, err = r.ResolveCall(ctx, "", "", "")
+	if first := f.selection; err != nil || first.Rung != 3 || first.ExecutionID != created["execution_id"] ||
+		first.SessionID != reg.SessionID || first.Generation != 1 || first.HookSeen != hookSeen {
+		t.Fatalf("Codex exec binding = %+v, error %v", first, err)
+	}
+	f.hub.restart(t)
+	lookup := store.Request{Client: r.Client, Host: r.Host, Execution: f.selection.ExecutionID, SuccessionProof: true}
+	var loss *store.Error
+	if _, err := f.hub.s.Call(ctx, "bind", lookup); !errors.As(err, &loss) || loss.Code != "lost" {
+		t.Fatalf("Codex execution was not in recovery after restart: %v", err)
+	}
+	f.requests = nil
+	return f
+}
+
+func TestOptedCodexExecRecoversAcrossRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		refresh  bool
+		hookSeen bool
+	}{
+		{name: "D6 heartbeat"},
+		{name: "D6 cached refresh", refresh: true},
+		{name: "hook session with changed ancestor", refresh: true, hookSeen: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCodexExecRecoveryFixture(t, tc.hookSeen)
+			r, first := f.resolver, f.selection
+			if tc.hookSeen {
+				f.ancestor.PID++
+			}
+			if tc.refresh {
+				if after, _, err := r.ResolveCall(t.Context(), "", "", ""); err != nil || after != first {
+					t.Fatalf("Codex exec refresh = %+v, error %v, requests %+v", after, err, f.requests)
+				}
+			} else if err := r.Heartbeat(t.Context(), "shim"); err != nil {
+				t.Fatalf("Codex exec heartbeat failed: %v, requests %+v", err, f.requests)
+			}
+			if r.bound != first || r.Lost() {
+				t.Fatalf("Codex exec recovery changed the binding: %+v, lost %t", r.bound, r.Lost())
+			}
+			want := resolverWireRequest{http.MethodPost, "/v1/executions/" + first.ExecutionID + "/heartbeat",
+				`{"generation":1,"source":"shim","succession_proof":true}`, http.StatusOK}
+			if tc.refresh {
+				if len(f.requests) != 3 || f.requests[1] != want {
+					t.Fatalf("Codex exec refresh requests = %+v, want recovery bind, %+v and confirmation bind", f.requests, want)
+				}
+				f.requireBind(t, 0, http.StatusConflict)
+				f.requireBind(t, 2, http.StatusOK)
+			} else if len(f.requests) != 1 || f.requests[0] != want {
+				t.Fatalf("Codex exec heartbeat requests = %+v, want only %+v", f.requests, want)
+			}
+			lookup := store.Request{Client: r.Client, Host: r.Host, Execution: first.ExecutionID, SuccessionProof: true}
+			if recovered, err := f.hub.s.Call(t.Context(), "bind", lookup); err != nil || recovered["execution_id"] != first.ExecutionID {
+				t.Fatalf("hub did not restore the same execution: %+v, %v", recovered, err)
+			}
+		})
+	}
+}
+
+func TestOptedCodexExecMemoryReattachmentKeepsTupleGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		changed bool
+		status  int
+	}{
+		{name: "matching tuple", status: http.StatusOK},
+		{name: "changed tuple", changed: true, status: http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCodexExecRecoveryFixture(t, true)
+			r := f.resolver
+			r.dropHeld(f.selection) // Retain the hook session in memory as D9 does after a cache drop.
+			if tc.changed {
+				f.ancestor.StartMS++
+			}
+			after, _, err := r.ResolveCall(t.Context(), "", "", "")
+			if tc.changed {
+				if !IsCode(err, "lost") || after != (Bound{}) || !r.Lost() {
+					t.Fatalf("Codex exec memory reattached with a mismatched tuple: %+v, %v", after, err)
+				}
+			} else if err != nil || after.ExecutionID != f.selection.ExecutionID || after.Generation != f.selection.Generation ||
+				after.SessionID != f.selection.SessionID || after.Rung != 3 || !after.HookSeen || r.Lost() {
+				t.Fatalf("Codex exec memory did not reattach the same pair: %+v, %v", after, err)
+			}
+			if len(f.requests) != 2 {
+				t.Fatalf("Codex exec memory reattachment requests: %+v", f.requests)
+			}
+			f.requireBind(t, 0, http.StatusConflict)
+			wire := f.requests[1]
+			if wire.method != http.MethodPost || wire.path != "/v1/sessions" || wire.status != tc.status {
+				t.Fatalf("Codex exec memory reattachment = %+v, want POST /v1/sessions returning %d", wire, tc.status)
+			}
+			var req hubclient.SessionRequest
+			if err := json.Unmarshal([]byte(wire.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Client != "codex" || req.Source != "shim" || req.SessionID != f.selection.SessionID ||
+				req.Generation != f.selection.Generation || req.ClientPID != f.ancestor.PID || req.ClientPIDStartMS != f.ancestor.StartMS {
+				t.Fatalf("Codex exec memory reattachment did not send the remembered session and tuple: %s", wire.body)
+			}
+		})
+	}
+}
+
 func TestOptedCodexRootRequiresPublishedShimChildLineage(t *testing.T) {
 	h := newRestartableBindingHub(t)
 	req := store.Request{Client: "codex", SessionID: "native", Host: "host", Cwd: t.TempDir(), Source: "hook"}
