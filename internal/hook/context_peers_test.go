@@ -217,11 +217,12 @@ func TestWritePeersKeepsTheCountAndTheTruncationLineInsideTheBudget(t *testing.T
 	if got != want || left != len(peersHeader)-1 {
 		t.Fatalf("left %d got %q", left, got)
 	}
-	// The first peer fits beside the header, but not beside the truncation line, so it gives way.
+	// The first peer fits beside the header, but not after the truncation line is
+	// reserved. The line stands alone: an empty header would spend the bytes left.
 	giveWay := len(peersHeader) + len(lines[0]) + len(notice)
 	got, left = renderPeers(s, giveWay)
-	want = peersHeader + peersMore + notice
-	if got != want || left != len(lines[0])-len(peersMore) || strings.Contains(got, lines[1]) {
+	want = peersMore + notice
+	if got != want || left != len(peersHeader)+len(lines[0])-len(peersMore) || strings.Contains(got, lines[0]) || strings.Contains(got, "Peers:\n") {
 		t.Fatalf("left %d got %q", left, got)
 	}
 	// Nothing is written when the header itself does not fit. The count still is, when it fits.
@@ -356,16 +357,38 @@ func TestWritePeersUsesTheTruncationLineWhenNoPeerRowFits(t *testing.T) {
 	if got != peersMore || left != budget-len(peersMore) || strings.Contains(got, "one") {
 		t.Fatalf("left %d got %q", left, got)
 	}
-	// The row fits beside the header, but not beside the truncation line, so the row gives way.
+	// The row fits beside the header, but not after the truncation line is reserved, so the line stands alone.
 	budget = len(peersHeader) + len(lines[0])
 	got, left = renderPeers(s, budget)
-	if got != peersHeader+peersMore || left != len(lines[0])-len(peersMore) || strings.Contains(got, "one") {
+	if got != peersMore || left != budget-len(peersMore) || strings.Contains(got, "Peers:\n") || strings.Contains(got, "one") {
 		t.Fatalf("left %d got %q", left, got)
 	}
 	// The row and the truncation line fit. The next row does not.
 	budget = len(peersHeader) + len(lines[0]) + len(peersMore)
 	got, left = renderPeers(s, budget)
 	if got != peersHeader+lines[0]+peersMore || left != 0 || strings.Contains(got, lines[1]) {
+		t.Fatalf("left %d got %q", left, got)
+	}
+}
+
+func TestWritePeersDropsTheHeaderWhenFortyBytesHoldAThirtyThreeByteRow(t *testing.T) {
+	// 40 bytes left and a 33-byte first row: the row fits beside "Peers:" and
+	// not beside that header plus the truncation line. The line stands alone
+	// and leaves 17 bytes. An empty header would leave 10.
+	row := hubclient.Peer{Name: "peerx", Client: "cx", State: "active", Branch: "brx"}
+	s := hubclient.SessionResponse{Peers: []hubclient.Peer{
+		row,
+		{Name: "two", Client: "c", State: "active"},
+	}}
+	line := peerLines([]hubclient.Peer{row})[0]
+	if len(line) != 33 || len(peersHeader)+len(line) != 40 || len(peersMore) != 23 {
+		t.Fatalf("row %d header+row %d truncation %d", len(line), len(peersHeader)+len(line), len(peersMore))
+	}
+	if len(line) <= 40-len(peersHeader)-len(peersMore) {
+		t.Fatalf("row still fits after the truncation line is reserved")
+	}
+	got, left := renderPeers(s, 40)
+	if got != peersMore || left != 17 || strings.Contains(got, "Peers:\n") || strings.Contains(got, line) {
 		t.Fatalf("left %d got %q", left, got)
 	}
 }

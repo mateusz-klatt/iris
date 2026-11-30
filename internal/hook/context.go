@@ -113,11 +113,11 @@ func writePeers(b *strings.Builder, budget *int, s hubclient.SessionResponse) {
 
 // writeActivePeers writes the active list. The whole list is written when it
 // fits. When it overflows, peer rows give way to the truncation line. A row is
-// at least as long as that line, so whenever a row fits beside the header the
-// line does too. When no row fits, the line stands alone if it fits. Keeping it
-// beside the header would print only "Peers:" on a budget that holds the line
-// and not the header with it. The header is written only when even the line
-// does not fit.
+// kept only when it still fits after that line and the header are reserved.
+// When no row fits, the line stands alone if it fits. An empty "Peers:" beside
+// it spends bytes the next section can use, including a budget that holds the
+// line and not the header with it. The header is written only when even the
+// line does not fit.
 func writeActivePeers(b *strings.Builder, budget *int, lines []string) {
 	need := len(peersHeader)
 	for _, line := range lines {
@@ -131,7 +131,9 @@ func writeActivePeers(b *strings.Builder, budget *int, lines []string) {
 		*budget -= need
 		return
 	}
-	if len(peersHeader) > *budget || len(lines[0]) > *budget-len(peersHeader) {
+	// Fit is decided after the truncation line is reserved. A row that fits
+	// beside the header alone would otherwise leave an empty "Peers:" header.
+	if len(peersHeader) > *budget || len(lines[0]) > *budget-len(peersHeader)-len(peersMore) {
 		if len(peersMore) <= *budget {
 			b.WriteString(peersMore)
 			*budget -= len(peersMore)
