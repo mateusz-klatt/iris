@@ -28,7 +28,7 @@ func TestExecLiveTimeoutKillsDescendant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		// Only this descendant owns the socket. Closing the test end lets it
 		// exit even if the test fails and the process tree was not killed.
 		if _, err := io.Copy(io.Discard, conn); err != nil {
@@ -41,7 +41,7 @@ func TestExecLiveTimeoutKillsDescendant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	// Allow time for the test binary and its child to start under Windows Defender.
 	if err := listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestExecLiveTimeoutKillsDescendant(t *testing.T) {
 			t.Fatalf("descendant did not connect: %v", err)
 		}
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// Start the timeout when the child is ready so the check cannot pass by
 	// cancelling before the launcher gets a chance to spawn it.
 	timer := time.AfterFunc(10*time.Millisecond, cancel)
