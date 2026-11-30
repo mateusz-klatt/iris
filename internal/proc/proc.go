@@ -95,15 +95,6 @@ func identified[T any](pid int, startMS int64, get func(int) (Snapshot, bool), r
 	return v, nil
 }
 
-// ProcessExecutable is a verified executable of a live process, backed either by its regular
-// file path or, on Linux after an in-place update unlinked the running binary, by an open
-// descriptor to that running image. Always call Close when done.
-type ProcessExecutable struct {
-	Path    string
-	Deleted bool
-	exeHandle
-}
-
 // Executable resolves the verified regular-file executable of a live process matching (pid, startMS).
 func Executable(pid int, startMS int64) (string, error) {
 	return executableFrom(pid, startMS, lookupOS, executableOS, os.Stat)
