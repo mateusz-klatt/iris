@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
@@ -361,33 +362,42 @@ func TestKimiPromptAsksOnlyAnInteractiveSession(t *testing.T) {
 	}
 }
 
-// Grok's Stop asks for the monitor only in an interactive session of a grok process. A print-mode
-// run and a process that is not grok are not asked, and the observed log says why.
 func TestGrokStopAsksOnlyAnInteractiveSession(t *testing.T) {
-	payload, err := os.ReadFile(filepath.Join("testdata", "grok", "Stop.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	const printStop = "Stop-print.json"
+	const tuiStop = "Stop-interactive.json"
+	const prompt = "Reply with exactly PONG. Do not use tools."
+	printArgs := []string{"grok", "--no-subagents", "--model", "grok-4.7-build-fast", "--max-turns", "2", "--permission-mode", "auto", "--verbatim", "-p", prompt}
+	tuiArgs := []string{"grok", "--no-subagents", "--model", "grok-4.7-build-fast", prompt}
 	for _, tc := range []struct {
 		name    string
+		fixture string
 		process string
 		args    []string
+		noWake  string
 		block   bool
 		why     string
 	}{
-		{"print mode", "grok", []string{"grok", "--verbatim", "-p", "reply PONG"}, false, "print mode"},
-		{"headless agent", "grok", []string{"grok", "agent", "x"}, false, "subcommand"},
-		{"not grok", "node", []string{"node"}, false, "no grok process"},
-		{"interactive", "grok", []string{"grok", "--resume", "01a1add1-712e-7e22-a2a9-97ad1e9005b9"}, true, ""},
+		{"print mode with a terminal", printStop, "grok", printArgs, "", false, "print mode"},
+		{"headless agent", printStop, "grok", []string{"grok", "agent", "x"}, "", false, "subcommand"},
+		{"not grok", tuiStop, "node", []string{"node"}, "", false, "no grok process"},
+		{"interactive", tuiStop, "grok", tuiArgs, "", true, ""},
+		{"print mode with interactive looking argv", printStop, "grok", tuiArgs, "1", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			payload, err := os.ReadFile(filepath.Join("testdata", "grok", tc.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
 			readAs(t, tc.args, nil, true, nil)
-			env := grokGetenv(t, nil)
+			env := grokGetenv(t, map[string]string{"IRIS_GROK_NO_WAKE": tc.noWake})
+			var calls int
 			out := (Runner{
 				ClientName: "grok",
 				EventName:  "Stop",
 				Stdin:      bytes.NewReader(payload),
 				Getenv:     env,
+				Hub:        &countingHub{fn: func() { calls++ }},
+				Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
 				Ancestor: func() (proc.Ancestor, error) {
 					a, err := grokProcess()
 					a.Name = tc.process
@@ -396,8 +406,12 @@ func TestGrokStopAsksOnlyAnInteractiveSession(t *testing.T) {
 				after:    never,
 				logAfter: never,
 			}).Run()
-			if blocked := string(out.Stdout) == string(grokBlock(grokWatchReason).Stdout); blocked != tc.block {
-				t.Fatalf("blocked %v: %s", blocked, out.Stdout)
+			wantOutput := "{}\n"
+			if tc.block {
+				wantOutput = string(grokBlock(grokWatchReason).Stdout)
+			}
+			if calls != 0 || out.Exit != 0 || string(out.Stdout) != wantOutput || len(out.Stderr) != 0 {
+				t.Fatalf("Stop made %d hub calls, exited %d, and wrote stdout %q, stderr %q", calls, out.Exit, out.Stdout, out.Stderr)
 			}
 			seen, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
 			if err != nil {

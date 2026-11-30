@@ -259,6 +259,7 @@ const (
 	grokChild           = "01a1add0-f889-76d3-9b16-1775afd996e6"
 	grokShell           = "01a1add0-8fa6-7132-9db2-85ef40676904"
 	grokMain            = "01a1add1-712e-7e22-a2a9-97ad1e9005b9"
+	grokDarwinCWD       = "/private/tmp/iris-grok-483.BiZL9F/work"
 	agySession          = "4d437c2d-a30c-4479-bc04-0c09ca6ebdc5"
 	agyWakeSession      = "ed1e2ecb-6339-4f6c-8851-9d2aad1bbb08"
 	agyWakeProj         = "/tmp/agy-fixture-capture/project"
@@ -414,6 +415,8 @@ var fixtureWant = map[string]decoded{
 	"grok/SessionEnd-subagent.json":       {kind: KindSessionEnd, session: grokChild, cwd: proj},
 	"grok/SessionEnd.json":                {kind: KindSessionEnd, session: grokMain, cwd: proj},
 	"grok/SessionStart.json":              {kind: KindSessionStart, session: grokMain, cwd: proj},
+	"grok/Stop-interactive.json":          {kind: KindStop, session: "01a22ccf-3af8-7520-bd02-2da756b02049", cwd: grokDarwinCWD},
+	"grok/Stop-print.json":                {kind: KindStop, session: "01a22cd0-63d7-7761-ac25-722315db4696", cwd: grokDarwinCWD},
 	"grok/Stop-shutdown.json":             {kind: KindStop, session: grokMain, cwd: proj},
 	"grok/Stop.json":                      {kind: KindStop, session: grokMain, cwd: proj},
 	"grok/SubagentStart.json":             {kind: KindSubagentStart, session: grokChild, parent: grokParent, cwd: proj},
