@@ -61,18 +61,16 @@ func m2cClassifiedSession(execID string, gen int, priorID, source, proof string,
 }
 
 type m2cHub struct {
-	mu           sync.Mutex
-	trace        []string
-	regReqs      []hubclient.SessionRequest
-	regFunc      func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
-	outsideFunc  func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
-	touchFunc    func(context.Context, hubclient.TouchRequest) (hubclient.TouchResponse, error)
-	filesFunc    func(context.Context, hubclient.TouchFilesRequest) (hubclient.TouchResponse, error)
-	endFunc      func(context.Context, string, int) error
-	reconcileFn  func(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error)
-	combinedFn   func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error)
-	scopedFn     func(context.Context, hubclient.ScopedRequest) (hubclient.CheckResponse, error)
-	scopedCombFn func(context.Context, hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error)
+	mu          sync.Mutex
+	trace       []string
+	regReqs     []hubclient.SessionRequest
+	regFunc     func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
+	outsideFunc func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
+	touchFunc   func(context.Context, hubclient.TouchRequest) (hubclient.TouchResponse, error)
+	filesFunc   func(context.Context, hubclient.TouchFilesRequest) (hubclient.TouchResponse, error)
+	endFunc     func(context.Context, string, int) error
+	reconcileFn func(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error)
+	combinedFn  func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error)
 }
 
 func (h *m2cHub) addTrace(entry string) {
@@ -145,24 +143,6 @@ func (h m2cCombinedHub) ReconcileSession(ctx context.Context, r hubclient.ShellS
 	h.addTrace(fmt.Sprintf("reconcile_session:gen=%d:retry=%d:end=%d:opt=%t", r.Generation, r.RetryGeneration, r.EndedThrough, r.SuccessionProof))
 	if h.combinedFn != nil {
 		return h.combinedFn(ctx, r)
-	}
-	return hubclient.ShellResponse{Session: m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)}, nil
-}
-
-type m2cScopedCombinedHub struct{ *m2cHub }
-
-func (h m2cScopedCombinedHub) ReconcileScoped(ctx context.Context, r hubclient.ScopedRequest) (hubclient.CheckResponse, error) {
-	h.addTrace(fmt.Sprintf("reconcile_scoped:id=%s:gen=%d", r.ExecutionID, r.Generation))
-	if h.scopedFn != nil {
-		return h.scopedFn(ctx, r)
-	}
-	return hubclient.CheckResponse{}, nil
-}
-
-func (h m2cScopedCombinedHub) ReconcileScopedSession(ctx context.Context, r hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error) {
-	h.addTrace(fmt.Sprintf("reconcile_scoped_session:gen=%d:retry=%d:end=%d:opt=%t", r.Generation, r.RetryGeneration, r.EndedThrough, r.SuccessionProof))
-	if h.scopedCombFn != nil {
-		return h.scopedCombFn(ctx, r)
 	}
 	return hubclient.ShellResponse{Session: m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)}, nil
 }
@@ -580,6 +560,77 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 	})
 }
 
+// lockTrace counts sessions-lock pauses on a clock that does not sleep. Windows stretches
+// Sleep(lockRetry), and an in-flight sleep cannot be interrupted (ADR 039). maxPauses is the
+// number of pauses the acquisitions under test may make. The next one panics: Run recovers
+// that panic and returns, so an unbounded retry fails in the test instead of spinning.
+type lockTrace struct {
+	pauses   []time.Duration
+	overflow atomic.Bool
+}
+
+func installLockTrace(m *fileMemory, maxPauses int) *lockTrace {
+	tr := &lockTrace{}
+	var ticks atomic.Int64
+	ticks.Store(time.Now().UnixNano())
+	m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
+	m.pause = func(d time.Duration) {
+		tr.pauses = append(tr.pauses, d)
+		if len(tr.pauses) > maxPauses {
+			tr.overflow.Store(true)
+			panic("lock retry continued past the acquisition budget")
+		}
+		ticks.Add(int64(d))
+	}
+	return tr
+}
+
+// assertExactLockBudgets requires each blocked acquireOnly to spend exactly hookLockBudget,
+// in pauses of at most lockRetry. hookLockBudget is a whole number of lockRetry steps, so a
+// fully blocked attempt pauses that many times and then stops.
+func assertExactLockBudgets(t *testing.T, tr *lockTrace, acquisitions int) {
+	t.Helper()
+	if tr.overflow.Load() {
+		t.Fatalf("lock retry continued past %d acquisitions", acquisitions)
+	}
+	if hookLockBudget%lockRetry != 0 {
+		t.Fatal("hookLockBudget is not a whole number of lockRetry pauses")
+	}
+	steps := int(hookLockBudget / lockRetry)
+	if len(tr.pauses) != acquisitions*steps {
+		t.Fatalf("lock pauses = %d, want %d acquisitions of %d pauses (%s each)", len(tr.pauses), acquisitions, steps, hookLockBudget)
+	}
+	for i := 0; i < acquisitions; i++ {
+		var sum time.Duration
+		for _, d := range tr.pauses[i*steps : (i+1)*steps] {
+			if d <= 0 || d > lockRetry {
+				t.Fatalf("acquisition %d pause %s, want a pause in (0, %s]", i+1, d, lockRetry)
+			}
+			sum += d
+		}
+		if sum != hookLockBudget {
+			t.Fatalf("acquisition %d spent %s, want %s", i+1, sum, hookLockBudget)
+		}
+	}
+}
+
+// noShellWallTimeout is a shell budget with no wall deadline. The caller is not testing
+// ShellDeadline. context.WithTimeout would still cancel a slow directory open and shrink
+// the next acquireOnly to a single try.
+func noShellWallTimeout(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithCancel(parent)
+}
+
+// pinnedSessions freezes the succession evidence clock at construction. A slow disk can
+// spend the 50ms full hold before a semantic assertion runs. A test that injects its own
+// mono replaces this freeze. The deadline still bounds retries measured on the clock (ADR 039).
+func pinnedSessions(getenv func(string) string) fileMemory {
+	m := sessionsFor(getenv)
+	frozen := time.Now()
+	m.mono = func() time.Time { return frozen }
+	return m
+}
+
 func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 	t.Run("fresh registration lock contention hits min(ctxDeadline, 50ms) and records silent", func(t *testing.T) {
 		root := gitRepo(t)
@@ -589,10 +640,58 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer release()
+		releaseLock := sync.OnceFunc(release)
+		// Release the file lock only after the goroutine has finished its later
+		// acquisition. A new fullHold is now+hookLockBudget on the jumped clock, so it
+		// still retries while this lock is held; releasing early would let it through.
+		t.Cleanup(releaseLock)
 
-		h := &m2cHub{}
+		// The first pause is toldRevision's acquireOnly, which is not inside the mandatory
+		// section. Hold that pause, then fire the 25ms deadline. The deadline is one
+		// lockRetry into the 50ms budget, so directory protection and a slow Sleep cannot
+		// decide which one wins.
 		start := time.Now()
+		var ticks atomic.Int64
+		ticks.Store(start.UnixNano())
+		var pauses atomic.Int64
+		var firstPause atomic.Int64
+		var overflow atomic.Bool
+		entered := make(chan struct{})
+		releasePause := make(chan struct{})
+		drained := make(chan struct{})
+		var stopPause sync.Once
+		var drainOnce sync.Once
+		unblock := func() { stopPause.Do(func() { close(releasePause) }) }
+		markDrained := func() { drainOnce.Do(func() { close(drained) }) }
+		t.Cleanup(func() {
+			unblock()
+			select {
+			case <-entered:
+				<-drained
+			default:
+			}
+		})
+		m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
+		m.pause = func(d time.Duration) {
+			n := pauses.Add(1)
+			if n == 1 {
+				firstPause.Store(int64(d))
+				close(entered)
+				<-releasePause
+				ticks.Store(start.Add(time.Hour).UnixNano())
+				return
+			}
+			if n > int64(hookLockBudget/lockRetry)+1 {
+				overflow.Store(true)
+				panic("lock retry continued past the acquisition budget")
+			}
+			ticks.Add(int64(d))
+			if n == int64(hookLockBudget/lockRetry)+1 {
+				markDrained()
+			}
+		}
+		var deadline atomic.Int64
+		h := &m2cHub{}
 		out := Runner{
 			ClientName: "claude", EventName: "SessionStart",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
@@ -600,40 +699,57 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			SuccessionEnabled: func(context.Context) bool { return true },
 			Deadline:          25 * time.Millisecond,
 			logAfter:          never,
+			after: func(d time.Duration) <-chan time.Time {
+				deadline.Store(int64(d))
+				fired := make(chan time.Time, 1)
+				go func() {
+					<-entered
+					fired <- time.Time{}
+				}()
+				return fired
+			},
 		}.Run()
-		elapsed := time.Since(start)
 		assertAllow(t, ClientClaude, out)
-		if elapsed > 200*time.Millisecond {
-			t.Fatalf("lock wait ignored bounded deadline: took %s", elapsed)
+		if time.Duration(deadline.Load()) != 25*time.Millisecond {
+			t.Fatalf("deadline = %s, want 25ms", time.Duration(deadline.Load()))
+		}
+		if overflow.Load() || pauses.Load() != 1 || time.Duration(firstPause.Load()) != lockRetry || lockRetry >= hookLockBudget {
+			t.Fatalf("deadline lost to the lock budget: pauses=%d first=%s overflow=%t", pauses.Load(), time.Duration(firstPause.Load()), overflow.Load())
 		}
 		if len(h.trace) != 0 {
 			t.Fatalf("lock-contended ON fresh registration called hub: %v", h.trace)
 		}
 		fails, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
-		if err != nil || len(fails) == 0 || fails[0].Degraded() || fails[0].Stage != "session" {
-			t.Fatalf("expected non-degraded mandatory silent failure, got %+v err=%v", fails, err)
+		if err != nil || len(fails) != 1 || fails[0].Degraded() || fails[0].Stage != "session" || fails[0].Error != "hook deadline exceeded" {
+			t.Fatalf("expected one non-degraded silent deadline failure, got %+v err=%v", fails, err)
 		}
+		unblock()
+		<-drained
+		releaseLock()
 	})
 
 	t.Run("OFF fresh SessionStart and PreToolUse lock contention hits acquireOnly and records silent", func(t *testing.T) {
+		// SessionStart and a shell read toldRevision and then preInspect. An edit's
+		// preInspect is the only acquisition. Each blocked acquireOnly spends hookLockBudget.
 		for _, tc := range []struct {
 			name, event, payloadStage string
+			acquisitions              int
 			makePayload               func(string) string
 		}{
 			{
-				name: "SessionStart", event: "SessionStart", payloadStage: "session",
+				name: "SessionStart", event: "SessionStart", payloadStage: "session", acquisitions: 2,
 				makePayload: func(r string) string {
 					return `{"session_id":"s1","cwd":` + quote(r) + `,"hook_event_name":"SessionStart"}`
 				},
 			},
 			{
-				name: "PreToolUse edit", event: "PreToolUse", payloadStage: "session",
+				name: "PreToolUse edit", event: "PreToolUse", payloadStage: "session", acquisitions: 1,
 				makePayload: func(r string) string {
 					return editPayload(ClientClaude, r)
 				},
 			},
 			{
-				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session",
+				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 2,
 				makePayload: func(r string) string {
 					return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"}}`, r)
 				},
@@ -643,6 +759,8 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				root := gitRepo(t)
 				getenv := failureEnv(t)
 				m := sessionsFor(getenv)
+				steps := int(hookLockBudget / lockRetry)
+				tr := installLockTrace(&m, tc.acquisitions*steps)
 				release, err := m.lock(time.Second)
 				if err != nil {
 					t.Fatal(err)
@@ -650,7 +768,6 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				defer release()
 
 				h := &m2cHub{}
-				start := time.Now()
 				out := Runner{
 					ClientName: "claude", EventName: tc.event,
 					Stdin: strings.NewReader(tc.makePayload(root)),
@@ -663,12 +780,10 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 					ShellDeadline: time.Second,
 					after:         never,
 					logAfter:      never,
+					shellTimeout:  noShellWallTimeout,
 				}.Run()
-				elapsed := time.Since(start)
 				assertAllow(t, ClientClaude, out)
-				if elapsed > 200*time.Millisecond {
-					t.Fatalf("OFF lock wait ignored bounded budget: took %s", elapsed)
-				}
+				assertExactLockBudgets(t, tr, tc.acquisitions)
 				if len(h.trace) != 0 {
 					t.Fatalf("OFF lock-contended fresh registration called hub: %v", h.trace)
 				}
@@ -869,7 +984,9 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
 	t.Run("exact SessionEnd ON publishes before EndExecution then forgets exact and cleans on success", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		// Pin the evidence clock so publication and Forget are not cut by the real
+		// 50ms hold on a slow machine.
+		m := pinnedSessions(getenv)
 		h := &m2cHub{}
 		var recBeforeEnd sessionproof.Record
 		var hadBeforeEnd bool
@@ -1091,7 +1208,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 1) Valid .ended=2 read, then generation read hits deadline inside inspectEvidenceDeadline.
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		now := time.Now()
 		var clock atomic.Int64
 		clock.Store(now.UnixNano())
@@ -1131,7 +1248,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 2) Damaged .ended in preInspectON vetoes without calling hub.
 		generationFileOpen = origOpen
 		getenv2 := failureEnv(t)
-		m2 := sessionsFor(getenv2)
+		m2 := pinnedSessions(getenv2)
 		if err := m2.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1154,7 +1271,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) Active .ended=2 + <hash>=2: SessionStart allowed with EndedThrough=2, Prompt refused locally.
 		getenv3 := failureEnv(t)
-		m3 := sessionsFor(getenv3)
+		m3 := pinnedSessions(getenv3)
 		m3.Remember("claude", "s1", 2)
 		m3.Forget("claude", "s1", 2)
 		if err := os.WriteFile(m3.name("claude", "s1"), []byte("2\n"), 0o600); err != nil {
@@ -1177,7 +1294,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3b) admitReply rejects hub returning generation <= active endedFloor.
 		geEndedReply := failureEnv(t)
-		mfEndedReply := sessionsFor(geEndedReply)
+		mfEndedReply := pinnedSessions(geEndedReply)
 		mfEndedReply.Remember("claude", "s1", 2)
 		mfEndedReply.Forget("claude", "s1", 2)
 		hEndedReply := &m2cHub{
@@ -1200,7 +1317,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		}
 
 		getenv4 := failureEnv(t)
-		m4 := sessionsFor(getenv4)
+		m4 := pinnedSessions(getenv4)
 		m4.Remember("claude", "s1", 2)
 		m4.Forget("claude", "s1", 2)
 		if err := os.WriteFile(m4.name("claude", "s1"), []byte("2\n"), 0o600); err != nil {
@@ -1223,7 +1340,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) D9 retry OFF when .ended becomes damaged during try 1 stops retry cleanly.
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		m.Remember("claude", "s1", 2)
 		h := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1243,7 +1360,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1b) D9 retry OFF when <hash> becomes damaged during try 1 hits preInspectOFF + retainGeneration(proofErr != nil).
 		ge1b := failureEnv(t)
-		m1b := sessionsFor(ge1b)
+		m1b := pinnedSessions(ge1b)
 		m1b.Remember("claude", "s1", 2)
 		h1b := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1268,7 +1385,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1c) Combined shell OFF returning lost below sentGen while <hash> became damaged preserves damaged proof in retainGeneration.
 		ge1c := failureEnv(t)
-		m1c := sessionsFor(ge1c)
+		m1c := pinnedSessions(ge1c)
 		m1c.Remember("claude", "s1", 2)
 		h1c := m2cCombinedHub{&m2cHub{
 			combinedFn: func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
@@ -1295,7 +1412,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 2) Row 2 OFF in preInspectOFF (confirmed .ended=2 + damaged <hash> -> silent + allow + zero RPCs).
 		getenv2 := failureEnv(t)
-		m2 := sessionsFor(getenv2)
+		m2 := pinnedSessions(getenv2)
 		if err := m2.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1322,7 +1439,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) Pre-end damaged <hash> under OFF exercises preInspectOFF + retainGeneration proofErr != nil.
 		getenv3 := failureEnv(t)
-		m3 := sessionsFor(getenv3)
+		m3 := pinnedSessions(getenv3)
 		if err := m3.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1381,7 +1498,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				ht := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1416,7 +1533,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 5) Direct Remember replaces expired .ended marker when current <= ended.
 		ge5 := failureEnv(t)
-		mf5 := sessionsFor(ge5)
+		mf5 := pinnedSessions(ge5)
 		old := time.Now().Add(-memoryAge - time.Hour)
 		if err := mf5.directory(); err != nil {
 			t.Fatal(err)
@@ -1444,7 +1561,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) Deadline after reading valid .ended=2 on hub error.
 		ge1 := failureEnv(t)
-		mf1 := sessionsFor(ge1)
+		mf1 := pinnedSessions(ge1)
 		now := time.Now()
 		var clock atomic.Int64
 		clock.Store(now.UnixNano())
@@ -1515,7 +1632,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				h := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1542,7 +1659,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) strictFloorRefusal under ON: proofless SessionStart over ended=2 receives lost highest_generation=1.
 		ge3 := failureEnv(t)
-		mf3 := sessionsFor(ge3)
+		mf3 := pinnedSessions(ge3)
 		mf3.Remember("claude", "s1", 2)
 		mf3.Forget("claude", "s1", 2)
 		_ = os.Remove(mf3.name("claude", "s1"))
@@ -1583,7 +1700,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) CandidateShimSuccession where PriorGeneration=2 ended via Forget(2) before finalAdmitAndPublish.
 		geShim := failureEnv(t)
-		mfShim := sessionsFor(geShim)
+		mfShim := pinnedSessions(geShim)
 		mfShim.Remember("claude", "s1", 3)
 		m2cWriteExact(t, mfShim, "claude", "s1", sessionproof.Record{
 			Version:          sessionproof.FormatVersion,
@@ -1665,7 +1782,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				h := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1704,7 +1821,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 				generationFileOpen = origGenOpen
 				exactRecordOpen = origExactOpen
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				now := time.Now()
 				var clock atomic.Int64
 				clock.Store(now.UnixNano())
@@ -1822,7 +1939,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) KindPrompt vetoed in finalAdmitAndPublish.
 		geP := failureEnv(t)
-		mfP := sessionsFor(geP)
+		mfP := pinnedSessions(geP)
 		Runner{
 			ClientName: "claude", EventName: "Prompt",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
@@ -1839,7 +1956,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 2) KindSessionEnd vetoed in finalAdmitAndPublish before EndExecution.
 		geE := failureEnv(t)
-		mfE := sessionsFor(geE)
+		mfE := pinnedSessions(geE)
 		hE := &m2cHub{regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 			mfE.Forget("claude", "s1", 1)
 			return m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true), nil
@@ -1857,7 +1974,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 3) OutsideGit Edit vetoed in finalAdmitAndPublish (both errEndedGeneration Deny and non-ended veto Allow).
 		for _, endedVeto := range []bool{true, false} {
 			geO := failureEnv(t)
-			mfO := sessionsFor(geO)
+			mfO := pinnedSessions(geO)
 			if err := mfO.directory(); err != nil {
 				t.Fatal(err)
 			}
@@ -1891,7 +2008,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 4) CursorStop calls r.register(...) -> vetoed in finalAdmitAndPublish.
 		interactiveCursor(t)
 		geC := failureEnv(t)
-		mfC := sessionsFor(geC)
+		mfC := pinnedSessions(geC)
 		Runner{
 			ClientName: "cursor", EventName: "stop",
 			Stdin: strings.NewReader(cursorStopPayload(root, 0)),
@@ -1911,7 +2028,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		for _, mode := range []string{"valid_ended", "expired_ended", "damaged_ended", "combined_veto"} {
 			t.Run(mode, func(t *testing.T) {
 				geS := failureEnv(t)
-				mfS := sessionsFor(geS)
+				mfS := pinnedSessions(geS)
 				mHub := &m2cHub{}
 				var hub Hub = mHub
 				switch mode {
@@ -1948,6 +2065,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 						return map[string]string{}, nil
 					},
 					ShellDeadline: time.Second, after: never, logAfter: never,
+					shellTimeout: noShellWallTimeout,
 				}.Run()
 				if (mode == "valid_ended" || mode == "combined_veto") && !strings.Contains(string(outS.Stdout), string(ActionDeny)) {
 					t.Fatalf("%s: expected PreToolUse Deny, got %s", mode, outS.Stdout)
@@ -2268,5 +2386,90 @@ func TestOFFRememberPrepareFailureIsSilentLikeV0115(t *testing.T) {
 		if name != wantName && name != wantAttention && name != sessionsLock {
 			t.Fatalf("unexpected file %q in sessions dir", name)
 		}
+	}
+}
+
+// A proof write that fails is observed before EndExecution. The hub end then
+// fails, so Forget never attempts the marker. Doctor still has the proof paths.
+func TestSessionEndObservesAProofWriteFailureWhenTheHubEndFails(t *testing.T) {
+	root := gitRepo(t)
+	getenv := failureEnv(t)
+	m := pinnedSessions(getenv)
+	oldExec := sessionproof.Record{
+		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+		Generation: 1, ExecutionID: m2cExecID(69),
+	}
+	m2cWriteExact(t, m, "claude", "s1", oldExec)
+	prefix := m.name("claude", "s1")
+	if err := os.WriteFile(prefix, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Refuse the exact record and the admitted generation. Unix also writes the
+	// hub's shell-scope capability through this seam after publication; that file
+	// is not proof, and Windows does not write it. An end-marker temp carries the
+	// same digits as the generation, so a Forget that ran would be a third refusal.
+	const admittedGen = "2"
+	var denied atomic.Int32
+	origRestrict := m.restrict
+	m.restrict = func(path string) error {
+		if path != m.dir {
+			if body, err := os.ReadFile(path); err == nil {
+				text := string(body)
+				if strings.Contains(text, `"origin":"hook"`) || strings.TrimSpace(text) == admittedGen {
+					denied.Add(1)
+					return errors.New("access denied")
+				}
+			}
+		}
+		if origRestrict != nil {
+			return origRestrict(path)
+		}
+		return nil
+	}
+
+	h := &m2cHub{
+		regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+			return m2cClassifiedSession(m2cExecID(70), 2, m2cExecID(69), "hook", "stale_retry", true), nil
+		},
+		endFunc: func(context.Context, string, int) error { return errors.New("hub down during EndExecution") },
+	}
+	out := Runner{
+		ClientName: "claude", EventName: "SessionEnd",
+		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+		Hub:               h,
+		Memory:            m,
+		Getenv:            getenv,
+		SuccessionEnabled: func(context.Context) bool { return true },
+		Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+		after:             never,
+		logAfter:          never,
+	}.Run()
+	assertAllow(t, ClientClaude, out)
+
+	obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10)
+	wantExec := SessionEvidenceWriteFailed + " at " + executionPath(prefix)
+	wantGen := SessionEvidenceWriteFailed + " at " + prefix
+	if err != nil || len(obs) != 2 || obs[0].Error != wantExec || obs[1].Error != wantGen {
+		t.Fatalf("observations=%+v err=%v; want %q and %q", obs, err, wantExec, wantGen)
+	}
+	fails, ferr := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
+	if ferr != nil || len(fails) != 1 || fails[0].Stage != "end" || fails[0].Error != "dependency failure (*errors.errorString)" {
+		t.Fatalf("hub end failure = %+v err=%v", fails, ferr)
+	}
+	if len(h.trace) != 2 || !strings.HasPrefix(h.trace[0], "register:") || !strings.HasPrefix(h.trace[1], "end:id="+m2cExecID(70)+":gen=2") {
+		t.Fatalf("trace = %v", h.trace)
+	}
+	if denied.Load() != 2 {
+		t.Fatalf("proof publication attempts = %d, want the exact record and the generation file", denied.Load())
+	}
+	if _, statErr := os.Stat(endedMarkerPath(prefix)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Forget wrote .ended after the hub end failed: %v", statErr)
+	}
+	if got, rerr := os.ReadFile(prefix); rerr != nil || string(got) != "1\n" {
+		t.Fatalf("generation file = %q, %v; want the original proof", got, rerr)
+	}
+	rec, ok := m2cReadExact(t, m, "claude", "s1")
+	if !ok || rec != oldExec {
+		t.Fatalf("exact record = %+v present=%v; want the original proof", rec, ok)
 	}
 }

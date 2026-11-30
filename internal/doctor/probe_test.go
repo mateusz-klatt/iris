@@ -504,6 +504,14 @@ func TestOldKimiIsNamedBeforeItsConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Doctor times --version at versionTimeout. The first CreateProcess of this
+	// newly built binary can exceed that on Windows while it is scanned. Run it
+	// once here so the timed call is not that first launch.
+	warm := exec.Command(bin, "--version")
+	warm.Env = append(os.Environ(), "IRIS_FAKE_STDOUT=0.38.0", "IRIS_FAKE_EXIT=0")
+	if out, warmErr := warm.Output(); warmErr != nil || strings.TrimSpace(string(out)) != "0.38.0" {
+		t.Fatalf("fake kimi warmup: %v %q", warmErr, out)
+	}
 	layout := emptyLayout(t)
 	layout.LookPath = func(name string) (string, error) {
 		if name == "kimi" {

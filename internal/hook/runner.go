@@ -89,6 +89,9 @@ type Runner struct {
 	// logAfter starts the failure log budget, as after starts the deadline. Tests that read the
 	// log pass one that never fires, so Run returns only once the entry is written.
 	logAfter func(time.Duration) <-chan time.Time
+	// openLog opens this run's failure and observation logs. Nil uses the process opener.
+	// A test sets it on the recorder it builds, so one blocked write cannot catch another's.
+	openLog func(string, int, os.FileMode) (logFile, error)
 	// configAfter starts the failure recorder's client.json read budget. Nil means time.After.
 	configAfter func(time.Duration) <-chan time.Time
 	// readConfig reads client.json for the failure recorder. Nil means os.ReadFile.
@@ -102,6 +105,10 @@ type Runner struct {
 	// the slot, before it is recorded, and with false before a later outcome waits for that
 	// record. Tests hold the first outcome there to pin the order a preemption could produce.
 	settling func(first bool)
+	// shellFinished is closed when a shell reconcile's worker returns. Nil in production:
+	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
+	// generation publish that follows a stalled breaker write.
+	shellFinished chan struct{}
 }
 
 // Run catches every failure, including panics, and always returns valid output
@@ -200,7 +207,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	if ev.Client == ClientAntigravity {
 		state.at("antigravity")
 	}
-	if out, ok := r.antigravityHook(ev, state.observe); ok {
+	if out, ok := r.antigravityHook(ctx, ev, state.observe); ok {
 		return r.finish(state, ev, out)
 	}
 	if ev.Client == ClientCodex && ev.Kind == KindPrompt {
