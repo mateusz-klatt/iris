@@ -580,28 +580,65 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 	})
 }
 
-// logicalLockClock makes sessions-lock retries advance a test clock instead of sleeping.
-// Windows stretches Sleep(lockRetry) past any tight wall-clock slack, and an in-flight
-// sleep cannot be interrupted (ADR 039). The budget is the time this clock records.
-func logicalLockClock(m *fileMemory) (spent func() (total, longest time.Duration)) {
+// lockTrace counts sessions-lock pauses on a clock that does not sleep. Windows stretches
+// Sleep(lockRetry), and an in-flight sleep cannot be interrupted (ADR 039). maxPauses is the
+// number of pauses the acquisitions under test may make. The next one panics: Run recovers
+// that panic and returns, so an unbounded retry fails in the test instead of spinning.
+type lockTrace struct {
+	pauses   []time.Duration
+	overflow atomic.Bool
+}
+
+func installLockTrace(m *fileMemory, maxPauses int) *lockTrace {
+	tr := &lockTrace{}
 	var ticks atomic.Int64
 	ticks.Store(time.Now().UnixNano())
-	var total atomic.Int64
-	var longest atomic.Int64
 	m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
 	m.pause = func(d time.Duration) {
-		total.Add(int64(d))
-		for {
-			old := longest.Load()
-			if int64(d) <= old || longest.CompareAndSwap(old, int64(d)) {
-				break
-			}
+		tr.pauses = append(tr.pauses, d)
+		if len(tr.pauses) > maxPauses {
+			tr.overflow.Store(true)
+			panic("lock retry continued past the acquisition budget")
 		}
 		ticks.Add(int64(d))
 	}
-	return func() (time.Duration, time.Duration) {
-		return time.Duration(total.Load()), time.Duration(longest.Load())
+	return tr
+}
+
+// assertExactLockBudgets requires each blocked acquireOnly to spend exactly hookLockBudget,
+// in pauses of at most lockRetry. hookLockBudget is a whole number of lockRetry steps, so a
+// fully blocked attempt pauses that many times and then stops.
+func assertExactLockBudgets(t *testing.T, tr *lockTrace, acquisitions int) {
+	t.Helper()
+	if tr.overflow.Load() {
+		t.Fatalf("lock retry continued past %d acquisitions", acquisitions)
 	}
+	if hookLockBudget%lockRetry != 0 {
+		t.Fatal("hookLockBudget is not a whole number of lockRetry pauses")
+	}
+	steps := int(hookLockBudget / lockRetry)
+	if len(tr.pauses) != acquisitions*steps {
+		t.Fatalf("lock pauses = %d, want %d acquisitions of %d pauses (%s each)", len(tr.pauses), acquisitions, steps, hookLockBudget)
+	}
+	for i := 0; i < acquisitions; i++ {
+		var sum time.Duration
+		for _, d := range tr.pauses[i*steps : (i+1)*steps] {
+			if d <= 0 || d > lockRetry {
+				t.Fatalf("acquisition %d pause %s, want a pause in (0, %s]", i+1, d, lockRetry)
+			}
+			sum += d
+		}
+		if sum != hookLockBudget {
+			t.Fatalf("acquisition %d spent %s, want %s", i+1, sum, hookLockBudget)
+		}
+	}
+}
+
+// noShellWallTimeout is a shell budget with no wall deadline. The caller is not testing
+// ShellDeadline. context.WithTimeout would still cancel a slow directory open and shrink
+// the next acquireOnly to a single try.
+func noShellWallTimeout(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithCancel(parent)
 }
 
 // pinnedSessions freezes the succession evidence clock at construction. A slow disk can
@@ -623,10 +660,58 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer release()
+		releaseLock := sync.OnceFunc(release)
+		// Release the file lock only after the goroutine has finished its later
+		// acquisition. A new fullHold is now+hookLockBudget on the jumped clock, so it
+		// still retries while this lock is held; releasing early would let it through.
+		t.Cleanup(releaseLock)
 
-		h := &m2cHub{}
+		// The first pause is toldRevision's acquireOnly, which is not inside the mandatory
+		// section. Hold that pause, then fire the 25ms deadline. The deadline is one
+		// lockRetry into the 50ms budget, so directory protection and a slow Sleep cannot
+		// decide which one wins.
 		start := time.Now()
+		var ticks atomic.Int64
+		ticks.Store(start.UnixNano())
+		var pauses atomic.Int64
+		var firstPause atomic.Int64
+		var overflow atomic.Bool
+		entered := make(chan struct{})
+		releasePause := make(chan struct{})
+		drained := make(chan struct{})
+		var stopPause sync.Once
+		var drainOnce sync.Once
+		unblock := func() { stopPause.Do(func() { close(releasePause) }) }
+		markDrained := func() { drainOnce.Do(func() { close(drained) }) }
+		t.Cleanup(func() {
+			unblock()
+			select {
+			case <-entered:
+				<-drained
+			default:
+			}
+		})
+		m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
+		m.pause = func(d time.Duration) {
+			n := pauses.Add(1)
+			if n == 1 {
+				firstPause.Store(int64(d))
+				close(entered)
+				<-releasePause
+				ticks.Store(start.Add(time.Hour).UnixNano())
+				return
+			}
+			if n > int64(hookLockBudget/lockRetry)+1 {
+				overflow.Store(true)
+				panic("lock retry continued past the acquisition budget")
+			}
+			ticks.Add(int64(d))
+			if n == int64(hookLockBudget/lockRetry)+1 {
+				markDrained()
+			}
+		}
+		var deadline atomic.Int64
+		h := &m2cHub{}
 		out := Runner{
 			ClientName: "claude", EventName: "SessionStart",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
@@ -634,43 +719,57 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			SuccessionEnabled: func(context.Context) bool { return true },
 			Deadline:          25 * time.Millisecond,
 			logAfter:          never,
+			after: func(d time.Duration) <-chan time.Time {
+				deadline.Store(int64(d))
+				fired := make(chan time.Time, 1)
+				go func() {
+					<-entered
+					fired <- time.Time{}
+				}()
+				return fired
+			},
 		}.Run()
-		elapsed := time.Since(start)
 		assertAllow(t, ClientClaude, out)
-		// The 25ms caller deadline ends the hook. The bound is the whole Run, so it
-		// includes directory protection and one in-flight lock retry that a deadline
-		// cannot interrupt (ADR 039). It is not a second, looser lock budget.
-		if elapsed > 200*time.Millisecond {
-			t.Fatalf("lock wait ignored bounded deadline: took %s", elapsed)
+		if time.Duration(deadline.Load()) != 25*time.Millisecond {
+			t.Fatalf("deadline = %s, want 25ms", time.Duration(deadline.Load()))
+		}
+		if overflow.Load() || pauses.Load() != 1 || time.Duration(firstPause.Load()) != lockRetry || lockRetry >= hookLockBudget {
+			t.Fatalf("deadline lost to the lock budget: pauses=%d first=%s overflow=%t", pauses.Load(), time.Duration(firstPause.Load()), overflow.Load())
 		}
 		if len(h.trace) != 0 {
 			t.Fatalf("lock-contended ON fresh registration called hub: %v", h.trace)
 		}
 		fails, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
-		if err != nil || len(fails) == 0 || fails[0].Degraded() || fails[0].Stage != "session" {
-			t.Fatalf("expected non-degraded mandatory silent failure, got %+v err=%v", fails, err)
+		if err != nil || len(fails) != 1 || fails[0].Degraded() || fails[0].Stage != "session" || fails[0].Error != "hook deadline exceeded" {
+			t.Fatalf("expected one non-degraded silent deadline failure, got %+v err=%v", fails, err)
 		}
+		unblock()
+		<-drained
+		releaseLock()
 	})
 
 	t.Run("OFF fresh SessionStart and PreToolUse lock contention hits acquireOnly and records silent", func(t *testing.T) {
+		// SessionStart and a shell read toldRevision and then preInspect. An edit's
+		// preInspect is the only acquisition. Each blocked acquireOnly spends hookLockBudget.
 		for _, tc := range []struct {
 			name, event, payloadStage string
+			acquisitions              int
 			makePayload               func(string) string
 		}{
 			{
-				name: "SessionStart", event: "SessionStart", payloadStage: "session",
+				name: "SessionStart", event: "SessionStart", payloadStage: "session", acquisitions: 2,
 				makePayload: func(r string) string {
 					return `{"session_id":"s1","cwd":` + quote(r) + `,"hook_event_name":"SessionStart"}`
 				},
 			},
 			{
-				name: "PreToolUse edit", event: "PreToolUse", payloadStage: "session",
+				name: "PreToolUse edit", event: "PreToolUse", payloadStage: "session", acquisitions: 1,
 				makePayload: func(r string) string {
 					return editPayload(ClientClaude, r)
 				},
 			},
 			{
-				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session",
+				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 2,
 				makePayload: func(r string) string {
 					return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"}}`, r)
 				},
@@ -680,7 +779,8 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				root := gitRepo(t)
 				getenv := failureEnv(t)
 				m := sessionsFor(getenv)
-				spent := logicalLockClock(&m)
+				steps := int(hookLockBudget / lockRetry)
+				tr := installLockTrace(&m, tc.acquisitions*steps)
 				release, err := m.lock(time.Second)
 				if err != nil {
 					t.Fatal(err)
@@ -700,15 +800,10 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 					ShellDeadline: time.Second,
 					after:         never,
 					logAfter:      never,
+					shellTimeout:  noShellWallTimeout,
 				}.Run()
-				total, longest := spent()
 				assertAllow(t, ClientClaude, out)
-				// after: never leaves no caller deadline, so each blocked acquisition
-				// spends exactly hookLockBudget. Several acquisitions in one hook each
-				// get a fresh budget; none sleeps longer than lockRetry.
-				if longest <= 0 || longest > lockRetry || total <= 0 || total%hookLockBudget != 0 {
-					t.Fatalf("OFF lock wait total %s longest pause %s, want a positive multiple of %s in pauses of at most %s", total, longest, hookLockBudget, lockRetry)
-				}
+				assertExactLockBudgets(t, tr, tc.acquisitions)
 				if len(h.trace) != 0 {
 					t.Fatalf("OFF lock-contended fresh registration called hub: %v", h.trace)
 				}
@@ -1988,6 +2083,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 						return map[string]string{}, nil
 					},
 					ShellDeadline: time.Second, after: never, logAfter: never,
+					shellTimeout: noShellWallTimeout,
 				}.Run()
 				if (mode == "valid_ended" || mode == "combined_veto") && !strings.Contains(string(outS.Stdout), string(ActionDeny)) {
 					t.Fatalf("%s: expected PreToolUse Deny, got %s", mode, outS.Stdout)

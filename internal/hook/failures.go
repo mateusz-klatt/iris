@@ -420,9 +420,13 @@ func (r Runner) recordEntries(entries ...Failure) {
 			client = "unknown"
 		}
 		now, event := time.Now().UTC(), boundedLabel(r.EventName)
+		open := r.openLog
+		if open == nil {
+			open = openFailureLog
+		}
 		for _, entry := range entries {
 			entry.Time, entry.Client, entry.Event = now, client, event
-			_ = appendFailure(token, entry)
+			_ = appendFailureOpen(open, token, entry)
 		}
 	}()
 	after := r.logAfter
@@ -481,6 +485,10 @@ func observedPath(tokenFile string) string {
 }
 
 func appendFailure(tokenFile string, entry Failure) error {
+	return appendFailureOpen(openFailureLog, tokenFile, entry)
+}
+
+func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tokenFile string, entry Failure) error {
 	path := failurePath(tokenFile)
 	if entry.Observed() {
 		path = observedPath(tokenFile)
@@ -493,7 +501,7 @@ func appendFailure(tokenFile string, entry Failure) error {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return errors.New("failure log is not a regular file")
 	}
-	f, err := openFailureLog(path, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := open(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}

@@ -89,6 +89,9 @@ type Runner struct {
 	// logAfter starts the failure log budget, as after starts the deadline. Tests that read the
 	// log pass one that never fires, so Run returns only once the entry is written.
 	logAfter func(time.Duration) <-chan time.Time
+	// openLog opens this run's failure and observation logs. Nil uses the process opener.
+	// A test sets it on the recorder it builds, so one blocked write cannot catch another's.
+	openLog func(string, int, os.FileMode) (logFile, error)
 	// configAfter starts the failure recorder's client.json read budget. Nil means time.After.
 	configAfter func(time.Duration) <-chan time.Time
 	// readConfig reads client.json for the failure recorder. Nil means os.ReadFile.

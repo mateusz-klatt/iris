@@ -32,18 +32,16 @@ func bindingEvidenceFiles(t *testing.T) (*hook.Sessions, string, string) {
 func bindingEvidenceFilesFor(t *testing.T, client string) (*hook.Sessions, string, string) {
 	t.Helper()
 	token := filepath.Join(t.TempDir(), "hub.token")
-	sessions := hook.NewSessions(token)
+	// A slow Windows CreateFile can spend the whole 50ms evidence hold before this
+	// uncontended read returns. The clock is fixed at construction, so a later inspection
+	// cannot race a write of it. The deadline still bounds retries measured on this clock
+	// (ADR 039). The observation log tries the file lock once; the nil wait returns only
+	// after that write finishes, so a reader cannot drop the line.
+	frozen := time.Now()
+	sessions := hook.NewTestSessions(token, func() time.Time { return frozen }, func(time.Duration) <-chan time.Time { return nil })
 	if err := sessions.Protect(); err != nil {
 		t.Fatal(err)
 	}
-	// A slow Windows CreateFile can spend the whole 50ms evidence hold before this
-	// uncontended read returns. Pin the clock so the hold stays open for the assertion.
-	// The deadline still bounds retries measured on this clock (ADR 039).
-	frozen := time.Now()
-	sessions.SetBudgetClock(func() time.Time { return frozen })
-	// The observation log tries the file lock once. Wait until that write finishes so a
-	// reader in the test cannot drop the line by holding the shared lock during the try.
-	sessions.SetRecordWait(func(time.Duration) <-chan time.Time { return nil })
 	snap, err := sessions.InspectEvidence(client, "native", time.Time{}, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -168,23 +166,24 @@ func TestCandidateAdmissionKeepsEarlierFloorsAndExactIdentityAfterPrune(t *testi
 }
 
 func TestCandidateAdmissionRefusesEvidenceLockContentionAndNamesDamage(t *testing.T) {
-	sessions, prefix, token := bindingEvidenceFiles(t)
-	r := &Resolver{Client: "claude", Evidence: sessions}
+	pinned, prefix, token := bindingEvidenceFiles(t)
+	r := &Resolver{Client: "claude", Evidence: pinned}
 	b := Bound{ExecutionID: admissionChildID, Generation: 3, SessionID: "native", Rung: 2, HookSeen: true}
-	// A frozen clock would retry the held lock forever. This attempt has to expire,
-	// so it uses the wall clock; the damage read below pins the clock again.
-	sessions.SetBudgetClock(nil)
-	unlock, err := sessions.Lock(time.Second)
+	// A frozen clock would retry the held lock forever. The contended attempt is a
+	// different Sessions on the same files, still on the wall clock. The pinned clock
+	// is never written while an inspection reads it.
+	live := hook.NewSessions(token)
+	unlock, err := live.Lock(time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.Evidence = live
 	err = r.admitCandidate(t.Context(), b, 0, true, true, true, sessionproof.Snapshot{})
 	unlock()
 	if !errors.Is(err, errMalformedGeneration) {
 		t.Fatalf("admitted while evidence lock was unavailable: %v", err)
 	}
-	frozen := time.Now()
-	sessions.SetBudgetClock(func() time.Time { return frozen })
+	r.Evidence = pinned
 	writeBindingEvidence(t, prefix+".execution", "corrupt")
 	if err := r.admitCandidate(t.Context(), b, 0, true, true, true, sessionproof.Snapshot{}); !errors.Is(err, errMalformedGeneration) {
 		t.Fatalf("admitted with damaged exact record: %v", err)

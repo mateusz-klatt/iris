@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
@@ -65,6 +66,27 @@ func (trace *kimiD3Trace) take() []kimiD3Request {
 	return requests
 }
 
+// pinKimiSessions replaces the watcher's session files and the told closure that captured
+// the previous value. clock nil is time.Now. The observation wait returns only after the
+// line is written when clock is non-nil; a wall-clock Sessions keeps the production wait.
+func pinKimiSessions(w *kimiOnce, token string, clock func() time.Time) {
+	var sessions *hook.Sessions
+	if clock == nil {
+		sessions = hook.NewSessions(token)
+	} else {
+		sessions = hook.NewTestSessions(token, clock, func(time.Duration) <-chan time.Time { return nil })
+	}
+	w.sessions = sessions
+	w.told = func(session string) (hook.ToldSnapshot, error) {
+		unlock, err := sessions.Lock(onceLockBudget)
+		if err != nil {
+			return hook.ToldSnapshot{}, err
+		}
+		defer unlock()
+		return sessions.Told("kimi", session)
+	}
+}
+
 func kimiD3Watcher(t *testing.T, url string, opted bool) (*onceRun, string, string) {
 	t.Helper()
 	load, dir := pinnedKimiConfig(t, url)
@@ -79,23 +101,26 @@ func kimiD3Watcher(t *testing.T, url string, opted bool) (*onceRun, string, stri
 	if !ok {
 		t.Fatal("watcher did not load pinned succession setting")
 	}
-	// InspectEvidence's 50ms hold starts before the file open. Pin the clock so a
-	// slow disk cannot turn a damaged proof into an untitled timeout. A held lock
-	// still has to expire, and that test clears this clock for the contended beat.
+	// InspectEvidence's 50ms hold starts before the file open. The clock is fixed on a
+	// new Sessions before any beat, so a slow disk cannot turn a damaged proof into an
+	// untitled timeout and nothing writes the clock while a beat reads it. A held lock
+	// still has to expire, and that test uses another Sessions on the wall clock.
 	frozen := time.Now()
-	w.sessions.SetBudgetClock(func() time.Time { return frozen })
-	w.sessions.SetRecordWait(func(time.Duration) <-chan time.Time { return nil })
+	pinKimiSessions(w, token, func() time.Time { return frozen })
 	// beat is called with a context that has no deadline, so a succession read would
-	// otherwise fail OFF after 25ms. Production run() already has onceLifetime.
-	// A context that has a deadline is passed through unchanged.
+	// otherwise fail OFF after configSuccessionBudget (25ms). Production run() already
+	// has onceLifetime. Under synctest that timer is virtual, so a finished local read
+	// cannot fail OFF. A context that already has a deadline is passed through.
 	origEnabled := w.successionEnabled
 	w.successionEnabled = func(ctx context.Context) bool {
 		if _, has := ctx.Deadline(); has {
 			return origEnabled(ctx)
 		}
-		wait, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		return origEnabled(wait)
+		var enabled bool
+		synctest.Test(t, func(*testing.T) {
+			enabled = origEnabled(context.Background())
+		})
+		return enabled
 	}
 	if w.successionEnabled(t.Context()) != opted {
 		t.Fatal("watcher did not load pinned succession setting")
@@ -385,19 +410,19 @@ func TestKimiWakeD3RetriesLegacyDamageAndLockContention(t *testing.T) {
 	o.target.Bound = binding.Bound{ExecutionID: kimiD3Execution, Generation: 3, HookSeen: true}
 	writeWakeProof(t, base, "3")
 	// The watcher pins the evidence clock. A frozen clock would retry this held
-	// lock forever, so the contended beat is measured on the wall clock.
-	o.w.sessions.SetBudgetClock(nil)
+	// lock forever, so the contended beat uses another Sessions on the wall clock.
+	pinned, pinnedTold := o.w.sessions, o.w.told
+	pinKimiSessions(o.w, token, nil)
 	unlock, err := o.w.sessions.Lock(time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, stop := o.beat(t.Context())
 	unlock()
+	o.w.sessions, o.w.told = pinned, pinnedTold
 	if stop || len(trace.take()) != 0 {
 		t.Fatalf("contended proof renewed or ended the watcher: %v %t", out, stop)
 	}
-	frozen := time.Now()
-	o.w.sessions.SetBudgetClock(func() time.Time { return frozen })
 	for _, file := range []struct{ suffix, clean string }{{"", "3"}, {".ended", "2"}} {
 		writeWakeProof(t, base+file.suffix, "damaged")
 		if out, stop = o.beat(t.Context()); stop || len(trace.take()) != 0 {

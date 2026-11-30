@@ -46,29 +46,36 @@ type Sessions struct {
 	memory      fileMemory
 	tokenPath   string
 	recordAfter func(time.Duration) <-chan time.Time
+	// openLog opens this recorder's failure and observation logs. Nil uses the process opener.
+	// It is set only while the Sessions is built, so a write cannot race the assignment.
+	openLog func(string, int, os.FileMode) (logFile, error)
 }
 
 // NewSessions locates the session files beside tokenPath without reading the token or creating
-// any files. It uses the same session names as the hooks.
+// any files. It uses the same session names as the hooks. The lock budget uses time.Now, and a
+// slow observation log never holds the caller past the failure-log budget.
 func NewSessions(tokenPath string) *Sessions {
 	return &Sessions{tokenPath: tokenPath, memory: fileMemory{
 		dir: filepath.Join(filepath.Dir(tokenPath), "sessions"), now: time.Now, restrict: config.OwnerOnly,
 	}}
 }
 
-// SetBudgetClock sets the monotonic clock the sessions lock budget is measured on.
-// Nil restores time.Now. Tests pin a clock so a slow disk does not spend the 50ms
-// budget while they assert admission results. The deadline still bounds retries and
-// waits measured on this clock (ADR 039).
-func (s *Sessions) SetBudgetClock(now func() time.Time) {
-	s.memory.mono = now
+// NewTestSessions is NewSessions with the evidence clock and the observation-log wait fixed
+// before the value is shared. A nil clock is time.Now. A nil record wait is the failure-log
+// budget, the same defaults NewSessions leaves unset. The deadline still bounds retries and
+// waits measured on the clock (ADR 039).
+func NewTestSessions(tokenPath string, clock func() time.Time, recordWait func(time.Duration) <-chan time.Time) *Sessions {
+	s := NewSessions(tokenPath)
+	s.memory.mono = clock
+	s.recordAfter = recordWait
+	return s
 }
 
-// SetRecordWait sets the clock that bounds ObserveRefusal and ObserveBindingRefusal.
-// A clock that never fires returns only after the line is written. Production leaves
-// it unset, so a slow log never holds the caller past the failure-log budget.
-func (s *Sessions) SetRecordWait(after func(time.Duration) <-chan time.Time) {
-	s.recordAfter = after
+// newTestSessionsOpen is NewTestSessions with the log opener fixed before the value is shared.
+func newTestSessionsOpen(tokenPath string, clock func() time.Time, recordWait func(time.Duration) <-chan time.Time, openLog func(string, int, os.FileMode) (logFile, error)) *Sessions {
+	s := NewTestSessions(tokenPath, clock, recordWait)
+	s.openLog = openLog
+	return s
 }
 
 // Dir returns the sessions directory containing the shared stable .lock file.
@@ -183,6 +190,7 @@ func (s *Sessions) observeBinding(client, observation string) {
 		ClientName: client, EventName: "bind",
 		Getenv:   func(key string) string { return env[key] },
 		logAfter: s.recordAfter,
+		openLog:  s.openLog,
 	}
 	recorder.record(stageObserved, observation, nil)
 }

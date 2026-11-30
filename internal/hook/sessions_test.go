@@ -12,6 +12,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
 func TestSessionsUsesTheHooksPathsWithoutReadingTheToken(t *testing.T) {
@@ -43,64 +44,81 @@ func TestSessionsUsesTheHooksPathsWithoutReadingTheToken(t *testing.T) {
 
 func TestSessionsBudgetClockIsTheEvidenceDeadline(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
-	s := NewSessions(token)
-	if err := s.Protect(); err != nil {
-		t.Fatal(err)
-	}
+	// The sessions directory is never created. An expired deadline returns before the
+	// stat, and a missing directory is an absent snapshot with no lock, so neither
+	// result waits on hookLockBudget or on how fast the disk answers.
 	frozen := time.Unix(1_700_000_000, 0)
-	s.SetBudgetClock(func() time.Time { return frozen })
+	s := NewTestSessions(token, func() time.Time { return frozen }, nil)
 	if _, err := s.InspectEvidence("claude", "s", frozen, true, false); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("pinned clock at the deadline = %v, want i/o timeout", err)
 	}
-	s.SetBudgetClock(nil)
-	snap, err := s.InspectEvidence("claude", "s", time.Now().Add(time.Minute), true, false)
-	if err != nil || snap.Generation != 0 {
-		t.Fatalf("cleared clock read = (%+v, %v), want an absent generation", snap, err)
+	// Strictly after the pinned clock and strictly before the wall clock.
+	deadline := frozen.Add(time.Second)
+	if !frozen.Before(deadline) || !deadline.Before(time.Now()) {
+		t.Fatalf("deadline %s is not between the pinned clock and the wall clock", deadline)
+	}
+	snap, err := s.InspectEvidence("claude", "s", deadline, true, false)
+	if err != nil || snap.Generation != 0 || snap.GenerationState != sessionproof.FileAbsent || snap.EndedState != sessionproof.FileAbsent || snap.RecordState != sessionproof.FileAbsent {
+		t.Fatalf("pinned clock before the deadline = (%+v, %v), want an absent snapshot", snap, err)
+	}
+	// A Sessions built with nothing set measures the same deadline on time.Now, which is
+	// already past it, so the outcome changes without writing the clock on a live value.
+	cleared := NewSessions(token)
+	if _, err := cleared.InspectEvidence("claude", "s", deadline, true, false); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("unset clock at a deadline already past the wall clock = %v, want i/o timeout", err)
+	}
+	if _, statErr := os.Stat(s.Dir()); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("evidence inspection created the sessions directory: %v", statErr)
 	}
 }
 
 func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
-	s := NewSessions(token)
-	if err := s.Protect(); err != nil {
-		t.Fatal(err)
-	}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	var once sync.Once
-	real := openFailureLog
-	t.Cleanup(func() { openFailureLog = real })
-	openFailureLog = func(path string, flag int, perm os.FileMode) (logFile, error) {
+	var opened sync.Once
+	var unblock sync.Once
+	releaseWrite := func() { unblock.Do(func() { close(release) }) }
+	s := newTestSessionsOpen(token, nil, func(time.Duration) <-chan time.Time { return nil }, func(path string, flag int, perm os.FileMode) (logFile, error) {
 		if strings.HasSuffix(path, "hook-observed.log") {
-			once.Do(func() {
+			opened.Do(func() {
 				close(started)
 				<-release
 			})
 		}
-		return real(path, flag, perm)
+		return openFailureLog(path, flag, perm)
+	})
+	if err := s.Protect(); err != nil {
+		t.Fatal(err)
 	}
-	s.SetRecordWait(func(time.Duration) <-chan time.Time { return nil })
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		s.ObserveRefusal("claude", "native", ".execution", true)
-		close(done)
 	}()
+	t.Cleanup(func() {
+		releaseWrite()
+		<-done
+	})
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("observation write did not start")
+	case <-done:
+		t.Fatal("ObserveRefusal returned before its observation file was opened")
 	}
 	select {
 	case <-done:
-		t.Fatal("ObserveRefusal returned while the observation write was still blocked")
+		t.Fatal("ObserveRefusal returned while its observation write was still blocked")
+	default:
+	}
+	// The nil wait ignores failureLogBudget. A recorder that still used the budget would
+	// have returned by now. A slow machine only lengthens this wait.
+	select {
+	case <-done:
+		t.Fatal("ObserveRefusal returned when the failure-log budget elapsed")
 	case <-time.After(failureLogBudget + 100*time.Millisecond):
 	}
-	close(release)
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("ObserveRefusal did not return after the observation write finished")
-	}
+	releaseWrite()
+	<-done
 	notes, err := ReadRecentObservations(token, 10)
 	want := DamagedGenerationProof + " at " + s.memory.name("claude", "native") + ".execution"
 	if err != nil || len(notes) != 1 || notes[0].Error != want || notes[0].Client != "claude" || notes[0].Event != "bind" {
