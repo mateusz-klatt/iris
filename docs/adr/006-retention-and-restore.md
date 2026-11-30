@@ -504,24 +504,33 @@ Execution handle.
 
 Retained Executions still count toward generation, end-floor and succession checks. For exact
 succession from an otherwise eligible lost Execution whose mailbox was retired, create the child
-with a freshly inserted Agent in the same repository. This amends mailbox preservation in
-ADR 038 and ADR 039 for a retired predecessor only. Allow a replay across that mailbox change
-only when the live child was created by exact succession as that predecessor's replacement.
-Use the recorded predecessor id and exact creation provenance to identify it, with the existing
-generation, process, repository and liveness checks. A replay returns that child and its new
-mailbox. Preserve existing Execution pruning and parent links.
+with a freshly inserted Agent in the same repository, zero claims and `hook_seen_ms = 0`. This
+amends ADR 038, ADR 039 and [architecture §5](../architecture.md#5-invariants-the-tests-must-prove)
+to allow this one mailbox divergence. Replay accepts that mailbox difference only for the live
+exact-succession child created as that retired predecessor's replacement. Use the recorded
+predecessor id and exact creation provenance to identify it, with the existing generation,
+process, repository and liveness checks. Replay returns that child and its new mailbox. Other
+divergences are refused. Preserve existing Execution pruning and parent links.
 
 Other participants and authorized console readers keep their existing access. An `acked` receipt
 remains accepted. With no live Execution of the old mailbox, no later Agent can mark that
 receipt `handled`. `iris admin forget --agent` remains an owner action with its existing
 mail-deleting semantics.
 
-**10. Empty repositories.** Remove a repository after at least 30 continuous days with no Agent
-mailboxes and no retained mail. A tombstone is historical attribution. Keep the repository while
-any sent or received mail or a receipt depends on it, including mail across repositories.
-Measure the interval from the emptiness timestamp persisted on the repository. Clear it when a
-mailbox or mail returns. Start the clock for an already empty legacy repository when emptiness is
-first recorded.
+**10. Empty repositories.** A repository is eligible for removal after at least 30 continuous
+days with no Agent mailboxes and no retained mail. Keep the repository while any sent or received
+mail or a receipt depends on it, including mail across repositories. Measure the interval from
+the emptiness timestamp persisted on the repository. Clear it when a mailbox or mail returns.
+A tombstone is historical attribution and does not reset the emptiness clock. Start the clock
+for an already empty legacy repository when emptiness is first recorded.
+
+Keep the repository while any `Agent` row still references it through the required foreign key
+`Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
+its Executions are gone. Within the sweep transaction, apply the existing pruning rules first,
+physically delete retired Agent rows once their last reference or retry dependency is gone, and
+only then delete eligible repositories with no Agent rows left. Defer repository deletion while
+an Agent remains. Attempting that deletion would violate the foreign key and roll back the
+whole sweep, including event pruning.
 
 Keep the repository while an Execution, claim, waiter or outstanding idempotency record still
 references it. Claims and waiters can name a repository from an Execution in another one
@@ -559,20 +568,24 @@ zero Agents from that backup. Zero retirements pass when the existing checks pas
 may bring back older records, and the hub can sweep them again when the restored evidence
 permits. A restore cannot replay later deletions or recover writes made after the snapshot.
 
-In the implementation PR, update `docs/deploy.md` to describe the eligibility rules, the
-new counts in `iris serve` and `iris admin restore-check`, and the pre-sweep backup behavior. The
-check changes only scratch. Rehearse on a copy of the pre-deploy backup before the first rollout
-and retain the original. If rolling back across the migration, restore the compatible pre-deploy
-backup using decision 7. Reverting the binary cannot undo a committed sweep.
+In the implementation PR, update architecture §5 to include the retired-predecessor exception
+for creation and replay. Update `docs/deploy.md` to describe the eligibility rules, the new counts
+in `iris serve` and `iris admin restore-check`, and the pre-sweep backup behavior. The check changes
+only scratch. Rehearse on a copy of the pre-deploy backup before the first rollout and retain the
+original. If rolling back across the migration, restore the compatible pre-deploy backup using
+decision 7. Reverting the binary cannot undo a committed sweep.
 
 Verify both 30-day boundaries with real store transactions. Migrate Agents whose newest
 retained Execution is ended, lost or absent. Prune the ended Execution and confirm its Agent
 still ages from migration time. Race the sweep against a new registration and new mail, and
 retain active and recovering sessions, unacknowledged deliveries, live claims and relevant
 succession history. Check that registration and exact succession can use a free slot without
-reviving a tombstone. Check that replay returns the same fresh mailbox and refuses an unrelated
-child in another mailbox. Rehearse a pre-migration backup with zero retirements and a later
-pre-sweep backup with eligible and protected records. Check mail, tombstone names, receipts,
-grant revocations and audit, along with referential integrity and the original backup bytes.
-Run the sweep again to verify it does no further Agent or repository cleanup without newly
-eligible records.
+reviving a tombstone. Check that the exact-succession child stays in the same repository and starts
+with zero claims and `hook_seen_ms = 0`. Check that replay returns that fresh mailbox and refuses
+a hook-created child in a different mailbox. Exercise a past-due empty repository whose last
+tombstone is still referenced by an Event. The sweep must commit unrelated pruning and keep the
+repository. Once the event can be pruned, remove the tombstone and repository in the same sweep.
+Rehearse a pre-migration backup with zero retirements and a later pre-sweep backup with eligible
+and protected records. Check mail, tombstone names, receipts, grant revocations and audit, along
+with referential integrity and the original backup bytes. Run the sweep again to verify it does
+no further Agent or repository cleanup without newly eligible records.
