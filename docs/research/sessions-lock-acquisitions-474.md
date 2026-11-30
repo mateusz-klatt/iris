@@ -54,3 +54,34 @@ also requires the wake file reads to hold the lock and directory protection to r
 
 These boundaries leave no compatible acquisition merge for the measured paths under #474's
 failure and RPC constraints. The audited candidate changes documentation only.
+
+## Windows benchmark control
+
+The Go sources at `27cf56d` and `c9f9f7f` are identical. The comparison measures
+run-to-run variation and verifies the acquisition map. Both copies used the #489
+scratch instrumentation with event counts added to the same mixed Claude workload
+with succession OFF. Each compiled test binary used the same 530-file sessions snapshot
+and `CGO_ENABLED=0`. The two binaries ran alternately for three pairs, with one
+SessionStart and 80 alternating prompt and edit hooks per worker. The reported
+p99 is the median of the three per-run p99s, in milliseconds. Acquisition ratios
+and timeouts use totals across all three runs. An earlier series was discarded
+because it fell within a possible overlap window with a separate stress run.
+
+| Workers | Base acquisitions/hooks | Audit acquisitions/hooks | Timeouts | Wait p99 (ms) | Hold p99 (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 852/243 = 3.506 | 852/243 = 3.506 | 0 → 0 | 0.634 → 0.654 | 1.633 → 1.611 |
+| 2 | 1584/486 = 3.259 | 1584/486 = 3.259 | 0 → 0 | 5.768 → 5.908 | 7.876 → 7.708 |
+| 4 | 3048/972 = 3.136 | 3048/972 = 3.136 | 0 → 0 | 11.154 → 9.549 | 9.356 → 7.396 |
+| 8 | 5976/1944 = 3.074 | 5976/1944 = 3.074 | 0 → 0 | 12.528 → 13.563 | 9.863 → 8.941 |
+
+| Workers | UserPromptSubmit acquisitions/hook | PreToolUse Edit acquisitions/hook | SessionStart acquisitions/hook |
+|---:|---:|---:|---:|
+| 1 | 4.000 → 4.000 | 3.000 → 3.000 | 4.000 → 4.000 |
+| 2 | 4.000 → 4.000 | 2.500 → 2.500 | 4.000 → 4.000 |
+| 4 | 4.000 → 4.000 | 2.250 → 2.250 | 4.000 → 4.000 |
+| 8 | 4.000 → 4.000 | 2.125 → 2.125 | 4.000 → 4.000 |
+
+The Edit workers target the same file. At higher concurrency, some receive a claim
+refusal and skip the attention acquisition. At one worker the Edit count is three.
+All acquisition ratios match between the builds, and neither build recorded a lock
+timeout. The wait and hold p99 differences occurred with identical hook code.
