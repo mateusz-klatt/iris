@@ -65,6 +65,9 @@ type LiveOptions struct {
 	// Timeout limits one client. Zero means the default.
 	Timeout time.Duration
 	Run     func(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error)
+	// prepare, when set, runs once the scratch repository exists and before
+	// approve. Tests plant a file the run must leave alone.
+	prepare func(repo string)
 }
 
 const liveTimeout = 3 * time.Minute
@@ -82,6 +85,10 @@ type liveClient struct {
 	// guard, when set, runs before the client and returns the clean-up that
 	// runs after it, which reports what it could not undo.
 	guard func(l integrate.Layout, repo string) func() string
+	// approve, when set, writes into the scratch repository before the client.
+	// An error is the run's detail and the client does not start. The scratch
+	// directory is removed afterwards, so approve leaves nothing to undo.
+	approve func(repo string) error
 }
 
 var liveClients = map[string]liveClient{
@@ -106,7 +113,17 @@ var liveClients = map[string]liveClient{
 	// the temporary directory, never one of the user's. Without it a headless
 	// cursor-agent prints "Workspace Trust Required" and exits 0 having run
 	// nothing (measured on holzera), so no hook could fire.
-	integrate.Cursor: {model: "auto", args: func(model, prompt string) []string {
+	// That trust does not approve an MCP call. Measured on macOS with
+	// cursor-agent 2026.11.22 in -p: a call without approval is rejected, and
+	// --approve-mcps alone is still rejected for each call. --force would
+	// allow the call and is not passed. cursorCLIAllow writes .cursor/cli.json
+	// in the scratch repository allowing exactly Mcp(iris:whoami), with an
+	// empty deny list. Mcp(plugin-iris-iris:whoami) does not match. The server
+	// key is "iris" because `iris integrate cursor` writes that key into
+	// Cursor's mcp.json. A user who renamed the key fails closed: whoami stays
+	// unapproved and the MCP row stays "no". An existing .cursor/cli.json is
+	// left untouched and the client is not started.
+	integrate.Cursor: {model: "auto", approve: cursorCLIAllow, args: func(model, prompt string) []string {
 		return []string{"-p", "--trust", "--model", model, prompt}
 	}},
 	integrate.Antigravity: {model: "gemini-3.8-flash-low", guard: agyWrite, args: func(model, prompt string) []string {
@@ -182,6 +199,15 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		return res
 	}
 	defer h.close()
+	if opt.prepare != nil {
+		opt.prepare(repo)
+	}
+	if spec.approve != nil {
+		if err := spec.approve(repo); err != nil {
+			res.Detail = err.Error()
+			return res
+		}
+	}
 	if spec.guard != nil {
 		undo := spec.guard(opt.Layout, repo)
 		defer func() {

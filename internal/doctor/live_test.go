@@ -44,6 +44,12 @@ var nonceInPrompt = regexp.MustCompile(`containing exactly ([0-9a-f]+) to`)
 // execution id, and the model writes the line and repeats the id.
 func fakeLiveClient(mode string, args []string) int {
 	cwd, _ := os.Getwd()
+	if report := os.Getenv("IRIS_FAKE_CURSOR_REPORT"); report != "" {
+		if err := reportCursorCLI(report, cwd); err != nil {
+			fmt.Print(err)
+			return 14
+		}
+	}
 	if mode == "fail" {
 		fmt.Print("the model is not available")
 		return 3
@@ -132,6 +138,19 @@ func fakeLiveClient(mode string, args []string) int {
 		return 9
 	}
 	return 0
+}
+
+// reportCursorCLI records the permission file the client saw. The scratch
+// directory is removed before the test can read it.
+func reportCursorCLI(report, cwd string) error {
+	body, err := os.ReadFile(filepath.Join(cwd, ".cursor", "cli.json"))
+	text := "absent\n" + cwd + "\n"
+	if err == nil {
+		text = string(body) + "\n--\n" + cwd + "\n"
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.WriteFile(report, []byte(text), 0o600)
 }
 
 func fakePlan(t *testing.T, mode string) LivePlan {

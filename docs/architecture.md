@@ -1390,8 +1390,18 @@ Every client runs on a named model, never its default, which can be expensive. C
 `--trust`, which trusts only
 the scratch repository doctor created. Without it, a headless `cursor-agent` prints "Workspace
 Trust Required" and exits 0 having run nothing. That is trust in a temporary directory Iris made,
-not a bypass of trust in the user's own workspaces. Output is per client binary, not per vendor, because the Cursor IDE and
-`cursor-agent` differ.
+not a bypass of trust in the user's own workspaces. Trust of that directory does not approve an
+MCP call. Measured on macOS with cursor-agent 2026.11.22 in `-p` print mode, a call without
+approval is rejected, and `--approve-mcps` alone is still rejected for each call. Doctor therefore
+writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, with
+`{"permissions":{"allow":["Mcp(iris:whoami)"],"deny":[]}}`, and only inside that scratch
+repository. The allow list is exactly `Mcp(iris:whoami)` and deny is empty.
+`Mcp(plugin-iris-iris:whoami)` does not match the server Cursor loads. The server key is `iris`
+because that is the key `iris integrate cursor` writes into Cursor's `mcp.json`. A user who
+renamed the key fails closed: the tool stays unapproved and the MCP row stays "no". When
+`.cursor/cli.json` already exists in the scratch repository, doctor does not run cursor-agent
+and leaves the file unchanged. The file is removed with the scratch repository. Output is per
+client binary, not per vendor, because the Cursor IDE and `cursor-agent` differ.
 
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at
