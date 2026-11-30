@@ -177,8 +177,11 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 	want := map[string]hint{
 		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true},
 		"inbox": {}, "send": {}, "claim": {}, "watch_ticket": {},
-		"ack":     {idempotent: true},
-		"release": {destructive: true, idempotent: true},
+		"ack":                     {idempotent: true},
+		"release":                 {destructive: true, idempotent: true},
+		"invite_claim_delegate":   {},
+		"accept_claim_parent":     {idempotent: true},
+		"release_delegate_claims": {destructive: true, idempotent: true},
 	}
 	for _, tool := range list.Tools {
 		a := tool.Annotations
