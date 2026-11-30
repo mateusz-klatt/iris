@@ -1495,8 +1495,10 @@ manual probe on the same host found the cause: `cursor-agent mcp enable` and `mc
 see the project server, but a `-p` run fails with "MCP server does not exist" (or "namespace
 not found" for a wildcard allow). Cursor's Windows print-mode runtime does not load the
 project `.cursor/mcp.json`, and no permission form changes that. The Windows Cursor MCP check
-is therefore a measured Cursor limitation; the hook, claim and edit checks are the Windows
-live criteria. [#501](https://github.com/mateusz-klatt/iris/issues/501)
+is therefore a measured Cursor limitation: in that measurement the hook, claim and edit
+checks passed, and the MCP check still fails the run, so `doctor --live` reports Cursor as
+failed on Windows until Cursor loads project servers in print mode.
+[#501](https://github.com/mateusz-klatt/iris/issues/501)
 When cursor-agent runs under Bash on Windows (`SHELL` pointing at bash, or a Git Bash parent
 process), Cursor's own bootstrap fails before any hook runs; Iris cannot fix that, and the
 live check cannot pass there. [#497](https://github.com/mateusz-klatt/iris/issues/497)
