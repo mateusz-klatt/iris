@@ -2387,10 +2387,9 @@ func TestOFFRememberPrepareFailureIsSilentLikeV0115(t *testing.T) {
 	}
 }
 
-// SessionEnd publishes proof before Forget. A failed end-marker write records that
-// path only. Proof temps denied here still run, and their failure is not a second
-// observation. The generation file and exact record stay as they were.
-func TestSessionEndFailedEndMarkerLeavesProofAndRecordsOnlyThatPath(t *testing.T) {
+// A proof write that fails is observed before EndExecution. The hub end then
+// fails, so Forget never attempts the marker. Doctor still has the proof paths.
+func TestSessionEndObservesAProofWriteFailureWhenTheHubEndFails(t *testing.T) {
 	root := gitRepo(t)
 	getenv := failureEnv(t)
 	m := pinnedSessions(getenv)
@@ -2403,12 +2402,22 @@ func TestSessionEndFailedEndMarkerLeavesProofAndRecordsOnlyThatPath(t *testing.T
 	if err := os.WriteFile(prefix, []byte("1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Refuse the exact record and the admitted generation. Unix also writes the
+	// hub's shell-scope capability through this seam after publication; that file
+	// is not proof, and Windows does not write it. An end-marker temp carries the
+	// same digits as the generation, so a Forget that ran would be a third refusal.
+	const admittedGen = "2"
 	var denied atomic.Int32
 	origRestrict := m.restrict
 	m.restrict = func(path string) error {
 		if path != m.dir {
-			denied.Add(1)
-			return errors.New("access denied")
+			if body, err := os.ReadFile(path); err == nil {
+				text := string(body)
+				if strings.Contains(text, `"origin":"hook"`) || strings.TrimSpace(text) == admittedGen {
+					denied.Add(1)
+					return errors.New("access denied")
+				}
+			}
 		}
 		if origRestrict != nil {
 			return origRestrict(path)
@@ -2420,6 +2429,7 @@ func TestSessionEndFailedEndMarkerLeavesProofAndRecordsOnlyThatPath(t *testing.T
 		regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 			return m2cClassifiedSession(m2cExecID(70), 2, m2cExecID(69), "hook", "stale_retry", true), nil
 		},
+		endFunc: func(context.Context, string, int) error { return errors.New("hub down during EndExecution") },
 	}
 	out := Runner{
 		ClientName: "claude", EventName: "SessionEnd",
@@ -2435,20 +2445,23 @@ func TestSessionEndFailedEndMarkerLeavesProofAndRecordsOnlyThatPath(t *testing.T
 	assertAllow(t, ClientClaude, out)
 
 	obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10)
-	want := SessionEvidenceWriteFailed + " at " + endedMarkerPath(prefix)
-	if err != nil || len(obs) != 1 || obs[0].Error != want {
-		t.Fatalf("observations=%+v err=%v want=%q", obs, err, want)
+	wantExec := SessionEvidenceWriteFailed + " at " + executionPath(prefix)
+	wantGen := SessionEvidenceWriteFailed + " at " + prefix
+	if err != nil || len(obs) != 2 || obs[0].Error != wantExec || obs[1].Error != wantGen {
+		t.Fatalf("observations=%+v err=%v; want %q and %q", obs, err, wantExec, wantGen)
 	}
 	fails, ferr := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
-	if ferr != nil || len(fails) != 0 {
-		t.Fatalf("failed end marker logged a failure: %+v err=%v", fails, ferr)
+	if ferr != nil || len(fails) != 1 || fails[0].Stage != "end" || fails[0].Error != "dependency failure (*errors.errorString)" {
+		t.Fatalf("hub end failure = %+v err=%v", fails, ferr)
 	}
 	if len(h.trace) != 2 || !strings.HasPrefix(h.trace[0], "register:") || !strings.HasPrefix(h.trace[1], "end:id="+m2cExecID(70)+":gen=2") {
-		t.Fatalf("unexpected repair RPC after failed end marker: %v", h.trace)
+		t.Fatalf("trace = %v", h.trace)
 	}
-	// .execution, the generation file, and the end marker each prepare a temp.
-	if denied.Load() < 3 {
-		t.Fatalf("proof publication was not attempted: %d temp denials", denied.Load())
+	if denied.Load() != 2 {
+		t.Fatalf("proof publication attempts = %d, want the exact record and the generation file", denied.Load())
+	}
+	if _, statErr := os.Stat(endedMarkerPath(prefix)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Forget wrote .ended after the hub end failed: %v", statErr)
 	}
 	if got, rerr := os.ReadFile(prefix); rerr != nil || string(got) != "1\n" {
 		t.Fatalf("generation file = %q, %v; want the original proof", got, rerr)

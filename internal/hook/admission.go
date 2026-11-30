@@ -522,10 +522,9 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 	// Mandatory admission checks are complete. Optional evidence writes may fail
 	// without blocking dependent tool/session actions or grading silent.
-	// SessionEnd publishes here, then Forget writes the end marker. A failed
-	// marker write records that path only (ADR 039). A proof write that misses
-	// this hold is unfinished work, so it is not a second observation.
-	reportProof := a.ev.Kind != KindSessionEnd
+	// SessionEnd publishes here, before EndExecution and the end marker. A failed
+	// proof write is still a write observation (ADR 039). The marker failure, when
+	// Forget reaches it, is recorded separately.
 	if a.classification.Kind != "" && a.classification.Kind != hubclient.CandidateShimSuccession {
 		wantExec := sessionproof.Record{
 			Version:     sessionproof.FormatVersion,
@@ -535,14 +534,14 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		}
 		if recState != sessionproof.FileValid || rec != wantExec {
 			if body, err := sessionproof.EncodeRecord(wantExec); err == nil {
-				if err := writeEvidenceFile(execPath, string(body), holdDeadline, a.files); err != nil && reportProof {
+				if err := writeEvidenceFile(execPath, string(body), holdDeadline, a.files); err != nil {
 					a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
 				}
 			}
 		}
 	}
 	if genState != sessionproof.FileValid || gen != a.admittedGen {
-		if err := writeEvidenceFile(prefix, strconv.Itoa(a.admittedGen), holdDeadline, a.files); err != nil && reportProof {
+		if err := writeEvidenceFile(prefix, strconv.Itoa(a.admittedGen), holdDeadline, a.files); err != nil {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
 		}
 	}
