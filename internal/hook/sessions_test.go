@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -73,6 +74,12 @@ func TestSessionsBudgetClockIsTheEvidenceDeadline(t *testing.T) {
 }
 
 func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testSessionsRecordWaitBlocksUntilTheObservationIsWritten(t)
+	})
+}
+
+func testSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -110,8 +117,9 @@ func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
 		t.Fatal("ObserveRefusal returned while its observation write was still blocked")
 	default:
 	}
-	// The nil wait ignores failureLogBudget. A recorder that still used the budget would
-	// have returned by now. A slow machine only lengthens this wait.
+	// The nil wait ignores failureLogBudget. Advance that budget on the virtual
+	// clock while the write is still blocked. A recorder that returned when the
+	// budget elapsed would close done before this select finishes.
 	select {
 	case <-done:
 		t.Fatal("ObserveRefusal returned when the failure-log budget elapsed")

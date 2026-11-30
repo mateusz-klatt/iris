@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/backup"
@@ -120,6 +121,12 @@ func endedFloorBindingSessionsOpen(token string, openLog func(string, int, os.Fi
 }
 
 func TestEndedFloorBindingSessionsWaitsForTheObservationWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testEndedFloorBindingSessionsWaitsForTheObservationWrite(t)
+	})
+}
+
+func testEndedFloorBindingSessionsWaitsForTheObservationWrite(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -157,6 +164,8 @@ func TestEndedFloorBindingSessionsWaitsForTheObservationWrite(t *testing.T) {
 		t.Fatal("ObserveBindingRefusal returned while its observation write was still blocked")
 	default:
 	}
+	// The nil wait ignores failureLogBudget. Advance that budget on the virtual
+	// clock while the write is still blocked.
 	select {
 	case <-done:
 		t.Fatal("ObserveBindingRefusal returned when the failure-log budget elapsed")
