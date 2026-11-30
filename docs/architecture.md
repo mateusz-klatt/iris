@@ -1397,8 +1397,11 @@ writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, with
 `{"permissions":{"allow":["Mcp(iris:whoami)"],"deny":[]}}`, and only inside that scratch
 repository. The allow list is exactly `Mcp(iris:whoami)` and deny is empty.
 `Mcp(plugin-iris-iris:whoami)` does not match the server Cursor loads. The server key is `iris`
-because that is the key `iris integrate cursor` writes into Cursor's `mcp.json`. A user who
-renamed the key fails closed: the tool stays unapproved and the MCP row stays "no". When
+because that is the key `iris integrate cursor` writes into Cursor's `mcp.json`. Doctor writes
+that key into the scratch repository, so a renamed key in the user's file does not by itself
+make the live MCP row "no". The live result verifies the scratch entry: the project command
+runs and `whoami` returns the scratch repository id. The offline check compares the user's
+files with what `iris integrate cursor` would write and reports that drift. When
 `.cursor/cli.json` already exists in the scratch repository, doctor does not run cursor-agent
 and leaves the file unchanged. The file is removed with the scratch repository. Output is per
 client binary, not per vendor, because the Cursor IDE and `cursor-agent` differ.
@@ -1420,20 +1423,49 @@ nor the global command starts; after enable, the project command starts and the 
 does not. Doctor writes that project file inside the scratch repository. Its `iris` server
 is this run's iris binary, with args `mcp --client cursor`, and `env` holding `IRIS_HUB_URL`
 and `IRIS_TOKEN_FILE` for the scratch hub. Those are the values the child receives. The
-server stays unloaded until `cursor-agent mcp enable iris`, which doctor runs with
-`CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and passes the same variable
-to the agent. The approval file is created there. `CURSOR_DATA_DIR` does not move
-`hooks.json` or the global `mcp.json`; those stay under the home directory's `.cursor`.
-The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`. The
-approval covers only this scratch repository. A global server whose key is not `iris` is
-a different server, and doctor cannot approve it.
+server stays unloaded until `cursor-agent mcp enable iris`. Doctor runs that command,
+and the agent, with `CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and
+`CURSOR_CONFIG_DIR` set to `<scratch>/cursor-config`. That config directory is a sibling
+of the scratch repository, so it is not the project's `.cursor`. `CURSOR_DATA_DIR` does
+not move `hooks.json`, `cli-config.json`, or the global `mcp.json`. Measured in
+cursor-agent 2026.11.22, `cli-config.json` is `<config dir>/cli-config.json`, and the
+config directory is `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`.
+Measured with `cursor-agent status` under those two variables: the file was created only
+in the scratch config directory, `~/.cursor` was unchanged, and the command stayed
+authenticated. On macOS the default credential store is the keychain, domain `cursor`.
+`AGENT_CLI_CREDENTIAL_STORE=file` reads `~/.cursor/auth.json`. Doctor does not set that
+variable and cannot move the keychain.
+
+The same binary loads the user MCP file from the home directory's `.cursor/mcp.json`.
+`CURSOR_CONFIG_DIR` does not move it. A project entry shadows only the same key, so other
+global servers still load, and doctor cannot stop them. `mcp enable iris` with no project
+`iris` entry exits 0 against the global server and writes no approval under
+`CURSOR_DATA_DIR` (measured). With the project entry the file is
+`<CURSOR_DATA_DIR>/projects/<slug>/mcp-approvals.json`, and each id is `iris-` plus a hash
+of the project path and the server config. Doctor does not start the agent unless that
+file is inside the scratch data directory and names an `iris-` id. A symlink is not
+accepted. The check does not stop a global server whose key is not `iris`.
+
+The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`.
+`LivePlans` resolves the binary with `LookPath` (`cursor-agent`, then `agent`) and both
+subprocesses pass that path to `os/exec`. Go does not run a `.cmd` or `.bat` through
+`cmd.exe`, so a Windows launcher that is a batch file fails both commands. Doctor does
+not add a second launcher. A live Cursor run on Windows whose resolved path is a batch
+file is a known limit.
 
 `.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
 symlink is not followed, including one whose target stays inside the root. Each file is
 opened with `O_EXCL` and mode 0600. An existing file is not opened, so it cannot be
 truncated. On Windows the directories receive the owner-only DACL from the token helper
 before anything is created in them: mode 0700 does not mean owner-only there. On Unix that
-helper does nothing and the mode bits are the protection.
+helper does nothing and the mode bits are the protection. The scratch directory that holds
+the hub token and database gets that same protection before either file is created: the
+DACL on Windows, and the mode 0700 from `MkdirTemp` on Unix, where the helper does nothing.
+If removing the directory fails, the result says so and is not ok: the token may still be
+on disk. That report does not prove a descendant has released the file. Both subprocesses
+set a one-second `WaitDelay`, so a descendant that keeps an output pipe open does not hold
+the run past that bound after the process exits or the context is cancelled. The delay
+does not stop the descendant.
 
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at
@@ -1447,8 +1479,9 @@ Each live run happens in a scratch repository under the temporary directory, wit
 an origin of `https://example.invalid/iris-doctor-live/<random>.git`, never in one of the user's
 repositories. The client talks to a hub that doctor starts in-process on loopback with its own
 database and token, through `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, which take precedence over any
-`client.json`. Both are deleted afterwards, so a client that passes its environment to its hook
-and its MCP server leaves no records on the configured hub, and nothing needs `forget`. Codex
+`client.json`. Both are deleted afterwards. A removal failure is part of the result, as above.
+A client that passes its environment to its hook and its MCP server leaves no records on the
+configured hub, and nothing needs `forget`. Codex
 filters its MCP servers' environment, so its integration names these variables in `env_vars`.
 Cursor's stdio server does not keep the process environment, as measured above. Without the
 project `env` block, `iris mcp` uses `client.json` and the scratch origin is recorded on the

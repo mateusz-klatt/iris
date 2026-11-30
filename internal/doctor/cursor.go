@@ -44,19 +44,6 @@ var cursorWriteBody = func(f *os.File, body []byte) error {
 	return err
 }
 
-// cursorMarshalString encodes one JSON string. Tests replace it.
-var cursorMarshalString = func(s string) ([]byte, error) { return json.Marshal(s) }
-
-// cursorCLIAllow writes the permission file inside the scratch repository.
-// An existing path is left untouched: the caller must not start cursor-agent,
-// and the file is never merged.
-func cursorCLIAllow(repo string) error {
-	return writeCursorTree(repo, []string{".cursor"}, []cursorScratchFile{{
-		name: filepath.Join(".cursor", "cli.json"),
-		body: []byte(cursorCLIBody),
-	}})
-}
-
 // cursorLiveFiles writes the permission file and a project MCP server that
 // names the scratch hub. cursor-agent 2026.11.22 keeps a short environment
 // for a stdio server (HOME, PATH, and the like) and does not copy
@@ -67,13 +54,9 @@ func cursorCLIAllow(repo string) error {
 // CURSOR_DATA_DIR; that command is separate, and this function only writes
 // the files. An existing path is left untouched and nothing else is written.
 func cursorLiveFiles(repo, command, hubURL, tokenFile string) error {
-	body, err := cursorMCPBody(command, hubURL, tokenFile)
-	if err != nil {
-		return cursorWriteErr(filepath.Join(repo, ".cursor", "mcp.json"), err)
-	}
 	return writeCursorTree(repo, []string{".cursor", cursorDataDir}, []cursorScratchFile{
 		{name: filepath.Join(".cursor", "cli.json"), body: []byte(cursorCLIBody)},
-		{name: filepath.Join(".cursor", "mcp.json"), body: body},
+		{name: filepath.Join(".cursor", "mcp.json"), body: cursorMCPBody(command, hubURL, tokenFile)},
 	})
 }
 
@@ -82,16 +65,28 @@ type cursorScratchFile struct {
 	body []byte
 }
 
-func cursorMCPBody(command, hubURL, tokenFile string) ([]byte, error) {
-	quoted := make([]string, 3)
-	for i, part := range []string{command, hubURL, tokenFile} {
-		b, err := cursorMarshalString(part)
-		if err != nil {
-			return nil, err
-		}
-		quoted[i] = string(b)
+// cursorMCPBody is the project server. Strings and slices of strings always
+// encode, so the marshal error is not a branch.
+func cursorMCPBody(command, hubURL, tokenFile string) []byte {
+	type server struct {
+		Command string            `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
 	}
-	return []byte(`{"mcpServers":{"iris":{"command":` + quoted[0] + `,"args":["mcp","--client","cursor"],"env":{"IRIS_HUB_URL":` + quoted[1] + `,"IRIS_TOKEN_FILE":` + quoted[2] + "}}}}\n"), nil
+	doc := struct {
+		MCPServers map[string]server `json:"mcpServers"`
+	}{MCPServers: map[string]server{
+		"iris": {
+			Command: command,
+			Args:    []string{"mcp", "--client", "cursor"},
+			Env: map[string]string{
+				"IRIS_HUB_URL":    hubURL,
+				"IRIS_TOKEN_FILE": tokenFile,
+			},
+		},
+	}}
+	body, _ := json.Marshal(doc)
+	return append(body, '\n')
 }
 
 // writeCursorTree creates each directory with os.Root, so a symlink cannot

@@ -11,7 +11,7 @@ import (
 
 func TestCursorPermissionFileIsOwnerOnly(t *testing.T) {
 	repo := t.TempDir()
-	if err := cursorCLIAllow(repo); err != nil {
+	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token"); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.Stat(filepath.Join(repo, ".cursor", "cli.json"))
@@ -53,7 +53,7 @@ func TestCursorAllowReportsAnUnwritableRepository(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	err := cursorCLIAllow(repo)
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
 	if err == nil || !strings.Contains(err.Error(), "could not write") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor", "cli.json")) {
 		t.Fatal(err)
 	}
