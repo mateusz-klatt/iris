@@ -455,7 +455,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mExp := m
 		mExp.mono = func() time.Time {
 			calls++
-			if calls == 9 {
+			if calls == 10 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -471,7 +471,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mExp2 := m
 		mExp2.mono = func() time.Time {
 			calls++
-			if calls == 15 {
+			if calls == 19 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -497,7 +497,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		calls = 0
 		mClean.mono = func() time.Time {
 			calls++
-			if calls == 14 {
+			if calls == 17 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -537,7 +537,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mForgetExp := mForget
 		mForgetExp.mono = func() time.Time {
 			calls++
-			if calls == 8 {
+			if calls == 9 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -556,7 +556,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		calls = 0
 		mForget.mono = func() time.Time {
 			calls++
-			if calls == 9 {
+			if calls == 10 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -572,15 +572,18 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		if err := os.Chtimes(mPrune.name("claude", "old"), old, old); err != nil {
 			t.Fatal(err)
 		}
-		calls = 0
-		mPrune.mono = func() time.Time {
-			calls++
-			if calls == 6 {
-				clock = clock.Add(hookLockBudget)
+		deadline := clock.Add(hookLockBudget)
+		cutoffRead := false
+		mPrune.now = func() time.Time {
+			if cutoffRead {
+				// The second wall-clock read stamps the granted lock.
+				clock = deadline
 			}
+			cutoffRead = true
 			return clock
 		}
-		if err := mPrune.pruneWithSuccession(clock.Add(hookLockBudget), true, nil); err != nil {
+		mPrune.mono = func() time.Time { return clock }
+		if err := mPrune.pruneWithSuccession(deadline, true, nil); err != nil {
 			t.Fatal(err)
 		}
 		if mPrune.Recall("claude", "old") != 1 {
@@ -1559,29 +1562,32 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 			_ = os.Chtimes(prefix2+".ended", old, old)
 		}
 		deadline := clock.Add(hookLockBudget)
-		// 1) Initial readEndMarkerDeadline expiry (call 6 inside underLockDeadline).
-		// 2) cleanupExpiredEnd expiry (call 10).
-		// 3) Re-read marker expiry after cleanupExpiredEnd (call 18).
-		// 4) readGenerationDeadline expiry (call 11 when cleanExpired=false).
-		// 5) readExactRecordDeadline expiry (call 14 when cleanExpired=false).
+		// Count deadline checks from the lock timestamp, after acquisition.
 		for _, tc := range []struct {
 			name         string
 			cleanExpired bool
 			expireAtCall int
 		}{
-			{"initial marker", true, 7},
-			{"during cleanup", true, 11},
-			{"post-cleanup reread", true, 21},
-			{"generation read", false, 11},
-			{"execution read", false, 14},
+			{"initial marker", true, 1},
+			{"during cleanup", true, 5},
+			{"post-cleanup reread", true, 15},
+			{"generation read", false, 5},
+			{"execution read", false, 8},
 		} {
 			writeExpired()
 			calls := 0
 			m := s.memory
+			held := false
+			m.now = func() time.Time {
+				held = true
+				return clock
+			}
 			m.mono = func() time.Time {
-				calls++
-				if calls == tc.expireAtCall {
-					return deadline
+				if held {
+					calls++
+					if calls == tc.expireAtCall {
+						return deadline
+					}
 				}
 				return clock
 			}
@@ -1750,7 +1756,7 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		deadline := clock.Add(hookLockBudget)
 		mRace.mono = func() time.Time {
 			calls++
-			if calls == 7 {
+			if calls == 8 {
 				return deadline
 			}
 			return clock

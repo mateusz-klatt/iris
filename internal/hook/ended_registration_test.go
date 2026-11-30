@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/backup"
@@ -297,60 +297,52 @@ func TestSessionStartChecksEndMarkerAgainBeforeUsingItsReply(t *testing.T) {
 }
 
 func TestRememberedGenerationRefusesDamageWhileWaitingForTheLock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newFileMemory(t)
-		m.Remember("claude", "s1", 1)
-		unlock, err := m.lock(hookLockBudget)
-		if err != nil {
-			t.Fatal(err)
-		}
-		result := make(chan error, 1)
-		go func() {
-			_, err := m.RecallGeneration("claude", "s1")
-			result <- err
-		}()
-		synctest.Wait()
-		writeErr := os.WriteFile(m.name("claude", "s1"), []byte("damaged"), 0o600)
-		unlock()
-		if writeErr != nil {
-			t.Fatal(writeErr)
-		}
-		if err := <-result; err != ErrInvalidGeneration {
-			t.Fatalf("a read started at G1 accepted damaged proof: %v", err)
-		}
-	})
+	m := newFileMemory(t)
+	m.Remember("claude", "s1", 1)
+	damageWhileWaitingForSessionsLock(t, &m, m.name("claude", "s1"))
+	if _, err := m.RecallGeneration("claude", "s1"); err != ErrInvalidGeneration {
+		t.Fatalf("a read started at G1 accepted damaged proof: %v", err)
+	}
 }
 
 func TestRegistrationProofRefusesMarkerDamagedWhileWaitingForLock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newFileMemory(t)
-		m.Remember("claude", "s1", 2)
-		unlock, err := m.lock(hookLockBudget)
-		if err != nil {
+	m := newFileMemory(t)
+	m.Remember("claude", "s1", 2)
+	marker := m.name("claude", "s1") + ".ended"
+	damageWhileWaitingForSessionsLock(t, &m, marker)
+	state := &runState{}
+	attempt := Runner{Memory: m}.newRegistrationAttempt(context.Background(), state, Event{Client: ClientClaude, SessionID: "s1", Kind: KindPrompt}, "session")
+	generation, endedThrough, err := attempt.preInspect(context.Background(), 0)
+	wantObservation := "damaged generation proof at " + marker // gitleaks:allow (a test observation token and path, not a credential)
+	if generation != 0 || endedThrough != 0 || err != errDamagedEndMarker || !slices.Equal(state.observations(), []string{wantObservation}) {
+		t.Fatalf("registration with newly damaged marker = generation %d, ended through %d, error %v, observations %v", generation, endedThrough, err, state.observations())
+	}
+}
+
+func damageWhileWaitingForSessionsLock(t *testing.T, m *fileMemory, path string) {
+	t.Helper()
+	unlock, err := m.lock(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	t.Cleanup(release)
+	clock := time.Now()
+	m.mono = func() time.Time { return clock }
+	contended := false
+	m.pause = func(time.Duration) {
+		if contended {
+			t.Fatal("sessions lock remained held after release")
+		}
+		contended = true
+		if err := os.WriteFile(path, []byte("damaged\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		type result struct {
-			generation, endedThrough int
-			err                      error
-			observations             []string
-		}
-		finished := make(chan result, 1)
-		state := &runState{}
-		go func() {
-			attempt := Runner{Memory: m}.newRegistrationAttempt(context.Background(), state, Event{Client: ClientClaude, SessionID: "s1", Kind: KindPrompt}, "session")
-			generation, endedThrough, err := attempt.preInspect(context.Background(), 0)
-			finished <- result{generation, endedThrough, err, state.observations()}
-		}()
-		synctest.Wait()
-		marker := m.name("claude", "s1") + ".ended"
-		if err := os.WriteFile(marker, []byte("damaged\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		unlock()
-		got := <-finished
-		wantObservation := "damaged generation proof at " + marker // gitleaks:allow (a test observation token and path, not a credential)
-		if got.generation != 0 || got.endedThrough != 0 || got.err != errDamagedEndMarker || !slices.Equal(got.observations, []string{wantObservation}) {
-			t.Fatalf("registration with newly damaged marker = %+v, want local refusal naming the marker", got)
+		release()
+	}
+	t.Cleanup(func() {
+		if !contended {
+			t.Error("evidence read did not wait for the sessions lock")
 		}
 	})
 }
