@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -211,19 +212,25 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	}
 
 	// Dynamic reload on the same Resolved reflects true <-> false <-> omitted without process restart.
-	// The no-deadline reload fails OFF after 25ms. That stall budget is what
-	// TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles asserts. Here the
-	// file has already been written, so the read waits on an explicit deadline instead
-	// of racing that budget under load.
+	// The no-deadline wrappers add configSuccessionBudget (25ms) and fail OFF when it elapses.
+	// That stall is what TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles asserts.
+	// synctest keeps the timer virtual, so a finished read of a file that is already written
+	// cannot fail OFF, and the wrappers themselves are what this block calls.
 	succession := func(resolved Resolved) bool {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		return resolved.SuccessionEnabledContext(ctx)
+		t.Helper()
+		var enabled bool
+		synctest.Test(t, func(*testing.T) {
+			enabled = resolved.SuccessionEnabled()
+		})
+		return enabled
 	}
 	envSuccession := func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		return e.SuccessionEnabledContext(ctx)
+		t.Helper()
+		var enabled bool
+		synctest.Test(t, func(*testing.T) {
+			enabled = e.SuccessionEnabled()
+		})
+		return enabled
 	}
 	if err := os.WriteFile(cfgPath, []byte(`{"hub_url":"https://hub.example","session_succession":false}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -247,6 +254,30 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	if succession(r) {
 		t.Fatal("dynamic reload stayed ON after key removal")
 	}
+
+	// The disk checks above call the wrappers, and so does an in-memory reader. A wrapper
+	// that returned false without reading would miss this true, and one that ignored the
+	// reader would see a missing client.json and also return false. The 25ms timer is virtual.
+	synctest.Test(t, func(t *testing.T) {
+		mem := EnvConfig{
+			DefaultTokenFile: filepath.Join(dir, "memory.token"),
+			Getenv:           func(string) string { return "" },
+			ReadFile: func(string) ([]byte, error) {
+				return []byte(`{"session_succession":true}`), nil
+			},
+		}
+		loaded := mem.Load()
+		if !loaded.SuccessionEnabled() || !mem.SuccessionEnabled() {
+			t.Fatal("in-memory session_succession: true disabled a SuccessionEnabled wrapper")
+		}
+		mem.ReadFile = func(string) ([]byte, error) {
+			return []byte(`{"session_succession":false}`), nil
+		}
+		loaded = mem.Load()
+		if loaded.SuccessionEnabled() || mem.SuccessionEnabled() {
+			t.Fatal("in-memory explicit false enabled a SuccessionEnabled wrapper")
+		}
+	})
 }
 
 func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T) {
