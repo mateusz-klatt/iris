@@ -259,7 +259,9 @@ The hub renews a live Execution and refuses recovery with `409 lost`. The shim r
 `POST /v1/sessions?process_bound=true` with a positive generation, `source:"shim"` and the
 client process tuple. The hub checks hook registration, the tuple and retained supersession
 history before renewing or resuming the Execution. Both shim and hub need this protocol
-support for the process check to apply across a restart.
+support for the process check to apply across a restart. Codex shims never send the query,
+and the hub ignores it for Codex Executions, so a Codex Execution recovers through the plain
+heartbeat.
 
 `POST /v1/executions/{id}/end` is a best-effort end of session. It takes `{"generation":1}`. With
 `"hand_over":"ex_..."` it first moves the Execution's agent's unacknowledged deliveries to the agent
