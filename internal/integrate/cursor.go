@@ -48,7 +48,8 @@ func (c cursorClient) Install(l Layout, _ Plugins) error {
 	}
 	return l.update(Cursor, files[1], func(existing []byte) ([]byte, error) {
 		return writeObject(existing, func(doc map[string]any) error {
-			mcpServers(doc, iris, Cursor)
+			server := mcpServers(doc, iris, Cursor)
+			server["env"] = map[string]string{"IRIS_EPHEMERAL": "${env:IRIS_EPHEMERAL}"}
 			return nil
 		})
 	})

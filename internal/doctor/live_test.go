@@ -584,8 +584,8 @@ func TestScratchRepoIsARepositoryOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestLiveEnvReplacesTheHubAndDropsTheParentSession(t *testing.T) {
-	env := liveEnv([]string{"PATH=/bin", "IRIS_HUB_URL=http://configured", "iris_token_file=/real", "IRIS_EXECUTION=ex_parent", "CLAUDE_CODE_SESSION_ID=parent", "COPILOT_AGENT_SESSION_ID=p", "GROK_SESSION_ID=p"}, "http://127.0.0.1:9", "/tmp/t")
+func TestLiveEnvReplacesTheHubAndDropsTheParentSessionAndEphemeralOptIn(t *testing.T) {
+	env := liveEnv([]string{"PATH=/bin", "IRIS_HUB_URL=http://configured", "iris_token_file=/real", "IRIS_EPHEMERAL=1", "IRIS_EXECUTION=ex_parent", "CLAUDE_CODE_SESSION_ID=parent", "COPILOT_AGENT_SESSION_ID=p", "GROK_SESSION_ID=p"}, "http://127.0.0.1:9", "/tmp/t")
 	want := []string{"PATH=/bin", "IRIS_HUB_URL=http://127.0.0.1:9", "IRIS_TOKEN_FILE=/tmp/t"}
 	if strings.Join(env, "\n") != strings.Join(want, "\n") {
 		t.Fatal(env)

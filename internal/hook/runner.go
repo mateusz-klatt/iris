@@ -732,6 +732,10 @@ func (r Runner) foreignRunner(sessionID string, requested Client, state *runStat
 }
 
 func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
+	// A launcher opts a throwaway checkout into the outside-git path for every hook event.
+	if r.Getenv != nil && r.Getenv("IRIS_EPHEMERAL") == "1" {
+		return gitinfo.Repo{}, gitinfo.ErrNotRepo
+	}
 	find := r.Find
 	if find == nil {
 		find = gitinfo.Find
