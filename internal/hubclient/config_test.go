@@ -211,26 +211,40 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	}
 
 	// Dynamic reload on the same Resolved reflects true <-> false <-> omitted without process restart.
+	// The no-deadline reload fails OFF after 25ms. That stall budget is what
+	// TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles asserts. Here the
+	// file has already been written, so the read waits on an explicit deadline instead
+	// of racing that budget under load.
+	succession := func(resolved Resolved) bool {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		return resolved.SuccessionEnabledContext(ctx)
+	}
+	envSuccession := func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		return e.SuccessionEnabledContext(ctx)
+	}
 	if err := os.WriteFile(cfgPath, []byte(`{"hub_url":"https://hub.example","session_succession":false}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r = e.Load()
-	if r.SuccessionEnabled() {
+	if succession(r) {
 		t.Fatal("explicit false enabled succession")
 	}
 	if err := os.WriteFile(cfgPath, []byte(`{"hub_url":"https://hub.example","session_succession":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !r.SuccessionEnabled() {
+	if !succession(r) {
 		t.Fatal("dynamic reload missed session_succession: true")
 	}
-	if !e.SuccessionEnabled() {
+	if !envSuccession() {
 		t.Fatal("EnvConfig.SuccessionEnabled missed session_succession: true")
 	}
 	if err := os.WriteFile(cfgPath, []byte(`{"hub_url":"https://hub.example"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r.SuccessionEnabled() {
+	if succession(r) {
 		t.Fatal("dynamic reload stayed ON after key removal")
 	}
 }

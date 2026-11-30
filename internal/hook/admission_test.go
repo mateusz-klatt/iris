@@ -580,6 +580,40 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 	})
 }
 
+// logicalLockClock makes sessions-lock retries advance a test clock instead of sleeping.
+// Windows stretches Sleep(lockRetry) past any tight wall-clock slack, and an in-flight
+// sleep cannot be interrupted (ADR 039). The budget is the time this clock records.
+func logicalLockClock(m *fileMemory) (spent func() (total, longest time.Duration)) {
+	var ticks atomic.Int64
+	ticks.Store(time.Now().UnixNano())
+	var total atomic.Int64
+	var longest atomic.Int64
+	m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
+	m.pause = func(d time.Duration) {
+		total.Add(int64(d))
+		for {
+			old := longest.Load()
+			if int64(d) <= old || longest.CompareAndSwap(old, int64(d)) {
+				break
+			}
+		}
+		ticks.Add(int64(d))
+	}
+	return func() (time.Duration, time.Duration) {
+		return time.Duration(total.Load()), time.Duration(longest.Load())
+	}
+}
+
+// pinnedSessions freezes the succession evidence clock at construction. A slow disk can
+// spend the 50ms full hold before a semantic assertion runs. A test that injects its own
+// mono replaces this freeze. The deadline still bounds retries measured on the clock (ADR 039).
+func pinnedSessions(getenv func(string) string) fileMemory {
+	m := sessionsFor(getenv)
+	frozen := time.Now()
+	m.mono = func() time.Time { return frozen }
+	return m
+}
+
 func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 	t.Run("fresh registration lock contention hits min(ctxDeadline, 50ms) and records silent", func(t *testing.T) {
 		root := gitRepo(t)
@@ -603,6 +637,9 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 		}.Run()
 		elapsed := time.Since(start)
 		assertAllow(t, ClientClaude, out)
+		// The 25ms caller deadline ends the hook. The bound is the whole Run, so it
+		// includes directory protection and one in-flight lock retry that a deadline
+		// cannot interrupt (ADR 039). It is not a second, looser lock budget.
 		if elapsed > 200*time.Millisecond {
 			t.Fatalf("lock wait ignored bounded deadline: took %s", elapsed)
 		}
@@ -643,6 +680,7 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				root := gitRepo(t)
 				getenv := failureEnv(t)
 				m := sessionsFor(getenv)
+				spent := logicalLockClock(&m)
 				release, err := m.lock(time.Second)
 				if err != nil {
 					t.Fatal(err)
@@ -650,7 +688,6 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				defer release()
 
 				h := &m2cHub{}
-				start := time.Now()
 				out := Runner{
 					ClientName: "claude", EventName: tc.event,
 					Stdin: strings.NewReader(tc.makePayload(root)),
@@ -664,10 +701,13 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 					after:         never,
 					logAfter:      never,
 				}.Run()
-				elapsed := time.Since(start)
+				total, longest := spent()
 				assertAllow(t, ClientClaude, out)
-				if elapsed > 200*time.Millisecond {
-					t.Fatalf("OFF lock wait ignored bounded budget: took %s", elapsed)
+				// after: never leaves no caller deadline, so each blocked acquisition
+				// spends exactly hookLockBudget. Several acquisitions in one hook each
+				// get a fresh budget; none sleeps longer than lockRetry.
+				if longest <= 0 || longest > lockRetry || total <= 0 || total%hookLockBudget != 0 {
+					t.Fatalf("OFF lock wait total %s longest pause %s, want a positive multiple of %s in pauses of at most %s", total, longest, hookLockBudget, lockRetry)
 				}
 				if len(h.trace) != 0 {
 					t.Fatalf("OFF lock-contended fresh registration called hub: %v", h.trace)
@@ -1091,7 +1131,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 1) Valid .ended=2 read, then generation read hits deadline inside inspectEvidenceDeadline.
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		now := time.Now()
 		var clock atomic.Int64
 		clock.Store(now.UnixNano())
@@ -1131,7 +1171,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 2) Damaged .ended in preInspectON vetoes without calling hub.
 		generationFileOpen = origOpen
 		getenv2 := failureEnv(t)
-		m2 := sessionsFor(getenv2)
+		m2 := pinnedSessions(getenv2)
 		if err := m2.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1154,7 +1194,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) Active .ended=2 + <hash>=2: SessionStart allowed with EndedThrough=2, Prompt refused locally.
 		getenv3 := failureEnv(t)
-		m3 := sessionsFor(getenv3)
+		m3 := pinnedSessions(getenv3)
 		m3.Remember("claude", "s1", 2)
 		m3.Forget("claude", "s1", 2)
 		if err := os.WriteFile(m3.name("claude", "s1"), []byte("2\n"), 0o600); err != nil {
@@ -1177,7 +1217,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3b) admitReply rejects hub returning generation <= active endedFloor.
 		geEndedReply := failureEnv(t)
-		mfEndedReply := sessionsFor(geEndedReply)
+		mfEndedReply := pinnedSessions(geEndedReply)
 		mfEndedReply.Remember("claude", "s1", 2)
 		mfEndedReply.Forget("claude", "s1", 2)
 		hEndedReply := &m2cHub{
@@ -1200,7 +1240,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		}
 
 		getenv4 := failureEnv(t)
-		m4 := sessionsFor(getenv4)
+		m4 := pinnedSessions(getenv4)
 		m4.Remember("claude", "s1", 2)
 		m4.Forget("claude", "s1", 2)
 		if err := os.WriteFile(m4.name("claude", "s1"), []byte("2\n"), 0o600); err != nil {
@@ -1223,7 +1263,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) D9 retry OFF when .ended becomes damaged during try 1 stops retry cleanly.
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		m.Remember("claude", "s1", 2)
 		h := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1243,7 +1283,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1b) D9 retry OFF when <hash> becomes damaged during try 1 hits preInspectOFF + retainGeneration(proofErr != nil).
 		ge1b := failureEnv(t)
-		m1b := sessionsFor(ge1b)
+		m1b := pinnedSessions(ge1b)
 		m1b.Remember("claude", "s1", 2)
 		h1b := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1268,7 +1308,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1c) Combined shell OFF returning lost below sentGen while <hash> became damaged preserves damaged proof in retainGeneration.
 		ge1c := failureEnv(t)
-		m1c := sessionsFor(ge1c)
+		m1c := pinnedSessions(ge1c)
 		m1c.Remember("claude", "s1", 2)
 		h1c := m2cCombinedHub{&m2cHub{
 			combinedFn: func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
@@ -1295,7 +1335,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 2) Row 2 OFF in preInspectOFF (confirmed .ended=2 + damaged <hash> -> silent + allow + zero RPCs).
 		getenv2 := failureEnv(t)
-		m2 := sessionsFor(getenv2)
+		m2 := pinnedSessions(getenv2)
 		if err := m2.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1322,7 +1362,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) Pre-end damaged <hash> under OFF exercises preInspectOFF + retainGeneration proofErr != nil.
 		getenv3 := failureEnv(t)
-		m3 := sessionsFor(getenv3)
+		m3 := pinnedSessions(getenv3)
 		if err := m3.directory(); err != nil {
 			t.Fatal(err)
 		}
@@ -1381,7 +1421,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				ht := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1416,7 +1456,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 5) Direct Remember replaces expired .ended marker when current <= ended.
 		ge5 := failureEnv(t)
-		mf5 := sessionsFor(ge5)
+		mf5 := pinnedSessions(ge5)
 		old := time.Now().Add(-memoryAge - time.Hour)
 		if err := mf5.directory(); err != nil {
 			t.Fatal(err)
@@ -1444,7 +1484,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) Deadline after reading valid .ended=2 on hub error.
 		ge1 := failureEnv(t)
-		mf1 := sessionsFor(ge1)
+		mf1 := pinnedSessions(ge1)
 		now := time.Now()
 		var clock atomic.Int64
 		clock.Store(now.UnixNano())
@@ -1515,7 +1555,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				h := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1542,7 +1582,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 3) strictFloorRefusal under ON: proofless SessionStart over ended=2 receives lost highest_generation=1.
 		ge3 := failureEnv(t)
-		mf3 := sessionsFor(ge3)
+		mf3 := pinnedSessions(ge3)
 		mf3.Remember("claude", "s1", 2)
 		mf3.Forget("claude", "s1", 2)
 		_ = os.Remove(mf3.name("claude", "s1"))
@@ -1583,7 +1623,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) CandidateShimSuccession where PriorGeneration=2 ended via Forget(2) before finalAdmitAndPublish.
 		geShim := failureEnv(t)
-		mfShim := sessionsFor(geShim)
+		mfShim := pinnedSessions(geShim)
 		mfShim.Remember("claude", "s1", 3)
 		m2cWriteExact(t, mfShim, "claude", "s1", sessionproof.Record{
 			Version:          sessionproof.FormatVersion,
@@ -1665,7 +1705,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				mf.Remember("claude", "s1", 3)
 				h := &m2cHub{
 					regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -1704,7 +1744,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 				generationFileOpen = origGenOpen
 				exactRecordOpen = origExactOpen
 				ge := failureEnv(t)
-				mf := sessionsFor(ge)
+				mf := pinnedSessions(ge)
 				now := time.Now()
 				var clock atomic.Int64
 				clock.Store(now.UnixNano())
@@ -1822,7 +1862,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 1) KindPrompt vetoed in finalAdmitAndPublish.
 		geP := failureEnv(t)
-		mfP := sessionsFor(geP)
+		mfP := pinnedSessions(geP)
 		Runner{
 			ClientName: "claude", EventName: "Prompt",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
@@ -1839,7 +1879,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 
 		// 2) KindSessionEnd vetoed in finalAdmitAndPublish before EndExecution.
 		geE := failureEnv(t)
-		mfE := sessionsFor(geE)
+		mfE := pinnedSessions(geE)
 		hE := &m2cHub{regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 			mfE.Forget("claude", "s1", 1)
 			return m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true), nil
@@ -1857,7 +1897,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 3) OutsideGit Edit vetoed in finalAdmitAndPublish (both errEndedGeneration Deny and non-ended veto Allow).
 		for _, endedVeto := range []bool{true, false} {
 			geO := failureEnv(t)
-			mfO := sessionsFor(geO)
+			mfO := pinnedSessions(geO)
 			if err := mfO.directory(); err != nil {
 				t.Fatal(err)
 			}
@@ -1891,7 +1931,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		// 4) CursorStop calls r.register(...) -> vetoed in finalAdmitAndPublish.
 		interactiveCursor(t)
 		geC := failureEnv(t)
-		mfC := sessionsFor(geC)
+		mfC := pinnedSessions(geC)
 		Runner{
 			ClientName: "cursor", EventName: "stop",
 			Stdin: strings.NewReader(cursorStopPayload(root, 0)),
@@ -1911,7 +1951,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		for _, mode := range []string{"valid_ended", "expired_ended", "damaged_ended", "combined_veto"} {
 			t.Run(mode, func(t *testing.T) {
 				geS := failureEnv(t)
-				mfS := sessionsFor(geS)
+				mfS := pinnedSessions(geS)
 				mHub := &m2cHub{}
 				var hub Hub = mHub
 				switch mode {

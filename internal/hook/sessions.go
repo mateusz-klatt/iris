@@ -43,8 +43,9 @@ func damagedGenerationObservation(path string) string { return DamagedGeneration
 // Sessions shares the hooks' session paths and lock with a wake runner. Only hooks write told
 // state and consume wakes; a runner may read told state to decide whether a wake is still due.
 type Sessions struct {
-	memory    fileMemory
-	tokenPath string
+	memory      fileMemory
+	tokenPath   string
+	recordAfter func(time.Duration) <-chan time.Time
 }
 
 // NewSessions locates the session files beside tokenPath without reading the token or creating
@@ -53,6 +54,21 @@ func NewSessions(tokenPath string) *Sessions {
 	return &Sessions{tokenPath: tokenPath, memory: fileMemory{
 		dir: filepath.Join(filepath.Dir(tokenPath), "sessions"), now: time.Now, restrict: config.OwnerOnly,
 	}}
+}
+
+// SetBudgetClock sets the monotonic clock the sessions lock budget is measured on.
+// Nil restores time.Now. Tests pin a clock so a slow disk does not spend the 50ms
+// budget while they assert admission results. The deadline still bounds retries and
+// waits measured on this clock (ADR 039).
+func (s *Sessions) SetBudgetClock(now func() time.Time) {
+	s.memory.mono = now
+}
+
+// SetRecordWait sets the clock that bounds ObserveRefusal and ObserveBindingRefusal.
+// A clock that never fires returns only after the line is written. Production leaves
+// it unset, so a slow log never holds the caller past the failure-log budget.
+func (s *Sessions) SetRecordWait(after func(time.Duration) <-chan time.Time) {
+	s.recordAfter = after
 }
 
 // Dir returns the sessions directory containing the shared stable .lock file.
@@ -163,6 +179,10 @@ func (s *Sessions) ObserveRefusal(client, session, suffix string, damaged bool) 
 
 func (s *Sessions) observeBinding(client, observation string) {
 	env := map[string]string{"IRIS_TOKEN_FILE": s.tokenPath}
-	recorder := Runner{ClientName: client, EventName: "bind", Getenv: func(key string) string { return env[key] }}
+	recorder := Runner{
+		ClientName: client, EventName: "bind",
+		Getenv:   func(key string) string { return env[key] },
+		logAfter: s.recordAfter,
+	}
 	recorder.record(stageObserved, observation, nil)
 }

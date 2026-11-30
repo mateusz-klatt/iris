@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +38,73 @@ func TestSessionsUsesTheHooksPathsWithoutReadingTheToken(t *testing.T) {
 	}
 	if WakeVersion != 1 || SecondNoteAfter != 10*time.Minute {
 		t.Fatal("the shared constants diverge from the hook format or second-note wait")
+	}
+}
+
+func TestSessionsBudgetClockIsTheEvidenceDeadline(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "hub.token")
+	s := NewSessions(token)
+	if err := s.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	frozen := time.Unix(1_700_000_000, 0)
+	s.SetBudgetClock(func() time.Time { return frozen })
+	if _, err := s.InspectEvidence("claude", "s", frozen, true, false); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("pinned clock at the deadline = %v, want i/o timeout", err)
+	}
+	s.SetBudgetClock(nil)
+	snap, err := s.InspectEvidence("claude", "s", time.Now().Add(time.Minute), true, false)
+	if err != nil || snap.Generation != 0 {
+		t.Fatalf("cleared clock read = (%+v, %v), want an absent generation", snap, err)
+	}
+}
+
+func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "hub.token")
+	s := NewSessions(token)
+	if err := s.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	real := openFailureLog
+	t.Cleanup(func() { openFailureLog = real })
+	openFailureLog = func(path string, flag int, perm os.FileMode) (logFile, error) {
+		if strings.HasSuffix(path, "hook-observed.log") {
+			once.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		return real(path, flag, perm)
+	}
+	s.SetRecordWait(func(time.Duration) <-chan time.Time { return nil })
+	done := make(chan struct{})
+	go func() {
+		s.ObserveRefusal("claude", "native", ".execution", true)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("observation write did not start")
+	}
+	select {
+	case <-done:
+		t.Fatal("ObserveRefusal returned while the observation write was still blocked")
+	case <-time.After(failureLogBudget + 100*time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("ObserveRefusal did not return after the observation write finished")
+	}
+	notes, err := ReadRecentObservations(token, 10)
+	want := DamagedGenerationProof + " at " + s.memory.name("claude", "native") + ".execution"
+	if err != nil || len(notes) != 1 || notes[0].Error != want || notes[0].Client != "claude" || notes[0].Event != "bind" {
+		t.Fatalf("observations = %+v, %v; want %q", notes, err, want)
 	}
 }
 
