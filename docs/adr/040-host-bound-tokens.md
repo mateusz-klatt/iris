@@ -1,10 +1,10 @@
 # ADR 040 — Bind host tokens to their host
 
-Status: accepted by the owner on 2026-11-25. Enforcement stays off until the owner switches it
-on, as described below.
+Status: accepted by the owner on 2026-11-25. Existing deployments keep legacy access until the
+owner switches it off. Newly bound tokens enforce their host scope from issuance.
 
-The owner agreed to address [issue #442](https://github.com/mateusz-klatt/iris/issues/442)
-on 2026-11-25. This proposal is for the owner's acceptance before implementation.
+The [#442 implementation design](../host-bound-token-enforcement.md) specifies the route checks,
+compatibility observations, rollout gates and remaining owner decisions.
 
 ## In short
 
@@ -183,12 +183,12 @@ inadmissible in enforced mode even if a NULL row reaches authentication.
   [internal/hub/tokens.go:101–134](../../internal/hub/tokens.go#L101-L134).
 - With ADR 039 stage 1b in place, `POST /v1/sessions/succeed/exact` is the only
   succession endpoint. Check the authenticated host before proof arbitration or
-  replay. Keep owned create and replay semantics and carry over the proof
-  mismatch assertions from the stage 1a test
-  [TestHTTPSucceedRouteTwoValidHostTokens](../../internal/hub/succession_test.go#L405-L408).
-  Replace its attribution-only cross-host success pin with refusal, and check
-  own-host creation and replay with two different labels for that host.
-  [internal/hub/succession_test.go:458–495](../../internal/hub/succession_test.go#L458-L495).
+  replay. Keep owned create and replay semantics and the proof mismatch
+  assertions in [TestHTTPSucceedRouteTwoValidHostTokens](../../internal/hub/succession_test.go#L418-L507).
+  Keep its attribution-only cross-host success case for legacy compatibility.
+  Require refusal for bound foreign callers, and check own-host create and
+  replay with two different labels for that host.
+  [internal/hub/succession_test.go:471–507](../../internal/hub/succession_test.go#L471-L507).
 
 Use the existing HTTP 401 `unauthorized` envelope for a bearer unusable for the
 acting host. Add an allowlisted `details.reason` of `host_mismatch` or
@@ -515,9 +515,9 @@ advance independently of domain state.
 
 ## Effort and sequencing
 
-Implement after owner acceptance. Land ADR 039 stage 1b first so this change can
-test the final succession route and error behavior. It needs no ADR 040 schema
-or client setting to ship. Budget 3–4 engineering days for migration, issuance,
+Implement after owner acceptance of the linked design. ADR 039 stage 1b's exact
+route is already on the design's base. Use it for succession checks and keep the
+retired route regression. Budget 3–4 engineering days for migration, issuance,
 owner diagnostics and the authorization matrix, 3–4 for setup, the pinned wake
 configuration, owner commands and doctor, 2–3 for startup and offline restore
 policy and scratch hubs, and 2–3 for verification, release-binary rehearsals
