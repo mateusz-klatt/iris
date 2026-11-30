@@ -1490,12 +1490,16 @@ under `~/.cursor` had the same contents before and after each run.
 
 On native Windows on 2026-11-30, with Iris `ed17d23`, cursor-agent 2026.11.22 and `SHELL`
 unset, the hook, claim and edit checks passed, and doctor found the scratch approval file.
-The agent hung on the `iris-doctor-<hex>` server's `whoami` call until doctor's timeout.
-The Windows Cursor MCP check remains a measured, unresolved limit. The cause is unverified.
-The follow-up issue tracks the Windows permission or tool-name form for hyphenated server
-names and possible interference from an installed Iris Cursor plugin.
-With Bash as the shell on Windows, the live check cannot pass while `iris install` writes
-PowerShell hook commands for Cursor to run under Bash. [#497](https://github.com/mateusz-klatt/iris/issues/497)
+The agent retried the `iris-doctor-<hex>` server's `whoami` call until doctor's timeout. A
+manual probe on the same host found the cause: `cursor-agent mcp enable` and `mcp list-tools`
+see the project server, but a `-p` run fails with "MCP server does not exist" (or "namespace
+not found" for a wildcard allow). Cursor's Windows print-mode runtime does not load the
+project `.cursor/mcp.json`, and no permission form changes that. The Windows Cursor MCP check
+is therefore a measured Cursor limitation; the hook, claim and edit checks are the Windows
+live criteria. [#501](https://github.com/mateusz-klatt/iris/issues/501)
+When cursor-agent runs under Bash on Windows (`SHELL` pointing at bash, or a Git Bash parent
+process), Cursor's own bootstrap fails before any hook runs; Iris cannot fix that, and the
+live check cannot pass there. [#497](https://github.com/mateusz-klatt/iris/issues/497)
 
 `.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
 symlink is not followed, including one whose target stays inside the root. Each file is

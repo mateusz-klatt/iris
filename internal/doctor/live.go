@@ -138,10 +138,10 @@ var liveClients = map[string]liveClient{
 	// hub. The project server needs its own approval under CURSOR_DATA_DIR.
 	// On native Windows on 2026-11-30 (ed17d23, cursor-agent 2026.11.22,
 	// SHELL unset), the hook, claim and edit checks passed and doctor found
-	// the scratch approval, but the iris-doctor-<hex> whoami call hung until
-	// timeout. macOS passed. The follow-up issue tracks the unverified cause,
-	// including the permission or tool-name form for hyphenated names on
-	// Windows and possible interference from an installed Iris Cursor plugin.
+	// the scratch approval, but the iris-doctor-<hex> whoami call failed until
+	// timeout: Cursor's Windows print-mode runtime does not load the project
+	// .cursor/mcp.json ("MCP server does not exist"), although mcp enable and
+	// list-tools see it. macOS passed. A measured Cursor limitation (#501).
 	// cli-config.json follows CURSOR_CONFIG_DIR, which doctor sets to its
 	// own scratch directory. The measured Windows run left cli-config.json,
 	// mcp.json, and hooks.json under ~/.cursor untouched. Cursor still writes
