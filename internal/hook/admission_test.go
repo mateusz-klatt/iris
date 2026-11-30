@@ -404,7 +404,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 	t.Run("admits stage 1a unclassified reply under ON without writing exact proof", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		h := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 				return hubclient.SessionResponse{
@@ -937,7 +937,7 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
 			}
 		}
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		m.Remember("claude", "s1", 2)
 		h := &m2cHub{}
 
@@ -2235,15 +2235,19 @@ func TestSuccessionON_FullHoldExcludesDirPrepButStillBoundsHeldSection(t *testin
 	t.Run("slow directory() and prepareSessionFile do not fail closed", func(t *testing.T) {
 		base := newFileMemory(t)
 		baseRestrict := base.restrict
+		budgetClock := time.Now()
+		advance := func(d time.Duration) { budgetClock = budgetClock.Add(d) }
 		var slowDir, slowTmp atomic.Bool
 		m := fileMemory{
-			dir: base.dir,
-			now: time.Now,
+			dir:   base.dir,
+			now:   time.Now,
+			mono:  func() time.Time { return budgetClock },
+			pause: advance,
 			restrict: func(p string) error {
 				if p == base.dir && slowDir.CompareAndSwap(true, false) {
-					time.Sleep(hookLockBudget + 20*time.Millisecond)
+					advance(hookLockBudget + 20*time.Millisecond)
 				} else if strings.HasPrefix(filepath.Base(p), ".tmp-") && slowTmp.CompareAndSwap(true, false) {
-					time.Sleep(hookLockBudget + 20*time.Millisecond)
+					advance(hookLockBudget + 20*time.Millisecond)
 				}
 				return baseRestrict(p)
 			},
@@ -2251,7 +2255,7 @@ func TestSuccessionON_FullHoldExcludesDirPrepButStillBoundsHeldSection(t *testin
 
 		slowDir.Store(true)
 		slowTmp.Store(true)
-		m.rememberWithSuccession("claude", "s1", 2, time.Now().Add(DefaultDeadline), true)
+		m.rememberWithSuccession("claude", "s1", 2, budgetClock.Add(DefaultDeadline), true)
 		if slowDir.Load() || slowTmp.Load() {
 			t.Fatalf("expected slow directory/tmp prep seams to run: dirPending=%t tmpPending=%t", slowDir.Load(), slowTmp.Load())
 		}
@@ -2261,7 +2265,7 @@ func TestSuccessionON_FullHoldExcludesDirPrepButStillBoundsHeldSection(t *testin
 
 		slowDir.Store(true)
 		slowTmp.Store(true)
-		if failed := m.forgetEvidence("claude", "s1", 2, time.Now().Add(DefaultDeadline), true); failed != "" {
+		if failed := m.forgetEvidence("claude", "s1", 2, budgetClock.Add(DefaultDeadline), true); failed != "" {
 			t.Fatalf("forgetEvidence failed closed on slow prep: failed=%q", failed)
 		}
 		if slowDir.Load() || slowTmp.Load() {

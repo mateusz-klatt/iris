@@ -88,6 +88,7 @@ func TestCrossLoadedMCPStaysUpButOnlyAnswersClientMismatch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token, requests := mcpWakeTrap(t)
+			synchronousMCPObserver(t)
 			t.Setenv("CLAUDE_CODE_SESSION_ID", "inherited-from-an-outer-claude")
 			if tc.markers {
 				t.Setenv("CURSOR_PROJECT_DIR", "/scratch/project")
@@ -138,17 +139,12 @@ func TestCrossLoadedMCPStaysUpButOnlyAnswersClientMismatch(t *testing.T) {
 				t.Fatalf("cross-loaded MCP made %d hub requests", requests.Load())
 			}
 			want := binding.ClientMismatchObservation("claude", "cursor")
-			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-				entries, err := hook.ReadRecentObservations(token, 10)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(entries) == 1 && entries[0].Client == "claude" && entries[0].Event == "mcp" && entries[0].Error == want {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("startup observations: %+v; want exactly %q", entries, want)
-				}
+			entries, err := hook.ReadRecentObservations(token, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Client != "claude" || entries[0].Event != "mcp" || entries[0].Error != want {
+				t.Fatalf("startup observations: %+v, want exactly %q", entries, want)
 			}
 		})
 	}
@@ -156,6 +152,7 @@ func TestCrossLoadedMCPStaysUpButOnlyAnswersClientMismatch(t *testing.T) {
 
 func TestUnidentifiedAgentMCPAssignsNoClient(t *testing.T) {
 	token, requests := mcpWakeTrap(t)
+	synchronousMCPObserver(t)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "inherited-from-an-outer-claude")
 	t.Setenv("IRIS_EXECUTION", "ex_inherited")
 	t.Setenv("CURSOR_PROJECT_DIR", "")
@@ -192,17 +189,12 @@ func TestUnidentifiedAgentMCPAssignsNoClient(t *testing.T) {
 		t.Fatalf("unidentified agent made %d hub requests", requests.Load())
 	}
 	want := binding.UnidentifiedAgentObservation("claude")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		entries, err := hook.ReadRecentObservations(token, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(entries) == 1 && entries[0].Error == want {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("startup observations: %+v; want %q", entries, want)
-		}
+	entries, err := hook.ReadRecentObservations(token, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Error != want {
+		t.Fatalf("startup observations: %+v, want %q", entries, want)
 	}
 }
 

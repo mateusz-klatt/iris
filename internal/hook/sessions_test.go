@@ -393,6 +393,21 @@ func TestSessionsProtectAndLockKeepDirectoryProtectionOutsideTheLock(t *testing.
 	}
 }
 
+const sessionsLockTimeoutTestBudget = 100 * time.Millisecond
+
+func assertSessionsLockTimedOut(t *testing.T, err error, elapsed time.Duration) {
+	t.Helper()
+	minimum := sessionsLockTimeoutTestBudget
+	if runtime.GOOS == "windows" {
+		// The native wait rounds down to milliseconds and may expire a clock tick early.
+		minimum -= 20 * time.Millisecond
+	}
+	maximum := sessionsLockTimeoutTestBudget + 500*time.Millisecond
+	if !errors.Is(err, ErrSessionsLocked) || elapsed < minimum || elapsed > maximum {
+		t.Fatalf("held sessions lock returned %v after %s, want timeout in [%s, %s]", err, elapsed, minimum, maximum)
+	}
+}
+
 func TestSessionsLockSharesTheStableHookLockAndBudget(t *testing.T) {
 	s := newSessions(t)
 	unlock, err := s.Lock(hookLockBudget)
@@ -405,15 +420,13 @@ func TestSessionsLockSharesTheStableHookLockAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	const budget = 10 * time.Millisecond
-	other, err := s.memory.lock(budget)
+	other, err := s.memory.lock(sessionsLockTimeoutTestBudget)
+	elapsed := time.Since(started)
 	if err == nil {
 		other()
 	}
 	unlock()
-	if !errors.Is(err, ErrSessionsLocked) || time.Since(started) < budget {
-		t.Fatalf("a hook ignored the shared lock or its budget: %v", err)
-	}
+	assertSessionsLockTimedOut(t, err, elapsed)
 	// Reverse the callers: an existing hook lock must also hold the exported API off.
 	held, err := s.memory.lock(hookLockBudget)
 	if err != nil {
