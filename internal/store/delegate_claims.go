@@ -95,8 +95,9 @@ func (t *transaction) releaseDelegateClaims(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Expiry swept inactive Executions before dispatch. A still-recovering delegate is
-	// active, even before it can act on its own claims in this boot epoch.
+	// Each parent generation has its own Execution ID. The live check above and the
+	// exact ID below prevent either a superseded parent or its successor using this link.
+	// The pre-dispatch expiry sweep bounds delegate liveness, including restart recovery.
 	var delegateID string
 	err = t.row(`SELECT d.delegate_execution_id FROM ClaimDelegation d JOIN Execution e ON e.id=d.delegate_execution_id
 		WHERE d.parent_execution_id=? AND d.delegate_execution_id=? AND d.release_hash=? AND

@@ -315,13 +315,16 @@ of an opted-in repository, not only to a coordinator's delegates.
     holder names a worktree. Console visibility does not grant permission to change the
     owner-only setting.
 
-12. **A delegate's SessionEnd releases its claims in the end transaction.** The exact Execution
-    and generation must end through the existing authenticated SessionEnd route. That transaction
-    already revokes claims of an ended Execution and wakes waiters in their owning repositories.
+12. **A delegate's SessionEnd releases its claims and revokes its parent-release credential.**
+    The exact Execution and generation must end through the existing authenticated SessionEnd
+    route. That transaction removes the delegate's accepted authorization and pending invitations,
+    revokes its claims, and wakes waiters in their owning repositories.
     This applies to standalone proxy delegates and native subagents, including an opted-in
-    delegate's automatic claims in another checkout. A duplicate end has no further effect.
-    An unobserved end falls back to normal lease or claim expiry. Ending a parent does not end
-    the delegate or change the delegate's claim lifetime.
+    delegate's automatic claims in another checkout. A retry can also remove a link left by
+    an older hub that already ended the Execution.
+    An unobserved end falls back to normal Execution lease or recovery expiry for the credential
+    and normal lease or claim expiry for claims. A delegate retains its own claim lifetime when
+    its parent ends.
 
     A confirmed commit would need to identify the committed paths, the checkout, and the
     Execution that owned the edits. The pre-commit guard runs before Git writes a commit and
@@ -340,27 +343,36 @@ of an opted-in repository, not only to a coordinator's delegates.
     credentials belong to exact Execution IDs, so a new generation with a new ID needs a new
     invitation. The hub stores digests of the secrets.
 
-    A release requires the accepted link, the parent's live Execution and generation, and its
-    release credential. The delegate must still have an active Execution. A recovering
-    delegate's claims may be released once the parent reattaches, while the delegate is still
-    within its recovery window. The delegate can still release its own claims. Parent release
-    revokes the delegate's automatic claims only in currently opted-in owning repositories,
-    and runs the ordinary release and waiter notifications in the same transaction. The parent
+    At release time the hub requires the accepted link, its release credential and the exact
+    live parent Execution and generation. A successor generation has a different Execution ID
+    and the replaced Execution loses authority. The delegate's Execution must be active. These
+    checks use the existing lease and recovery rules, with no additional grace period. A parent
+    that has reattached can release claims while the delegate is still in its recovery window.
+    The delegate can release its own claims. Parent release revokes the delegate's automatic
+    claims only in currently opted-in owning repositories and runs the ordinary release and
+    waiter notifications in the same transaction. The parent
     and delegate must still share their opted-in home repository. Explicit claims, other
     Executions, and repositories using the default policy are outside this authority. Releasing
     twice without any new grant is harmless. The delegate can acquire claims again on its next
-    edit. Ending or losing either Execution disables the link. Retention removes it with either
-    Execution. A linked delegate remains an independent claim owner and counts against its own
-    limit. The link grants no conflict exemption, inheritance, transitive release, or lease
-    renewal.
+    edit. Retention removes the link with either Execution. A linked delegate remains an
+    independent claim owner and counts against its own limit. The link grants no conflict
+    exemption, inheritance, transitive release, or lease renewal.
 
     The MCP shim binds each action to the calling Execution and the hub checks the exact pair
     and the credential. An Execution name, an unsigned parent ID, the native subagent
     `parent_id`, an envelope's `callerAgentName`, and message bodies grant no release authority.
     An invitation alone cannot authorize release, and cannot be accepted by any other
-    Execution. D13's OS-user and bearer-token trust boundary still applies. A process that can
-    read the parent's credentials shares its authority, and a runner is responsible for
-    keeping credentials out of agent messages and logs.
+    Execution. D13's OS-user and bearer-token trust boundary still applies. A client on any host
+    that can reach the hub can present a valid owner or named host bearer, the exact parent
+    Execution ID and generation, the delegate Execution ID and the release credential. The hub
+    does not bind a named bearer to the presenting host or the parent's host. The runner must
+    keep these secrets out of agent messages and logs.
+
+    The existing routes and fields carry all inputs to the lifetime checks. A client that already
+    supports delegate release gets explicit SessionEnd revocation from an updated hub. A hub
+    with the original delegate release implementation retains the authorization record at
+    SessionEnd and checks Execution liveness at use. A hub predating those routes returns
+    `not_found`.
 
 ## What this cannot do
 
@@ -504,7 +516,8 @@ default.
   including edit and commit advisories and the resulting pair of claims. Cover each client's output
   encoding, the store fault driver and console tests, and retain the project's full Go and web
   coverage requirements.
-- Delegate release: use exact SessionEnd and prove automatic claims disappear and wake a blocked
-  waiter. Exercise consent, forged credentials, a different caller, an expired invitation,
-  restart recovery, policy changes, and preservation of explicit claims and claims in default
-  repositories.
+- Delegate release: use exact SessionEnd and prove automatic claims disappear, wake a blocked
+  waiter, and revoke the release credential. Exercise refusal after delegate expiry or parent
+  generation advancement, consent, forged credentials, a different caller, an expired
+  invitation, restart recovery, policy changes, mixed versions, and preservation of explicit
+  claims and claims in default repositories.

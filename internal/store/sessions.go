@@ -862,6 +862,11 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 	if generation != r.Generation {
 		return nil, fail("lost", "wrong generation")
 	}
+	// Revoke accepted credentials and pending invitations even if an older hub already
+	// ended this generation. If the end is refused below, the deletion rolls back.
+	if _, err := t.exec("DELETE FROM ClaimDelegation WHERE delegate_execution_id=?", r.ExecutionID); err != nil {
+		return nil, err
+	}
 	if state == "ended" {
 		return map[string]any{}, nil
 	}
