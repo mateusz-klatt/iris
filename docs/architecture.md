@@ -1488,8 +1488,14 @@ project-only name alongside the global `iris` server and the Iris plugin. The re
 the scratch repository ID and all four checks passed in both runs. The top-level JSON files
 under `~/.cursor` had the same contents before and after each run.
 
-On Windows, the Cursor live check cannot pass while `iris install` writes PowerShell hook
-commands for Cursor to run under Bash. [#497](https://github.com/mateusz-klatt/iris/issues/497)
+On native Windows on 2026-11-30, with Iris `ed17d23`, cursor-agent 2026.11.22 and `SHELL`
+unset, the hook, claim and edit checks passed, and doctor found the scratch approval file.
+The agent hung on the `iris-doctor-<hex>` server's `whoami` call until doctor's timeout.
+The Windows Cursor MCP check remains a measured, unresolved limit. The cause is unverified.
+The follow-up issue tracks the Windows permission or tool-name form for hyphenated server
+names and possible interference from an installed Iris Cursor plugin.
+With Bash as the shell on Windows, the live check cannot pass while `iris install` writes
+PowerShell hook commands for Cursor to run under Bash. [#497](https://github.com/mateusz-klatt/iris/issues/497)
 
 `.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
 symlink is not followed, including one whose target stays inside the root. Each file is
@@ -1500,10 +1506,18 @@ helper does nothing and the mode bits are the protection. The scratch directory 
 the hub token and database gets that same protection before either file is created: the
 DACL on Windows, and the mode 0700 from `MkdirTemp` on Unix, where the helper does nothing.
 If removing the directory fails, the result says so and is not ok: the token may still be
-on disk. That report does not prove a descendant has released the file. Both subprocesses
-set a one-second `WaitDelay`, so a descendant that keeps an output pipe open does not hold
-the run past that bound after the process exits or the context is cancelled. The delay
-does not stop the descendant.
+on disk.
+
+On Windows, doctor assigns each live client and Cursor's `mcp enable` command to a separate
+Job Object while the launcher is suspended. Doctor terminates the job on timeout or completion,
+waits up to one second for its active process count to reach zero, then closes it. The job's
+kill-on-close limit also applies if doctor exits after assignment. If doctor is killed before
+assignment, the launcher can remain suspended. The job stops its members, including descendants
+that inherit membership. It cannot stop processes started outside the job, for example by an
+already running service, or guarantee that scratch files are immediately removable.
+On Unix, cancellation while waiting for the launcher kills its process group. A process that
+leaves the group is outside its reach. The one-second `WaitDelay` bounds the wait for an
+inherited output pipe after cancellation or launcher exit.
 
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at

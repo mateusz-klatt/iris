@@ -76,7 +76,7 @@ type LiveOptions struct {
 const liveTimeout = 3 * time.Minute
 
 // liveWaitDelay bounds the wait for a pipe a descendant keeps open after the
-// client exits or its context is cancelled. It does not stop that descendant.
+// client exits or its context is cancelled. Process cleanup is separate.
 const liveWaitDelay = time.Second
 
 // cursorConfigDirName is the scratch directory for cli-config.json.
@@ -136,6 +136,12 @@ var liveClients = map[string]liveClient{
 	// Naming the scratch server in the prompt guides the model's selection.
 	// Global servers and plugins still load and can contact the configured
 	// hub. The project server needs its own approval under CURSOR_DATA_DIR.
+	// On native Windows on 2026-11-30 (ed17d23, cursor-agent 2026.11.22,
+	// SHELL unset), the hook, claim and edit checks passed and doctor found
+	// the scratch approval, but the iris-doctor-<hex> whoami call hung until
+	// timeout. macOS passed. The follow-up issue tracks the unverified cause,
+	// including the permission or tool-name form for hyphenated names on
+	// Windows and possible interference from an installed Iris Cursor plugin.
 	// cli-config.json follows CURSOR_CONFIG_DIR, which doctor sets to its
 	// own scratch directory. The measured Windows run left cli-config.json,
 	// mcp.json, and hooks.json under ~/.cursor untouched. Cursor still writes
@@ -397,12 +403,8 @@ var cursorEnableProject = runCursorEnable
 // Windows amd64 measurement, Go 1.27.4 ran cursor-agent.cmd for both this
 // command and the agent invocation.
 func runCursorEnable(ctx context.Context, repo, binary, dataDir, configDir, serverName, command, hubURL, tokenFile string, env []string) error {
-	cmd := exec.CommandContext(ctx, binary, "mcp", "enable", serverName)
-	cmd.Dir = repo
-	cmd.Env = setEnv(setEnv(env, "CURSOR_DATA_DIR", dataDir), "CURSOR_CONFIG_DIR", configDir)
-	cmd.Stdin = closedStdin()
-	cmd.WaitDelay = liveWaitDelay
-	out, err := cmd.CombinedOutput()
+	env = setEnv(setEnv(env, "CURSOR_DATA_DIR", dataDir), "CURSOR_CONFIG_DIR", configDir)
+	out, err := execLive(ctx, repo, env, binary, []string{"mcp", "enable", serverName})
 	if err != nil {
 		return errors.New("could not approve the scratch repository's MCP server, so cursor-agent was not run: " + err.Error() + ": " + clip(out))
 	}
@@ -703,7 +705,7 @@ func execLive(ctx context.Context, dir string, env []string, name string, args [
 	cmd.Env = env
 	cmd.Stdin = closedStdin()
 	cmd.WaitDelay = liveWaitDelay
-	return cmd.CombinedOutput()
+	return combinedLiveOutput(ctx, cmd)
 }
 
 func clip(out []byte) string {
