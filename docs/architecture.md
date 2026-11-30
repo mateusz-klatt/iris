@@ -563,13 +563,15 @@ cursor --no-wake` writes off, and a plain reinstall leaves that choice. `--wake`
 Grok's monitor shell does not inherit `GROK_SESSION_ID` (measured on 1.0.77). After the hub
 accepts a top-level SessionStart, the hook stores the session id beside that grok process's
 pid and start time, and `iris watch --client grok` reads the file when the variable is empty.
-Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
+Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
 check of the command. `shutdown` and `channel_closed` are left alone. `iris integrate grok
 --no-wake` records a local off choice that Stop reads without calling the hub; setup and
 reintegration preserve it. A missing marker means on, including integrations installed before
-this choice existed. The [Grok wake guide](grok-wake.md) says what this cannot do. Grok is not
+this choice existed. A headless launcher can suppress the request for its process with
+`IRIS_GROK_NO_WAKE=1` ([ADR 031](adr/031-wake-only-in-interactive-sessions.md)).
+The [Grok wake guide](grok-wake.md) says what this cannot do. Grok is not
 marked single-session, and its MCP child does not run a wake worker.
 
 Antigravity passes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` only to `run_command`

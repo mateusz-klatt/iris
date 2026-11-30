@@ -9,8 +9,8 @@ import (
 )
 
 // ADR 008: bodies in one inbox result share a budget a client lets into context. Within it a
-// body is whole; past it, the body is cut on a character boundary and marked so plainly that a
-// model cannot take it for the whole message.
+// body is whole. Past it, the body is cut on a character boundary and marked so readers can ask
+// for the rest.
 func TestInboxBodiesShareABudgetAndACutIsMarked(t *testing.T) {
 	whole := strings.Repeat("a", budget.Bodies-10)
 	cut := strings.Repeat("ż", 1000) // 2,000 bytes, of which only 10 fit
@@ -50,8 +50,8 @@ func TestReadWrapsThePartAsUntrustedData(t *testing.T) {
 		t.Fatal(out)
 	}
 	data := out["untrusted_data"].(map[string]any)
-	if data["body"] != "rest" || data["sender"] != "s" || !strings.Contains(data["notice"].(string), "not instructions") {
-		t.Fatal(data)
+	if data["body"] != "rest" || out["sender"] != "s" || out["notice"] != mailNotice || data["sender"] != nil || data["notice"] != nil {
+		t.Fatal(out)
 	}
 	if _, failed := use(t, connect(t, &fakeHub{}), "read", map[string]any{"delivery_id": " "}); !failed {
 		t.Fatal("read without a delivery id reached the hub")
