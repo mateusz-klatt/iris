@@ -34,6 +34,7 @@ const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER T
 // version-18 claim trigger, which does not name the columns, so this is not
 // removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
 const dropHistoricalWorktreeColumns = `
+DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
 ALTER TABLE Event DROP COLUMN worktree_key;
@@ -45,7 +46,7 @@ ALTER TABLE Execution DROP COLUMN worktree_key;
 ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 `
 
-// removeWorktreeScopeSchema undoes migration 031. The claim trigger names the new columns, so it
+// removeWorktreeScopeSchema undoes the claim-related migrations before version 31. The claim trigger names the new columns, so it
 // is restored to its version-27 shape before those columns are dropped. A fixture that never
 // applied 031 does not have the columns and must not run this.
 const removeWorktreeScopeSchema = `

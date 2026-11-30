@@ -86,6 +86,12 @@ func TestReusedScopedToolIDReportsOnlyCurrentConflicts(t *testing.T) {
 				t.Fatal("checking a reused tool ID changed the repository or retry record")
 			}
 			expectError(t, s, route, request("src2/api.go"), "key_reused")
+			expectError(t, s, route, request("../outside"), "key_reused")
+			if route == "touch_files" {
+				group := request("src/api.go")
+				group.Groups[0].Worktree = ""
+				expectError(t, s, route, group, "key_reused")
+			}
 		})
 	}
 }
@@ -127,4 +133,21 @@ func claimRetryRows(t *testing.T, s *Store) map[string][][]any {
 		rows[table] = consoleMigrationRows(t, s.db, "SELECT * FROM "+table+" ORDER BY rowid")
 	}
 	return rows
+}
+
+func TestPlainTouchReplayKeepsTheCachedRefusal(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, first := scopeSession(t, s, "", "a", "/repo/wt1", "dev:1", "main")
+	b, _ := scopeSession(t, s, "", "b", "/repo/wt2", "dev:2", "side")
+	setScope(t, s, first["repository_id"].(string), "worktree")
+	call(t, s, "claim", claimRequest(b, "explicit", "blocked.go", "exact"))
+	request := touchRequest(a, "replay", "blocked.go")
+	denied := call(t, s, "touch", request)
+	if denied["action"] != "deny" {
+		t.Fatal("explicit claim did not refuse the original touch", denied)
+	}
+	call(t, s, "release", releaseAll(b))
+	if replay := call(t, s, "touch", request); replay["action"] != "deny" || replay["message"] != denied["message"] {
+		t.Fatal("cached refusal was replaced after the holder released", replay)
+	}
 }

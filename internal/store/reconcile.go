@@ -100,6 +100,9 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 			if err != nil || scope == "worktree" {
 				return empty, err
 			}
+			// Keep the durable registration key. The claims observed by this
+			// path-wide reconciliation still belong to the replacement checkout.
+			e.WorktreeKey = key
 		}
 	}
 	for p := range r.Status {

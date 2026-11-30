@@ -614,11 +614,15 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 		where += " AND fence=?"
 		args = append(args, r.Fence)
 	}
-	// A claim lies in the repository of its file, which need not be e's own (ADR 033), so each
+	return map[string]any{}, t.revokeClaims(e.ID, where, args)
+}
+
+func (t *transaction) revokeClaims(executionID, where string, args []any) error {
+	// A claim lies in the repository of its file, which need not be the Execution's own (ADR 033), so each
 	// repository it freed is told, and its waiters woken.
 	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim"+where+" ORDER BY repository_id", args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var repos []string
 	for rows.Next() {
@@ -629,17 +633,17 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err = t.exec("UPDATE Claim SET revoked_ms=?"+where, append([]any{t.s.clock.Now().UnixMilli()}, args...)...); err != nil {
-		return nil, err
+		return err
 	}
 	for _, repo := range repos {
-		if err = t.released(repo, e.ID); err != nil {
-			return nil, err
+		if err = t.released(repo, executionID); err != nil {
+			return err
 		}
 	}
-	return map[string]any{}, nil
+	return nil
 }
 
 // released records a release for every agent in repo, which the console and

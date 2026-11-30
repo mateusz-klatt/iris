@@ -610,7 +610,9 @@ func TestReplayOfAGroupedTouchUsesTheGrantKey(t *testing.T) {
 		t.Fatal("repository replay ignored the surviving checkout", got)
 	}
 	setScope(t, s, repo, "worktree")
-	expectError(t, s, "touch_files", req, "lost")
+	if got := call(t, s, "touch_files", req); got["action"] != "deny" || !strings.Contains(got["message"].(string), "previous grant") {
+		t.Fatal("scoped replay reused the surviving claim from a different checkout", got)
+	}
 }
 
 func TestPathIdentityIsUnchangedByTheScope(t *testing.T) {

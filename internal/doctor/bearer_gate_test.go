@@ -251,6 +251,7 @@ func TestDoctorStopsAfterFailedProbe(t *testing.T) {
 		}
 	})
 	t.Run("working directory", func(t *testing.T) {
+		t.Chdir(repo)
 		var paths []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			paths = append(paths, r.URL.Path)
@@ -260,9 +261,9 @@ func TestDoctorStopsAfterFailedProbe(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 		defer srv.Close()
-		runDoctor(t, srv.URL, "", srv.Client(), nil)
-		if _, err := gitinfo.Find("."); err != nil {
-			t.Fatal(err)
+		res := runDoctor(t, srv.URL, "", srv.Client(), nil)
+		if !strings.HasPrefix(res.ClaimScope, "unknown.") {
+			t.Fatalf("the current checkout has no scope report: %q", res.ClaimScope)
 		}
 		if len(paths) != 1 {
 			t.Fatalf("paths %v", paths)

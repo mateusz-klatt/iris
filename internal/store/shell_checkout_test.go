@@ -119,3 +119,49 @@ func TestShellAdoptsItsOwnNullKeyClaim(t *testing.T) {
 		t.Fatalf("other checkout was silent: message %q claimed %v", messageOf(out), claimed)
 	}
 }
+
+// A reused path can name a different checkout after a directory is replaced.
+// The scoped reconcile leaves the original baseline and claim in place, while
+// the default retains its path-wide release matching.
+func TestShellStatusFromReplacementCheckoutRetainsScopedClaim(t *testing.T) {
+	for _, scope := range []string{"repository", "worktree"} {
+		t.Run(scope, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			a, initial := scopeSession(t, s, "", "a", "/repo/wt1", "dev:old", "main")
+			repo := initial["repository_id"].(string)
+			setScope(t, s, repo, scope)
+			call(t, s, "touch", touchRequest(a, "old", "dirty.go"))
+			before := a
+			before.Kind, before.Worktree, before.WorktreeID = "before", "/repo/wt1", "dev:old"
+			before.Status = map[string]string{"dirty.go": " M"}
+			call(t, s, "reconcile", before)
+			after := before
+			after.Kind, after.WorktreeID = "after", "dev:replacement"
+			after.Status = map[string]string{"observed.go": " M"}
+			call(t, s, "reconcile", after)
+			claims := liveClaims(t, s, repo)
+			if len(claims) != 1 {
+				t.Fatalf("%s scope has %d claims after reconciling a different directory", scope, len(claims))
+			}
+			if scope == "worktree" && claims[0].path != "dirty.go" {
+				t.Fatal("replacement modified the scoped baseline or claim", claims)
+			}
+			if scope == "repository" {
+				registered := executionKey(t, s, a.ExecutionID)
+				var replacement string
+				if err := s.db.QueryRow("SELECT worktree_key FROM WorktreeIdentity WHERE worktree_id='dev:replacement'").Scan(&replacement); err != nil {
+					t.Fatal(err)
+				}
+				if claims[0].path != "observed.go" || claims[0].key.String != replacement || registered.String == replacement {
+					t.Fatal("default release or replacement claim provenance changed", claims, registered, replacement)
+				}
+			}
+			after.WorktreeID = "dev:old"
+			after.Status = map[string]string{}
+			call(t, s, "reconcile", after)
+			if got := liveClaims(t, s, repo); len(got) != 0 {
+				t.Fatal("the original checkout did not release its claim when the path left status", got)
+			}
+		})
+	}
+}

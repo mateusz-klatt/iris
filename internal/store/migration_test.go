@@ -64,7 +64,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		reducedShellSchema, attentionIdentitySchema, attentionHighWaterSQL, attentionNewestEventSQL,
 		removeConsoleImportSchema, restoreMarkerSchema, presenceCursorSchema,
 		coordinationCursorSchema, leaseRenewedTickSchema, successionProvenanceSchema,
-		processHookIndexSchema, worktreeScopeSchema,
+		processHookIndexSchema, worktreeScopeSchema, claimDelegationSchema,
 	}
 	for i, migration := range migrations {
 		if _, err = db.Exec(migration); err != nil {

@@ -193,4 +193,30 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 			t.Fatalf("shell warning omitted %q: %s", text, warned.Stdout)
 		}
 	}
+	endFixture, err := os.ReadFile(filepath.Join("testdata", "claude", "SessionEnd.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var endPayload map[string]any
+	if err := json.Unmarshal(endFixture, &endPayload); err != nil {
+		t.Fatal(err)
+	}
+	endPayload["session_id"], endPayload["cwd"] = "editor", linked
+	endBody, err := json.Marshal(endPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := (Runner{
+		ClientName: "claude", EventName: "SessionEnd", Stdin: bytes.NewReader(endBody),
+		Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
+		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+	}).Run()
+	assertAllow(t, ClientClaude, ended)
+	if err := client.Do(ctx, "GET", "/v1/claims?repository_id="+url.QueryEscape(holder.RepositoryID), nil, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Claims) != 2 || listed.Claims[0].Branch != "main" || listed.Claims[1].Branch != "main" {
+		t.Fatalf("SessionEnd must remove the delegate's automatic claims and leave the holder's claims: %+v", listed)
+	}
+
 }

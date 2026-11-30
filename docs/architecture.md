@@ -1065,6 +1065,15 @@ git's business, not a claim's. This happens only at the session's next shell rec
 made outside the session, or an edit-tool claim on a path no shell command ever saw dirty,
 keeps its claim until it expires.
 
+An exact SessionEnd revokes the ended Execution's claims and wakes eligible waiters atomically.
+In an opted-in repository, ADR 037 also lets a live parent revoke a consenting delegate's automatic
+claims in currently opted-in owning repositories. The hub binds the release credential to the
+accepted pair of Executions and preserves the link through restart recovery. Claim ownership and
+conflict rules remain tied to the delegate. Parent release does not revoke explicit claims or grant
+any authority in a default repository. The guard is a pre-commit check and cannot observe successful
+commits or identify the initiating Execution. D12 shell observations remain the trigger for
+releasing paths that leave git status.
+
 Each Execution is capped at 500 live claims (`claim_limit`). Pre-edit touches (`POST /v1/claims/touch`
 and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims` and `POST /v1/claims/files`)
 may use all 500 slots; touching or upgrading already-held paths needs no new slot. Post-shell
@@ -1711,6 +1720,9 @@ On `modernc.org/sqlite`, with real concurrency:
 - A self-touch reuses a claim and never downgrades an `explicit` one. Under the worktree opt-in,
   automatic reuse and shell release use the checkout key. A replayed tool call does not extend an
   expiry or resurrect a revoked claim.
+- Exact SessionEnd releases the ended Execution's claims once. Parent release requires an accepted
+  hub-issued link and its release credential for a live parent and active delegate. It revokes
+  only that delegate's automatic claims in opted-in repositories and wakes eligible waiters.
 - Expired, released, wrong-owner and old-epoch fence tokens fail. A lost lease cannot renew.
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.

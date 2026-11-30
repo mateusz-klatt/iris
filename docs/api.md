@@ -398,6 +398,34 @@ and the claim's worktree key is set. Otherwise it is `repository`: an explicit c
 repository-wide even with a display path, and so does a null-key claim. The key itself is not
 returned. The same fields are on each claim in `GET /v1/ui/overview`.
 
+
+### Delegate claim release
+
+All three operations require the caller's `execution_id`, positive `generation`, and the normal
+hub bearer. The parent and delegate must share a repository with `claim_auto_scope: worktree`.
+
+| Route | Additional fields | Result |
+| --- | --- | --- |
+| `POST /v1/claims/delegates/invite` | `delegate_execution_id` | Separate `invitation` and `release_credential`, with the pending invitation's `expires_at` |
+| `POST /v1/claims/delegates/accept` | `token` with the invitation | `parent_execution_id` |
+| `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
+
+The parent keeps the release credential and shares only the invitation through trusted runner
+input. A pending invitation expires after five minutes. The delegate accepts from its own live
+Execution. Only the accepted direct parent with that pair's release credential may release. The
+hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
+policy. A new Execution needs its own invitation. An accepted link survives a hub restart within
+the normal Execution recovery window.
+
+Release revokes the delegate's automatic claims in currently opted-in owning repositories and
+wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
+`invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
+the caller's IDs from its usual binding. An older hub reports `not_found` for the added routes.
+
+An exact `POST /v1/executions/{id}/end` revokes the ended Execution's claims and wakes its waiters
+in the same transaction. The guard only checks staged paths. A separate commit-driven release
+requires reliable observation of the commit, checkout and owning Execution, and is deferred.
+
 ## Messages
 
 `POST /v1/messages`:

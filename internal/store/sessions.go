@@ -63,6 +63,9 @@ type Request struct {
 	Paths       []string `json:"paths"`
 	RenameFrom  string   `json:"rename_from"`
 	RenameTo    string   `json:"rename_to"`
+
+	// DelegateExecutionID selects a delegate for invitation or release.
+	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
 	// Groups are a grouped touch's paths by the checkout each file lies in (ADR 033). It is left
 	// out of every other request, so their retry hashes stay as before.
 	Groups []ClaimGroup `json:"groups,omitempty"`

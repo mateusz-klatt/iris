@@ -117,6 +117,9 @@ var processHookIndexSchema string
 //go:embed migrations/031.sql
 var worktreeScopeSchema string
 
+//go:embed migrations/032.sql
+var claimDelegationSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -460,6 +463,11 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		}
 		if version < 31 {
 			if _, err := t.exec(worktreeScopeSchema); err != nil {
+				return err
+			}
+		}
+		if version < 32 {
+			if _, err := t.exec(claimDelegationSchema); err != nil {
 				return err
 			}
 		}
