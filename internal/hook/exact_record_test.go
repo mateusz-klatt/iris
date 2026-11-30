@@ -904,7 +904,10 @@ func TestEndRetirementLifecycleEnablePublishDisableExpireCleanReenable(t *testin
 	token := filepath.Join(t.TempDir(), "hub.token")
 	s := NewSessions(token)
 	s.memory.now = func() time.Time { return clock }
-	s.memory.mono = time.Now
+	// Charge lock retries to the hold budget without charging filesystem or scheduler latency.
+	budgetClock := clock
+	s.memory.mono = func() time.Time { return budgetClock }
+	s.memory.pause = func(d time.Duration) { budgetClock = budgetClock.Add(d) }
 
 	const (
 		client  = "claude"
@@ -936,6 +939,9 @@ func TestEndRetirementLifecycleEnablePublishDisableExpireCleanReenable(t *testin
 
 	// Simulate an ended state leaving both <hash> and .execution present beside .ended=2.
 	if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, clock, clock); err != nil {
 		t.Fatal(err)
 	}
 

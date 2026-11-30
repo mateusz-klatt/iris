@@ -1001,6 +1001,9 @@ func TestAntigravityChildVetoesAnEndedBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := h.baseOptions(convID, "synthetic-csrf")
+	opts.newSessions = func(token string) *hook.Sessions {
+		return hook.NewTestSessions(token, nil, func(time.Duration) <-chan time.Time { return nil })
+	}
 	base := opts.getenv
 	opts.getenv = func(k string) string {
 		if k == antigravityHelperEnv {
@@ -1011,12 +1014,13 @@ func TestAntigravityChildVetoesAnEndedBinding(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	done := make(chan error, 1)
 	go func() { done <- runAntigravity(ctx, opts) }()
-	defer func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	}()
+	})
+	defer stop()
 	for range 2 {
 		select {
 		case request := <-requests:
@@ -1027,6 +1031,7 @@ func TestAntigravityChildVetoesAnEndedBinding(t *testing.T) {
 			t.Fatal("helper did not look up the session")
 		}
 	}
+	stop()
 	requireWakeObservation(t, h.tokenPath, "antigravity", marker)
 }
 

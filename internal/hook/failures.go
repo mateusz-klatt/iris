@@ -444,9 +444,12 @@ func (r Runner) recordEntries(entries ...Failure) {
 // run's entry. Recording is best effort and reports no failure to its caller, and a slow or
 // blocked write never holds the caller longer.
 func Observer(getenv func(string) string, client string) func(string) {
-	return func(text string) {
-		Runner{ClientName: client, EventName: "mcp", Getenv: getenv}.record(stageObserved, text, nil)
-	}
+	return (Runner{ClientName: client, Getenv: getenv}).observe
+}
+
+func (r Runner) observe(text string) {
+	r.EventName = "mcp"
+	r.record(stageObserved, text, nil)
 }
 
 func boundedLabel(label string) string {

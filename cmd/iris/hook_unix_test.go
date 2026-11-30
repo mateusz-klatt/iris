@@ -140,6 +140,7 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 // in a child process so any regressed FIFO reader dies with the child before t.TempDir cleanup.
 func TestMCPObserverDoesNotReadStalledClientConfig(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
+		synchronousMCPObserver(t)
 		defaultToken, _, err := (hubclient.EnvConfig{}).BaseTokenPath()
 		if err != nil {
 			t.Fatal(err)
@@ -170,14 +171,8 @@ func TestMCPObserverDoesNotReadStalledClientConfig(t *testing.T) {
 		for range count {
 			observe("wake_stream_following")
 		}
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			if entries, err := hook.ReadRecentObservations(relocatedToken, count+5); err == nil && len(entries) == count {
-				break
-			}
-			if time.Now().After(deadline) {
-				entries, err := hook.ReadRecentObservations(relocatedToken, count+5)
-				t.Fatalf("relocated observations = %d (%v), want %d", len(entries), err, count)
-			}
+		if entries, err := hook.ReadRecentObservations(relocatedToken, count+5); err != nil || len(entries) != count {
+			t.Fatalf("relocated observations = %d (%v), want %d", len(entries), err, count)
 		}
 		if entries, err := hook.ReadRecentObservations(defaultToken, 10); err != nil || len(entries) != 0 {
 			t.Fatalf("default log unexpectedly written on stalled client.json: %+v, err=%v", entries, err)
