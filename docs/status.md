@@ -36,7 +36,7 @@ session. A print-mode, exec or protocol-server run gets no request.
 | Antigravity | On by default; whether agy asks before each arming depends on its permission mode | [antigravity-wake.md](antigravity-wake.md), [ADR 028](adr/028-antigravity-idle-wake.md) |
 | Copilot | On only when Copilot CLI's experimental mode is enabled | [copilot-wake.md](copilot-wake.md), [ADR 024](adr/024-copilot-extension-wake.md) |
 | Kimi | On by default on Linux, where its native acceptance passed with Kimi 2.6.1; off on macOS and Windows until theirs. In Kimi's default Ask mode every arming and every Iris call in a woken turn waits for approval, unless the user approves them for the session. | [kimi-wake.md](kimi-wake.md), [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
-| Cursor | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
+| Cursor | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux under WSL with Cursor `2026.11.13-eacade1`. The `2026.11.22` launcher still needs a Linux rerun. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
 
 The Codex default rests on ADR 023's gate. The earlier
 [acceptance record](research/clients/codex-iris-idle-wake-2026-11-12.md) measured the original
@@ -90,7 +90,7 @@ Against the production hub, over TLS:
   and the pre-edit hook refused an edit to a claimed file. The next prompted turn received no
   Stop follow-up. The shell launcher put Node's `--disable-sigusr1` and `--use-system-ca` before
   `versions/<ver>/index.js`. `cursorMode` rejected the unknown `--disable-sigusr1` and skipped
-  the request. The parser fix merged on 2026-11-27 for the planned 0.1.18 release
+  the request. The parser fix merged on 2026-11-27
   ([#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470)).
   The denial's `until` showed the holder's lease deadline, earlier than the claim's own expiry
   ([#469](https://github.com/mateusz-klatt/iris/issues/469)).
@@ -229,10 +229,11 @@ there with the reason.
   service exit codes on Windows.
 - **`iris doctor --live` coverage.** Claude Code 2.1.319 previously ran against the scratch hub on
   WSL and macOS. The 2026-11-27 probe by `claude-laptop-iris` (Intel macOS) hit Cursor's per-call
-  MCP approval in `-p` mode ([#472](https://github.com/mateusz-klatt/iris/issues/472)). A separate
-  check recorded there on 2026-11-30 found that the stdio MCP server did not inherit the scratch
-  hub environment, so an approved `whoami` reached the configured hub. The fix is in progress on
-  `feat/doctor-live-cursor-mcp-allow`. The Antigravity, Copilot and Kimi live probes remain unmeasured.
+  MCP approval in `-p` mode ([#472](https://github.com/mateusz-klatt/iris/issues/472)). On 2026-11-30,
+  a separate check by `claude-laptop-iris` on macOS (Intel) found that Cursor's stdio MCP server did
+  not inherit doctor's scratch hub environment, so an approved `whoami` reached the configured
+  hub. Commit `7eae518` records the finding on `feat/doctor-live-cursor-mcp-allow`, where the fix is
+  in progress. The Antigravity, Copilot and Kimi live probes remain unmeasured.
 - **Native review of the operator console strings, and layout polish.** The 38 `operator` strings
   are translated into all 44 locales. Claude made the translations, and Codex reviewed them twice,
   with gpt-6.1-sol and then gpt-6-astra. They are machine-made. Each locale file says so above its `operator` block, until a
