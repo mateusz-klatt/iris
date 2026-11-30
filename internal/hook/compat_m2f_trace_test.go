@@ -68,15 +68,19 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	}
 	outside := t.TempDir()
 
+	var reviewedPeerOutputs int
 	t.Run("session_lifecycle", func(t *testing.T) {
-		replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
+		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 134, 70)
+		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 134, 70)
 	})
+	if reviewedPeerOutputs != 16 {
+		t.Errorf("checked %d reviewed #482 peer outputs, want 16", reviewedPeerOutputs)
+	}
 	if !t.Failed() {
-		t.Log("v0.1.15 and M2 OFF each recorded 152 invocations and 85 requests.")
+		t.Log("v0.1.15 and M2 OFF each recorded 152 invocations and 85 requests. Verified all 16 reviewed #482 outputs with zero M2-attributed differences.")
 	}
 }
 
@@ -308,7 +312,7 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 	return events
 }
 
-func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) {
+func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) int {
 	t.Helper()
 	legacy := replayHookBinary(t, old, hub, proxy, db, events)
 	legacyIDs := resetReplayHub(t, direct, db)
@@ -345,9 +349,16 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 	}
 	assertReplayCounts(t, "v0.1.15", legacy, wantEvents, wantRequests)
 	assertReplayCounts(t, "M2 OFF", off, wantEvents, wantRequests)
+	var reviewedPeerOutputs int
+	var m2Differences []string
 	for i, event := range events {
 		t.Run(event.name, func(t *testing.T) {
 			before, after := legacy[i], off[i]
+			wantStdout := before.stdout
+			if _, ok := replay482PeerOutputs[event.name]; ok {
+				wantStdout = expectReplay482Peers(t, event.client, wantStdout)
+				reviewedPeerOutputs++
+			}
 			if tool, ok := replayV0115UnknownTools[event.name]; ok {
 				// Keep the exact old warning and its exact removal observable. The
 				// built-in classifications landed independently of succession.
@@ -358,17 +369,90 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 				t.Logf("Inherited built-in recognition removed the v0.1.15 stderr warning for %s.", tool)
 				before.stderr = ""
 			}
-			if before.exit != after.exit || replayHookText(before, legacyIDs, before.stdout) != replayHookText(after, offIDs, after.stdout) ||
-				replayHookText(before, legacyIDs, before.stderr) != replayHookText(after, offIDs, after.stderr) {
-				t.Fatalf("different hook output for %s\nv0.1.15: exit=%d stdout=%q stderr=%q\nM2 OFF: exit=%d stdout=%q stderr=%q",
-					event.name, before.exit, before.stdout, before.stderr, after.exit, after.stdout, after.stderr)
+			wantStdout = replayHookText(before, legacyIDs, wantStdout)
+			wantStderr := replayHookText(before, legacyIDs, before.stderr)
+			gotStdout := replayHookText(after, offIDs, after.stdout)
+			gotStderr := replayHookText(after, offIDs, after.stderr)
+			if before.exit != after.exit || wantStdout != gotStdout || wantStderr != gotStderr {
+				m2Differences = append(m2Differences, event.name)
+				t.Errorf("different hook output for %s\nExpected OFF: exit=%d stdout=%q stderr=%q\nM2 OFF: exit=%d stdout=%q stderr=%q",
+					event.name, before.exit, wantStdout, wantStderr, after.exit, gotStdout, gotStderr)
 			}
 			if event.routes != nil {
 				assertReplayRoutes(t, before.requests, event.routes)
 			}
 		})
 	}
+	if len(m2Differences) != 0 {
+		t.Errorf("unlisted M2 OFF output differences: %v", m2Differences)
+	}
 	t.Logf("Replayed %d hook events and %d requests from each client binary.", len(events), requestIndex)
+	return reviewedPeerOutputs
+}
+
+// The reviewed v0.1.18 peer display change (#482, 06a1023) applies only to
+// these SessionStart and SubagentStart context outputs in the replay.
+var replay482PeerOutputs = map[string]struct{}{
+	"start":                                  {},
+	"subagent_start":                         {},
+	"start_after_end":                        {},
+	"outside_start":                          {},
+	"antigravity/session_start.json":         {},
+	"claude/SessionStart.json":               {},
+	"claude/SubagentStart.json":              {},
+	"codex/SessionStart-resume.json":         {},
+	"codex/SessionStart.json":                {},
+	"codex/SubagentStart.json":               {},
+	"copilot/sessionStart.json":              {},
+	"cursor/claude-plugin-SessionStart.json": {},
+	"cursor/sessionStart.json":               {},
+	"grok/SessionStart.json":                 {},
+	"kimi/sessionstart.json":                 {},
+	"kimi/sessionstart_clear.json":           {},
+}
+
+// Derive the exact OFF stdout from the live v0.1.15 stdout. In these fixtures
+// every listed peer is active and the list fits. #482 removes the active row
+// already named by the handle, keeps the remaining rows in their original
+// order, and says "Peers: none active." if that leaves the list empty.
+func expectReplay482Peers(t *testing.T, client, stdout string) string {
+	t.Helper()
+	newline := `\n`
+	if client == "kimi" {
+		newline = "\n"
+	}
+	prefix, section, hasPeers := strings.Cut(stdout, newline+"Peers:"+newline)
+	rows, claims, hasClaims := strings.Cut(section, newline+"Claims:")
+	_, handle, hasHandle := strings.Cut(prefix, "Iris handle: ")
+	handle, _, _ = strings.Cut(handle, newline)
+	_, name, hasName := strings.Cut(handle, " (")
+	name, hasEnd := strings.CutSuffix(name, ").")
+	if !hasPeers || !hasClaims || !hasHandle || !hasName || !hasEnd || name == "" {
+		t.Fatalf("#482 fixture needs a handle and a complete legacy peer section: %q", stdout)
+	}
+
+	var peers []string
+	selfRows := 0
+	for row := range strings.SplitSeq(rows, newline) {
+		label, details, ok := strings.Cut(row, " (")
+		if !ok || !strings.HasPrefix(label, "- ") || !strings.Contains(details, ", active, branch ") || !strings.HasSuffix(details, ")") {
+			t.Fatalf("#482 fixture needs an untruncated list of active peers, got row %q", row)
+		}
+		if label == "- "+name {
+			selfRows++
+			continue
+		}
+		peers = append(peers, row)
+	}
+	if selfRows != 1 {
+		t.Fatalf("#482 fixture needs one active row for %q, got %d", name, selfRows)
+	}
+
+	peerText := "Peers: none active."
+	if len(peers) > 0 {
+		peerText = "Peers:" + newline + strings.Join(peers, newline)
+	}
+	return prefix + newline + peerText + newline + "Claims:" + claims
 }
 
 func assertReplayRegistrationParent(t *testing.T, event string, trace []compatExchange, parent proc.Snapshot) {

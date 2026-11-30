@@ -409,8 +409,9 @@ reply's additive fields. M2 validates all replies advertising `succession_proof`
 with the setting off. Stage 1a omits the capability. M1 advertises it in its combined reply
 and omits the provenance needed for admission.
 
-The [released OFF parity exceptions](039-verification.md#released-off-parity-exceptions)
-record the v0.1.16 and v0.1.17 changes checked alongside the full v0.1.15 hook trace replay.
+OFF == v0.1.15 except listed, released or reviewed non-succession changes. The
+[OFF parity release gate](039-verification.md#off-parity-release-gate) lists the exceptions
+checked by the hook trace replay. M2 contributes no exceptions.
 
 The succession setting is an explicit opt-in, defaults to off and serves as a reversible
 kill switch. A release version never enables it. The owner enables succession, including

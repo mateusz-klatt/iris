@@ -82,12 +82,15 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 - **M2f, hub and hook compatibility.** `TestCompatM2fHubWireVersions` checks historical route and reply shapes. `TestCompatM2fM1ScopedReplyRejected` checks strict OFF validation on the live reduced shell route. `TestCompatM2fLiveMatrix` covers each live hub with the actual v0.1.15 binary, M2 OFF, M2 ON and M2 switched OFF mid-process. `TestCompatM2fV0115FullHookTraceReplay` compares the pinned binary's hook trace and captured fixtures with the M2 OFF trace.
 - **M2f, restore check and store.** `TestCompatM2fPre029BackupRollback`, `TestARestoredHubPassesEveryCheck`, `TestRefusesRevertedADR037DatabaseWithoutWritesAndUpgrades028` and `TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes` cover the pre-029 backup and the byte-preserving startup refusal.
 
-## Released OFF parity exceptions
+## OFF parity release gate
 
-With `session_succession` off, the hook release gate requires v0.1.15 behavior except for the
-already released changes below. The full replay controls the hooks' client ancestry and checks
-152 invocations and 85 hub requests per binary. The Grok cross-load test exercises foreign
+OFF == v0.1.15 except listed, released or reviewed non-succession changes. The full replay
+controls the hooks' client ancestry and checks 152 invocations and 85 hub requests per binary.
+It compares complete stdout and stderr, using exact expectations for the listed changes.
+The M2-attributed differences list must be empty. The Grok cross-load test exercises foreign
 ancestry separately.
+
+### Released OFF parity exceptions
 
 | First release | Change | Verification |
 |---|---|---|
@@ -95,3 +98,9 @@ ancestry separately.
 | v0.1.16 (`4b0332d`, #446) | Built-in recognition removes unknown-tool warnings for 18 named Antigravity and Kimi captures. | `TestCompatM2fV0115FullHookTraceReplay` checks the warning text and its removal for each capture. |
 | v0.1.16 (`ebb1433`, #450) | With no matching session marker, a foreign hook under a recognized Grok ancestor returns Grok's allow output without calling the hub. | `TestCompatM2fReleasedGrokCrossLoad` compares v0.1.15, v0.1.16 and M2 OFF under a controlled Grok parent. |
 | v0.1.17 (`94c76c2`, #458) | Built-in recognition removes unknown-tool warnings for eight named Grok captures. | `TestCompatM2fV0115FullHookTraceReplay` checks the warning text and its removal for each capture. |
+
+### Intended 0.1.18 non-succession changes
+
+| PR | Merge commit on main | Surface and exact replay expectation |
+|---|---|---|
+| #482 | `06a10237393cbb4e81a0dd0e63cdeb21a5ba9ef2` | Peer list in SessionStart context, also used by SubagentStart. The hook lists active peers other than the agent named on the handle line and counts inactive agents. In the 16 replay cases, every peer is active and the list fits. The test removes exactly the handle agent's row from the legacy output, preserves the other rows in order and expects `Peers: none active.` when the list is empty. It compares the resulting full stdout and checks stderr, exit status and hub traffic. |
