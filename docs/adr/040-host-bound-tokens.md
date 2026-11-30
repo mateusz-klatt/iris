@@ -1,10 +1,10 @@
 # ADR 040 — Bind host tokens to their host
 
-Status: accepted by the owner on 2026-11-25. Existing deployments keep legacy access until the
-owner switches it off. Newly bound tokens enforce their host scope from issuance.
+Status: ADR accepted by the owner on 2026-11-25. The owner [accepted the enforcement amendment on 2026-11-30](https://github.com/mateusz-klatt/iris/pull/494#issuecomment-7286046027).
+Existing deployments keep legacy access until the owner switches it off. Newly bound tokens enforce their host scope from issuance.
 
 The [#442 implementation design](../host-bound-token-enforcement.md) specifies the route checks,
-compatibility observations, rollout gates and remaining owner decisions.
+compatibility observations, rollout gates and recorded owner decisions.
 
 ## In short
 
