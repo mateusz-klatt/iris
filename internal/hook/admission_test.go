@@ -2406,3 +2406,75 @@ func TestOFFRememberPrepareFailureIsSilentLikeV0115(t *testing.T) {
 		}
 	}
 }
+
+// SessionEnd publishes proof before Forget. A failed end-marker write records that
+// path only. Proof temps denied here still run, and their failure is not a second
+// observation. The generation file and exact record stay as they were.
+func TestSessionEndFailedEndMarkerLeavesProofAndRecordsOnlyThatPath(t *testing.T) {
+	root := gitRepo(t)
+	getenv := failureEnv(t)
+	m := pinnedSessions(getenv)
+	oldExec := sessionproof.Record{
+		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+		Generation: 1, ExecutionID: m2cExecID(69),
+	}
+	m2cWriteExact(t, m, "claude", "s1", oldExec)
+	prefix := m.name("claude", "s1")
+	if err := os.WriteFile(prefix, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var denied atomic.Int32
+	origRestrict := m.restrict
+	m.restrict = func(path string) error {
+		if path != m.dir {
+			denied.Add(1)
+			return errors.New("access denied")
+		}
+		if origRestrict != nil {
+			return origRestrict(path)
+		}
+		return nil
+	}
+
+	h := &m2cHub{
+		regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+			return m2cClassifiedSession(m2cExecID(70), 2, m2cExecID(69), "hook", "stale_retry", true), nil
+		},
+	}
+	out := Runner{
+		ClientName: "claude", EventName: "SessionEnd",
+		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+		Hub:               h,
+		Memory:            m,
+		Getenv:            getenv,
+		SuccessionEnabled: func(context.Context) bool { return true },
+		Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+		after:             never,
+		logAfter:          never,
+	}.Run()
+	assertAllow(t, ClientClaude, out)
+
+	obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10)
+	want := SessionEvidenceWriteFailed + " at " + endedMarkerPath(prefix)
+	if err != nil || len(obs) != 1 || obs[0].Error != want {
+		t.Fatalf("observations=%+v err=%v want=%q", obs, err, want)
+	}
+	fails, ferr := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
+	if ferr != nil || len(fails) != 0 {
+		t.Fatalf("failed end marker logged a failure: %+v err=%v", fails, ferr)
+	}
+	if len(h.trace) != 2 || !strings.HasPrefix(h.trace[0], "register:") || !strings.HasPrefix(h.trace[1], "end:id="+m2cExecID(70)+":gen=2") {
+		t.Fatalf("unexpected repair RPC after failed end marker: %v", h.trace)
+	}
+	// .execution, the generation file, and the end marker each prepare a temp.
+	if denied.Load() < 3 {
+		t.Fatalf("proof publication was not attempted: %d temp denials", denied.Load())
+	}
+	if got, rerr := os.ReadFile(prefix); rerr != nil || string(got) != "1\n" {
+		t.Fatalf("generation file = %q, %v; want the original proof", got, rerr)
+	}
+	rec, ok := m2cReadExact(t, m, "claude", "s1")
+	if !ok || rec != oldExec {
+		t.Fatalf("exact record = %+v present=%v; want the original proof", rec, ok)
+	}
+}
