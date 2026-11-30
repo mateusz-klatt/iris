@@ -29,13 +29,23 @@ content differs from HEAD's and from every incoming commit's. A path that equals
 version is that side's content, staged only because the merge brought it in. A path resolved to
 new content, or changed on both sides and kept as this side has it, is checked. A revert is
 checked as an ordinary commit: reverting someone's commit changes their files.
-It refuses paths claimed by an Execution in another worktree, and names where the holder
-works, so the person refused knows which checkout to ask about:
-`Iris: web/src/App.tsx is held by claude-home-iris (branch feat/claims, worktree /home/a/iris on home-wsl) until …`.
+It refuses paths claimed by an Execution in another worktree. The refusal names the holder's
+checkout and the claim's own expiry.
+
+> Iris: web/src/App.tsx is held by claude-home-iris (branch feat/claims, worktree /home/a/iris on home-wsl) (auto claim).
+> The claim expires at 2026-11-27T14:32:00Z and may end sooner if the holder stops renewing.
+
+A claim without a time limit is shown as having no fixed expiry.
 The branch is the one the holder's session started on, and is left out on a detached HEAD.
 Claims in the same host/worktree do not block it. An unreachable hub produces a warning and allows the
 commit. This is cooperative: `git commit --no-verify` bypasses the hook. It neither
 prevents arbitrary writes nor resolves a conflict.
+
+In a hub conflict response, `claim_expires_at` gives the claim's own expiry, or `null` when
+it has no fixed expiry. The existing `expires_at` gives the earliest of that expiry, when
+set, and the holder's current lease or recovery deadline. A holder can renew its lease, so
+that timestamp cannot predict when the path becomes free. The guard displays the hub's
+message, so it also works with older hubs that omit `claim_expires_at` and use the earlier wording.
 
 The guard identifies the committing checkout, not the session that started `git commit`.
 An active session keeps its Execution and mailbox when its hooks run in another worktree,

@@ -37,8 +37,18 @@ func (t *transaction) conflict(c claim) (map[string]any, error) {
 	}
 	out := c.public()
 	out["claimed_path"] = c.Path
+	// Keep the effective lapse time for existing clients and report the claim's own expiry too.
+	out["claim_expires_at"] = out["expires_at"]
 	out["expires_at"] = timestamp(sql.NullInt64{Int64: expiry, Valid: true})
 	return out, nil
+}
+
+func claimConflictText(c map[string]any, place string) string {
+	text := fmt.Sprintf("Iris: %s%s (%s claim). ", heldBy(c), place, c["origin"])
+	if expiry := c["claim_expires_at"]; expiry != nil {
+		return text + fmt.Sprintf("The claim expires at %s and may end sooner if the holder stops renewing.", expiry)
+	}
+	return text + "The claim has no fixed expiry and may end if the holder stops renewing."
 }
 
 func (t *transaction) claimRows(repo string) ([]claim, error) {
@@ -273,9 +283,7 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 			action = "deny"
 		}
 		out["action"] = action
-		c := conflicts[0]
-		expiry := c["expires_at"]
-		out["message"] = fmt.Sprintf("Iris: %s until %v (%s claim). Message them with the send tool, or work on something else. Do not bypass this with a shell command.", heldBy(c), expiry, c["origin"])
+		out["message"] = claimConflictText(conflicts[0], "") + " Message them with the send tool, or work on something else. Do not bypass this with a shell command."
 		if action == "deny" {
 			out["message"] = out["message"].(string) + " Ask the human if you need help resolving this conflict."
 		}

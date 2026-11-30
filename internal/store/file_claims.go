@@ -134,7 +134,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		text := fmt.Sprintf("Iris: %s%s until %v (%s claim). Message them with the send tool, or work on something else. Do not bypass this with a shell command.", heldBy(c), place, c["expires_at"], c["origin"])
+		text := claimConflictText(c, place) + " Message them with the send tool, or work on something else. Do not bypass this with a shell command."
 		if action == "deny" {
 			text += " Ask the human if you need help resolving this conflict."
 		}

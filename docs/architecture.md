@@ -1064,12 +1064,13 @@ as `go.sum`, `package-lock.json`, `pnpm-lock.yaml` and `Cargo.lock`, changelogs,
 output. An `explicit` claim still applies to them.
 
 The conflict action per repository is `deny` by default, or `ask` or `warn`. Refusing before the
-edit is what Iris is for, so `deny` stays the default, and the first deny must read as
-coordination, not as a failure. It names the path, the holder and the expiry, and gives one
-concrete next step:
+edit is what Iris is for, so `deny` stays the default. The refusal helps the agent coordinate.
+It names the path, the holder and the claim's own expiry when set. It explains that the claim
+can lapse if the holder stops renewing, and gives one concrete next step:
 
 ```
-Iris: src/api.go is held by codex-host-api until 14:32 (auto claim).
+Iris: src/api.go is held by codex-host-api (auto claim).
+The claim expires at 2026-11-27T14:32:00Z and may end sooner if the holder stops renewing.
 Message them with the send tool, or work on something else. Do not bypass this with a shell command.
 ```
 

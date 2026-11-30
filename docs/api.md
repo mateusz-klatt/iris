@@ -314,9 +314,9 @@ new claim with a fresh key; registering again does not restore that fence.
 Response, always 200 when the request is valid:
 
 ```json
-{"action":"allow","granted":["src/a.go"],"ignored":[],
+{"action":"deny","granted":[],"ignored":[],
  "conflicts":[{"path":"src/a.go","claimed_path":"SRC/A.go","holder":"codex-host-api",
-               "origin":"auto","expires_at":"...","fence":7}],
+               "origin":"auto","expires_at":"...","claim_expires_at":"...","fence":7}],
  "message":"text shown to the user and the agent"}
 ```
 
@@ -325,6 +325,13 @@ The response also carries the `attention` block described under `POST /v1/sessio
 In a conflict, `path` is the path as requested and `claimed_path` is the holder's claim as written.
 Claims compare by a key that ignores case and Unicode form, as `docs/adr/003-path-identity.md`
 describes, and always display the path as written.
+
+In conflict objects, `claim_expires_at` gives the claim's own expiry, or `null` for a claim
+without a fixed expiry. The existing `expires_at` gives the earlier of that expiry, when
+set, and the holder's current lease or recovery deadline. The holder can renew its lease
+and keep the claim active past that deadline. Earlier hubs and stored retries from before
+the field was added may omit `claim_expires_at`. In a session response or claim list,
+`expires_at` already gives the claim's own expiry.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
@@ -348,8 +355,9 @@ conflict in any group grants nothing. `granted`, `ignored` and each conflict nam
 ```json
 {"action":"deny","granted":[],"ignored":[],"unclaimed":[],
  "conflicts":[{"repository_id":"rp_...","path":"src/x.ts","claimed_path":"src/x.ts",
-               "holder":"codex-host-frontend","origin":"auto","expires_at":"...","fence":9}],
- "message":"Iris: src/x.ts is held by codex-host-frontend in repository frontend until ..."}
+               "holder":"codex-host-frontend","origin":"auto","expires_at":"2026-11-27T20:19:54Z",
+               "claim_expires_at":"2026-11-27T20:33:43Z","fence":9}],
+ "message":"Iris: src/x.ts is held by codex-host-frontend in repository frontend (auto claim). The claim expires at 2026-11-27T20:33:43Z and may end sooner if the holder stops renewing. Message them with the send tool, or work on something else. Do not bypass this with a shell command. Ask the human if you need help resolving this conflict."}
 ```
 
 The action is the strictest policy among the repositories that had a conflict. A retry with the
