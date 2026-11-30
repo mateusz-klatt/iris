@@ -77,6 +77,14 @@ opt-in across `POST /v1/sessions`, `POST /v1/sessions/outside`, combined shell r
 wake targets remain identical across bind and heartbeat. A hook sends reduced shell snapshots
 only to a hub whose last registration answer named `shell_scope`.
 
+Iris enables succession only when the owner sets `"session_succession": true` in the local
+`client.json`. Upgrade all writers and pruners of the shared sessions directory first, or
+isolate older clients by configuring their token file in a separate directory. Setting it to
+`false` or removing the key disables succession on the next check, including in a running
+shim. After a hookless succession child exists, use a provenance-aware hub build for rollback
+or restore the pre-029 backup. [ADR 039](adr/039-session-succession-client-admission.md)
+describes the rollout and rollback requirements.
+
 `attention` is what is pending for the session. `unread` counts its mail that still needs a wake,
 `available` counts the paths freed for this Execution, and `monitored` says its `iris watch` beat
 recently. `identity` names the newest event still pending, `{"stream":"<uuid>","cursor":124}`, or
@@ -254,14 +262,16 @@ omitting `hook_seen` and provenance so v0.1.15 resolvers retain their existing D
 resumed only when the heartbeat sends both `"source":"shim"` and `"succession_proof":true`; `hook`
 and `watch` heartbeats cannot satisfy that check and return `lost`.
 
-An opted shim that bound by client process sends `?process_bound=true` with its heartbeat.
-The hub renews a live Execution and refuses recovery with `409 lost`. The shim reattaches via
-`POST /v1/sessions?process_bound=true` with a positive generation, `source:"shim"` and the
-client process tuple. The hub checks hook registration, the tuple and retained supersession
-history before renewing or resuming the Execution. Both shim and hub need this protocol
+An opted shim or wake helper that bound by client process sends `?process_bound=true` with its
+heartbeat. The hub renews a live Execution and refuses recovery with `409 lost`. The client
+reattaches via `POST /v1/sessions?process_bound=true` with a positive generation,
+`source:"shim"` and the client process tuple. The hub checks hook registration, the tuple and
+retained supersession history before renewing or resuming the Execution. Both shim and hub need this protocol
 support for the process check to apply across a restart. Codex shims never send the query,
 and the hub ignores it for Codex Executions, so a Codex Execution recovers through the plain
-heartbeat.
+heartbeat. v0.1.15 ignores the additional query parameter and applies its original rules
+to any process tuple in the registration body. With succession off, Iris omits that query
+and preserves the legacy heartbeat request and recovery path.
 
 `POST /v1/executions/{id}/end` is a best-effort end of session. It takes `{"generation":1}`. With
 `"hand_over":"ex_..."` it first moves the Execution's agent's unacknowledged deliveries to the agent
@@ -1049,10 +1059,16 @@ Instead of `execution_id`, a reconcile may carry the session's registration fiel
 the session exactly as `POST /v1/sessions` would, recovery proof included, and reconciles for
 the Execution it gives, in one transaction. A shell hook therefore makes one round trip instead
 of two. The response adds
-`"session":{"execution_id":"ex_...","generation":4,"capabilities":["shell_scope","file_claims"]}`
-(adding `"succession_proof"` only when the request sets `"succession_proof":true`), whose
-generation the hook remembers as its next proof. A hub from before this form answers it with an
-error, and the hook then registers and reconciles in two calls.
+`"session":{"execution_id":"ex_...","generation":4,"capabilities":["shell_scope","file_claims"]}`.
+The hook remembers the generation after admitting the reply.
+If the request sets `"succession_proof":true`, the nested `session` includes the classification
+fields and capabilities from `POST /v1/sessions`. v0.1.15 decoders accept these additional fields.
+When a reply advertises `succession_proof`, M2 hooks require complete, consistent classification,
+including with succession off. The unreleased M1 combined reply advertises the capability with
+only the three legacy fields. M2 rejects that reply, returns valid hook output under D3 and leaves
+local proof unchanged. The hub may already have committed the combined operation. Ordinary
+registration and a separate reconcile remain available on M1. A full-scope hook can also fall
+back to those two calls when an older hub reports the combined form is unavailable.
 
 `POST /v1/shell/scoped` takes a reduced snapshot (ADR 018), in either form, with the same fields
 plus `scope`:

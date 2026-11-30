@@ -219,7 +219,7 @@ func TestCompatM2dOFFCursorRefreshAndTickAcrossRestart(t *testing.T) {
 func TestCompatM2dOFFWakeAcrossRestart(t *testing.T) {
 	root := compatRepoRoot(t)
 	old := compatBuildWakeDriver(t, root, compatHistoricalRefs["v0.1.15"])
-	current := compatBuildWakeDriver(t, root, compatHistoricalRef{name: "current"})
+	current := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	hubBin := compatBuildCurrentBinary(t)
 	ancestor, ok := proc.Lookup(os.Getpid())
 	if !ok || ancestor.StartMS <= 0 {

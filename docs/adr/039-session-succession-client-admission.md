@@ -1,8 +1,8 @@
 # ADR 039: Admit session successors only from exact local proof
 
-Status: accepted by the owner on 2026-11-25, with implementation of stage 1b to follow. The
-owner decided the four open questions on 2026-11-25. Until the stage 1b implementation
-merges, `main` keeps today's client behaviour.
+**Status** Accepted by the owner on 2026-11-25. Stage 1b is implemented through M2f.
+The owner controls release and activation. See the [verification index](039-verification.md)
+for the deterministic tests and live compatibility checks.
 
 **In short.** The hub can create a successor Execution even when the shim never receives the
 reply. The hub labels shim-created successors so the client can distinguish a child that still
@@ -15,8 +15,8 @@ why, even when the same attempt independently confirms an end. Failure to save o
 evidence leaves the ordinary claim check in place. D9 governs a confirmed end when the
 other mandatory checks complete and the evidence is undamaged.
 A local check cannot undo work the hub already committed or protect against someone who can
-rewrite the local files. Stage 1b adds a route and reply fields, uses migration 029 from stage 1a,
-and takes an estimated 5–8 engineering days. Succession defaults to off and the owner
+rewrite the local files. Stage 1b adds a route and reply fields and uses the provenance columns
+from migration 029. Succession defaults to off and the owner
 enables it explicitly after verification and the upgrade of local writers. Rolling back a
 hub with live or recovering hookless succession children requires a rollback build that
 understands their provenance or a backup restore.
@@ -137,9 +137,9 @@ child's exact record.
 For succession-evidence holds when succession is enabled, the client sets one monotonic deadline
 before requesting the sessions lock. It uses the earlier of the caller's deadline and 50 ms from
 entry. Acquisition, reads, file replacements and cleanup in that hold share the deadline. The
-single deadline covers succession-evidence holds only; other `.lock` writers (attention, told,
-wake, prune and `retainGeneration`) and OFF-mode operations keep v0.1.15's acquisition-only
-budget with no hold deadline. The admission reads and checks are mandatory.
+single deadline covers succession-evidence holds, including opted-in evidence pruning. Other
+`.lock` writers (attention, told, wake and `retainGeneration`) and OFF-mode operations keep
+v0.1.15's acquisition-only budget with no hold deadline. The admission reads and checks are mandatory.
 After a hub-confirmed end, writing the end marker is required before removing the evidence
 it vetoes. Writing the exact record and generation file is optional for an admitted hook's
 current operation. The client prepares protected temporary files before taking the lock and
@@ -348,12 +348,12 @@ the hub.
 
 Stage 1a owns migration 029 (`prior_execution_id`, `creation_source`, `creation_proof`), the
 create-or-replay transaction and the startup refusal for databases with the ADR 037
-worktree-claim schema. Stage 1b requires no further migration or provenance backfill. The
-generation file format stays the same. Only binaries implementing stage 1b write the exact
-record.
+worktree-claim schema. Stage 1b adds migration 030's partial index for retained hook history
+by process. Existing provenance needs no backfill. The generation file format stays the same.
+Only binaries implementing stage 1b write the exact record.
 
 A stage 1b hub adds `prior_execution_id`, `creation_source`, `creation_proof` and the current
-`hook_seen` state to successful session, process, combined and explicit bind replies.
+`hook_seen` state to successful opted-in registration, combined shell and bind replies.
 The hub sends the provenance fields explicitly, with JSON null for absent values on legacy
 rows, and names `succession_proof` in `capabilities`. The combination
 `creation_source:"shim"` and `creation_proof:"shim_succession"` identifies a child created by
@@ -392,16 +392,25 @@ child.
 These guards cover older clients that ignore the reply fields. Ordinary legacy rows, hooks,
 healthy fallback bindings and D9 in-window recovery keep their wire contracts.
 
-Stage 1a is an unreleased intermediate state on `main` until stage 1b lands. The table
-includes it to specify behavior during integration. There is no stage-1a-only release.
+| SQLite hub | Actual v0.1.15 client | M2 OFF | M2 ON | M2 switched OFF in process |
+|---|---|---|---|---|
+| v0.1.15 (`6deecd0`) | Baseline hooks, binding, watch and wake. | Legacy request sequences and heartbeat recovery. | Ordinary paths and D9 recovery. The exact route returns `404 not_found` before mutation. | Subsequent requests use the legacy protocol. |
+| Stage 1a (`02ed40e`, unreleased) | Ordinary paths with the ended guard. | Ordinary unclassified replies. | Ordinary unclassified replies. The exact route returns `404 not_found` before mutation. | Subsequent requests use the legacy protocol. |
+| M1 (`90546a3`, unreleased) | Ordinary paths. Older decoders accept its combined reply. | The incomplete combined reply is vetoed under D3. Ordinary registration and split shell reconcile work. | The same combined-reply veto applies. The exact route can create and replay a child. | Subsequent requests stop opting in. A hookless child waits for a registering hook. |
+| Complete stage 1b | Ordinary paths with Choice A and legacy heartbeat recovery. Hookless children stay hidden until a hook registers them. | Legacy request sequences and heartbeat recovery. The hub still enforces Choice A. | Exact create, replay and admission. Process-bound recovery uses a positive generation and the process tuple on registration. | Subsequent requests stop opting in and stop using the exact record. A hookless child waits for a registering hook. |
 
-| Hub | v0.1.15 or any client without this protocol | v0.1.16 client with succession enabled |
-|---|---|---|
-| v0.1.15 hub | Existing behavior. | Ordinary binding and D9 recovery on the hub's original schema. The stage 1b route returns `not_found` before any mutation. |
-| Stage 1a on `main` (unreleased) | Ordinary paths (`#408`'s `ended` guard active; Choice A deferred to stage 1b). No released client calls the stage 1a route. | Same ordinary paths. The stage 1b route returns `not_found` before any mutation. |
-| v0.1.16 hub with stage 1b | Ordinary paths with Choice A. Hookless succession children stay unavailable to older shims and watchers until a hook registers them. | Creates or replays with the predecessor's exact pair and renews admitted bindings. Ordinary paths remain available. |
+Stage 1a and M1 both deferred Choice A over retained hook history to M2a. A fresh Claude
+`--continue` alias with succession enabled and a verified process tuple uses the process-scoped
+D6 fallback. Choice A can then see the earlier hook's retained history.
 
-> **Erratum (2026-11-25):** The stage-1a cell above originally stated that stage 1a enforced Choice A over retained history. Actual stage 1a (`02ed40e`) deferred Choice A to stage 1b—as documented in [docs/architecture.md](../architecture.md)—even though [ADR 038](038-process-activation-and-exact-proof-succession.md#schema-and-compatibility) described Choice A as part of the target new hub. Stage 1b M1 kept Choice A deferred while shipping classified replies and `/v1/sessions/succeed/exact`; M2a enables hub-side Choice A enforcement over all retained hook history as part of the unreleased stage-1b rollout. M2a cannot distinguish a fresh Claude `--continue` MCP alias (`single_session: false` with no in-memory prior binding or loss record after the hooked session is already `lost` or `ended`) from a genuinely new native Rung-2 session on the same process; closing that alias gap moves to M2d resolver admission.
+The v0.1.15 hub ignores the added `process_bound` query parameter. Its existing registration
+process-tuple checks still apply. The v0.1.15 decoder accepts the complete stage-1b combined
+reply's additive fields. M2 validates all replies advertising `succession_proof`, including
+with the setting off. Stage 1a omits the capability. M1 advertises it in its combined reply
+and omits the provenance needed for admission.
+
+The [released OFF parity exceptions](039-verification.md#released-off-parity-exceptions)
+record the v0.1.16 and v0.1.17 changes checked alongside the full v0.1.15 hook trace replay.
 
 The succession setting is an explicit opt-in, defaults to off and serves as a reversible
 kill switch. A release version never enables it. The owner enables succession, including
@@ -414,7 +423,7 @@ from before activation or a separate sessions directory.
 
 A hub without the stage 1b guard cannot safely serve a database with live or recovering
 hookless succession children. A pre-029 hub cannot interpret or preserve the new lineage.
-Use a provenance-aware rollback build or restore the pre-migration backup under
+Use a provenance-aware rollback build or restore the pre-029 backup under
 [ADR 006](006-retention-and-restore.md), accepting the loss of changes after the backup.
 Wire compatibility gives no guarantee about opening a later database in place.
 
@@ -427,9 +436,18 @@ Execution. Process-bound reattachment must supply the matching PID and start tim
 and a newer process session can veto it. With succession off, clients omit the query.
 Codex clients omit the query, and the hub ignores it for Codex Executions.
 
-Hubs before M2d ignore the query. Its recovery guard takes effect once the hub and
-every writer run Iris 0.1.18. Upgrade them, including processes that write or prune
-the shared sessions directory, before enabling succession there.
+Hubs before M2d ignore the query. Its recovery guard takes effect when both ends support it.
+Upgrade the hub first. Before enabling succession for a sessions directory, upgrade every
+writer and pruner of that directory or isolate older clients.
+
+#### Implementation notes
+
+Optional hook publication still prepares its temporary files during the final admission lock
+hold. The prepare-before-lock path is in use for shim succession and the required SessionEnd
+marker. After a successful marker write, SessionEnd cleanup can leave a vetoed generation or
+exact record behind without a separate cleanup observation. The marker still vetoes the
+surviving files. [Issue #498](https://github.com/mateusz-klatt/iris/issues/498) tracks both
+gaps and blocks enabling `session_succession`. v0.1.18 can ship with succession off.
 
 ## Invariants
 
@@ -500,7 +518,7 @@ and local evidence, claims, lease renewal time, events and generation changes as
 | Eligibility and boot recovery | Try ended, expired, recovering, superseded, restored-lower and same-generation fork cases. An eligible Rung 2 shim can reattach the same recovering child from its current exact record. Set the end floor at the predecessor, restart hub and shim, and assert no heartbeat. Replay cannot renew a recovering child whose exact record is absent. A hookless succession child cannot start another hop. Exercise dead parent, cross-load, watcher, wake, active override, handles and Codex foreign and sub-agent paths. |
 | Rung 3 process check and legacy hook state | Try Rung 3 recovery with an exact record and with only a generation file, including a refresh that finds a recovering row. Vary matching process identity, omitted tuple, different PID and the same PID with a different start time. Assert no heartbeat by Execution ID in place of registration and no renewal or resume from a failed check. Against v0.1.15 omit `hook_seen` on Rung 2 reattachment by heartbeat. Follow with bind replies that confirm `hook_seen:true`, omit it, set it false or name a different exact pair. Only an affirmative bind for the matching pair admits the hook-registered binding. |
 | Codex wake and primary `whoami` | Give the Codex root an admitted hookless succession child. Assert `Primary()` and `StartIfPrimary()` refuse it, with no worker or `HookSeen` probe. Register a hook and refresh the same child, then check wake eligibility. On the live admitted pair, MCP `whoami` sends one resolver heartbeat with shim source and opt-in. Inject a wrong exact pair, invalid provenance, a late local end or a concurrent binding replacement. No stale reply reaches MCP or the cache. Lookup-only `whoami` sends no heartbeat. |
-| Versions and fallback | Run all six hub and client combinations, including the unreleased stage 1a hub. Verify that the setting defaults to off regardless of release version. Upgrade every writer and pruner of the shared sessions directory before opting in, then verify that turning the setting off disables succession again. Test missing or inconsistent provenance from a capable hub and zero mutation on either stage's unsupported route. Assert D9 `lost` for a confirmed loss or local generation veto and `unbound` for a first bind without a usable binding. Exercise an older hub's raw `404 not_found` on the stage 1b route during first bind and lost-binding recovery. Assert that callers receive only the applicable D9 error and that ticks emit no MCP result. On live and recovering hookless succession children, test legacy bind and all heartbeat sources with and without opt-in. Only `shim` with opt-in renews. Prune the predecessor on the hub and check that non-hook registration cannot renew the child or replace it after loss. Check ordinary recovery, D6 fallback, Choice A, pre-029 backup rollback and startup refusal for the ADR 037 worktree-claim schema. |
+| Versions and fallback | Run all four client modes against all four hubs in the compatibility table. Replay the full v0.1.15 hook trace with succession off. Verify default off and the in-process disable. Test missing or inconsistent provenance from a capable hub and zero mutation on either stage's unsupported route. Assert D9 `lost` for a confirmed loss or local generation veto and `unbound` for a first bind without a usable binding. Exercise an older hub's raw `404 not_found` on the stage 1b route during first bind and lost-binding recovery. Assert that callers receive only the applicable D9 error and that ticks emit no MCP result. On live and recovering hookless succession children, test legacy bind and all heartbeat sources with and without opt-in. Only `shim` with opt-in renews. Prune the predecessor on the hub and check that non-hook registration cannot renew the child or replace it after loss. Check ordinary recovery, D6 fallback, Choice A, pre-029 backup rollback and startup refusal for the ADR 037 worktree-claim schema. |
 
 ## Effort and sequencing
 

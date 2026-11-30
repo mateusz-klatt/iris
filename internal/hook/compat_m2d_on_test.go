@@ -169,7 +169,7 @@ func TestCompatM2dONResolverRestartBeforeTick(t *testing.T) {
 
 func TestCompatM2dONWakeRestartBeforeHeartbeat(t *testing.T) {
 	hubBin := compatBuildCurrentBinary(t)
-	wakeBin := compatBuildWakeDriver(t, compatRepoRoot(t), compatHistoricalRef{name: "current"})
+	wakeBin := compatBuildWakeDriver(t, compatRepoRoot(t), compatHistoricalRef{Name: "current"})
 	for _, client := range []string{"antigravity", "kimi"} {
 		for _, changed := range []bool{false, true} {
 			name := client + "/matching tuple"

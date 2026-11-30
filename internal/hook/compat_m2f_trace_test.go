@@ -1,0 +1,597 @@
+//go:build compat
+
+package hook
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+)
+
+type replayHookEvent struct {
+	name, client, event, cwd, payload, conversation string
+	routes                                          []string
+	wantRequests                                    int
+}
+
+type replayHookResult struct {
+	requests       []compatExchange
+	stdout, stderr string
+	expiries       *strings.Replacer
+	exit           int
+}
+
+// TestCompatM2fV0115FullHookTraceReplay is the release gate for OFF hook parity.
+// Both shipping entry points run against the same v0.1.15 process and SQLite
+// database. End and forget reset the first player's sessions through the hub
+// so that the second player can use the very same inputs and checkout.
+func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
+	// A recognized Claude ancestor stops both versions' process walks and
+	// permits every hook adapter to run. Both passes share this process tuple.
+	parent, runHere := replayUnderHookParent(t, "claude")
+	if !runHere {
+		return
+	}
+	root := compatRepoRoot(t)
+	old := compatBuildBinary(t, root, compatHistoricalRefs["v0.1.15"])
+	current := compatBuildCurrentBinary(t)
+	dbDir := t.TempDir()
+	hub := startLiveCompatHubAt(t, old, dbDir)
+	proxy := newCompatTrace(t, hub)
+	direct := compatClient(compatHookEnv(t, hub), nil)
+	db, err := sql.Open("sqlite", filepath.Join(dbDir, "iris.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	repo := t.TempDir()
+	git := exec.Command("git", "init", "-q", "--initial-branch=main", "--template=")
+	git.Dir = repo
+	git.Env = replayHookEnv(t.TempDir())
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("initialize replay checkout: %v\n%s", err, out)
+	}
+	outside := t.TempDir()
+
+	t.Run("session_lifecycle", func(t *testing.T) {
+		replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
+	})
+	t.Run("captured_fixtures", func(t *testing.T) {
+		TestDecodeFixtures(t)
+		replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 134, 70)
+	})
+	if !t.Failed() {
+		t.Log("v0.1.15 and M2 OFF each recorded 152 invocations and 85 requests.")
+	}
+}
+
+// Re-exec the whole test under a client name so both Iris binaries get the
+// same immediate parent for every invocation.
+func replayUnderHookParent(t *testing.T, client string) (proc.Snapshot, bool) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSuffix(filepath.Base(exe), ".exe") == client {
+		parent, ok := proc.Lookup(os.Getpid())
+		name, recognized := proc.ClientNameOf(parent, nil)
+		if !ok || !recognized || name != client || parent.StartMS <= 0 {
+			t.Fatalf("expected a recognizable %s hook parent, got %+v", client, parent)
+		}
+		return parent, true
+	}
+	parent := compatNamedParentBinary(t, client)
+	cmd := exec.CommandContext(t.Context(), parent, "-test.run=^"+t.Name()+"$")
+	// TestMain sets a temporary home. Carry the original Go workspace into
+	// the copy so its historical builds use the caller's module cache.
+	cmd.Env = compatGoEnv()
+	if testing.Verbose() {
+		cmd.Args = append(cmd.Args, "-test.v")
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("replay under %s: %v\n%s", client, err, out)
+	}
+	if testing.Verbose() {
+		t.Logf("replay under %s:\n%s", client, out)
+	}
+	return proc.Snapshot{}, false
+}
+
+// The Grok-ancestor veto first shipped in v0.1.16 (ebb1433). Exercise it
+// separately so the full parity replay always runs every registering hook.
+func TestCompatM2fReleasedGrokCrossLoad(t *testing.T) {
+	parent, runHere := replayUnderHookParent(t, "grok")
+	if !runHere {
+		return
+	}
+	root := compatRepoRoot(t)
+	legacy := compatBuildBinary(t, root, compatHistoricalRefs["v0.1.15"])
+	released := compatBuildBinary(t, root, compatHistoricalRef{
+		Name: "v0.1.16", Commit: "dd75ff5d05cb0dd3c93289e356268f8f91332405",
+	})
+	current := compatBuildCurrentBinary(t)
+	hub := startLiveCompatHub(t, legacy)
+	proxy := newCompatTrace(t, hub)
+	repo := gitRepo(t)
+	event := replayHookEvent{
+		name: "Grok cross-loaded Claude SessionStart", client: "claude", event: "SessionStart", cwd: repo,
+		payload: `{"session_id":"grok-cross-load","cwd":` + quote(repo) + `}`,
+	}
+	offset := len(proxy.snapshot())
+	for _, tc := range []struct {
+		label, bin string
+		register   bool
+	}{
+		{"v0.1.15", legacy, true},
+		{"v0.1.16", released, false},
+		{"M2 OFF", current, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			config := compatWakeConfig(t, hub, proxy.url, false)
+			result := runReplayHook(t, tc.bin, replayHookEnv(config), event)
+			trace := proxy.snapshot()
+			requests := trace[offset:]
+			offset = len(trace)
+			if result.exit != 0 || result.stderr != "" {
+				t.Fatalf("exit=%d stderr=%q", result.exit, result.stderr)
+			}
+			if tc.register {
+				assertReplayRegistrationParent(t, event.name, requests, parent)
+				if !strings.Contains(result.stdout, "Iris handle:") {
+					t.Fatalf("expected the legacy registration handle, got %q", result.stdout)
+				}
+				return
+			}
+			if len(requests) != 0 || result.stdout != "{}\n" {
+				t.Fatalf("expected Grok allow and zero hub requests, got %q and %+v", result.stdout, requests)
+			}
+			observations, err := ReadRecentObservations(filepath.Join(config, "hub.token"), 10)
+			if err != nil || len(observations) != 1 || observations[0].Error != "cross-load: ran in a session of grok" {
+				t.Fatalf("expected the Grok cross-load observation, got %+v: %v", observations, err)
+			}
+		})
+	}
+}
+
+func replayHookLifecycle(repo, outside string) []replayHookEvent {
+	claude := func(name, cwd, session, event, data string, routes ...string) replayHookEvent {
+		return replayHookEvent{
+			name: name, cwd: cwd, client: "claude", event: event, conversation: session,
+			payload: fmt.Sprintf(`{"session_id":%q,"cwd":%s%s}`, session, quote(cwd), data),
+			routes:  append([]string{}, routes...), wantRequests: len(routes),
+		}
+	}
+	const (
+		session = "/v1/sessions"
+		shell   = "/v1/shell/reconcile"
+		touch   = "/v1/claims/touch/files"
+		end     = "/end"
+		away    = "/v1/sessions/outside"
+	)
+	return []replayHookEvent{
+		claude("start", repo, "trace", "SessionStart", "", session),
+		claude("prompt", repo, "trace", "UserPromptSubmit", `,"prompt":"hello"`, session),
+		claude("subagent_start", repo, "trace", "SubagentStart", "", session),
+		claude("pre_read", repo, "trace", "PreToolUse", `,"tool_name":"Read","tool_input":{"file_path":"a.go"}`),
+		claude("pre_edit", repo, "trace", "PreToolUse", `,"tool_name":"Write","tool_use_id":"write-1","tool_input":{"file_path":"a.go","content":"replay"}`, session, touch),
+		claude("post_edit", repo, "trace", "PostToolUse", `,"tool_name":"Write","tool_use_id":"write-1","tool_input":{"file_path":"a.go","content":"replay"}`),
+		claude("pre_shell", repo, "trace", "PreToolUse", `,"tool_name":"Bash","tool_input":{"command":"git status"}`, shell),
+		claude("post_shell", repo, "trace", "PostToolUse", `,"tool_name":"Bash","tool_input":{"command":"git status"}`, shell),
+		claude("post_failure", repo, "trace", "PostToolUseFailure", `,"tool_name":"Write","tool_input":{"file_path":"a.go"}`),
+		claude("subagent_stop", repo, "trace", "SubagentStop", ""),
+		claude("stop", repo, "trace", "Stop", ""),
+		claude("unknown_event", repo, "trace", "FutureEvent", ""),
+		claude("end", repo, "trace", "SessionEnd", "", session, end),
+		// Forget removed generation 1, so the next registering hook may
+		// start generation 2 by presenting the end floor in its request.
+		claude("next_generation_edit", repo, "trace", "PreToolUse", `,"tool_name":"Write","tool_use_id":"write-2","tool_input":{"file_path":"a.go"}`, session, touch),
+		claude("start_after_end", repo, "trace", "SessionStart", "", session),
+		claude("outside_start", outside, "outside-trace", "SessionStart", "", away),
+		claude("outside_edit", outside, "outside-trace", "PreToolUse", `,"tool_name":"Write","tool_input":{"file_path":"a.go"}`),
+		claude("outside_end", outside, "outside-trace", "SessionEnd", "", away, end),
+	}
+}
+
+// The v0.1.15 fixture replay sends these requests. Other captures make no
+// hub call. Keep an expectation for each event so equal empty traces fail.
+var replayFixtureRequests = map[string]int{
+	"antigravity/post_tool_use_wake.json":    1,
+	"antigravity/pre_invocation.json":        1,
+	"antigravity/pre_tool_use.json":          2,
+	"antigravity/pre_tool_use_command.json":  1,
+	"antigravity/session_start.json":         1,
+	"claude/PostToolUse-bash.json":           1,
+	"claude/PostToolUse-monitor.json":        1,
+	"claude/PostToolUse-powershell.json":     1,
+	"claude/PreToolUse-bash.json":            1,
+	"claude/PreToolUse-monitor.json":         1,
+	"claude/PreToolUse-powershell.json":      1,
+	"claude/PreToolUse-write.json":           2,
+	"claude/SessionEnd.json":                 2,
+	"claude/SessionStart.json":               1,
+	"claude/SubagentStart.json":              1,
+	"claude/UserPromptSubmit.json":           1,
+	"codex/PostToolUse-bash.json":            1,
+	"codex/PostToolUse-node_repl_js.json":    1,
+	"codex/PreToolUse-apply_patch.json":      2,
+	"codex/PreToolUse-bash.json":             1,
+	"codex/PreToolUse-node_repl_js.json":     1,
+	"codex/SessionEnd.json":                  2,
+	"codex/SessionStart-resume.json":         1,
+	"codex/SessionStart.json":                1,
+	"codex/SubagentStart.json":               1,
+	"codex/UserPromptSubmit-queued.json":     1,
+	"codex/UserPromptSubmit.json":            1,
+	"copilot/postToolUse-bash.json":          1,
+	"copilot/preToolUse-apply_patch.json":    2,
+	"copilot/preToolUse-bash.json":           1,
+	"copilot/sessionEnd.json":                2,
+	"copilot/sessionStart.json":              1,
+	"copilot/userPromptSubmitted.json":       1,
+	"cursor/afterShellExecution.json":        1,
+	"cursor/beforeShellExecution.json":       1,
+	"cursor/claude-plugin-SessionEnd.json":   2,
+	"cursor/claude-plugin-SessionStart.json": 1,
+	"cursor/preToolUse.json":                 2,
+	"cursor/sessionEnd.json":                 2,
+	"cursor/sessionStart.json":               1,
+	"grok/PostToolUse-shell.json":            1,
+	"grok/PreToolUse-shell.json":             1,
+	"grok/PreToolUse.json":                   2,
+	"grok/SessionEnd-subagent.json":          2,
+	"grok/SessionEnd.json":                   2,
+	"grok/SessionStart.json":                 1,
+	"grok/SubagentStart.json":                1,
+	"kimi/posttooluse.json":                  1,
+	"kimi/pre_tool_use_bash.json":            1,
+	"kimi/pre_tool_use_write_denied.json":    2,
+	"kimi/sessionstart.json":                 1,
+	"kimi/sessionstart_clear.json":           1,
+	"kimi/userpromptsubmit.json":             1,
+	"kimi/userpromptsubmit_hookcheck.json":   1,
+	"kimi/userpromptsubmit_print.json":       1,
+	"kimi/userpromptsubmit_tui.json":         1,
+}
+
+func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
+	t.Helper()
+	// Put starts before tools and ends so captures from the same conversation
+	// exercise remembered generations. The captures span unrelated sessions.
+	var events []replayHookEvent
+	order := []Kind{KindSessionStart, KindSubagentStart, KindPrompt, KindPreInvocation,
+		KindPreTool, KindPostTool, KindPostToolFailure, KindPostInvocation,
+		KindSubagentStop, KindStop, KindSessionEnd}
+	for _, name := range slices.Sorted(maps.Keys(fixtureWant)) {
+		// These captures arrived on the new base in #492, after the reviewed
+		// 134-capture replay. TestDecodeFixtures still checks both captures.
+		if name == "grok/Stop-interactive.json" || name == "grok/Stop-print.json" {
+			continue
+		}
+		client, file, _ := strings.Cut(name, "/")
+		data, err := os.ReadFile(filepath.Join("testdata", client, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Point the capture at a real isolated checkout. Replace the JSON-escaped
+		// prefix in memory so Windows paths and nested file paths are replayable
+		// without changing the payloads checked into testdata.
+		payload := string(data)
+		if cwd := fixtureWant[name].cwd; cwd != "" {
+			from, to := quote(cwd), quote(repo)
+			payload = strings.ReplaceAll(payload, from[1:len(from)-1], to[1:len(to)-1])
+		}
+		events = append(events, replayHookEvent{
+			name: name, client: client, event: argvEvent(client, file), cwd: repo, payload: payload,
+			conversation: fixtureWant[name].session, wantRequests: replayFixtureRequests[name],
+		})
+	}
+	slices.SortStableFunc(events, func(a, b replayHookEvent) int {
+		return slices.Index(order, fixtureWant[a.name].kind) - slices.Index(order, fixtureWant[b.name].kind)
+	})
+	return events
+}
+
+func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) {
+	t.Helper()
+	legacy := replayHookBinary(t, old, hub, proxy, db, events)
+	legacyIDs := resetReplayHub(t, direct, db)
+	off := replayHookBinary(t, current, hub, proxy, db, events)
+	offIDs := resetReplayHub(t, direct, db)
+	requestIndex := 0
+	for i, event := range events {
+		before, after := legacy[i].requests, off[i].requests
+		count := min(len(before), len(after))
+		for j := range count {
+			requestIndex++
+			want, got := before[j], after[j]
+			want.body = expectReplayRetryKey(t, event, want)
+			want.uri, want.body = legacyIDs.Replace(want.uri), legacyIDs.Replace(want.body)
+			got.uri, got.body = offIDs.Replace(got.uri), offIDs.Replace(got.body)
+			if want != got {
+				t.Fatalf("first diverging request #%d at %s (request %d)\nv0.1.15 (expected OFF wire): %+v\nM2 OFF: %+v",
+					requestIndex, event.name, j+1, want, got)
+			}
+		}
+		if len(before) != len(after) {
+			t.Fatalf("first diverging request #%d at %s (request %d)\nv0.1.15 remaining: %+v\nM2 OFF remaining: %+v",
+				requestIndex+1, event.name, count+1, before[count:], after[count:])
+		}
+		if event.name == "start" || event.name == "antigravity/session_start.json" {
+			for _, trace := range [][]compatExchange{before, after} {
+				assertReplayRegistrationParent(t, event.name, trace, parent)
+			}
+		}
+		if len(before) != event.wantRequests {
+			t.Fatalf("%s recorded %d v0.1.15 and %d M2 OFF requests, want %d per binary",
+				event.name, len(before), len(after), event.wantRequests)
+		}
+	}
+	assertReplayCounts(t, "v0.1.15", legacy, wantEvents, wantRequests)
+	assertReplayCounts(t, "M2 OFF", off, wantEvents, wantRequests)
+	for i, event := range events {
+		t.Run(event.name, func(t *testing.T) {
+			before, after := legacy[i], off[i]
+			if tool, ok := replayV0115UnknownTools[event.name]; ok {
+				// Keep the exact old warning and its exact removal observable. The
+				// built-in classifications landed independently of succession.
+				if before.stderr != "iris: unknown tool "+tool+"\n" || after.stderr != "" || len(before.requests) != 0 || len(after.requests) != 0 {
+					t.Fatalf("classifying %q changed more than its unknown-tool warning: legacy stderr=%q, OFF stderr=%q, requests=%+v",
+						tool, before.stderr, after.stderr, before.requests)
+				}
+				t.Logf("Inherited built-in recognition removed the v0.1.15 stderr warning for %s.", tool)
+				before.stderr = ""
+			}
+			if before.exit != after.exit || replayHookText(before, legacyIDs, before.stdout) != replayHookText(after, offIDs, after.stdout) ||
+				replayHookText(before, legacyIDs, before.stderr) != replayHookText(after, offIDs, after.stderr) {
+				t.Fatalf("different hook output for %s\nv0.1.15: exit=%d stdout=%q stderr=%q\nM2 OFF: exit=%d stdout=%q stderr=%q",
+					event.name, before.exit, before.stdout, before.stderr, after.exit, after.stdout, after.stderr)
+			}
+			if event.routes != nil {
+				assertReplayRoutes(t, before.requests, event.routes)
+			}
+		})
+	}
+	t.Logf("Replayed %d hook events and %d requests from each client binary.", len(events), requestIndex)
+}
+
+func assertReplayRegistrationParent(t *testing.T, event string, trace []compatExchange, parent proc.Snapshot) {
+	t.Helper()
+	if len(trace) != 1 || trace[0].method != http.MethodPost || trace[0].uri != "/v1/sessions" || trace[0].status != http.StatusOK {
+		t.Fatalf("%s should register once: %+v", event, trace)
+	}
+	var req hubclient.SessionRequest
+	if err := json.Unmarshal([]byte(trace[0].body), &req); err != nil || req.ClientPID != parent.PID || req.ClientPIDStartMS != parent.StartMS {
+		t.Fatalf("%s recorded process (%d, %d), want parent (%d, %d): %v", event, req.ClientPID, req.ClientPIDStartMS, parent.PID, parent.StartMS, err)
+	}
+}
+
+func assertReplayCounts(t *testing.T, client string, results []replayHookResult, wantEvents, wantRequests int) {
+	t.Helper()
+	requests := 0
+	for _, result := range results {
+		requests += len(result.requests)
+	}
+	if len(results) != wantEvents || requests != wantRequests {
+		t.Fatalf("%s recorded %d invocations and %d requests, want %d and %d", client, len(results), requests, wantEvents, wantRequests)
+	}
+}
+
+// Only captures identified in the independent built-in classification changes
+// 4b0332d and 94c76c2 may differ in stderr.
+var replayV0115UnknownTools = map[string]string{
+	"antigravity/pre_tool_use_call_mcp_tool.json":      "call_mcp_tool",
+	"antigravity/post_tool_use_call_mcp_tool.json":     "call_mcp_tool",
+	"antigravity/pre_tool_use_read_file.json":          "read_file",
+	"antigravity/post_tool_use_read_file.json":         "read_file",
+	"antigravity/pre_tool_use_search_web.json":         "search_web",
+	"antigravity/post_tool_use_search_web.json":        "search_web",
+	"antigravity/pre_tool_use_update_steps.json":       "update_steps",
+	"antigravity/post_tool_use_update_steps.json":      "update_steps",
+	"antigravity/pre_tool_use_update_steps_done.json":  "update_steps",
+	"antigravity/post_tool_use_update_steps_done.json": "update_steps",
+	"grok/PreToolUse-iris__send.json":                  "iris__send",
+	"grok/PostToolUse-iris__send.json":                 "iris__send",
+	"grok/PreToolUse-list_dir.json":                    "list_dir",
+	"grok/PostToolUse-list_dir.json":                   "list_dir",
+	"grok/PreToolUse-read_file.json":                   "read_file",
+	"grok/PostToolUse-read_file.json":                  "read_file",
+	"grok/PreToolUse-search_tool.json":                 "search_tool",
+	"grok/PostToolUse-search_tool.json":                "search_tool",
+	"kimi/pre_tool_use_fetchurl.json":                  "FetchURL",
+	"kimi/posttooluse_fetchurl.json":                   "FetchURL",
+	"kimi/pre_tool_use_todolist_done.json":             "TodoList",
+	"kimi/posttooluse_todolist_done.json":              "TodoList",
+	"kimi/pre_tool_use_todolist_fetching.json":         "TodoList",
+	"kimi/posttooluse_todolist_fetching.json":          "TodoList",
+	"kimi/pre_tool_use_todolist_reading.json":          "TodoList",
+	"kimi/posttooluse_todolist_reading.json":           "TodoList",
+}
+
+func assertReplayRoutes(t *testing.T, requests []compatExchange, routes []string) {
+	t.Helper()
+	if len(requests) != len(routes) {
+		t.Fatalf("baseline requests = %+v, want %v", requests, routes)
+	}
+	for i, want := range routes {
+		got := requests[i]
+		if want == "/end" && strings.HasPrefix(got.uri, "/v1/executions/") && strings.HasSuffix(got.uri, "/end") {
+			got.uri = "/end"
+		}
+		if got.uri != want || got.method != http.MethodPost || got.status != http.StatusOK {
+			t.Fatalf("baseline request #%d = %+v, want POST %s 200", i+1, got, want)
+		}
+	}
+}
+
+func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compatTrace, db *sql.DB, events []replayHookEvent) []replayHookResult {
+	t.Helper()
+	config := compatWakeConfig(t, hub, proxy.url, false)
+	env := replayHookEnv(config)
+	results := make([]replayHookResult, 0, len(events))
+	offset := len(proxy.snapshot())
+	for _, event := range events {
+		result := runReplayHook(t, bin, env, event)
+		trace := proxy.snapshot()
+		result.requests = trace[offset:]
+		offset = len(trace)
+		if strings.Contains(result.stdout, " until ") || strings.Contains(result.stderr, " until ") {
+			result.expiries = replayClaimExpiries(t, db)
+		}
+		results = append(results, result)
+	}
+	return results
+}
+
+func runReplayHook(t *testing.T, bin string, env []string, event replayHookEvent) replayHookResult {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), bin, "hook", "--client", event.client, "--event", event.event)
+	cmd.Dir, cmd.Env, cmd.Stdin = event.cwd, env, strings.NewReader(event.payload)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	exit := 0
+	if err := cmd.Run(); err != nil {
+		var status *exec.ExitError
+		if !errors.As(err, &status) {
+			t.Fatalf("run %s hook %s: %v", bin, event.name, err)
+		}
+		exit = status.ExitCode()
+	}
+	return replayHookResult{stdout: stdout.String(), stderr: stderr.String(), exit: exit}
+}
+
+func replayHookText(result replayHookResult, ids *strings.Replacer, output string) string {
+	output = ids.Replace(output)
+	if result.expiries != nil {
+		output = result.expiries.Replace(output)
+	}
+	return output
+}
+
+// Compare the claim path, holder and policy verbatim. Absolute expiry times
+// can differ across the two passes, and each displayed value must come from
+// a claim the same live hub actually created in that pass.
+func replayClaimExpiries(t *testing.T, db *sql.DB) *strings.Replacer {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "SELECT DISTINCT expires_ms FROM Claim WHERE expires_ms IS NOT NULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var expiries []string
+	for rows.Next() {
+		var ms int64
+		if err := rows.Scan(&ms); err != nil {
+			t.Fatal(err)
+		}
+		expiries = append(expiries, " until "+time.UnixMilli(ms).UTC().Format(time.RFC3339Nano), " until <claim expiry>")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return strings.NewReplacer(expiries...)
+}
+
+func replayHookEnv(config string) []string {
+	var env []string
+	for _, pair := range os.Environ() {
+		key, _, _ := strings.Cut(pair, "=")
+		switch key {
+		case "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME":
+			continue
+		}
+		clientVars := []string{"IRIS_", "GIT_", "CLAUDE_", "CODEX_", "COPILOT_", "CURSOR_", "ANTIGRAVITY_", "GROK_", "KIMI_"}
+		if !slices.ContainsFunc(clientVars, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
+			env = append(env, pair)
+		}
+	}
+	return append(env, "IRIS_TOKEN_FILE="+filepath.Join(config, "hub.token"),
+		"HOME="+config, "USERPROFILE="+config, "APPDATA="+config, "LOCALAPPDATA="+config, "XDG_CONFIG_HOME="+config,
+		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+}
+
+func resetReplayHub(t *testing.T, hub *hubclient.Client, db *sql.DB) *strings.Replacer {
+	t.Helper()
+	rows, err := db.Query("SELECT id, repository_id, client, session_id, generation, state FROM Execution ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type execution struct {
+		id, repo, client, session, state string
+		gen                              int
+	}
+	var executions []execution
+	for rows.Next() {
+		var row execution
+		if err := rows.Scan(&row.id, &row.repo, &row.client, &row.session, &row.gen, &row.state); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		executions = append(executions, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []string
+	repos := map[string]bool{}
+	for _, e := range executions {
+		ids = append(ids, e.id, fmt.Sprintf("<execution:%s/%s/%d>", e.client, e.session, e.gen))
+		if e.state == "active" {
+			if err := hub.EndExecution(t.Context(), e.id, e.gen); err != nil {
+				t.Fatalf("end replay execution %s: %v", e.id, err)
+			}
+		}
+		repos[e.repo] = true
+	}
+	for repo := range repos {
+		if err := hub.Do(t.Context(), http.MethodPost, "/v1/admin/forget", map[string]string{"repository_id": repo}, nil); err != nil {
+			t.Fatalf("forget replay repository %s: %v", repo, err)
+		}
+	}
+	return strings.NewReplacer(ids...)
+}
+
+// The reviewed pre-M2 change 62564a0 namespaced claim retry keys. The
+// historical key still comes from the live trace. Check its one prescribed
+// translation rather than hiding the field or allowing any wire change.
+func expectReplayRetryKey(t *testing.T, event replayHookEvent, req compatExchange) string {
+	t.Helper()
+	if req.uri != "/v1/claims/touch" && req.uri != "/v1/claims/touch/files" {
+		return req.body
+	}
+	var body struct {
+		ToolCallID string `json:"tool_call_id"`
+	}
+	if err := json.Unmarshal([]byte(req.body), &body); err != nil || body.ToolCallID == "" {
+		t.Fatalf("v0.1.15 claim trace has no valid retry key: %q, %v", req.body, err)
+	}
+	if event.conversation == "" {
+		t.Fatal("claim fixture does not identify a conversation")
+	}
+	input := "iris.hook.claim-retry.v1\x00"
+	for _, part := range []string{event.client, event.conversation, body.ToolCallID} {
+		input += fmt.Sprintf("%d:%s", len(part), part)
+	}
+	namespaced := fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+	return strings.Replace(req.body, `"tool_call_id":`+quote(body.ToolCallID), `"tool_call_id":`+quote(namespaced), 1)
+}

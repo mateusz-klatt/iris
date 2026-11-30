@@ -19,9 +19,13 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
+// The current tree installs a fixture for the M2 evidence budget. The driver
+// is also overlaid on v0.1.15, where this fixture is absent.
+var compatPinKimiSessions func(*kimiOnce, string, func() time.Time)
+
 // TestCompatM2dWakeDriver runs unchanged against this tree and the v0.1.15 tree.
 // The caller supplies a test-owned configuration and stands in for the vendor
-// process. The two wake workers keep their own clocks, HTTP clients and loops.
+// process. The two wake workers use their own HTTP clients and loops.
 func TestCompatM2dWakeDriver(t *testing.T) {
 	dir := os.Getenv("IRIS_COMPAT_WAKE_DIR")
 	if dir == "" {
@@ -56,6 +60,13 @@ func TestCompatM2dWakeDriver(t *testing.T) {
 		worker, ok := newKimiOnce(os.Stdout, pinned.Load, nearest, proc.Lookup, os.Getpid)
 		if !ok {
 			t.Fatal("Kimi one-shot watcher failed configuration")
+		}
+		// M2 uses a deadline for the entire evidence hold. Pin that clock so
+		// this driver can compare admission across hubs under filesystem load.
+		// The v0.1.15 Sessions type has only the acquisition budget.
+		if compatPinKimiSessions != nil {
+			evidenceTime := time.Now()
+			compatPinKimiSessions(worker, filepath.Join(dir, "hub.token"), func() time.Time { return evidenceTime })
 		}
 		outcome := worker.run(ctx)
 		fmt.Fprintf(os.Stdout, "compat Kimi wake outcome %d\n", outcome)
