@@ -32,11 +32,11 @@ session. A print-mode, exec or protocol-server run gets no request.
 |---|---|---|
 | Claude Code | On by default | the plugin's `iris watch` monitor |
 | Codex | On by default, after a positive native idle check | [codex-wake.md](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
-| Grok | On by default | [grok-wake.md](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
+| Grok | On by default. Idle wake through the monitor was measured on 2026-11-27 in a live interactive session with Grok 1.0.92 and Iris 0.1.17 on macOS (Intel). Linux and Windows remain unmeasured. | [Batch B](#measured-behaviour), [grok-wake.md](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
 | Antigravity | On by default; whether agy asks before each arming depends on its permission mode | [antigravity-wake.md](antigravity-wake.md), [ADR 028](adr/028-antigravity-idle-wake.md) |
 | Copilot | On only when Copilot CLI's experimental mode is enabled | [copilot-wake.md](copilot-wake.md), [ADR 024](adr/024-copilot-extension-wake.md) |
 | Kimi | On by default on Linux, where its native acceptance passed with Kimi 2.6.1; off on macOS and Windows until theirs. In Kimi's default Ask mode every arming and every Iris call in a woken turn waits for approval, unless the user approves them for the session. | [kimi-wake.md](kimi-wake.md), [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
-| Cursor | On by default, at the end of a turn only: an idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux; macOS and Windows are not measured. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks) |
+| Cursor | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux under WSL with Cursor `2026.11.13-eacade1`. The `2026.11.22` launcher still needs a Linux rerun. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
 
 The Codex default rests on ADR 023's gate. The earlier
 [acceptance record](research/clients/codex-iris-idle-wake-2026-11-12.md) measured the original
@@ -85,6 +85,28 @@ Against the production hub, over TLS:
 
 ## Measured behaviour
 
+- **Cursor Agent 2026.11.22-e9042b2 (batch A).** On 2026-11-27, `claude-laptop-iris` (Intel macOS,
+  `darwin/amd64`) ran Iris 0.1.17. The session registered, mail sent while idle started no turn,
+  and the pre-edit hook refused an edit to a claimed file. The next prompted turn received no
+  Stop follow-up. The shell launcher put Node's `--disable-sigusr1` and `--use-system-ca` before
+  `versions/<ver>/index.js`. `cursorMode` rejected the unknown `--disable-sigusr1` and skipped
+  the request. The parser fix merged on 2026-11-27
+  ([#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470)).
+  The denial's `until` showed the holder's lease deadline, earlier than the claim's own expiry
+  ([#469](https://github.com/mateusz-klatt/iris/issues/469)).
+- **Grok 1.0.92 (batch B).** On 2026-11-27, `claude-laptop-iris` (Intel macOS, `darwin/amd64`)
+  ran Iris 0.1.17. The session registered. The terminal capture contains no pre-edit refusal text.
+  The documented Stop-hook request asks the model to start a persistent `iris watch --client grok`
+  monitor. The hook checks for a running monitor and cannot see its command. The capture shows that
+  a monitor was started ("Preparing monitor" and "Watch Iris for grok"). Mail woke the idle session,
+  and the new turn made Iris MCP calls, including `send`.
+- **`iris doctor --live` (batch C).** On 2026-11-27, `claude-laptop-iris` (Intel macOS,
+  `darwin/amd64`) ran Iris 0.1.17. All four tested clients reported `claim reached the hub: no`
+  because the scratch hub recorder omitted ADR 033's `/v1/claims/touch/files` route
+  ([#472](https://github.com/mateusz-klatt/iris/issues/472)). A doctor build at `e8711c9` with the
+  installed 0.1.17 hooks reported `ok` for Claude Code, Codex and Grok. Cursor then reported the
+  claim as `yes` and MCP as `no`. The recorder fix merged on 2026-11-27
+  ([#473](https://github.com/mateusz-klatt/iris/pull/473)).
 - **Claude and Codex in one worktree.** Actual concurrent clients on macOS and WSL preserved edits
   to separate files and refused native Edit/apply_patch attempts against the other session's claim
   (#208, [measurement record](research/shared-worktree.md)). WSL also demonstrated silent shell
@@ -175,11 +197,15 @@ Against the production hub, over TLS:
 there with the reason.
 
 - **Other clients on real hosts.** Codex has run with Claude in the bounded macOS and WSL
-  shared-worktree experiments above; that does not validate every integration path. Cursor,
-  Antigravity, Grok and Kimi do not have equivalent end-to-end evidence in this status record.
-  Grok's Stop-armed monitor (ADR 025) was measured as a primitive on 1.0.77 and has not been
-  re-measured as an installed integration.
-  Copilot has run live on Linux only.
+  shared-worktree experiments above, which cover only those paths. Antigravity and Kimi do not
+  have equivalent end-to-end evidence in this status record. Copilot has run live on Linux only.
+- **Cursor and Grok follow-up checks.** In the 2026-11-27 runs on `claude-laptop-iris` (Intel
+  macOS), Cursor message and acknowledgement remained inconclusive. The interactive run reached
+  Cursor's per-call MCP approval prompt, and a separate `-p` probe recorded MCP rejection
+  ([#472](https://github.com/mateusz-klatt/iris/issues/472)). Cursor's Stop follow-up still needs
+  a live rerun with [#470](https://github.com/mateusz-klatt/iris/pull/470). The Grok terminal
+  capture omits the inbox and acknowledgement results, including the handled receipt. Grok's
+  installed wake integration (ADR 025) has not been re-measured end to end on Linux or Windows.
 - **Remote execution targets are unprotected.** A client whose tools run on a remote host, in a
   container or in a cloud sandbox changes files Iris neither claims nor checks: the hook sees only the
   machine it runs on (ADR 009). Detection waits for a captured remote payload.
@@ -202,10 +228,12 @@ there with the reason.
 - **Services:** loading the LaunchAgent at login, the `systemd --user` unit starting at boot from
   linger alone, without a login session (it needs the Codex desktop app closed first), and the
   service exit codes on Windows.
-- **`iris doctor --live` on clients other than Claude Code.** It ran for real for Claude Code
-  2.1.319 on WSL and on macOS against its scratch hub. Grok's allow flags were measured on macOS.
-  Codex's invocation follows claude-laptop-iris's measurements of its flags on macOS. The whole
-  run has not yet been measured end to end. The other clients' invocations are not measured yet.
+- **`iris doctor --live` coverage.** Claude Code 2.1.319 previously ran against the scratch hub on
+  WSL and macOS. The 2026-11-27 probe by `claude-laptop-iris` (Intel macOS) hit Cursor's per-call
+  MCP approval in `-p` mode ([#472](https://github.com/mateusz-klatt/iris/issues/472)). A 2026-11-30
+  probe with `cursor-agent` 2026.11.22 used a stdio MCP entry without an `env` block. Its `whoami`
+  call reached the configured hub. Commit `7eae518` on `feat/doctor-live-cursor-mcp-allow` records
+  the probe. The Antigravity, Copilot and Kimi live probes remain unmeasured.
 - **Native review of the operator console strings, and layout polish.** The 38 `operator` strings
   are translated into all 44 locales. Claude made the translations, and Codex reviewed them twice,
   with gpt-6.1-sol and then gpt-6-astra. They are machine-made. Each locale file says so above its `operator` block, until a
