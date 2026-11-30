@@ -64,14 +64,6 @@ func (m fileMemory) monoClock() func() time.Time {
 	return time.Now
 }
 
-func (m fileMemory) sleep(d time.Duration) {
-	if m.pause != nil {
-		m.pause(d)
-		return
-	}
-	time.Sleep(d)
-}
-
 func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
 	limit := m.monoClock()().Add(hookLockBudget)
 	if !callerDeadline.IsZero() && callerDeadline.Before(limit) {
@@ -456,7 +448,11 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 		return nil, failSessionsLock
 	}
 	path := filepath.Join(m.dir, sessionsLock)
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	flags := os.O_RDWR | os.O_CREATE
+	if !mode.tryOnce && m.pause == nil {
+		flags |= sessionsLockOpenFlags
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -474,33 +470,51 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 	if !fullHold {
 		acqDeadline = now().Add(mode.acquireBudget)
 	}
-	for {
-		if fullHold && deadlineExpired(now, acqDeadline) {
-			_ = f.Close()
-			return nil, failSessionsLock
-		}
-		if tryLockFile(f) == nil {
-			break
-		}
-		if mode.tryOnce {
-			_ = f.Close()
-			return nil, failSessionsLock
-		}
-		rem := acqDeadline.Sub(now())
-		if rem <= 0 {
-			_ = f.Close()
-			return nil, failSessionsLock
-		}
-		m.sleep(min(lockRetry, rem))
+	if fullHold && deadlineExpired(now, acqDeadline) {
+		_ = f.Close()
+		return nil, failSessionsLock
+	}
+	if !m.takeSessionsLock(f, acqDeadline, mode.tryOnce) {
+		return nil, failSessionsLock
+	}
+	if !mode.tryOnce && deadlineExpired(now, acqDeadline) {
+		_ = f.Close()
+		return nil, failSessionsLock
 	}
 	// An Iris from before ADR 017 on the same host prunes any file untouched for 30 days, and a
 	// .lock it removed would leave two hooks locking two files. Each lock keeps the file young.
-	ts := m.clock()()
-	_ = os.Chtimes(path, ts, ts)
-	return func() {
-		unlockFile(f)
+	touchSessionsLock(f, m.clock()())
+	return func() { _ = f.Close() }, nil
+}
+
+// takeSessionsLock owns f on failure. A successful caller closes it to release the lock.
+func (m fileMemory) takeSessionsLock(f *os.File, deadline time.Time, tryOnce bool) bool {
+	if tryOnce {
+		return closeIfLockFailed(f, tryLockFile(f) == nil)
+	}
+	now := m.monoClock()
+	if m.pause != nil {
+		return closeIfLockFailed(f, pollSessionsLock(f, deadline, now, m.pause))
+	}
+	return waitSessionsLock(f, deadline, now)
+}
+
+func closeIfLockFailed(f *os.File, acquired bool) bool {
+	if !acquired {
 		_ = f.Close()
-	}, nil
+	}
+	return acquired
+}
+
+func pollSessionsLock(f *os.File, deadline time.Time, now func() time.Time, pause func(time.Duration)) bool {
+	for tryLockFile(f) != nil {
+		rem := deadline.Sub(now())
+		if rem <= 0 {
+			return false
+		}
+		pause(min(lockRetry, rem))
+	}
+	return true
 }
 
 // Counts are a session's attention numbers: unread deliveries and freed paths.

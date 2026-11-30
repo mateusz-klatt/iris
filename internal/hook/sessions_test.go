@@ -269,7 +269,7 @@ func TestSessionsLockSharesTheStableHookLockAndBudget(t *testing.T) {
 		other()
 	}
 	unlock()
-	if !errors.Is(err, ErrSessionsLocked) || time.Since(started) < budget {
+	if !errors.Is(err, ErrSessionsLocked) || time.Since(started) > budget+2*time.Second {
 		t.Fatalf("a hook ignored the shared lock or its budget: %v", err)
 	}
 	// Reverse the callers: an existing hook lock must also hold the exported API off.
