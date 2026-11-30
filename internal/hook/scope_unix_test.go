@@ -954,12 +954,15 @@ func TestAStalledResetAfterAFullStatusIsNoTrip(t *testing.T) {
 		return ctx, cancel
 	}
 	slow := &slowResetMemory{fileMemory: f.m, pass: func() { passDeadline(budget) }, release: make(chan struct{}), done: make(chan struct{})}
-	// The two-call form registers before the status, so nothing is written to the memory after
-	// the reset, which the worker may still be finishing when the test ends.
+	// The two-call form registers before the status. The reset is not the worker's last
+	// write: finalAdmitAndPublish then publishes the generation file into this fixture.
+	// Join that worker before the directory is removed.
+	finished := make(chan struct{})
+	f.r.shellFinished = finished
 	f.r.Memory, f.r.Hub = slow, reconcileHub{}
 	f.run(f.quickGit(map[string]string{"a.txt": "??"}), tripBudget)
 	close(slow.release)
-	<-slow.done
+	<-finished
 	slow.mu.Lock()
 	writes := slices.Clone(slow.writes)
 	slow.mu.Unlock()

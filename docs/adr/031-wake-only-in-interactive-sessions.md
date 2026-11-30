@@ -77,13 +77,13 @@ child with `detached`, so it has no controlling terminal.
 
 | Client | Not a session | Interactive | State |
 |---|---|---|---|
-| Antigravity (agy 1.5.8) | `-p`, `--print`, `--prompt`; any subcommand, `acp` among them | `-i`/`--prompt-interactive`, which needs a terminal (ADR 028, measurement 16); otherwise a terminal for input, because a prompt piped into a bare `agy` runs headless | Done here |
-| Grok (1.0.77) | `-p`/`--single`, `--prompt-file`, `--prompt-json`; any subcommand, `agent` among them | Otherwise a terminal for input; a first positional argument that is not a subcommand is the session's prompt | Done here |
+| Antigravity (agy 1.5.8) | `-p`, `--print`, `--prompt`; any subcommand, `acp` among them | `-i`/`--prompt-interactive`, which needs a terminal (ADR 028, measurement 16); otherwise a terminal for input, because a prompt piped into a bare `agy` runs headless | Print fires Stop (`stop_print.json`). The print flags suppress continuation and helper arming. |
+| Grok (1.0.77, checked again on 1.0.92) | `-p`/`--single`, `--prompt-file`, `--prompt-json`; any subcommand, `agent` among them | Otherwise a terminal for input; a first positional argument that is not a subcommand is the session's prompt | Launchers can explicitly suppress the Stop request with `IRIS_GROK_NO_WAKE=1` (#483). |
 | Kimi (2.6.1) | `-p`/`--prompt`; any subcommand, `acp` and `web` among them | A terminal for input, the client's own; see "Kimi" below | Done by amendment, before Kimi's default-on (v0.1.4) |
-| Cursor (2026.11.13-eacade1, launcher updated in 2026.11.22-e9042b2) | `-p`/`--print`; any subcommand, `mcp` and `agent` among them | Otherwise a terminal for input. A positional word that is not a subcommand is a prompt. The process argv can also carry Node flags and the `index.js` launcher; see "Cursor" below | Done in #338 |
+| Cursor (2026.11.13-eacade1, launcher updated in 2026.11.22-e9042b2) | `-p`/`--print`; any subcommand, `mcp` and `agent` among them | Otherwise a terminal for input. A positional word that is not a subcommand is a prompt. The process argv can also carry Node flags and the `index.js` launcher; see "Cursor" below | Stop did not fire in measured print runs (ADR 029). If it does fire, the print flags suppress follow-up before a hub call. |
 | Copilot (1.0.112) | `copilot -p` | A host with canvases; see "Copilot" below | Done by amendment |
-| Codex | `codex exec` | | Probably safe and unmeasured: an exec thread is `notLoaded` in the app-server daemon, so the worker defers. The probe that settles it: a `codex exec` run that receives attention before it exits, with its answer and the daemon's thread list compared. |
-| Claude | `claude -p` | | The macOS probe settles it: `claude -p "reply with exactly PONG"` on an integrated Mac passes when the answer is unchanged, no `iris watch --client claude` child runs during the call, and the observed log gains nothing beyond the hooks |
+| Codex | `codex exec` | | Exec fires Stop (`codex/Stop.json`) and Iris allows it. The separate queue worker requires a positive idle status for the exact loaded app-server thread and defers on `notLoaded` or unavailable status. Attention during exec remains unmeasured. |
+| Claude | `claude -p` | | Iris allows Stop. Claude documents that plugin monitors do not start in print mode. The integrated macOS print path remains unmeasured. |
 
 The grammars, as measured:
 - **agy uses Go's flag package**, shown by its own parse errors, which start no session:
@@ -103,6 +103,24 @@ The grammars, as measured:
   Runtimes disagree about a doubled quote (`""`); Rust, which Grok is written in, reads it
   differently. So a command line holding one is refused as unreadable rather than risk hiding a
   print flag.
+
+### Grok 1.0.92 on macOS
+
+On 2026-11-30, the print and interactive `end_turn` Stop captures
+(`internal/hook/testdata/grok/Stop-print.json` and `Stop-interactive.json`) had the same keys,
+including `permissionMode: auto`, and the same native hook environment keys. Only IDs,
+timestamps and transcript paths differed in the payload. Both ran with a controlling terminal.
+The verified process retained `-p` in print mode. Iris allowed both a detached print run and
+the print run with a terminal, and produced the monitor request for the interactive run.
+The #483 report observed a persistent monitor keeping print mode alive. The original Stop
+response and the arguments visible to that hook are unknown.
+
+Launchers that know they are starting a headless session can set `IRIS_GROK_NO_WAKE=1` in
+Grok's environment. This suppresses the Stop request even when Iris sees interactive-looking
+arguments and a terminal or the local marker is `on`. The hook emits normal allow output
+without an instruction to the model or a request to the hub. Pending mail remains in the inbox.
+This opt-out cannot prevent someone from starting a monitor independently or stop one already
+running.
 
 ### Cursor
 

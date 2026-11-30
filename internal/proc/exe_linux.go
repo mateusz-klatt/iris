@@ -9,8 +9,13 @@ import (
 	"strconv"
 )
 
-type exeHandle struct {
-	file *os.File
+// ProcessExecutable is a verified executable of a live process, backed either by its regular
+// file path or, after an in-place update unlinked the running binary, by an open descriptor
+// to that running image. Always call Close when done.
+type ProcessExecutable struct {
+	Path    string
+	Deleted bool
+	file    *os.File
 }
 
 // Close releases any open executable descriptor held by e.
@@ -61,7 +66,7 @@ func openDeletedExeFrom(
 		_ = f.Close()
 		return nil, ErrNotFound
 	}
-	return &ProcessExecutable{Path: exe, Deleted: true, exeHandle: exeHandle{file: f}}, nil
+	return &ProcessExecutable{Path: exe, Deleted: true, file: f}, nil
 }
 
 func deletedExeErr(pid int, startMS int64, get func(int) (Snapshot, bool)) error {

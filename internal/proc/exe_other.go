@@ -7,7 +7,12 @@ import (
 	"os/exec"
 )
 
-type exeHandle struct{}
+// ProcessExecutable is a verified executable of a live process, backed by its regular file
+// path. Always call Close when done.
+type ProcessExecutable struct {
+	Path    string
+	Deleted bool
+}
 
 // Close releases any open executable descriptor held by e.
 func (*ProcessExecutable) Close() error { return nil }

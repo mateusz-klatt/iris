@@ -522,6 +522,9 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 	// Mandatory admission checks are complete. Optional evidence writes may fail
 	// without blocking dependent tool/session actions or grading silent.
+	// SessionEnd publishes here, before EndExecution and the end marker. A failed
+	// proof write is still a write observation (ADR 039). The marker failure, when
+	// Forget reaches it, is recorded separately.
 	if a.classification.Kind != "" && a.classification.Kind != hubclient.CandidateShimSuccession {
 		wantExec := sessionproof.Record{
 			Version:     sessionproof.FormatVersion,

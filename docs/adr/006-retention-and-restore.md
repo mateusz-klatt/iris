@@ -431,3 +431,161 @@ schema side of exact-proof post-window succession. It is inert for v0.1.15 clien
   3. Start `iris serve` and verify `/v1/status` and `iris doctor`.
 - **Trust boundary:** As under D13, predecessor proof fields are self-declared within the host-token
   boundary and prevent accidental races rather than authenticating an adversarial host-token holder.
+
+## Amendment of 2026-11-30: Agent and empty-repository retention
+
+Status: accepted by the owner on 2026-11-30. Implementation goes in a separate PR after
+v0.1.18. This amendment needs cross-family review before the code merges.
+[Owner approval](https://github.com/mateusz-klatt/iris/issues/481#issuecomment-7281162477).
+
+### Problem
+
+The Fleet report counted about 1,270 Agents, 24 of them active, and listed repositories created
+by temporary checkouts and probes. Fleet filtering changes the view. Mailboxes, repository
+identities and aliases still accumulate. [#465](https://github.com/mateusz-klatt/iris/issues/465),
+[#481 item 4](https://github.com/mateusz-klatt/iris/issues/481#issuecomment-7281078272).
+
+An Agent is a durable mailbox (D9). Its displayed state comes from its newest retained Execution,
+or is `offline` when none remains. The current sweep ages terminal Executions by `last_seen_ms`.
+It keeps any that retained messages, deliveries, acknowledgements, claims or child Executions
+reference. It has no rule for Agents or repositories. `iris admin forget --agent` deletes one
+Agent at a time (D17). It refuses while any Execution of that Agent is active or recovering or
+any of its claims is unrevoked, so a lost-only Agent can qualify. It deletes the Agent's sent
+messages and the deliveries it received, with the associated receipts. Automatic retention must
+preserve mail under decision 5 and R4.
+
+### Decision
+
+**8. Agent eligibility.** In the startup and hourly sweep, automatically retire an Agent at least
+30 days after its latest Execution entered `ended`, provided it has no active Execution, no
+unacknowledged deliveries and no live claims. An Execution in recovery counts as active. Pending
+and inflight deliveries addressed to the Agent both block retirement. Live claims of any of its
+Executions, including recovery reservations, block it as well. Outgoing mail remains available
+to its recipients, including deliveries still pending. The console's human mailbox has no client
+Execution lifecycle and stays in place.
+
+Record the latest Execution's terminal state and the hub wall-clock time of the transition on the
+Agent row in the same transaction. Decision 4 can prune the Execution and leaves the Agent's
+evidence available for retirement. Only `ended` starts the 30-day clock. A new Execution clears
+the clock on its own mailbox. Repeating an end or replaying a registration preserves the clock.
+
+Today `end` writes `state='ended'` and leaves `last_seen_ms` as a record of activity.
+Before the first upgraded sweep, the migration starts the full 30-day clock at the hub's current
+wall-clock time for each Agent whose newest retained Execution is already `ended`. This is the
+first observation for retention and cannot reconstruct an earlier end time or any Execution an
+older sweep removed. A newest retained `lost` Execution or no retained Execution (`offline`)
+starts no clock. Lease loss can also mean the client is asleep or disconnected (D8).
+
+**9. Retired mailboxes.** Remove an eligible Agent from Fleet, peers and new recipient and contact
+resolution. If it was a repository contact, clear that setting in the same transaction so future
+`repo:` mail reaches the human inbox (ADR 004). Where retained history still names the Agent,
+keep a tombstone with its original Agent id, name and repository. Render its name as
+`<original name> (retired)` in inbox, read, history and thread results, in the console, and in
+receipts that name it as a recipient. The suffix is a display label and carries no addressing
+authority. A receipt keeps its recorded state and timestamps. `Execution.agent_id` supplies
+sender attribution through `Message.sender_execution_id`. `Delivery.recipient_agent_id` supplies
+the recipient and its repository, and `Delivery.execution_id` and `Ack.execution_id` identify
+fetch and acknowledgement history. Keep those links, the message, thread and delivery ids,
+attempts, search results, and cross-repository visibility (ADR 004, 005 and 011). Preserve
+immutable console authorship. `ConsoleAction` is account-scoped audit history and stays intact.
+`Event.agent_id` and `Operation.principal_agent_id` reference the Agent directly. Events and
+idempotency records keep their horizons in decisions 1 and 2. Defer physical deletion while a
+reference survives or deletion would invalidate a retained `ConsoleOperation` retry. An Agent
+with no surviving dependencies can be deleted outright.
+
+Reserve a tombstone's name for history. Replace the unconditional uniqueness constraint on
+`(repository_id, host, client, worktree, slot)` with a unique index restricted to nonretired
+Agents. Existing references keep the tombstone's `Agent.id`, `name` and `repository_id`.
+`priorAgent` skips tombstones, and the registration slot scan treats a slot held only by a
+tombstone as free. If the session's matching prior mailbox is retired, a permitted registration
+inserts a fresh Agent in a free slot. It leaves the tombstone's end time and attribution intact.
+The new Agent receives no historical mailbox access or authority from the old name, slot or
+Execution handle.
+
+Retained Executions still count toward generation, end-floor and succession checks. For exact
+succession from an otherwise eligible lost Execution whose mailbox was retired, create the child
+with a freshly inserted Agent in the same repository, zero claims and `hook_seen_ms = 0`. This
+amends ADR 038, ADR 039 and [architecture §5](../architecture.md#5-invariants-the-tests-must-prove)
+to allow this one mailbox divergence. Replay accepts that mailbox difference only for the live
+exact-succession child created as that retired predecessor's replacement. Use the recorded
+predecessor id and exact creation provenance to identify it, with the existing generation,
+process, repository and liveness checks. Replay returns that child and its new mailbox. Other
+divergences are refused. Preserve existing Execution pruning and parent links.
+
+Other participants and authorized console readers keep their existing access. An `acked` receipt
+remains accepted. With no live Execution of the old mailbox, no later Agent can mark that
+receipt `handled`. `iris admin forget --agent` remains an owner action with its existing
+mail-deleting semantics.
+
+**10. Empty repositories.** A repository is eligible for removal after at least 30 continuous
+days with no Agent mailboxes and no retained mail. Keep the repository while any sent or received
+mail or a receipt depends on it, including mail across repositories. Measure the interval from
+the emptiness timestamp persisted on the repository. Clear it when a mailbox or mail returns.
+A tombstone is historical attribution and does not reset the emptiness clock. Start the clock
+for an already empty legacy repository when emptiness is first recorded.
+
+Keep the repository while any `Agent` row still references it through the required foreign key
+`Agent.repository_id`. A surviving `Event.agent_id` reference can keep a tombstone after all of
+its Executions are gone. Within the sweep transaction, apply the existing pruning rules first,
+physically delete retired Agent rows once their last reference or retry dependency is gone, and
+only then delete eligible repositories with no Agent rows left. Defer repository deletion while
+an Agent remains. Attempting that deletion would violate the foreign key and roll back the
+whole sweep, including event pruning.
+
+Keep the repository while an Execution, claim, waiter or outstanding idempotency record still
+references it. Claims and waiters can name a repository from an Execution in another one
+(ADR 033). Delete the removed repository's aliases and use the existing repository-deletion
+rules for console grants, including revoking affected sessions and advancing account revisions
+in the same transaction. A later checkout can acquire a new id through ordinary discovery.
+Old id-based addresses can fail, and old grants confer no access on that new id.
+
+Apply the eligibility checks, retirement, deletion and console change notification in one writer
+transaction (D9 and §5). A registration or incoming delivery that commits first can block
+retirement. A send to a mailbox retired first gets the usual unknown-recipient response. Report
+Agent retirements and repository removals in the sweep log. A failing transaction publishes
+neither a partial cleanup nor a change notification. The sweep cannot tell a probe from a real
+checkout or establish that a client process has exited. It cannot bound mail storage or erase
+copies in backups. It changes hub records and leaves client processes and checkout files alone.
+Claims keep their existing expiry and remain advisory outside actions Iris mediates (D8, D10
+and D12).
+
+### Restore and rollout
+
+Today `iris admin restore-check` copies the backup into scratch and reads its active sessions and
+restore marker before opening the copy in a loopback hub. It checks recovery, status and startup
+stream rotation on marked copies, and warns on unmarked copies. It checks watch reset and typed
+`409 lost` refusals with `highest_generation` for a newer generation when the backup held an
+active session, and for a synthetic terminal retry. It then runs `Store.Sweep` once on the copy
+and reports counts. Keep the existing failure conditions, including setup or open errors, the
+recovery, status, stream, floor and watch checks, and sweep errors. A pre-sweep backup can contain
+Agents and repositories already removed from the live database. Check the supplied snapshot and
+its scratch copy without comparing their records with the live database.
+
+Run the same sweep with the same eligibility rules on scratch and report Agent retirements and
+repository removals, including zero. A pre-migration backup stores no Agent end time. Its
+migration starts any applicable legacy clock on the copy, so the immediate scratch sweep retires
+zero Agents from that backup. Zero retirements pass when the existing checks pass. A real restore
+may bring back older records, and the hub can sweep them again when the restored evidence
+permits. A restore cannot replay later deletions or recover writes made after the snapshot.
+
+In the implementation PR, update architecture §5 to include the retired-predecessor exception
+for creation and replay. Update `docs/deploy.md` to describe the eligibility rules, the new counts
+in `iris serve` and `iris admin restore-check`, and the pre-sweep backup behavior. The check changes
+only scratch. Rehearse on a copy of the pre-deploy backup before the first rollout and retain the
+original. If rolling back across the migration, restore the compatible pre-deploy backup using
+decision 7. Reverting the binary cannot undo a committed sweep.
+
+Verify both 30-day boundaries with real store transactions. Migrate Agents whose newest
+retained Execution is ended, lost or absent. Prune the ended Execution and confirm its Agent
+still ages from migration time. Race the sweep against a new registration and new mail, and
+retain active and recovering sessions, unacknowledged deliveries, live claims and relevant
+succession history. Check that registration and exact succession can use a free slot without
+reviving a tombstone. Check that the exact-succession child stays in the same repository and starts
+with zero claims and `hook_seen_ms = 0`. Check that replay returns that fresh mailbox and refuses
+a hook-created child in a different mailbox. Exercise a past-due empty repository whose last
+tombstone is still referenced by an Event. The sweep must commit unrelated pruning and keep the
+repository. Once the event can be pruned, remove the tombstone and repository in the same sweep.
+Rehearse a pre-migration backup with zero retirements and a later pre-sweep backup with eligible
+and protected records. Check mail, tombstone names, receipts, grant revocations and audit, along
+with referential integrity and the original backup bytes. Run the sweep again to verify it does
+no further Agent or repository cleanup without newly eligible records.

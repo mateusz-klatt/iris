@@ -41,8 +41,15 @@ func TestMessageWrappersKeepNamedAuthorsInsideUntrustedData(t *testing.T) {
 					t.Fatal("wrapper lost immutable person attribution", field)
 				}
 			}
-			if item["reply_address"] != "human:rp_origin" || untrusted["sender"] != "human" || untrusted["body"] != "body" {
+			if item["reply_address"] != "human:rp_origin" || item["sender"] != "human" || untrusted["body"] != "body" {
 				t.Fatal("wrapper lost shared routing or transport sender")
+			}
+			if name == "history" || name == "thread" {
+				if untrusted["sender"] != "human" {
+					t.Fatal("history and thread must retain the nested sender")
+				}
+			} else if _, ok := untrusted["sender"]; ok {
+				t.Fatal("inbox and read must only show the transport sender once")
 			}
 		})
 	}
