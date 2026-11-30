@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -58,10 +57,7 @@ func newRung2RecoveryFixture(t *testing.T, origin sessionproof.Origin) *rung2Rec
 	f.current = current["execution_id"].(string)
 	h.restart()
 
-	sessions := hook.NewSessions(filepath.Join(t.TempDir(), "hub.token"))
-	if err := sessions.Protect(); err != nil {
-		t.Fatal(err)
-	}
+	sessions := pinnedEvidenceSessions(t, filepath.Join(t.TempDir(), "hub.token"))
 	snapshot, err := sessions.InspectEvidence(reg.Client, reg.SessionID, time.Time{}, false, false)
 	if err != nil {
 		t.Fatal(err)

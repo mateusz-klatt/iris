@@ -29,6 +29,20 @@ func bindingEvidenceFiles(t *testing.T) (*hook.Sessions, string, string) {
 	return bindingEvidenceFilesFor(t, "claude")
 }
 
+// pinnedEvidenceSessions keeps the 50ms evidence hold on a clock that does not advance.
+// An uncontended Windows read can otherwise outlast hookLockBudget and be reported as a
+// malformed generation. The nil observation wait returns after the write. Production
+// NewSessions is unchanged: its clock is time.Now and its log wait is the failure-log budget.
+func pinnedEvidenceSessions(t *testing.T, token string) *hook.Sessions {
+	t.Helper()
+	frozen := time.Now()
+	sessions := hook.NewTestSessions(token, func() time.Time { return frozen }, func(time.Duration) <-chan time.Time { return nil })
+	if err := sessions.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func bindingEvidenceFilesFor(t *testing.T, client string) (*hook.Sessions, string, string) {
 	t.Helper()
 	token := filepath.Join(t.TempDir(), "hub.token")

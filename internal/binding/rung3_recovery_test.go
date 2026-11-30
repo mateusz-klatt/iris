@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -107,10 +106,7 @@ func newRung3RecoveryFixtureFor(t *testing.T, opted bool, hookClient string) *ru
 	f.config = filepath.Join(dir, "client.json")
 	f.setSuccession(t, opted)
 	resolved := hubclient.Resolved{ConfigFile: f.config}
-	sessions := hook.NewSessions(filepath.Join(dir, "hub.token"))
-	if err := sessions.Protect(); err != nil {
-		t.Fatal(err)
-	}
+	sessions := pinnedEvidenceSessions(t, filepath.Join(dir, "hub.token"))
 	snapshot, err := sessions.InspectEvidence(registration.Client, registration.SessionID, time.Time{}, false, false)
 	if err != nil {
 		t.Fatal(err)
