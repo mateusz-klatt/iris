@@ -85,3 +85,17 @@ The Edit workers target the same file. At higher concurrency, some receive a cla
 refusal and skip the attention acquisition. At one worker the Edit count is three.
 All acquisition ratios match between the builds, and neither build recorded a lock
 timeout. The wait and hold p99 differences occurred with identical hook code.
+
+## Validation
+
+Serial native Windows checks at `5047cd7` used `CGO_ENABLED=0`.
+
+| Check | Result |
+|---|---|
+| `go clean -testcache` | Passed |
+| `make test` | Passed on retry, including the GitHub tools. The first run failed at `TestSessionSuccessionDefaultsOffAndParsesIndependently` in `internal/hubclient`. |
+| `make cov` | Passed |
+| `make cov-check` | 18,309 of 18,309 statements covered |
+| `GOOS=linux go vet ./...` | Passed |
+| `GOOS=darwin go vet ./...` | Passed |
+| Race detector | Skipped. GCC is unavailable on this host. |
