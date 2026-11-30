@@ -781,7 +781,12 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		return Bound{}, err
 	}
 	req := hubclient.SessionRequest{Client: r.Client, SessionID: session, Host: r.Host, CWD: r.CWD, Source: "mcp", ClientPID: a.PID, ClientPIDStartMS: a.StartMS, SingleSession: single, SuccessionProof: opted}
-	repo, err := gitinfo.Find(r.CWD)
+	ephemeral := r.Getenv != nil && r.Getenv("IRIS_EPHEMERAL") == "1"
+	var repo gitinfo.Repo
+	err := gitinfo.ErrNotRepo
+	if !ephemeral {
+		repo, err = gitinfo.Find(r.CWD)
+	}
 	var response hubclient.SessionResponse
 	switch {
 	case err == nil:
@@ -793,11 +798,10 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		req.Branch = repo.Branch
 		response, err = r.Hub.RegisterSession(ctx, req)
 	case errors.Is(err, gitinfo.ErrNotRepo):
-		// Only a directory with no .git above it is outside git; a checkout Iris cannot read
-		// fails the registration instead (ADR 034). A hub without the outside route takes the
-		// same request on the session route, as before, and makes a project of the folder.
+		// Ephemeral checkouts require the outside route (D14). Legacy hubs can make a
+		// folder project on the session route for a regular outside-git launch (ADR 034).
 		response, err = r.Hub.RegisterOutsideSession(ctx, req)
-		if hubclient.OlderHub(err) {
+		if !ephemeral && hubclient.OlderHub(err) {
 			if err := r.fallbackGenerationError(ctx, session, opted); err != nil {
 				return Bound{}, err
 			}

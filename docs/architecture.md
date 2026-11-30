@@ -351,6 +351,10 @@ messaging still works, for example in an untrusted folder. It needs a session it
 or as a single-session process. If the hook registers later, the shim's heartbeat finds the
 hook's Execution for the same client process, moves to it and ends its own, handing over the
 mail its stray mailbox received meanwhile, so a slow hook cannot leave the session split either.
+With `IRIS_EPHEMERAL=1` in the shim's environment (D14), fallback registration skips checkout
+discovery and uses the host's outside-git context, just as the hook does. The opted-in fallback
+requires the outside route. The legacy fallback that creates a folder project (ADR 034) still
+applies to ordinary launches outside git.
 A first tool call that ends during the grace period asks the model to retry because Iris is still
 binding the session. After a loss the shim waits for an eligible binding or uses exact generation
 proof for reattachment (D9).
@@ -1348,19 +1352,32 @@ idle requirement are defined in [ADR 023](adr/023-default-codex-wake-after-idle-
 
 Bridges such as claude-delegator and proxenos are expected to set `IRIS_EPHEMERAL=1` in the
 client environment for throwaway checkouts. Only the exact value `1` opts in. An unset variable
-and all other values retain the usual hook discovery and byte-identical hub requests. The
-opt-in depends only on the environment value. The hook skips checkout discovery and a new
-session registers in the per-host `outside git on <host>` context, without creating a
-repository record for the checkout. The hook leaves tool edits and shell changes unclaimed.
-This is advisory coordination. It cannot move an active Execution or prevent other tools
-from registering a checkout.
+and all other values retain the usual checkout discovery and hub requests. The hook and MCP
+fallback both skip discovery with the opt-in and use the per-host `outside git on <host>` context.
+The hook leaves tool edits and shell changes unclaimed. This is advisory coordination. It cannot
+move an active Execution or prevent other tools from registering a checkout.
+
+The stdio MCP process needs the variable in its own environment. Existing Codex, Cursor and
+Copilot installations need `iris integrate <client>` again before starting a new session.
+
+- Codex forwards the variable through `env_vars`.
+- Cursor forwards `${env:IRIS_EPHEMERAL}` in its MCP `env` map.
+  [Cursor MCP configuration](https://cursor.com/docs/mcp#config-interpolation)
+- Copilot forwards `${IRIS_EPHEMERAL:-0}` in its MCP `env` map, defaulting to `0` when the variable
+  is absent or empty. [Copilot CLI MCP configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#local-server-configuration-fields)
+- Claude Code, Grok and Antigravity use their inherited environment.
+  [Claude Code measurements](research/clients/claude-code.md),
+  [Grok measurements](research/clients/grok.md),
+  [Antigravity measurements](research/clients/antigravity.md)
+- Kimi uses the inherited environment for local stdio servers, including the Iris integration.
+  [Kimi stdio implementation](https://github.com/MoonshotAI/kimi-code/blob/main/packages/agent-core-v2/src/mcpCore/client-stdio.ts)
 
 Codex's `[mcp_servers.iris]` table carries two more keys, both measured on Codex 0.167.0 and both
 removed with the table:
 
-- `env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CODEX_HOME"]`. Codex passes the full
-  environment to hooks but a filtered one to MCP servers. Without this an `IRIS_HUB_URL` override
-  sent the session's claims to one hub and its messages and `whoami` to another.
+- `env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "IRIS_EPHEMERAL", "CODEX_HOME"]`.
+  Codex passes the full environment to hooks and a filtered one to MCP servers. Without this list
+  an `IRIS_HUB_URL` override sent the session's claims to one hub and its messages and `whoami` to another.
 - `default_tools_approval_mode = "approve"`. This approves the Iris server's tools without asking,
   and applies to no other server. Without it Codex asks before every Iris call, and with
   `approval_policy = "never"` it refuses them all. Iris tools act only on the hub, never on local
