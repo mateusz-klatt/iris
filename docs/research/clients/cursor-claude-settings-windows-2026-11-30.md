@@ -69,9 +69,33 @@ settings-only run. The warning's per-project MCP setting could not control these
 The new `claude-settings-*-windows.json` fixtures in
 [`internal/hook/testdata/cursor/`](../../../internal/hook/testdata/cursor/) capture the
 four Claude argv events above, selecting the Write for `PreToolUse`. Only `user_email`
-was replaced. The fixture filenames use the event passed in argv.
+was replaced. The fixtures retain the captured Windows line endings and use the event
+passed in argv in their filenames.
 
 This measurement covers the named version and Windows CLI print mode. It cannot
 establish which hooks fire in the IDE, in other CLI modes, or on other operating
 systems. Iris can skip the duplicate's work after launch and cannot prevent Cursor
 from starting it.
+
+## Live verification of the fix
+
+The binary built from `883a7b5` ran with the same settings-only configuration in a
+fresh scratch profile, repository and hub. The native Cursor Write returned success
+in the stream and wrote the expected content. The native hook made a
+`POST /v1/claims/touch/files`. The scratch database again contained one Cursor
+Execution and one Cursor auto-claim for `iris-502-probe.txt`, with zero Claude
+Executions or claims.
+
+All five Claude invocations printed `{}` followed by a newline, with exit 0 and
+empty stderr. They produced one observation each. The Claude row in `iris doctor`
+included:
+
+```text
+observed in 24 h: cross-load: ran in a session of cursor (5)
+warning: Cursor ran Claude Code hooks. Iris skipped their work and cannot prevent Cursor from launching them.
+```
+
+The print turn again ended with `RetriableError: WritableIterable is closed` and
+exit 1 after the completed edit, as on the base binary. The existing native Claude
+Write fixture is replayed through a real test hub for both unclaimed and conflicting
+paths. It still exercises the Claude permission and claim path.
