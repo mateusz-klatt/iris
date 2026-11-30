@@ -327,11 +327,16 @@ Claims compare by a key that ignores case and Unicode form, as `docs/adr/003-pat
 describes, and always display the path as written.
 
 In conflict objects, `claim_expires_at` gives the claim's own expiry, or `null` for a claim
-without a fixed expiry. The existing `expires_at` gives the earlier of that expiry, when
-set, and the holder's current lease or recovery deadline. The holder can renew its lease
-and keep the claim active past that deadline. Earlier hubs and stored retries from before
-the field was added may omit `claim_expires_at`. In a session response or claim list,
-`expires_at` already gives the claim's own expiry.
+without a fixed expiry. The existing `expires_at` gives the earlier of that expiry, when set,
+and the holder's current lease or recovery deadline. If the lease deadline comes first, renewing
+the lease can move `expires_at` later, up to `claim_expires_at` when set. Reattaching before a
+recovery deadline replaces it with a lease deadline. If the claim's own expiry comes first,
+the claim expires then even if the holder keeps renewing its lease. A claim with no fixed
+expiry can last as long as the holder keeps its Execution live. A successful touch can
+extend an automatic claim's own expiry.
+
+Earlier hubs and stored retries from before the field was added may omit `claim_expires_at`.
+In a session response or claim list, `expires_at` already gives the claim's own expiry.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its

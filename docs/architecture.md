@@ -706,9 +706,9 @@ shown as `active` until its lease expired.
 An Execution in heartbeat mode has a 60 s lease, including after its shim or watch process
 exits. A hook-only Execution that has not entered heartbeat mode has a 15-minute lease, renewed
 by hook activity, because no hook fires during a long model call. That is also how long a dead
-session of that kind can hold a claim. Claims need
-no renewal of their own: a claim is valid while its Execution is live and its own optional expiry
-has not passed.
+session of that kind can hold a claim. A claim can remain live while its Execution is live and
+its own expiry, if set, has yet to pass. Renewing the Execution's lease leaves the claim's own
+expiry in place. A successful touch can extend an automatic claim's expiry (D10).
 
 `Stop` is a turn boundary and releases nothing. `SessionEnd` is a best-effort speed-up: it
 does not fire reliably, and it has a 1 to 1.5 s budget. Leases are measured on the hub's
