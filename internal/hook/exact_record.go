@@ -20,6 +20,7 @@ var (
 	removeSessionFile     = os.Remove
 	exactRecordStat       = statExactRecordFile
 	exactRecordOpen       = openExactRecordFile
+	readShimPublication   = fileMemory.readShimSnapshot
 	errOFFUnknownExecKeep = errors.New("cannot retire .ended under OFF while .execution survives above ended floor")
 	// publishSessionFile renames one prepared session file onto its final name.
 	// Succession publication passes required=false, so a sharing violation returns
@@ -391,7 +392,7 @@ func (s *Sessions) publishShimSuccessor(ctx context.Context, prefix, tmpExec, tm
 	if !allowed {
 		return false, true, false, 0, 0, nil
 	}
-	snap, expired, err := s.memory.readShimSnapshot(prefix, deadline)
+	snap, expired, err := readShimPublication(s.memory, prefix, deadline)
 	if err != nil {
 		// A timeout while reading .execution still saw the generation file and
 		// the end marker. Those floors must not disappear with the error.

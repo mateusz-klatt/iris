@@ -665,45 +665,61 @@ func TestAdvanceShimEvidenceRechecksGuardsUnderTheLock(t *testing.T) {
 func TestAdvanceShimEvidenceDeadlineDuringRead(t *testing.T) {
 	prior := testExecutionID("a")
 	child := testExecutionID("b")
-	// The deadline is chosen on call 1 and the lock spends calls 2-5. Call 6 bounds
-	// the under-lock guard. Call 7 is the end marker, call 13 is the generation
-	// file, and call 14 is the exact record.
 	for _, tc := range []struct {
-		name     string
-		expireAt int32
+		name   string
+		suffix string
 	}{
-		{name: "end marker", expireAt: 7},
-		{name: "generation file", expireAt: 13},
-		{name: "exact record", expireAt: 14},
+		{name: "end marker", suffix: ".ended"},
+		{name: "generation file"},
+		{name: "exact record", suffix: ".execution"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			start := time.Unix(1_800_000_000, 0).UTC()
-			var n int32
-			s, _ := newShimPublisherWith(t, func() time.Time {
-				n++
-				if n >= tc.expireAt {
-					return start.Add(time.Second)
-				}
-				return start
-			}, nil)
+			s, clock := newShimPublisher(t)
 			path := writeShimPredecessor(t, s, 2, prior)
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(s.memory.name(shimClient, shimSession)+".ended", []byte("1\n"), 0o600); err != nil {
+			prefix := s.memory.name(shimClient, shimSession)
+			if err := os.WriteFile(prefix+".ended", []byte("1\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			s.memory.pause = func(time.Duration) {}
+			expireShimOnEvidenceOpen(t, clock, prefix+tc.suffix)
 			admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 			if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed {
-				t.Fatalf("%s after %d calls = admitted %t veto %t observed %t err %v", tc.name, n, admitted, veto, observed, err)
+				t.Fatalf("%s read = admitted %t veto %t observed %t err %v", tc.name, admitted, veto, observed, err)
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || string(after) != string(before) {
 				t.Fatalf("%s rewrote the predecessor: %s", tc.name, after)
 			}
 		})
+	}
+}
+
+// expireShimOnEvidenceOpen advances the hold clock when the selected open returns.
+func expireShimOnEvidenceOpen(t *testing.T, clock *shimClock, path string) {
+	t.Helper()
+	if strings.HasSuffix(path, ".execution") {
+		open := exactRecordOpen
+		t.Cleanup(func() { exactRecordOpen = open })
+		exactRecordOpen = func(name string, id exactRecordID) (*os.File, error) {
+			f, err := open(name, id)
+			if name == path && err == nil {
+				clock.at = clock.at.Add(time.Second)
+			}
+			return f, err
+		}
+		return
+	}
+	open := generationFileOpen
+	t.Cleanup(func() { generationFileOpen = open })
+	generationFileOpen = func(name string) (*os.File, error) {
+		f, err := open(name)
+		if name == path && err == nil {
+			clock.at = clock.at.Add(time.Second)
+		}
+		return f, err
 	}
 }
 
@@ -743,26 +759,18 @@ func TestAdvanceShimEvidenceMatchingChildCleanupErrorDoesNotAdmit(t *testing.T) 
 func TestAdvanceShimEvidencePartialReadKeepsFloors(t *testing.T) {
 	prior := testExecutionID("a")
 	child := testExecutionID("b")
-	start := time.Unix(1_800_000_000, 0).UTC()
-	var n int32
-	s, _ := newShimPublisherWith(t, func() time.Time {
-		n++
-		if n >= 14 {
-			return start.Add(time.Second)
-		}
-		return start
-	}, nil)
-	writeShimPredecessor(t, s, 2, prior)
+	s, clock := newShimPublisher(t)
+	path := writeShimPredecessor(t, s, 2, prior)
 	if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(s.memory.name(shimClient, shimSession)+".ended", []byte("1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.memory.pause = func(time.Duration) {}
+	expireShimOnEvidenceOpen(t, clock, path)
 	admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed || gen != 3 || end != 1 {
-		t.Fatalf("partial read = admitted %t veto %t observed %t gen %d end %d err %v after %d calls", admitted, veto, observed, gen, end, err, n)
+		t.Fatalf("partial read = admitted %t veto %t observed %t gen %d end %d err %v", admitted, veto, observed, gen, end, err)
 	}
 }
 
@@ -879,70 +887,37 @@ func TestAdvanceShimEvidenceBoundsTheGuardToTheHold(t *testing.T) {
 	})
 }
 
-func TestAdvanceShimEvidenceUnlinkPastDeadlineDoesNotAdmit(t *testing.T) {
-	prior := testExecutionID("a")
-	child := testExecutionID("b")
-	start := time.Unix(1_800_000_000, 0).UTC()
-	jumped := false
-	s, clock := newShimPublisherWith(t, func() time.Time {
-		if jumped {
-			return start.Add(time.Second)
-		}
-		return start
-	}, nil)
-	writeShimRecord(t, s, sessionproof.Record{
-		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: child,
-		PriorGeneration: 2, PriorExecutionID: prior,
-	})
-	if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("3\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ended := s.memory.name(shimClient, shimSession) + ".ended"
-	if err := os.WriteFile(ended, []byte("1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ageShimFile(t, clock, ended)
-	orig := removeSessionFile
-	t.Cleanup(func() { removeSessionFile = orig })
-	removeSessionFile = func(name string) error {
-		err := orig(name)
-		if strings.HasSuffix(name, ".ended") {
-			jumped = true
-		}
-		return err
-	}
-	admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
-	if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed {
-		t.Fatalf("unlink past the deadline = admitted %t veto %t observed %t gen %d end %d err %v", admitted, veto, observed, gen, end, err)
-	}
-}
-
 func TestAdvanceShimEvidenceGuardDeadlineBeforeRead(t *testing.T) {
 	prior := testExecutionID("a")
 	child := testExecutionID("b")
-	start := time.Unix(1_800_000_000, 0).UTC()
-	var n int32
-	s, _ := newShimPublisherWith(t, func() time.Time {
-		n++
-		if n >= 6 {
-			return start.Add(time.Second)
-		}
-		return start
-	}, nil)
+	s, clock := newShimPublisher(t)
 	path := writeShimPredecessor(t, s, 2, prior)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// lockAcquire reads the wall clock to timestamp the granted lock after its
+	// last acquisition check. Expire the hold there, before the second guard.
+	s.memory.now = func() time.Time {
+		stamp := clock.at
+		clock.at = stamp.Add(time.Second)
+		return stamp
+	}
+	s.memory.pause = nil
+	read := readShimPublication
+	t.Cleanup(func() { readShimPublication = read })
+	readShimPublication = func(m fileMemory, prefix string, deadline time.Time) (sessionproof.Snapshot, bool, error) {
+		t.Error("read evidence after the guard deadline")
+		return read(m, prefix, deadline)
 	}
 	var guards int
 	s.SetPublicationGuards(func(context.Context) bool {
 		guards++
 		return true
 	}, func() bool { return true })
-	s.memory.pause = func(time.Duration) {}
 	admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed || guards != 1 {
-		t.Fatalf("guard deadline = admitted %t veto %t observed %t err %v guards %d after %d calls", admitted, veto, observed, err, guards, n)
+		t.Fatalf("guard deadline = admitted %t veto %t observed %t err %v guards %d", admitted, veto, observed, err, guards)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != string(before) {
@@ -953,43 +928,67 @@ func TestAdvanceShimEvidenceGuardDeadlineBeforeRead(t *testing.T) {
 func TestAdvanceShimEvidenceMatchingChildHonorsDeadline(t *testing.T) {
 	prior := testExecutionID("a")
 	child := testExecutionID("b")
-	for _, tc := range []struct {
-		name     string
-		expireAt int32
-		wantDead bool
-	}{
-		{name: "during exact record", expireAt: 12, wantDead: true},
-		{name: "at admission check", expireAt: 16, wantDead: true},
-		{name: "at the return", expireAt: 17, wantDead: true},
-		{name: "after the return", expireAt: 18, wantDead: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			start := time.Unix(1_800_000_000, 0).UTC()
-			var n int32
-			s, _ := newShimPublisherWith(t, func() time.Time {
-				n++
-				if n >= tc.expireAt {
-					return start.Add(time.Second)
-				}
-				return start
-			}, nil)
+	const (
+		duringExact = "during exact record"
+		atAdmission = "at admission check"
+		atReturn    = "at the return"
+		afterReturn = "after the return"
+	)
+	for _, phase := range []string{duringExact, atAdmission, atReturn, afterReturn} {
+		t.Run(phase, func(t *testing.T) {
+			s, clock := newShimPublisher(t)
 			writeShimRecord(t, s, sessionproof.Record{
 				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginShim, Generation: 3, ExecutionID: child,
 				PriorGeneration: 2, PriorExecutionID: prior,
 			})
-			if err := os.WriteFile(s.memory.name(shimClient, shimSession), []byte("3\n"), 0o600); err != nil {
+			prefix := s.memory.name(shimClient, shimSession)
+			if err := os.WriteFile(prefix, []byte("3\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			s.memory.pause = func(time.Duration) {}
-			admitted, veto, observed, _, _, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
-			if tc.wantDead {
-				if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed {
-					t.Fatalf("%s after %d calls = admitted %t veto %t observed %t err %v", tc.name, n, admitted, veto, observed, err)
+			ended := prefix + ".ended"
+			switch phase {
+			case duringExact:
+				expireShimOnEvidenceOpen(t, clock, executionPath(prefix))
+			case atAdmission:
+				read := readShimPublication
+				t.Cleanup(func() { readShimPublication = read })
+				readShimPublication = func(m fileMemory, prefix string, deadline time.Time) (sessionproof.Snapshot, bool, error) {
+					snap, expired, err := read(m, prefix, deadline)
+					if err == nil {
+						clock.at = clock.at.Add(time.Second)
+					}
+					return snap, expired, err
+				}
+			case atReturn:
+				if err := os.WriteFile(ended, []byte("1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				ageShimFile(t, clock, ended)
+				remove := removeSessionFile
+				t.Cleanup(func() { removeSessionFile = remove })
+				removeSessionFile = func(name string) error {
+					err := remove(name)
+					if name == ended && err == nil {
+						clock.at = clock.at.Add(time.Second)
+					}
+					return err
+				}
+			}
+			admitted, veto, observed, gen, end, err := s.AdvanceShimEvidence(t.Context(), shimClient, shimSession, shimPair(2, prior), shimPair(3, child), 0, 0, false)
+			if phase == afterReturn {
+				clock.at = clock.at.Add(time.Second)
+				if !admitted || veto || observed || err != nil {
+					t.Fatalf("admitted %t veto %t observed %t err %v", admitted, veto, observed, err)
 				}
 				return
 			}
-			if !admitted || veto || observed || err != nil {
-				t.Fatalf("%s after %d calls = admitted %t veto %t observed %t err %v", tc.name, n, admitted, veto, observed, err)
+			if !errors.Is(err, os.ErrDeadlineExceeded) || admitted || veto || observed || gen != 3 {
+				t.Fatalf("admitted %t veto %t observed %t gen %d end %d err %v", admitted, veto, observed, gen, end, err)
+			}
+			if phase == atReturn {
+				if _, err := os.Stat(ended); end != 1 || !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("marker cleanup end floor = %d, stat error %v", end, err)
+				}
 			}
 		})
 	}
