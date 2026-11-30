@@ -252,9 +252,9 @@ func livePrompt(nonce string) string {
 }
 
 // inherited are dropped from the client's environment. The hub variables are
-// set again below; the others would bind the scratch session to the session
-// doctor was started from, when that is itself a client.
-var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID"}
+// set again below. The live check needs a repository registration and a claim,
+// so it drops IRIS_EPHEMERAL along with the parent session's identity.
+var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EPHEMERAL", "IRIS_EXECUTION", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID"}
 
 // liveEnv points the client, its hook and its MCP server at the scratch hub.
 // Both variables win over client.json, so a client that passes its

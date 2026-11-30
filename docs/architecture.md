@@ -94,8 +94,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 4. Non-mutating tools return without touching the network.
 5. Outside a git worktree the hook registers, renews, tells attention and ends the session on
    the outside route, and an edit or a shell command there makes no request and takes no claim
-   (ADR 034). A hub without that route gets nothing, as before. `iris doctor`'s canary, which runs
-   in an empty directory, reaches no hub.
+   (ADR 034). The hook follows this same path in a checkout when `IRIS_EPHEMERAL=1` is set (D14).
+   A hub without that route gets nothing, as before. `iris doctor`'s canary, which runs in an
+   empty directory, reaches no hub.
 6. Every fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
    content, and `iris doctor` reports it. Recording runs under a 50 ms post-deadline budget (with
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
@@ -1345,6 +1346,15 @@ records it. An old omitted flag cannot preserve an old off preference, because e
 wrote identical arguments for default off and explicit off. This migration and the native
 idle requirement are defined in [ADR 023](adr/023-default-codex-wake-after-idle-check.md).
 
+Bridges such as claude-delegator and proxenos are expected to set `IRIS_EPHEMERAL=1` in the
+client environment for throwaway checkouts. Only the exact value `1` opts in. An unset variable
+and all other values retain the usual hook discovery and byte-identical hub requests. The
+opt-in depends only on the environment value. The hook skips checkout discovery and a new
+session registers in the per-host `outside git on <host>` context, without creating a
+repository record for the checkout. The hook leaves tool edits and shell changes unclaimed.
+This is advisory coordination. It cannot move an active Execution or prevent other tools
+from registering a checkout.
+
 Codex's `[mcp_servers.iris]` table carries two more keys, both measured on Codex 0.167.0 and both
 removed with the table:
 
@@ -1415,7 +1425,11 @@ An integration written before that keeps its MCP server on the configured hub un
 `iris integrate codex` runs again (measured on macOS). The prompt asks the model to call `whoami` and to rewrite one file. The run reports
 four facts: the hook registered the scratch session, the pre-edit hook was granted the claim,
 the reply carries the scratch repository's id, which `whoami` returns and the hook's session context does not (the execution id is in that context, so echoing it would prove nothing), and the file holds the requested
-line. Only sessions that the named client's own hook registered count, because Grok also loads
+line. Doctor drops any inherited `IRIS_EPHEMERAL` from the client's environment. Outside-git
+registration would omit the scratch checkout's identity and leave the edit unclaimed, defeating
+those checks. The scratch repository record belongs to the temporary hub.
+
+Only sessions that the named client's own hook registered count, because Grok also loads
 other clients' hooks (D5). If the scratch hub sees nothing from that hook, either the client
 stopped before running it, which Cursor does with exit 0 in an untrusted workspace, or a client
 that hides its environment from its hook reached the configured hub instead. Doctor then prints
