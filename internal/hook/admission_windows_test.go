@@ -29,7 +29,9 @@ func TestWindowsOptionalEvidenceWriteFailuresON(t *testing.T) {
 			}
 		}
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		// The evidence clock does not move, so the admission hold cannot run out
+		// during the optional proof writes. The only fault is the refused temp.
+		m := pinnedSessions(getenv)
 		if err := m.directory(); err != nil {
 			t.Fatal(err)
 		}

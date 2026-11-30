@@ -53,7 +53,9 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 			}
 		}
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		// The evidence clock does not move, so the admission hold cannot run out
+		// during the optional proof writes. The only fault is the read-only directory.
+		m := pinnedSessions(getenv)
 		if err := os.MkdirAll(m.dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +110,9 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 	t.Run("SessionEnd failed .ended write ON emits SessionEvidenceWriteFailed only with no repair", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		// The evidence clock does not move, so publication finishes inside the hold.
+		// The chmod in EndExecution is the only fault, on the marker.
+		m := pinnedSessions(getenv)
 		defer func() { _ = os.Chmod(m.dir, 0o700) }()
 
 		h := &m2cHub{

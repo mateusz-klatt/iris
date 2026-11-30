@@ -984,7 +984,9 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
 	t.Run("exact SessionEnd ON publishes before EndExecution then forgets exact and cleans on success", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		// Pin the evidence clock so publication and Forget are not cut by the real
+		// 50ms hold on a slow machine.
+		m := pinnedSessions(getenv)
 		h := &m2cHub{}
 		var recBeforeEnd sessionproof.Record
 		var hadBeforeEnd bool
