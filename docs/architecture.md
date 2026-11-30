@@ -1393,19 +1393,22 @@ not a bypass of trust in the user's own workspaces. Trust of that directory does
 MCP call. Measured on macOS with cursor-agent 2026.11.22 in `-p` print mode, a call without
 approval is rejected, and `--approve-mcps` alone is still rejected for each call. Doctor therefore
 writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, and only inside that
-scratch repository. The allow list is exactly `Mcp(iris:whoami)`. The deny list is the user's
-`permissions.deny` from `cli-config.json`. Measured on cursor-agent 2026.11.22, a project
-permissions array replaces the global one, so an empty project deny would drop global denials.
+scratch repository. The allow list is exactly `Mcp(<name>:whoami)` for the scratch server.
+The deny list is the user's `permissions.deny` from `cli-config.json`. Measured on
+cursor-agent 2026.11.22, a project permissions array replaces the global one, so an empty
+project deny would drop global denials.
 The user's other allows are not copied. The project file's schema is only `permissions`; a
 `sandbox` key there is rejected and the process exits (measured), so sandbox and network
 settings cannot be stored in that file.
-`Mcp(plugin-iris-iris:whoami)` does not match the server Cursor loads. The server key is `iris`
-because that is the key `iris integrate cursor` writes into Cursor's `mcp.json`. Doctor writes
-that key into the scratch repository, so a renamed key in the user's file does not by itself
-make the live MCP row "no". The live result verifies the scratch entry: the project command
-runs and `whoami` returns the scratch repository id. The offline check compares the user's
-files with what `iris integrate cursor` would write and reports that drift. When
-`.cursor/cli.json` already exists in the scratch repository, doctor does not run cursor-agent
+Doctor names the server `iris-doctor-<24 hex digits>`, using the random part of the scratch
+origin, and asks for that server's `whoami` by name. A generic request for Iris's `whoami`
+can select the user's global `iris` server or Iris Cursor plugin. In the native Windows
+measurement, the project `iris` server had a valid approval and listed 13 tools, but the
+model chose `plugin-iris-iris` and Cursor denied the call. The live check compares the reply
+with the scratch repository's ID. It cannot independently identify the server from Cursor's
+plain-text reply. The offline check compares the user's files with what
+`iris integrate cursor` would write and reports drift. When `.cursor/cli.json` already
+exists in the scratch repository, doctor does not run cursor-agent
 and leaves the file unchanged. The file is removed with the scratch repository. Output is per
 client binary, not per vendor, because the Cursor IDE and `cursor-agent` differ.
 
@@ -1419,15 +1422,11 @@ ran, and the scratch origin is recorded on the configured hub. Hooks still see t
 hub, because cursor-agent does pass the environment to them. Doctor cannot make a stdio
 server inherit that environment, and it does not edit `~/.cursor/mcp.json`.
 
-A project `.cursor/mcp.json` entry named `iris` replaces a global entry of the same name.
-The two are not merged. Measured on that cursor-agent: before `mcp enable iris`, listing
-tools fails with `MCP server "iris" has not been approved` and neither the project command
-nor the global command starts; after enable, the project command starts and the global one
-does not. Doctor writes that project file inside the scratch repository. Its `iris` server
-is this run's iris binary, with args `mcp --client cursor`, and `env` holding `IRIS_HUB_URL`
-and `IRIS_TOKEN_FILE` for the scratch hub. Those are the values the child receives. The
-server stays unloaded until `cursor-agent mcp enable iris`. Doctor runs that command,
-and the agent, with `CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and
+Doctor writes the project `.cursor/mcp.json` inside the scratch repository. Its named
+server runs this Iris binary with args `mcp --client cursor` and an `env` block supplying
+`IRIS_HUB_URL` and `IRIS_TOKEN_FILE` for the scratch hub. The server stays unloaded until
+`cursor-agent mcp enable <name>`. Doctor runs that command and the agent with
+`CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and
 `CURSOR_CONFIG_DIR` set to `<scratch>/cursor-config`. That config directory is a sibling
 of the scratch repository, so it is not the project's `.cursor`. `CURSOR_DATA_DIR` does
 not move `hooks.json`, `cli-config.json`, or the global `mcp.json`. Measured in
@@ -1440,7 +1439,7 @@ drops a user's stricter sandbox, network and deny settings. Doctor reads the use
 scratch `cli-config.json` with `os.Root`, `O_EXCL` and mode 0600. Both scratch files use the
 same `permissions.deny` snapshot. The scratch global file also keeps `sandbox` (`mode`,
 `networkAccess`, `networkAllowlist`, `readBoundary`) and `network.useHttp1ForAgent`. Its
-allow list is empty. The project file allows only `Mcp(iris:whoami)` and Cursor applies its
+allow list is empty. The project file allows only `Mcp(<name>:whoami)` and Cursor applies its
 default `allowlist` approval mode. The copy omits auth, model, editor settings, approval
 mode and grants, including the legacy `webFetchDomainAllowlist`. A linked, non-regular or
 oversized config stops the run, as do unsupported permission, sandbox or network settings.
@@ -1458,33 +1457,36 @@ under `~/.cursor` untouched. Cursor still refreshed its own caches there, includ
 `plugins/marketplaces/.comms-plugin-blocks.v1.json`, `skills-cursor/.sync-manifest.json`,
 and `skills-cursor/*/SKILL.md`.
 
-The same binary loads the user MCP file from the home directory's `.cursor/mcp.json`.
-`CURSOR_CONFIG_DIR` does not move it. A project entry shadows only the same key, so other
-global servers still load and can contact the configured hub. Only the `iris` entry is
-replaced, and its environment is the scratch hub. Doctor cannot stop the other servers.
-`mcp enable iris` with no project
-`iris` entry exits 0 against the global server and writes no approval under
-`CURSOR_DATA_DIR` (measured). With the project entry the file is
+Cursor loads the user MCP file from `~/.cursor/mcp.json` and loads installed plugins.
+Neither directory override moves those settings. The unique project key leaves the global
+`iris` entry and any Iris plugin intact. Global servers and plugins can still run and contact
+the configured hub. Measured with a global-only `iris` entry, `mcp enable iris` exits 0
+without writing an approval under `CURSOR_DATA_DIR`. For the project entry the file is
 `<CURSOR_DATA_DIR>/projects/<slug>/mcp-approvals.json`. The slug is the physical project
 path from `EvalSymlinks` of the scratch repository. Each run of characters other than
 ASCII letters and digits becomes one hyphen, and hyphens at either end are removed.
-Each id is `iris-` plus the first 16 hex characters of SHA-256 over the `JSON.stringify`
-form of `{path, server}`. This run's `server` contains `command`, `args` (`mcp`, `--client`,
+Each id is the server name followed by a hyphen and the first 16 hex characters of
+SHA-256 over the `JSON.stringify` form of `{path, server}`. This run's `server` contains
+`command`, `args` (`mcp`, `--client`,
 `cursor`) and `env` (`IRIS_HUB_URL`, `IRIS_TOKEN_FILE`). Doctor requires that id in the
 approval file for that project. The read is rooted at the scratch repository via `os.Root`.
 Doctor checks the data directory and both project path components are directories without
 following a symlink. The opened file must be the same regular file that doctor first
 checked, and doctor accepts up to 64 KiB, with one extra byte to detect larger files. On
 Unix the open is nonblocking so replacing the approval file with a FIFO cannot stall
-the check. The check verifies only this project server's approval. Other global servers
-can still run.
+the check. The check verifies only this project server's approval.
 
-The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`.
+The enable command is `mcp enable <name>`, with no `--approve-mcps` and no `--force`.
 `LivePlans` resolves the binary with `LookPath` (`cursor-agent`, then `agent`) and both
 subprocesses pass that path to `os/exec`. In the native Windows amd64 measurement on
 2026-11-30 (Iris `c431a2d`, CGO disabled, cursor-agent 2026.11.22), Go 1.27.4 ran the
 `cursor-agent.cmd` launcher for both `cursor-agent mcp enable iris` and the agent
-invocation, and the agent answered.
+invocation.
+
+In two macOS live runs with cursor-agent 2026.11.22, Cursor approved and loaded the
+project-only name alongside the global `iris` server and the Iris plugin. The reply matched
+the scratch repository ID and all four checks passed in both runs. The top-level JSON files
+under `~/.cursor` had the same contents before and after each run.
 
 On Windows, the Cursor live check cannot pass while `iris install` writes PowerShell hook
 commands for Cursor to run under Bash. [#497](https://github.com/mateusz-klatt/iris/issues/497)

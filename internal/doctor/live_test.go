@@ -49,10 +49,11 @@ func TestMain(m *testing.M) {
 }
 
 var nonceInPrompt = regexp.MustCompile(`containing exactly ([0-9a-f]+) to`)
+var cursorServerInPrompt = regexp.MustCompile(`call the whoami tool of the MCP server named (iris-doctor-[0-9a-f]{24}) and`)
 
 // fakeLiveClient does what a hooked client does on the live prompt: its hook
 // registers the session and claims the file, its MCP server returns the
-// execution id, and the model writes the line and repeats the id.
+// repository id, and the model writes the line and repeats the id.
 func fakeLiveClient(mode string, args []string) int {
 	cwd, _ := os.Getwd()
 	if report := os.Getenv("IRIS_FAKE_CURSOR_REPORT"); report != "" {
@@ -131,7 +132,12 @@ func fakeLiveClient(mode string, args []string) int {
 			// not be the one that reaches the hub.
 			mcp := hub
 			if client == integrate.Cursor {
-				hubURL, tokenFile, err := cursorProjectHub(cwd)
+				server := cursorServerInPrompt.FindStringSubmatch(strings.Join(args, " "))
+				if server == nil {
+					fmt.Print("no scratch MCP server named in the prompt")
+					return 12
+				}
+				hubURL, tokenFile, err := cursorProjectHub(cwd, server[1])
 				if err != nil {
 					fmt.Print(err)
 					return 12
@@ -240,7 +246,11 @@ func fakeCursorEnable() int {
 		code = n
 	}
 	if code == 0 && os.Getenv("IRIS_FAKE_CURSOR_ENABLE_NO_APPROVAL") != "1" {
-		if err := writeFakeApproval(os.Getenv("CURSOR_DATA_DIR")); err != nil {
+		if len(os.Args) != 4 || os.Args[1] != "mcp" || os.Args[2] != "enable" {
+			fmt.Fprint(os.Stderr, "expected mcp enable <server>")
+			return 8
+		}
+		if err := writeFakeApproval(os.Getenv("CURSOR_DATA_DIR"), os.Args[3]); err != nil {
 			fmt.Fprint(os.Stderr, err)
 			return 8
 		}
@@ -277,7 +287,7 @@ func holdStdout(pidPath string) int {
 	return 0
 }
 
-func writeFakeApproval(dataDir string) error {
+func writeFakeApproval(dataDir, serverName string) error {
 	if dataDir == "" {
 		return errors.New("no data dir")
 	}
@@ -298,7 +308,7 @@ func writeFakeApproval(dataDir string) error {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return err
 	}
-	srv := doc.MCPServers["iris"]
+	srv := doc.MCPServers[serverName]
 	if srv.Command == "" || srv.Env["IRIS_HUB_URL"] == "" || srv.Env["IRIS_TOKEN_FILE"] == "" {
 		return errors.New("project mcp.json has no scratch iris server")
 	}
@@ -306,7 +316,7 @@ func writeFakeApproval(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	id := cursorApprovalID(projectRoot, srv.Command, srv.Env["IRIS_HUB_URL"], srv.Env["IRIS_TOKEN_FILE"])
+	id := cursorApprovalID(projectRoot, serverName, srv.Command, srv.Env["IRIS_HUB_URL"], srv.Env["IRIS_TOKEN_FILE"])
 	slug := cursorProjectSlug(projectRoot)
 	path := filepath.Join(dataDir, "projects", slug, "mcp-approvals.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -319,8 +329,8 @@ func writeFakeApproval(dataDir string) error {
 	return os.WriteFile(path, append(body, '\n'), 0o600)
 }
 
-// cursorProjectHub is the env block of the scratch project's iris server.
-func cursorProjectHub(cwd string) (hubURL, tokenFile string, err error) {
+// cursorProjectHub reads the scratch server selected by the prompt.
+func cursorProjectHub(cwd, serverName string) (hubURL, tokenFile string, err error) {
 	raw, err := os.ReadFile(filepath.Join(cwd, ".cursor", "mcp.json"))
 	if err != nil {
 		return "", "", err
@@ -333,7 +343,7 @@ func cursorProjectHub(cwd string) (hubURL, tokenFile string, err error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return "", "", err
 	}
-	env := doc.MCPServers["iris"].Env
+	env := doc.MCPServers[serverName].Env
 	if env["IRIS_HUB_URL"] == "" || env["IRIS_TOKEN_FILE"] == "" {
 		return "", "", errors.New("project mcp.json has no scratch hub env")
 	}
@@ -701,8 +711,8 @@ func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
 		if spec.model == "" {
 			t.Fatalf("%s runs on its default model", name)
 		}
-		args := spec.args(spec.model, livePrompt("n"))
-		if !strings.Contains(strings.Join(args, " "), livePrompt("n")) || !strings.Contains(strings.Join(args, " "), spec.model) {
+		args := spec.args(spec.model, livePrompt("n", ""))
+		if !strings.Contains(strings.Join(args, " "), livePrompt("n", "")) || !strings.Contains(strings.Join(args, " "), spec.model) {
 			t.Fatalf("%s drops the prompt or the model: %v", name, args)
 		}
 		for _, a := range args {
@@ -846,7 +856,7 @@ func TestRunCursorEnableReturnsWhenCancelled(t *testing.T) {
 		cancel()
 	}()
 	start := time.Now()
-	err = runCursorEnable(ctx, t.TempDir(), exe, t.TempDir(), t.TempDir(), "/iris", "http://127.0.0.1:9", "/token", os.Environ())
+	err = runCursorEnable(ctx, t.TempDir(), exe, t.TempDir(), t.TempDir(), testCursorServerName, "/iris", "http://127.0.0.1:9", "/token", os.Environ())
 	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}
@@ -863,7 +873,7 @@ func TestRunCursorEnableDoesNotWaitOnADescendantPipe(t *testing.T) {
 	t.Setenv("IRIS_FAKE_HOLDOUT_PID", pidPath)
 	t.Cleanup(func() { killHeld(pidPath) })
 	start := time.Now()
-	err = runCursorEnable(context.Background(), t.TempDir(), exe, t.TempDir(), t.TempDir(), "/iris", "http://127.0.0.1:9", "/token", os.Environ())
+	err = runCursorEnable(context.Background(), t.TempDir(), exe, t.TempDir(), t.TempDir(), testCursorServerName, "/iris", "http://127.0.0.1:9", "/token", os.Environ())
 	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}

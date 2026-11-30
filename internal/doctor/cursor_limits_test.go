@@ -53,13 +53,13 @@ func writeApproval(t *testing.T, data, rel, body string) {
 
 func TestCursorApprovalIDMatchesCursorAgent(t *testing.T) {
 	const command, hub = "/opt/iris", "http://127.0.0.1:9"
-	if got := cursorApprovalID("/private/tmp/iris-cursor-measure-eWIX/repo", command, hub, "/tmp/token"); got != "iris-f8f936e9be1790e5" {
+	if got := cursorApprovalID("/private/tmp/iris-cursor-measure-eWIX/repo", "iris", command, hub, "/tmp/token"); got != "iris-f8f936e9be1790e5" {
 		t.Fatal(got)
 	}
-	if got := cursorApprovalID("/tmp/a&b", command, hub, "/tmp/tok&en"); got != "iris-07161ffe251d6239" {
+	if got := cursorApprovalID("/tmp/a&b", testCursorServerName, command, hub, "/tmp/tok&en"); got != testCursorServerName+"-07161ffe251d6239" {
 		t.Fatal(got)
 	}
-	if got := cursorApprovalID("/tmp/a\u2028b\u2029c", command, hub, `/tmp/tok\u2028en`); got != "iris-c77fcd7356206132" {
+	if got := cursorApprovalID("/tmp/a\u2028b\u2029c", testCursorServerName, command, hub, `/tmp/tok\u2028en`); got != testCursorServerName+"-c77fcd7356206132" {
 		t.Fatal(got)
 	}
 }
@@ -86,14 +86,14 @@ func TestCursorProjectApprovalRejectsTheWrongPlaceAndTheWrongServer(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := cursorApprovalID(projectRoot, command, hub, token)
-	other := cursorApprovalID(projectRoot, command, hub, "/other-token")
-	if other == id {
-		t.Fatal("a different server hashed to the same id")
-	}
-	writeApproval(t, data, rel, "[\""+other+"\"]\n")
-	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "does not match") || !strings.Contains(err.Error(), "cursor-agent was not run") {
-		t.Fatal(err)
+	for _, other := range []string{
+		cursorApprovalID(projectRoot, testCursorServerName, command, hub, "/other-token"),
+		cursorApprovalID(projectRoot, "iris", command, hub, token),
+	} {
+		writeApproval(t, data, rel, "[\""+other+"\"]\n")
+		if err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token); err == nil || !strings.Contains(err.Error(), "does not match") || !strings.Contains(err.Error(), "cursor-agent was not run") {
+			t.Fatalf("approval %q: %v", other, err)
+		}
 	}
 	if err := os.Remove(filepath.Join(data, rel)); err != nil {
 		t.Fatal(err)
@@ -101,14 +101,14 @@ func TestCursorProjectApprovalRejectsTheWrongPlaceAndTheWrongServer(t *testing.T
 	if err := os.Mkdir(filepath.Join(data, rel), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), "cursor-agent was not run") {
+	if err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token); err == nil || !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(data, rel)); err != nil {
 		t.Fatal(err)
 	}
 	writeApproval(t, data, rel, strings.Repeat("x", int(cursorApprovalMax)+1))
-	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "exceeds the read limit") || !strings.Contains(err.Error(), "cursor-agent was not run") {
+	if err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token); err == nil || !strings.Contains(err.Error(), "exceeds the read limit") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
 }
@@ -119,12 +119,12 @@ func TestCursorProjectApprovalRejectsALinkedDataDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := cursorApprovalID(projectRoot, command, hub, token)
+	id := cursorApprovalID(projectRoot, testCursorServerName, command, hub, token)
 	body := "[\"" + id + "\"]\n"
 	writeApproval(t, data, rel, body)
 	linked := filepath.Join(t.TempDir(), "linked-data")
 	symlinkTo(t, data, linked)
-	err = cursorProjectApproval(linked, repo, command, hub, token)
+	err = cursorProjectApproval(linked, repo, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "linked-data is not a directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
@@ -139,11 +139,11 @@ func TestCursorProjectApprovalRejectsALinkedProjectsDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := "[\"" + cursorApprovalID(projectRoot, command, hub, token) + "\"]\n"
+	body := "[\"" + cursorApprovalID(projectRoot, testCursorServerName, command, hub, token) + "\"]\n"
 	kept := filepath.Join("real-projects", cursorProjectSlug(projectRoot), "mcp-approvals.json")
 	writeApproval(t, data, kept, body)
 	symlinkTo(t, "real-projects", filepath.Join(data, "projects"))
-	err = cursorProjectApproval(data, repo, command, hub, token)
+	err = cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "projects is not a directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestCursorProjectApprovalRejectsADataPathThatIsNotADirectory(t *testing.T) 
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorProjectApproval(file, repo, command, hub, token)
+	err := cursorProjectApproval(file, repo, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "is not a directory") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestCursorProjectApprovalRejectsADataPathThatIsNotADirectory(t *testing.T) 
 func TestCursorProjectApprovalReportsAMissingRepository(t *testing.T) {
 	data, _, command, hub, token, _ := approvalFixture(t)
 	missing := filepath.Join(t.TempDir(), "missing-repo")
-	err := cursorProjectApproval(data, missing, command, hub, token)
+	err := cursorProjectApproval(data, missing, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestCursorProjectApprovalReportsARootItCannotOpen(t *testing.T) {
 	orig := openDirRoot
 	t.Cleanup(func() { openDirRoot = orig })
 	openDirRoot = func(string) (*os.Root, error) { return nil, errors.New("root refused") }
-	err := cursorProjectApproval(data, repo, command, hub, token)
+	err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "root refused") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestCursorProjectApprovalReportsAFileItCannotOpen(t *testing.T) {
 	orig := openRegular
 	t.Cleanup(func() { openRegular = orig })
 	openRegular = func(*os.Root, string) (*os.File, error) { return nil, errors.New("open refused") }
-	err := cursorProjectApproval(data, repo, command, hub, token)
+	err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	if err == nil || !strings.Contains(err.Error(), "open refused") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
@@ -200,18 +200,12 @@ func TestCursorProjectApprovalReportsAFileItCannotOpen(t *testing.T) {
 func TestCursorProjectApprovalReportsAFailedFileStat(t *testing.T) {
 	data, repo, command, hub, token, rel := approvalFixture(t)
 	writeApproval(t, data, rel, "[]\n")
-	orig := openRegular
-	t.Cleanup(func() { openRegular = orig })
-	openRegular = func(root *os.Root, name string) (*os.File, error) {
-		f, err := orig(root, name)
-		if err != nil {
-			return nil, err
-		}
-		_ = f.Close()
-		return f, nil
-	}
-	err := cursorProjectApproval(data, repo, command, hub, token)
-	if !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "cursor-agent was not run") {
+	statErr := errors.New("stat refused")
+	orig := statOpenFile
+	t.Cleanup(func() { statOpenFile = orig })
+	statOpenFile = func(*os.File) (os.FileInfo, error) { return nil, statErr }
+	err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
+	if !errors.Is(err, statErr) || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
 }
@@ -224,7 +218,7 @@ func TestCursorProjectApprovalReportsAFileItCannotRead(t *testing.T) {
 	openRegular = func(root *os.Root, name string) (*os.File, error) {
 		return root.OpenFile(name, os.O_WRONLY, 0)
 	}
-	err := cursorProjectApproval(data, repo, command, hub, token)
+	err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	var pathErr *os.PathError
 	if !errors.As(err, &pathErr) || pathErr.Op != "read" || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
@@ -237,7 +231,7 @@ func TestCursorProjectApprovalRejectsAReplacementFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := "[\"" + cursorApprovalID(projectRoot, command, hub, token) + "\"]\n"
+	body := "[\"" + cursorApprovalID(projectRoot, testCursorServerName, command, hub, token) + "\"]\n"
 	writeApproval(t, data, rel, "[]\n")
 	writeApproval(t, data, "replacement.json", body)
 	orig := openRegular
@@ -248,7 +242,7 @@ func TestCursorProjectApprovalRejectsAReplacementFile(t *testing.T) {
 		}
 		return orig(root, name)
 	}
-	err = cursorProjectApproval(data, repo, command, hub, token)
+	err = cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	if !errors.Is(err, errNotRegular) || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
@@ -276,14 +270,14 @@ func TestCursorLimitsCopiesRestrictionsAndDropsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := t.TempDir()
-	if err := cursorLiveFiles(repo, "/opt/iris", "http://127.0.0.1:9", "/tmp/token", limits.deny); err != nil {
+	if err := cursorLiveFiles(repo, testCursorServerName, "/opt/iris", "http://127.0.0.1:9", "/tmp/token", limits.deny); err != nil {
 		t.Fatal(err)
 	}
 	project, err := os.ReadFile(filepath.Join(repo, ".cursor", "cli.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantProject = "{\"permissions\":{\"allow\":[\"Mcp(iris:whoami)\"],\"deny\":[\"Shell(curl)\",\"WebFetch(example.com)\"]}}\n"
+	const wantProject = "{\"permissions\":{\"allow\":[\"Mcp(" + testCursorServerName + ":whoami)\"],\"deny\":[\"Shell(curl)\",\"WebFetch(example.com)\"]}}\n"
 	if string(project) != wantProject {
 		t.Fatalf("project permissions %s", project)
 	}
@@ -410,7 +404,7 @@ func TestCursorLimitsLeavesAMissingConfigUnread(t *testing.T) {
 		t.Fatalf("scratch config written when the user has none: %v", statErr)
 	}
 	repo := t.TempDir()
-	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", limits.deny); err != nil {
+	if err := cursorLiveFiles(repo, testCursorServerName, "/iris", "http://127.0.0.1:9", "/token", limits.deny); err != nil {
 		t.Fatal(err)
 	}
 	project, err := os.ReadFile(filepath.Join(repo, ".cursor", "cli.json"))
@@ -575,8 +569,9 @@ func TestLiveCursorUsesTheSameRestrictionsInBothFiles(t *testing.T) {
 	withCursorConfig(t, path, nil)
 	orig := cursorEnableProject
 	t.Cleanup(func() { cursorEnableProject = orig })
-	var project, scratch string
-	cursorEnableProject = func(_ context.Context, repo, _, _, configDir, _, _, _ string, _ []string) error {
+	var project, scratch, approvedServer string
+	cursorEnableProject = func(_ context.Context, repo, _, _, configDir, serverName, _, _, _ string, _ []string) error {
+		approvedServer = serverName
 		raw, err := os.ReadFile(filepath.Join(repo, ".cursor", "cli.json"))
 		if err != nil {
 			return err
@@ -606,7 +601,7 @@ func TestLiveCursorUsesTheSameRestrictionsInBothFiles(t *testing.T) {
 	if ran {
 		t.Fatal(res.Detail)
 	}
-	if project != "{\"permissions\":{\"allow\":[\"Mcp(iris:whoami)\"],\"deny\":[\"Shell(curl)\"]}}\n" {
+	if approvedServer == "" || project != "{\"permissions\":{\"allow\":[\"Mcp("+approvedServer+":whoami)\"],\"deny\":[\"Shell(curl)\"]}}\n" {
 		t.Fatalf("project %s", project)
 	}
 	if !strings.Contains(scratch, `"mode":"enabled"`) || !strings.Contains(scratch, `"deny":["Shell(curl)"]`) || strings.Contains(scratch, "unrestricted") || strings.Contains(scratch, "Shell(rm)") {

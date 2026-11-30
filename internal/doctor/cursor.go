@@ -36,6 +36,9 @@ var openRegular = func(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, cursorReadFlags, 0)
 }
 
+// statOpenFile checks the opened file. Tests replace it to report a stat failure.
+var statOpenFile = (*os.File).Stat
+
 // cursorDataDir is where this run's MCP approval is stored. cursor-agent
 // writes it under CURSOR_DATA_DIR, which doctor sets to this directory inside
 // the scratch repository.
@@ -53,10 +56,9 @@ var cursorMkdir = func(root *os.Root, name string) error {
 	return root.Mkdir(name, 0o700)
 }
 
-// cursorIrisPath is the iris binary the scratch MCP server runs. A live run
-// must not use the iris named in the user's global mcp.json: that entry has
-// no env, and cursor-agent does not pass the parent environment to a stdio
-// server. Tests replace it.
+// cursorIrisPath is the iris binary the scratch MCP server runs. Its project
+// entry supplies the scratch hub environment because Cursor filters the
+// parent environment of stdio servers. Tests replace it.
 var cursorIrisPath = os.Executable
 
 // cursorWriteBody writes one exclusive file. Tests replace it to fail a write
@@ -67,27 +69,24 @@ var cursorWriteBody = func(f *os.File, body []byte) error {
 }
 
 // cursorLiveFiles writes the permission file and a project MCP server that
-// names the scratch hub. cursor-agent 2026.11.22 keeps a short environment
-// for a stdio server (HOME, PATH, and the like) and does not copy
-// IRIS_HUB_URL or IRIS_TOKEN_FILE from its parent. A project .cursor/mcp.json
-// entry named iris replaces the global entry of the same name, and its env
-// object is the environment the server actually receives. The server is not
-// loaded until `cursor-agent mcp enable iris` records an approval under
-// CURSOR_DATA_DIR; that command is separate, and this function only writes
-// the files. An existing path is left untouched and nothing else is written.
+// points to the scratch hub. Cursor still loads global servers and plugins.
+// A unique project name lets the prompt distinguish the scratch server from
+// the user's global iris entry and any Iris Cursor plugin. The env object
+// supplies IRIS_HUB_URL and IRIS_TOKEN_FILE to the scratch server. The server
+// requires a separate mcp enable command. Existing paths are left untouched.
 //
-// The allow list is exactly Mcp(iris:whoami). The deny list is the user's:
-// measured on that cursor-agent, a project permissions array replaces the
-// global one, so an empty project deny would drop global denials.
-func cursorLiveFiles(repo, command, hubURL, tokenFile string, deny []string) error {
+// The allow list contains only the scratch server's whoami tool. Cursor
+// replaces global permission arrays with the project's arrays, so copy the
+// user's deny list to preserve their denials.
+func cursorLiveFiles(repo, serverName, command, hubURL, tokenFile string, deny []string) error {
 	return writeCursorTree(repo, []string{".cursor", cursorDataDir}, []cursorScratchFile{
-		{name: filepath.Join(".cursor", "cli.json"), body: cursorPermissionBody(deny)},
-		{name: filepath.Join(".cursor", "mcp.json"), body: cursorMCPBody(command, hubURL, tokenFile)},
+		{name: filepath.Join(".cursor", "cli.json"), body: cursorPermissionBody(serverName, deny)},
+		{name: filepath.Join(".cursor", "mcp.json"), body: cursorMCPBody(serverName, command, hubURL, tokenFile)},
 	})
 }
 
 // cursorPermissionBody is the project permission file. Strings always encode.
-func cursorPermissionBody(deny []string) []byte {
+func cursorPermissionBody(serverName string, deny []string) []byte {
 	if deny == nil {
 		deny = []string{}
 	}
@@ -97,7 +96,7 @@ func cursorPermissionBody(deny []string) []byte {
 			Deny  []string `json:"deny"`
 		} `json:"permissions"`
 	}{}
-	doc.Permissions.Allow = []string{"Mcp(iris:whoami)"}
+	doc.Permissions.Allow = []string{"Mcp(" + serverName + ":whoami)"}
 	doc.Permissions.Deny = deny
 	body, _ := json.Marshal(doc)
 	return append(body, '\n')
@@ -124,10 +123,10 @@ func cursorLiveServer(command, hubURL, tokenFile string) cursorServer {
 
 // cursorMCPBody is the project server. Strings and slices of strings always
 // encode, so the marshal error is not a branch.
-func cursorMCPBody(command, hubURL, tokenFile string) []byte {
+func cursorMCPBody(serverName, command, hubURL, tokenFile string) []byte {
 	doc := struct {
 		MCPServers map[string]cursorServer `json:"mcpServers"`
-	}{MCPServers: map[string]cursorServer{"iris": cursorLiveServer(command, hubURL, tokenFile)}}
+	}{MCPServers: map[string]cursorServer{serverName: cursorLiveServer(command, hubURL, tokenFile)}}
 	body, _ := json.Marshal(doc)
 	return append(body, '\n')
 }
@@ -449,7 +448,7 @@ func writeCursorScratchConfig(scratch string, limits cursorLimits) error {
 // scratchConfigBody is a cli-config.json that cursor-agent 2026.11.22 accepts
 // without rewriting. version, editor.vimMode and permissions are required by
 // its schema. The scratch global allow list is empty. The project file
-// replaces both permission arrays and allows only Mcp(iris:whoami).
+// replaces both permission arrays and allows only the scratch server's whoami.
 func scratchConfigBody(limits cursorLimits) []byte {
 	doc := struct {
 		Version int `json:"version"`
@@ -496,7 +495,7 @@ func readRootRegular(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	actual, err := f.Stat()
+	actual, err := statOpenFile(f)
 	if err != nil {
 		return nil, err
 	}

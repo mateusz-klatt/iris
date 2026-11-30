@@ -27,7 +27,7 @@ func TestCursorProjectApprovalDoesNotBlockIfAFileBecomesAFifo(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- cursorProjectApproval(data, repo, command, hub, token)
+		done <- cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	}()
 	select {
 	case err := <-done:
@@ -69,11 +69,11 @@ func TestCursorProjectApprovalReportsAnUnreadableDataDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(data, 0o700) })
-	err := cursorProjectApproval(data, repo, command, hub, token)
+	err := cursorProjectApproval(data, repo, testCursorServerName, command, hub, token)
 	if err == nil || strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
-	err = cursorProjectApproval(filepath.Join(data, "child"), repo, command, hub, token)
+	err = cursorProjectApproval(filepath.Join(data, "child"), repo, testCursorServerName, command, hub, token)
 	if err == nil || strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
