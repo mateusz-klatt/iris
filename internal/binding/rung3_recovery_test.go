@@ -1,6 +1,7 @@
 package binding
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,13 +32,14 @@ type resolverWireRequest struct {
 }
 
 type rung3RecoveryFixture struct {
-	hub       *liveHub
-	resolver  *Resolver
-	ancestor  proc.Ancestor
-	selection Bound
-	config    string
-	exact     string
-	requests  []resolverWireRequest
+	hub        *liveHub
+	resolver   *Resolver
+	ancestor   proc.Ancestor
+	selection  Bound
+	config     string
+	succession []byte
+	exact      string
+	requests   []resolverWireRequest
 }
 
 func recordResolverRequests(client *http.Client, requests *[]resolverWireRequest) {
@@ -105,7 +107,17 @@ func newRung3RecoveryFixtureFor(t *testing.T, opted bool, hookClient string) *ru
 	dir := t.TempDir()
 	f.config = filepath.Join(dir, "client.json")
 	f.setSuccession(t, opted)
-	resolved := hubclient.Resolved{ConfigFile: f.config}
+	// Succession is read from memory. A caller with no deadline would still add the
+	// 25ms production budget, so this callback supplies an hour when none is set.
+	// The disk file stays for anything that reads f.config. configSuccessionBudget
+	// is unchanged.
+	resolved := hubclient.EnvConfig{
+		DefaultTokenFile: filepath.Join(dir, "hub.token"),
+		Getenv:           func(string) string { return "" },
+		ReadFile: func(string) ([]byte, error) {
+			return append([]byte(nil), f.succession...), nil
+		},
+	}.Load()
 	sessions := pinnedEvidenceSessions(t, filepath.Join(dir, "hub.token"))
 	snapshot, err := sessions.InspectEvidence(registration.Client, registration.SessionID, time.Time{}, false, false)
 	if err != nil {
@@ -133,7 +145,15 @@ func newRung3RecoveryFixtureFor(t *testing.T, opted bool, hookClient string) *ru
 			return ""
 		},
 		Ancestor: func() (proc.Ancestor, error) { return f.ancestor, nil },
-		Recall:   sessions.RecallBindingGeneration, Evidence: sessions, SuccessionEnabled: resolved.SuccessionEnabledContext,
+		Recall:   sessions.RecallBindingGeneration, Evidence: sessions,
+		SuccessionEnabled: func(ctx context.Context) bool {
+			if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Hour)
+				defer cancel()
+			}
+			return resolved.SuccessionEnabledContext(ctx)
+		},
 		ParentAlive: func() bool { return true },
 	}
 	f.selection, err = f.resolver.Resolve(t.Context(), "")
@@ -157,7 +177,8 @@ func newRung3RecoveryFixtureFor(t *testing.T, opted bool, hookClient string) *ru
 
 func (f *rung3RecoveryFixture) setSuccession(t *testing.T, enabled bool) {
 	t.Helper()
-	if err := os.WriteFile(f.config, fmt.Appendf(nil, `{"session_succession":%t}`, enabled), 0o600); err != nil {
+	f.succession = fmt.Appendf(nil, `{"session_succession":%t}`, enabled)
+	if err := os.WriteFile(f.config, f.succession, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
