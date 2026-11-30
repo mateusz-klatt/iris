@@ -715,9 +715,7 @@ func (r Runner) crossLoad(sessionID string, requested Client) (Client, bool) {
 // the executable did not identify. It names no client.
 const unidentifiedAgentObservation = "cross-load: stopped at an unidentified agent"
 
-// foreignRunner answers a hook that is running under someone else.
-// An empty runner with cross set is the unidentified agent boundary: the hook
-// answers as the client it was invoked as and does not call the hub.
+// foreignRunner answers a hook running under another client without calling the hub.
 func (r Runner) foreignRunner(sessionID string, requested Client, state *runState) (Output, bool) {
 	runner, cross := r.crossLoad(sessionID, requested)
 	if !cross {
@@ -728,6 +726,11 @@ func (r Runner) foreignRunner(sessionID string, requested Client, state *runStat
 		return FallbackAllow(requested), true
 	}
 	state.observe(crossLoadText(runner))
+	// Cursor accepts Claude's empty response as a no-op for imported Claude hooks.
+	// Leave the permission decision to the native Cursor hook.
+	if requested == ClientClaude && runner == ClientCursor {
+		return FallbackAllow(requested), true
+	}
 	return FallbackAllow(runner), true
 }
 
@@ -913,7 +916,7 @@ func (r Runner) canaryReceipt(ev Event) []byte {
 }
 
 // crossLoadText is the observation for a hook of this client that ran in another client's
-// session, which loaded this client's configuration (D5). The hook answered as that client.
+// session, which loaded this client's configuration (D5).
 func crossLoadText(runner Client) string {
 	return "cross-load: ran in a session of " + string(runner)
 }

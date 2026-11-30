@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
@@ -54,7 +55,7 @@ func TestCursorCrossLoadOverridesInheritedClaudeSession(t *testing.T) {
 					after:    never,
 					logAfter: never,
 				}.Run()
-				assertAllow(t, ClientCursor, out)
+				assertAllow(t, ClientClaude, out)
 				if calls != 0 {
 					t.Fatalf("cross-loaded hook made %d hub calls with an inherited Claude session id", calls)
 				}
@@ -194,13 +195,69 @@ func TestCursorCrossLoadedClaudePluginCapture(t *testing.T) {
 				after:    never,
 				logAfter: never,
 			}.Run()
-			assertAllow(t, ClientCursor, out)
+			assertAllow(t, ClientClaude, out)
 			if calls != 0 {
 				t.Fatalf("cross-loaded hook made %d hub calls", calls)
 			}
 			got := observedOnly(t, token)
 			if got.Client != "claude" || got.Error != "cross-load: ran in a session of cursor" {
 				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestCursorCrossLoadedClaudeSettingsOnWindows(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		kind  Kind
+		tool  string
+	}{
+		{"SessionStart", KindSessionStart, ""},
+		{"PreToolUse", KindPreTool, "Write"},
+		{"PostToolUse", KindPostTool, "Write"},
+		{"SessionEnd", KindSessionEnd, ""},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			payload, err := os.ReadFile(filepath.Join("testdata", "cursor", "claude-settings-"+tc.event+"-windows.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, err := Decode(ClientClaude, tc.event, payload)
+			if err != nil || ev.SessionID != cursorSettingsSession || ev.Kind != tc.kind || ev.ToolName != tc.tool || ev.CWD != "" || len(ev.Workspaces) != 0 {
+				t.Fatalf("Claude decode %+v, error %v", ev, err)
+			}
+			if tc.tool == "Write" && (ev.ToolClass != ClassEdit || ev.ToolCallID != cursorSettingsCall || !samePaths(ev.Paths, []string{cursorSettingsPath})) {
+				t.Fatalf("Claude Write decode %+v", ev)
+			}
+			getenv := failureEnv(t)
+			lookups, calls := 0, 0
+			out := Runner{
+				ClientName: "claude",
+				EventName:  tc.event,
+				Stdin:      strings.NewReader(string(payload)),
+				Getenv:     getenv,
+				Ancestor: func() (proc.Ancestor, error) {
+					// Windows can classify the installed image even without argv or markers.
+					return proc.Ancestor{Name: "node.exe", Exe: `D:\probe\cursor-agent\versions\2026.11.22-e9042b2\node.exe`}, nil
+				},
+				Find: func(string) (gitinfo.Repo, error) {
+					lookups++
+					return gitinfo.Repo{}, gitinfo.ErrNotRepo
+				},
+				Hub:      &countingHub{fn: func() { calls++ }},
+				after:    never,
+				logAfter: never,
+			}.Run()
+			if out.Exit != 0 || string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 {
+				t.Fatalf("cross-loaded hook output %+v", out)
+			}
+			if lookups != 0 || calls != 0 {
+				t.Fatalf("cross-loaded hook made %d repository lookups and %d hub calls", lookups, calls)
+			}
+			got := observedOnly(t, getenv("IRIS_TOKEN_FILE"))
+			if got.Client != "claude" || got.Event != tc.event || got.Error != "cross-load: ran in a session of cursor" {
+				t.Fatalf("cross-load observation %+v", got)
 			}
 		})
 	}
