@@ -122,7 +122,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "messages", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
+	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "messages", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -235,14 +235,22 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				}
 				call(t, s, route, r)
 				call(t, s, "claim", claimRequest(b, "explicit-lock", "go.sum", "exact"))
-			case "touch-files-reused-scoped":
+			case "touch-reused-scoped", "touch-files-reused-scoped":
+				// A reused positional ID must still report the current explicit
+				// conflict, and storage failures must leave the original grant intact.
 				setScope(t, s, repo, "worktree")
-				route = "touch_files"
-				side := wtGroup("/repo/w2", "dev:2", "main", "orig.go")
-				call(t, s, route, filesTouch(a, "positional", side))
+				if op == "touch-reused-scoped" {
+					route = "touch"
+					call(t, s, route, touchRequest(a, "positional", "orig.go"))
+					r = touchRequest(a, "positional", "foreign.go")
+				} else {
+					route = "touch_files"
+					side := wtGroup("/repo/w2", "dev:2", "main", "orig.go")
+					call(t, s, route, filesTouch(a, "positional", side))
+					side.Paths = []string{"foreign.go"}
+					r = filesTouch(a, "positional", side)
+				}
 				call(t, s, "claim", claimRequest(b, "foreign", "foreign.go", "exact"))
-				side.Paths = []string{"foreign.go"}
-				r = filesTouch(a, "positional", side)
 			case "reconcile-checkout-replaced":
 				setScope(t, s, repo, "worktree")
 				a, _ = scopeSession(t, s, "", "a", "/repo/scope", "dev:current", "main")
@@ -650,13 +658,19 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 			}
 			f.at = 0
 			f.count = 0
-			if _, err := invoke(); op == "claim-conflict" {
+			out, err := invoke()
+			if op == "claim-conflict" {
 				var domain *Error
 				if !errors.As(err, &domain) || domain.Code != "conflict" {
 					t.Fatal("overlap was not refused on retry", err)
 				}
 			} else if err != nil {
 				t.Fatal("retry after transient storage failure:", err)
+			}
+			if op == "touch-reused-scoped" || op == "touch-files-reused-scoped" {
+				if out["action"] != "deny" || !strings.Contains(out["message"].(string), "foreign.go") {
+					t.Fatal("retry did not report the current explicit conflict", out)
+				}
 			}
 		})
 	}
