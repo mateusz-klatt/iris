@@ -79,20 +79,16 @@ func activePeers(s hubclient.SessionResponse) (active []hubclient.Peer, inactive
 }
 
 // writePeers lists active peers and then how many agents were left out.
-// The count is reserved first, so a list that overflows still states the full
-// number. A count that does not fit is omitted whole, never cut mid-number.
-// When the active list itself overflows, the truncation line is kept whenever
-// it fits beside the header; peer lines are what gives way.
+// When an active peer is listed, the count is reserved first, so a list that
+// overflows still states the full number. A count that does not fit is omitted
+// whole, never cut mid-number. When nobody is active, "Peers: none active." is
+// written first: reserving the count would drop that line on a budget that holds
+// it and not both.
 func writePeers(b *strings.Builder, budget *int, s hubclient.SessionResponse) {
 	active, inactive := activePeers(s)
 	notice := ""
 	if inactive > 0 {
 		notice = fmt.Sprintf("Inactive agents not shown: %d. Use the peers tool.\n", inactive)
-		if len(notice) > *budget {
-			notice = ""
-		} else {
-			*budget -= len(notice)
-		}
 	}
 	lines := peerLines(active)
 	if len(lines) == 0 {
@@ -100,16 +96,29 @@ func writePeers(b *strings.Builder, budget *int, s hubclient.SessionResponse) {
 			b.WriteString(peersNoneActive)
 			*budget -= len(peersNoneActive)
 		}
-	} else {
-		writeActivePeers(b, budget, lines)
+		if notice != "" && len(notice) <= *budget {
+			b.WriteString(notice)
+			*budget -= len(notice)
+		}
+		return
 	}
+	if len(notice) > *budget {
+		notice = ""
+	} else {
+		*budget -= len(notice)
+	}
+	writeActivePeers(b, budget, lines)
 	b.WriteString(notice)
 }
 
+// writeActivePeers writes the active list. The whole list is written when it
+// fits. When it overflows, peer rows give way to the truncation line. A row is
+// at least as long as that line, so whenever a row fits beside the header the
+// line does too. When no row fits, the line stands alone if it fits. Keeping it
+// beside the header would print only "Peers:" on a budget that holds the line
+// and not the header with it. The header is written only when even the line
+// does not fit.
 func writeActivePeers(b *strings.Builder, budget *int, lines []string) {
-	if len(peersHeader) > *budget {
-		return
-	}
 	need := len(peersHeader)
 	for _, line := range lines {
 		need += len(line)
@@ -122,12 +131,19 @@ func writeActivePeers(b *strings.Builder, budget *int, lines []string) {
 		*budget -= need
 		return
 	}
-	limit := *budget - len(peersHeader)
-	reserve := 0
-	if len(peersMore) <= limit {
-		reserve = len(peersMore)
-		limit -= reserve
+	if len(peersHeader) > *budget || len(lines[0]) > *budget-len(peersHeader) {
+		if len(peersMore) <= *budget {
+			b.WriteString(peersMore)
+			*budget -= len(peersMore)
+			return
+		}
+		if len(peersHeader) <= *budget {
+			b.WriteString(peersHeader)
+			*budget -= len(peersHeader)
+		}
+		return
 	}
+	limit := *budget - len(peersHeader) - len(peersMore)
 	b.WriteString(peersHeader)
 	*budget -= len(peersHeader)
 	for _, line := range lines {
@@ -138,10 +154,8 @@ func writeActivePeers(b *strings.Builder, budget *int, lines []string) {
 		*budget -= len(line)
 		limit -= len(line)
 	}
-	if reserve > 0 {
-		b.WriteString(peersMore)
-		*budget -= reserve
-	}
+	b.WriteString(peersMore)
+	*budget -= len(peersMore)
 }
 
 func peerLines(peers []hubclient.Peer) []string {

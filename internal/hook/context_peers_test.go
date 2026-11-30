@@ -93,6 +93,11 @@ func TestSessionTextTruncatesActivePeersInsideTheContextBudget(t *testing.T) {
 		Unread: 4,
 	}
 	s.Peers = append(s.Peers, hubclient.Peer{Name: "claude-self", Client: "claude", State: "active", Branch: "mine"})
+	for i := 0; i < 57; i++ {
+		s.Peers = append(s.Peers, hubclient.Peer{
+			Name: fmt.Sprintf("idle-%02d", i), Client: "antigravity", State: "lost", Branch: "old",
+		})
+	}
 	var active []hubclient.Peer
 	for i := 0; i < 40; i++ {
 		p := hubclient.Peer{
@@ -101,10 +106,29 @@ func TestSessionTextTruncatesActivePeersInsideTheContextBudget(t *testing.T) {
 		active = append(active, p)
 		s.Peers = append(s.Peers, p)
 	}
-	for i := 0; i < 57; i++ {
-		s.Peers = append(s.Peers, hubclient.Peer{
-			Name: fmt.Sprintf("idle-%02d", i), Client: "antigravity", State: "lost", Branch: "old",
-		})
+	for i := 1; i < len(s.Peers); i++ {
+		if s.Peers[i-1].Name > s.Peers[i].Name {
+			t.Fatalf("peer %q sorts after %q; the hub orders by name", s.Peers[i-1].Name, s.Peers[i].Name)
+		}
+	}
+	// Lost names sort before the active ones. With this session's own row they
+	// fill the budget the old list gave every peer, which is what hid active seats.
+	head := "Iris handle: ex_1 (claude-self).\n" + "Unread messages: 4.\n"
+	oldBudget := contextLimit - len(head) - len(contextTail)
+	used := len(peersHeader)
+	reached := false
+	for _, p := range s.Peers {
+		line := peerLines([]hubclient.Peer{p})[0]
+		if used+len(line) > oldBudget {
+			break
+		}
+		used += len(line)
+		if p.State == "active" && p.Name != s.Agent.Name {
+			reached = true
+		}
+	}
+	if reached || used+len(peerLines(active[:1])[0]) <= oldBudget {
+		t.Fatalf("old budget %d used %d still reaches an active peer", oldBudget, used)
 	}
 	text := SessionText(s)
 	if len(text) > contextLimit || !strings.HasSuffix(text, contextTail) {
@@ -126,8 +150,8 @@ func TestSessionTextTruncatesActivePeersInsideTheContextBudget(t *testing.T) {
 	}
 	shown := shownPeerLines(text)
 	want := peerLines(active)
-	if len(shown) == 0 || len(shown) >= len(want) {
-		t.Fatalf("shown %d of %d", len(shown), len(want))
+	if len(shown) == 0 || len(shown) >= len(want) || !strings.Contains(text, want[0]) {
+		t.Fatalf("active peer missing after lost peers filled the old budget: shown %d of %d\n%s", len(shown), len(want), text)
 	}
 	for i, line := range shown {
 		if line+"\n" != want[i] {
@@ -179,11 +203,25 @@ func TestWritePeersKeepsTheCountAndTheTruncationLineInsideTheBudget(t *testing.T
 	if got != want || left != 0 || len(got) > budget {
 		t.Fatalf("left %d got %q", left, got)
 	}
-	// The truncation line is kept even when no peer line fits beside it.
-	tight := len(peersHeader) + len(peersMore) + len(notice)
-	got, left = renderPeers(s, tight)
-	want = peersHeader + peersMore + notice
+	// 23 bytes left after the count: no row fits, so the truncation line stands alone.
+	alone := len(peersMore) + len(notice)
+	got, left = renderPeers(s, alone)
+	want = peersMore + notice
 	if got != want || left != 0 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// 29 bytes left after the count: one byte short of the header plus the line.
+	window := len(peersHeader) + len(peersMore) - 1 + len(notice)
+	got, left = renderPeers(s, window)
+	want = peersMore + notice
+	if got != want || left != len(peersHeader)-1 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// The first peer fits beside the header, but not beside the truncation line, so it gives way.
+	giveWay := len(peersHeader) + len(lines[0]) + len(notice)
+	got, left = renderPeers(s, giveWay)
+	want = peersHeader + peersMore + notice
+	if got != want || left != len(lines[0])-len(peersMore) || strings.Contains(got, lines[1]) {
 		t.Fatalf("left %d got %q", left, got)
 	}
 	// Nothing is written when the header itself does not fit. The count still is, when it fits.
@@ -214,20 +252,42 @@ func TestWritePeersOmitsACountItCannotStateWhole(t *testing.T) {
 	if len(got)+left != budget || left < 0 {
 		t.Fatalf("account left %d wrote %d budget %d", left, len(got), budget)
 	}
-	// With no active peer, a budget that holds only the count states the count and not "none active".
+}
+
+func TestWritePeersGivesNoneActivePriorityOverTheInactiveCount(t *testing.T) {
 	onlyIdle := hubclient.SessionResponse{Peers: []hubclient.Peer{{Name: "gone", State: "lost"}}}
-	got, left = renderPeers(onlyIdle, len(notice))
-	if got != notice || left != 0 {
+	notice := "Inactive agents not shown: 1. Use the peers tool.\n"
+	if len(peersNoneActive) != 20 || len(notice) <= len(peersNoneActive) {
+		t.Fatalf("empty %d count %d", len(peersNoneActive), len(notice))
+	}
+	// One byte short of "Peers: none active.": nothing, and the count is not cut.
+	got, left := renderPeers(onlyIdle, len(peersNoneActive)-1)
+	if got != "" || left != len(peersNoneActive)-1 || strings.Contains(got, "Inactive") {
 		t.Fatalf("left %d got %q", left, got)
 	}
-	// One byte short of the count: "none active" still fits, and the number is not cut.
+	// The empty-state line fits exactly. The count does not.
+	got, left = renderPeers(onlyIdle, len(peersNoneActive))
+	if got != peersNoneActive || left != 0 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// The count fits alone. Reserving it used to suppress the empty-state line.
+	got, left = renderPeers(onlyIdle, len(notice))
+	if got != peersNoneActive || strings.Contains(got, "Inactive") || left != len(notice)-len(peersNoneActive) {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// One byte short of the count, with the empty state already preferred: same line, no cut number.
 	got, left = renderPeers(onlyIdle, len(notice)-1)
 	if got != peersNoneActive || strings.Contains(got, "Inactive") || left != len(notice)-1-len(peersNoneActive) {
 		t.Fatalf("left %d got %q", left, got)
 	}
-	// A budget that holds neither the count nor "none active" states nothing.
-	got, left = renderPeers(onlyIdle, len(peersNoneActive)-1)
-	if got != "" || left != len(peersNoneActive)-1 {
+	// One byte short of both lines: the empty state stays, and the count is omitted whole.
+	bothShort := len(peersNoneActive) + len(notice) - 1
+	got, left = renderPeers(onlyIdle, bothShort)
+	if got != peersNoneActive || strings.Contains(got, "Inactive") || left != len(notice)-1 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	got, left = renderPeers(onlyIdle, len(peersNoneActive)+len(notice))
+	if got != peersNoneActive+notice || left != 0 {
 		t.Fatalf("left %d got %q", left, got)
 	}
 	// No inactive agents, and no room for "none active".
@@ -237,21 +297,75 @@ func TestWritePeersOmitsACountItCannotStateWhole(t *testing.T) {
 	}
 }
 
-func TestWritePeersSkipsPeerLinesWhenTheTruncationLineDoesNotFit(t *testing.T) {
+func TestWritePeersUsesTheTruncationLineWhenNoPeerRowFits(t *testing.T) {
 	s := hubclient.SessionResponse{Peers: []hubclient.Peer{
 		{Name: "one", Client: "c", State: "active"},
 		{Name: "two", Client: "c", State: "active"},
 	}}
-	// A peer line is longer than "Peers: more not shown.", so any budget that
-	// cannot hold the truncation line cannot hold a peer line either.
-	budget := len(peersHeader) + len(peersMore) - 1
-	for _, line := range peerLines(s.Peers) {
-		if len(line) <= len(peersMore) {
-			t.Fatalf("peer line %q is shorter than the truncation line", line)
-		}
+	lines := peerLines(s.Peers)
+	// The truncation line is 23 bytes and the header is 7, so 23–29 is where the
+	// line fits and "Peers:" plus that line does not.
+	if len(peersHeader) != 7 || len(peersMore) != 23 {
+		t.Fatalf("header %d truncation %d", len(peersHeader), len(peersMore))
 	}
-	got, left := renderPeers(s, budget)
-	if got != peersHeader || left != budget-len(peersHeader) || strings.Contains(got, "one") || strings.Contains(got, "more not shown") {
+	shortest := peerLines([]hubclient.Peer{{State: "active"}})[0]
+	if len(shortest) < len(peersMore) || len(lines[0]) < len(peersMore) || len(lines[1]) < len(peersMore) {
+		t.Fatalf("shortest %d rows %d %d truncation %d", len(shortest), len(lines[0]), len(lines[1]), len(peersMore))
+	}
+	// Nothing fits: not the header, and not the truncation line.
+	got, left := renderPeers(s, 0)
+	if got != "" || left != 0 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	got, left = renderPeers(s, len(peersHeader)-1)
+	if got != "" || left != len(peersHeader)-1 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// The header fits. The truncation line does not, and neither does a row.
+	got, left = renderPeers(s, len(peersHeader))
+	if got != peersHeader || left != 0 {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	got, left = renderPeers(s, len(peersMore)-1)
+	if got != peersHeader || left != len(peersMore)-1-len(peersHeader) || strings.Contains(got, "more not shown") {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// 23 bytes: the truncation line fits exactly, and stands alone.
+	got, left = renderPeers(s, len(peersMore))
+	if got != peersMore || left != 0 || strings.Contains(got, "one") {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// 29 bytes: one byte short of the header plus the truncation line.
+	budget := len(peersHeader) + len(peersMore) - 1
+	got, left = renderPeers(s, budget)
+	if got != peersMore || left != budget-len(peersMore) || strings.Contains(got, lines[0]) {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// Header and truncation line both fit. No peer row does, so the line stays alone.
+	budget = len(peersHeader) + len(peersMore)
+	if len(peersHeader)+len(lines[0]) <= budget {
+		t.Fatalf("fixture row fits in %d", budget)
+	}
+	got, left = renderPeers(s, budget)
+	if got != peersMore || left != len(peersHeader) {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// One byte short of a row beside the header.
+	budget = len(peersHeader) + len(lines[0]) - 1
+	got, left = renderPeers(s, budget)
+	if got != peersMore || left != budget-len(peersMore) || strings.Contains(got, "one") {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// The row fits beside the header, but not beside the truncation line, so the row gives way.
+	budget = len(peersHeader) + len(lines[0])
+	got, left = renderPeers(s, budget)
+	if got != peersHeader+peersMore || left != len(lines[0])-len(peersMore) || strings.Contains(got, "one") {
+		t.Fatalf("left %d got %q", left, got)
+	}
+	// The row and the truncation line fit. The next row does not.
+	budget = len(peersHeader) + len(lines[0]) + len(peersMore)
+	got, left = renderPeers(s, budget)
+	if got != peersHeader+lines[0]+peersMore || left != 0 || strings.Contains(got, lines[1]) {
 		t.Fatalf("left %d got %q", left, got)
 	}
 }
