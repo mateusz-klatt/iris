@@ -95,8 +95,13 @@ func bindingSessions(resolver *binding.Resolver, config hubclient.Resolved) (*ho
 		return nil, err
 	}
 	sessions := hook.NewSessions(tokenPath)
+	connectBindingSessions(resolver, sessions)
+	return sessions, nil
+}
+
+func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions) {
+	sessions.SetPublicationGuards(resolver.SuccessionObserved, resolver.ParentAlive)
 	resolver.Evidence = sessions
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
-	return sessions, nil
 }

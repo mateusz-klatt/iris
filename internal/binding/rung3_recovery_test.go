@@ -278,7 +278,7 @@ func TestOffProcessReattachmentMatchesV0115Wire(t *testing.T) {
 	f.hub.restart(t)
 	// v0.1.15 reattaches from generation memory with the registration tuple and
 	// renews the recovered binding with a plain heartbeat.
-	b, attempted, err := f.resolver.reattachByMemoryHeld(t.Context(), f.selection.SessionID, 3, sessionproof.Snapshot{})
+	b, attempted, err := f.resolver.reattachByMemoryHeld(t.Context(), f.selection.SessionID, 3, sessionproof.Snapshot{}, false)
 	if err != nil || !attempted || b.ExecutionID != f.selection.ExecutionID || b.Generation != 2 || !b.HookSeen {
 		t.Fatalf("reattachment = %+v, attempted %t, error %v", b, attempted, err)
 	}

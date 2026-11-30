@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -43,9 +44,11 @@ func damagedGenerationObservation(path string) string { return DamagedGeneration
 // Sessions shares the hooks' session paths and lock with a wake runner. Only hooks write told
 // state and consume wakes; a runner may read told state to decide whether a wake is still due.
 type Sessions struct {
-	memory      fileMemory
-	tokenPath   string
-	recordAfter func(time.Duration) <-chan time.Time
+	memory            fileMemory
+	tokenPath         string
+	recordAfter       func(time.Duration) <-chan time.Time
+	successionEnabled func(context.Context) bool
+	parentAlive       func() bool
 	// openLog opens this recorder's failure and observation logs. Nil uses the process opener.
 	// It is set only while the Sessions is built, so a write cannot race the assignment.
 	openLog func(string, int, os.FileMode) (logFile, error)
@@ -76,6 +79,21 @@ func newTestSessionsOpen(tokenPath string, clock func() time.Time, recordWait fu
 	s := NewTestSessions(tokenPath, clock, recordWait)
 	s.openLog = openLog
 	return s
+}
+
+// SetPublicationGuards installs the rechecks AdvanceShimEvidence repeats under the
+// sessions lock. A nil guard fails closed: succession that cannot be confirmed still
+// on, or a parent that cannot be confirmed alive, does not publish a successor.
+func (s *Sessions) SetPublicationGuards(enabled func(context.Context) bool, parentAlive func() bool) {
+	s.successionEnabled = enabled
+	s.parentAlive = parentAlive
+}
+
+// SetLockPause sets the pause between attempts to take the shared sessions lock.
+// A nil pause restores time.Sleep. Tests use it to observe a caller that is waiting
+// while another hold is still open; production leaves it unset.
+func (s *Sessions) SetLockPause(pause func(time.Duration)) {
+	s.memory.pause = pause
 }
 
 // Dir returns the sessions directory containing the shared stable .lock file.

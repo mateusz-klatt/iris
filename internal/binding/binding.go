@@ -114,6 +114,10 @@ type Resolver struct {
 	// Observe receives an observation's fixed text for doctor. cmd/iris wires it to the hook
 	// package's bounded writer; nil drops it. It is called outside every lock.
 	Observe func(string)
+	// Publisher installs shim succession evidence. Nil keeps recovery on the M2d path
+	// and sends no succeed request. *hook.Sessions implements it once the CAS is wired.
+	Publisher  ShimPublisher
+	succession *successionAttempt
 	// decided is what the first tool call that reached binding without a live override decided
 	// (ADR 017), nil until then. It never changes once set, so a call reads it without mu.
 	decided atomic.Pointer[callMode]
@@ -285,9 +289,12 @@ const ObservedOlderHub = "registered outside git on the legacy route: the hub is
 
 // resolveHeld is Resolve with mu held.
 func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error) {
+	// Replay follows the caller's original handle. An explicit handle, including
+	// one already known gone, does not gain permission by being cleared later.
+	replay := successionReplay(handle, "", r.HeartbeatSource) && !r.wasLostHeld(handle)
 	if r.bound.ExecutionID != "" && (handle == "" || handle == r.bound.ExecutionID || r.wasLostHeld(handle)) {
 		original := r.bound
-		b, err := r.refreshFor(ctx, handle == "")
+		b, err := r.refreshFor(ctx, handle == "", replay)
 		if err == nil || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] {
 			return b, err
 		}
@@ -295,7 +302,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	b, err := r.resolve(ctx, handle, "")
 	if IsCode(err, "unbound") {
 		if session, rung := r.recallSessionHeld(handle); session != "" {
-			if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, rung, sessionproof.Snapshot{}); attempted {
+			if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, rung, sessionproof.Snapshot{}, replay); attempted {
 				b, err = rb, rerr
 			}
 		}
@@ -454,10 +461,17 @@ func (r *Resolver) admitHeld(ctx context.Context, b Bound, allowHookless, opted 
 // binding recovers through registration. Other recovering bindings renew their
 // remembered pair and then confirm it through bind.
 func (r *Resolver) refresh(ctx context.Context) (Bound, error) {
-	return r.refreshFor(ctx, true)
+	return r.refreshFor(ctx, true, true)
 }
 
-func (r *Resolver) refreshFor(ctx context.Context, native bool) (Bound, error) {
+// successionReplay is the caller's permission to send exact succession.
+// An empty handle on the shim's own resolve is permitted. Watch, an exclude
+// lookup and any explicit handle are not.
+func successionReplay(handle, exclude, heartbeatSource string) bool {
+	return handle == "" && exclude == "" && heartbeatSource != "watch"
+}
+
+func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, error) {
 	original := r.bound
 	opted := r.successionEnabled(ctx)
 	allowHookless := native && r.shimSessionHeld(original)
@@ -489,6 +503,12 @@ func (r *Resolver) refreshFor(ctx context.Context, native bool) (Bound, error) {
 		if hbErr != nil {
 			if IsCode(hbErr, "lost") {
 				r.markLostHeld(original, opted)
+				if opted && replay {
+					confirmed := &lostProof{generation: original.Generation, executionID: original.ExecutionID}
+					if next, ok, succErr := r.replaySuccession(ctx, original.SessionID, before, confirmed, nil); ok {
+						return next, succErr
+					}
+				}
 			}
 			return Bound{}, hbErr
 		}
@@ -550,7 +570,7 @@ func (r *Resolver) explicitBindingHeld(handle string) bool {
 // local generation memory for a positively identified session, with mu held. Missing memory
 // returns attempted=false so nothing is sent. Malformed or mismatched memory returns a lost
 // error with attempted=true and never falls back to a generation-0 registration.
-func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, rung int, before sessionproof.Snapshot) (Bound, bool, error) {
+func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, rung int, before sessionproof.Snapshot, replay bool) (Bound, bool, error) {
 	opted := r.successionEnabled(ctx)
 	if opted && rung == 3 {
 		b, err := r.reattachRung3Held(ctx, r.last, sessionproof.Snapshot{})
@@ -575,7 +595,10 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 		return Bound{}, true, errGenerationFloor
 	}
 	if opted && snap.RecordState == sessionproof.FileValid && snap.Record.Origin == sessionproof.OriginShim {
-		b, err := r.reattachRecordedHeld(ctx, session, snap)
+		// The published child is resumed only for a caller that arrived without
+		// an explicit handle. replay is that permission, fixed before a known-gone
+		// handle is cleared.
+		b, err := r.reattachRecordedHeld(ctx, session, snap, replay)
 		return b, true, err
 	}
 	req := hubclient.SessionRequest{
@@ -598,6 +621,14 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 		req.ClientPIDStartMS = anc.StartMS
 	}
 	b, err := r.registerRecoveryHeld(ctx, req, rung, opted, snap)
+	// Exact succession runs only after D9 reports this hook generation lost.
+	// A transport error or a local veto keeps the original refusal and does not
+	// call POST /v1/sessions/succeed/exact.
+	if err != nil && hubLost(err) && replay {
+		if next, ok, succErr := r.replaySuccession(ctx, session, snap, hookLossProof(snap, gen), nil); ok {
+			return next, true, succErr
+		}
+	}
 	return b, true, err
 }
 
@@ -643,12 +674,25 @@ func tryMemoryRecovery(err error, opted bool) bool {
 }
 
 func hubLost(err error) bool {
-	return IsCode(err, "lost") && err != errGenerationFloor && err != errMalformedGeneration && err != errInvalidCandidate && err != errLost
+	// A wrapped local floor is still a veto. Pointer inequality let it through
+	// as a hub loss, and recovery then replaced the call's OFF observation.
+	return IsCode(err, "lost") && !errors.Is(err, errGenerationFloor) && err != errMalformedGeneration && err != errInvalidCandidate && err != errLost
+}
+
+// hooklessRecoveryAllowed reports whether replay permits resuming a published
+// hookless child. An explicit handle, and a handle already known gone, pass
+// replay false. Those calls must not heartbeat or admit the child.
+func hooklessRecoveryAllowed(replay bool) bool {
+	return replay
 }
 
 // reattachRecordedHeld uses a published shim record to resume an exact Rung-2 pair.
 // The heartbeat can resume the row, and the following bind establishes its current provenance.
-func (r *Resolver) reattachRecordedHeld(ctx context.Context, session string, snap sessionproof.Snapshot) (Bound, error) {
+// A caller without replay permission is refused before either request.
+func (r *Resolver) reattachRecordedHeld(ctx context.Context, session string, snap sessionproof.Snapshot, replay bool) (Bound, error) {
+	if !hooklessRecoveryAllowed(replay) {
+		return Bound{}, errGenerationFloor
+	}
 	record := snap.Record
 	b := Bound{ExecutionID: record.ExecutionID, Generation: record.Generation, SessionID: session, Rung: 2}
 	if r.wasLostHeld(b.ExecutionID) || !r.shimSessionHeld(b) || r.ParentAlive == nil || !r.ParentAlive() ||
@@ -672,7 +716,7 @@ func (r *Resolver) reattachRecordedHeld(ctx context.Context, session string, sna
 	if !r.ParentAlive() || !fresh.HookSeen && !fresh.Class.IsHooklessSuccession() {
 		return Bound{}, errInvalidCandidate
 	}
-	if err := r.admitHeld(ctx, fresh, true, true, snap); err != nil {
+	if err := r.admitHeld(ctx, fresh, hooklessRecoveryAllowed(replay), true, snap); err != nil {
 		return Bound{}, err
 	}
 	return fresh, nil
@@ -894,6 +938,10 @@ func (r *Resolver) envSession() string {
 // resolve tries the rungs in order. An opted native binding can recover from
 // local memory before trying the process rung. exclude limits adoption to lookup.
 func (r *Resolver) resolve(ctx context.Context, handle, exclude string) (Bound, error) {
+	// Permission is fixed from the handle the caller passed. Clearing a known-gone
+	// handle below must not turn that call into a native succession or a hookless admission.
+	replay := successionReplay(handle, exclude, r.HeartbeatSource) && !r.wasLostHeld(handle)
+	callerHandle := handle
 	req := map[string]any{"client": r.Client, "host": r.Host, "cwd": r.CWD}
 	opted := r.successionEnabled(ctx)
 	if exclude != "" {
@@ -919,7 +967,10 @@ func (r *Resolver) resolve(ctx context.Context, handle, exclude string) (Bound, 
 		if err != nil {
 			return Bound{}, err
 		}
-		if err := r.admitHeld(ctx, b, handle == "" && exclude == "" && r.shimSessionHeld(b), opted, before); err != nil {
+		if err := r.admitHeld(ctx, b, callerHandle == "" && exclude == "" && r.shimSessionHeld(b), opted, before); err != nil {
+			if next, ok, succErr := r.admitDiscoveredChild(ctx, named, b, before, replay); ok {
+				return next, succErr
+			}
 			return Bound{}, err
 		}
 		return b, nil
@@ -942,8 +993,8 @@ func (r *Resolver) resolve(ctx context.Context, handle, exclude string) (Bound, 
 	if session = r.envSession(); session != "" {
 		req["session_id"] = session
 		b, err := bind(2)
-		if opted && handle == "" && exclude == "" && r.HeartbeatSource != "watch" && tryMemoryRecovery(err, opted) {
-			if recovered, attempted, recoveryErr := r.reattachByMemoryHeld(ctx, session, 2, nativeProof); attempted {
+		if opted && replay && tryMemoryRecovery(err, opted) {
+			if recovered, attempted, recoveryErr := r.reattachByMemoryHeld(ctx, session, 2, nativeProof, replay); attempted {
 				if IsCode(recoveryErr, "unbound") {
 					recoveryErr = &LostError{Cause: recoveryErr}
 				}
@@ -1012,15 +1063,21 @@ func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, op
 // RenewPrimary renews the binding resolved for whoami. A concurrent selection
 // of another binding invalidates the result even when the heartbeat committed.
 func (r *Resolver) RenewPrimary(ctx context.Context, b Bound) (Bound, error) {
-	return r.renew(ctx, b, "shim", true)
+	return r.renew(ctx, b, "shim", true, false)
+}
+
+// RenewExplicit renews a binding the caller named by handle. That call never
+// sends succeed and never admits a hookless child.
+func (r *Resolver) RenewExplicit(ctx context.Context, b Bound) (Bound, error) {
+	return r.renew(ctx, b, "shim", true, true)
 }
 
 func (r *Resolver) beatOne(ctx context.Context, b Bound, source string) error {
-	_, err := r.renew(ctx, b, source, false)
+	_, err := r.renew(ctx, b, source, false, false)
 	return err
 }
 
-func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary bool) (Bound, error) {
+func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, explicit bool) (Bound, error) {
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	opted := r.successionEnabled(call)
@@ -1032,7 +1089,7 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary bo
 	if r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation {
 		b = r.bound
 	}
-	allowHookless := source == "shim" && r.shimSessionHeld(b)
+	allowHookless := !explicit && source == "shim" && r.shimSessionHeld(b)
 	before, err := r.inspectEvidence(call, b.SessionID, opted)
 	if err == nil {
 		err = r.checkCandidate(b, r.processGenerationHeld(b.SessionID), r.processRungHeld(b) > 0, allowHookless, opted, before)
@@ -1071,6 +1128,14 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary bo
 			return fresh, nil
 		}
 		r.markLostHeld(b, opted)
+		// Renewal replays only for the shim that keeps this session. A watch
+		// heartbeat and a binding that was not the shim's own session do not.
+		if !explicit && current && opted && source == "shim" && r.HeartbeatSource != "watch" && r.shimSessionHeld(b) {
+			confirmed := &lostProof{generation: b.Generation, executionID: b.ExecutionID}
+			if next, ok, succErr := r.replaySuccession(call, b.SessionID, before, confirmed, nil); ok {
+				return next, succErr
+			}
+		}
 	}
 	if err != nil {
 		return Bound{}, err
@@ -1166,7 +1231,7 @@ func (r *Resolver) lookupHeld(ctx context.Context) bool {
 		b, err = r.resolve(ctx, "", "")
 		if IsCode(err, "unbound") {
 			if session, rung := r.recallSessionHeld(""); session != "" {
-				if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, rung, sessionproof.Snapshot{}); attempted {
+				if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, rung, sessionproof.Snapshot{}, successionReplay("", "", r.HeartbeatSource)); attempted {
 					b, err = rb, rerr
 				}
 			}

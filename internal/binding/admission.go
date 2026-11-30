@@ -14,8 +14,17 @@ type EvidenceStore interface {
 	ObserveRefusal(client, session, suffix string, damaged bool)
 }
 
+// SuccessionObserved reads the setting and records an OFF observation in the call context.
+func (r *Resolver) SuccessionObserved(ctx context.Context) bool {
+	return r.successionEnabled(ctx)
+}
+
 func (r *Resolver) successionEnabled(ctx context.Context) bool {
-	return r.SuccessionEnabled != nil && r.SuccessionEnabled(ctx)
+	on := r.SuccessionEnabled != nil && r.SuccessionEnabled(ctx)
+	if !on {
+		NoteSuccessionOff(ctx)
+	}
+	return on
 }
 
 // inspectEvidence keeps the legacy reader when succession is off, and uses the

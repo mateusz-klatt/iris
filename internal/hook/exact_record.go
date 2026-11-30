@@ -1,9 +1,11 @@
 package hook
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,10 @@ var (
 	exactRecordStat       = statExactRecordFile
 	exactRecordOpen       = openExactRecordFile
 	errOFFUnknownExecKeep = errors.New("cannot retire .ended under OFF while .execution survives above ended floor")
+	// publishSessionFile renames one prepared session file onto its final name.
+	// Succession publication passes required=false, so a sharing violation returns
+	// without sleeping. Tests replace it to fail one of the two renames.
+	publishSessionFile = replaceSessionFileDeadline
 )
 
 func executionPath(prefix string) string {
@@ -272,4 +278,281 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 // isExecutionFile reports whether path ends in the exact-record suffix.
 func isExecutionFile(path string) bool {
 	return strings.HasSuffix(path, ".execution")
+}
+
+// AdvanceShimEvidence publishes the exact record of one admitted successor.
+// Temps are prepared before the sessions lock. The lock, the reads, the optional
+// end-marker cleanup and both renames share one deadline: the earlier of the
+// caller's deadline and 50ms on the sessions clock. The generation file is
+// replaced only after the exact record. A generation-file failure keeps the new
+// record, reports SessionEvidenceWriteFailed and still admits the successor.
+// An exact-record failure writes neither file and vetoes.
+func (s *Sessions) AdvanceShimEvidence(ctx context.Context, client, session string, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
+	if client == "" || session == "" || prior.Validate() != nil || child.Validate() != nil || child.Generation != prior.Generation+1 {
+		return false, true, false, 0, 0, nil
+	}
+	if hookWinner && child.ExecutionID == prior.ExecutionID {
+		return false, true, false, 0, 0, nil
+	}
+	if !s.successionGuards(ctx) {
+		return false, true, false, 0, 0, nil
+	}
+	body, err := sessionproof.EncodeRecord(shimChildRecord(prior, child, hookWinner))
+	if err != nil {
+		return false, true, false, 0, 0, nil
+	}
+	if err := s.memory.directory(); err != nil {
+		return false, false, false, 0, 0, err
+	}
+	tmpExec, err := prepareSessionFile(s.memory.dir, string(body), s.memory.restrict)
+	if err != nil {
+		return false, false, false, 0, 0, err
+	}
+	defer func() { _ = os.Remove(tmpExec) }()
+	tmpHash, err := prepareSessionFile(s.memory.dir, strconv.Itoa(child.Generation), s.memory.restrict)
+	if err != nil {
+		return false, false, false, 0, 0, err
+	}
+	defer func() { _ = os.Remove(tmpHash) }()
+
+	prefix := s.memory.name(client, session)
+	deadline := s.memory.lockBudgetDeadline(lockDeadlineFromCtx(ctx))
+	admitted, veto, observed, generationFloor, endedFloorOut, err = s.publishShimSuccessor(ctx, prefix, tmpExec, tmpHash, deadline, prior, child, genFloor, endedFloor, hookWinner)
+	if observed {
+		s.observeBinding(client, SessionEvidenceWriteFailed+" at "+prefix)
+	}
+	return admitted, veto, observed, generationFloor, endedFloorOut, err
+}
+
+func (s *Sessions) successionGuards(ctx context.Context) bool {
+	if ctx.Err() != nil || s.successionEnabled == nil || !s.successionEnabled(ctx) || s.parentAlive == nil || !s.parentAlive() {
+		return false
+	}
+	return ctx.Err() == nil
+}
+
+// successionGuardsWithinHold repeats the publication guards on a context whose
+// deadline is the time still left in this lock hold. The caller's MCP or
+// maintenance context can outlive the 50ms budget; a client.json read must not
+// keep the shared sessions lock for that longer deadline.
+func (s *Sessions) successionGuardsWithinHold(ctx context.Context, deadline time.Time) (bool, error) {
+	now := s.memory.monoClock()()
+	if !now.Before(deadline) {
+		return false, os.ErrDeadlineExceeded
+	}
+	guardCtx, cancel := context.WithTimeout(ctx, deadline.Sub(now))
+	defer cancel()
+	return s.successionGuards(guardCtx), nil
+}
+
+// observedShimFloors is the generation and end evidence visible under the lock,
+// including a file that is about to veto publication. Floors never fall.
+func observedShimFloors(snap sessionproof.Snapshot, genFloor, endedFloor int) (int, int) {
+	if snap.GenerationState == sessionproof.FileValid {
+		genFloor = max(genFloor, snap.Generation)
+	}
+	if snap.RecordState == sessionproof.FileValid {
+		genFloor = max(genFloor, snap.Record.Generation)
+	}
+	if snap.EndedState == sessionproof.FileValid {
+		endedFloor = max(endedFloor, snap.Ended)
+	}
+	return genFloor, endedFloor
+}
+
+func shimChildRecord(prior, child sessionproof.Pair, hookWinner bool) sessionproof.Record {
+	rec := sessionproof.Record{
+		Version:          sessionproof.FormatVersion,
+		Origin:           sessionproof.OriginShim,
+		Generation:       child.Generation,
+		ExecutionID:      child.ExecutionID,
+		PriorGeneration:  prior.Generation,
+		PriorExecutionID: prior.ExecutionID,
+	}
+	if hookWinner {
+		rec.Origin = sessionproof.OriginHook
+		rec.PriorGeneration = 0
+		rec.PriorExecutionID = ""
+	}
+	return rec
+}
+
+func (s *Sessions) publishShimSuccessor(ctx context.Context, prefix, tmpExec, tmpHash string, deadline time.Time, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (admitted, veto, observed bool, generationFloor, endedFloorOut int, err error) {
+	mode := lockHoldMode{holdDeadline: deadline}
+	unlock, err := s.memory.lockAcquire(mode)
+	if err != nil {
+		return false, false, false, 0, 0, err
+	}
+	defer unlock()
+	allowed, guardErr := s.successionGuardsWithinHold(ctx, deadline)
+	if guardErr != nil {
+		return false, false, false, 0, 0, guardErr
+	}
+	if !allowed {
+		return false, true, false, 0, 0, nil
+	}
+	snap, expired, err := s.memory.readShimSnapshot(prefix, deadline)
+	if err != nil {
+		// A timeout while reading .execution still saw the generation file and
+		// the end marker. Those floors must not disappear with the error.
+		// A timeout before any valid file stays at zero.
+		if snap.GenerationState == sessionproof.FileValid || snap.EndedState == sessionproof.FileValid {
+			generationFloor, endedFloorOut = observedShimFloors(snap, genFloor, endedFloor)
+			return false, false, false, generationFloor, endedFloorOut, err
+		}
+		return false, false, false, 0, 0, err
+	}
+	generationFloor, endedFloorOut = observedShimFloors(snap, genFloor, endedFloor)
+	publish, admit := decideShimAdvance(snap, prior, child, genFloor, endedFloor, hookWinner)
+	// A veto leaves every file alone, including an aged end marker. Cleanup waits
+	// until this attempt is actually admitted.
+	if !publish && !admit {
+		return false, true, false, generationFloor, endedFloorOut, nil
+	}
+	if !publish && !s.memory.monoClock()().Before(deadline) {
+		return false, false, false, generationFloor, endedFloorOut, os.ErrDeadlineExceeded
+	}
+	if !publish {
+		// A matching child is already the published record. Its aged marker can
+		// go once admission is still inside the deadline.
+		if shimCleanupAllowed(snap, expired, prior.Generation) {
+			if _, cleanErr := s.memory.cleanupExpiredEnd(prefix, snap.Ended, deadline, true); cleanErr != nil {
+				return false, false, false, generationFloor, endedFloorOut, cleanErr
+			}
+		}
+		return s.finishAdmission(deadline, false, generationFloor, endedFloorOut)
+	}
+	mono := s.memory.monoClock()
+	if err := publishSessionFile(tmpExec, executionPath(prefix), deadline, false, mono, s.memory.pause); err != nil {
+		// The exact rename is the veto. The aged marker is still evidence.
+		return false, true, false, generationFloor, endedFloorOut, nil
+	}
+	if err := publishSessionFile(tmpHash, prefix, deadline, false, mono, s.memory.pause); err != nil {
+		return s.finishAdmission(deadline, true, generationFloor, endedFloorOut)
+	}
+	if shimCleanupAllowed(snap, expired, prior.Generation) {
+		if _, cleanErr := s.memory.cleanupExpiredEnd(prefix, snap.Ended, deadline, true); cleanErr != nil {
+			return true, false, false, generationFloor, endedFloorOut, cleanErr
+		}
+	}
+	return s.finishAdmission(deadline, false, generationFloor, endedFloorOut)
+}
+
+// finishAdmission rechecks the hold immediately before an admission. A cleanup
+// or rename that started inside the budget can return after it.
+func (s *Sessions) finishAdmission(deadline time.Time, observed bool, generationFloor, endedFloor int) (bool, bool, bool, int, int, error) {
+	if !s.memory.monoClock()().Before(deadline) {
+		return false, false, false, generationFloor, endedFloor, os.ErrDeadlineExceeded
+	}
+	return true, false, observed, generationFloor, endedFloor, nil
+}
+
+// shimCleanupAllowed reports whether an aged end marker can be removed without
+// deleting the predecessor pair or a generation the attempt still has to honour.
+// A positive predecessor generation makes ended < G the stricter of the two
+// plan checks (ended < G and ended < G+1).
+func shimCleanupAllowed(snap sessionproof.Snapshot, expired bool, priorGen int) bool {
+	if !expired || snap.Ended >= priorGen {
+		return false
+	}
+	if snap.GenerationState == sessionproof.FileValid && snap.Generation <= snap.Ended {
+		return false
+	}
+	// Publication calls this only after decideShimAdvance has already accepted a
+	// valid record of the predecessor or its child. A veto returns before cleanup,
+	// so an absent, damaged, or already-ended record never reaches this check.
+	return true
+}
+
+func (m fileMemory) readShimSnapshot(prefix string, deadline time.Time) (sessionproof.Snapshot, bool, error) {
+	mono := m.monoClock()
+	snap := sessionproof.Snapshot{BasePath: prefix}
+	ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", deadline)
+	if errors.Is(markerErr, os.ErrDeadlineExceeded) {
+		return snap, false, markerErr
+	}
+	switch {
+	case markerErr != nil:
+		snap.EndedState = sessionproof.FileDamaged
+	case ended > 0:
+		snap.Ended = ended
+		snap.EndedState = sessionproof.FileValid
+	default:
+		snap.EndedState = sessionproof.FileAbsent
+	}
+	current, genErr := readGenerationDeadline(prefix, mono, deadline)
+	switch {
+	case errors.Is(genErr, os.ErrDeadlineExceeded):
+		return snap, false, genErr
+	case genErr != nil:
+		snap.GenerationState = sessionproof.FileDamaged
+	case current > 0:
+		snap.Generation = current
+		snap.GenerationState = sessionproof.FileValid
+	default:
+		snap.GenerationState = sessionproof.FileAbsent
+	}
+	rec, recState, recErr := readExactRecordDeadline(executionPath(prefix), mono, deadline)
+	if errors.Is(recErr, os.ErrDeadlineExceeded) {
+		return snap, false, recErr
+	}
+	snap.Record = rec
+	snap.RecordState = recState
+	return snap, expired, nil
+}
+
+// decideShimAdvance chooses whether to rewrite the predecessor, admit a record
+// that already names the successor, or veto. It does not touch the filesystem.
+func decideShimAdvance(snap sessionproof.Snapshot, prior, child sessionproof.Pair, genFloor, endedFloor int, hookWinner bool) (publish, admit bool) {
+	if !shimStateUsable(snap.GenerationState) || !shimStateUsable(snap.RecordState) || !shimStateUsable(snap.EndedState) {
+		return false, false
+	}
+	ended := endedFloor
+	if snap.EndedState == sessionproof.FileValid {
+		ended = max(ended, snap.Ended)
+	}
+	if ended >= prior.Generation {
+		return false, false
+	}
+	if matchingPublishedChild(snap, prior, child, hookWinner) {
+		if snap.GenerationState == sessionproof.FileValid && snap.Generation > child.Generation {
+			return false, false
+		}
+		if genFloor > child.Generation {
+			return false, false
+		}
+		return false, true
+	}
+	if !exactPredecessor(snap, prior) {
+		return false, false
+	}
+	if snap.GenerationState == sessionproof.FileValid && snap.Generation > prior.Generation {
+		return false, false
+	}
+	if genFloor > prior.Generation {
+		return false, false
+	}
+	return true, false
+}
+
+func shimStateUsable(state sessionproof.FileState) bool {
+	return state == sessionproof.FileValid || state == sessionproof.FileAbsent
+}
+
+func matchingPublishedChild(snap sessionproof.Snapshot, prior, child sessionproof.Pair, hookWinner bool) bool {
+	rec := snap.Record
+	if snap.RecordState != sessionproof.FileValid || rec.Generation != child.Generation || rec.ExecutionID != child.ExecutionID {
+		return false
+	}
+	if hookWinner {
+		return rec.Origin == sessionproof.OriginHook && rec.PriorGeneration == 0 && rec.PriorExecutionID == ""
+	}
+	return rec.Origin == sessionproof.OriginShim && rec.PriorGeneration == prior.Generation && rec.PriorExecutionID == prior.ExecutionID
+}
+
+func exactPredecessor(snap sessionproof.Snapshot, prior sessionproof.Pair) bool {
+	rec := snap.Record
+	return snap.RecordState == sessionproof.FileValid && rec.Origin == sessionproof.OriginHook &&
+		rec.Generation == prior.Generation && rec.ExecutionID == prior.ExecutionID &&
+		rec.PriorGeneration == 0 && rec.PriorExecutionID == ""
 }
