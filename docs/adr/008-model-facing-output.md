@@ -35,13 +35,13 @@ externalisation or a skipped `read`.
 **5. The HTTP API is unchanged.** `GET /v1/inbox` keeps #138's 512 KiB page. The budget belongs to
 the MCP layer, which is what speaks to a model.
 
-**6. Compact MCP envelopes (#491).** `inbox` gives the untrusted-data `notice` once at the top of
-each page, and `read` carries it at the top of its result. Both keep `sender` at the top level
-of the delivery or read result and omit the duplicate from `untrusted_data`. Readers can accept
-the legacy nested `notice` when supporting older MCP versions. The `subject` and `body` stay
-JSON strings inside `untrusted_data` wherever present. JSON keeps sender text separate from
-result structure and cannot make a model follow the notice. Treat those strings as untrusted
-sender data regardless of the notice's location.
+**6. Compact MCP envelopes (#491).** `inbox` and `read` encode the untrusted-data `notice` as the
+first JSON field so a client retaining a prefix sees it before the mail. Both keep `sender` at
+the top level of the delivery or read result and omit the duplicate from `untrusted_data`.
+Readers can accept the legacy nested `notice` when supporting older MCP versions. The `subject`
+and `body` stay JSON strings inside `untrusted_data` wherever present. JSON keeps sender text
+separate from result structure and cannot make a model follow the notice. Treat those strings as
+untrusted sender data regardless of the notice's location.
 
 `inbox` keeps `id`, `attempt`, `message_id` and `created_at`. Readers use `id` and `attempt`
 to acknowledge deliveries and `message_id` to reply. The delivery omits `from_repository`,
