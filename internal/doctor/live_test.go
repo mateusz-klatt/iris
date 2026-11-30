@@ -35,6 +35,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Suites must not read the developer's cli-config.json. A test that needs
+	// a fixture replaces this and puts it back.
+	cursorUserConfigPath = func() (string, error) {
+		return filepath.Join(dir, "missing-cli-config.json"), nil
+	}
 	restore := config.SetPinnedForTest(filepath.Join(dir, "pinned-iris"))
 	code := m.Run()
 	restore()
@@ -276,11 +281,42 @@ func writeFakeApproval(dataDir string) error {
 	if dataDir == "" {
 		return errors.New("no data dir")
 	}
-	path := filepath.Join(dataDir, "projects", "fake", "mcp-approvals.json")
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(cwd, ".cursor", "mcp.json"))
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	srv := doc.MCPServers["iris"]
+	if srv.Command == "" || srv.Env["IRIS_HUB_URL"] == "" || srv.Env["IRIS_TOKEN_FILE"] == "" {
+		return errors.New("project mcp.json has no scratch iris server")
+	}
+	projectRoot, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return err
+	}
+	id := cursorApprovalID(projectRoot, srv.Command, srv.Env["IRIS_HUB_URL"], srv.Env["IRIS_TOKEN_FILE"])
+	slug := cursorProjectSlug(projectRoot)
+	path := filepath.Join(dataDir, "projects", slug, "mcp-approvals.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte("[\"iris-0123456789abcdef\"]\n"), 0o600)
+	body, err := json.Marshal([]string{id})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(body, '\n'), 0o600)
 }
 
 // cursorProjectHub is the env block of the scratch project's iris server.
@@ -810,7 +846,7 @@ func TestRunCursorEnableReturnsWhenCancelled(t *testing.T) {
 		cancel()
 	}()
 	start := time.Now()
-	err = runCursorEnable(ctx, t.TempDir(), exe, t.TempDir(), t.TempDir(), os.Environ())
+	err = runCursorEnable(ctx, t.TempDir(), exe, t.TempDir(), t.TempDir(), "/iris", "http://127.0.0.1:9", "/token", os.Environ())
 	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}
@@ -827,7 +863,7 @@ func TestRunCursorEnableDoesNotWaitOnADescendantPipe(t *testing.T) {
 	t.Setenv("IRIS_FAKE_HOLDOUT_PID", pidPath)
 	t.Cleanup(func() { killHeld(pidPath) })
 	start := time.Now()
-	err = runCursorEnable(context.Background(), t.TempDir(), exe, t.TempDir(), t.TempDir(), os.Environ())
+	err = runCursorEnable(context.Background(), t.TempDir(), exe, t.TempDir(), t.TempDir(), "/iris", "http://127.0.0.1:9", "/token", os.Environ())
 	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}

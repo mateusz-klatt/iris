@@ -1393,9 +1393,13 @@ Trust Required" and exits 0 having run nothing. That is trust in a temporary dir
 not a bypass of trust in the user's own workspaces. Trust of that directory does not approve an
 MCP call. Measured on macOS with cursor-agent 2026.11.22 in `-p` print mode, a call without
 approval is rejected, and `--approve-mcps` alone is still rejected for each call. Doctor therefore
-writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, with
-`{"permissions":{"allow":["Mcp(iris:whoami)"],"deny":[]}}`, and only inside that scratch
-repository. The allow list is exactly `Mcp(iris:whoami)` and deny is empty.
+writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, and only inside that
+scratch repository. The allow list is exactly `Mcp(iris:whoami)`. The deny list is the user's
+`permissions.deny` from `cli-config.json`. Measured on cursor-agent 2026.11.22, a project
+permissions array replaces the global one, so an empty project deny would drop global denials.
+The user's other allows are not copied. The project file's schema is only `permissions`; a
+`sandbox` key there is rejected and the process exits (measured), so sandbox and network
+settings cannot be stored in that file.
 `Mcp(plugin-iris-iris:whoami)` does not match the server Cursor loads. The server key is `iris`
 because that is the key `iris integrate cursor` writes into Cursor's `mcp.json`. Doctor writes
 that key into the scratch repository, so a renamed key in the user's file does not by itself
@@ -1430,6 +1434,20 @@ of the scratch repository, so it is not the project's `.cursor`. `CURSOR_DATA_DI
 not move `hooks.json`, `cli-config.json`, or the global `mcp.json`. Measured in
 cursor-agent 2026.11.22, `cli-config.json` is `<config dir>/cli-config.json`, and the
 config directory is `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`.
+An empty scratch config directory makes that binary write its defaults, including sandbox
+mode `disabled`, network access `user_config_with_defaults` and an empty deny list, which
+drops a user's stricter sandbox, network and deny settings. Doctor reads the user's
+`cli-config.json` once through `os.Root`, from a regular file up to 1 MiB, and creates the
+scratch `cli-config.json` with `os.Root`, `O_EXCL` and mode 0600. Both scratch files use the
+same `permissions.deny` snapshot. The scratch global file also keeps `sandbox` (`mode`,
+`networkAccess`, `networkAllowlist`, `readBoundary`) and `network.useHttp1ForAgent`. Its
+allow list is empty. The project file allows only `Mcp(iris:whoami)` and Cursor applies its
+default `allowlist` approval mode. The copy omits auth, model, editor settings, approval
+mode and grants, including the legacy `webFetchDomainAllowlist`. A linked, non-regular or
+oversized config stops the run, as do unsupported permission, sandbox or network settings.
+Cursor reads the user `~/.cursor/sandbox.json` independently of `CURSOR_CONFIG_DIR`. The
+fresh scratch repository cannot test policy specific to the invoking project, and Doctor
+cannot verify team-admin policy.
 Measured with `cursor-agent status` under those two variables: the file was created only
 in the scratch config directory, `~/.cursor` was unchanged, and the command stayed
 authenticated. On macOS the default credential store is the keychain, domain `cursor`.
@@ -1438,13 +1456,24 @@ variable and cannot move the keychain.
 
 The same binary loads the user MCP file from the home directory's `.cursor/mcp.json`.
 `CURSOR_CONFIG_DIR` does not move it. A project entry shadows only the same key, so other
-global servers still load, and doctor cannot stop them. `mcp enable iris` with no project
+global servers still load and can contact the configured hub. Only the `iris` entry is
+replaced, and its environment is the scratch hub. Doctor cannot stop the other servers.
+`mcp enable iris` with no project
 `iris` entry exits 0 against the global server and writes no approval under
 `CURSOR_DATA_DIR` (measured). With the project entry the file is
-`<CURSOR_DATA_DIR>/projects/<slug>/mcp-approvals.json`, and each id is `iris-` plus a hash
-of the project path and the server config. Doctor does not start the agent unless that
-file is inside the scratch data directory and names an `iris-` id. A symlink is not
-accepted. The check does not stop a global server whose key is not `iris`.
+`<CURSOR_DATA_DIR>/projects/<slug>/mcp-approvals.json`. The slug is the physical project
+path from `EvalSymlinks` of the scratch repository. Each run of characters other than
+ASCII letters and digits becomes one hyphen, and hyphens at either end are removed.
+Each id is `iris-` plus the first 16 hex characters of SHA-256 over the `JSON.stringify`
+form of `{path, server}`. This run's `server` contains `command`, `args` (`mcp`, `--client`,
+`cursor`) and `env` (`IRIS_HUB_URL`, `IRIS_TOKEN_FILE`). Doctor requires that id in the
+approval file for that project. The read is rooted at the scratch repository via `os.Root`.
+Doctor checks the data directory and both project path components are directories without
+following a symlink. The opened file must be the same regular file that doctor first
+checked, and doctor accepts up to 64 KiB, with one extra byte to detect larger files. On
+Unix the open is nonblocking so replacing the approval file with a FIFO cannot stall
+the check. The check verifies only this project server's approval. Other global servers
+can still run.
 
 The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`.
 `LivePlans` resolves the binary with `LookPath` (`cursor-agent`, then `agent`) and both

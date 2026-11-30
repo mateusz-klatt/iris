@@ -21,7 +21,7 @@ func TestCursorCLIAllowWritesExactlyWhoamiInsideTheRepo(t *testing.T) {
 	if err := os.Mkdir(repo, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token"); err != nil {
+	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(repo, ".cursor", "cli.json")
@@ -76,7 +76,7 @@ func TestCursorCLIAllowLeavesAnExistingFileUntouched(t *testing.T) {
 	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "left alone") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestCursorCLIAllowLeavesAnExistingFileUntouched(t *testing.T) {
 		if err := os.WriteFile(marker, []byte("keep\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+		err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 		if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "left alone") {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestCursorCLIAllowLeavesAnExistingFileUntouched(t *testing.T) {
 			t.Fatal(err)
 		}
 		symlinkTo(t, outside, filepath.Join(repo, ".cursor", "cli.json"))
-		err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+		err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 		if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "left alone") {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestCursorCLIAllowDoesNotReplaceAnObstructingFile(t *testing.T) {
 	if err := os.WriteFile(blocked, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "could not write") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(blocked, "cli.json")) {
 		t.Fatal(err)
 	}
@@ -144,19 +144,8 @@ func TestCursorCLIAllowDoesNotReplaceAnObstructingFile(t *testing.T) {
 	}
 }
 
-func TestOnlyCursorApprovesWhoamiForALiveRun(t *testing.T) {
+func TestCursorRunsTheNamedModelInTheScratchRepository(t *testing.T) {
 	spec := liveClients[integrate.Cursor]
-	if spec.approve == nil || spec.model != "auto" {
-		t.Fatal("cursor does not pre-approve whoami on its named model")
-	}
-	for _, name := range integrate.Names {
-		if name == integrate.Cursor {
-			continue
-		}
-		if liveClients[name].approve != nil {
-			t.Fatalf("%s writes a cursor permission file", name)
-		}
-	}
 	args := spec.args(spec.model, "prompt")
 	want := []string{"-p", "--trust", "--model", "auto", "prompt"}
 	if strings.Join(args, "\n") != strings.Join(want, "\n") {
@@ -169,7 +158,7 @@ func TestLiveCursorPermissionStaysInsideTheScratchRepo(t *testing.T) {
 	t.Cleanup(func() { cursorEnableProject = orig })
 	approved := false
 	var problems []string
-	cursorEnableProject = func(_ context.Context, repo, binary, dataDir, configDir string, env []string) error {
+	cursorEnableProject = func(_ context.Context, repo, binary, dataDir, configDir, command, hubURL, tokenFile string, env []string) error {
 		approved = true
 		if binary == "" || !pathInside(repo, dataDir) {
 			problems = append(problems, "enable binary "+binary+" data "+dataDir+" repo "+repo)
@@ -196,7 +185,7 @@ func TestLiveCursorPermissionStaysInsideTheScratchRepo(t *testing.T) {
 			return nil
 		}
 		iris := doc.MCPServers.Iris
-		if iris.Command == "" || strings.Join(iris.Args, " ") != "mcp --client cursor" || len(iris.Env) != 2 || iris.Env["IRIS_HUB_URL"] == "" || iris.Env["IRIS_TOKEN_FILE"] == "" {
+		if iris.Command == "" || command != iris.Command || hubURL != iris.Env["IRIS_HUB_URL"] || tokenFile != iris.Env["IRIS_TOKEN_FILE"] || strings.Join(iris.Args, " ") != "mcp --client cursor" || len(iris.Env) != 2 || iris.Env["IRIS_HUB_URL"] == "" || iris.Env["IRIS_TOKEN_FILE"] == "" {
 			problems = append(problems, "project server command "+iris.Command+" args "+strings.Join(iris.Args, " "))
 		}
 		joined := strings.Join(env, "\n")
@@ -355,7 +344,7 @@ func TestCursorRefusesASymlinkedCursorDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	symlinkTo(t, outside, filepath.Join(repo, ".cursor"))
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "left alone") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor")) {
 		t.Fatal(err)
 	}
@@ -372,7 +361,7 @@ func TestCursorLiveFilesPointTheProjectServerAtTheScratchHub(t *testing.T) {
 	command := "/opt/iris bin\"quote"
 	hub := "http://127.0.0.1:9/scratch"
 	token := filepath.Join(repo, "hub token")
-	if err := cursorLiveFiles(repo, command, hub, token); err != nil {
+	if err := cursorLiveFiles(repo, command, hub, token, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(repo, ".cursor", "mcp.json"))
@@ -419,7 +408,7 @@ func TestCursorLiveFilesLeaveAnExistingMCPConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "left alone") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
@@ -445,7 +434,7 @@ func TestCursorRefusesASymlinkedDataDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	symlinkTo(t, outside, filepath.Join(repo, cursorDataDir))
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "left alone") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, cursorDataDir)) {
 		t.Fatal(err)
 	}
@@ -467,7 +456,7 @@ func TestCursorRefusesAFileInPlaceOfTheDataDirectory(t *testing.T) {
 	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "could not write") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), "not a directory") {
 		t.Fatal(err)
 	}
@@ -491,7 +480,7 @@ func TestCursorOwnerOnlyProtectsTheDirectoryBeforeTheFile(t *testing.T) {
 		return orig(path)
 	}
 	repo := t.TempDir()
-	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token"); err != nil {
+	if err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(order, "\n") != filepath.Join(repo, ".cursor")+"\n"+filepath.Join(repo, cursorDataDir) {
@@ -504,7 +493,7 @@ func TestCursorOwnerOnlyFailureWritesNothing(t *testing.T) {
 	t.Cleanup(func() { cursorOwnerOnly = orig })
 	cursorOwnerOnly = func(string) error { return errors.New("dacl") }
 	repo := t.TempDir()
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "dacl") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor")) {
 		t.Fatal(err)
 	}
@@ -529,7 +518,7 @@ func TestCursorWriteFailureLeavesNoPermissionFile(t *testing.T) {
 		return err
 	}
 	repo := t.TempDir()
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "short write") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor", "mcp.json")) {
 		t.Fatal(err)
 	}
@@ -547,7 +536,7 @@ func TestCursorAllowRefusesARepoThatIsNotADirectory(t *testing.T) {
 	if err := os.WriteFile(repo, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "could not write") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor", "cli.json")) {
 		t.Fatal(err)
 	}
@@ -558,10 +547,11 @@ func TestCursorAllowRefusesARepoThatIsNotADirectory(t *testing.T) {
 
 func TestCursorEnableRecordsTheScratchDirectoryOnly(t *testing.T) {
 	repo := t.TempDir()
-	data := filepath.Join(repo, cursorDataDir)
-	if err := os.Mkdir(data, 0o700); err != nil {
+	const command, hub, token = "/opt/iris", "http://127.0.0.1:9", "/tmp/token"
+	if err := cursorLiveFiles(repo, command, hub, token, nil); err != nil {
 		t.Fatal(err)
 	}
+	data := filepath.Join(repo, cursorDataDir)
 	report := filepath.Join(repo, "report")
 	exe, err := os.Executable()
 	if err != nil {
@@ -575,7 +565,7 @@ func TestCursorEnableRecordsTheScratchDirectoryOnly(t *testing.T) {
 	env = setEnv(env, "IRIS_FAKE_CURSOR_ENABLE_REPORT", report)
 	env = setEnv(env, "CURSOR_DATA_DIR", filepath.Join(repo, "wrong"))
 	env = setEnv(env, "CURSOR_CONFIG_DIR", filepath.Join(repo, "wrong-config"))
-	if err := runCursorEnable(context.Background(), repo, exe, data, config, env); err != nil {
+	if err := runCursorEnable(context.Background(), repo, exe, data, config, command, hub, token, env); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(report)
@@ -600,9 +590,18 @@ func TestCursorEnableRecordsTheScratchDirectoryOnly(t *testing.T) {
 	if strings.Contains(string(raw), "--approve-mcps") || strings.Contains(string(raw), "--force") {
 		t.Fatalf("approval bypassed trust: %s", raw)
 	}
-	approval, err := os.ReadFile(filepath.Join(data, "projects", "fake", "mcp-approvals.json"))
-	if err != nil || !strings.Contains(string(approval), "iris-") {
+	projectRoot, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug := cursorProjectSlug(projectRoot)
+	id := cursorApprovalID(projectRoot, command, hub, token)
+	approval, err := os.ReadFile(filepath.Join(data, "projects", slug, "mcp-approvals.json"))
+	if err != nil || !strings.Contains(string(approval), id) {
 		t.Fatalf("approval %q %v", approval, err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(data, "projects", "fake")); !os.IsNotExist(statErr) {
+		t.Fatalf("approval written for a project that is not the scratch repository: %v", statErr)
 	}
 }
 
@@ -692,7 +691,7 @@ func TestCursorReportsTheDirectoryItCannotCreate(t *testing.T) {
 	t.Cleanup(func() { cursorMkdir = orig })
 	repo := t.TempDir()
 	cursorMkdir = func(*os.Root, string) error { return errors.New("mkdir refused") }
-	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err := cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "mkdir refused") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, ".cursor", "cli.json")) {
 		t.Fatal(err)
 	}
@@ -706,7 +705,7 @@ func TestCursorReportsTheDirectoryItCannotCreate(t *testing.T) {
 		}
 		return orig(root, name)
 	}
-	err = cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token")
+	err = cursorLiveFiles(repo, "/iris", "http://127.0.0.1:9", "/token", nil)
 	if err == nil || !strings.Contains(err.Error(), "data dir refused") || !strings.Contains(err.Error(), "cursor-agent was not run") || !strings.Contains(err.Error(), filepath.Join(repo, cursorDataDir)) || strings.Contains(err.Error(), "cli.json") {
 		t.Fatal(err)
 	}
@@ -719,55 +718,46 @@ func TestCursorReportsTheDirectoryItCannotCreate(t *testing.T) {
 }
 
 func TestCursorProjectApprovalRequiresTheScratchFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := cursorProjectApproval(dir); err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
+	data, repo, command, hub, token, rel := approvalFixture(t)
+	if err := cursorProjectApproval(filepath.Join(data, "missing"), repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "projects", "p", "mcp-approvals.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	projectRoot, err := filepath.EvalSymlinks(repo)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("[\"other-1\"]\n"), 0o600); err != nil {
+	id := cursorApprovalID(projectRoot, command, hub, token)
+	writeApproval(t, data, filepath.Join("projects", "other-project", "mcp-approvals.json"), "[\""+id+"\"]\n")
+	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
-	if err := cursorProjectApproval(dir); err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") {
+	writeApproval(t, data, rel, "{}\n")
+	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "not a list of ids") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+	writeApproval(t, data, rel, "[\"iris-0123456789abcdef\"]\n")
+	if err := cursorProjectApproval(data, repo, command, hub, token); err == nil || !strings.Contains(err.Error(), "does not match") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
-	if err := cursorProjectApproval(dir); err == nil || !strings.Contains(err.Error(), "not a list of ids") || !strings.Contains(err.Error(), "cursor-agent was not run") {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("[\"iris-0123456789abcdef\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	orig := readCursorApproval
-	t.Cleanup(func() { readCursorApproval = orig })
-	readCursorApproval = func(string) ([]byte, error) { return nil, errors.New("unreadable") }
-	if err := cursorProjectApproval(dir); err == nil || !strings.Contains(err.Error(), "unreadable") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
-		t.Fatal(err)
-	}
-	readCursorApproval = orig
-	if err := cursorProjectApproval(dir); err != nil {
+	writeApproval(t, data, rel, "[\""+id+"\",\"other-1\"]\n")
+	if err := cursorProjectApproval(data, repo, command, hub, token); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCursorProjectApprovalIgnoresALinkedFile(t *testing.T) {
-	root := t.TempDir()
-	data := filepath.Join(root, "data")
-	outside := filepath.Join(root, "outside.json")
+	data, repo, command, hub, token, rel := approvalFixture(t)
+	outside := filepath.Join(t.TempDir(), "outside.json")
 	if err := os.WriteFile(outside, []byte("[\"iris-0123456789abcdef\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	linkDir := filepath.Join(data, "projects", "p")
-	if err := os.MkdirAll(linkDir, 0o700); err != nil {
+	link := filepath.Join(data, rel)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	symlinkTo(t, outside, filepath.Join(linkDir, "mcp-approvals.json"))
-	err := cursorProjectApproval(data)
-	if err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
+	symlinkTo(t, outside, link)
+	err := cursorProjectApproval(data, repo, command, hub, token)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), "cursor-agent was not run") || strings.Contains(err.Error(), "not in the scratch data directory") {
 		t.Fatal(err)
 	}
 	if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "[\"iris-0123456789abcdef\"]\n" {
@@ -791,7 +781,7 @@ func TestCursorEnableRejectsSuccessWithoutAProjectApproval(t *testing.T) {
 	}
 	env := setEnv(os.Environ(), "IRIS_FAKE_CURSOR_ENABLE", "1")
 	env = setEnv(env, "IRIS_FAKE_CURSOR_ENABLE_NO_APPROVAL", "1")
-	err = runCursorEnable(context.Background(), repo, exe, data, config, env)
+	err = runCursorEnable(context.Background(), repo, exe, data, config, "/iris", "http://127.0.0.1:9", "/token", env)
 	if err == nil || !strings.Contains(err.Error(), "not in the scratch data directory") || !strings.Contains(err.Error(), "cursor-agent was not run") {
 		t.Fatal(err)
 	}

@@ -3,16 +3,38 @@ package doctor
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 )
 
-// cursorCLIBody is the project permission file a headless cursor-agent reads.
-// The allow list is exactly one tool. A trailing newline matches the other
-// files doctor writes.
-const cursorCLIBody = "{\"permissions\":{\"allow\":[\"Mcp(iris:whoami)\"],\"deny\":[]}}\n"
+// cursorConfigMax is the most doctor will read from the user's cli-config.json.
+// A larger file is left unread and the run does not start: the defaults cursor
+// would write into an empty scratch config drop the user's restrictions.
+const cursorConfigMax = 1 << 20
+
+// cursorApprovalMax is the most doctor will read from one approval file.
+const cursorApprovalMax = 64 << 10
+
+var (
+	errNotRegular = errors.New("not a regular file")
+	errTooLarge   = errors.New("file exceeds the read limit")
+)
+
+// cursorUserConfigPath is the cli-config.json cursor-agent would read before
+// doctor points CURSOR_CONFIG_DIR at the scratch directory. Tests replace it.
+var cursorUserConfigPath = defaultCursorUserConfigPath
+
+// openDirRoot opens a directory for a rooted read or write. Tests replace it.
+var openDirRoot = os.OpenRoot
+
+// openRegular opens one file inside a root. Tests replace it.
+var openRegular = func(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, cursorReadFlags, 0)
+}
 
 // cursorDataDir is where this run's MCP approval is stored. cursor-agent
 // writes it under CURSOR_DATA_DIR, which doctor sets to this directory inside
@@ -53,11 +75,32 @@ var cursorWriteBody = func(f *os.File, body []byte) error {
 // loaded until `cursor-agent mcp enable iris` records an approval under
 // CURSOR_DATA_DIR; that command is separate, and this function only writes
 // the files. An existing path is left untouched and nothing else is written.
-func cursorLiveFiles(repo, command, hubURL, tokenFile string) error {
+//
+// The allow list is exactly Mcp(iris:whoami). The deny list is the user's:
+// measured on that cursor-agent, a project permissions array replaces the
+// global one, so an empty project deny would drop global denials.
+func cursorLiveFiles(repo, command, hubURL, tokenFile string, deny []string) error {
 	return writeCursorTree(repo, []string{".cursor", cursorDataDir}, []cursorScratchFile{
-		{name: filepath.Join(".cursor", "cli.json"), body: []byte(cursorCLIBody)},
+		{name: filepath.Join(".cursor", "cli.json"), body: cursorPermissionBody(deny)},
 		{name: filepath.Join(".cursor", "mcp.json"), body: cursorMCPBody(command, hubURL, tokenFile)},
 	})
+}
+
+// cursorPermissionBody is the project permission file. Strings always encode.
+func cursorPermissionBody(deny []string) []byte {
+	if deny == nil {
+		deny = []string{}
+	}
+	doc := struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}{}
+	doc.Permissions.Allow = []string{"Mcp(iris:whoami)"}
+	doc.Permissions.Deny = deny
+	body, _ := json.Marshal(doc)
+	return append(body, '\n')
 }
 
 type cursorScratchFile struct {
@@ -65,26 +108,26 @@ type cursorScratchFile struct {
 	body []byte
 }
 
+type cursorServer struct {
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+}
+
+func cursorLiveServer(command, hubURL, tokenFile string) cursorServer {
+	return cursorServer{
+		Command: command,
+		Args:    []string{"mcp", "--client", "cursor"},
+		Env:     map[string]string{"IRIS_HUB_URL": hubURL, "IRIS_TOKEN_FILE": tokenFile},
+	}
+}
+
 // cursorMCPBody is the project server. Strings and slices of strings always
 // encode, so the marshal error is not a branch.
 func cursorMCPBody(command, hubURL, tokenFile string) []byte {
-	type server struct {
-		Command string            `json:"command"`
-		Args    []string          `json:"args"`
-		Env     map[string]string `json:"env"`
-	}
 	doc := struct {
-		MCPServers map[string]server `json:"mcpServers"`
-	}{MCPServers: map[string]server{
-		"iris": {
-			Command: command,
-			Args:    []string{"mcp", "--client", "cursor"},
-			Env: map[string]string{
-				"IRIS_HUB_URL":    hubURL,
-				"IRIS_TOKEN_FILE": tokenFile,
-			},
-		},
-	}}
+		MCPServers map[string]cursorServer `json:"mcpServers"`
+	}{MCPServers: map[string]cursorServer{"iris": cursorLiveServer(command, hubURL, tokenFile)}}
 	body, _ := json.Marshal(doc)
 	return append(body, '\n')
 }
@@ -174,4 +217,298 @@ func cursorExistsErr(path string) error {
 
 func cursorWriteErr(path string, err error) error {
 	return errors.New("could not write " + path + ", so cursor-agent was not run: " + err.Error())
+}
+
+// defaultCursorUserConfigPath is where cursor-agent 2026.11.22 reads
+// cli-config.json before CURSOR_CONFIG_DIR is pointed at the scratch
+// directory: that variable, else $XDG_CONFIG_HOME/cursor, else ~/.cursor.
+func defaultCursorUserConfigPath() (string, error) {
+	if dir := os.Getenv("CURSOR_CONFIG_DIR"); strings.TrimSpace(dir) != "" {
+		return filepath.Join(dir, "cli-config.json"), nil
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); strings.TrimSpace(xdg) != "" {
+		return filepath.Join(xdg, "cursor", "cli-config.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cursor", "cli-config.json"), nil
+}
+
+// cursorLimits is what a scratch run keeps from the user's cli-config.json.
+// auth, model, approvalMode and every other key are not copied. approvalMode
+// is left unset so cursor's default is allowlist; doctor does not copy
+// unrestricted or auto-review. A sandbox or network value this cursor-agent
+// does not accept stops the run. A partial file that cursor replaced with
+// its defaults would drop the setting.
+type cursorLimits struct {
+	found    bool
+	deny     []string
+	sandbox  json.RawMessage
+	useHTTP1 *bool
+}
+
+func loadCursorLimits() (cursorLimits, error) {
+	path, err := cursorUserConfigPath()
+	if err != nil {
+		return cursorLimits{}, errors.New("could not find Cursor's cli-config.json, so cursor-agent was not run: " + err.Error())
+	}
+	root, err := openDirRoot(filepath.Dir(path))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cursorLimits{}, nil
+		}
+		return cursorLimits{}, errors.New("could not read " + path + ", so cursor-agent was not run: " + err.Error())
+	}
+	defer func() { _ = root.Close() }()
+	body, err := readRootRegular(root, filepath.Base(path), cursorConfigMax)
+	if errors.Is(err, os.ErrNotExist) {
+		return cursorLimits{}, nil
+	}
+	if err != nil {
+		if errors.Is(err, errNotRegular) {
+			return cursorLimits{}, errors.New(path + " is not a regular file, so cursor-agent was not run and it was left unread")
+		}
+		if errors.Is(err, errTooLarge) {
+			return cursorLimits{}, errors.New(path + " exceeds 1 MiB, so cursor-agent was not run and it was left unread")
+		}
+		return cursorLimits{}, errors.New("could not read " + path + ", so cursor-agent was not run: " + err.Error())
+	}
+	return parseCursorLimits(body)
+}
+
+func parseCursorLimits(body []byte) (cursorLimits, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil || raw == nil {
+		return cursorLimits{}, errors.New("cli-config.json is not a JSON object, so cursor-agent was not run")
+	}
+	limits := cursorLimits{found: true, deny: []string{}}
+	if p, ok := raw["permissions"]; ok {
+		deny, err := parseCursorDeny(p)
+		if err != nil {
+			return cursorLimits{}, err
+		}
+		limits.deny = deny
+	}
+	if s, ok := raw["sandbox"]; ok {
+		canon, err := parseCursorSandbox(s)
+		if err != nil {
+			return cursorLimits{}, err
+		}
+		limits.sandbox = canon
+	}
+	if n, ok := raw["network"]; ok {
+		flag, err := parseCursorNetwork(n)
+		if err != nil {
+			return cursorLimits{}, err
+		}
+		limits.useHTTP1 = flag
+	}
+	return limits, nil
+}
+
+func parseCursorDeny(raw json.RawMessage) ([]string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, errors.New("permissions is not an object, so cursor-agent was not run")
+	}
+	for key := range fields {
+		if key != "allow" && key != "deny" {
+			return nil, errors.New("permissions setting " + key + " cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	deny, ok := fields["deny"]
+	if !ok {
+		return []string{}, nil
+	}
+	list, err := decodeStringList(deny)
+	if err != nil {
+		return nil, errors.New("permissions.deny cannot be preserved, so cursor-agent was not run")
+	}
+	return list, nil
+}
+
+func parseCursorSandbox(raw json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, errors.New("sandbox is not an object, so cursor-agent was not run")
+	}
+	known := map[string]bool{"mode": true, "networkAccess": true, "networkAllowlist": true, "readBoundary": true}
+	for key := range fields {
+		if !known[key] {
+			return nil, errors.New("sandbox setting " + key + " cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	if m, ok := fields["mode"]; ok {
+		var mode string
+		if json.Unmarshal(m, &mode) != nil || (mode != "enabled" && mode != "disabled") {
+			return nil, errors.New("sandbox mode cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	if m, ok := fields["networkAccess"]; ok {
+		var access string
+		if json.Unmarshal(m, &access) != nil || !cursorNetworkAccess(access) {
+			return nil, errors.New("sandbox network access cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	if m, ok := fields["networkAllowlist"]; ok {
+		if _, err := decodeStringList(m); err != nil {
+			return nil, errors.New("sandbox network allowlist cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	if m, ok := fields["readBoundary"]; ok {
+		var boundary string
+		if json.Unmarshal(m, &boundary) != nil || (boundary != "system" && boundary != "workspace") {
+			return nil, errors.New("sandbox read boundary cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	body, _ := json.Marshal(fields)
+	return body, nil
+}
+
+// cursorNetworkAccess reports the values cursor-agent 2026.11.22 accepts.
+// allowlist and enabled are the older names it rewrites while loading.
+func cursorNetworkAccess(v string) bool {
+	switch v {
+	case "user_config_only", "user_config_with_defaults", "allow_all", "allowlist", "enabled":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseCursorNetwork(raw json.RawMessage) (*bool, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, errors.New("network is not an object, so cursor-agent was not run")
+	}
+	for key := range fields {
+		if key != "useHttp1ForAgent" {
+			return nil, errors.New("network setting " + key + " cannot be preserved, so cursor-agent was not run")
+		}
+	}
+	m, ok := fields["useHttp1ForAgent"]
+	if !ok {
+		return nil, nil
+	}
+	var flag *bool
+	if json.Unmarshal(m, &flag) != nil || flag == nil {
+		return nil, errors.New("network.useHttp1ForAgent cannot be preserved, so cursor-agent was not run")
+	}
+	return flag, nil
+}
+
+func decodeStringList(raw json.RawMessage) ([]string, error) {
+	var list []*string
+	if err := json.Unmarshal(raw, &list); err != nil || list == nil {
+		return nil, errors.New("not a string array")
+	}
+	// Unmarshalling into []string would silently turn a null element into
+	// an empty string. Cursor's schema requires every element to be a string.
+	result := make([]string, len(list))
+	for i, entry := range list {
+		if entry == nil {
+			return nil, errors.New("null string")
+		}
+		result[i] = *entry
+	}
+	return result, nil
+}
+
+// writeCursorScratchConfig copies the preserved settings into the scratch
+// config directory. cursor-agent 2026.11.22's project schema is only
+// permissions; a sandbox key there is rejected and the process exits
+// (measured). An empty scratch directory makes it write defaults: sandbox
+// disabled, HTTP/2, and an empty deny. The file is created with os.Root and
+// O_EXCL. When the user has no cli-config.json, the empty scratch config
+// directory lets Cursor use its own defaults.
+func writeCursorScratchConfig(scratch string, limits cursorLimits) error {
+	configDir := filepath.Join(scratch, cursorConfigDirName)
+	root, err := os.OpenRoot(scratch)
+	if err != nil {
+		return cursorWriteErr(configDir, err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := cursorMkdir(root, cursorConfigDirName); err != nil {
+		return cursorWriteErr(configDir, err)
+	}
+	if err := cursorOwnerOnly(configDir); err != nil {
+		return cursorWriteErr(configDir, err)
+	}
+	if !limits.found {
+		return nil
+	}
+	name := filepath.Join(cursorConfigDirName, "cli-config.json")
+	if err := writeExclusive(root, name, scratchConfigBody(limits)); err != nil {
+		return cursorWriteErr(filepath.Join(scratch, name), err)
+	}
+	return nil
+}
+
+// scratchConfigBody is a cli-config.json that cursor-agent 2026.11.22 accepts
+// without rewriting. version, editor.vimMode and permissions are required by
+// its schema. The scratch global allow list is empty. The project file
+// replaces both permission arrays and allows only Mcp(iris:whoami).
+func scratchConfigBody(limits cursorLimits) []byte {
+	doc := struct {
+		Version int `json:"version"`
+		Editor  struct {
+			VimMode bool `json:"vimMode"`
+		} `json:"editor"`
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+		Sandbox json.RawMessage `json:"sandbox,omitempty"`
+		Network *struct {
+			UseHTTP1 bool `json:"useHttp1ForAgent"`
+		} `json:"network,omitempty"`
+	}{}
+	doc.Version = 1
+	doc.Permissions.Allow = []string{}
+	doc.Permissions.Deny = limits.deny
+	doc.Sandbox = limits.sandbox
+	if limits.useHTTP1 != nil {
+		doc.Network = &struct {
+			UseHTTP1 bool `json:"useHttp1ForAgent"`
+		}{UseHTTP1: *limits.useHTTP1}
+	}
+	body, _ := json.Marshal(doc)
+	return append(body, '\n')
+}
+
+// readRootRegular reads one regular file inside root, at most limit bytes.
+// A symlink, directory or other node is left unread. Check the opened file
+// for replacement between Lstat and OpenFile. On Unix the open is nonblocking
+// so a FIFO swap cannot stall before that check. An extra byte detects growth
+// past the limit.
+func readRootRegular(root *os.Root, name string, limit int64) ([]byte, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	f, err := openRegular(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	actual, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+		return nil, errNotRegular
+	}
+	buf, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > limit {
+		return nil, errTooLarge
+	}
+	return buf, nil
 }
