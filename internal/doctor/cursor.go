@@ -38,7 +38,7 @@ var openRegular = func(root *os.Root, name string) (*os.File, error) {
 
 // cursorDataDir is where this run's MCP approval is stored. cursor-agent
 // writes it under CURSOR_DATA_DIR, which doctor sets to this directory inside
-// the scratch repository. It is not the user's ~/.cursor.
+// the scratch repository.
 const cursorDataDir = ".cursor-data"
 
 // cursorOwnerOnly applies the token directory's owner-only DACL on Windows

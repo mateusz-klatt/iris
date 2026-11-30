@@ -4,9 +4,8 @@ Status: baseline, 2026-11-06. It is built from `docs/spec/requirements.md` and f
 measurements on the seven target clients, kept in `docs/research/clients/`. Each decision
 says what it rests on. Later changes go in `docs/adr/`.
 
-Claims are labelled by strength. **Measured** means observed on an installed client on Linux.
-**Documented** means vendor documentation or source only. Windows and macOS behaviour is
-documented, not yet measured.
+Claims are labelled by strength. **Measured** means observed on an installed client, on Linux
+unless another platform is named. **Documented** means vendor documentation or source only.
 
 ## 1. Shape of the system
 
@@ -1448,11 +1447,16 @@ oversized config stops the run, as do unsupported permission, sandbox or network
 Cursor reads the user `~/.cursor/sandbox.json` independently of `CURSOR_CONFIG_DIR`. The
 fresh scratch repository cannot test policy specific to the invoking project, and Doctor
 cannot verify team-admin policy.
-Measured with `cursor-agent status` under those two variables: the file was created only
-in the scratch config directory, `~/.cursor` was unchanged, and the command stayed
-authenticated. On macOS the default credential store is the keychain, domain `cursor`.
+In a macOS `cursor-agent status` check with both variables set, `cli-config.json` was
+created in the scratch config directory and the command stayed authenticated. On macOS
+the default credential store is the keychain, domain `cursor`.
 `AGENT_CLI_CREDENTIAL_STORE=file` reads `~/.cursor/auth.json`. Doctor does not set that
 variable and cannot move the keychain.
+
+The Windows live run described below left `cli-config.json`, `mcp.json`, and `hooks.json`
+under `~/.cursor` untouched. Cursor still refreshed its own caches there, including
+`plugins/marketplaces/.comms-plugin-blocks.v1.json`, `skills-cursor/.sync-manifest.json`,
+and `skills-cursor/*/SKILL.md`.
 
 The same binary loads the user MCP file from the home directory's `.cursor/mcp.json`.
 `CURSOR_CONFIG_DIR` does not move it. A project entry shadows only the same key, so other
@@ -1477,10 +1481,13 @@ can still run.
 
 The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`.
 `LivePlans` resolves the binary with `LookPath` (`cursor-agent`, then `agent`) and both
-subprocesses pass that path to `os/exec`. Go does not run a `.cmd` or `.bat` through
-`cmd.exe`, so a Windows launcher that is a batch file fails both commands. Doctor does
-not add a second launcher. A live Cursor run on Windows whose resolved path is a batch
-file is a known limit.
+subprocesses pass that path to `os/exec`. In the native Windows amd64 measurement on
+2026-11-30 (Iris `c431a2d`, CGO disabled, cursor-agent 2026.11.22), Go 1.27.4 ran the
+`cursor-agent.cmd` launcher for both `cursor-agent mcp enable iris` and the agent
+invocation, and the agent answered.
+
+On Windows, the Cursor live check cannot pass while `iris install` writes PowerShell hook
+commands for Cursor to run under Bash. [#497](https://github.com/mateusz-klatt/iris/issues/497)
 
 `.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
 symlink is not followed, including one whose target stays inside the root. Each file is

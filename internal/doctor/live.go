@@ -150,7 +150,9 @@ var liveClients = map[string]liveClient{
 	// The iris server stays unloaded until `mcp enable iris` writes an
 	// approval under CURSOR_DATA_DIR, inside the scratch repository.
 	// cli-config.json follows CURSOR_CONFIG_DIR, which doctor sets to its
-	// own scratch directory. Authentication stays in the macOS keychain.
+	// own scratch directory. The measured Windows run left cli-config.json,
+	// mcp.json, and hooks.json under ~/.cursor untouched. Cursor still writes
+	// its own caches there. Authentication stays in the macOS keychain.
 	integrate.Cursor: {model: "auto", args: func(model, prompt string) []string {
 		return []string{"-p", "--trust", "--model", model, prompt}
 	}},
@@ -397,12 +399,11 @@ var cursorEnableProject = runCursorEnable
 // and is not started; with the project entry, the approval file is under
 // CURSOR_DATA_DIR and the project command runs. The same command exits 0
 // against a global iris entry and writes no approval there, so a missing
-// file is not success. CURSOR_CONFIG_DIR is this run's scratch directory.
-// It moves cli-config.json and does not move ~/.cursor/mcp.json.
+// file is not success.
 //
-// binary is the path LivePlans resolved and execLive runs. Neither wraps a
-// Windows .cmd launcher: os/exec passes it to CreateProcess, which does not
-// run a batch file. A .cmd fails both commands. There is no second launcher.
+// binary is the path LivePlans resolved and execLive runs. In the native
+// Windows amd64 measurement, Go 1.27.4 ran cursor-agent.cmd for both this
+// command and the agent invocation.
 func runCursorEnable(ctx context.Context, repo, binary, dataDir, configDir, command, hubURL, tokenFile string, env []string) error {
 	cmd := exec.CommandContext(ctx, binary, "mcp", "enable", "iris")
 	cmd.Dir = repo
