@@ -113,6 +113,10 @@ func (r Runner) grokWakeEnabled() bool {
 }
 
 func grokWakeOn(getenv func(string) string) bool {
+	// A launcher can suppress the Stop request even when the client looks interactive.
+	if getenv("IRIS_GROK_NO_WAKE") == "1" {
+		return false
+	}
 	dir := getenv("GROK_HOME")
 	if dir == "" {
 		home := getenv("HOME")
