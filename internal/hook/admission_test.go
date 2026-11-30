@@ -61,18 +61,16 @@ func m2cClassifiedSession(execID string, gen int, priorID, source, proof string,
 }
 
 type m2cHub struct {
-	mu           sync.Mutex
-	trace        []string
-	regReqs      []hubclient.SessionRequest
-	regFunc      func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
-	outsideFunc  func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
-	touchFunc    func(context.Context, hubclient.TouchRequest) (hubclient.TouchResponse, error)
-	filesFunc    func(context.Context, hubclient.TouchFilesRequest) (hubclient.TouchResponse, error)
-	endFunc      func(context.Context, string, int) error
-	reconcileFn  func(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error)
-	combinedFn   func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error)
-	scopedFn     func(context.Context, hubclient.ScopedRequest) (hubclient.CheckResponse, error)
-	scopedCombFn func(context.Context, hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error)
+	mu          sync.Mutex
+	trace       []string
+	regReqs     []hubclient.SessionRequest
+	regFunc     func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
+	outsideFunc func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error)
+	touchFunc   func(context.Context, hubclient.TouchRequest) (hubclient.TouchResponse, error)
+	filesFunc   func(context.Context, hubclient.TouchFilesRequest) (hubclient.TouchResponse, error)
+	endFunc     func(context.Context, string, int) error
+	reconcileFn func(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error)
+	combinedFn  func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error)
 }
 
 func (h *m2cHub) addTrace(entry string) {
@@ -145,24 +143,6 @@ func (h m2cCombinedHub) ReconcileSession(ctx context.Context, r hubclient.ShellS
 	h.addTrace(fmt.Sprintf("reconcile_session:gen=%d:retry=%d:end=%d:opt=%t", r.Generation, r.RetryGeneration, r.EndedThrough, r.SuccessionProof))
 	if h.combinedFn != nil {
 		return h.combinedFn(ctx, r)
-	}
-	return hubclient.ShellResponse{Session: m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)}, nil
-}
-
-type m2cScopedCombinedHub struct{ *m2cHub }
-
-func (h m2cScopedCombinedHub) ReconcileScoped(ctx context.Context, r hubclient.ScopedRequest) (hubclient.CheckResponse, error) {
-	h.addTrace(fmt.Sprintf("reconcile_scoped:id=%s:gen=%d", r.ExecutionID, r.Generation))
-	if h.scopedFn != nil {
-		return h.scopedFn(ctx, r)
-	}
-	return hubclient.CheckResponse{}, nil
-}
-
-func (h m2cScopedCombinedHub) ReconcileScopedSession(ctx context.Context, r hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error) {
-	h.addTrace(fmt.Sprintf("reconcile_scoped_session:gen=%d:retry=%d:end=%d:opt=%t", r.Generation, r.RetryGeneration, r.EndedThrough, r.SuccessionProof))
-	if h.scopedCombFn != nil {
-		return h.scopedCombFn(ctx, r)
 	}
 	return hubclient.ShellResponse{Session: m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)}, nil
 }

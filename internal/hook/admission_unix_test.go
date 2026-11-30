@@ -18,6 +18,30 @@ import (
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
+// Scoped combined registration is exercised on Unix. The type stays out of the
+// Windows test build, where nothing calls it.
+type m2cScopedCombinedHub struct {
+	*m2cHub
+	scopedFn     func(context.Context, hubclient.ScopedRequest) (hubclient.CheckResponse, error)
+	scopedCombFn func(context.Context, hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error)
+}
+
+func (h m2cScopedCombinedHub) ReconcileScoped(ctx context.Context, r hubclient.ScopedRequest) (hubclient.CheckResponse, error) {
+	h.addTrace(fmt.Sprintf("reconcile_scoped:id=%s:gen=%d", r.ExecutionID, r.Generation))
+	if h.scopedFn != nil {
+		return h.scopedFn(ctx, r)
+	}
+	return hubclient.CheckResponse{}, nil
+}
+
+func (h m2cScopedCombinedHub) ReconcileScopedSession(ctx context.Context, r hubclient.ScopedSessionRequest) (hubclient.ShellResponse, error) {
+	h.addTrace(fmt.Sprintf("reconcile_scoped_session:gen=%d:retry=%d:end=%d:opt=%t", r.Generation, r.RetryGeneration, r.EndedThrough, r.SuccessionProof))
+	if h.scopedCombFn != nil {
+		return h.scopedCombFn(ctx, r)
+	}
+	return hubclient.ShellResponse{Session: m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)}, nil
+}
+
 func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 	t.Run("optional evidence write failure during PreTool edit emits SessionEvidenceWriteFailed without blocking Touch or grading silent", func(t *testing.T) {
 		parent := t.TempDir()
@@ -122,7 +146,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 4, ExecutionID: m2cExecID(80),
 		})
 
-		h := &m2cScopedCombinedHub{&m2cHub{}}
+		h := &m2cScopedCombinedHub{m2cHub: &m2cHub{}}
 		regCalls := 0
 		h.regFunc = func(_ context.Context, _ hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 			regCalls++
@@ -169,7 +193,7 @@ func TestUnixShellEndedChecksAndScopedVetos(t *testing.T) {
 			t.Run(mode, func(t *testing.T) {
 				f := newScopeFixture(t)
 				f.reduced(time.Minute)
-				h := &m2cScopedCombinedHub{&m2cHub{}}
+				h := &m2cScopedCombinedHub{m2cHub: &m2cHub{}}
 				switch mode {
 				case "plain_ended":
 					h.regFunc = func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
