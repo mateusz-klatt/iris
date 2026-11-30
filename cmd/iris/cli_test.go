@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
@@ -679,24 +680,20 @@ func TestIntegrateCreatesResolvedTokenDirectoryWith0700(t *testing.T) {
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Fatalf("config dir mode = %o, want 700", info.Mode().Perm())
 	}
-	out := (hook.Runner{
-		ClientName: "codex",
-		EventName:  "PreToolUse",
-		Stdin:      strings.NewReader("{"),
-		Getenv:     os.Getenv,
-	}).Run()
-	if out.Exit != 0 {
-		t.Fatalf("failing hook exit = %d", out.Exit)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		out := (hook.Runner{
+			ClientName: "codex",
+			EventName:  "PreToolUse",
+			Stdin:      strings.NewReader("{"),
+			Getenv:     os.Getenv,
+		}).Run()
+		if out.Exit != 0 {
+			t.Fatalf("failing hook exit = %d", out.Exit)
+		}
+	})
 	tokenFile := filepath.Join(cfgDir, "hub.token")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if entries, err := hook.ReadRecentFailures(tokenFile, 5); err == nil && len(entries) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			entries, err := hook.ReadRecentFailures(tokenFile, 5)
-			t.Fatalf("early hook failure was not recorded after integrate: %+v, err=%v", entries, err)
-		}
+	if entries, err := hook.ReadRecentFailures(tokenFile, 5); err != nil || len(entries) != 1 {
+		t.Fatalf("early hook failure was not recorded after integrate: %+v, err=%v", entries, err)
 	}
 
 	// When client.json relocates token_file into another directory, `iris integrate` creates

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,20 +29,13 @@ func TestAnUnknownToolIsObservedForDoctor(t *testing.T) {
 }
 
 // iris mcp records what a tool call's ids showed in the same log, as the client's event "mcp".
-// The write is best effort and may finish after Observer returns, so the test waits for it.
 func TestTheMCPServerObservesInTheHooksLog(t *testing.T) {
+	const message = "calls of two sessions"
 	env := failureEnv(t)
-	Observer(env, "codex")("calls of two sessions")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if seen, _ := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 1); len(seen) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the write never finished")
-		}
-	}
+	// The bubble joins the recorder goroutine before the reader takes a shared lock.
+	synctest.Test(t, func(*testing.T) { Observer(env, "codex")(message) })
 	got := observedOnly(t, env("IRIS_TOKEN_FILE"))
-	if !got.Observed() || got.Client != "codex" || got.Event != "mcp" || got.Error != "calls of two sessions" {
+	if !got.Observed() || got.Client != "codex" || got.Event != "mcp" || got.Error != message {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
@@ -21,6 +22,18 @@ import (
 type mcpWakeFunction func(context.Context)
 
 func (f mcpWakeFunction) Run(ctx context.Context) { f(ctx) }
+
+func synchronousMCPObserver(t *testing.T) {
+	t.Helper()
+	original := mcpObserver
+	t.Cleanup(func() { mcpObserver = original })
+	mcpObserver = func(getenv func(string) string, client string) func(string) {
+		observe := original(getenv, client)
+		return func(text string) {
+			synctest.Test(t, func(*testing.T) { observe(text) })
+		}
+	}
+}
 
 func connectMCPCommand(t *testing.T, args []string, version string) (*mcp.ClientSession, <-chan error) {
 	t.Helper()
@@ -272,6 +285,7 @@ func TestMCPWakeUnboundStdioEOFLeavesNoNetworkOrSessionFiles(t *testing.T) {
 }
 
 func TestMCPObserverPinsResolvedTokenAndSkipsConfigRereads(t *testing.T) {
+	synchronousMCPObserver(t)
 	home := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "AppData", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, home)
@@ -332,14 +346,8 @@ func TestMCPObserverPinsResolvedTokenAndSkipsConfigRereads(t *testing.T) {
 	for range 5 {
 		observe("wake_stream_following")
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if entries, err := hook.ReadRecentObservations(relocatedToken, 10); err == nil && len(entries) == 5 {
-			break
-		}
-		if time.Now().After(deadline) {
-			entries, err := hook.ReadRecentObservations(relocatedToken, 10)
-			t.Fatalf("pinned observations = %d (%v), want 5", len(entries), err)
-		}
+	if entries, err := hook.ReadRecentObservations(relocatedToken, 10); err != nil || len(entries) != 5 {
+		t.Fatalf("pinned observations = %d (%v), want 5", len(entries), err)
 	}
 	for name, path := range map[string]string{"other": otherToken, "default": defaultToken} {
 		if entries, err := hook.ReadRecentObservations(path, 10); err != nil || len(entries) != 0 {

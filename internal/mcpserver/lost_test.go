@@ -225,7 +225,7 @@ func TestWhoamiHonorsAnEndRecordedAfterBinding(t *testing.T) {
 	for _, phase := range []string{"before heartbeat", "during heartbeat"} {
 		t.Run(phase, func(t *testing.T) {
 			token := filepath.Join(t.TempDir(), "hub.token")
-			proof := hook.NewSessions(token)
+			proof := hook.NewTestSessions(token, nil, func(time.Duration) <-chan time.Time { return nil })
 			if err := os.MkdirAll(proof.Dir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -270,22 +270,12 @@ func TestWhoamiHonorsAnEndRecordedAfterBinding(t *testing.T) {
 			if beats.Load() != want || !resolver.Lost() {
 				t.Fatalf("whoami sent %d heartbeats, want %d, binding lost = %t", beats.Load(), want, resolver.Lost())
 			}
-			deadline := time.Now().Add(time.Second)
-			for {
-				entries, err := hook.ReadRecentObservations(token, 10)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(entries) > 0 {
-					if len(entries) != 1 || !entries[0].Observed() || !strings.Contains(entries[0].Error, marker) {
-						t.Fatalf("doctor observations = %+v, want %s", entries, marker)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("doctor did not report %s", marker)
-				}
-				time.Sleep(time.Millisecond)
+			entries, err := hook.ReadRecentObservations(token, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || !entries[0].Observed() || !strings.Contains(entries[0].Error, marker) {
+				t.Fatalf("doctor observations = %+v, want %s", entries, marker)
 			}
 		})
 	}

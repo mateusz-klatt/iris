@@ -88,7 +88,7 @@ func TestFloorBypassAfterSessionEndBlocksRung2AndWatch(t *testing.T) {
 			}
 			endedID := rows[0].id
 
-			sessions := hook.NewSessions(token)
+			sessions := hook.NewTestSessions(token, nil, func(time.Duration) <-chan time.Time { return nil })
 			var recalls []string
 			r := &Resolver{
 				Hub: client, Client: "claude", Host: "floor-host", CWD: cwd, Grace: 0,
@@ -601,22 +601,12 @@ func sessionEndMarkerPath(t *testing.T, dir string) string {
 
 func assertBindingObservation(t *testing.T, token, client, want string) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for {
-		notes, err := hook.ReadRecentObservations(token, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(notes) > 0 {
-			if len(notes) != 1 || notes[0].Client != client || notes[0].Event != "bind" || notes[0].Error != want {
-				t.Fatalf("binding observations: %+v, want %q", notes, want)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("binding observation %q was not recorded", want)
-		}
-		time.Sleep(time.Millisecond)
+	notes, err := hook.ReadRecentObservations(token, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].Client != client || notes[0].Event != "bind" || notes[0].Error != want {
+		t.Fatalf("binding observations: %+v, want %q", notes, want)
 	}
 }
 
