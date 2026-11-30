@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,6 +44,12 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 			t.Fatal(err)
 		}
 	}
+	// Today's claim paths also use the additive columns. Preserve the fixture's
+	// original trigger and user_version while populating its rows.
+	columns, _, _ := strings.Cut(worktreeScopeSchema, "DROP TRIGGER console_revision_claim_update;")
+	if _, err = db.Exec(columns); err != nil {
+		t.Fatal(err)
+	}
 	stream := newStreamID()
 	if _, err = db.Exec("INSERT INTO Meta VALUES(1,?,1)", stream); err != nil {
 		t.Fatal(err)
@@ -70,7 +77,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 30
+const latestVersion = 31
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()
@@ -121,7 +128,7 @@ func populateVersion23(t *testing.T) (*Store, *fakeClock, string) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = s.db.Exec(removeLeaseRenewedTickSchema); err != nil {
+	if _, err = s.db.Exec(dropHistoricalWorktreeColumns + removeLeaseRenewedTickSchema); err != nil {
 		t.Fatal(err)
 	}
 	return s, clock, file

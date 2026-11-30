@@ -88,6 +88,20 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	if foreign, err := t.foreignWorktree(e, r); err != nil || foreign {
 		return empty, err
 	}
+	if r.Worktree != "" {
+		key, err := t.adoptExecutionKey(&e, e.Worktree, r.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		// A replaced directory no longer describes the registered checkout.
+		// The default remains path-wide and accepts the same status as before.
+		if key != "" && key != e.WorktreeKey {
+			scope, err := t.claimScope(e.Repo)
+			if err != nil || scope == "worktree" {
+				return empty, err
+			}
+		}
+	}
 	for p := range r.Status {
 		if _, err = cleanPath(p, "exact", false); err != nil {
 			return nil, err
@@ -109,7 +123,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// stashed or restored by git in this worktree, which changes nothing in a holder's worktree,
 	// so it is neither warned about nor claimed.
 	changed, left := shellChanges(previous, r.Status, r.Scope)
-	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, changed)
+	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, changed)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +155,9 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		out["skip_reason"] = skipReasonClaimReserve
 		note := fmt.Sprintf("Iris claimed %d changed paths for this session and left %d unclaimed, keeping %d of %d live-claim slots reserved for edits.", len(claimed), skipped, reconcileReserve, maxClaims)
 		out["message"] = strings.TrimSpace(out["message"].(string) + " " + note)
+	}
+	if advisories, _ := out["advisories"].([]map[string]any); len(advisories) > 0 {
+		out["message"] = strings.TrimSpace(out["message"].(string) + " " + advisoryMessage(advisories))
 	}
 	if text, _ := out["message"].(string); text != "" {
 		out["message"] = "Shell edit detected. " + text + " Iris detects these changes and cannot undo them."
@@ -209,6 +226,10 @@ func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	scope, err := t.claimScope(e.Repo)
+	if err != nil {
+		return false, err
+	}
 	cs, err := t.claimRows(e.Repo)
 	if err != nil {
 		return false, err
@@ -219,6 +240,9 @@ func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
 		key := pathKey(p, policy)
 		for _, c := range cs {
 			if c.Execution != e.ID || c.Origin != "auto" || c.Kind != "exact" || c.Key != key {
+				continue
+			}
+			if scope == "worktree" && !releasesInCheckout(c, e) {
 				continue
 			}
 			if _, err = t.exec("UPDATE Claim SET revoked_ms=? WHERE fence=? AND revoked_ms IS NULL", now, c.Fence); err != nil {
@@ -238,6 +262,11 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 	if err != nil {
 		return nil, 0, err
 	}
+	scope, err := t.claimScope(e.Repo)
+	if err != nil {
+		return nil, 0, err
+	}
+	loc := e.location()
 	cs, err := t.claimRows(e.Repo)
 	if err != nil {
 		return nil, 0, err
@@ -256,19 +285,29 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 				continue
 			}
 			if c.Execution == e.ID {
-				mine = true
-				if c.Origin == "auto" {
-					if _, err = t.exec("UPDATE Claim SET expires_ms=? WHERE fence=?", expiry, c.Fence); err != nil {
-						return nil, 0, err
+				if reusesOwn(scope, c.Origin, c.WorktreeKey, loc.key) {
+					mine = true
+					if c.Origin == "auto" {
+						if err = t.renewAuto(c.Fence, expiry, loc, scope, true); err != nil {
+							return nil, 0, err
+						}
 					}
+					continue
 				}
+				if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", loc.key) {
+					continue
+				}
+				held = true
 				continue
 			}
 			family, err := t.related(e.ID, c.Execution)
 			if err != nil {
 				return nil, 0, err
 			}
-			held = held || !family
+			if family || exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", loc.key) {
+				continue
+			}
+			held = true
 		}
 		switch {
 		case held:
@@ -288,13 +327,13 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 		fresh = fresh[:room]
 	}
 	for _, p := range fresh {
-		if _, err = t.exec("INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms) VALUES(?,?,'exact',?,?,'auto',?,?)", e.ID, e.Repo, p, pathKey(p, policy), t.s.epoch, expiry); err != nil {
+		if _, err = t.insertClaim(e, e.Repo, "exact", p, pathKey(p, policy), "auto", sql.NullInt64{Int64: expiry, Valid: true}, loc); err != nil {
 			return nil, 0, err
 		}
 		claimed = append(claimed, p)
 	}
 	for _, p := range claimed {
-		if err = t.took(e, e.Repo, pathKey(p, policy)); err != nil {
+		if err = t.took(e, e.Repo, pathKey(p, policy), loc.key); err != nil {
 			return nil, 0, err
 		}
 	}

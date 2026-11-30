@@ -4,7 +4,6 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
@@ -114,6 +113,9 @@ var successionProvenanceSchema string
 
 //go:embed migrations/030.sql
 var processHookIndexSchema string
+
+//go:embed migrations/031.sql
+var worktreeScopeSchema string
 
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
@@ -456,6 +458,11 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 				return err
 			}
 		}
+		if version < 31 {
+			if _, err := t.exec(worktreeScopeSchema); err != nil {
+				return err
+			}
+		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep
 		// a reduced one current (ADR 018), and one writes full ones without naming the checkout
 		// they came from, so they may be another checkout's (ADR 033). The first snapshot after a
@@ -579,7 +586,7 @@ func rejectRevertedADR037Schema(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Execution') WHERE name='prior_execution_id'").Scan(&priorExecutionID); err != nil {
 		return err
 	}
-	if worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0) {
+	if version < 31 && (worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0)) {
 		return fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
 	}
 	return nil
@@ -929,7 +936,16 @@ func (t *transaction) requeue(ex string) error {
 	return nil
 }
 func (t *transaction) event(agent, ex, kind, object string) error {
-	_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms) VALUES(?,NULLIF(?,''),NULLIF(?,''),?,?)", kind, agent, ex, object, t.s.clock.Now().UnixMilli())
+	return t.eventAt(agent, ex, kind, object, "", "")
+}
+
+// eventAt records an event. worktreeKey and repo are set on claim_available.
+// Waking deletes the Waiter, so the event has to remember the waiter's checkout
+// and the repository that owned the wait. Replay must not guess that repository
+// from the Execution: a submodule wait belongs to the submodule (ADR 033).
+// Every other event leaves both columns null.
+func (t *transaction) eventAt(agent, ex, kind, object, worktreeKey, repo string) error {
+	_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms,worktree_key,repository_id) VALUES(?,NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''),NULLIF(?,''))", kind, agent, ex, object, t.s.clock.Now().UnixMilli(), worktreeKey, repo)
 	if err == nil {
 		t.notify = true
 	}
@@ -942,15 +958,10 @@ func (t *transaction) repoEvent(repo, kind, object string) error {
 	}
 	return err
 }
-func (t *transaction) cached(e execution, key, route string, request any) (map[string]any, bool, error) {
+func (t *transaction) cached(e execution, key, route string, request Request) (map[string]any, bool, error) {
 	if key == "" {
 		return nil, false, fail("bad_request", "a retry key is required")
 	}
-	raw, _ := json.Marshal(struct {
-		Route   string
-		Request any
-	}{route, request})
-	hash := sha256.Sum256(raw)
 	var old []byte
 	var result string
 	err := t.row("SELECT request_hash,result_json FROM Operation WHERE principal_agent_id=? AND key=?", e.AgentID, key).Scan(&old, &result)
@@ -960,7 +971,16 @@ func (t *transaction) cached(e execution, key, route string, request any) (map[s
 	if err != nil {
 		return nil, false, err
 	}
-	if hex.EncodeToString(old) != hex.EncodeToString(hash[:]) {
+	// key_reused takes the hook's fail-open path and would turn a refusal into an
+	// allow. A v0.1.13 row still matches, and so does a later spelling of a checkout
+	// this hub has already established. An unidentified path stays in the hash, so
+	// a cache hit cannot replay one checkout's allow for another.
+	stored := hex.EncodeToString(old)
+	fresh, err := t.operationHash(e, route, request)
+	if err != nil {
+		return nil, false, err
+	}
+	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
 		return nil, false, fail("key_reused", "retry key was used for a different request")
 	}
 	var out map[string]any
@@ -969,14 +989,13 @@ func (t *transaction) cached(e execution, key, route string, request any) (map[s
 	err = decoder.Decode(&out)
 	return out, true, err
 }
-func (t *transaction) remember(e execution, key, route string, request any, result any) error {
-	raw, _ := json.Marshal(struct {
-		Route   string
-		Request any
-	}{route, request})
-	hash := sha256.Sum256(raw)
+func (t *transaction) remember(e execution, key, route string, request Request, result any) error {
 	body, _ := json.Marshal(result) // results are hub-owned JSON maps, never client metadata
-	_, err := t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash[:], string(body), t.s.clock.Now().UnixMilli())
+	hash, err := t.operationHash(e, route, request)
+	if err != nil {
+		return err
+	}
+	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash, string(body), t.s.clock.Now().UnixMilli())
 	return err
 }
 

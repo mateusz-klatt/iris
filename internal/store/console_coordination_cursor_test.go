@@ -359,7 +359,7 @@ func TestMigration27FiltersClaimAndDeliveryConsoleCursors(t *testing.T) {
 		t.Fatal("schema-26 delivery trigger was not active")
 	}
 
-	if _, err := s.db.Exec(removeSuccessionProvenanceSchema); err != nil {
+	if _, err := s.db.Exec(dropHistoricalWorktreeColumns + removeSuccessionProvenanceSchema); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -427,7 +427,7 @@ func TestMigration27RollsBackAtEveryStep(t *testing.T) {
 	if _, err := s.db.Exec(schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(removeSuccessionProvenanceSchema); err != nil {
+	if _, err := s.db.Exec(dropHistoricalWorktreeColumns + removeSuccessionProvenanceSchema); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -554,7 +554,7 @@ func TestConsoleRevisionBurstFrameRateBeforeAndAfterMigration27(t *testing.T) {
 		t.Fatalf("unexpected schema-26 burst counts: total=%d claim=%d delivery=%d real=%d", beforeTotal, beforeClaim, beforeDelivery, beforeReal)
 	}
 
-	if _, err := s.db.Exec(removeSuccessionProvenanceSchema); err != nil {
+	if _, err := s.db.Exec(dropHistoricalWorktreeColumns + removeSuccessionProvenanceSchema); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

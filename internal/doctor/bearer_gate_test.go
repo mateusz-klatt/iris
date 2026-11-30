@@ -127,6 +127,11 @@ func TestDoctorAcceptsHTTPSAndLoopbackHTTP(t *testing.T) {
 					w.WriteHeader(http.StatusNoContent)
 				case "/v1/agents":
 					w.WriteHeader(http.StatusNoContent)
+				case "/v1/guard/check":
+					if r.Method != http.MethodPost {
+						t.Errorf("policy probe used %s", r.Method)
+					}
+					_, _ = w.Write([]byte(`{"claim_auto_scope":"repository"}`))
 				case "/v1/hooks/seen":
 					_, _ = w.Write([]byte(`{"clients":{}}`))
 				case "/v1/ui/doctor":
@@ -156,6 +161,9 @@ func TestDoctorAcceptsHTTPSAndLoopbackHTTP(t *testing.T) {
 			res := runDoctor(t, srv.URL, repo, srv.Client(), nil)
 			if !res.HubUp || !res.TokenOK || !res.Stored || res.ExitCode() != 0 {
 				t.Fatalf("up=%v token=%v stored=%v exit=%d detail=%s tokenDetail=%s store=%s", res.HubUp, res.TokenOK, res.Stored, res.ExitCode(), res.HubDetail, res.TokenDetail, res.StoreError)
+			}
+			if !strings.HasPrefix(res.ClaimScope, "repository.") {
+				t.Fatalf("doctor policy report: %q", res.ClaimScope)
 			}
 		})
 	}
@@ -294,9 +302,9 @@ func TestBearerRequestsRefuseAnUnvalidatedURL(t *testing.T) {
 			}
 		})
 	}
-	t.Run("case warning", func(t *testing.T) {
-		if got := caseLine(context.Background(), "http://hub.example", "secret", "h", folding, trapHub(t)); got != "" {
-			t.Fatalf("%q", got)
+	t.Run("repository policy", func(t *testing.T) {
+		if got, scope := repositoryPolicyLines(context.Background(), "http://hub.example", "secret", "h", folding, trapHub(t), true); got != "" || !strings.HasPrefix(scope, "unknown.") {
+			t.Fatalf("blocked hub reported case %q and scope %q", got, scope)
 		}
 	})
 	t.Run("last hooks", func(t *testing.T) {

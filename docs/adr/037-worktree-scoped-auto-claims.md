@@ -278,9 +278,10 @@ of an opted-in repository, not only to a coordinator's delegates.
    repository's claims and policy. Under `repository`, the overlap test is unchanged. Under
    `worktree`, only decision 2's exempted pair is non-blocking; every overlapping explicit or
    null-key claim still prevents the rewind. An old event with a null key retains repository-wide
-   replay behaviour within the repository the event names. An event with no repository, or one
-   whose repository is gone, is not rewound: guessing the Execution's repository could wake an
-   edit into a claim the replay did not see, and a missed replay cannot. No claim event or wake
+   replay behaviour within the repository the event names. A legacy event with no repository
+   can rewind only after a conservative case-folded overlap check across all live claims. The
+   original wait may have belonged to a submodule, and its owning repository cannot be recovered
+   from the Execution. An event naming a removed repository is skipped. No claim event or wake
    is an authority input.
 
 10. **Mixed versions fail toward repository-wide behaviour.** Registration and ADR 033 groups

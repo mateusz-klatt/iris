@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Claim, Repository } from "./api";
+import { claimAutoScopeText, claimEffectiveText, claimLocation } from "./claimScope";
 import { second, timeLeft } from "./timeLeft";
 import { consoleLabel } from "./consoleText";
 
@@ -30,6 +31,17 @@ function options(values: string[], chosen: string, label: (value: string) => str
     set.add(chosen);
   }
   return [...set].sort((a, b) => label(a).localeCompare(label(b)));
+}
+
+export function ClaimScopeLine({ name, scope }: { name?: string; scope?: string }) {
+  const { t } = useTranslation();
+  const label = claimAutoScopeText(scope, t);
+  return (
+    <p className="claim-scope">
+      <span>{name === undefined ? label : `${name} · ${label}`}</span>
+      {scope === "worktree" ? <small>{t("operator.claimAutoScopeWorktreeLimit")}</small> : null}
+    </p>
+  );
 }
 
 export function ClaimsPanel({
@@ -61,6 +73,7 @@ export function ClaimsPanel({
   }, [counting]);
 
   const nameOf = (id: string) => repositories.find((item) => item.id === id)?.name ?? id;
+  const projects = repositories.filter((item) => item.kind !== "outside");
   const needle = path.trim().toLowerCase();
   const shown = claims.filter(
     (claim) =>
@@ -74,6 +87,13 @@ export function ClaimsPanel({
       <div className="panel-heading">
         <h2>{t("operator.claims")}</h2>
       </div>
+      {projects.length === 0 ? null : (
+        <div className="claim-scopes" role="region" aria-label={t("operator.claimAutoScope")}>
+          {projects.map((item) => (
+            <ClaimScopeLine key={item.id} name={item.name || item.id} scope={item.claim_auto_scope} />
+          ))}
+        </div>
+      )}
       {claims.length === 0 ? (
         <p>{t("operator.none")}</p>
       ) : (
@@ -123,6 +143,7 @@ export function ClaimsPanel({
                     <strong>{claim.path}</strong>
                     <small>
                       {nameOf(claim.repository_id)} · {claim.holder} · {consoleLabel("claim", claim.kind, t)}
+                      {` · ${claimLocation(claim, claims, t)} · ${claimEffectiveText(claim.effective_scope, t)}`}
                     </small>
                   </div>
                   {claim.expires_at === null ? (
