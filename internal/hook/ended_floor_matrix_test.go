@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,6 +109,68 @@ func endedFloorMatrixFixture(t *testing.T, scenario string, bindingClient, shell
 	return h, clock, marker
 }
 
+// endedFloorBindingSessions is the store MCP bind and watch use. The record wait
+// does not fire, so ObserveBindingRefusal returns only after the log write finishes.
+func endedFloorBindingSessions(token string) *Sessions {
+	return endedFloorBindingSessionsOpen(token, nil)
+}
+
+func endedFloorBindingSessionsOpen(token string, openLog func(string, int, os.FileMode) (logFile, error)) *Sessions {
+	return newTestSessionsOpen(token, nil, never, openLog)
+}
+
+func TestEndedFloorBindingSessionsWaitsForTheObservationWrite(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "hub.token")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var opened sync.Once
+	var unblock sync.Once
+	releaseWrite := func() { unblock.Do(func() { close(release) }) }
+	sessions := endedFloorBindingSessionsOpen(token, func(path string, flag int, perm os.FileMode) (logFile, error) {
+		if strings.HasSuffix(path, "hook-observed.log") {
+			opened.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		return openFailureLog(path, flag, perm)
+	})
+	if err := sessions.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sessions.ObserveBindingRefusal("claude", "s1", true)
+	}()
+	t.Cleanup(func() {
+		releaseWrite()
+		<-done
+	})
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("ObserveBindingRefusal returned before its observation file was opened")
+	}
+	select {
+	case <-done:
+		t.Fatal("ObserveBindingRefusal returned while its observation write was still blocked")
+	default:
+	}
+	select {
+	case <-done:
+		t.Fatal("ObserveBindingRefusal returned when the failure-log budget elapsed")
+	case <-time.After(failureLogBudget + 100*time.Millisecond):
+	}
+	releaseWrite()
+	<-done
+	notes, err := ReadRecentObservations(token, 10)
+	want := "ended generation refused at " + sessions.memory.name("claude", "s1") + ".ended"
+	if err != nil || len(notes) != 1 || notes[0].Error != want || notes[0].Client != "claude" || notes[0].Event != "bind" {
+		t.Fatalf("observations = %+v, %v; want %q", notes, err, want)
+	}
+}
+
 func runEndedFloorMatrixOperation(t *testing.T, h *restoredHook, operation string) (string, binding.Bound, error) {
 	t.Helper()
 	switch operation {
@@ -129,7 +192,9 @@ func runEndedFloorMatrixOperation(t *testing.T, h *restoredHook, operation strin
 			return h.getenv(key)
 		}
 		resolver.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }
-		sessions := NewSessions(h.getenv("IRIS_TOKEN_FILE")) // gitleaks:allow (a test observation token and path, not a credential)
+		// never waits until the observation is written. NewSessions returns while the
+		// log write is still in flight, so a reader under load sees an empty log.
+		sessions := endedFloorBindingSessions(h.getenv("IRIS_TOKEN_FILE")) // gitleaks:allow (a test observation token and path, not a credential)
 		resolver.Recall = sessions.RecallBindingGeneration
 		resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
 		source := "shim"
