@@ -1403,6 +1403,38 @@ renamed the key fails closed: the tool stays unapproved and the MCP row stays "n
 and leaves the file unchanged. The file is removed with the scratch repository. Output is per
 client binary, not per vendor, because the Cursor IDE and `cursor-agent` differ.
 
+The same cursor-agent does not pass its process environment to a stdio MCP server. Measured
+by starting a server whose entry has no `env` block: the child received `HOME`, `LOGNAME`,
+`PATH`, `PWD`, `SHELL`, `SHLVL`, `TERM`, `TMPDIR`, `USER` and `NODE_DISABLE_COMPILE_CACHE`,
+and neither `IRIS_HUB_URL` nor `IRIS_TOKEN_FILE`, although the parent had set both.
+`iris mcp` then loads `client.json` beside the default token and talks to the configured hub.
+`whoami` returns that hub's repository id, so the MCP row stays "no" even though the tool
+ran, and the scratch origin is recorded on the configured hub. Hooks still see the scratch
+hub, because cursor-agent does pass the environment to them. Doctor cannot make a stdio
+server inherit that environment, and it does not edit `~/.cursor/mcp.json`.
+
+A project `.cursor/mcp.json` entry named `iris` replaces a global entry of the same name.
+The two are not merged. Measured on that cursor-agent: before `mcp enable iris`, listing
+tools fails with `MCP server "iris" has not been approved` and neither the project command
+nor the global command starts; after enable, the project command starts and the global one
+does not. Doctor writes that project file inside the scratch repository. Its `iris` server
+is this run's iris binary, with args `mcp --client cursor`, and `env` holding `IRIS_HUB_URL`
+and `IRIS_TOKEN_FILE` for the scratch hub. Those are the values the child receives. The
+server stays unloaded until `cursor-agent mcp enable iris`, which doctor runs with
+`CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and passes the same variable
+to the agent. The approval file is created there. `CURSOR_DATA_DIR` does not move
+`hooks.json` or the global `mcp.json`; those stay under the home directory's `.cursor`.
+The enable command is `mcp enable iris`, with no `--approve-mcps` and no `--force`. The
+approval covers only this scratch repository. A global server whose key is not `iris` is
+a different server, and doctor cannot approve it.
+
+`.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
+symlink is not followed, including one whose target stays inside the root. Each file is
+opened with `O_EXCL` and mode 0600. An existing file is not opened, so it cannot be
+truncated. On Windows the directories receive the owner-only DACL from the token helper
+before anything is created in them: mode 0700 does not mean owner-only there. On Unix that
+helper does nothing and the mode bits are the protection.
+
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at
 least one client runs, every live result passes, the hub and token are usable, and the host scan
@@ -1418,6 +1450,10 @@ database and token, through `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, which take pre
 `client.json`. Both are deleted afterwards, so a client that passes its environment to its hook
 and its MCP server leaves no records on the configured hub, and nothing needs `forget`. Codex
 filters its MCP servers' environment, so its integration names these variables in `env_vars`.
+Cursor's stdio server does not keep the process environment, as measured above. Without the
+project `env` block, `iris mcp` uses `client.json` and the scratch origin is recorded on the
+configured hub; the owner removes that repository with `iris admin forget`. The project file
+supplies the two variables, so the server for that run uses the scratch hub.
 An integration written before that keeps its MCP server on the configured hub until
 `iris integrate codex` runs again (measured on macOS). The prompt asks the model to call `whoami` and to rewrite one file. The run reports
 four facts: the hook registered the scratch session, the pre-edit hook was granted the claim,

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ import (
 // it would start claude, so the process, its directory and its environment are
 // the real ones; only the client's behaviour is scripted.
 func TestMain(m *testing.M) {
+	if os.Getenv("IRIS_FAKE_CURSOR_ENABLE") == "1" {
+		os.Exit(fakeCursorEnable())
+	}
 	if mode := os.Getenv("IRIS_FAKE_LIVE_CLIENT"); mode != "" {
 		os.Exit(fakeLiveClient(mode, os.Args[1:]))
 	}
@@ -151,6 +155,30 @@ func reportCursorCLI(report, cwd string) error {
 		return err
 	}
 	return os.WriteFile(report, []byte(text), 0o600)
+}
+
+func fakeCursorEnable() int {
+	report := os.Getenv("IRIS_FAKE_CURSOR_ENABLE_REPORT")
+	cwd, _ := os.Getwd()
+	text := strings.Join(os.Args[1:], "\n") + "\n--\n" + cwd + "\n--\n" + os.Getenv("CURSOR_DATA_DIR") + "\n"
+	if strings.Contains(text, "--approve-mcps") || strings.Contains(text, "--force") {
+		fmt.Fprint(os.Stderr, "trust bypass")
+		return 9
+	}
+	if report != "" {
+		if err := os.WriteFile(report, []byte(text), 0o600); err != nil {
+			fmt.Fprint(os.Stderr, err)
+			return 8
+		}
+	}
+	if code := os.Getenv("IRIS_FAKE_CURSOR_ENABLE_EXIT"); code != "" {
+		n, err := strconv.Atoi(code)
+		if err != nil {
+			return 7
+		}
+		return n
+	}
+	return 0
 }
 
 func fakePlan(t *testing.T, mode string) LivePlan {
@@ -393,6 +421,10 @@ func TestLiveEnvReplacesTheHubAndDropsTheParentSession(t *testing.T) {
 	if strings.Join(env, "\n") != strings.Join(want, "\n") {
 		t.Fatal(env)
 	}
+	replaced := setEnv(append(env, "CURSOR_DATA_DIR=/home/user/.cursor"), "CURSOR_DATA_DIR", "/scratch/.cursor-data")
+	if strings.Join(replaced, "\n") != strings.Join(append(want, "CURSOR_DATA_DIR=/scratch/.cursor-data"), "\n") {
+		t.Fatal(replaced)
+	}
 }
 
 func TestLiveCodexPutsItsConfigBack(t *testing.T) {
@@ -500,7 +532,7 @@ func TestLivePlansIncludeSlowClients(t *testing.T) {
 }
 
 func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
-	banned := []string{"--trust", "--always-approve", "--dangerously-skip-permissions", "--trust-folder", "--yolo", "bypassPermissions"}
+	banned := []string{"--trust", "--always-approve", "--dangerously-skip-permissions", "--trust-folder", "--yolo", "bypassPermissions", "--approve-mcps", "--force"}
 	for _, name := range integrate.Names {
 		spec, ok := liveClients[name]
 		if !ok {
