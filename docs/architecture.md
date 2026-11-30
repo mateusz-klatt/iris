@@ -211,8 +211,10 @@ command path, never a versioned package directory.
 
 ### D5. Clients load each other's configuration
 
-Grok loads Claude and Cursor hooks, plugins and MCP servers by default (measured), and Cursor
-exports `CLAUDE_PROJECT_DIR`. Environment variables also leak across nesting: a Copilot session
+Grok loads Claude and Cursor hooks, plugins and MCP servers by default (measured). Cursor
+exports `CLAUDE_PROJECT_DIR` and loads Claude hooks from enabled plugins and from
+[`settings.json` on Windows](research/clients/cursor-claude-settings-windows-2026-11-30.md).
+Environment variables also leak across nesting: a Copilot session
 started from a Claude session still carries `CLAUDE_CODE_SESSION_ID`, and Cursor's hook shell
 merges that inherited variable too (measured).
 
@@ -258,12 +260,13 @@ between, keeps a real nested session native.
 
 An inherited `CLAUDE_CODE_SESSION_ID` never outranks Cursor's or Grok's process evidence, or Cursor's markers.
 
-When a hook meant for one client runs under another, it prints the runner's allow output, exits
-0 and does not call the hub, whether or not the runner has its own integration. An unidentified
-`agent` is not that other client: the hook prints the allow output of the client it was invoked as,
-and still does not call the hub. `iris doctor`
-reports the cross-load. The hub is idempotent per client, session, event and tool call, so a
-double fire is harmless. Configuration of a client is written only for that client.
+A cross-loaded hook exits 0 without calling the hub, whether or not the runner has its own
+integration. It normally prints the runner's allow output. A Claude hook loaded by Cursor
+prints Claude's empty allow object, which leaves Cursor's native hook to decide permission.
+At an unidentified `agent` boundary the hook also prints the invoked client's allow output.
+`iris doctor` reports cross-loads. Iris can skip duplicate work after launch and cannot
+prevent the client from spawning the hook. Hub idempotency is per client, session, event and
+tool call. Configuration of a client is written only for that client.
 
 ### D6. Binding a tool call to an Execution
 

@@ -18,11 +18,12 @@ func TestDoctorWarnsWhenCursorCrossLoadsClaude(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		observations []string
-		warn         bool
+		hookWarning  bool
+		mcpWarning   bool
 	}{
-		{name: "MCP mismatch", observations: []string{mismatch}, warn: true},
-		{name: "hook cross-load", observations: []string{crossLoad}, warn: true},
-		{name: "both", observations: []string{mismatch, crossLoad}, warn: true},
+		{name: "MCP mismatch", observations: []string{mismatch}, mcpWarning: true},
+		{name: "hook cross-load", observations: []string{crossLoad}, hookWarning: true},
+		{name: "both", observations: []string{mismatch, crossLoad}, hookWarning: true, mcpWarning: true},
 		{name: "another mismatch", observations: []string{binding.ClientMismatchObservation(integrate.Claude, integrate.Grok)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,7 +31,11 @@ func TestDoctorWarnsWhenCursorCrossLoadsClaude(t *testing.T) {
 			token := filepath.Join(t.TempDir(), "hub.token")
 			var log strings.Builder
 			for _, observation := range tc.observations {
-				fmt.Fprintf(&log, `{"time":%q,"client":"claude","event":"mcp","stage":"observed","error":%q}`+"\n", now.Add(-time.Hour).Format(time.RFC3339), observation)
+				event := "mcp"
+				if observation == crossLoad {
+					event = "PreToolUse"
+				}
+				fmt.Fprintf(&log, `{"time":%q,"client":"claude","event":%q,"stage":"observed","error":%q}`+"\n", now.Add(-time.Hour).Format(time.RFC3339), event, observation)
 			}
 			if err := os.WriteFile(filepath.Join(filepath.Dir(token), "hook-observed.log"), []byte(log.String()), 0o600); err != nil {
 				t.Fatal(err)
@@ -48,15 +53,15 @@ func TestDoctorWarnsWhenCursorCrossLoadsClaude(t *testing.T) {
 					t.Errorf("doctor omitted observation %q: %q", observation, row.Detail)
 				}
 			}
-			warned := strings.Contains(row.Detail, cursorClaudeCrossLoadWarning)
-			if warned != tc.warn {
-				t.Fatalf("warning present %v, want %v: %q", warned, tc.warn, row.Detail)
+			text := res.Format()
+			for _, message := range []string{"Cursor ran Claude Code hooks", "Iris skipped their work", "cannot prevent Cursor from launching them"} {
+				if strings.Contains(text, message) != tc.hookWarning {
+					t.Errorf("hook warning %q present = %v, want %v:\n%s", message, !tc.hookWarning, tc.hookWarning, text)
+				}
 			}
-			if tc.warn {
-				for _, text := range []string{"agent mcp disable plugin-iris-iris", "~/.cursor/projects/<project>/mcp-disabled.json", "only control", "Iris cannot stop Cursor from spawning the plugin's processes"} {
-					if !strings.Contains(res.Format(), text) {
-						t.Errorf("doctor output omits %q:\n%s", text, res.Format())
-					}
+			for _, message := range []string{"agent mcp disable plugin-iris-iris", "~/.cursor/projects/<project>/mcp-disabled.json", "disables that server for one project", "cannot prevent Cursor from launching plugin processes"} {
+				if strings.Contains(text, message) != tc.mcpWarning {
+					t.Errorf("MCP warning %q present = %v, want %v:\n%s", message, !tc.mcpWarning, tc.mcpWarning, text)
 				}
 			}
 		})
