@@ -57,7 +57,9 @@ func TestWindowsClientInvocationStdin(t *testing.T) {
 			if in.Kind != clientShell("windows", tc.client) {
 				t.Fatal(in.Kind)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			// A cold Windows PowerShell 5.1 start on a CI runner can take over ten seconds.
+			// This checks what reaches the hook, not how fast the shell starts.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			const nonce = "windows-invocation-receipt"
 			var env []string
