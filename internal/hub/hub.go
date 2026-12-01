@@ -76,6 +76,12 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 			return c.Write(ctx, websocket.MessageText, raw)
 		},
 		pingSocket: func(ctx context.Context, c *websocket.Conn) error { return c.Ping(ctx) }, rates: map[string]window{}, socketCounts: map[string]int{}, sockets: map[string]map[*websocket.Conn]bool{}, monitors: map[string]bool{}, store: s, token: token, hosts: map[string]bool{}, mux: http.NewServeMux(), tickets: map[string]ticket{}, used: map[string]bool{}, now: time.Now}
+	if s != nil {
+		s.SetLeaseExpiryObserver(func(expiry store.LeaseExpiry) {
+			h.logger().Printf("session lease expired: execution=%s heartbeat_mode=%t renewal_age_ms=%d overdue_ms=%d expire_gap_ms=%d",
+				expiry.ExecutionID, expiry.HeartbeatMode, expiry.RenewalAgeMS, expiry.OverdueMS, expiry.ExpireGapMS)
+		})
+	}
 	h.ticketChanged = make(chan struct{})
 	for _, host := range allowedHosts {
 		h.hosts[strings.ToLower(host)] = true
@@ -86,6 +92,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		"POST /v1/sessions":        "sessions", "POST /v1/sessions/succeed/exact": "succeed", "POST /v1/sessions/outside": "sessions_outside", "POST /v1/bind": "bind", "POST /v1/shell/scoped": "reconcile_scoped",
 		"POST /v1/executions/{id}/heartbeat": "heartbeat", "POST /v1/executions/{id}/end": "end",
 		"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
+		"POST /v1/claims/delegates/invite": "delegate_invite", "POST /v1/claims/delegates/accept": "delegate_accept", "POST /v1/claims/delegates/release": "delegate_release",
 		"POST /v1/messages": "messages", "GET /v1/inbox": "inbox", "POST /v1/inbox/receipt": "inbox_receipt", "POST /v1/deliveries/{id}/ack": "ack",
 		"GET /v1/messages/{id}/status": "receipts",
 		"GET /v1/messages/history":     "history", "GET /v1/threads/{id}": "thread",
@@ -260,6 +267,9 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 	if operation == "heartbeat" || operation == "end" {
 		req.ExecutionID = r.PathValue("id")
 	}
+	if operation == "heartbeat" || operation == "sessions" {
+		req.ProcessBound = r.URL.Query().Get("process_bound") == "true"
+	}
 	if operation == "ack" || operation == "receipts" || operation == "read_body" || operation == "read_message_body" || operation == "thread" {
 		req.Key = r.PathValue("id")
 	}
@@ -270,13 +280,39 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		// Sends to other repositories are counted per credential (ADR 004).
 		ctx = store.WithPrincipal(ctx, requestPrincipal(r).digest)
 	}
-	out, err := h.call(ctx, operation, req)
+	var out map[string]any
+	if operation == "heartbeat" {
+		out, err = h.heartbeat(ctx, req)
+	} else {
+		out, err = h.call(ctx, operation, req)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, out)
 }
+
+const (
+	heartbeatBudget = 30 * time.Second
+	slowHeartbeat   = 2 * time.Second
+)
+
+func (h *Hub) heartbeat(ctx context.Context, req store.Request) (map[string]any, error) {
+	// A client that stops waiting should not undo an authenticated renewal.
+	// Include time queued for the writer in the hub's independent budget.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heartbeatBudget)
+	defer cancel()
+	start := time.Now()
+	var lockWait time.Duration
+	ctx = store.WithLockObserver(ctx, func(wait, _ time.Duration) { lockWait = wait })
+	out, err := h.call(ctx, "heartbeat", req)
+	if total := time.Since(start); total > slowHeartbeat {
+		h.logger().Printf("heartbeat slow: execution=%q lock_wait_ms=%d total_ms=%d error=%v", req.ExecutionID, lockWait.Milliseconds(), total.Milliseconds(), err)
+	}
+	return out, err
+}
+
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

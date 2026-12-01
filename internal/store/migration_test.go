@@ -64,7 +64,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		reducedShellSchema, attentionIdentitySchema, attentionHighWaterSQL, attentionNewestEventSQL,
 		removeConsoleImportSchema, restoreMarkerSchema, presenceCursorSchema,
 		coordinationCursorSchema, leaseRenewedTickSchema, successionProvenanceSchema,
-		processHookIndexSchema,
+		processHookIndexSchema, worktreeScopeSchema, claimDelegationSchema,
 	}
 	for i, migration := range migrations {
 		if _, err = db.Exec(migration); err != nil {
@@ -72,7 +72,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		}
 	}
 	var version int
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 30 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != latestVersion {
 		t.Fatalf("schema user_version=%d, err=%v", version, err)
 	}
 	before := databaseTables(t, db)
@@ -86,7 +86,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != latestVersion || latestVersion != 30 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != latestVersion {
 		t.Fatalf("opened user_version=%d, latest=%d, err=%v", version, latestVersion, err)
 	}
 	if after := databaseTables(t, s.db); !slices.Equal(after, before) {
@@ -169,7 +169,7 @@ func TestOpenRejectsInvalidFilesystemAndSchema(t *testing.T) {
 func TestMigration029AddsSuccessionProvenanceAndRollsBack(t *testing.T) {
 	s, clock, file := testStore(t)
 	first := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: "S", Cwd: "/repo/w", Worktree: "/repo/w", Source: "hook"})
-	if _, err := s.db.Exec(removeSuccessionProvenanceSchema + "PRAGMA user_version=28"); err != nil {
+	if _, err := s.db.Exec(removeWorktreeScopeSchema + removeSuccessionProvenanceSchema + "PRAGMA user_version=28"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -236,7 +236,7 @@ func TestMigration030AddsProcessHookIndexAndRollsBack(t *testing.T) {
 		Client: "cursor", Host: "host", SessionID: "S-30", Cwd: "/repo/w", Worktree: "/repo/w",
 		Source: "hook", ClientPID: 42, ClientPIDStartMS: 100, SingleSession: true,
 	})
-	if _, err := s.db.Exec(removeProcessHookIndexSchema + "PRAGMA user_version=29"); err != nil {
+	if _, err := s.db.Exec(removeWorktreeScopeSchema + removeProcessHookIndexSchema + "PRAGMA user_version=29"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -332,7 +332,7 @@ var v28Schemas = []string{
 
 func TestRefusesRevertedADR037DatabaseWithoutWritesAndUpgrades028(t *testing.T) {
 	// Genuine v028 upgrade still succeeds cleanly alongside ADR 037 refusal tests.
-	t.Run("genuine v28 upgrades to 30", func(t *testing.T) {
+	t.Run("genuine v28 upgrades to the current schema", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "v28.db")
 		db, err := sql.Open("sqlite", file)
 		if err != nil {
@@ -361,7 +361,7 @@ func TestRefusesRevertedADR037DatabaseWithoutWritesAndUpgrades028(t *testing.T) 
 		t.Run("reverted ADR 037 version "+string(rune('0'+version/10))+string(rune('0'+version%10)), func(t *testing.T) {
 			s, _, file := testStore(t)
 			call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: "S", Cwd: "/repo/w", Worktree: "/repo/w", Source: "hook"})
-			if _, err := s.db.Exec(removeSuccessionProvenanceSchema + "PRAGMA user_version=28"); err != nil {
+			if _, err := s.db.Exec(removeWorktreeScopeSchema + removeSuccessionProvenanceSchema + "PRAGMA user_version=28"); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Close(); err != nil {

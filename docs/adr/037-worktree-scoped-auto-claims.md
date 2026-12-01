@@ -1,12 +1,13 @@
 # ADR 037: Worktree-scoped automatic claims are a repository opt-in
 
-Status: Accepted; implementation reverted from v0.1.14, re-lands with #415
-The v0.1.14 release-gate review found unresolved fail-open and replay defects.
+Status: Accepted. The v0.1.14 implementation was reverted after release review.
+Issue #471 re-lands alternative (a) and adopts the release authority from alternative (b).
 
-Alternative (a), the per-repository `claim.auto_scope` policy, is the chosen design. Alternative (b), a hub-issued parent link that would exempt only one
-coordinator's delegates, stays documented and is not implemented. Amends D10, D12 and ADR 033's
-submodule guard consequence only for a repository that opts in. ADR 003 path identity is
-unchanged, and ADR 033 still decides which repository owns a claim.
+The repository's `claim.auto_scope` controls automatic claim overlap. An independent,
+hub-issued link lets a parent release a consenting delegate's automatic claims. Each
+delegate remains the holder of its own claims. These changes amend D10, D12 and ADR 033
+only for a repository whose owner opts in. ADR 003 still defines path identity, and ADR 033
+still assigns each claim to its file's repository.
 
 ## Context
 
@@ -277,9 +278,10 @@ of an opted-in repository, not only to a coordinator's delegates.
    repository's claims and policy. Under `repository`, the overlap test is unchanged. Under
    `worktree`, only decision 2's exempted pair is non-blocking; every overlapping explicit or
    null-key claim still prevents the rewind. An old event with a null key retains repository-wide
-   replay behaviour within the repository the event names. An event with no repository, or one
-   whose repository is gone, is not rewound: guessing the Execution's repository could wake an
-   edit into a claim the replay did not see, and a missed replay cannot. No claim event or wake
+   replay behaviour within the repository the event names. A legacy event with no repository
+   can rewind only after a conservative case-folded overlap check across all live claims. The
+   original wait may have belonged to a submodule, and its owning repository cannot be recovered
+   from the Execution. An event naming a removed repository is skipped. No claim event or wake
    is an authority input.
 
 10. **Mixed versions fail toward repository-wide behaviour.** Registration and ADR 033 groups
@@ -289,12 +291,16 @@ of an opted-in repository, not only to a coordinator's delegates.
     infers policy from a local file.
 
     An older hub has no setting or administration route and continues repository-wide conflict
-    checks. The schema additions are nullable or have defaults, and Waiter keeps its old primary
-    key, so an older hub can continue its existing inserts and conflict handling on a rolled-back
-    database. It ignores the new columns, writes null keys and does not honour `worktree`. Older
-    guards ignore `advisories`, while real conflicts still arrive in `message`. Moving forward
-    again treats every null row as repository-wide. The narrower behaviour needs the new hub, but
-    mixed clients do not silently weaken the default.
+   checks. Roll back from the pre-deploy backup. An older writer does not maintain the scope,
+   worktree provenance or replay metadata, even where its SQL accepts the new columns. Older
+   guards ignore `advisories` and refuse when `message` describes a real conflict.
+
+   Retry fingerprints preserve the historical request identity for existing clients. Branch and
+   display spelling cannot change a fingerprint carrying a filesystem identity. A replay never
+   renews its claims. Under `worktree`, an authoritative cached refusal or a refusal to honor
+   a stale cached grant must work through the client's supported edit-hook decision contract.
+   A reused positional tool ID is not proof that this is the same edit. Transport failures and
+   hook deadlines retain D3's allow behavior.
 
 11. **The policy and claim locations are visible.** `iris doctor` reports the `claim.auto_scope` in
     force for the checkout it examines. With `worktree`, it says that cross-worktree automatic
@@ -308,6 +314,53 @@ of an opted-in repository, not only to a coordinator's delegates.
     unknown. A null-key or explicit claim is never presented as worktree-scoped merely because its
     holder names a worktree. Console visibility does not grant permission to change the
     owner-only setting.
+
+12. **A delegate's SessionEnd releases its claims in the end transaction.** The exact Execution
+    and generation must end through the existing authenticated SessionEnd route. That transaction
+    already revokes claims of an ended Execution and wakes waiters in their owning repositories.
+    This applies to standalone proxy delegates and native subagents, including an opted-in
+    delegate's automatic claims in another checkout. A duplicate end has no further effect.
+    An unobserved end falls back to normal lease or claim expiry. Ending a parent does not end
+    the delegate or change the delegate's claim lifetime.
+
+    A confirmed commit would need to identify the committed paths, the checkout, and the
+    Execution that owned the edits. The pre-commit guard runs before Git writes a commit and
+    cannot identify the initiating Execution. Shell status can show that a path left the
+    working set, which can also mean a stash or restore. The existing D12 shell release uses
+    that observation where available. Issue #471 defers a separate commit-driven release.
+
+13. **An opted-in delegate may authorize its direct parent to release its automatic claims.**
+    The parent asks the hub to issue an invitation naming a live delegate Execution in the same
+    opted-in repository. The hub issues two independent secrets. The parent keeps the release
+    credential and passes the invitation to the intended delegate through the runner's trusted
+    input. The live delegate accepts the invitation through its own exact Execution binding.
+    A pending invitation expires after five minutes and can be replaced by a new invitation
+    from the same parent to the same delegate. The delegate can accept only one direct parent.
+    Redemption stores the accepted pair in the hub database across a restart. Both links and
+    credentials belong to exact Execution IDs, so a new generation with a new ID needs a new
+    invitation. The hub stores digests of the secrets.
+
+    A release requires the accepted link, the parent's live Execution and generation, and its
+    release credential. The delegate must still have an active Execution. A recovering
+    delegate's claims may be released once the parent reattaches, while the delegate is still
+    within its recovery window. The delegate can still release its own claims. Parent release
+    revokes the delegate's automatic claims only in currently opted-in owning repositories,
+    and runs the ordinary release and waiter notifications in the same transaction. The parent
+    and delegate must still share their opted-in home repository. Explicit claims, other
+    Executions, and repositories using the default policy are outside this authority. Releasing
+    twice without any new grant is harmless. The delegate can acquire claims again on its next
+    edit. Ending or losing either Execution disables the link. Retention removes it with either
+    Execution. A linked delegate remains an independent claim owner and counts against its own
+    limit. The link grants no conflict exemption, inheritance, transitive release, or lease
+    renewal.
+
+    The MCP shim binds each action to the calling Execution and the hub checks the exact pair
+    and the credential. An Execution name, an unsigned parent ID, the native subagent
+    `parent_id`, an envelope's `callerAgentName`, and message bodies grant no release authority.
+    An invitation alone cannot authorize release, and cannot be accepted by any other
+    Execution. D13's OS-user and bearer-token trust boundary still applies. A process that can
+    read the parent's credentials shares its authority, and a runner is responsible for
+    keeping credentials out of agent messages and logs.
 
 ## What this cannot do
 
@@ -374,13 +427,10 @@ touch, and delegates can message or release claims explicitly. Repeated work can
 a claim, and waiting repeatedly spends the idle time this decision addresses. This remains the
 right behaviour for repositories that do not opt in.
 
-**Accepted: (a), the wider, owner-accepted loss.** On 2026-11-23 the per-repository policy is the
-chosen design. It solves the repository's accepted workflow without adding a new identity and
-lifecycle protocol, is visible and reversible, and leaves the default unchanged. Alternative (b)
-remains the documented alternative: the narrower boundary when only one coordinator's delegates
-should be exempt. It preserves protection from other seats, and it should be chosen instead if that
-narrower boundary is required. This ADR does not claim seat-level isolation and does not implement
-(b). Alternative (c) remains the default for a repository that does not opt in.
+**Accepted: (a) for scope and (b) for release authority.** The owner accepts the repository-wide
+trade-off of (a) when opting in. Issue #471 takes the authenticated link from (b) to authorize
+release while keeping the delegate as claim holder. Alternative (c) remains the repository
+default.
 
 ## Consequences
 
@@ -454,3 +504,7 @@ narrower boundary is required. This ADR does not claim seat-level isolation and 
   including edit and commit advisories and the resulting pair of claims. Cover each client's output
   encoding, the store fault driver and console tests, and retain the project's full Go and web
   coverage requirements.
+- Delegate release: use exact SessionEnd and prove automatic claims disappear and wake a blocked
+  waiter. Exercise consent, forged credentials, a different caller, an expired invitation,
+  restart recovery, policy changes, and preservation of explicit claims and claims in default
+  repositories.

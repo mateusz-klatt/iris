@@ -420,9 +420,13 @@ func (r Runner) recordEntries(entries ...Failure) {
 			client = "unknown"
 		}
 		now, event := time.Now().UTC(), boundedLabel(r.EventName)
+		open := r.openLog
+		if open == nil {
+			open = openFailureLog
+		}
 		for _, entry := range entries {
 			entry.Time, entry.Client, entry.Event = now, client, event
-			_ = appendFailure(token, entry)
+			_ = appendFailureOpen(open, token, entry)
 		}
 	}()
 	after := r.logAfter
@@ -440,9 +444,12 @@ func (r Runner) recordEntries(entries ...Failure) {
 // run's entry. Recording is best effort and reports no failure to its caller, and a slow or
 // blocked write never holds the caller longer.
 func Observer(getenv func(string) string, client string) func(string) {
-	return func(text string) {
-		Runner{ClientName: client, EventName: "mcp", Getenv: getenv}.record(stageObserved, text, nil)
-	}
+	return (Runner{ClientName: client, Getenv: getenv}).observe
+}
+
+func (r Runner) observe(text string) {
+	r.EventName = "mcp"
+	r.record(stageObserved, text, nil)
 }
 
 func boundedLabel(label string) string {
@@ -481,6 +488,10 @@ func observedPath(tokenFile string) string {
 }
 
 func appendFailure(tokenFile string, entry Failure) error {
+	return appendFailureOpen(openFailureLog, tokenFile, entry)
+}
+
+func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tokenFile string, entry Failure) error {
 	path := failurePath(tokenFile)
 	if entry.Observed() {
 		path = observedPath(tokenFile)
@@ -493,7 +504,7 @@ func appendFailure(tokenFile string, entry Failure) error {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return errors.New("failure log is not a regular file")
 	}
-	f, err := openFailureLog(path, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := open(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}

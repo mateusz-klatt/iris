@@ -18,9 +18,22 @@ Iris reads the grok process's arguments.
 - A flag Iris does not know, arguments it cannot read, or a hook whose nearest process is not grok
   also mean no request.
 
-The observed log notes each skipped request as `wake not asked: <reason>`. On Linux and Windows
-the terminal check reads grok's own input. On macOS it asks whether the grok process has a
-controlling terminal: Grok starts its hooks without one. Interactive Grok on Windows is unmeasured
+Grok 1.0.92 passes the same Stop fields and native hook environment keys in print and
+interactive mode. A launcher that knows the session is headless can set
+`IRIS_GROK_NO_WAKE=1` for the Grok process, for example:
+
+```sh
+IRIS_GROK_NO_WAKE=1 grok -p "Reply with PONG"
+```
+
+This takes precedence over the local wake marker and suppresses the Stop request without giving
+the model any instructions. Pending mail stays in the inbox. The setting cannot prevent a
+monitor from being started independently or stop one already running.
+
+When the process-based check skips a request, the observed log records `wake not asked: <reason>`.
+On Linux and Windows the terminal check reads Grok's own input. On macOS it checks whether the
+Grok process has a controlling terminal because Grok starts its hooks without one.
+Interactive Grok on Windows is unmeasured
 ([ADR 031](adr/031-wake-only-in-interactive-sessions.md)).
 
 The watch process does not inherit `GROK_SESSION_ID`. The hook records the session id for the

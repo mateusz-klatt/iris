@@ -2,6 +2,7 @@ package hook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -166,6 +167,48 @@ func TestFullSplitShellRechecksEndMarkerAfterSnapshot(t *testing.T) {
 	observations := state.observations()
 	if err != errEndedGeneration || fromGit || hub.reconciles != 0 || len(observations) != 1 || observations[0] != endedProof(marker).Error() { // gitleaks:allow (a test observation token and path, not a credential)
 		t.Fatalf("full split shell used ended G2: err %v, fromGit %t, reconciles %d, observations %v", err, fromGit, hub.reconciles, observations)
+	}
+}
+
+// A full status that returns after the shell budget ran out ends the reconcile on every
+// platform and route: nothing is reconciled and no generation proof is published after the
+// hook has already answered.
+func TestFullShellStopsWhenTheBudgetEndsDuringTheStatus(t *testing.T) {
+	for _, route := range []string{"combined", "split"} {
+		t.Run(route, func(t *testing.T) {
+			m := newFileMemory(t)
+			ev := Event{Client: ClientClaude, SessionID: "s", Kind: KindPreTool, CWD: "/repo", ToolClass: ClassShell}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var hub interface {
+				Hub
+				shellHub
+			}
+			reconciled := func() int { return 0 }
+			switch route {
+			case "combined":
+				h := newOneCallHub()
+				hub, reconciled = h, func() int { return len(*h.sent) + *h.registered }
+			case "split":
+				h := &fullShellOnlyHub{recoveryHub: &recoveryHub{generation: 2}}
+				hub, reconciled = h, func() int { return h.reconciles }
+			}
+			r := Runner{Hub: hub, Memory: m}
+			r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+				cancel()
+				return map[string]string{"a.txt": "??"}, nil
+			}
+			_, fromGit, err := r.shellFull(ctx, hub, ev, gitinfo.Repo{Worktree: "/repo"}, &runState{}, &shellRun{}, "before")
+			if !errors.Is(err, context.Canceled) || fromGit {
+				t.Fatalf("err %v, fromGit %t", err, fromGit)
+			}
+			if n := reconciled(); n != 0 {
+				t.Fatalf("%d hub calls after the budget ended", n)
+			}
+			if got := m.Recall("claude", "s"); got != 0 {
+				t.Fatalf("generation %d published after the budget ended", got)
+			}
+		})
 	}
 }
 

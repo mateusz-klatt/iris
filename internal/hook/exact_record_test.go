@@ -455,7 +455,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mExp := m
 		mExp.mono = func() time.Time {
 			calls++
-			if calls == 9 {
+			if calls == 10 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -471,7 +471,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mExp2 := m
 		mExp2.mono = func() time.Time {
 			calls++
-			if calls == 15 {
+			if calls == 19 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -497,7 +497,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		calls = 0
 		mClean.mono = func() time.Time {
 			calls++
-			if calls == 14 {
+			if calls == 17 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -537,7 +537,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mForgetExp := mForget
 		mForgetExp.mono = func() time.Time {
 			calls++
-			if calls == 8 {
+			if calls == 9 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -556,7 +556,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		calls = 0
 		mForget.mono = func() time.Time {
 			calls++
-			if calls == 9 {
+			if calls == 10 {
 				clock = clock.Add(hookLockBudget)
 			}
 			return clock
@@ -572,15 +572,18 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		if err := os.Chtimes(mPrune.name("claude", "old"), old, old); err != nil {
 			t.Fatal(err)
 		}
-		calls = 0
-		mPrune.mono = func() time.Time {
-			calls++
-			if calls == 6 {
-				clock = clock.Add(hookLockBudget)
+		deadline := clock.Add(hookLockBudget)
+		cutoffRead := false
+		mPrune.now = func() time.Time {
+			if cutoffRead {
+				// The second wall-clock read stamps the granted lock.
+				clock = deadline
 			}
+			cutoffRead = true
 			return clock
 		}
-		if err := mPrune.pruneWithSuccession(clock.Add(hookLockBudget), true, nil); err != nil {
+		mPrune.mono = func() time.Time { return clock }
+		if err := mPrune.pruneWithSuccession(deadline, true, nil); err != nil {
 			t.Fatal(err)
 		}
 		if mPrune.Recall("claude", "old") != 1 {
@@ -808,17 +811,18 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 			t.Fatalf("60ms sync dropped Stop idle update: ok=%v conv=%+v", ok, conv)
 		}
 
-		// Shorter Runner.Deadline caps Antigravity write budget below 1s.
+		// A short outer deadline leaves no time to replace the file after sync.
 		const convShort = "e28a6164-6409-4810-b8ee-df8202a16a0d"
 		stopShort := `{"conversationId":"` + convShort + `","executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
 		syncAntigravityTemp = func(f *os.File) error {
 			time.Sleep(35 * time.Millisecond)
 			return origSync(f)
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
 		_ = (Runner{
 			ClientName:      "antigravity",
 			EventName:       "Stop",
-			Deadline:        20 * time.Millisecond,
 			Stdin:           strings.NewReader(stopShort),
 			PinnedConfigDir: func() (string, error) { return filepath.Dir(tokenPath), nil },
 			Getenv: func(k string) string {
@@ -828,8 +832,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 				return ""
 			},
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
-			after:    func(time.Duration) <-chan time.Time { return nil },
-		}).Run()
+		}).execute(ctx, &runState{})
 		if convShortState, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convShort); ok && convShortState.Idle {
 			t.Fatalf("20ms capped writeBudget recorded idle update past 35ms sync: %+v", convShortState)
 		}
@@ -901,7 +904,10 @@ func TestEndRetirementLifecycleEnablePublishDisableExpireCleanReenable(t *testin
 	token := filepath.Join(t.TempDir(), "hub.token")
 	s := NewSessions(token)
 	s.memory.now = func() time.Time { return clock }
-	s.memory.mono = time.Now
+	// Charge lock retries to the hold budget without charging filesystem or scheduler latency.
+	budgetClock := clock
+	s.memory.mono = func() time.Time { return budgetClock }
+	s.memory.pause = func(d time.Duration) { budgetClock = budgetClock.Add(d) }
 
 	const (
 		client  = "claude"
@@ -933,6 +939,9 @@ func TestEndRetirementLifecycleEnablePublishDisableExpireCleanReenable(t *testin
 
 	// Simulate an ended state leaving both <hash> and .execution present beside .ended=2.
 	if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, clock, clock); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1559,29 +1568,32 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 			_ = os.Chtimes(prefix2+".ended", old, old)
 		}
 		deadline := clock.Add(hookLockBudget)
-		// 1) Initial readEndMarkerDeadline expiry (call 6 inside underLockDeadline).
-		// 2) cleanupExpiredEnd expiry (call 10).
-		// 3) Re-read marker expiry after cleanupExpiredEnd (call 18).
-		// 4) readGenerationDeadline expiry (call 11 when cleanExpired=false).
-		// 5) readExactRecordDeadline expiry (call 14 when cleanExpired=false).
+		// Count deadline checks from the lock timestamp, after acquisition.
 		for _, tc := range []struct {
 			name         string
 			cleanExpired bool
 			expireAtCall int
 		}{
-			{"initial marker", true, 7},
-			{"during cleanup", true, 11},
-			{"post-cleanup reread", true, 21},
-			{"generation read", false, 11},
-			{"execution read", false, 14},
+			{"initial marker", true, 1},
+			{"during cleanup", true, 5},
+			{"post-cleanup reread", true, 15},
+			{"generation read", false, 5},
+			{"execution read", false, 8},
 		} {
 			writeExpired()
 			calls := 0
 			m := s.memory
+			held := false
+			m.now = func() time.Time {
+				held = true
+				return clock
+			}
 			m.mono = func() time.Time {
-				calls++
-				if calls == tc.expireAtCall {
-					return deadline
+				if held {
+					calls++
+					if calls == tc.expireAtCall {
+						return deadline
+					}
 				}
 				return clock
 			}
@@ -1750,7 +1762,7 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		deadline := clock.Add(hookLockBudget)
 		mRace.mono = func() time.Time {
 			calls++
-			if calls == 7 {
+			if calls == 8 {
 				return deadline
 			}
 			return clock

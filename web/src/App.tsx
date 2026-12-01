@@ -26,7 +26,7 @@ import {
   type WatchStatus,
 } from "./api";
 import { DeliveryProblems } from "./DeliveryProblems";
-import { ClaimsPanel } from "./ClaimsPanel";
+import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
 import { DraftBody, DraftReview } from "./DraftReview";
 import { RecipientPicker } from "./RecipientPicker";
 import { useReview } from "./review";
@@ -453,8 +453,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     () => overview?.repositories.filter((repository) => repository.console_access === "rw") ?? [],
     [overview],
   );
-  // A host's context of sessions outside git is no project; its agents and mail stay (ADR 034).
-  const projects = overview?.repositories.filter((repository) => repository.kind !== "outside") ?? [];
   const canSend = !member || writableRepositories.some((repository) => repository.id === repositoryId);
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
@@ -1059,6 +1057,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const composeRecipients = recipientsOf(compose.to);
   const composeSendable = canSend && sendable(compose) && validRecipients(compose);
   const activeAgents = sessions.filter((item) => item.state === "active");
+  const activeRepositoryIds = new Set(activeAgents.map((item) => item.repository_id));
+  // A host's context of sessions outside git is no project; its agents and mail stay (ADR 034).
+  const projects = overview?.repositories.filter((repository) => repository.kind !== "outside") ?? [];
+  const visibleProjects = showInactive ? projects : projects.filter((repository) => activeRepositoryIds.has(repository.id));
+  const projectNameCounts = new Map<string, number>();
+  for (const { name } of projects) {
+    projectNameCounts.set(name, (projectNameCounts.get(name) ?? 0) + 1);
+  }
   const visibleAgents = sessions.filter((item) => (showInactive || item.state === "active") &&
     `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(agentSearch.toLowerCase().trim()));
   const clearThread = () => {
@@ -1328,13 +1334,17 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             </section>
             </div> : null}
             <div hidden={activeView !== "fleet"} className="console-view">
-            <section className="content-grid" aria-label={t("operator.repositories")}>
-              <article className="panel">
+            <div className="fleet-toolbar">
+              <label><input id="iris-fleet-show-inactive" name="fleet_show_inactive" type="checkbox" aria-controls="iris-fleet-repositories iris-fleet-agents" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />{t("console.showInactive")}</label>
+            </div>
+            <div className="content-grid">
+              <section id="iris-fleet-repositories" aria-labelledby="iris-fleet-repositories-title" className="panel">
                 <div className="panel-heading">
-                  <h2>{t("operator.repositories")}</h2>
-                  <span>{t("operator.unread", { count: overview.human_unread })}</span>
+                  <h2 id="iris-fleet-repositories-title">{t("operator.repositories")}</h2>
+                  <span>{visibleProjects.length} / {projects.length}</span>
                 </div>
-                {projects.length === 0 ? <p>{t("operator.none")}</p> : (
+                {projects.length === 0 ? <p>{t("operator.none")}</p> : null}
+                {visibleProjects.length > 0 ? (
                   <table className="stack-table">
                     <caption className="sr-only">{t("operator.repositories")}</caption>
                     <thead>
@@ -1344,23 +1354,25 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       </tr>
                     </thead>
                     <tbody>
-                      {projects.map((repository) => (
+                      {visibleProjects.map((repository) => (
                         <tr key={repository.id}>
-                          <th scope="row">{repository.name}</th>
-                          <td><details className="repository-details"><summary>{t("console.aliases")}</summary><code>{repository.id}</code><ul>{repository.aliases.map((alias) => <li key={alias}>{alias}</li>)}</ul></details></td>
+                          <th scope="row">{repository.name}{projectNameCounts.get(repository.name) !== 1 ? <> · <code>{repository.id}</code></> : null}</th>
+                          <td>
+                            <ClaimScopeLine scope={repository.claim_auto_scope} />
+                            <details className="repository-details"><summary>{t("console.aliases")}</summary><code>{repository.id}</code><ul>{repository.aliases.map((alias) => <li key={alias}>{alias}</li>)}</ul></details>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                )}
-              </article>
-              <article className="panel">
+                ) : null}
+              </section>
+              <section id="iris-fleet-agents" aria-labelledby="iris-fleet-agents-title" className="panel">
                 <div className="panel-heading">
-                  <h2>{t("operator.agents")}</h2>
+                  <h2 id="iris-fleet-agents-title">{t("operator.agents")}</h2>
                 </div>
                 <div className="fleet-toolbar">
                   <label>{t("console.findAgent")}<input id="iris-fleet-search" name="fleet_search" type="search" value={agentSearch} onChange={(event) => setAgentSearch(event.target.value)} /></label>
-                  <label><input id="iris-fleet-show-inactive" name="fleet_show_inactive" type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />{t("console.showInactive")}</label>
                 </div>
                 {visibleAgents.length === 0 ? <p>{t("console.noAgentMatch")}</p> : (
                   <table className="stack-table">
@@ -1392,9 +1404,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     </tbody>
                   </table>
                 )}
-              </article>
-
-            </section>
+              </section>
+            </div>
             </div>
             <div hidden={activeView !== "claims"} className="console-view">
               <ClaimsPanel

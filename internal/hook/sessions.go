@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -43,16 +44,56 @@ func damagedGenerationObservation(path string) string { return DamagedGeneration
 // Sessions shares the hooks' session paths and lock with a wake runner. Only hooks write told
 // state and consume wakes; a runner may read told state to decide whether a wake is still due.
 type Sessions struct {
-	memory    fileMemory
-	tokenPath string
+	memory            fileMemory
+	tokenPath         string
+	recordAfter       func(time.Duration) <-chan time.Time
+	successionEnabled func(context.Context) bool
+	parentAlive       func() bool
+	// openLog opens this recorder's failure and observation logs. Nil uses the process opener.
+	// It is set only while the Sessions is built, so a write cannot race the assignment.
+	openLog func(string, int, os.FileMode) (logFile, error)
 }
 
 // NewSessions locates the session files beside tokenPath without reading the token or creating
-// any files. It uses the same session names as the hooks.
+// any files. It uses the same session names as the hooks. The lock budget uses time.Now, and a
+// slow observation log never holds the caller past the failure-log budget.
 func NewSessions(tokenPath string) *Sessions {
 	return &Sessions{tokenPath: tokenPath, memory: fileMemory{
 		dir: filepath.Join(filepath.Dir(tokenPath), "sessions"), now: time.Now, restrict: config.OwnerOnly,
 	}}
+}
+
+// NewTestSessions is NewSessions with the evidence clock and the observation-log wait fixed
+// before the value is shared. A nil clock is time.Now. A nil record wait is the failure-log
+// budget, the same defaults NewSessions leaves unset. The deadline still bounds retries and
+// waits measured on the clock (ADR 039).
+func NewTestSessions(tokenPath string, clock func() time.Time, recordWait func(time.Duration) <-chan time.Time) *Sessions {
+	s := NewSessions(tokenPath)
+	s.memory.mono = clock
+	s.recordAfter = recordWait
+	return s
+}
+
+// newTestSessionsOpen is NewTestSessions with the log opener fixed before the value is shared.
+func newTestSessionsOpen(tokenPath string, clock func() time.Time, recordWait func(time.Duration) <-chan time.Time, openLog func(string, int, os.FileMode) (logFile, error)) *Sessions {
+	s := NewTestSessions(tokenPath, clock, recordWait)
+	s.openLog = openLog
+	return s
+}
+
+// SetPublicationGuards installs the rechecks AdvanceShimEvidence repeats under the
+// sessions lock. A nil guard fails closed: succession that cannot be confirmed still
+// on, or a parent that cannot be confirmed alive, does not publish a successor.
+func (s *Sessions) SetPublicationGuards(enabled func(context.Context) bool, parentAlive func() bool) {
+	s.successionEnabled = enabled
+	s.parentAlive = parentAlive
+}
+
+// SetLockPause sets the pause between attempts to take the shared sessions lock.
+// A nil pause restores time.Sleep. Tests use it to observe a caller that is waiting
+// while another hold is still open; production leaves it unset.
+func (s *Sessions) SetLockPause(pause func(time.Duration)) {
+	s.memory.pause = pause
 }
 
 // Dir returns the sessions directory containing the shared stable .lock file.
@@ -140,9 +181,22 @@ func (s *Sessions) InspectEvidence(client, session string, deadline time.Time, s
 
 // ObserveBindingRefusal names the file that vetoed a binding or renewal in the local doctor report.
 func (s *Sessions) ObserveBindingRefusal(client, session string, ended bool) {
-	path := s.memory.name(client, session)
 	if ended {
-		s.observeBinding(client, endedProof(path+".ended").Error())
+		s.ObserveRefusal(client, session, ".ended", false)
+		return
+	}
+	s.ObserveRefusal(client, session, "", false)
+}
+
+// ObserveRefusal records the session evidence file that refused binding or renewal.
+func (s *Sessions) ObserveRefusal(client, session, suffix string, damaged bool) {
+	path := s.memory.name(client, session) + suffix
+	if damaged {
+		s.observeBinding(client, damagedGenerationObservation(path))
+		return
+	}
+	if suffix == ".ended" {
+		s.observeBinding(client, endedProof(path).Error())
 		return
 	}
 	s.observeBinding(client, BindingGenerationRefused+" at "+path)
@@ -150,6 +204,11 @@ func (s *Sessions) ObserveBindingRefusal(client, session string, ended bool) {
 
 func (s *Sessions) observeBinding(client, observation string) {
 	env := map[string]string{"IRIS_TOKEN_FILE": s.tokenPath}
-	recorder := Runner{ClientName: client, EventName: "bind", Getenv: func(key string) string { return env[key] }}
+	recorder := Runner{
+		ClientName: client, EventName: "bind",
+		Getenv:   func(key string) string { return env[key] },
+		logAfter: s.recordAfter,
+		openLog:  s.openLog,
+	}
 	recorder.record(stageObserved, observation, nil)
 }

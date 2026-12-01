@@ -113,7 +113,15 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 	// out before the goroutine first runs, and a budget spent at no stage would read as a broken
 	// hook instead of a slow one.
 	state.at("shell repository")
+	// Close shellFinished when the worker returns, including after the parent has already
+	// answered. A test waits there so cleanup cannot race a publish that follows a stalled
+	// breaker write. Production leaves the field nil.
+	finished := r.shellFinished
+	if finished == nil {
+		finished = make(chan struct{})
+	}
 	go func() {
+		defer close(finished)
 		// Keep the same fail-open guarantee as the main hook, including dependency panics.
 		defer func() {
 			if recover() != nil {
@@ -233,7 +241,9 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		r.fullSucceeded(state, repo)
+		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+			return out, false, err
+		}
 		state.at("shell session")
 		out, err = r.reconcileSessionWithAttempt(ctx, state, combined, ev, repo, phase, taken, attempt)
 		// A lost answer may also be an older hub's to a request with no Execution, so the
@@ -252,7 +262,9 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		r.fullSucceeded(state, repo)
+		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+			return out, false, err
+		}
 	}
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 		return out, false, admitErr

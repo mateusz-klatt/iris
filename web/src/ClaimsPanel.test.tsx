@@ -148,4 +148,40 @@ describe("ClaimsPanel", () => {
     expect(screen.getByText("None yet.")).toBeVisible();
     expect(screen.queryByRole("group")).toBeNull();
   });
+
+  it("shows automatic claim scope per project, including an older hub's unknown scope", () => {
+    const projects: Repository[] = [
+      { id: "rp_iris", name: "iris", aliases: [], claim_auto_scope: "repository" },
+      { id: "rp_sample", name: "sample", aliases: [], claim_auto_scope: "worktree" },
+      { id: "rp_old", name: "", aliases: [] },
+    ];
+    render(<ClaimsPanel claims={[]} repositories={projects} revoking={null} onRevoke={vi.fn()} />);
+    const scopes = within(screen.getByRole("region", { name: "Automatic claim scope" }));
+    expect(scopes.getByText("iris · Repository-wide")).toBeVisible();
+    expect(scopes.getByText("sample · Worktree-scoped")).toBeVisible();
+    expect(scopes.getByText(/Overlapping automatic claims in different worktrees are advisory/)).toBeVisible();
+    expect(scopes.getByText("rp_old · Unknown")).toBeVisible();
+  });
+
+  it("omits the automatic claim scope for sessions outside git", () => {
+    const outside: Repository = { id: "rp_outside", name: "outside git on home", aliases: ["outside:home"], kind: "outside", host: "home" };
+    render(<ClaimsPanel claims={[]} repositories={[outside]} revoking={null} onRevoke={vi.fn()} />);
+    expect(screen.queryByRole("region", { name: "Automatic claim scope" })).toBeNull();
+  });
+
+  it("shows each claim's checkout and its current scope, with an unknown location for legacy claims", () => {
+    const projects: Repository[] = [{ ...repositories[0]!, claim_auto_scope: "worktree" }];
+    const listed = [
+      { ...claim(1, "src/api.go", "codex-a", "rp_iris", null), worktree_path: "/wt", branch: "delegate/api", host: "host-a", effective_scope: "worktree" },
+      { ...claim(2, "src/api.go", "codex-b", "rp_iris", null), worktree_path: "/wt", branch: "delegate/web", host: "host-b", effective_scope: "worktree" },
+      { ...claim(3, "README.md", "claude", "rp_iris", null), origin: "explicit", worktree_path: "/wt-explicit", branch: "main", host: "host-a", effective_scope: "repository" },
+      { ...claim(4, "old.go", "claude", "rp_iris", null), effective_scope: "repository" },
+    ];
+    render(<ClaimsPanel claims={listed} repositories={projects} revoking={null} onRevoke={vi.fn()} />);
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Worktree /wt on host-a · Branch delegate/api · Applies in this worktree");
+    expect(items[1]).toHaveTextContent("Worktree /wt on host-b · Branch delegate/web · Applies in this worktree");
+    expect(items[2]).toHaveTextContent("Worktree /wt-explicit · Branch main · Applies across the repository");
+    expect(items[3]).toHaveTextContent("Location unknown · Applies across the repository");
+  });
 });

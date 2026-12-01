@@ -629,6 +629,50 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	}
 }
 
+func TestAntigravityStopArmsAfterSlowSuccessfulSync(t *testing.T) {
+	configDir, tokenPath, getenv := agyTestEnv(t)
+	enableAgyWake(t, configDir)
+	asInteractive(t)
+	const pid, startMS, session = 5500, int64(77000), "conv-slow-sync"
+	originalSync := syncAntigravityTemp
+	t.Cleanup(func() { syncAntigravityTemp = originalSync })
+	var synced bool
+	syncAntigravityTemp = func(f *os.File) error {
+		if !synced {
+			synced = true
+			time.Sleep(antigravityHelperLockBudget + 50*time.Millisecond)
+		}
+		return originalSync(f)
+	}
+
+	out := (Runner{
+		ClientName: "antigravity",
+		EventName:  "Stop",
+		Stdin: agyJSON(t, map[string]any{
+			"conversationId":    session,
+			"fullyIdle":         true,
+			"terminationReason": "NO_TOOL_CALL",
+			"executionNum":      0,
+		}),
+		Getenv: getenv,
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
+		},
+		IrisPath: func() string { return "/usr/local/bin/iris" },
+	}).Run()
+	if out.Exit != 0 || len(out.Stderr) != 0 || !strings.Contains(string(out.Stdout), `"decision":"continue"`) ||
+		!strings.Contains(string(out.Stdout), `watch --client antigravity --wake`) {
+		t.Fatalf("Stop did not arm within its deadline: exit=%d stdout=%q stderr=%q", out.Exit, out.Stdout, out.Stderr)
+	}
+	state, ok := readAntigravityProcFile(antigravityProcFile(filepath.Join(configDir, antigravityHelperDirName), pid, startMS))
+	if !ok || state.CurrentSessionID != session || state.Helper == nil || state.Helper.Status != "arm_requested" || state.Helper.SessionID != session {
+		t.Fatalf("Stop did not persist the arm request: %+v, read=%v", state, ok)
+	}
+	if failures, err := ReadRecentFailures(tokenPath, 10); err != nil || len(failures) != 0 {
+		t.Fatalf("slow successful sync recorded hook failures: %+v, %v", failures, err)
+	}
+}
+
 func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 	configDir, _, getenv := agyTestEnv(t)
 	enableAgyWake(t, configDir)
@@ -670,6 +714,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-1", "transcriptPath": "/tmp/t1.jsonl"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if cur, live := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-1" || live {
 		t.Fatalf("after SessionStart: cur=%q live=%v", cur, live)
@@ -690,6 +736,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor: anc,
 		GOOS:     "windows",
 		IrisPath: func() string { return `C:\Program Files\Iris\iris.exe` },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if !strings.Contains(string(stopOut.Stdout), `"decision":"continue"`) || !strings.Contains(string(stopOut.Stdout), `\"C:\\Program Files\\Iris\\iris.exe\" watch --client antigravity --wake`) {
 		t.Fatalf("Stop continue = %s", stopOut.Stdout)
@@ -712,6 +760,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Getenv:   getenv,
 		Ancestor: anc,
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if string(stopOut2.Stdout) != "{}\n" {
 		t.Fatalf("ignored ask Stop = %s", stopOut2.Stdout)
@@ -730,6 +780,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Getenv:   getenv,
 		Ancestor: anc,
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if string(stopOut3.Stdout) != "{}\n" {
 		t.Fatalf("failed latch Stop = %s", stopOut3.Stdout)
@@ -771,6 +823,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Getenv:   getenv,
 		Ancestor: anc,
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if err := FailAntigravityHelper(configDir, agyPID, agyStart, "conv-1", nil); err != nil {
 		t.Fatal(err)
@@ -793,6 +847,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Getenv:   getenv,
 		Ancestor: anc,
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if string(stopLive.Stdout) != "{}\n" {
 		t.Fatalf("Stop with live helper = %s", stopLive.Stdout)
@@ -805,6 +861,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-1", "transcriptPath": "/tmp/t1b.jsonl"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if cs, _ := ReadAntigravityConvState(configDir, "conv-1"); cs.Idle || cs.TranscriptPath != "/tmp/t1b.jsonl" {
 		t.Fatalf("after PreInvocation = %+v", cs)
@@ -815,6 +873,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-1", "transcriptPath": "/tmp/t1c.jsonl"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if cs, _ := ReadAntigravityConvState(configDir, "conv-1"); cs.TranscriptPath != "/tmp/t1c.jsonl" {
 		t.Fatalf("after PostInvocation = %+v", cs)
@@ -827,6 +887,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-2"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if VerifyAntigravityHelper(configDir, owner1, nil) {
 		t.Fatal("superseded helper still verified after /clear")
@@ -850,6 +912,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Getenv:   getenv,
 		Ancestor: anc,
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if string(staleOut.Stdout) != "{}\n" {
 		t.Fatalf("stale conv-1 Stop = %s", staleOut.Stdout)
@@ -873,6 +937,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		GOOS:     "linux",
 		Ancestor: anc,
 		IrisPath: func() string { return "/opt/my iris/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	if !strings.Contains(string(conv2Stop.Stdout), `'/opt/my iris/iris' watch --client antigravity --wake`) || len(terminated) != 1 || terminated[0] != 6101 {
 		t.Fatalf("conv-2 Stop = %s, terminated=%v", conv2Stop.Stdout, terminated)
@@ -894,6 +960,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		GOOS:     "linux",
 		Ancestor: anc,
 		IrisPath: func() string { return "/opt/my iris/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run()
 	// Next Stop for conv-2 sees failed and allows {}.
 	if out := (Runner{
@@ -910,6 +978,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		GOOS:     "linux",
 		Ancestor: anc,
 		IrisPath: func() string { return "/opt/my iris/iris" },
+		after:    never,
+		logAfter: never,
 	}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("after PostToolUse denial Stop = %s", out.Stdout)
 	}
@@ -922,6 +992,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-1"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if cur, _ := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-1" {
 		t.Fatalf("resumed conv-1 = %q", cur)
@@ -932,6 +1004,8 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-3"}),
 		Getenv:     getenv,
 		Ancestor:   anc,
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	if cur, _ := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-3" {
 		t.Fatalf("unseen conv-3 = %q", cur)

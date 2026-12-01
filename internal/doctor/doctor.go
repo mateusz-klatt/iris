@@ -95,6 +95,9 @@ type Result struct {
 	// Case warns when the repository doctor ran in is case-sensitive at the hub while this
 	// checkout folds case. Empty means there is nothing to warn about, or nothing known.
 	Case string
+	// ClaimScope is the checkout's automatic claim scope, or unknown if the hub cannot report it.
+	// It is empty outside a git checkout.
+	ClaimScope string
 	// LineEndings warns when the repository doctor ran in holds CRLF files that this git reads
 	// as modified, which keeps the shell reconcile past its budget. Empty means nothing to warn
 	// about, or nothing known.
@@ -216,17 +219,19 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		res.HubDetail = joinDetail(res.HubDetail, "failure log: "+err.Error())
 	}
 	for i := range res.Report.Clients {
-		applyVersion(&res.Report.Clients[i])
+		row := &res.Report.Clients[i]
+		applyVersion(row)
+		applyCursorExecutorObservation(row, opt.Layout)
 	}
 	res.Guard = guardLine(ctx, opt.Dir)
+	res.Case, res.ClaimScope = repositoryPolicyLines(ctx, hubURL, token, res.Report.Host, opt.Dir, opt.HTTP, probe.up && probe.tokenOK)
 	res.LineEndings = lineEndingsLine(ctx, opt.Dir)
 	res.Scope = scopeReport(tokenFile, opt.Now())
 	res.Wake = wakeReport(opt.Layout, tokenFile, opt.Now())
 	res.KimiWake = kimiWakeReport(opt.Layout, opt.Now())
 	var seen map[string]string // nil when doctor could not ask the hub
 	if probe.up && probe.tokenOK {
-		res.Case = caseLine(ctx, hubURL, token, opt.host(), opt.Dir, opt.HTTP)
-		seen = lastHooks(ctx, hubURL, token, opt.host(), opt.HTTP)
+		seen = lastHooks(ctx, hubURL, token, res.Report.Host, opt.HTTP)
 		for i := range res.Report.Clients {
 			res.Report.Clients[i].LastHookAt = seen[res.Report.Clients[i].Client]
 		}
@@ -329,6 +334,9 @@ func (r Result) Format() string {
 	}
 	if r.Case != "" {
 		fmt.Fprintf(&b, "case policy: %s\n", r.Case)
+	}
+	if r.ClaimScope != "" {
+		fmt.Fprintf(&b, "claim auto scope: %s\n", r.ClaimScope)
 	}
 	if r.Guard != "" {
 		fmt.Fprintf(&b, "pre-commit guard: %s\n", r.Guard)
@@ -462,7 +470,8 @@ func checkClient(ctx context.Context, opt Options, c integrate.Client) (row Clie
 // says nothing about whether the client is protected now.
 const failureWindow = 24 * time.Hour
 
-const cursorClaudeCrossLoadWarning = "warning: Cursor cross-loads the Claude Code plugin. For one project, `agent mcp disable plugin-iris-iris` (~/.cursor/projects/<project>/mcp-disabled.json) is the only control. Iris cannot stop Cursor from spawning the plugin's processes."
+const cursorClaudeHookWarning = "warning: Cursor ran Claude Code hooks. Iris skipped their work and cannot prevent Cursor from launching them."
+const cursorClaudeMCPWarning = "warning: Cursor cross-loads the Claude Code plugin's MCP server. `agent mcp disable plugin-iris-iris` (~/.cursor/projects/<project>/mcp-disabled.json) disables that server for one project. Iris cannot prevent Cursor from launching plugin processes."
 
 // slowLimit is how many over-budget shell reconciliations in failureWindow a client can have
 // before doctor says so. One is a cold cache; many mean changes routinely go unclaimed.
@@ -627,8 +636,13 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			if seen[hook.EndedGenerationRefused]+seen[hook.BindingGenerationRefused] > 0 || otherDamage[row.Client] {
 				row.Detail = joinDetail(row.Detail, "start a new client session to obtain fresh proof. To resume this session, verify the configured hub and its session history before archiving any named file. Keep the end marker while it protects against a backup of the ended session")
 			}
-			if row.Client == integrate.Claude && (seen[binding.ClientMismatchObservation(integrate.Claude, integrate.Cursor)] > 0 || seen["cross-load: ran in a session of cursor"] > 0) {
-				row.Detail = joinDetail(row.Detail, cursorClaudeCrossLoadWarning)
+			if row.Client == integrate.Claude {
+				if seen["cross-load: ran in a session of cursor"] > 0 {
+					row.Detail = joinDetail(row.Detail, cursorClaudeHookWarning)
+				}
+				if seen[binding.ClientMismatchObservation(integrate.Claude, integrate.Cursor)] > 0 {
+					row.Detail = joinDetail(row.Detail, cursorClaudeMCPWarning)
+				}
 			}
 		}
 		if markers := markerDamage[row.Client]; len(markers) > 0 {
@@ -1046,33 +1060,45 @@ func lastHooks(ctx context.Context, base, token, host string, hc *http.Client) m
 	return out.Clients
 }
 
-// caseLine is ADR 003's warning. Claims fold case in every repository unless it opts out as
-// sensitive. A checkout where git sets core.ignorecase, as on a default macOS or Windows
-// volume, cannot hold two paths that differ only by case, so in a sensitive repository a claim
-// on a.go would not stop an edit of A.GO from here. Asking the hub uses the guard's check,
-// which, like a commit, may register a repository the hub has not seen.
-func caseLine(ctx context.Context, base, token, host, dir string, hc *http.Client) string {
+// repositoryPolicyLines reports ADR 003's case warning and ADR 037's claim scope
+// using the same guard check. Like a commit, that check can register a repository.
+func repositoryPolicyLines(ctx context.Context, base, token, host, dir string, hc *http.Client, authenticated bool) (caseWarning, claimScope string) {
 	if dir == "" {
 		dir = "."
 	}
 	repo, err := gitinfo.Find(dir)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	if folds, _ := repo.ConfigValue("core", "ignorecase"); !strings.EqualFold(folds, "true") {
-		return ""
+	if !authenticated {
+		return "", claimScopeText("")
 	}
 	body, _ := json.Marshal(hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Paths: []string{}})
 	res, err := hubRequest(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/guard/check", token, bytes.NewReader(body), hc)
 	if err != nil {
-		return ""
+		return "", claimScopeText("")
 	}
 	defer func() { _ = res.Body.Close() }()
 	var out hubclient.CheckResponse
-	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&out) != nil || out.CasePolicy != "sensitive" {
-		return ""
+	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&out) != nil {
+		return "", claimScopeText("")
 	}
-	return "this repository is case-sensitive at the hub, but this checkout folds case (core.ignorecase), so a claim on a.go does not stop an edit of A.GO here"
+	folds, _ := repo.ConfigValue("core", "ignorecase")
+	if out.CasePolicy == "sensitive" && strings.EqualFold(folds, "true") {
+		caseWarning = "this repository is case-sensitive at the hub, but this checkout folds case (core.ignorecase), so a claim on a.go does not stop an edit of A.GO here"
+	}
+	return caseWarning, claimScopeText(out.ClaimAutoScope)
+}
+
+func claimScopeText(scope string) string {
+	switch scope {
+	case "repository":
+		return "repository. Automatic claims apply across every worktree and branch."
+	case "worktree":
+		return "worktree. Cross-worktree automatic overlaps with known checkout identities are advisory for every participant. Those edits can still collide in a shared filesystem or at rebase or merge. Explicit claims and claims without a worktree key apply repository-wide."
+	default:
+		return "unknown. The hub did not report claim.auto_scope for this checkout."
+	}
 }
 
 // lineEndingsLine names a worktree where this git reads many tracked files as modified only

@@ -18,11 +18,11 @@ import (
 
 type mcpWakeWorker interface{ Run(context.Context) }
 
-// These boundaries keep stdio transport and the optional worker's lifetime independently
-// observable. The normal command uses the real MCP transport and wake runner.
+// These boundaries let tests control stdio transport, evidence timing and the optional worker.
 var mcpStdioTransport = func() mcp.Transport { return &mcp.StdioTransport{} }
 var mcpObserver = hook.Observer
 var mcpAncestor = binding.AncestorFor
+var newBindingSessions = hook.NewSessions
 var newMCPWakeWorker = func(resolver *binding.Resolver, sessions *hook.Sessions, version func() string, observe func(string)) mcpWakeWorker {
 	return wake.New(resolver, sessions, version, observe)
 }
@@ -63,6 +63,8 @@ func runMCP(args []string) error {
 	config := hubclient.NewConfig()
 	resolver := binding.New(&hubclient.Client{Config: config}, *client)
 	resolver.Ancestor = mcpAncestor(*client)
+	resolver.SuccessionEnabled = config.SuccessionEnabledContext
+	resolver.ParentAlive = parent.Alive
 	// What a tool call's ids show goes to the log doctor reads, within a hook's small budget.
 	// Pin the resolved token path so long-lived observations never re-read client.json.
 	observeEnv := map[string]string{"IRIS_TOKEN_FILE": config.TokenFile}
@@ -92,8 +94,14 @@ func bindingSessions(resolver *binding.Resolver, config hubclient.Resolved) (*ho
 	if err != nil {
 		return nil, err
 	}
-	sessions := hook.NewSessions(tokenPath)
+	sessions := newBindingSessions(tokenPath)
+	connectBindingSessions(resolver, sessions)
+	return sessions, nil
+}
+
+func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions) {
+	sessions.SetPublicationGuards(resolver.SuccessionObserved, resolver.ParentAlive)
+	resolver.Evidence = sessions
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
-	return sessions, nil
 }

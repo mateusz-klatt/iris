@@ -67,6 +67,9 @@ func TestAPartialIntegrationNeedsAHuman(t *testing.T) {
 	}
 	row := doctorRow(t, layout, integrate.Cursor)
 	want := "configuration differs from what iris integrate installs (" + filepath.Join("~", ".cursor", "hooks.json") + "): run iris integrate cursor"
+	if layout.OS() == "windows" {
+		want = joinDetail(want, cursorBashNotObserved)
+	}
 	if row.Status != StatusNeedsHuman || row.Detail != want {
 		t.Fatalf("%+v", row)
 	}

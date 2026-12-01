@@ -235,9 +235,12 @@ func argvEvent(client, file string) string {
 			return "UserPromptSubmit"
 		}
 	case "cursor":
+		if event, ok := strings.CutPrefix(name, "claude-settings-"); ok {
+			return strings.TrimSuffix(event, "-windows")
+		}
 		// claude-plugin-SessionStart.json is the --event the cross-loaded command
 		// was given. The payload's own hook_event_name is Cursor's sessionStart.
-		return strings.TrimPrefix(name, "claude-plugin-")
+		return strings.TrimSuffix(strings.TrimPrefix(name, "claude-plugin-"), "-windows")
 	default:
 		if i := strings.IndexByte(name, '-'); i > 0 {
 			return name[:i]
@@ -259,16 +262,21 @@ const (
 	grokChild           = "01a1add0-f889-76d3-9b16-1775afd996e6"
 	grokShell           = "01a1add0-8fa6-7132-9db2-85ef40676904"
 	grokMain            = "01a1add1-712e-7e22-a2a9-97ad1e9005b9"
+	grokDarwinCWD       = "/private/tmp/iris-grok-483.BiZL9F/work"
 	agySession          = "4d437c2d-a30c-4479-bc04-0c09ca6ebdc5"
 	agyWakeSession      = "ed1e2ecb-6339-4f6c-8851-9d2aad1bbb08"
 	agyWakeProj         = "/tmp/agy-fixture-capture/project"
 	// Captured from Antigravity 1.5.16 on Linux/WSL on 2026-11-25 for built-in tool classification.
-	agyBuiltinsSession   = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
-	agyManageTaskSession = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
-	cursorSession        = "<SESSION_OR_TOOL_ID>"
-	cursorPluginSession  = "00000000-0000-4000-8000-000000000001"
-	cursorPluginRoot     = "/home/user/tmp/cursor-cap/proj"
-	proj                 = "/workspace/project"
+	agyBuiltinsSession    = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
+	agyManageTaskSession  = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
+	cursorSession         = "<SESSION_OR_TOOL_ID>"
+	cursorPluginSession   = "00000000-0000-4000-8000-000000000001"
+	cursorPluginRoot      = "/home/user/tmp/cursor-cap/proj"
+	cursorSettingsRoot    = `D:\iris-502-scratch\baseline-settings-matcher\repo`
+	cursorSettingsPath    = cursorSettingsRoot + `\iris-502-probe.txt`
+	cursorSettingsSession = "f7e262f6-19b1-464f-8266-598c22dbce78"
+	cursorSettingsCall    = "call-2f0ec5a2-4e81-4170-ac04-8535052d7c45-0\nfc_4820d71b-5f7d-489c-8312-ae5a6a5cbbfd_0"
+	proj                  = "/workspace/project"
 	// Captured from Claude Code 2.1.319 on Windows 11, where the PowerShell tool exists.
 	claudeWindowsSession = "a2a33065-7989-4987-bb5f-8f6866658a25"
 	projWindows          = `C:\workspace\project`
@@ -391,12 +399,17 @@ var fixtureWant = map[string]decoded{
 	"cursor/postToolUse.json":          {kind: KindPostTool, session: cursorSession, cwd: proj, tool: "Read", class: ClassRead, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
 	"cursor/postToolUseFailure.json":   {kind: KindPostToolFailure, session: cursorSession, cwd: proj, tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
 	"cursor/preToolUse.json":           {kind: KindPreTool, session: cursorSession, cwd: proj, tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
+	"cursor/preToolUse-windows.json":   {kind: KindPreTool, session: "2c8ca987-d68f-4bb5-a4f1-897026e2bf7b", cwd: `C:\Users\user\projects\iris-hook-probe`, tool: "Write", class: ClassEdit, paths: []string{`C:\Users\user\projects\iris-hook-probe\pshard.txt`}, call: "call-16e6d7d5-9b6e-408e-9594-1e8bf7ef1404-0\nfc_b4788040-a840-4dc8-b90c-bd31dab5321b_0"},
 	"cursor/sessionEnd.json":           {kind: KindSessionEnd, session: cursorSession, cwd: proj},
 	"cursor/sessionStart.json":         {kind: KindSessionStart, session: cursorSession, cwd: proj},
 	// cursor-agent 2026.11.22-e9042b2, Iris Claude plugin hook. See claude-plugin-README.md.
-	"cursor/claude-plugin-SessionEnd.json":   {kind: KindSessionEnd, session: cursorPluginSession, cwd: cursorPluginRoot},
-	"cursor/claude-plugin-SessionStart.json": {kind: KindSessionStart, session: cursorPluginSession, cwd: cursorPluginRoot},
-	"cursor/stop.json":                       {kind: KindStop, session: "c07cffe8-203b-4517-8ece-6dd9f9c8f162", cwd: proj},
+	"cursor/claude-plugin-SessionEnd.json":             {kind: KindSessionEnd, session: cursorPluginSession, cwd: cursorPluginRoot},
+	"cursor/claude-plugin-SessionStart.json":           {kind: KindSessionStart, session: cursorPluginSession, cwd: cursorPluginRoot},
+	"cursor/claude-settings-SessionStart-windows.json": {kind: KindSessionStart, session: cursorSettingsSession, cwd: cursorSettingsRoot},
+	"cursor/claude-settings-PreToolUse-windows.json":   {kind: KindPreTool, session: cursorSettingsSession, cwd: cursorSettingsRoot, tool: "Write", class: ClassEdit, paths: []string{cursorSettingsPath}, call: cursorSettingsCall},
+	"cursor/claude-settings-PostToolUse-windows.json":  {kind: KindPostTool, session: cursorSettingsSession, cwd: cursorSettingsRoot, tool: "Write", class: ClassEdit, paths: []string{cursorSettingsPath}, call: cursorSettingsCall},
+	"cursor/claude-settings-SessionEnd-windows.json":   {kind: KindSessionEnd, session: cursorSettingsSession, cwd: cursorSettingsRoot},
+	"cursor/stop.json": {kind: KindStop, session: "c07cffe8-203b-4517-8ece-6dd9f9c8f162", cwd: proj},
 
 	"grok/PostToolUse-iris__send.json":    {kind: KindPostTool, session: grokToolsSession, cwd: proj, tool: "iris__send", class: ClassMCP, call: "call-270eacc8-a682-4451-9795-1eab4250b5d2-3"},
 	"grok/PostToolUse-list_dir.json":      {kind: KindPostTool, session: grokToolsSession, cwd: proj, tool: "list_dir", class: ClassRead, paths: []string{"/workspace/project/docs/adr"}, call: "call-e7aebd4c-045a-42e7-aa20-cec6afea3f49-1"},
@@ -414,6 +427,8 @@ var fixtureWant = map[string]decoded{
 	"grok/SessionEnd-subagent.json":       {kind: KindSessionEnd, session: grokChild, cwd: proj},
 	"grok/SessionEnd.json":                {kind: KindSessionEnd, session: grokMain, cwd: proj},
 	"grok/SessionStart.json":              {kind: KindSessionStart, session: grokMain, cwd: proj},
+	"grok/Stop-interactive.json":          {kind: KindStop, session: "01a22ccf-3af8-7520-bd02-2da756b02049", cwd: grokDarwinCWD},
+	"grok/Stop-print.json":                {kind: KindStop, session: "01a22cd0-63d7-7761-ac25-722315db4696", cwd: grokDarwinCWD},
 	"grok/Stop-shutdown.json":             {kind: KindStop, session: grokMain, cwd: proj},
 	"grok/Stop.json":                      {kind: KindStop, session: grokMain, cwd: proj},
 	"grok/SubagentStart.json":             {kind: KindSubagentStart, session: grokChild, parent: grokParent, cwd: proj},

@@ -101,6 +101,24 @@ bind and heartbeat answer of its Execution, carries `"outside_git":true`. An act
 its record whichever route reattaches it. A hub from before this route answers `not_found` with
 "unknown API route" (ADR 034).
 
+Set `IRIS_EPHEMERAL=1` in a client's environment before starting a throwaway checkout session.
+Only the exact value `1` enables the option. With it, `iris hook` and MCP fallback registration
+skip checkout discovery and register the new session as `outside git on <host>` on
+`POST /v1/sessions/outside`. With any other value or when unset, both use their usual checkout
+discovery. The hook leaves edits and shell changes unclaimed. This is advisory coordination.
+It cannot move an active Execution or prevent other tools from registering a checkout. A hub
+without the outside route leaves the opted-in session unregistered.
+Bridges such as claude-delegator and proxenos are expected to set the option for throwaway checkouts.
+
+If you already integrated Codex, Cursor or Copilot, re-run `iris integrate <client>` before
+starting a new session so the MCP server receives the variable. Claude Code, Grok, Antigravity
+and local Kimi stdio servers use the environment they inherit from the client.
+[MCP environment forwarding](architecture.md#d14-install-experience)
+
+`iris doctor --live` drops any inherited `IRIS_EPHEMERAL` because the check needs a hook
+registration, a granted claim and the MCP response for the same scratch repository. The test
+uses a temporary loopback hub that is discarded after each run.
+
 For recovery after a hub restart, reattach with the same `session_id` and the last returned
 `generation`. A recovering session without that generation returns `lost`; an expired
 generation cannot be reattached. `generation:0` starts or resumes a non-recovering session.
@@ -202,13 +220,11 @@ a separate follow-up call. A combined shell reconcile runs on the hub before the
 an older hub can commit before the client discards a vetoed reply. An old hook that omits the floor
 cannot be protected server-side.
 
-A shim or `iris watch` that retains the binding reattaches by heartbeat: a heartbeat with the
-current generation does the same work during the recovery window and returns the same response.
-This can keep an idle session attached without a hook. A shim binds on its first tool call;
-without a binding it has no generation to send. A heartbeat that confirms loss drops that
-binding and never renews that Execution again. Codex id-mode sub-agent and foreign-session
-lookups keep no binding and renew nothing. After the window the heartbeat returns `lost`, and
-the session needs a new generation.
+A shim or `iris watch` that retains the binding can reattach by heartbeat with the current
+generation during the recovery window. An opted process-bound shim uses registration with
+its client process tuple. This can keep an idle session attached without a hook. A heartbeat
+that confirms loss drops that binding. Codex id-mode sub-agent and foreign-session lookups
+keep no binding and renew nothing. After the window the session needs a new generation.
 
 `POST /v1/bind` resolves a stdio MCP process to an Execution, following D6.
 
@@ -256,6 +272,15 @@ omitting `hook_seen` and provenance so v0.1.15 resolvers retain their existing D
 resumed only when the heartbeat sends both `"source":"shim"` and `"succession_proof":true`; `hook`
 and `watch` heartbeats cannot satisfy that check and return `lost`.
 
+An opted shim that bound by client process sends `?process_bound=true` with its heartbeat.
+The hub renews a live Execution and refuses recovery with `409 lost`. The shim reattaches via
+`POST /v1/sessions?process_bound=true` with a positive generation, `source:"shim"` and the
+client process tuple. The hub checks hook registration, the tuple and retained supersession
+history before renewing or resuming the Execution. Both shim and hub need this protocol
+support for the process check to apply across a restart. Codex shims never send the query,
+and the hub ignores it for Codex Executions, so a Codex Execution recovers through the plain
+heartbeat.
+
 `POST /v1/executions/{id}/end` is a best-effort end of session. It takes `{"generation":1}`. With
 `"hand_over":"ex_..."` it first moves the Execution's agent's unacknowledged deliveries to the agent
 of that live Execution and wakes it, each moved delivery asking for attention again. A message the
@@ -285,9 +310,9 @@ accept the remembered generation before the persisted 120 s recovery deadline:
 | A prompt on Claude Code, Codex, Copilot or Kimi; Antigravity's `PreInvocation` | Registers with remembered proof. Cursor and Grok prompts do not register. |
 | A recognized pre-edit hook with paths inside the worktree | Registers before touching the paths. The edit is refused if recovery proof is missing. |
 | A shell reconcile | Can register with proof. A command is not a reliable recovery action: a budget spent before registration reaches the hub leaves the session recovering. Registration may already have succeeded before a later timeout. ADR 018's breaker changes later hooks' scope; it does not register in the background. |
-| A heartbeat from a shim or `iris watch` retaining the binding | Reattaches with its generation on periodic ticks, immediately on an MCP tool-call refresh after `lost`, and immediately on `iris watch` reconnect or `reset`. Codex id-mode sub-agent lookups never renew. |
+| A heartbeat from a shim or `iris watch` retaining the binding | Can reattach with its generation on periodic ticks, tool-call refresh, and watch reconnect or reset. An opted process-bound shim reattaches by positive-generation registration after the hub refuses recovery. Codex id-mode sub-agent lookups never renew. |
 | An unbound shim's heartbeat tick (ADR 027) | Looks the session up as a call without a handle would, and if `unbound` may send a reattach-only registration (`source: "shim"`, `generation > 0`) from hook generation memory for a positively identified, hook-registered session. It never registers with `generation = 0`, never binds by a handle and never binds one found lost. Not for Codex, a process in id mode or `iris watch`. |
-| Another MCP call | A bound shim immediately heartbeats on a `lost` refresh and retries `/v1/bind`. An unbound shim (including a Codex id-mode root, excluding sub-agents) may reattach a recovering, hook-registered session using hook generation memory (`generation > 0`), never falling back to `generation = 0` on missing, malformed or mismatched memory. Primary `whoami` also heartbeats after a successful bind. |
+| Another MCP call | A bound shim responds to a `lost` refresh by renewing and confirming the pair, or by registering with a process tuple for an opted process binding. An unbound shim, including a Codex id-mode root, may reattach a recovering hook-registered session using positive-generation hook evidence. Recovery refusals stop the attempt. Primary `whoami` renews the resolved pair after a successful bind. |
 | Waiting past the deadline or `SessionEnd` | Loses or ends the old Execution and its reservations. `ended` stays terminal; neither `iris mcp` nor `iris watch` can revive an expired or ended generation. A later registering hook must obtain a new generation. |
 
 Resume the session owning the Execution to fire its enabled `SessionStart` hook, or submit a
@@ -402,7 +427,42 @@ server places an explicit claim's path.
 `POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. An optional `token` validates the complete stream/epoch fence returned
 by explicit claim creation. Generation and ownership are always checked.
 
-`GET /v1/claims?repository_id=...` lists live claims.
+`GET /v1/claims?repository_id=...` lists live claims. Each row has `fence`, `path`, `kind`,
+`holder`, `origin`, `expires_at`, and the claim's own checkout as `worktree_path`, `branch` and
+`host` (ADR 037). An empty string means that fact was not recorded. A legacy row therefore shows
+an unknown location; the hub does not copy the holder's current checkout into it. `effective_scope`
+is `worktree` only when the repository's `claim.auto_scope` is `worktree`, the origin is `auto`
+and the claim's worktree key is set. Otherwise it is `repository`: an explicit claim stays
+repository-wide even with a display path, and so does a null-key claim. The key itself is not
+returned. The same fields are on each claim in `GET /v1/ui/overview`.
+
+
+### Delegate claim release
+
+All three operations require the caller's `execution_id`, positive `generation`, and the normal
+hub bearer. The parent and delegate must share a repository with `claim_auto_scope: worktree`.
+
+| Route | Additional fields | Result |
+| --- | --- | --- |
+| `POST /v1/claims/delegates/invite` | `delegate_execution_id` | Separate `invitation` and `release_credential`, with the pending invitation's `expires_at` |
+| `POST /v1/claims/delegates/accept` | `token` with the invitation | `parent_execution_id` |
+| `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
+
+The parent keeps the release credential and shares only the invitation through trusted runner
+input. A pending invitation expires after five minutes. The delegate accepts from its own live
+Execution. Only the accepted direct parent with that pair's release credential may release. The
+hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
+policy. A new Execution needs its own invitation. An accepted link survives a hub restart within
+the normal Execution recovery window.
+
+Release revokes the delegate's automatic claims in currently opted-in owning repositories and
+wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
+`invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
+the caller's IDs from its usual binding. An older hub reports `not_found` for the added routes.
+
+An exact `POST /v1/executions/{id}/end` revokes the ended Execution's claims and wakes its waiters
+in the same transaction. The guard only checks staged paths. A separate commit-driven release
+requires reliable observation of the commit, checkout and owning Execution, and is deferred.
 
 ## Messages
 
@@ -888,13 +948,19 @@ It is presentation metadata, not authorization supplied by the browser. Member
 queries remain scoped by current grants in the store transaction.
 
 ```json
-{"repositories":[{"id":"rp_...","name":"iris","aliases":["..."],"kind":"repository"}],
+{"repositories":[{"id":"rp_...","name":"iris","aliases":["..."],"kind":"repository","claim_auto_scope":"repository"}],
  "agents":[{"id":"ag_...","name":"...","client":"claude","host":"...","repository_id":"rp_...",
             "worktree":"...","branch":"main","state":"active","last_seen":"...","hook_seen":"...","watch_seen":"...","unread":0}],
  "claims":[{"fence":1,"repository_id":"rp_...","path":"...","kind":"exact","holder":"...",
-            "origin":"auto","expires_at":"..."}],
+            "origin":"auto","expires_at":"...","worktree_path":"...","branch":"main","host":"...",
+            "effective_scope":"repository"}],
  "human_unread":0}
 ```
+
+A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
+sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
+the fields described under `GET /v1/claims`. The console shows the policy and each claim's
+checkout. It does not change the setting; only the owner token does.
 
 Each agent's `last_seen`, `hook_seen` and `watch_seen` come from its latest Execution on the hub
 (`null` when never observed). The console's Fleet → Agents table shows these per-session liveness
@@ -1025,10 +1091,22 @@ one ask for a single more, which starts when it ends and no sooner than two seco
 `root_commit` and repository-relative `paths`. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
-the commit (ADR 032). The response contains `message` and `conflicts`; a nonempty message means a
-live claim overlaps a path in another host/worktree. Repository case policy and
+the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy` and `claim_auto_scope`
+(`repository` or `worktree`, ADR 037). `claim_auto_scope` is always present. A hub from
+before that field omits it, and `iris doctor` then says the scope is unknown. A nonempty
+message means a live claim overlaps a path in another host/worktree. Repository case policy and
 prefix boundaries apply. Same-worktree claims are excluded. Git's staged rename
 source and destination are both checked by the CLI.
+
+Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
+worktree keys leaves `message` empty and returns `advisories`. Each advisory has `path`, `holder`,
+`worktree`, `branch`, `repository_id` and `fence`. `advisories` is omitted when there are none.
+An advisory allows the commit: the overlap can meet in one filesystem or at rebase or merge, and
+it does not make concurrent edits safe or prove the edits are disjoint. A real conflict still
+fills `message` and `conflicts`; advisories do not weaken that refusal. `iris guard` prints
+advisories to standard error and exits successfully. An older guard that reads only `message`
+allows the same commit without printing them. Shell reconciliation uses the same classification
+and includes advisories in `message` alongside any conflict or claim-limit warning.
 
 This endpoint identifies a checkout, not the committing session. Session or Execution fields
 do not exempt claims in another worktree. Each conflict includes the holder's `branch`,
@@ -1133,6 +1211,17 @@ rotated through its file rather than this API.
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
+
+## Claim scope
+
+`POST /v1/admin/policy` takes `{"repository_id":"...","claim_auto_scope":"repository"}` or
+`"worktree"` (ADR 037). Only the owner token may call it. It stores `claim.auto_scope` on that
+repository and does not rewrite existing claims. Later checks, claim lists and the overview read
+the new value. The response is `{"repository_id":"...","claim_auto_scope":"worktree"}`. Any other
+value is `bad_request` (400). An unknown repository is `not_found` (404). A host token or a console
+account gets `forbidden` (403). `iris admin policy --repository <id> --claim-auto-scope
+repository|worktree` prints the response. A hook payload, a message body and a coordination
+envelope are not inputs to this value.
 
 ## Removing aliases
 

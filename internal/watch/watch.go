@@ -35,6 +35,10 @@ func Stopped(w io.Writer, reason string) error {
 // heartbeat ever runs to confirm it.
 const recoveryGrace = 150 * time.Second
 
+// replacementGrace allows a hook one lease interval to replace a lost generation
+// before the monitor spends a model turn announcing the gap.
+const replacementGrace = time.Minute
+
 // diagnosticDelay leaves hooks time to register a replacement before another model turn.
 const diagnosticDelay = time.Minute
 
@@ -194,7 +198,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		base = time.Second
 	}
 	delay := base
-	var lostSince time.Time
+	var lostSince, replaceBy time.Time
+	noteLoss := func() {
+		if replaceBy.IsZero() && r.Resolver.Lost() {
+			replaceBy = r.now().Add(replacementGrace)
+		}
+	}
 	// current is the Execution the monitor follows. A fresh bind after a loss gives another,
 	// which is followed from its own cursor; stopped says the loss was announced, so the
 	// resumption is too.
@@ -207,6 +216,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			// soon as connectivity returns, without reviving any terminal Execution.
 			err = r.Resolver.Heartbeat(ctx, "watch")
 		}
+		noteLoss()
 		if err == nil || binding.IsCode(err, "lost") {
 			call, cancel := context.WithTimeout(ctx, 5*time.Second)
 			b, err = r.Resolver.Resolve(call, "")
@@ -214,38 +224,43 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		bindErr := err
 		r.opened = time.Time{}
-		if err == nil && b.ExecutionID != current {
-			if current != "" {
-				cursor, stream, r.acked, r.ackedStream = 0, "", 0, ""
-			}
-			current = b.ExecutionID
-			if r.stopped {
-				if _, werr := fmt.Fprintln(r.Output, "Iris: notifications resumed."); werr != nil {
-					return outputError{werr}
-				}
-				r.stopped = false
+		// A bind that succeeded on this poll is the replacement, even on the deadline itself.
+		if err != nil && !replaceBy.IsZero() && !r.stopped && !r.now().Before(replaceBy) {
+			if err := r.sayLost(); err != nil {
+				return err
 			}
 		}
 		if err == nil {
+			replaceBy = time.Time{}
+			if b.ExecutionID != current {
+				if current != "" {
+					cursor, stream, r.acked, r.ackedStream = 0, "", 0, ""
+				}
+				current = b.ExecutionID
+				if r.stopped {
+					if _, werr := fmt.Fprintln(r.Output, "Iris: notifications resumed."); werr != nil {
+						return outputError{werr}
+					}
+					r.stopped = false
+				}
+			}
 			err = r.connect(ctx, b, &cursor, &stream, coalesce)
 		}
 		if errors.As(err, new(outputError)) {
 			return err
 		}
+		noteLoss()
 		if !r.opened.IsZero() && r.now().Sub(r.opened) >= maxBackoff {
 			delay = base
 		}
-		// A lost answer from the stream or a bind can be a session still recovering after a
-		// hub restart, so it is retried like any other failure. Once the heartbeat confirms
-		// the loss, or lost answers outlast the recovery window, the monitor says once that
-		// notifications have stopped, and keeps trying a fresh bind (D9): a monitor that
-		// exits is not restarted, and the session would go deaf.
-		if binding.IsCode(err, "lost") {
+		// A lost answer without heartbeat confirmation can be hub restart recovery.
+		// Keep its separate recovery window for a monitor that cannot confirm a loss.
+		if replaceBy.IsZero() && binding.IsCode(err, "lost") {
 			now := r.now()
 			if lostSince.IsZero() {
 				lostSince = now
 			}
-			if (r.Resolver.Lost() || now.Sub(lostSince) >= recoveryGrace) && !r.stopped {
+			if now.Sub(lostSince) >= recoveryGrace && !r.stopped {
 				if err := r.sayLost(); err != nil {
 					return err
 				}
@@ -268,7 +283,11 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		warned = rejected
 		// Keep flushing pending attention even during a network outage.
-		wait := r.wait(delay)
+		waitDelay := delay
+		if !replaceBy.IsZero() && !r.stopped {
+			waitDelay = min(delay, max(0, replaceBy.Sub(r.now())))
+		}
+		wait := r.wait(waitDelay)
 		tick := time.NewTicker(100 * time.Millisecond)
 	waiting:
 		for {
@@ -441,8 +460,8 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 			return readFailure(ctx, err)
 		case <-tick.C:
 			// Adoption can keep the fallback alive while its mail handover retries.
-			// Follow the new binding without waiting for that old socket to expire.
-			if r.Resolver.Rebound(b) {
+			// Follow the new binding, or retry a confirmed loss, without waiting for the old socket.
+			if r.Resolver.Lost() || r.Resolver.Rebound(b) {
 				return nil
 			}
 			if err = c.Flush(r.now()); err != nil {

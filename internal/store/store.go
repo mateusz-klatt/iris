@@ -4,7 +4,6 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
@@ -115,6 +114,12 @@ var successionProvenanceSchema string
 //go:embed migrations/030.sql
 var processHookIndexSchema string
 
+//go:embed migrations/031.sql
+var worktreeScopeSchema string
+
+//go:embed migrations/032.sql
+var claimDelegationSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -151,7 +156,7 @@ func absent(err error, code, message string) error {
 }
 
 type Store struct {
-	mu     sync.Mutex
+	mu     writerMutex
 	db     *sql.DB
 	readDB *sql.DB
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
@@ -178,8 +183,9 @@ type Store struct {
 	cross map[string]crossWindow
 	// sweepArmed tracks whether the hub's stream expiry sweep is armed.
 	// lastExpireTick holds the monotonic tick of the last committed expire or arming.
-	sweepArmed     bool
-	lastExpireTick int64
+	sweepArmed         bool
+	lastExpireTick     int64
+	observeLeaseExpiry func(LeaseExpiry)
 }
 type transaction struct {
 	// console is set only after transactional account/session authorization.
@@ -192,6 +198,7 @@ type transaction struct {
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
 	hasExpireTick bool
+	leaseExpiries []LeaseExpiry
 	// refused is a refusal whose side effects must still commit, such as the
 	// waiter a conflicting claim leaves. Call returns it after the commit.
 	refused *Error
@@ -456,6 +463,16 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 				return err
 			}
 		}
+		if version < 31 {
+			if _, err := t.exec(worktreeScopeSchema); err != nil {
+				return err
+			}
+		}
+		if version < 32 {
+			if _, err := t.exec(claimDelegationSchema); err != nil {
+				return err
+			}
+		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep
 		// a reduced one current (ADR 018), and one writes full ones without naming the checkout
 		// they came from, so they may be another checkout's (ADR 033). The first snapshot after a
@@ -579,7 +596,7 @@ func rejectRevertedADR037Schema(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Execution') WHERE name='prior_execution_id'").Scan(&priorExecutionID); err != nil {
 		return err
 	}
-	if worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0) {
+	if version < 31 && (worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0)) {
 		return fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
 	}
 	return nil
@@ -649,6 +666,30 @@ func (s *Store) Restored() bool { return s.restored }
 // It includes transactions that later rolled back and resets when the Store is reopened.
 func (s *Store) TransactionCount() uint64 { return s.transactions.Load() }
 
+// writerMutex lets a transaction leave the queue when its own deadline passes,
+// without a goroutine that could acquire the lock after the caller has left.
+type writerMutex struct {
+	init sync.Once
+	held chan struct{}
+}
+
+func (m *writerMutex) slot() chan struct{} {
+	m.init.Do(func() { m.held = make(chan struct{}, 1) })
+	return m.held
+}
+
+func (m *writerMutex) Lock()   { m.slot() <- struct{}{} }
+func (m *writerMutex) Unlock() { <-m.held }
+
+func (m *writerMutex) lock(ctx context.Context) error {
+	select {
+	case m.slot() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 type lockObserver struct {
 	beforeLock  func()
 	afterUnlock func(wait, held time.Duration)
@@ -660,29 +701,58 @@ func withLockObserver(ctx context.Context, observer lockObserver) context.Contex
 	return context.WithValue(ctx, lockObserverKey{}, observer)
 }
 
+// WithLockObserver reports time spent waiting for and holding the writer lock.
+// The observer runs after unlock, or with zero hold time if the wait was canceled.
+func WithLockObserver(ctx context.Context, observe func(wait, held time.Duration)) context.Context {
+	return withLockObserver(ctx, lockObserver{afterUnlock: observe})
+}
+
+// LeaseExpiry describes a committed monotonic lease expiry in the current boot.
+type LeaseExpiry struct {
+	ExecutionID                          string
+	HeartbeatMode                        bool
+	RenewalAgeMS, OverdueMS, ExpireGapMS int64
+}
+
+// SetLeaseExpiryObserver observes committed lease losses after releasing the
+// writer lock. Recovery deadline and old-epoch losses do not use this observer.
+func (s *Store) SetLeaseExpiryObserver(observe func(LeaseExpiry)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observeLeaseExpiry = observe
+}
+
 func (s *Store) transact(ctx context.Context, f func(*transaction) error) error {
 	observer, hasObserver := ctx.Value(lockObserverKey{}).(lockObserver)
-	var wait time.Duration
-	var acquired time.Time
+	var requested, acquired time.Time
 	if hasObserver {
 		if observer.beforeLock != nil {
 			observer.beforeLock()
 		}
-		requested := time.Now()
-		s.mu.Lock()
-		acquired = time.Now()
-		wait = acquired.Sub(requested)
-	} else {
-		s.mu.Lock()
+		requested = time.Now()
 	}
+	if err := s.mu.lock(ctx); err != nil {
+		if hasObserver {
+			observer.afterUnlock(time.Since(requested), 0)
+		}
+		return err
+	}
+	if hasObserver {
+		acquired = time.Now()
+	}
+	var expiries []LeaseExpiry
 	defer func() {
 		var held time.Duration
 		if hasObserver {
 			held = time.Since(acquired)
 		}
+		observe := s.observeLeaseExpiry
 		s.mu.Unlock()
 		if hasObserver {
-			observer.afterUnlock(wait, held)
+			observer.afterUnlock(acquired.Sub(requested), held)
+		}
+		for _, expiry := range expiries {
+			observe(expiry)
 		}
 	}()
 	c, err := s.db.Conn(ctx)
@@ -707,6 +777,7 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
 	}
+	expiries = tx.leaseExpiries
 	if tx.notify {
 		close(s.changed)
 		s.changed = make(chan struct{})
@@ -785,6 +856,8 @@ const expireExecutionsSQL = `UPDATE Execution SET state='lost' WHERE state='acti
  ((recovery_deadline IS NOT NULL AND recovery_deadline<=?) OR
  (recovery_deadline IS NULL AND (boot_epoch<>? OR deadline_tick_ms<=?))) RETURNING id`
 
+const observeExpirySQL = expireExecutionsSQL + `,heartbeat_mode,lease_renewed_tick_ms,deadline_tick_ms,boot_epoch,recovery_deadline IS NULL`
+
 const expiredClaimsSQL = `SELECT c.fence,c.repository_id FROM Claim c JOIN Execution e ON e.id=c.execution_id
  WHERE c.revoked_ms IS NULL AND (e.state<>'active' OR (c.expires_ms IS NOT NULL AND c.expires_ms<=?))`
 
@@ -796,21 +869,39 @@ const expireConsoleSessionsSQL = `DELETE FROM ConsoleSession WHERE expires_ms<=?
 
 func (t *transaction) expire() error {
 	now, tick := t.s.clock.Now().UnixMilli(), t.s.clock.Tick()
-	if prev, stalled := t.stallCreditGap(tick); stalled {
+	prev, stalled := t.stallCreditGap(tick)
+	if stalled {
 		args := append([]any{tick, stallStepMS, stallCapMS}, t.stallCreditArgs(prev, tick)...)
 		if _, err := t.execQuiet(creditStallSQL, args...); err != nil {
 			return err
 		}
 	}
 	t.expireTick, t.hasExpireTick = tick, true
-	rows, err := t.rows(expireExecutionsSQL, now, t.s.epoch, tick)
+	observed := t.s.observeLeaseExpiry != nil
+	q := expireExecutionsSQL
+	if observed {
+		q = observeExpirySQL
+	}
+	rows, err := t.rows(q, now, t.s.epoch, tick)
 	if err != nil {
 		return err
 	}
 	var lost []string
 	for rows.Next() {
 		var ex string
-		rows.Scan(&ex)
+		if observed {
+			var heartbeatMode, ordinaryLease bool
+			var renewed, deadline, epoch int64
+			rows.Scan(&ex, &heartbeatMode, &renewed, &deadline, &epoch, &ordinaryLease)
+			if ordinaryLease && epoch == t.s.epoch {
+				t.leaseExpiries = append(t.leaseExpiries, LeaseExpiry{
+					ExecutionID: ex, HeartbeatMode: heartbeatMode,
+					RenewalAgeMS: tick - renewed, OverdueMS: tick - deadline, ExpireGapMS: tick - prev,
+				})
+			}
+		} else {
+			rows.Scan(&ex)
+		}
 		lost = append(lost, ex)
 	}
 	err = rows.Err()
@@ -929,7 +1020,16 @@ func (t *transaction) requeue(ex string) error {
 	return nil
 }
 func (t *transaction) event(agent, ex, kind, object string) error {
-	_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms) VALUES(?,NULLIF(?,''),NULLIF(?,''),?,?)", kind, agent, ex, object, t.s.clock.Now().UnixMilli())
+	return t.eventAt(agent, ex, kind, object, "", "")
+}
+
+// eventAt records an event. worktreeKey and repo are set on claim_available.
+// Waking deletes the Waiter, so the event has to remember the waiter's checkout
+// and the repository that owned the wait. Replay must not guess that repository
+// from the Execution: a submodule wait belongs to the submodule (ADR 033).
+// Every other event leaves both columns null.
+func (t *transaction) eventAt(agent, ex, kind, object, worktreeKey, repo string) error {
+	_, err := t.exec("INSERT INTO Event(kind,agent_id,execution_id,object_id,created_ms,worktree_key,repository_id) VALUES(?,NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''),NULLIF(?,''))", kind, agent, ex, object, t.s.clock.Now().UnixMilli(), worktreeKey, repo)
 	if err == nil {
 		t.notify = true
 	}
@@ -942,15 +1042,10 @@ func (t *transaction) repoEvent(repo, kind, object string) error {
 	}
 	return err
 }
-func (t *transaction) cached(e execution, key, route string, request any) (map[string]any, bool, error) {
+func (t *transaction) cached(e execution, key, route string, request Request) (map[string]any, bool, error) {
 	if key == "" {
 		return nil, false, fail("bad_request", "a retry key is required")
 	}
-	raw, _ := json.Marshal(struct {
-		Route   string
-		Request any
-	}{route, request})
-	hash := sha256.Sum256(raw)
 	var old []byte
 	var result string
 	err := t.row("SELECT request_hash,result_json FROM Operation WHERE principal_agent_id=? AND key=?", e.AgentID, key).Scan(&old, &result)
@@ -960,7 +1055,16 @@ func (t *transaction) cached(e execution, key, route string, request any) (map[s
 	if err != nil {
 		return nil, false, err
 	}
-	if hex.EncodeToString(old) != hex.EncodeToString(hash[:]) {
+	// key_reused takes the hook's fail-open path and would turn a refusal into an
+	// allow. A v0.1.13 row still matches, and so does a later spelling of a checkout
+	// this hub has already established. An unidentified path stays in the hash, so
+	// a cache hit cannot replay one checkout's allow for another.
+	stored := hex.EncodeToString(old)
+	fresh, err := t.operationHash(e, route, request)
+	if err != nil {
+		return nil, false, err
+	}
+	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
 		return nil, false, fail("key_reused", "retry key was used for a different request")
 	}
 	var out map[string]any
@@ -969,14 +1073,13 @@ func (t *transaction) cached(e execution, key, route string, request any) (map[s
 	err = decoder.Decode(&out)
 	return out, true, err
 }
-func (t *transaction) remember(e execution, key, route string, request any, result any) error {
-	raw, _ := json.Marshal(struct {
-		Route   string
-		Request any
-	}{route, request})
-	hash := sha256.Sum256(raw)
+func (t *transaction) remember(e execution, key, route string, request Request, result any) error {
 	body, _ := json.Marshal(result) // results are hub-owned JSON maps, never client metadata
-	_, err := t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash[:], string(body), t.s.clock.Now().UnixMilli())
+	hash, err := t.operationHash(e, route, request)
+	if err != nil {
+		return err
+	}
+	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash, string(body), t.s.clock.Now().UnixMilli())
 	return err
 }
 

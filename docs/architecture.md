@@ -4,9 +4,8 @@ Status: baseline, 2026-11-06. It is built from `docs/spec/requirements.md` and f
 measurements on the seven target clients, kept in `docs/research/clients/`. Each decision
 says what it rests on. Later changes go in `docs/adr/`.
 
-Claims are labelled by strength. **Measured** means observed on an installed client on Linux.
-**Documented** means vendor documentation or source only. Windows and macOS behaviour is
-documented, not yet measured.
+Claims are labelled by strength. **Measured** means observed on an installed client, on Linux
+unless another platform is named. **Documented** means vendor documentation or source only.
 
 ## 1. Shape of the system
 
@@ -94,8 +93,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 4. Non-mutating tools return without touching the network.
 5. Outside a git worktree the hook registers, renews, tells attention and ends the session on
    the outside route, and an edit or a shell command there makes no request and takes no claim
-   (ADR 034). A hub without that route gets nothing, as before. `iris doctor`'s canary, which runs
-   in an empty directory, reaches no hub.
+   (ADR 034). The hook follows this same path in a checkout when `IRIS_EPHEMERAL=1` is set (D14).
+   A hub without that route gets nothing, as before. `iris doctor`'s canary, which runs in an
+   empty directory, reaches no hub.
 6. Every fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
    content, and `iris doctor` reports it. Recording runs under a 50 ms post-deadline budget (with
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
@@ -211,8 +211,10 @@ command path, never a versioned package directory.
 
 ### D5. Clients load each other's configuration
 
-Grok loads Claude and Cursor hooks, plugins and MCP servers by default (measured), and Cursor
-exports `CLAUDE_PROJECT_DIR`. Environment variables also leak across nesting: a Copilot session
+Grok loads Claude and Cursor hooks, plugins and MCP servers by default (measured). Cursor
+exports `CLAUDE_PROJECT_DIR` and loads Claude hooks from enabled plugins and from
+[`settings.json` on Windows](research/clients/cursor-claude-settings-windows-2026-11-30.md).
+Environment variables also leak across nesting: a Copilot session
 started from a Claude session still carries `CLAUDE_CODE_SESSION_ID`, and Cursor's hook shell
 merges that inherited variable too (measured).
 
@@ -258,12 +260,13 @@ between, keeps a real nested session native.
 
 An inherited `CLAUDE_CODE_SESSION_ID` never outranks Cursor's or Grok's process evidence, or Cursor's markers.
 
-When a hook meant for one client runs under another, it prints the runner's allow output, exits
-0 and does not call the hub, whether or not the runner has its own integration. An unidentified
-`agent` is not that other client: the hook prints the allow output of the client it was invoked as,
-and still does not call the hub. `iris doctor`
-reports the cross-load. The hub is idempotent per client, session, event and tool call, so a
-double fire is harmless. Configuration of a client is written only for that client.
+A cross-loaded hook exits 0 without calling the hub, whether or not the runner has its own
+integration. It normally prints the runner's allow output. A Claude hook loaded by Cursor
+prints Claude's empty allow object, which leaves Cursor's native hook to decide permission.
+At an unidentified `agent` boundary the hook also prints the invoked client's allow output.
+`iris doctor` reports cross-loads. Iris can skip duplicate work after launch and cannot
+prevent the client from spawning the hook. Hub idempotency is per client, session, event and
+tool call. Configuration of a client is written only for that client.
 
 ### D6. Binding a tool call to an Execution
 
@@ -350,6 +353,10 @@ messaging still works, for example in an untrusted folder. It needs a session it
 or as a single-session process. If the hook registers later, the shim's heartbeat finds the
 hook's Execution for the same client process, moves to it and ends its own, handing over the
 mail its stray mailbox received meanwhile, so a slow hook cannot leave the session split either.
+With `IRIS_EPHEMERAL=1` in the shim's environment (D14), fallback registration skips checkout
+discovery and uses the host's outside-git context, just as the hook does. The opted-in fallback
+requires the outside route. The legacy fallback that creates a folder project (ADR 034) still
+applies to ordinary launches outside git.
 A first tool call that ends during the grace period asks the model to retry because Iris is still
 binding the session. After a loss the shim waits for an eligible binding or uses exact generation
 proof for reattachment (D9).
@@ -563,13 +570,15 @@ cursor --no-wake` writes off, and a plain reinstall leaves that choice. `--wake`
 Grok's monitor shell does not inherit `GROK_SESSION_ID` (measured on 1.0.77). After the hub
 accepts a top-level SessionStart, the hook stores the session id beside that grok process's
 pid and start time, and `iris watch --client grok` reads the file when the variable is empty.
-Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
+Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
 check of the command. `shutdown` and `channel_closed` are left alone. `iris integrate grok
 --no-wake` records a local off choice that Stop reads without calling the hub; setup and
 reintegration preserve it. A missing marker means on, including integrations installed before
-this choice existed. The [Grok wake guide](grok-wake.md) says what this cannot do. Grok is not
+this choice existed. A headless launcher can suppress the request for its process with
+`IRIS_GROK_NO_WAKE=1` ([ADR 031](adr/031-wake-only-in-interactive-sessions.md)).
+The [Grok wake guide](grok-wake.md) says what this cannot do. Grok is not
 marked single-session, and its MCP child does not run a wake worker.
 
 Antigravity passes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` only to `run_command`
@@ -630,6 +639,14 @@ attention: new mail, and a claim someone is waiting for. The session context tel
 what an Iris notification means, because without it the model correctly declines to act on an
 unexplained background line (measured).
 
+After a confirmed generation loss (D9), the plain monitor gives the session one lease interval
+(60 s) to replace it without spending a model turn on a stop/resume pair. The monitor retries
+binding and follows a replacement from its own cursor. Mail still needing attention can wake the
+session normally from the replacement's reset snapshot or replay. The grace does not keep the
+lost Execution live, preserve its claims, or create a replacement. Only a hook registers a
+replacement, so the grace helps a session that is working. An idle session runs no hook, and its
+loss is still announced after the grace; the heartbeat budgets in D8 are what keep it from being lost.
+
 The next-turn tier says counts, never content. A hub that names attention gives the newest
 pending event an identity. A hook says its note when that identity is newer than the one the
 session was last told, and a prompt hook says it once more if it is still the newest ten minutes
@@ -678,19 +695,25 @@ Notifications and digests carry the `kind` only.
 
 ### D8. Liveness comes from the MCP process
 
-A stdio MCP server normally follows the client process that launched it. `iris mcp` sends a
-heartbeat every 20 s for its positively bound Execution generation, subject to the local `.ended`
-veto in D9. In id mode (ADR 017), a Codex sub-agent's `iris mcp` renews nothing, and neither does
-a call that names a session other than its shim's.
+A stdio MCP server normally follows the client process that launched it. `iris mcp` and plain
+`iris watch` send a heartbeat every 20 s for their positively bound Execution generation, subject
+to the local `.ended` veto in D9. In id mode (ADR 017), a Codex sub-agent's `iris mcp` renews
+nothing, and neither does a call that names a session other than its shim's.
 Before renewing a fallback Execution, the client may look for the hook's Execution and hand over
-to it (D6). That attempt has a five-second deadline, separate from the heartbeat's five seconds,
-so a stalled lookup or handover cannot prevent lease renewal. An outage that also prevents the
-heartbeat from reaching the hub can still cost the session its lease.
-It stops on stdin EOF or when its immediate OS parent process is gone, checked before the next
-renewal, so that an orphan cannot keep claims alive. The parent is checked by identity, because
+to it (D6). That attempt has a separate five-second deadline. A heartbeat gets up to 10 s; a
+transient failure gets one retry after 5 s if time remains, with the next regular tick as the
+retry deadline. A `lost` or `unauthorized` reply does not get the short retry. The shim stops on
+stdin EOF or when its immediate OS parent process is gone, checked before the next renewal or
+retry, so an orphan cannot keep sending heartbeats. The parent is checked by identity, because
 on Windows a process keeps its parent pid after the parent dies (found by CI). A heartbeat
 reporting a lost generation drops the binding and keeps the MCP process available for a fresh
 bind (D9). Its next tick looks for the session's current Execution (D6, ADR 027).
+
+Once the hub authenticates and decodes a heartbeat, renewal uses its own 30 s budget, including
+the writer-lock queue, instead of giving up when the client disconnects. Other operations keep
+their request cancellation. This cannot save a heartbeat that never reaches renewal (for example
+when the named bearer check is still waiting for the writer), interrupt unresponsive I/O, or
+renew a generation the hub already considers lost. The lease and stall credit below are unchanged.
 
 An Execution shown as `active` has not been ended or expired by the hub, including during D9's
 recovery window; the hub does not check whether its client process is alive. Ending a session
@@ -764,6 +787,14 @@ emit nothing. A hook that retries with `generation:0` sends its retained proof a
 Older clients that omit it are logged as registering without proof. The diagnostic records what
 led the store to replace the generation and cannot establish a network or client failure.
 
+Ordinary monotonic lease expiry logs `session lease expired` once per Execution after the
+transaction commits and releases the writer lock. It names the Execution, `heartbeat_mode`,
+`renewal_age_ms`, `overdue_ms` and `expire_gap_ms` (since the preceding expiry tick or sweep
+arming). Boot-epoch and recovery-deadline losses do not produce this line. Renewal handling
+over 2 s logs `heartbeat slow` with writer wait and total renewal time; on success it also
+names the Execution. These times distinguish a long interval between expiry runs from
+renewals spending time in the hub. They cannot establish why a heartbeat never arrived.
+
 Changes from the reference schema:
 
 1. Delivery has a recipient, and a message can have several.
@@ -812,11 +843,13 @@ Changes from the reference schema:
    or a sub-agent lookup, answers `unbound` when its session has no single usable Execution (or
    `lost` when local generation memory is malformed or refused).
    An Execution found lost is never bound again, by
-   whatever route it comes back, so no process speaks for a stale identity. `iris watch` says
-   once that notifications stopped, keeps trying a fresh bind with backoff, says when they
-   resume, and follows the new Execution from its own cursor. After the change, with and without `iris mcp`, all 16
-   edits stayed claimed by the same Execution across the restart. With the file removed, the edit
-   was refused and nothing went through unclaimed.
+   whatever route it comes back, so no process speaks for a stale identity. `iris watch` keeps
+   trying a fresh bind with backoff. If no replacement binds within the 60 s grace (D7), it
+   says once that notifications stopped and says when they resume. An unreplaced loss is also
+   said once if the monitor ends during the grace. Without heartbeat confirmation, the monitor
+   still allows 150 s of lost answers for restart recovery. In the restart measurement, with
+   and without `iris mcp`, all 16 edits stayed claimed by the same Execution. With the file
+   removed, the edit was refused and nothing went through unclaimed.
 
    After a generation-related registration `409 lost`, a hook with remembered generation G
    retries once only if the hub reports a valid `highest_generation` of at least G. This is the
@@ -970,12 +1003,13 @@ Changes from the reference schema:
    any retained row for `(host_id, client, client_pid, client_pid_start_ms)` (indexed by
    migration 030's `execution_process_hook` partial index)—has `hook_seen_ms > 0`. Requests with a
    distinct native `session_id` and `single_session: false` check same-session history only.
-   Consequently, the hub cannot distinguish a Claude `--continue` alias `session_id` from a
-   genuinely new native Rung-2 session in the same process: when a fresh MCP resolver first runs
-   after the hooked session is already `lost` or `ended` (with no in-memory binding or loss record),
-   registration under the alias succeeds as an active unhooked `generation: 1` row beside the
-   retained hook row. Genuine hookless D6 bootstrap and positive-generation D9 reattachment remain
-   intact; clients do not yet send `succeed` or `succession_proof` admission.
+   With succession off, a fresh Claude `--continue` shim can use a distinct native-looking
+   session alias after its hooked session is lost or ended. An opted Claude shim with a verified
+   process tuple uses the process-scoped D6 fallback, so Choice A checks the retained hook row.
+   Genuine hookless D6 bootstrap and positive-generation D9 reattachment remain available.
+   Opted shims admit a hookless succession child only against matching local shim lineage.
+   A recovering opted Rung-3 binding reattaches by positive-generation registration with its
+   process tuple.
    The [API recovery guidance](api.md#mcp-tools-answering-lost) lists the events and the binding-mode
    limits.
 3. A claim has `origin` (`explicit` or `auto`) and an optional expiry instead of a mandatory
@@ -1025,6 +1059,21 @@ of its file: the innermost checkout that contains it, which for a submodule's fi
 submodule's, wherever the session was started (ADR 033). Branch and worktree are
 context, not an exemption: two worktrees editing one file will meet at merge time, which is
 exactly the collision Iris exists to prevent. A narrower policy can be added per repository.
+See [ADR 037](adr/037-worktree-scoped-auto-claims.md) for an opt-in per-repository narrowing of auto claims.
+The setting is `claim.auto_scope` on the repository (`repository` by default, or `worktree`). The
+owner sets it with `iris admin policy --repository <id> --claim-auto-scope repository|worktree`,
+which posts `POST /v1/admin/policy`. A hook payload, message body or coordination envelope cannot
+select it, and a change does not rewrite claims. `iris doctor`, run in a git checkout, reports the
+scope in force. For `worktree` it says that a cross-worktree automatic overlap is advisory: the
+edit is allowed, and the overlap can meet in one filesystem or at rebase or merge. An advisory
+does not make concurrent edits safe, resolve their contents or prove that the work is disjoint.
+Explicit claims and claims with no worktree key stay repository-wide. The same directory on two
+hosts gets two keys. The exemption covers every worktree in the repository, including a human's or
+an unrelated agent's. A hub that omits the setting is reported as unknown. Outside git, doctor
+omits the line: no scope is in force. `GET /v1/claims` and the console name each claim's display
+`worktree_path`, `branch` and `host`, and `effective_scope`. That scope is `worktree` only when the
+policy is `worktree`, the origin is `auto` and the worktree key is set. An empty display path is an
+unknown location. The console shows the policy per repository and has no control that changes it.
 A session outside any git checkout takes no claim at all: it belongs to its host's context of
 sessions outside git, which is for mail only (ADR 034).
 
@@ -1035,17 +1084,29 @@ exist yet still conflict. An empty prefix, meaning the whole repository, needs a
 **A pre-edit hook checks and claims in one step**, so protection exists without the model doing
 anything, and `explicit` claims are for planned work. The step is one idempotent transaction
 over every path in the tool call, including both ends of a rename. It grants all missing claims
-or none. Paths the caller already holds are reused, and an `explicit` claim is never downgraded.
-An `auto` claim lasts 10 minutes from the last touch. A retried call, identified by its tool call
-id, does not extend it.
+or none. Under `repository`, paths the caller already holds are reused. Under the `worktree`
+opt-in, automatic reuse also requires the same worktree key. An `explicit` claim is never
+downgraded. An `auto` claim lasts 10 minutes from the last touch. A retry does not extend it.
 
 An `auto` claim means "this session has uncommitted changes here". When a shell command takes a
 path out of the session's git status, by commit, stash or restore, the reconcile releases the
 session's own `auto` claim on that path in the same transaction, and wakes whoever waited for it.
-An `explicit` claim, and every other session's claim, stays. Committed but unmerged work is
+Under the default `repository` policy this release stays path-wide across that session's matching
+claims, exactly as before. Under ADR 037's `worktree` opt-in it releases only the claim with the
+status checkout's worktree key; the session's automatic claim on the same path in another worktree
+stays. An `explicit` claim, and every other session's claim, stays. Committed but unmerged work is
 git's business, not a claim's. This happens only at the session's next shell reconcile: a commit
 made outside the session, or an edit-tool claim on a path no shell command ever saw dirty,
 keeps its claim until it expires.
+
+An exact SessionEnd revokes the ended Execution's claims and wakes eligible waiters atomically.
+In an opted-in repository, ADR 037 also lets a live parent revoke a consenting delegate's automatic
+claims in currently opted-in owning repositories. The hub binds the release credential to the
+accepted pair of Executions and preserves the link through restart recovery. Claim ownership and
+conflict rules remain tied to the delegate. Parent release does not revoke explicit claims or grant
+any authority in a default repository. The guard is a pre-commit check and cannot observe successful
+commits or identify the initiating Execution. D12 shell observations remain the trigger for
+releasing paths that leave git status.
 
 Each Execution is capped at 500 live claims (`claim_limit`). Pre-edit touches (`POST /v1/claims/touch`
 and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims` and `POST /v1/claims/files`)
@@ -1187,11 +1248,23 @@ inode, size, modification and change times, and checksum at its end. It never re
 scoped call on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no
 reduced snapshot and keeps no breaker.
 
-`iris guard` is a pre-commit check, installed per repository on request. It refuses a commit
-of paths claimed from another host/worktree, even by the same session: the checkout does not
-prove who started Git. Same-host/worktree claims are skipped. A refusal explains the possible
-own-session case and gives the fence to release from the holding session before retrying.
-It is the strongest check Iris has, and it is cooperative.
+`iris guard` is a pre-commit check, installed per repository on request. Under the default
+`repository` policy it refuses a commit of paths claimed from another host/worktree, even by the
+same session, exactly as before: the checkout does not prove who started Git. Same-host/worktree
+claims are skipped. Under ADR 037's `worktree` opt-in, a staged path whose only overlaps are
+automatic claims with different, non-null worktree keys receives an advisory instead of a refusal;
+explicit claims, null-key claims and a committing checkout without a key still refuse outside the
+same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
+own-session submodule refusal is lifted when the claim and commit are in the same submodule
+checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
+A refusal explains the possible own-session case and gives the fence to release from the holding
+session before retrying. It is the strongest check Iris has, and it is cooperative. The check
+response always includes `claim_auto_scope` (`repository` or `worktree`). When the only overlaps
+are exempt, `message` stays empty and `advisories` names each one by path, holder, worktree,
+branch, repository and fence. `advisories` is omitted when there are none. A nonempty `message`
+remains a refusal; advisories do not weaken it. An older guard that reads only `message` allows
+an exempt overlap without printing it. A hub from before the field omits `claim_auto_scope`, and
+doctor reports that as unknown.
 
 ### D13. Security
 
@@ -1343,12 +1416,34 @@ records it. An old omitted flag cannot preserve an old off preference, because e
 wrote identical arguments for default off and explicit off. This migration and the native
 idle requirement are defined in [ADR 023](adr/023-default-codex-wake-after-idle-check.md).
 
+Bridges such as claude-delegator and proxenos are expected to set `IRIS_EPHEMERAL=1` in the
+client environment for throwaway checkouts. Only the exact value `1` opts in. An unset variable
+and all other values retain the usual checkout discovery and hub requests. The hook and MCP
+fallback both skip discovery with the opt-in and use the per-host `outside git on <host>` context.
+The hook leaves tool edits and shell changes unclaimed. This is advisory coordination. It cannot
+move an active Execution or prevent other tools from registering a checkout.
+
+The stdio MCP process needs the variable in its own environment. Existing Codex, Cursor and
+Copilot installations need `iris integrate <client>` again before starting a new session.
+
+- Codex forwards the variable through `env_vars`.
+- Cursor forwards `${env:IRIS_EPHEMERAL}` in its MCP `env` map.
+  [Cursor MCP configuration](https://cursor.com/docs/mcp#config-interpolation)
+- Copilot forwards `${IRIS_EPHEMERAL:-0}` in its MCP `env` map, defaulting to `0` when the variable
+  is absent or empty. [Copilot CLI MCP configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#local-server-configuration-fields)
+- Claude Code, Grok and Antigravity use their inherited environment.
+  [Claude Code measurements](research/clients/claude-code.md),
+  [Grok measurements](research/clients/grok.md),
+  [Antigravity measurements](research/clients/antigravity.md)
+- Kimi uses the inherited environment for local stdio servers, including the Iris integration.
+  [Kimi stdio implementation](https://github.com/MoonshotAI/kimi-code/blob/main/packages/agent-core-v2/src/mcpCore/client-stdio.ts)
+
 Codex's `[mcp_servers.iris]` table carries two more keys, both measured on Codex 0.167.0 and both
 removed with the table:
 
-- `env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CODEX_HOME"]`. Codex passes the full
-  environment to hooks but a filtered one to MCP servers. Without this an `IRIS_HUB_URL` override
-  sent the session's claims to one hub and its messages and `whoami` to another.
+- `env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "IRIS_EPHEMERAL", "CODEX_HOME"]`.
+  Codex passes the full environment to hooks and a filtered one to MCP servers. Without this list
+  an `IRIS_HUB_URL` override sent the session's claims to one hub and its messages and `whoami` to another.
 - `default_tools_approval_mode = "approve"`. This approves the Iris server's tools without asking,
   and applies to no other server. Without it Codex asks before every Iris call, and with
   `approval_policy = "never"` it refuses them all. Iris tools act only on the hub, never on local
@@ -1391,8 +1486,150 @@ Every client runs on a named model, never its default, which can be expensive. C
 `--trust`, which trusts only
 the scratch repository doctor created. Without it, a headless `cursor-agent` prints "Workspace
 Trust Required" and exits 0 having run nothing. That is trust in a temporary directory Iris made,
-not a bypass of trust in the user's own workspaces. Output is per client binary, not per vendor, because the Cursor IDE and
-`cursor-agent` differ.
+not a bypass of trust in the user's own workspaces. Trust of that directory does not approve an
+MCP call. Measured on macOS with cursor-agent 2026.11.22 in `-p` print mode, a call without
+approval is rejected, and `--approve-mcps` alone is still rejected for each call. Doctor therefore
+writes `<scratch repository>/.cursor/cli.json` before cursor-agent starts, and only inside that
+scratch repository. The allow list is exactly `Mcp(<name>:whoami)` for the scratch server.
+The deny list is the user's `permissions.deny` from `cli-config.json`. Measured on
+cursor-agent 2026.11.22, a project permissions array replaces the global one, so an empty
+project deny would drop global denials.
+The user's other allows are not copied. The project file's schema is only `permissions`; a
+`sandbox` key there is rejected and the process exits (measured), so sandbox and network
+settings cannot be stored in that file.
+Doctor names the server `iris-doctor-<24 hex digits>`, using the random part of the scratch
+origin, and asks for that server's `whoami` by name. A generic request for Iris's `whoami`
+can select the user's global `iris` server or Iris Cursor plugin. In the native Windows
+measurement, the project `iris` server had a valid approval and listed 13 tools, but the
+model chose `plugin-iris-iris` and Cursor denied the call. The live check compares the reply
+with the scratch repository's ID. It cannot independently identify the server from Cursor's
+plain-text reply. The offline check compares the user's files with what
+`iris integrate cursor` would write and reports drift. When `.cursor/cli.json` already
+exists in the scratch repository, doctor does not run cursor-agent
+and leaves the file unchanged. The file is removed with the scratch repository. Output is per
+client binary, not per vendor, because the Cursor IDE and `cursor-agent` differ.
+
+The same cursor-agent does not pass its process environment to a stdio MCP server. Measured
+by starting a server whose entry has no `env` block: the child received `HOME`, `LOGNAME`,
+`PATH`, `PWD`, `SHELL`, `SHLVL`, `TERM`, `TMPDIR`, `USER` and `NODE_DISABLE_COMPILE_CACHE`,
+and neither `IRIS_HUB_URL` nor `IRIS_TOKEN_FILE`, although the parent had set both.
+`iris mcp` then loads `client.json` beside the default token and talks to the configured hub.
+`whoami` returns that hub's repository id, so the MCP row stays "no" even though the tool
+ran, and the scratch origin is recorded on the configured hub. Hooks still see the scratch
+hub, because cursor-agent does pass the environment to them. Doctor cannot make a stdio
+server inherit that environment, and it does not edit `~/.cursor/mcp.json`.
+
+Doctor writes the project `.cursor/mcp.json` inside the scratch repository. Its named
+server runs this Iris binary with args `mcp --client cursor` and an `env` block supplying
+`IRIS_HUB_URL` and `IRIS_TOKEN_FILE` for the scratch hub. The server stays unloaded until
+`cursor-agent mcp enable <name>`. Doctor runs that command and the agent with
+`CURSOR_DATA_DIR` set to `<scratch repository>/.cursor-data` and
+`CURSOR_CONFIG_DIR` set to `<scratch>/cursor-config`. That config directory is a sibling
+of the scratch repository, so it is not the project's `.cursor`. `CURSOR_DATA_DIR` does
+not move `hooks.json`, `cli-config.json`, or the global `mcp.json`. Measured in
+cursor-agent 2026.11.22, `cli-config.json` is `<config dir>/cli-config.json`, and the
+config directory is `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`.
+An empty scratch config directory makes that binary write its defaults, including sandbox
+mode `disabled`, network access `user_config_with_defaults` and an empty deny list, which
+drops a user's stricter sandbox, network and deny settings. Doctor reads the user's
+`cli-config.json` once through `os.Root`, from a regular file up to 1 MiB, and creates the
+scratch `cli-config.json` with `os.Root`, `O_EXCL` and mode 0600. Both scratch files use the
+same `permissions.deny` snapshot. The scratch global file also keeps `sandbox` (`mode`,
+`networkAccess`, `networkAllowlist`, `readBoundary`) and `network.useHttp1ForAgent`. Its
+allow list is empty. The project file allows only `Mcp(<name>:whoami)` and Cursor applies its
+default `allowlist` approval mode. The copy omits auth, model, editor settings, approval
+mode and grants, including the legacy `webFetchDomainAllowlist`. A linked, non-regular or
+oversized config stops the run, as do unsupported permission, sandbox or network settings.
+Cursor reads the user `~/.cursor/sandbox.json` independently of `CURSOR_CONFIG_DIR`. The
+fresh scratch repository cannot test policy specific to the invoking project, and Doctor
+cannot verify team-admin policy.
+In a macOS `cursor-agent status` check with both variables set, `cli-config.json` was
+created in the scratch config directory and the command stayed authenticated. On macOS
+the default credential store is the keychain, domain `cursor`.
+`AGENT_CLI_CREDENTIAL_STORE=file` reads `~/.cursor/auth.json`. Doctor does not set that
+variable and cannot move the keychain.
+
+The Windows live run described below left `cli-config.json`, `mcp.json`, and `hooks.json`
+under `~/.cursor` untouched. Cursor still refreshed its own caches there, including
+`plugins/marketplaces/.comms-plugin-blocks.v1.json`, `skills-cursor/.sync-manifest.json`,
+and `skills-cursor/*/SKILL.md`.
+
+Cursor loads the user MCP file from `~/.cursor/mcp.json` and loads installed plugins.
+Neither directory override moves those settings. The unique project key leaves the global
+`iris` entry and any Iris plugin intact. Global servers and plugins can still run and contact
+the configured hub. Measured with a global-only `iris` entry, `mcp enable iris` exits 0
+without writing an approval under `CURSOR_DATA_DIR`. For the project entry the file is
+`<CURSOR_DATA_DIR>/projects/<slug>/mcp-approvals.json`. The slug is the physical project
+path from `EvalSymlinks` of the scratch repository. Each run of characters other than
+ASCII letters and digits becomes one hyphen, and hyphens at either end are removed.
+Each id is the server name followed by a hyphen and the first 16 hex characters of
+SHA-256 over the `JSON.stringify` form of `{path, server}`. This run's `server` contains
+`command`, `args` (`mcp`, `--client`,
+`cursor`) and `env` (`IRIS_HUB_URL`, `IRIS_TOKEN_FILE`). Doctor requires that id in the
+approval file for that project. The read is rooted at the scratch repository via `os.Root`.
+Doctor checks the data directory and both project path components are directories without
+following a symlink. The opened file must be the same regular file that doctor first
+checked, and doctor accepts up to 64 KiB, with one extra byte to detect larger files. On
+Unix the open is nonblocking so replacing the approval file with a FIFO cannot stall
+the check. The check verifies only this project server's approval.
+
+The enable command is `mcp enable <name>`, with no `--approve-mcps` and no `--force`.
+`LivePlans` resolves the binary with `LookPath` (`cursor-agent`, then `agent`) and both
+subprocesses pass that path to `os/exec`. In the native Windows amd64 measurement on
+2026-11-30 (Iris `c431a2d`, CGO disabled, cursor-agent 2026.11.22), Go 1.27.4 ran the
+`cursor-agent.cmd` launcher for both `cursor-agent mcp enable iris` and the agent
+invocation.
+
+In two macOS live runs with cursor-agent 2026.11.22, Cursor approved and loaded the
+project-only name alongside the global `iris` server and the Iris plugin. The reply matched
+the scratch repository ID and all four checks passed in both runs. The top-level JSON files
+under `~/.cursor` had the same contents before and after each run.
+
+On native Windows on 2026-11-30, with Iris `ed17d23`, cursor-agent 2026.11.22 and `SHELL`
+unset, the hook, claim and edit checks passed, and doctor found the scratch approval file.
+The agent retried the `iris-doctor-<hex>` server's `whoami` call until doctor's timeout. A
+manual probe on the same host found the cause: `cursor-agent mcp enable` and `mcp list-tools`
+see the project server, but a `-p` run fails with "MCP server does not exist" (or "namespace
+not found" for a wildcard allow). Cursor's Windows print-mode runtime does not load the
+project `.cursor/mcp.json`, and no permission form changes that. The Windows Cursor MCP check
+is therefore a measured Cursor limitation: in that measurement the hook, claim and edit
+checks passed, and the MCP check still fails the run, so `doctor --live` reports Cursor as
+failed on Windows until Cursor loads project servers in print mode.
+[#501](https://github.com/mateusz-klatt/iris/issues/501)
+When cursor-agent runs under Bash on Windows (`SHELL` pointing at bash, or a Git Bash parent
+process), Cursor's own bootstrap fails before any hook runs; Iris cannot fix that, and the
+live check cannot pass there. [#497](https://github.com/mateusz-klatt/iris/issues/497)
+
+`.cursor`, `.cursor-data`, `cli.json` and `mcp.json` are created through `os.Root`, so a
+symlink is not followed, including one whose target stays inside the root. Each file is
+opened with `O_EXCL` and mode 0600. An existing file is not opened, so it cannot be
+truncated. On Windows the directories receive the owner-only DACL from the token helper
+before anything is created in them: mode 0700 does not mean owner-only there. On Unix that
+helper does nothing and the mode bits are the protection. The scratch directory that holds
+the hub token and database gets that same protection before either file is created: the
+DACL on Windows, and the mode 0700 from `MkdirTemp` on Unix, where the helper does nothing.
+If removing the directory fails, the result says so and is not ok: the token may still be
+on disk.
+
+On Windows, doctor assigns each live client and Cursor's `mcp enable` command to a separate
+Job Object while the launcher is suspended. Doctor terminates the job on timeout or completion,
+waits up to one second for its active process count to reach zero, then closes it. The job's
+kill-on-close limit also applies if doctor exits after assignment. If doctor is killed before
+assignment, the launcher can remain suspended. The job stops its members, including descendants
+that inherit membership. It cannot stop processes started outside the job, for example by an
+already running service, or guarantee that scratch files are immediately removable.
+On Unix, cancellation while waiting for the launcher kills its process group. A process that
+leaves the group is outside its reach. The one-second `WaitDelay` bounds the wait for an
+inherited output pipe after cancellation or launcher exit.
+
+On native Windows, Cursor Agent 2026.11.22 can select Git Bash and then give it a PowerShell
+bootstrap. Bash fails before Iris starts. A direct launch from a Git Bash process tree still
+failed after clearing `SHELL`, `MSYSTEM`, and `EXEPATH`. Iris controls only its own Cursor child
+in `iris doctor --live`. The native `iris.exe` is the parent and omits those three variables
+from its child's environment. Cursor used PowerShell in that measured launch. Iris cannot
+control how users launch Cursor Agent or which executor Cursor selects. Offline doctor sees
+only its own environment and cannot establish another process's executor.
+[Windows Cursor hook measurements](research/clients/cursor-windows-hooks-2026-11-30.md)
 
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at
@@ -1406,14 +1643,23 @@ Each live run happens in a scratch repository under the temporary directory, wit
 an origin of `https://example.invalid/iris-doctor-live/<random>.git`, never in one of the user's
 repositories. The client talks to a hub that doctor starts in-process on loopback with its own
 database and token, through `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, which take precedence over any
-`client.json`. Both are deleted afterwards, so a client that passes its environment to its hook
-and its MCP server leaves no records on the configured hub, and nothing needs `forget`. Codex
+`client.json`. Both are deleted afterwards. A removal failure is part of the result, as above.
+A client that passes its environment to its hook and its MCP server leaves no records on the
+configured hub, and nothing needs `forget`. Codex
 filters its MCP servers' environment, so its integration names these variables in `env_vars`.
+Cursor's stdio server does not keep the process environment, as measured above. Without the
+project `env` block, `iris mcp` uses `client.json` and the scratch origin is recorded on the
+configured hub; the owner removes that repository with `iris admin forget`. The project file
+supplies the two variables, so the server for that run uses the scratch hub.
 An integration written before that keeps its MCP server on the configured hub until
 `iris integrate codex` runs again (measured on macOS). The prompt asks the model to call `whoami` and to rewrite one file. The run reports
 four facts: the hook registered the scratch session, the pre-edit hook was granted the claim,
 the reply carries the scratch repository's id, which `whoami` returns and the hook's session context does not (the execution id is in that context, so echoing it would prove nothing), and the file holds the requested
-line. Only sessions that the named client's own hook registered count, because Grok also loads
+line. Doctor drops any inherited `IRIS_EPHEMERAL` from the client's environment. Outside-git
+registration would omit the scratch checkout's identity and leave the edit unclaimed, defeating
+those checks. The scratch repository record belongs to the temporary hub.
+
+Only sessions that the named client's own hook registered count, because Grok also loads
 other clients' hooks (D5). If the scratch hub sees nothing from that hook, either the client
 stopped before running it, which Cursor does with exit 0 in an untrusted workspace, or a client
 that hides its environment from its hook reached the configured hub instead. Doctor then prints
@@ -1672,13 +1918,19 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 
 On `modernc.org/sqlite`, with real concurrency:
 
-- Of concurrent overlapping grants, exactly one wins. A multi-path touch grant is all or nothing up
+- Of concurrent overlapping grants, exactly one wins unless ADR 037 exempts two automatic
+  claims with different, non-null worktree keys in an opted-in repository.
+  A multi-path touch grant is all or nothing up
   to 500 live claims per Execution; post-shell reconciliation stops adding new automatic claims at
   400 live claims (keeping 100 slots in reserve for edits and explicit claims) and commits the
   claimed subset, renewals, releases, and baseline atomically in one transaction.
 - Prefix, case-folding and rename boundaries hold across worktrees.
-- A self-touch reuses a claim and never downgrades an `explicit` one. A replayed tool call does
-  not extend an expiry.
+- A self-touch reuses a claim and never downgrades an `explicit` one. Under the worktree opt-in,
+  automatic reuse and shell release use the checkout key. A replayed tool call does not extend an
+  expiry or resurrect a revoked claim.
+- Exact SessionEnd releases the ended Execution's claims once. Parent release requires an accepted
+  hub-issued link and its release credential for a live parent and active delegate. It revokes
+  only that delegate's automatic claims in opted-in repositories and wakes eligible waiters.
 - Expired, released, wrong-owner and old-epoch fence tokens fail. A lost lease cannot renew.
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
@@ -1715,11 +1967,12 @@ On `modernc.org/sqlite`, with real concurrency:
   requests with a distinct native `session_id` and `single_session: false` check same-session history only).
   The hub trusts the host-token holder for that host's sessions and `source` is self-declared: this
   closes the proofless fallback path of unmodified Iris clients and old or foreign non-hook clients,
-  not a malicious host-token holder who can claim `hook` and already register sessions. Likewise,
-  the hub cannot tell a Claude `--continue` alias `session_id` apart from a genuinely new native
-  Rung-2 session in the same process when both send `single_session: false`, so a fresh MCP
-  resolver starting after the hooked session is already `lost` or `ended` (with no in-memory
-  binding or loss state) still registers an active unhooked `generation: 1` row under that alias ID.
+  not a malicious host-token holder who can claim `hook` and already register sessions. The hub
+  treats a Claude `--continue` alias `session_id` as a new native Rung-2 session when registration
+  sends `single_session: false`. With succession off, a fresh MCP resolver can still register an
+  unhooked `generation: 1` row under that alias after the hook's session is `lost` or `ended`.
+  A fresh Claude resolver with succession enabled and a positive process tuple uses a
+  process-scoped fallback so Choice A checks retained hook history for that process too.
   Genuine no-hook D6 bootstrap (zero retained `hook_seen_ms > 0` rows) and positive-generation D9
   reattachment remain intact; if retention sweeps all matching historical rows, the guard has
   nothing left to check.
@@ -1750,5 +2003,6 @@ On `modernc.org/sqlite`, with real concurrency:
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.
 - An ambiguous URL cannot join a repository automatically.
-- A policy a client cannot express never becomes an allow.
+- A policy a client cannot express never becomes an allow. Under ADR 037, every real conflict still
+  turns Codex `ask` into `deny` (R5).
 - For every client, a crash, a timeout and a missing binary all leave the tool usable.

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
 // In the runs measured on Codex 0.167.0, each tool call named its session in _meta.sessionId and
@@ -110,7 +111,8 @@ func (r *Resolver) ResolveCall(ctx context.Context, handle, session, thread stri
 		b, err := r.Resolve(ctx, handle)
 		return b, true, err
 	case m.mode == root && (session == "" || session == m.session):
-		b, unusable, err := r.sessionBinding(ctx, m.session)
+		// A handle on the call is explicit even when Codex binds by session id.
+		b, unusable, err := r.sessionBinding(ctx, m.session, handle != "")
 		if unusable {
 			r.noteUnusable()
 		}
@@ -133,9 +135,9 @@ func (r *Resolver) overrideOrDecide(ctx context.Context, session, thread string)
 	if r.decided.Load() == nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if ex := r.Getenv("IRIS_EXECUTION"); ex != "" && !r.gone[ex] {
+		if ex := r.Getenv("IRIS_EXECUTION"); ex != "" && !r.wasLostHeld(ex) {
 			b, err := r.bindOverrideHeld(ctx, ex)
-			if !r.gone[ex] {
+			if !r.wasLostHeld(ex) {
 				return b, true, err
 			}
 		}
@@ -147,14 +149,16 @@ func (r *Resolver) overrideOrDecide(ctx context.Context, session, thread string)
 // bindOverrideHeld binds or refreshes only the live IRIS_EXECUTION override (rung 1), with mu held.
 func (r *Resolver) bindOverrideHeld(ctx context.Context, ex string) (Bound, error) {
 	if r.bound.ExecutionID == ex {
-		return r.refresh(ctx)
+		// A live override is not a succession caller. Replay stays with the
+		// session bind that runs after the override is already gone.
+		return r.refreshFor(ctx, true, false)
 	}
-	var b Bound
-	if err := r.Hub.Do(ctx, "POST", "/v1/bind", map[string]any{"execution": ex, "client": r.Client, "host": r.Host, "cwd": r.CWD}, &b); err != nil {
+	opted := r.successionEnabled(ctx)
+	b, err := r.requestCandidate(ctx, map[string]any{"execution": ex, "client": r.Client, "host": r.Host, "cwd": r.CWD}, "", 1, opted)
+	if err != nil {
 		return Bound{}, err
 	}
-	b.Rung = 1
-	if err := r.checkGenerationHeld(b); err != nil {
+	if err := r.admitHeld(ctx, b, false, opted, sessionproof.Snapshot{}); err != nil {
 		return Bound{}, err
 	}
 	r.keepHeld(b)
@@ -170,27 +174,28 @@ func (r *Resolver) bindOverrideHeld(ctx context.Context, ex string) (Bound, erro
 // loss it looks once. An Execution found lost is never bound again. unusable says the first
 // bind's grace period ran out without a usable Execution; a call that ends before then is still
 // binding.
-func (r *Resolver) sessionBinding(ctx context.Context, session string) (b Bound, unusable bool, err error) {
+func (r *Resolver) sessionBinding(ctx context.Context, session string, explicit bool) (b Bound, unusable bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.bound.ExecutionID != "" {
-		b, err = r.refresh(ctx)
+		// An explicit handle never refreshes as a native succession caller.
+		b, err = r.refreshFor(ctx, !explicit, !explicit)
 		if err == nil || r.bound.ExecutionID != "" {
 			return b, false, err
 		}
 	}
-	first := len(r.gone) == 0
+	first := !r.lost && len(r.gone) == 0 && len(r.legacyGone) == 0
 	if first && r.since.IsZero() {
 		r.since = time.Now()
 	}
-	b, err = r.bySessionOrReattachHeld(ctx, session)
+	b, err = r.bySessionOrReattachHeld(ctx, session, !explicit)
 	for delay := 100 * time.Millisecond; first && unusableAnswer(err) && time.Since(r.since) < r.Grace; delay = min(2*delay, 2*time.Second) {
 		select {
 		case <-ctx.Done():
 			return Bound{}, false, errBinding
 		case <-time.After(min(delay, r.Grace-time.Since(r.since))):
 		}
-		b, err = r.bySessionOrReattachHeld(ctx, session)
+		b, err = r.bySessionOrReattachHeld(ctx, session, !explicit)
 	}
 	switch {
 	case first && err != nil && ctx.Err() != nil:
@@ -200,26 +205,19 @@ func (r *Resolver) sessionBinding(ctx context.Context, session string) (b Bound,
 		return Bound{}, first, errUnusable
 	case err != nil:
 		return Bound{}, false, err
-	case r.gone[b.ExecutionID]:
+	case r.wasLostHeld(b.ExecutionID):
 		return Bound{}, false, errUnusable
 	}
 	r.keepHeld(b)
 	return b, false, nil
 }
 
-func (r *Resolver) bySessionOrReattachHeld(ctx context.Context, session string) (Bound, error) {
-	b, err := r.bySession(ctx, session)
-	if err == nil {
-		if b.SessionID == "" {
-			b.SessionID = session
-		}
-		if err := r.checkGenerationHeld(b); err != nil {
-			return Bound{}, err
-		}
-		return b, nil
-	}
-	if IsCode(err, "unbound") {
-		if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, 2); attempted {
+func (r *Resolver) bySessionOrReattachHeld(ctx context.Context, session string, replay bool) (Bound, error) {
+	opted := r.successionEnabled(ctx)
+	// replay is also the permission to admit a hookless child. An explicit handle passes neither.
+	b, before, err := r.bindSession(ctx, session, r.processGenerationHeld(session), true, replay, opted, replay)
+	if tryMemoryRecovery(err, opted) {
+		if rb, attempted, rerr := r.reattachByMemoryHeld(ctx, session, 2, before, replay); attempted {
 			return rb, rerr
 		}
 	}
@@ -230,28 +228,46 @@ func (r *Resolver) bySessionOrReattachHeld(ctx context.Context, session string) 
 // behind a first bind's grace period. It keeps nothing and renews nothing. A lookup respects the
 // session's end marker and, for the native session, the hook's live proof.
 func (r *Resolver) lookup(ctx context.Context, session, nativeSession string) (Bound, error) {
-	b, err := r.bySession(ctx, session)
+	// A lookup never receives the root's replay permission, and it does not
+	// read or write the root's succession attempt.
+	b, _, err := r.bindSession(ctx, session, 0, session == nativeSession, false, r.successionEnabled(ctx), false)
 	if unusableAnswer(err) {
 		r.noteUnusable()
 		err = errUnusable
 	}
+	return b, err
+}
+
+func (r *Resolver) bindSession(ctx context.Context, session string, retained int, own, allowHookless, opted, replay bool) (Bound, sessionproof.Snapshot, error) {
+	var before sessionproof.Snapshot
+	if opted {
+		var err error
+		before, err = r.inspectEvidence(ctx, session, true)
+		if err != nil {
+			return Bound{}, before, err
+		}
+	}
+	b, err := r.bySession(ctx, session, opted)
 	if err != nil {
-		return Bound{}, err
+		return Bound{}, before, err
 	}
-	if err := r.checkGeneration(session, b.Generation, 0, session == nativeSession); err != nil {
-		return Bound{}, err
+	if err := r.admitCandidate(ctx, b, retained, own, allowHookless, opted, before); err != nil {
+		if next, ok, succErr := r.admitDiscoveredChild(ctx, session, b, before, replay); ok {
+			if succErr != nil {
+				return Bound{}, before, succErr
+			}
+			return next, before, nil
+		}
+		return Bound{}, before, err
 	}
-	return b, nil
+	return b, before, nil
 }
 
 // bySession asks the hub for the one usable Execution of session on this host: active, of the
 // hub's current boot, not recovering and within its lease. It only looks and changes nothing at
 // the hub. A session's id is the session-id rung, 2, which other clients reach through a variable.
-func (r *Resolver) bySession(ctx context.Context, session string) (Bound, error) {
-	var b Bound
-	err := r.Hub.Do(ctx, "POST", "/v1/bind", map[string]any{"client": r.Client, "host": r.Host, "cwd": r.CWD, "session_id": session}, &b)
-	b.Rung = 2
-	return b, err
+func (r *Resolver) bySession(ctx context.Context, session string, opted bool) (Bound, error) {
+	return r.requestCandidate(ctx, map[string]any{"client": r.Client, "host": r.Host, "cwd": r.CWD, "session_id": session}, session, 2, opted)
 }
 
 // unusableAnswer is a lookup's answer that no single usable Execution has the session.

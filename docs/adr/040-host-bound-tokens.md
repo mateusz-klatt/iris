@@ -1,10 +1,10 @@
 # ADR 040 — Bind host tokens to their host
 
-Status: accepted by the owner on 2026-11-25. Enforcement stays off until the owner switches it
-on, as described below.
+Status: ADR accepted by the owner on 2026-11-25. The owner [accepted the enforcement amendment on 2026-11-30](https://github.com/mateusz-klatt/iris/pull/494#issuecomment-7286046027).
+Existing deployments keep legacy access until the owner switches it off. Newly bound tokens enforce their host scope from issuance.
 
-The owner agreed to address [issue #442](https://github.com/mateusz-klatt/iris/issues/442)
-on 2026-11-25. This proposal is for the owner's acceptance before implementation.
+The [#442 implementation design](../host-bound-token-enforcement.md) specifies the route checks,
+compatibility observations, rollout gates and recorded owner decisions.
 
 ## In short
 
@@ -40,13 +40,13 @@ access. A stolen host token will still give the holder that host's authority.
 - Migration 001 stores `Agent.host` and `Execution.host_id` as text. There is no
   separate host registry. Session identity includes `(host_id, client, session_id,
   generation)`. Hooks and the resolver use the OS hostname. Migration 029 adds
-  succession provenance to `Execution`. The stage 1a transaction selects the
+  succession provenance to `Execution`. The exact succession transaction selects the
   predecessor using the request host and requires the exact predecessor pair.
   [internal/store/migrations/001.sql:11–25](../../internal/store/migrations/001.sql#L11-L25),
-  [internal/hook/runner.go:721–734](../../internal/hook/runner.go#L721-L734),
-  [internal/binding/binding.go:130–139](../../internal/binding/binding.go#L130-L139),
+  [internal/hook/runner.go:758–770](../../internal/hook/runner.go#L758-L770),
+  [internal/binding/binding.go:130–140](../../internal/binding/binding.go#L130-L140),
   [internal/store/migrations/029.sql:1–5](../../internal/store/migrations/029.sql#L1-L5),
-  [internal/store/succession.go:56–91](../../internal/store/succession.go#L56-L91).
+  [internal/store/succession.go:74–106](../../internal/store/succession.go#L74-L106).
 - Local setup passes the resolved client token path to the hub service and to
   doctor. Antigravity and Kimi wake use the OS-account-pinned configuration,
   which accepts only the pinned `hub.token` path. For ordinary commands,
@@ -63,20 +63,20 @@ access. A stolen host token will still give the holder that host's authority.
   [internal/doctor/live.go:254–274](../../internal/doctor/live.go#L254-L274),
   [internal/doctor/live.go:319–341](../../internal/doctor/live.go#L319-L341).
 
-The trust boundary for machine routes is any valid bearer. A copied host token
+The trust boundary for machine coordination is any valid bearer. A copied host token
 therefore carries authority over other hosts' sessions and mailboxes when their
 identifiers are known. A named token gives the owner attribution and independent
 revocation. The HTTP `Host` header is a separate transport check.
-[docs/architecture.md:1185–1208](../architecture.md#L1185-L1208),
+[docs/architecture.md:1252–1276](../architecture.md#L1252-L1276),
 [internal/hub/hub.go:113–129](../../internal/hub/hub.go#L113-L129).
 
 | Current routes | How the hub selects the acting host or Execution today |
 |---|---|
-| `POST /v1/sessions`, `/v1/sessions/outside`, `/v1/sessions/succeed` | Registration and succession take `host` from the request. [internal/store/sessions.go:412–434](../../internal/store/sessions.go#L412-L434), [internal/store/succession.go:56–77](../../internal/store/succession.go#L56-L77) |
-| `POST /v1/bind` | Session and process searches use request `host`. An explicit `execution` handle must match the supplied client and host. [internal/store/sessions.go:616–648](../../internal/store/sessions.go#L616-L648) |
-| `POST /v1/shell/reconcile`, `/v1/shell/scoped`, `/v1/guard/check` | Both shell routes accept either session registration with the supplied host or an existing Execution. Guard uses the supplied host for checkout identity and can adopt repository aliases. [internal/store/reconcile.go:13–48](../../internal/store/reconcile.go#L13-L48), [internal/store/check.go:9–33](../../internal/store/check.go#L9-L33) |
-| `POST /v1/executions/{id}/heartbeat` and `/end` | The path supplies the Execution ID. Recovery heartbeat and repeated end have branches before the normal live lookup. [internal/hub/hub.go:255–265](../../internal/hub/hub.go#L255-L265), [internal/store/sessions.go:694–712](../../internal/store/sessions.go#L694-L712), [internal/store/sessions.go:731–749](../../internal/store/sessions.go#L731-L749) |
-| Claims, mail, and attention | Claim mutations and Execution-backed discovery, send, inbox and receipt, ack, message receipts, body reads, history, threads, events, watch, and wake tickets use the acting Execution. The all-agents list skips the Execution lookup even when `execution_id` is supplied. Existing mailbox rules check the Agent's participation, recipient, or delivery attempt. [internal/hub/hub.go:83–96](../../internal/hub/hub.go#L83-L96), [internal/store/api.go:44–52](../../internal/store/api.go#L44-L52), [internal/store/api.go:102–148](../../internal/store/api.go#L102-L148), [internal/store/messages.go:189–246](../../internal/store/messages.go#L189-L246), [internal/store/history.go:24–39](../../internal/store/history.go#L24-L39), [internal/hub/hub.go:319–347](../../internal/hub/hub.go#L319-L347), [internal/hub/hub.go:375–439](../../internal/hub/hub.go#L375-L439) |
+| `POST /v1/sessions`, `/v1/sessions/outside`, `/v1/sessions/succeed/exact` | Registration and succession take `host` from the request. [internal/store/sessions.go:479–500](../../internal/store/sessions.go#L479-L500), [internal/store/sessions.go:648–664](../../internal/store/sessions.go#L648-L664), [internal/store/succession.go:74–106](../../internal/store/succession.go#L74-L106) |
+| `POST /v1/bind` | Session and process searches use request `host`. An explicit `execution` handle must match the supplied client and host. [internal/store/sessions.go:706–745](../../internal/store/sessions.go#L706-L745) |
+| `POST /v1/shell/reconcile`, `/v1/shell/scoped`, `/v1/guard/check` | Both shell routes accept either session registration with the supplied host or an existing Execution. Guard uses the supplied host for checkout identity and can adopt repository aliases. [internal/store/reconcile.go:13–61](../../internal/store/reconcile.go#L13-L61), [internal/store/check.go:9–33](../../internal/store/check.go#L9-L33) |
+| `POST /v1/executions/{id}/heartbeat` and `/v1/executions/{id}/end` | The path supplies the Execution ID. Recovery heartbeat and repeated end have branches before the normal live lookup. [internal/hub/hub.go:255–265](../../internal/hub/hub.go#L255-L265), [internal/store/sessions.go:782–805](../../internal/store/sessions.go#L782-L805), [internal/store/sessions.go:830–845](../../internal/store/sessions.go#L830-L845) |
+| Claims, mail, and attention | Claim mutations and Execution-backed discovery, send, inbox and receipt, ack, message receipts, body reads, history, threads, events, watch, and wake tickets use the acting Execution. The all-agents list skips the Execution lookup even when `execution_id` is supplied. Existing mailbox rules check the Agent's participation, recipient, or delivery attempt. [internal/hub/hub.go:83–96](../../internal/hub/hub.go#L83-L96), [internal/store/api.go:44–52](../../internal/store/api.go#L44-L52), [internal/store/api.go:102–166](../../internal/store/api.go#L102-L166), [internal/store/messages.go:126–132](../../internal/store/messages.go#L126-L132), [internal/store/messages.go:189–258](../../internal/store/messages.go#L189-L258), [internal/store/messages.go:284–298](../../internal/store/messages.go#L284-L298), [internal/store/history.go:12–39](../../internal/store/history.go#L12-L39), [internal/store/history.go:100–113](../../internal/store/history.go#L100-L113), [internal/hub/hub.go:319–347](../../internal/hub/hub.go#L319-L347), [internal/hub/hub.go:375–480](../../internal/hub/hub.go#L375-L480) |
 | `GET /v1/hooks/seen` and `PUT /v1/ui/doctor` | Hook observations use the query's host, and a report uses its body's host. An omitted report host goes to `unknown`. [internal/hub/hub.go:195–206](../../internal/hub/hub.go#L195-L206), [internal/store/api.go:147–152](../../internal/store/api.go#L147-L152), [internal/hub/operator.go:54–68](../../internal/hub/operator.go#L54-L68), [internal/store/operator.go:188–197](../../internal/store/operator.go#L188-L197) |
 
 ## Options
@@ -121,8 +121,7 @@ succession in both modes. Reject every stored Execution whose `client` is
 [internal/store/operator.go:12–26](../../internal/store/operator.go#L12-L26),
 [internal/store/operator.go:49–64](../../internal/store/operator.go#L49-L64),
 [internal/store/operator.go:188–197](../../internal/store/operator.go#L188-L197),
-[internal/store/sessions.go:211–218](../../internal/store/sessions.go#L211-L218),
-[internal/store/sessions.go:412–425](../../internal/store/sessions.go#L412-L425).
+[internal/store/sessions.go:247–253](../../internal/store/sessions.go#L247-L253).
 
 ### Authorization matrix
 
@@ -156,14 +155,14 @@ inadmissible in enforced mode even if a NULL row reaches authentication.
 [internal/hub/hub.go:247–253](../../internal/hub/hub.go#L247-L253),
 [internal/hubclient/status.go:57–60](../../internal/hubclient/status.go#L57-L60),
 [internal/store/api.go:167–181](../../internal/store/api.go#L167-L181),
-[internal/doctor/doctor.go:898–913](../../internal/doctor/doctor.go#L898-L913).
+[internal/doctor/doctor.go:917–932](../../internal/doctor/doctor.go#L917-L932).
 
 - For registration, host searches, guard, and diagnostics, require the supplied
   `host` to match the bound ID. Check the host on both shell registrations and explicit
   bind handles. Check any resolved Execution independently.
-- For an Execution-backed request, resolve its actual host from the stored row
-  using the operation's real selector, including path IDs and the explicit bind
-  handle. Check it even on a recovering or terminal row. Existing same-host
+- For an Execution-backed request, look up the real selector, including path IDs
+  and the explicit bind handle, under the bearer’s stored host scope. A scope
+  miss stands for both a foreign and a nonexistent row. Existing same-host
   generation, process, handover, lease, and Agent checks still apply. Authorize the
   acting Execution before any mailbox lookup, receipt, claim or replay. The
   predecessor ID on `succeed` remains proof evaluated within the authorized host.
@@ -172,31 +171,41 @@ inadmissible in enforced mode even if a NULL row reaches authentication.
   An owned live Execution still works with `all=1` and returns the ordinary
   directory. Discovery without an Execution keeps its current scope. Cross-host
   recipients remain available under the existing addressing rules.
-- For wake tickets and bearer watches, authorize the Execution before allocating a
-  ticket, rotating an existing ticket, taking a monitor slot, reading a cursor or
-  upgrading a connection. A ticket carries its issuer's scope and is usable only
-  for its original Execution and generation. Under the same hub lock as
-  revocation, revalidate the issuing digest and scope before rotating or
-  inserting any ticket. Apply the scope to continuing stream reads and preserve
-  revocation of tickets and sockets.
+  Machine `messages` always requires an acting Execution and strips the request's
+  `source` before dispatch. The human sender path belongs to the separate console
+  operation. [internal/store/api.go:70–75](../../internal/store/api.go#L70-L75),
+  [internal/store/api.go:116–118](../../internal/store/api.go#L116-L118),
+  [internal/store/messages.go:17–40](../../internal/store/messages.go#L17-L40).
+- Explicitly allow `validate`, `monitor_cursor` and `events` through the applicable
+  watch and wake entry points. Every call uses the authenticated bearer or the
+  ticket issuer's principal and checks the stored actor before any domain read.
+  A ticket is usable only for its original Execution and generation. Under the
+  same hub lock as revocation, revalidate scope and credential before rotating,
+  inserting or consuming a ticket. Authorize the actor before taking a monitor
+  slot, reading a cursor or upgrading. Stream-triggered `expire` is internal
+  maintenance. It receives no authority from the watcher or the ticket.
   [internal/hub/hub.go:319–352](../../internal/hub/hub.go#L319-L352),
-  [internal/hub/tokens.go:101–134](../../internal/hub/tokens.go#L101-L134).
+  [internal/hub/hub.go:375–480](../../internal/hub/hub.go#L375-L480),
+  [internal/hub/tokens.go:101–139](../../internal/hub/tokens.go#L101-L139),
+  [internal/hub/stream_wake.go:89–102](../../internal/hub/stream_wake.go#L89-L102).
 - With ADR 039 stage 1b in place, `POST /v1/sessions/succeed/exact` is the only
   succession endpoint. Check the authenticated host before proof arbitration or
-  replay. Keep owned create and replay semantics and carry over the proof
-  mismatch assertions from the stage 1a test
-  [TestHTTPSucceedRouteTwoValidHostTokens](../../internal/hub/succession_test.go#L405-L408).
-  Replace its attribution-only cross-host success pin with refusal, and check
-  own-host creation and replay with two different labels for that host.
-  [internal/hub/succession_test.go:458–495](../../internal/hub/succession_test.go#L458-L495).
+  replay. Keep owned create and replay semantics and the proof mismatch
+  assertions in [TestHTTPSucceedRouteTwoValidHostTokens](../../internal/hub/succession_test.go#L418-L507).
+  Keep its attribution-only cross-host success case for legacy compatibility.
+  Require refusal for bound foreign callers, and check own-host create and
+  replay with two different labels for that host.
+  [internal/hub/succession_test.go:471–507](../../internal/hub/succession_test.go#L471-L507).
 
-Use the existing HTTP 401 `unauthorized` envelope for a bearer unusable for the
-acting host. Add an allowlisted `details.reason` of `host_mismatch` or
-`host_binding_required` and a fixed message directing the user to `iris doctor`
-and the host's owner-issued credential. The response contains no expected host,
-session, mailbox, or bearer. Missing objects keep existing lookup and recovery
-semantics. A known foreign Execution refusal can differ from a missing Execution's
-ordinary response.
+Use the existing HTTP 401 `unauthorized` envelope. For a mismatched request host
+that the route consumes, return `host_mismatch` before looking up any Execution.
+Use `host_binding_required` for an owner credential attempting coordination in
+enforced mode. A bound lookup of a foreign or nonexistent Execution ID returns
+the same `execution_unavailable` reason, fixed message and observable effects.
+Only an in-scope row reaches liveness, recovery, replay or terminal checks. The
+[error table](../host-bound-token-enforcement.md#compatibility-observations-and-refusals)
+specifies the fixed text and tests. These responses contain no expected host,
+session, mailbox, or bearer.
 
 A refusal is a coordination failure under D3. Hooks yield the adapter's valid
 allow output within the existing deadline, append the bounded and sanitized
@@ -214,10 +223,10 @@ reattachment and succession attempts for the refused request. The refused reply
 cannot cause a generation or end-marker write, a fallback registration or an
 edit denial. A normal same-host conflict or proof refusal keeps its own behavior.
 [docs/architecture.md:80–119](../architecture.md#L80-L119),
-[cmd/iris/hook.go:41–43](../../cmd/iris/hook.go#L41-L43),
+[cmd/iris/hook.go:36–48](../../cmd/iris/hook.go#L36-L48),
 [internal/hook/failures.go:119–175](../../internal/hook/failures.go#L119-L175),
-[internal/hook/runner.go:379–389](../../internal/hook/runner.go#L379-L389),
-[internal/binding/binding.go:256–282](../../internal/binding/binding.go#L256-L282),
+[internal/hook/runner.go:437–448](../../internal/hook/runner.go#L437-L448),
+[internal/binding/binding.go:279–305](../../internal/binding/binding.go#L279-L305),
 [internal/mcpserver/server.go:202–213](../../internal/mcpserver/server.go#L202-L213).
 
 ## Migration and operation
@@ -226,11 +235,15 @@ edit denial. A normal same-host conflict or proof refusal keeps its own behavior
    Backfill existing named rows, active and revoked, as NULL. Preserve their
    digest, usage and revocation. There is no trustworthy assignment from the
    label, IP address or past requests. The file-backed owner credential has
-   no row to backfill. Use the pre-migration `PRAGMA user_version` to identify
-   existing Iris databases. A versioned database without binding policy starts
-   in compatibility mode unless deployment policy requires enforcement. This
-   applies even with zero named tokens. An empty database starts enforced.
-   Refuse a nonempty unversioned database.
+    no row to backfill. Under the database lock, read `PRAGMA user_version` and
+    check `main.sqlite_schema` for user tables and other user-defined objects
+    before executing the base schema. Version zero with any such object is an
+    unsupported unversioned database. Refuse before writable startup. Version
+    zero with no such objects starts enforced. A versioned database without
+    binding policy starts in compatibility unless deployment policy requires
+    enforcement, even with zero named tokens.
+    [internal/store/store.go:276–308](../../internal/store/store.go#L276-L308),
+    [SQLite schema table](https://www.sqlite.org/schematab.html).
 2. Mint new tokens with separate `name` and `host_id` inputs on owner-only
    `POST /v1/tokens/host`. Return its label, host ID and one-time secret. The
    issuance command requires a response confirming the requested binding.
@@ -246,7 +259,8 @@ edit denial. A normal same-host conflict or proof refusal keeps its own behavior
    subsequent requests. Reconnect existing watches and restart clients that
    changed configuration or cache it. A bound and a legacy token can coexist
    during rotation.
-   [internal/hubclient/config.go:134–145](../../internal/hubclient/config.go#L134-L145),
+   [internal/hubclient/config.go:152–163](../../internal/hubclient/config.go#L152-L163),
+   [internal/hubclient/client.go:339–364](../../internal/hubclient/client.go#L339-L364),
    [internal/hub/tokens.go:101–117](../../internal/hub/tokens.go#L101-L117).
 4. Once the owner confirms the active token inventory and verifies real traffic
    from every installation, stop the hub, rotate the owner file so distributed
@@ -289,7 +303,7 @@ setting.
 [cmd/iris/setup.go:158–193](../../cmd/iris/setup.go#L158-L193),
 [cmd/iris/service.go:104–109](../../cmd/iris/service.go#L104-L109),
 [cmd/iris/service.go:208–237](../../cmd/iris/service.go#L208-L237),
-[internal/hook/antigravity_wake.go:581–606](../../internal/hook/antigravity_wake.go#L581-L606).
+[internal/hook/antigravity_wake.go:617–642](../../internal/hook/antigravity_wake.go#L617-L642).
 
 ### Owner commands
 
@@ -307,7 +321,7 @@ access and need no owner file.
 [cmd/iris/token.go:17–21](../../cmd/iris/token.go#L17-L21),
 [cmd/iris/admin.go:25–29](../../cmd/iris/admin.go#L25-L29),
 [cmd/iris/admin.go:87–111](../../cmd/iris/admin.go#L87-L111),
-[internal/hubclient/config.go:65–112](../../internal/hubclient/config.go#L65-L112).
+[internal/hubclient/config.go:84–129](../../internal/hubclient/config.go#L84-L129).
 
 ### Enforcement and restore
 
@@ -325,7 +339,8 @@ also requires all copied named credentials to have been revoked before
 startup. Check these conditions before consuming the ADR 006 restore marker
 or committing stream, epoch or recovery changes. If a cutover is interrupted
 after writing the external marker, the next start still requires enforcement.
-[internal/store/store.go:466–497](../../internal/store/store.go#L466-L497).
+[internal/store/store.go:474–505](../../internal/store/store.go#L474-L505),
+[internal/store/store.go:547–563](../../internal/store/store.go#L547-L563).
 
 Keep the service policy and deployment marker when replacing SQLite. On
 replacement hardware, recreate the enforced startup setting before restoring.
@@ -348,7 +363,7 @@ the schema and policy. Running one requires a separate deployment with the
 matching pre-migration backup, where fleet trust applies and post-backup
 changes are absent.
 [ADR 006](006-retention-and-restore.md),
-[docs/deploy.md:455–467](../deploy.md#L455-L467),
+[docs/deploy.md:455–487](../deploy.md#L455-L487),
 [internal/store/restore.go:103–121](../../internal/store/restore.go#L103-L121).
 
 ### Restore-check and live doctor
@@ -378,7 +393,7 @@ token-file overrides. The live check verifies hook and MCP traffic on the
 scratch hub. A client that drops the overrides may still contact its configured
 hub and cannot pass the scratch check. Pinned wake helpers still read the
 OS-account configuration.
-[internal/doctor/live.go:161–204](../../internal/doctor/live.go#L161-L204),
+[internal/doctor/live.go:161–212](../../internal/doctor/live.go#L161-L212),
 [internal/doctor/live.go:254–275](../../internal/doctor/live.go#L254-L275),
 [internal/doctor/live.go:319–341](../../internal/doctor/live.go#L319-L341).
 
@@ -424,10 +439,11 @@ Bound callers must supply a matching host on these routes. A legacy upload
 without a host still goes to `unknown` during compatibility. The named
 console operator continues to oversee the fleet and read host reports under
 the existing console rules.
-[internal/doctor/doctor.go:881–913](../../internal/doctor/doctor.go#L881-L913),
-[internal/doctor/doctor.go:1015–1027](../../internal/doctor/doctor.go#L1015-L1027),
+[internal/doctor/doctor.go:900–952](../../internal/doctor/doctor.go#L900-L952),
+[internal/doctor/doctor.go:1031–1044](../../internal/doctor/doctor.go#L1031-L1044),
 [internal/doctor/bundle.go:46–57](../../internal/doctor/bundle.go#L46-L57),
 [internal/hub/console_auth.go:147–182](../../internal/hub/console_auth.go#L147-L182),
+[internal/hub/console_auth.go:396–436](../../internal/hub/console_auth.go#L396-L436),
 [internal/store/authorization.go:52–86](../../internal/store/authorization.go#L52-L86).
 
 Extend owner-only `GET /v1/tokens` and `iris token list` with the current
@@ -467,7 +483,8 @@ their fleet policy. Host isolation is a property of the hub handling the
 request. Keep ADR 039's unsupported-route and local-state rollout rules. In
 stage 1b the stage 1a route returns `404 not_found` before any mutation. A host
 authorization failure has a distinct response and halts succession.
-[ADR 039](https://github.com/mateusz-klatt/iris/pull/437).
+[ADR 039 mixed-version wire rules](039-session-succession-client-admission.md#wire-schema-and-mixed-versions),
+[internal/hub/hub.go:83–104](../../internal/hub/hub.go#L83-L104).
 
 ## Limits
 
@@ -481,7 +498,10 @@ agent worktree paths, branches and claims for known repository IDs, including
 outside-git contexts. A host can still register and make claims as itself in a
 git repository it can identify through the existing repository rules.
 [internal/store/addressing.go:120–134](../../internal/store/addressing.go#L120-L134),
-[internal/store/sessions.go:822–835](../../internal/store/sessions.go#L822-L835).
+[internal/store/api.go:44–52](../../internal/store/api.go#L44-L52),
+[internal/store/api.go:112–115](../../internal/store/api.go#L112-L115),
+[internal/store/claims.go:44–67](../../internal/store/claims.go#L44-L67),
+[internal/store/sessions.go:921–933](../../internal/store/sessions.go#L921-L933).
 
 Transitional fleet credentials carry their existing authority until cutover.
 Owner-file rotation is an operational step. An unrotated owner copy retains
@@ -515,9 +535,9 @@ advance independently of domain state.
 
 ## Effort and sequencing
 
-Implement after owner acceptance. Land ADR 039 stage 1b first so this change can
-test the final succession route and error behavior. It needs no ADR 040 schema
-or client setting to ship. Budget 3–4 engineering days for migration, issuance,
+Implement after owner acceptance of the linked design. ADR 039 stage 1b's exact
+route is already on the design's base. Use it for succession checks and keep the
+retired route regression. Budget 3–4 engineering days for migration, issuance,
 owner diagnostics and the authorization matrix, 3–4 for setup, the pinned wake
 configuration, owner commands and doctor, 2–3 for startup and offline restore
 policy and scratch hubs, and 2–3 for verification, release-binary rehearsals

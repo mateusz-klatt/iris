@@ -14,7 +14,7 @@ import (
 func TestWindowsClientInvocationStdin(t *testing.T) {
 	for _, tc := range []struct{ client, dir string }{
 		{Copilot, "path with spaces"},
-		{Cursor, "path with spaces"},
+		{Cursor, "First Last O'Brien"},
 		{Codex, "path with spaces"},
 		{Antigravity, "path with spaces"},
 		{Kimi, "path with spaces"},
@@ -26,7 +26,16 @@ func TestWindowsClientInvocationStdin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", dir+";"+os.Getenv("PATH"))
+			if tc.client == Cursor {
+				// Exercise the Windows PowerShell 5.1 fallback even on a machine with pwsh.
+				windowsPowerShell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0")
+				t.Setenv("PATH", dir+";"+windowsPowerShell)
+				if _, err := exec.LookPath("pwsh"); err == nil {
+					t.Fatal("test PATH still resolves pwsh")
+				}
+			} else {
+				t.Setenv("PATH", dir+";"+os.Getenv("PATH"))
+			}
 			payload := `{"session_id":"canary","tool_input":{"path":"space here"}}`
 			t.Setenv("IRIS_FAKE_STDIN", payload)
 			receipt := filepath.Join(t.TempDir(), "stdin.json")
@@ -48,11 +57,13 @@ func TestWindowsClientInvocationStdin(t *testing.T) {
 			if in.Kind != clientShell("windows", tc.client) {
 				t.Fatal(in.Kind)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			// A cold Windows PowerShell 5.1 start on a CI runner can take over ten seconds.
+			// This checks what reaches the hook, not how fast the shell starts.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			const nonce = "windows-invocation-receipt"
 			var env []string
-			if tc.client == Codex {
+			if tc.client == Codex || tc.client == Cursor {
 				env = []string{"IRIS_DOCTOR_NONCE=" + nonce}
 			}
 			ran, err := in.Run(ctx, []byte(payload), env...)
@@ -61,7 +72,7 @@ func TestWindowsClientInvocationStdin(t *testing.T) {
 				t.Fatalf("code %d: %v (stdout %s; stderr %s)", code, err, out, ran.Stderr)
 			}
 			assertGuardJSON(t, string(out), code, "{}")
-			if tc.client == Codex && string(ran.Stderr) != "iris: canary "+nonce+"\n" {
+			if len(env) > 0 && string(ran.Stderr) != "iris: canary "+nonce+"\n" {
 				t.Fatalf("canary receipt %q", ran.Stderr)
 			}
 			raw, err := os.ReadFile(receipt)

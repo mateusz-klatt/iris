@@ -3,7 +3,9 @@ package hook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +190,88 @@ func TestMemoryKeepsTheToldStateBesideTheGeneration(t *testing.T) {
 	}
 	if _, err := os.Stat(m.counts("codex", "s")); !os.IsNotExist(err) {
 		t.Fatalf("the session's end left the told state: %v", err)
+	}
+}
+
+func TestAttentionPreparesItsWriteBeforeLockingAndKeepsOldStateOnWriteFailure(t *testing.T) {
+	m := fileMemory{dir: t.TempDir(), now: time.Now, restrict: func(string) error { return nil }}
+	path := m.counts("claude", "s")
+	previous := toldState{Latest: Counts{Unread: 1}, Told: Counts{Unread: 1}}
+	if err := os.WriteFile(path, []byte(previous.line()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var prepared string
+	m.restrict = func(path string) error {
+		if path == m.dir {
+			return nil
+		}
+		unlock, err := m.lock(0)
+		if err != nil {
+			t.Fatalf("preparing the attention file held the sessions lock: %v", err)
+		}
+		unlock()
+		prepared = path
+		return nil
+	}
+	err := m.updateAttention("claude", "s", func(state *toldState) bool {
+		if prepared == "" {
+			t.Fatal("attention callback ran before the temporary file was prepared")
+		}
+		unlock, err := m.lock(0)
+		if unlock != nil {
+			unlock()
+		}
+		if !errors.Is(err, failSessionsLock) {
+			t.Fatalf("attention callback ran without the sessions lock: %v", err)
+		}
+		if err := os.Remove(prepared); err != nil {
+			t.Fatal(err)
+		}
+		state.Told.Unread++
+		return true
+	})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("updating attention without its prepared file: %v", err)
+	}
+	if got := parseTold(m.read(path)); got != previous {
+		t.Fatalf("failed write changed told state to %+v, want %+v", got, previous)
+	}
+}
+
+func TestAttentionCleansPreparedFileAfterFailedReplacement(t *testing.T) {
+	m := fileMemory{dir: t.TempDir(), now: time.Now}
+	clock := time.Now()
+	m.mono = func() time.Time { return clock }
+	m.pause = func(d time.Duration) { clock = clock.Add(d) }
+	var prepared string
+	m.restrict = func(path string) error {
+		if path != m.dir {
+			prepared = path
+		}
+		return nil
+	}
+	path := m.counts("claude", "s")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(path, "keep")
+	if err := os.WriteFile(marker, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.updateAttention("claude", "s", func(state *toldState) bool {
+		state.Told.Unread++
+		return true
+	}); err == nil {
+		t.Fatal("attention write replaced a nonempty directory")
+	}
+	if prepared == "" {
+		t.Fatal("attention write did not prepare a temporary file")
+	}
+	if _, err := os.Stat(prepared); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed replacement left the prepared file: %v", err)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "existing" {
+		t.Fatalf("failed replacement changed destination: %q, %v", got, err)
 	}
 }
 

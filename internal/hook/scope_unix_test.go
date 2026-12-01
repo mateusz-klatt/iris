@@ -4,6 +4,7 @@ package hook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -916,58 +917,85 @@ func TestAStalledBreakerWriteStillReturnsValidOutput(t *testing.T) {
 	}
 }
 
-// slowResetMemory stalls its first breaker write, as a stalled disk would: the write runs out the
-// reconcile's deadline and lands only once released, after the hook has returned. It records
-// every write.
-type slowResetMemory struct {
-	fileMemory
-	pass    func()
-	release chan struct{}
-	mu      sync.Mutex
-	writes  []breaker
-	done    chan struct{}
-}
-
-func (s *slowResetMemory) SetBreaker(worktree string, b breaker) {
-	s.mu.Lock()
-	first := len(s.writes) == 0
-	s.writes = append(s.writes, b)
-	s.mu.Unlock()
-	if first {
-		defer close(s.done)
-		s.pass()
-		<-s.release
-	}
-	s.fileMemory.SetBreaker(worktree, b)
-}
-
 // A full status that finished is no trip, even when the write that returns the worktree to full
 // stalls past the deadline: git was done. Once the write lands, the worktree is full.
 func TestAStalledResetAfterAFullStatusIsNoTrip(t *testing.T) {
-	f := newScopeFixture(t)
-	f.m.SetBreaker(f.key(), breaker{V: 1, Worktree: f.repo.Worktree, Scope: scopeReduced, NextFullMS: f.now().UnixMilli(), CooldownMS: time.Minute.Milliseconds()})
-	// The write is the slow part, so it runs out the budget of the reconcile this test makes.
-	var budget context.Context
-	f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-		ctx, cancel := handTimeout(parent, d)
-		budget = ctx
-		return ctx, cancel
-	}
-	slow := &slowResetMemory{fileMemory: f.m, pass: func() { passDeadline(budget) }, release: make(chan struct{}), done: make(chan struct{})}
-	// The two-call form registers before the status, so nothing is written to the memory after
-	// the reset, which the worker may still be finishing when the test ends.
-	f.r.Memory, f.r.Hub = slow, reconcileHub{}
-	f.run(f.quickGit(map[string]string{"a.txt": "??"}), tripBudget)
-	close(slow.release)
-	<-slow.done
-	slow.mu.Lock()
-	writes := slices.Clone(slow.writes)
-	slow.mu.Unlock()
-	if len(writes) != 1 || writes[0].Scope != scopeFull {
-		t.Fatalf("writes %+v", writes)
-	}
-	if b, _ := f.breaker(); b.Scope != scopeFull {
-		t.Fatalf("breaker %+v", b)
+	for _, route := range []string{"split", "combined", "cold cache"} {
+		t.Run(route, func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.reduced(0)
+			wantCalls := []string{"register", "status full"}
+			switch route {
+			case "split":
+				f.r.Hub = struct {
+					Hub
+					shellHub
+				}{f.hub, f.hub}
+			case "combined":
+				wantCalls = []string{"status full"}
+			case "cold cache":
+				f.reduced(time.Minute)
+				f.hub.incapable = true
+			}
+
+			var budget context.Context
+			f.r.shellTimeout = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+				ctx, cancel := handTimeout(parent, d)
+				budget = ctx
+				return ctx, cancel
+			}
+			release, finished := make(chan struct{}), make(chan struct{})
+			f.r.shellFinished = finished
+			var mu sync.Mutex
+			var writes []breaker
+			// Stall the first breaker write just before the rename, using the same fileMemory
+			// that publishes session proof after registration.
+			m := f.m
+			m.restrict = func(path string) error {
+				if path == m.dir {
+					return nil
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				var b breaker
+				if json.Unmarshal(raw, &b) != nil {
+					return nil
+				}
+				mu.Lock()
+				writes = append(writes, b)
+				first := len(writes) == 1
+				mu.Unlock()
+				if first {
+					passDeadline(budget)
+					<-release
+				}
+				return nil
+			}
+			f.r.Memory = m
+
+			out, _ := f.run(f.quickGit(map[string]string{"a.txt": "??"}), tripBudget)
+			close(release)
+			<-finished
+			assertAllow(t, ClientClaude, out)
+			if len(writes) != 1 || writes[0].Scope != scopeFull {
+				t.Fatalf("writes %+v", writes)
+			}
+			if b, _ := f.breaker(); b.Scope != scopeFull {
+				t.Fatalf("breaker %+v", b)
+			}
+			prefix := m.name("claude", "s")
+			if got, err := readGeneration(prefix); got != 0 || err != nil {
+				t.Errorf("published proof after the deadline: generation %d, err %v", got, err)
+			}
+			if _, err := os.Lstat(executionPath(prefix)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("expected no execution proof after the deadline, stat err %v", err)
+			}
+			if calls := f.hub.calls(); !slices.Equal(calls, wantCalls) {
+				t.Errorf("calls %v, want %v", calls, wantCalls)
+			}
+		})
 	}
 }
 

@@ -280,6 +280,8 @@ reply, it validates the exact pair and classification and rechecks the current l
 The resolver discards a reply if the binding changed while the request was in flight.
 Lookup-only `whoami` performs no renewal. The MCP handler sends no separate heartbeat.
 
+MCP re-reads the succession setting at reply time for every binding or tool error. A follow-up could limit this read to typed `lost` errors.
+
 ### Hook outcomes under D3
 
 Before every registration request, including SessionStart, registration outside git, a D9
@@ -415,6 +417,19 @@ hookless succession children. A pre-029 hub cannot interpret or preserve the new
 Use a provenance-aware rollback build or restore the pre-migration backup under
 [ADR 006](006-retention-and-restore.md), accepting the loss of changes after the backup.
 Wire compatibility gives no guarantee about opening a later database in place.
+
+#### Process-bound recovery amendment (2026-11-27)
+
+With `session_succession` on, process-bound clients use `?process_bound=true` on
+`POST /v1/executions/{id}/heartbeat` and `POST /v1/sessions`. The query can only
+tighten the ordinary checks. An opted process heartbeat cannot resume a recovering
+Execution. Process-bound reattachment must supply the matching PID and start time,
+and a newer process session can veto it. With succession off, clients omit the query.
+Codex clients omit the query, and the hub ignores it for Codex Executions.
+
+Hubs before M2d ignore the query. Its recovery guard takes effect once the hub and
+every writer run Iris 0.1.18. Upgrade them, including processes that write or prune
+the shared sessions directory, before enabling succession there.
 
 ## Invariants
 

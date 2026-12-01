@@ -55,36 +55,44 @@ type Request struct {
 	Exclude string `json:"exclude"`
 	// HandOver names the Execution that ending this one hands its unacknowledged mail to: the
 	// session's hook's, when an MCP ends the Execution it had to register itself.
-	HandOver    string   `json:"hand_over"`
-	ExecutionID string   `json:"execution_id"`
-	Generation  int64    `json:"generation"`
-	Key         string   `json:"key"`
-	ToolCallID  string   `json:"tool_call_id"`
-	Paths       []string `json:"paths"`
-	RenameFrom  string   `json:"rename_from"`
-	RenameTo    string   `json:"rename_to"`
+	HandOver    string `json:"hand_over"`
+	ExecutionID string `json:"execution_id"`
+	Generation  int64  `json:"generation"`
+	// ProcessBound asks the hub to avoid heartbeat recovery and check process
+	// supersession during positive-generation shim registration for non-Codex executions.
+	ProcessBound bool     `json:"-"`
+	Key          string   `json:"key"`
+	ToolCallID   string   `json:"tool_call_id"`
+	Paths        []string `json:"paths"`
+	RenameFrom   string   `json:"rename_from"`
+	RenameTo     string   `json:"rename_to"`
+
+	// DelegateExecutionID selects a delegate for invitation or release.
+	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
 	// Groups are a grouped touch's paths by the checkout each file lies in (ADR 033). It is left
 	// out of every other request, so their retry hashes stay as before.
 	Groups []ClaimGroup `json:"groups,omitempty"`
 	// Checkout is the checkout of an explicit claim's path on the grouped route, whose Paths it
 	// leaves out (ADR 033).
-	Checkout       *ClaimGroup `json:"checkout,omitempty"`
-	Kind           string      `json:"kind"`
-	Path           string      `json:"path"`
-	RepoWide       bool        `json:"repo_wide"`
-	TTLS           int64       `json:"ttl_s"`
-	Fence          int64       `json:"fence"`
-	All            bool        `json:"all"`
-	Token          string      `json:"token"`
-	To             []string    `json:"to"`
-	Subject        string      `json:"subject"`
-	Body           string      `json:"body"`
-	Attempt        int64       `json:"attempt"`
-	Handled        bool        `json:"handled"`
-	RepositoryID   string      `json:"repository_id"`
-	LastMessageID  string      `json:"last_message_id,omitempty"`
-	FromRepository string      `json:"from_repository_id,omitempty"`
-	IntoRepository string      `json:"into_repository_id,omitempty"`
+	Checkout      *ClaimGroup `json:"checkout,omitempty"`
+	Kind          string      `json:"kind"`
+	Path          string      `json:"path"`
+	RepoWide      bool        `json:"repo_wide"`
+	TTLS          int64       `json:"ttl_s"`
+	Fence         int64       `json:"fence"`
+	All           bool        `json:"all"`
+	Token         string      `json:"token"`
+	To            []string    `json:"to"`
+	Subject       string      `json:"subject"`
+	Body          string      `json:"body"`
+	Attempt       int64       `json:"attempt"`
+	Handled       bool        `json:"handled"`
+	RepositoryID  string      `json:"repository_id"`
+	LastMessageID string      `json:"last_message_id,omitempty"`
+	// ClaimAutoScope is read only by the owner policy operation.
+	ClaimAutoScope string `json:"claim_auto_scope,omitempty"`
+	FromRepository string `json:"from_repository_id,omitempty"`
+	IntoRepository string `json:"into_repository_id,omitempty"`
 	// Aliases names the exact alias mappings an owner unalias removes from RepositoryID.
 	Aliases    []string `json:"aliases,omitempty"`
 	After      int64    `json:"after"`
@@ -123,12 +131,14 @@ type execution struct {
 	Single, Heartbeat                                                       bool
 	// Outside says e belongs to its host's context of sessions outside git (ADR 034).
 	Outside bool
+	// WorktreeKey identifies the registered checkout, when a directory ID is known.
+	WorktreeKey string
 }
 
-const executionSelect = `SELECT e.id,e.agent_id,e.repository_id,e.host_id,e.client,e.session_id,e.worktree,e.branch,e.state,a.name,e.generation,e.boot_epoch,e.deadline_tick_ms,e.client_pid,e.client_pid_start_ms,e.hook_seen_ms,e.recovery_deadline,e.parent_id,e.prior_execution_id,e.creation_source,e.creation_proof,e.single_session,e.heartbeat_mode,EXISTS(SELECT 1 FROM RepositoryAlias o WHERE o.alias='outside:'||e.host_id AND o.repository_id=e.repository_id) FROM Execution e JOIN Agent a ON a.id=e.agent_id `
+const executionSelect = `SELECT e.id,e.agent_id,e.repository_id,e.host_id,e.client,e.session_id,e.worktree,e.branch,e.state,a.name,e.generation,e.boot_epoch,e.deadline_tick_ms,e.client_pid,e.client_pid_start_ms,e.hook_seen_ms,e.recovery_deadline,e.parent_id,e.prior_execution_id,e.creation_source,e.creation_proof,e.single_session,e.heartbeat_mode,COALESCE(e.worktree_key,''),EXISTS(SELECT 1 FROM RepositoryAlias o WHERE o.alias='outside:'||e.host_id AND o.repository_id=e.repository_id) FROM Execution e JOIN Agent a ON a.id=e.agent_id `
 
 func (e *execution) fields() []any {
-	return []any{&e.ID, &e.AgentID, &e.Repo, &e.Host, &e.Client, &e.Session, &e.Worktree, &e.Branch, &e.State, &e.Name, &e.Generation, &e.Epoch, &e.Deadline, &e.PID, &e.PIDStart, &e.HookSeenMS, &e.Recovery, &e.Parent, &e.PriorExecutionID, &e.CreationSource, &e.CreationProof, &e.Single, &e.Heartbeat, &e.Outside}
+	return []any{&e.ID, &e.AgentID, &e.Repo, &e.Host, &e.Client, &e.Session, &e.Worktree, &e.Branch, &e.State, &e.Name, &e.Generation, &e.Epoch, &e.Deadline, &e.PID, &e.PIDStart, &e.HookSeenMS, &e.Recovery, &e.Parent, &e.PriorExecutionID, &e.CreationSource, &e.CreationProof, &e.Single, &e.Heartbeat, &e.WorktreeKey, &e.Outside}
 }
 
 func scanExecution(row interface{ Scan(...any) error }) (e execution, err error) {
@@ -423,8 +433,8 @@ func (t *transaction) resume(e *execution, strong bool) (int64, error) {
 	e.Deadline = tick + lease
 	// Rotate the numeric fence as well as the epoch: release accepts a fence
 	// without a complete token, so retaining the number would admit zombies.
-	if _, err := t.exec(`INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms)
-            SELECT execution_id,repository_id,kind,path,path_key,origin,?,expires_ms FROM Claim
+	if _, err := t.exec(`INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms,worktree_key,worktree_path,branch)
+            SELECT execution_id,repository_id,kind,path,path_key,origin,?,expires_ms,worktree_key,worktree_path,branch FROM Claim
             WHERE execution_id=? AND revoked_ms IS NULL AND boot_epoch<>?`, t.s.epoch, e.ID, t.s.epoch); err != nil {
 		return 0, err
 	}
@@ -524,8 +534,15 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 			if e.HookSeenMS == 0 {
 				return nil, fail("lost", "reattach requires a hook-registered session")
 			}
-			if (r.ClientPID != 0 || r.ClientPIDStartMS != 0) && (e.PID != r.ClientPID || e.PIDStart != r.ClientPIDStartMS) {
+			processBound := r.ProcessBound && e.Client != "codex"
+			if processBound && (r.ClientPID <= 0 || r.ClientPIDStartMS <= 0) ||
+				(r.ClientPID != 0 || r.ClientPIDStartMS != 0) && (e.PID != r.ClientPID || e.PIDStart != r.ClientPIDStartMS) {
 				return nil, fail("lost", "session belongs to another client process")
+			}
+			if processBound {
+				if err := t.checkProcessSuperseded(e); err != nil {
+					return nil, err
+				}
 			}
 		}
 		// A hook reports the checkout of the event it saw, which can be another repository: a
@@ -541,6 +558,9 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 				return nil, fail("conflict", "this active Execution belongs to another repository history; end the session or ask the owner to repair the split with iris admin merge")
 			}
 			if err := t.rememberRepository(r, e.Repo); err != nil {
+				return nil, err
+			}
+			if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {
 				return nil, err
 			}
 		}
@@ -660,8 +680,12 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	}
 	ex := id("ex_")
 	tick := t.s.clock.Tick()
+	worktreeKey, err := t.ensureWorktreeKey(r.Host, r.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
 	priorID, creationSource, creationProof := creationProvenance(previous, r)
-	_, err = t.exec(`INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,boot_epoch,deadline_tick_ms,lease_renewed_tick_ms,state,parent_id,client_pid,client_pid_start_ms,single_session,heartbeat_mode,prior_execution_id,creation_source,creation_proof) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?)`, ex, agent, repo, r.Host, r.Client, r.SessionID, generation, r.Worktree, r.Branch, t.s.epoch, tick+lease, tick, parent, r.ClientPID, r.ClientPIDStartMS, r.SingleSession, heartbeat, priorID, creationSource, creationProof)
+	_, err = t.exec(`INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,boot_epoch,deadline_tick_ms,lease_renewed_tick_ms,state,parent_id,client_pid,client_pid_start_ms,single_session,heartbeat_mode,prior_execution_id,creation_source,creation_proof,worktree_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?,NULLIF(?,''))`, ex, agent, repo, r.Host, r.Client, r.SessionID, generation, r.Worktree, r.Branch, t.s.epoch, tick+lease, tick, parent, r.ClientPID, r.ClientPIDStartMS, r.SingleSession, heartbeat, priorID, creationSource, creationProof, worktreeKey)
 	if err != nil {
 		return nil, err
 	}
@@ -784,13 +808,15 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "unknown heartbeat source")
 	}
 	strong := r.Source != "hook"
-	// A shim knows its Execution and generation but not always a session id, and an idle
-	// session fires no hook. Its heartbeat is therefore what reattaches it after a restart.
+	// A shim can reattach an idle session after a restart using its cached Execution and generation.
 	e, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", r.ExecutionID))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if err == nil && e.State == "active" && e.Recovery.Valid && e.Generation == r.Generation {
+		if r.SuccessionProof && e.Client != "codex" && (r.ProcessBound || e.Single && !isHooklessSuccessionChild(e)) {
+			return nil, fail("lost", "process-bound recovery requires positive-generation shim registration")
+		}
 		if err := allowHooklessHeartbeat(e, r); err != nil {
 			return nil, err
 		}

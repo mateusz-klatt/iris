@@ -89,6 +89,9 @@ type Runner struct {
 	// logAfter starts the failure log budget, as after starts the deadline. Tests that read the
 	// log pass one that never fires, so Run returns only once the entry is written.
 	logAfter func(time.Duration) <-chan time.Time
+	// openLog opens this run's failure and observation logs. Nil uses the process opener.
+	// A test sets it on the recorder it builds, so one blocked write cannot catch another's.
+	openLog func(string, int, os.FileMode) (logFile, error)
 	// configAfter starts the failure recorder's client.json read budget. Nil means time.After.
 	configAfter func(time.Duration) <-chan time.Time
 	// readConfig reads client.json for the failure recorder. Nil means os.ReadFile.
@@ -102,6 +105,10 @@ type Runner struct {
 	// the slot, before it is recorded, and with false before a later outcome waits for that
 	// record. Tests hold the first outcome there to pin the order a preemption could produce.
 	settling func(first bool)
+	// shellFinished is closed when a shell reconcile's worker returns. Nil in production:
+	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
+	// generation publish that follows a stalled breaker write.
+	shellFinished chan struct{}
 }
 
 // Run catches every failure, including panics, and always returns valid output
@@ -200,7 +207,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	if ev.Client == ClientAntigravity {
 		state.at("antigravity")
 	}
-	if out, ok := r.antigravityHook(ev, state.observe); ok {
+	if out, ok := r.antigravityHook(ctx, ev, state.observe); ok {
 		return r.finish(state, ev, out)
 	}
 	if ev.Client == ClientCodex && ev.Kind == KindPrompt {
@@ -708,9 +715,7 @@ func (r Runner) crossLoad(sessionID string, requested Client) (Client, bool) {
 // the executable did not identify. It names no client.
 const unidentifiedAgentObservation = "cross-load: stopped at an unidentified agent"
 
-// foreignRunner answers a hook that is running under someone else.
-// An empty runner with cross set is the unidentified agent boundary: the hook
-// answers as the client it was invoked as and does not call the hub.
+// foreignRunner answers a hook running under another client without calling the hub.
 func (r Runner) foreignRunner(sessionID string, requested Client, state *runState) (Output, bool) {
 	runner, cross := r.crossLoad(sessionID, requested)
 	if !cross {
@@ -721,10 +726,19 @@ func (r Runner) foreignRunner(sessionID string, requested Client, state *runStat
 		return FallbackAllow(requested), true
 	}
 	state.observe(crossLoadText(runner))
+	// Cursor accepts Claude's empty response as a no-op for imported Claude hooks.
+	// Leave the permission decision to the native Cursor hook.
+	if requested == ClientClaude && runner == ClientCursor {
+		return FallbackAllow(requested), true
+	}
 	return FallbackAllow(runner), true
 }
 
 func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
+	// A launcher opts a throwaway checkout into the outside-git path for every hook event.
+	if r.Getenv != nil && r.Getenv("IRIS_EPHEMERAL") == "1" {
+		return gitinfo.Repo{}, gitinfo.ErrNotRepo
+	}
 	find := r.Find
 	if find == nil {
 		find = gitinfo.Find
@@ -902,7 +916,7 @@ func (r Runner) canaryReceipt(ev Event) []byte {
 }
 
 // crossLoadText is the observation for a hook of this client that ran in another client's
-// session, which loaded this client's configuration (D5). The hook answered as that client.
+// session, which loaded this client's configuration (D5).
 func crossLoadText(runner Client) string {
 	return "cross-load: ran in a session of " + string(runner)
 }
