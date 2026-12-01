@@ -37,8 +37,9 @@ func (e *scriptedEvidence) AdvanceShimEvidence(ctx context.Context, client, sess
 
 func assertEvidenceTimeoutErr(t *testing.T, err error) {
 	t.Helper()
-	if !errors.Is(err, errEvidenceTimeout) || !IsCode(err, "unavailable") || IsCode(err, "lost") || errors.Is(err, errMalformedGeneration) {
-		t.Fatalf("expected transient unavailable evidence timeout, got %v", err)
+	var lostWrap *LostError
+	if !errors.Is(err, errEvidenceTimeout) || !IsCode(err, "unavailable") || IsCode(err, "lost") || errors.Is(err, errMalformedGeneration) || errors.As(err, &lostWrap) {
+		t.Fatalf("expected transient unavailable evidence timeout (never lost/LostError), got %v", err)
 	}
 }
 
@@ -133,17 +134,53 @@ func TestEvidenceDeadlineON_IsTransientAndRetryable(t *testing.T) {
 			r.bound = Bound{}
 			r.lost = true
 			r.mu.Unlock()
-			if _, err := r.Resolve(t.Context(), ""); err == nil {
+			_, lostResolveErr := r.Resolve(t.Context(), "")
+			if lostResolveErr == nil {
 				t.Fatal("expected evidence timeout while r.lost=true")
-			} else {
-				assertEvidenceTimeoutErr(t, err)
 			}
-			var lostWrap *LostError
-			if errors.As(err, &lostWrap) {
-				t.Fatalf("evidence timeout must not be wrapped in LostError: %v", err)
+			assertEvidenceTimeoutErr(t, lostResolveErr)
+
+			// 6) fallbackGenerationError with processGenerationHeld(session) > 0 must still
+			// return transient unavailable (never errGenerationFloor / lost) under ON, while
+			// preserving refusal behavior under OFF.
+			r.mu.Lock()
+			r.last = Bound{ExecutionID: admissionPriorID, Generation: 2, SessionID: "native", Rung: 2}
+			fbOnErr := r.fallbackGenerationError(t.Context(), "native", true)
+			fbOffErr := r.fallbackGenerationError(t.Context(), "native", false)
+			r.mu.Unlock()
+			assertEvidenceTimeoutErr(t, fbOnErr)
+			if !errors.Is(fbOffErr, errGenerationFloor) {
+				t.Fatalf("fallbackGenerationError under OFF with process generation should stay errGenerationFloor, got %v", fbOffErr)
 			}
 
-			// 6) Non-deadline InspectEvidence error still returns errMalformedGeneration.
+			// 7) register and orRegister paths with processGenerationHeld(session) > 0 also
+			// preserve errEvidenceTimeout without calling the hub or returning lost.
+			var registerHits atomic.Int32
+			regSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				registerHits.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer regSrv.Close()
+			rReg := tickResolver(&hubclient.Client{Config: config{regSrv.URL}}, "claude", map[string]string{"CLAUDE_CODE_SESSION_ID": "native"}, proc.Ancestor{PID: 777, StartMS: 888, Name: "claude"})
+			rReg.Grace = 0
+			rReg.Evidence = ev
+			rReg.SuccessionEnabled = func(context.Context) bool { return true }
+			rReg.last = Bound{ExecutionID: admissionPriorID, Generation: 2, SessionID: "native", Rung: 2}
+			if _, regErr := rReg.register(t.Context(), "native", proc.Ancestor{PID: 777, StartMS: 888}, false, 2, true); regErr == nil {
+				t.Fatal("expected register evidence timeout")
+			} else {
+				assertEvidenceTimeoutErr(t, regErr)
+			}
+			if _, orErr := rReg.orRegister(t.Context(), "", Bound{}, &hubclient.Error{Code: "unbound", Message: "none"}); orErr == nil {
+				t.Fatal("expected orRegister evidence timeout")
+			} else {
+				assertEvidenceTimeoutErr(t, orErr)
+			}
+			if registerHits.Load() != 0 {
+				t.Fatalf("fallback evidence timeout still contacted hub: hits=%d", registerHits.Load())
+			}
+
+			// 8) Non-deadline InspectEvidence error still returns errMalformedGeneration.
 			ev.inspect = func(_, _ string, _ time.Time, _ bool, _ bool) (sessionproof.Snapshot, error) {
 				return sessionproof.Snapshot{}, errors.New("unexpected io failure")
 			}

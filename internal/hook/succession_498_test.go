@@ -193,6 +193,130 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
 		}
 	})
 
+	t.Run("tight caller deadline skips pre-lock optional prep so mandatory checks still run", func(t *testing.T) {
+		for _, scenario := range []string{"tight_at_entry", "slow_dir_leaves_tight"} {
+			t.Run(scenario, func(t *testing.T) {
+				getenv := failureEnv(t)
+				base := sessionsFor(getenv)
+				if err := base.directory(); err != nil {
+					t.Fatal(err)
+				}
+				var clock atomic.Int64
+				start := time.Unix(1_700_000_000, 0)
+				clock.Store(start.UnixNano())
+				mono := func() time.Time { return time.Unix(0, clock.Load()) }
+				advance := func(d time.Duration) { clock.Add(int64(d)) }
+
+				var dirPreps, tempPreps atomic.Int32
+				mf := fileMemory{
+					dir:   base.dir,
+					now:   mono,
+					mono:  mono,
+					pause: advance,
+					restrict: func(p string) error {
+						if p == base.dir {
+							dirPreps.Add(1)
+							if scenario == "slow_dir_leaves_tight" {
+								// Leave 30ms (<= hookLockBudget) for mandatory checks so temp prep is skipped.
+								advance(70 * time.Millisecond)
+							}
+						} else if strings.HasPrefix(filepath.Base(p), ".tmp-") {
+							tempPreps.Add(1)
+						}
+						return base.restrict(p)
+					},
+				}
+
+				state := &runState{}
+				a := &registrationAttempt{
+					state:             state,
+					ev:                Event{Client: ClientClaude, Kind: KindPreTool, SessionID: "s1"},
+					mem:               mf,
+					files:             mf,
+					hasFiles:          true,
+					client:            "claude",
+					session:           "s1",
+					stage:             "session",
+					successionEnabled: true,
+					admitted:          true,
+					executionID:       m2cExecID(53),
+					admittedGen:       2,
+					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary, HookSeen: true},
+				}
+				callerDeadline := start.Add(40 * time.Millisecond)
+				if scenario == "slow_dir_leaves_tight" {
+					callerDeadline = start.Add(100 * time.Millisecond)
+				}
+				ok, err := a.finalInspectAndPublishON(callerDeadline)
+				if !ok || err != nil {
+					t.Fatalf("%s: mandatory checks should succeed when optional prep is skipped: ok=%t err=%v", scenario, ok, err)
+				}
+				if scenario == "tight_at_entry" && dirPreps.Load() != 0 {
+					t.Fatalf("expected directory() prep skipped when remaining budget <= hookLockBudget, got dirPreps=%d", dirPreps.Load())
+				}
+				if scenario == "slow_dir_leaves_tight" && dirPreps.Load() != 1 {
+					t.Fatalf("expected directory() to run once before budget dropped, got dirPreps=%d", dirPreps.Load())
+				}
+				if tempPreps.Load() != 0 {
+					t.Fatalf("%s: expected temp prep skipped when remaining budget <= hookLockBudget, got tempPreps=%d", scenario, tempPreps.Load())
+				}
+				prefix := base.name("claude", "s1")
+				obs := state.observations()
+				wantExec := SessionEvidenceWriteFailed + " at " + executionPath(prefix)
+				wantGen := SessionEvidenceWriteFailed + " at " + prefix
+				if !slices.Contains(obs, wantExec) || !slices.Contains(obs, wantGen) {
+					t.Fatalf("%s: expected SessionEvidenceWriteFailed observations (%q, %q), got %v", scenario, wantExec, wantGen, obs)
+				}
+			})
+		}
+	})
+
+	t.Run("concurrent proof removal after matching preSnap does not emit false write failure", func(t *testing.T) {
+		root := gitRepo(t)
+		getenv := failureEnv(t)
+		base := sessionsFor(getenv)
+		frozen := time.Unix(1_700_000_000, 0)
+		mono := func() time.Time { return frozen }
+		mf := fileMemory{dir: base.dir, now: mono, mono: mono, restrict: base.restrict}
+
+		// Seed matching evidence so preInspect sees a valid match and skips pre-lock prep.
+		base.Remember("claude", "s1", 2)
+		m2cWriteExact(t, base, "claude", "s1", sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 2, ExecutionID: m2cExecID(54),
+		})
+		prefix := base.name("claude", "s1")
+		execPath := executionPath(prefix)
+
+		h := &m2cHub{
+			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				// Simulate concurrent removal of both files between preInspect and finalInspectAndPublishON.
+				if err := os.Remove(prefix); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(execPath); err != nil {
+					t.Fatal(err)
+				}
+				return m2cClassifiedSession(m2cExecID(54), 2, m2cExecID(53), "hook", "stale_retry", true), nil
+			},
+		}
+		out := Runner{
+			ClientName: "claude", EventName: "PreToolUse",
+			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+			Hub:   h, Memory: mf, Getenv: getenv,
+			SuccessionEnabled: func(context.Context) bool { return true },
+			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+		}.Run()
+		assertAllow(t, ClientClaude, out)
+		if !slices.Contains(h.trace, fmt.Sprintf("touch_files:id=%s:gen=2", m2cExecID(54))) {
+			t.Fatalf("expected TouchFiles to proceed: %v", h.trace)
+		}
+		if obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10); err != nil || len(obs) != 0 {
+			t.Fatalf("concurrent removal after matching preSnap must not emit false SessionEvidenceWriteFailed: obs=%+v err=%v", obs, err)
+		}
+	})
+
 	t.Run("mandatory veto cleans up prepared temps after unlocking", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
@@ -358,24 +482,42 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
 		}
 	})
 
-	t.Run("hold deadline after marker reports existing leftovers and ignores absent files", func(t *testing.T) {
-		for _, withExec := range []bool{true, false} {
-			name := "both_present"
-			if !withExec {
-				name = "only_hash_present"
-			}
-			t.Run(name, func(t *testing.T) {
+	t.Run("hold deadline after marker verifies vetoed leftovers lock-free without flagging newer live proof", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			hashGen    int
+			execGen    int
+			postOffset time.Duration
+			wantHash   bool
+			wantExec   bool
+		}{
+			// Hold budget (50ms) expires at +60ms while callerDeadline (1.5s) remains open:
+			// post-unlock bounded lock-free reads verify each file's generation before reporting.
+			{name: "both_vetoed", hashGen: 2, execGen: 2, postOffset: hookLockBudget + 10*time.Millisecond, wantHash: true, wantExec: true},
+			{name: "only_hash_vetoed", hashGen: 2, execGen: 0, postOffset: hookLockBudget + 10*time.Millisecond, wantHash: true, wantExec: false},
+			// Live newer-generation proof files must NEVER be reported as vetoed leftovers to delete.
+			{name: "newer_live_proof_safe", hashGen: 3, execGen: 3, postOffset: hookLockBudget + 10*time.Millisecond, wantHash: false, wantExec: false},
+			// If callerDeadline is also exhausted (+2s), post-unlock bounded read cannot verify
+			// generation and must not falsely advise deleting a potentially live file.
+			{name: "caller_deadline_exhausted_no_false_report", hashGen: 2, execGen: 2, postOffset: DefaultDeadline + time.Second, wantHash: false, wantExec: false},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
 				base := newFileMemory(t)
 				start := time.Unix(1_700_000_000, 0)
-				prefix := base.name("claude", "deadline-"+name)
+				sess := "deadline-" + tc.name
+				prefix := base.name("claude", sess)
 				execPath := executionPath(prefix)
 				marker := endedMarkerPath(prefix)
 
-				base.Remember("claude", "deadline-"+name, 2)
-				if withExec {
-					m2cWriteExact(t, base, "claude", "deadline-"+name, sessionproof.Record{
+				if tc.hashGen > 0 {
+					base.Remember("claude", sess, tc.hashGen)
+				}
+				if tc.execGen > 0 {
+					m2cWriteExact(t, base, "claude", sess, sessionproof.Record{
 						Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-						Generation: 2, ExecutionID: m2cExecID(63),
+						Generation: tc.execGen, ExecutionID: m2cExecID(63),
 					})
 				}
 
@@ -383,19 +525,17 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
 					dir:      base.dir,
 					now:      func() time.Time { return start },
 					restrict: base.restrict,
-					// Expire the hold immediately once .ended is durably placed on disk,
-					// forcing readGenerationDeadline and readExactRecordDeadline to return
-					// os.ErrDeadlineExceeded and fall through to post-unlock lstat checks.
+					// Expire the 50ms hold once .ended is durably placed on disk.
 					mono: func() time.Time {
 						if _, err := os.Lstat(marker); err == nil {
-							return start.Add(time.Hour)
+							return start.Add(tc.postOffset)
 						}
 						return start
 					},
 				}
 
 				var observed []string
-				failed := mf.forgetEvidenceObserved("claude", "deadline-"+name, 2, start.Add(DefaultDeadline), true, func(leftover string) {
+				failed := mf.forgetEvidenceObserved("claude", sess, 2, start.Add(DefaultDeadline), true, func(leftover string) {
 					unlock, err := base.lockAcquire(lockHoldMode{tryOnce: true})
 					if err != nil {
 						t.Errorf("sessions lock still held during observeLeftover: %v", err)
@@ -407,8 +547,11 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
 				if failed != "" {
 					t.Fatalf("expected marker write success, got failed=%q", failed)
 				}
-				want := []string{prefix}
-				if withExec {
+				var want []string
+				if tc.wantHash {
+					want = append(want, prefix)
+				}
+				if tc.wantExec {
 					want = append(want, execPath)
 				}
 				if !slices.Equal(observed, want) {
@@ -418,76 +561,70 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
 		}
 	})
 
-	t.Run("hold deadline right before remove skips remove and reports leftover", func(t *testing.T) {
-		for _, target := range []string{"hash", "exec"} {
-			t.Run(target, func(t *testing.T) {
-				base := newFileMemory(t)
-				start := time.Unix(1_700_000_000, 0)
-				prefix := base.name("claude", "prerem-"+target)
-				execPath := executionPath(prefix)
-				marker := endedMarkerPath(prefix)
+	t.Run("removeVetoedSessionFile respects expired deadline without calling remove", func(t *testing.T) {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "proof")
+		if err := os.WriteFile(p, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Unix(1_700_000_000, 0)
+		expiredMono := func() time.Time { return start.Add(time.Second) }
 
-				base.Remember("claude", "prerem-"+target, 2)
-				m2cWriteExact(t, base, "claude", "prerem-"+target, sessionproof.Record{
-					Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-					Generation: 2, ExecutionID: m2cExecID(64),
-				})
+		var removeCalled atomic.Bool
+		origRemove := removeSessionFile
+		t.Cleanup(func() { removeSessionFile = origRemove })
+		removeSessionFile = func(target string) error {
+			removeCalled.Store(true)
+			return origRemove(target)
+		}
 
-				var postMarkerCalls atomic.Int32
-				var removed []string
-				origRemove := removeSessionFile
-				t.Cleanup(func() { removeSessionFile = origRemove })
-				removeSessionFile = func(p string) error {
-					removed = append(removed, p)
-					return origRemove(p)
-				}
+		if removeVetoedSessionFile(p, expiredMono, start) {
+			t.Fatal("expected removeVetoedSessionFile to return false when deadline expired")
+		}
+		if removeCalled.Load() {
+			t.Fatal("expired deadline still invoked removeSessionFile")
+		}
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("file removed despite expired deadline: %v", err)
+		}
 
-				// Inside readRegularBoundedBytesWithOpenDeadline, mono() is called 3 times
-				// before io.ReadAll. The 4th call after marker exists is deadlineExpired
-				// immediately before removeSessionFile(path). For "exec", hash cleanup
-				// takes 4 calls + 4 inside readExactRecordDeadline, so the 9th call is
-				// deadlineExpired immediately before removeSessionFile(execPath).
-				expireAt := int32(4)
-				if target == "exec" {
-					expireAt = 9
-				}
-				mf := fileMemory{
-					dir:      base.dir,
-					now:      func() time.Time { return start },
-					restrict: base.restrict,
-					mono: func() time.Time {
-						if _, err := os.Lstat(marker); err == nil {
-							if postMarkerCalls.Add(1) >= expireAt {
-								return start.Add(time.Hour)
-							}
-						}
-						return start
-					},
-				}
-
-				var observed []string
-				failed := mf.forgetEvidenceObserved("claude", "prerem-"+target, 2, start.Add(DefaultDeadline), true, func(leftover string) {
-					observed = append(observed, leftover)
-				})
-				if failed != "" {
-					t.Fatalf("expected marker write success, got failed=%q", failed)
-				}
-				if target == "hash" {
-					if slices.Contains(removed, prefix) {
-						t.Fatalf("expired hold still attempted removeSessionFile(%s)", prefix)
-					}
-					if !slices.Equal(observed, []string{prefix, execPath}) {
-						t.Fatalf("observed=%v want [%s %s]", observed, prefix, execPath)
-					}
-				} else {
-					if !slices.Contains(removed, prefix) || slices.Contains(removed, execPath) {
-						t.Fatalf("unexpected remove calls=%v", removed)
-					}
-					if !slices.Equal(observed, []string{execPath}) {
-						t.Fatalf("observed=%v want [%s]", observed, execPath)
-					}
-				}
-			})
+		// When clock advances past holdDeadline during <hash> removal, .execution is
+		// skipped inside the expired hold and verified lock-free after unlock.
+		base := newFileMemory(t)
+		var clock atomic.Int64
+		clock.Store(start.UnixNano())
+		mono := func() time.Time { return time.Unix(0, clock.Load()) }
+		prefix := base.name("claude", "slow-hash-remove")
+		execPath := executionPath(prefix)
+		base.Remember("claude", "slow-hash-remove", 2)
+		m2cWriteExact(t, base, "claude", "slow-hash-remove", sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 2, ExecutionID: m2cExecID(64),
+		})
+		var execRemoveCalled atomic.Bool
+		removeSessionFile = func(target string) error {
+			if target == prefix {
+				err := origRemove(target)
+				clock.Store(start.Add(hookLockBudget + 10*time.Millisecond).UnixNano())
+				return err
+			}
+			if target == execPath {
+				execRemoveCalled.Store(true)
+			}
+			return origRemove(target)
+		}
+		mf := fileMemory{dir: base.dir, now: mono, mono: mono, restrict: base.restrict}
+		var observed []string
+		if failed := mf.forgetEvidenceObserved("claude", "slow-hash-remove", 2, start.Add(DefaultDeadline), true, func(leftover string) {
+			observed = append(observed, leftover)
+		}); failed != "" {
+			t.Fatalf("expected marker write success, got failed=%q", failed)
+		}
+		if execRemoveCalled.Load() {
+			t.Fatal("expired hold still attempted removeSessionFile on .execution")
+		}
+		if !slices.Equal(observed, []string{execPath}) {
+			t.Fatalf("observed=%v, want [%s]", observed, execPath)
 		}
 	})
 

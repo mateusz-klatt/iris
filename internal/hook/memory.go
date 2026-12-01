@@ -332,9 +332,7 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 	case errors.Is(genErr, os.ErrDeadlineExceeded):
 		checkPathLeftover = true
 	case genErr == nil && current > 0 && current <= floor:
-		if deadlineExpired(mono, holdDeadline) {
-			leftovers = append(leftovers, path)
-		} else if remErr := removeSessionFile(path); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+		if !removeVetoedSessionFile(path, mono, holdDeadline) {
 			leftovers = append(leftovers, path)
 		}
 	}
@@ -343,21 +341,24 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 	case errors.Is(recErr, os.ErrDeadlineExceeded):
 		checkExecLeftover = true
 	case recErr == nil && state == sessionproof.FileValid && recordEndedAt(rec, floor):
-		if deadlineExpired(mono, holdDeadline) {
-			leftovers = append(leftovers, execPath)
-		} else if remErr := removeSessionFile(execPath); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+		if !removeVetoedSessionFile(execPath, mono, holdDeadline) {
 			leftovers = append(leftovers, execPath)
 		}
 	}
 	release()
-	if checkPathLeftover {
-		if _, lerr := lstatSessionFile(path); !sessionPathAbsent(path, lerr) {
-			leftovers = append(leftovers, path)
+	if checkPathLeftover || checkExecLeftover {
+		// Re-read lock-free within a bounded window capped by callerDeadline so
+		// we never misreport a live newer-generation proof file as a vetoed leftover.
+		postDeadline := m.lockBudgetDeadline(callerDeadline)
+		if checkPathLeftover {
+			if current, err := readGenerationDeadline(path, mono, postDeadline); err == nil && current > 0 && current <= floor {
+				leftovers = append(leftovers, path)
+			}
 		}
-	}
-	if checkExecLeftover {
-		if _, lerr := lstatSessionFile(execPath); !sessionPathAbsent(execPath, lerr) {
-			leftovers = append(leftovers, execPath)
+		if checkExecLeftover {
+			if rec, state, err := readExactRecordDeadline(execPath, mono, postDeadline); err == nil && state == sessionproof.FileValid && recordEndedAt(rec, floor) {
+				leftovers = append(leftovers, execPath)
+			}
 		}
 	}
 	if observeLeftover != nil {
@@ -366,6 +367,14 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 		}
 	}
 	return ""
+}
+
+func removeVetoedSessionFile(path string, mono func() time.Time, deadline time.Time) bool {
+	if deadlineExpired(mono, deadline) {
+		return false
+	}
+	err := removeSessionFile(path)
+	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 
 // endMarker is the .ended path a refusal should name. Path is set when the marker

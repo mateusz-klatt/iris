@@ -871,6 +871,9 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 
 func (r *Resolver) fallbackGenerationError(ctx context.Context, session string, opted bool) error {
 	snap, err := r.inspectEvidence(ctx, session, opted)
+	if errors.Is(err, errEvidenceTimeout) {
+		return err
+	}
 	gen, ended := snap.GenerationFloor(), snap.Ended
 	if max(gen, ended, r.processGenerationHeld(session)) > 0 {
 		return r.refuseBindingGeneration(session, gen > 0, ended > 0)

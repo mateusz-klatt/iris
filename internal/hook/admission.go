@@ -431,15 +431,21 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		}
 		needExecPrep = true
 	}
+	mono := a.files.monoClock()
 	prepExec := needExecPrep && (a.preSnap.RecordState != sessionproof.FileValid || a.preSnap.Record != wantExec)
 	prepGen := a.preSnap.GenerationState != sessionproof.FileValid || a.preSnap.Generation != a.admittedGen
-	if (prepExec || prepGen) && a.files.directory() == nil {
-		if prepExec {
+	// Gate optional pre-lock prep so slow filesystem prep cannot starve the
+	// mandatory admission hold when callerDeadline is nearly exhausted.
+	hasPrepBudget := func() bool {
+		return callerDeadline.IsZero() || callerDeadline.Sub(mono()) > hookLockBudget
+	}
+	if (prepExec || prepGen) && hasPrepBudget() && a.files.directory() == nil {
+		if prepExec && hasPrepBudget() {
 			if body, err := sessionproof.EncodeRecord(wantExec); err == nil {
 				tmpExec, _ = prepareSessionFile(a.files.dir, string(body), a.files.restrict)
 			}
 		}
-		if prepGen {
+		if prepGen && hasPrepBudget() {
 			tmpGen, _ = prepareSessionFile(a.files.dir, strconv.Itoa(a.admittedGen), a.files.restrict)
 		}
 	}
@@ -461,7 +467,6 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	}
 	defer unlock()
 
-	mono := a.files.monoClock()
 	holdDeadline := mode.holdDeadline
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
@@ -567,17 +572,25 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	// proof write is still a write observation (ADR 039). The marker failure, when
 	// Forget reaches it, is recorded separately.
 	if needExecPrep && (recState != sessionproof.FileValid || rec != wantExec) {
-		if tmpExec == "" || publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) != nil {
+		if tmpExec != "" {
+			if publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) != nil {
+				a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
+			} else {
+				tmpExec = ""
+			}
+		} else if prepExec {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
-		} else {
-			tmpExec = ""
 		}
 	}
 	if genState != sessionproof.FileValid || gen != a.admittedGen {
-		if tmpGen == "" || publishSessionFile(tmpGen, prefix, holdDeadline, false, mono, a.files.pause) != nil {
+		if tmpGen != "" {
+			if publishSessionFile(tmpGen, prefix, holdDeadline, false, mono, a.files.pause) != nil {
+				a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
+			} else {
+				tmpGen = ""
+			}
+		} else if prepGen {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
-		} else {
-			tmpGen = ""
 		}
 	}
 	a.published = true
