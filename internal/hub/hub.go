@@ -307,8 +307,7 @@ func (h *Hub) heartbeat(ctx context.Context, req store.Request) (map[string]any,
 	ctx = store.WithLockObserver(ctx, func(wait, _ time.Duration) { lockWait = wait })
 	out, err := h.call(ctx, "heartbeat", req)
 	if total := time.Since(start); total > slowHeartbeat {
-		execution, _ := out["execution_id"].(string)
-		h.logger().Printf("heartbeat slow: execution=%q lock_wait_ms=%d total_ms=%d", execution, lockWait.Milliseconds(), total.Milliseconds())
+		h.logger().Printf("heartbeat slow: execution=%q lock_wait_ms=%d total_ms=%d error=%v", req.ExecutionID, lockWait.Milliseconds(), total.Milliseconds(), err)
 	}
 	return out, err
 }

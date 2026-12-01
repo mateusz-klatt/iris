@@ -224,7 +224,8 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		bindErr := err
 		r.opened = time.Time{}
-		if !replaceBy.IsZero() && !r.stopped && !r.now().Before(replaceBy) {
+		// A bind that succeeded on this poll is the replacement, even on the deadline itself.
+		if err != nil && !replaceBy.IsZero() && !r.stopped && !r.now().Before(replaceBy) {
 			if err := r.sayLost(); err != nil {
 				return err
 			}

@@ -643,7 +643,9 @@ After a confirmed generation loss (D9), the plain monitor gives the session one 
 (60 s) to replace it without spending a model turn on a stop/resume pair. The monitor retries
 binding and follows a replacement from its own cursor. Mail still needing attention can wake the
 session normally from the replacement's reset snapshot or replay. The grace does not keep the
-lost Execution live, preserve its claims, or create a replacement.
+lost Execution live, preserve its claims, or create a replacement. Only a hook registers a
+replacement, so the grace helps a session that is working. An idle session runs no hook, and its
+loss is still announced after the grace; the heartbeat budgets in D8 are what keep it from being lost.
 
 The next-turn tier says counts, never content. A hub that names attention gives the newest
 pending event an identity. A hook says its note when that identity is newer than the one the

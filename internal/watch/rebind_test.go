@@ -16,7 +16,15 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
+// A replacement found by the poll that lands on the grace deadline is still silent: the gap is
+// announced only when that poll finds no replacement either.
 func TestWatchSilentlyFollowsAQuickReplacementAndAnnouncesWaitingMail(t *testing.T) {
+	for _, found := range []time.Duration{59 * time.Second, replacementGrace + time.Second} {
+		t.Run(found.String(), func(t *testing.T) { silentReplacement(t, found) })
+	}
+}
+
+func silentReplacement(t *testing.T, found time.Duration) {
 	h := newObservedWatchHub(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -66,7 +74,7 @@ func TestWatchSilentlyFollowsAQuickReplacementAndAnnouncesWaitingMail(t *testing
 					t.Fatalf("unexpected output while waiting for replacement: %q", got)
 				}
 				send("in the gap")
-				h.clock.Advance(59 * time.Second)
+				h.clock.Advance(found)
 				replacement := call(t, "sessions", reg)
 				next = store.Request{ExecutionID: replacement["execution_id"].(string), Generation: replacement["generation"].(int64)}
 				if next.ExecutionID == first.ExecutionID || next.Generation != 2 {

@@ -150,7 +150,7 @@ func TestHeartbeatOutlivesClientCancelButNotItsOwnWriterBudget(t *testing.T) {
 				}
 				got := logs.String()
 				if tc.timing != "" {
-					if strings.Count(got, "heartbeat slow:") != 1 || !strings.Contains(got, tc.timing) {
+					if strings.Count(got, "heartbeat slow:") != 1 || !strings.Contains(got, tc.timing) || !strings.Contains(got, `execution="`+ex+`"`) {
 						t.Fatalf("wrong slow-heartbeat evidence: %s", got)
 					}
 				} else if strings.Contains(got, "heartbeat slow:") {
