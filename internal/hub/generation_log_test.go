@@ -17,14 +17,29 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
+// generationClock is a hand-advanced store clock. The hub's stream wakes read it from their own
+// goroutine while a test advances it, so every access is locked.
 type generationClock struct {
+	mu   sync.Mutex
 	now  time.Time
 	tick int64
 }
 
-func (c *generationClock) Now() time.Time { return c.now }
-func (c *generationClock) Tick() int64    { return c.tick }
+func (c *generationClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *generationClock) Tick() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tick
+}
+
 func (c *generationClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
 	c.tick += d.Milliseconds()
 }
