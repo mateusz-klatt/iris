@@ -78,10 +78,6 @@ type LiveOptions struct {
 
 const liveTimeout = 3 * time.Minute
 
-// liveWaitDelay bounds the wait for a pipe a descendant keeps open after the
-// client exits or its context is cancelled. Process cleanup is separate.
-const liveWaitDelay = time.Second
-
 // cursorConfigDirName is the scratch directory for cli-config.json.
 // CURSOR_DATA_DIR does not move that file. Measured on cursor-agent 2026.11.22.
 const cursorConfigDirName = "cursor-config"
@@ -170,11 +166,16 @@ var liveClients = map[string]liveClient{
 // LivePlans uses readiness from before historical grading: slow and silent
 // history cannot erase a missing configuration or human step. Explicitly naming
 // a needs_human client permits a run with its unconfirmed step in Requires;
-// missing configuration or a missing binary still refuses it. Ready clients
-// graded slow or silent still run. A non-empty only keeps that client alone.
+// missing configuration, a missing binary or a known Cursor replacement still
+// refuses it. Ready clients graded slow or silent still run. A non-empty only
+// keeps that client alone.
 func LivePlans(layout integrate.Layout, rows []ClientReport, only string) (plans []LivePlan, skipped []string) {
 	for _, row := range rows {
 		if only != "" && row.Client != only {
+			continue
+		}
+		if row.cursorReplacement != "" {
+			skipped = append(skipped, row.Client+": unverified: "+cursorLiveRefusal(row.cursorReplacement, layout.OS()))
 			continue
 		}
 		status, detail := row.Status, row.Detail
@@ -211,6 +212,22 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	if !ok {
 		res.Detail = "no live invocation for " + plan.Client
 		return res
+	}
+	if opt.Timeout == 0 {
+		opt.Timeout = liveTimeout
+	}
+	if plan.Client == integrate.Cursor {
+		// Live planning resolves the binary again, and an update can repoint it
+		// since the offline check. Probe the path we would actually run.
+		version, err := commandVersion(ctx, plan.Binary, min(versionTimeout, opt.Timeout))
+		if err != nil {
+			res.Detail = "cursor-agent was not run live: " + describeVersion(version, err)
+			return res
+		}
+		if unifiedGrokVersion(version) {
+			res.Detail = cursorLiveRefusal(cursorReplacementDetail(plan.Binary, version), opt.Layout.OS())
+			return res
+		}
 	}
 	dir, err := os.MkdirTemp("", "iris-doctor-live-")
 	if err != nil {
@@ -289,9 +306,6 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	}
 	model := spec.model
 	args := spec.args(model, livePrompt(nonce, cursorServerName))
-	if opt.Timeout == 0 {
-		opt.Timeout = liveTimeout
-	}
 	run := opt.Run
 	if run == nil {
 		run = execLive
@@ -715,7 +729,7 @@ func execLive(ctx context.Context, dir string, env []string, name string, args [
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = closedStdin()
-	cmd.WaitDelay = liveWaitDelay
+	cmd.WaitDelay = processWaitDelay
 	return combinedLiveOutput(ctx, cmd)
 }
 

@@ -41,7 +41,7 @@ func windowsLiveCommand(t *testing.T, ctx context.Context) (*exec.Cmd, string) {
 	report := filepath.Join(t.TempDir(), "ran")
 	cmd := exec.CommandContext(ctx, exe, "mcp", "enable", testCursorServerName)
 	cmd.Env = append(os.Environ(), "IRIS_FAKE_CURSOR_ENABLE=1", "IRIS_FAKE_CURSOR_ENABLE_NO_APPROVAL=1", "IRIS_FAKE_CURSOR_ENABLE_REPORT="+report)
-	cmd.WaitDelay = liveWaitDelay
+	cmd.WaitDelay = processWaitDelay
 	return cmd, report
 }
 

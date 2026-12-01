@@ -1481,6 +1481,18 @@ establish that the step is complete or permit a default live run of an unreviewe
 Ready clients reported `silent` or `slow` still run: a silent grade may come from an old failure
 in the log, and a slow grade means hooks ran but shell reconciliation often exceeded its budget.
 Those histories never make a client ready when it needs a person or is not configured.
+
+For Cursor, doctor checks the resolved `cursor-agent` or `agent` with its bounded
+`--version` probe. On macOS on 2026-12-01 it printed
+`grok 2.0.5 (d7d7ffad0170, public 1.0.96) [unified]`
+([#512](https://github.com/mateusz-klatt/iris/issues/512)). A line starting with `grok `
+or containing `[unified]` is reported as "Cursor CLI replaced by Grok Build (unified)",
+with the observed line and path, not as a Cursor version. The live check leaves that
+binary unverified as Cursor and never falls back to a versioned Cursor installation.
+This needs no model or network probe. A future banner without either marker would
+evade detection; this check does not decide the hook payload shape or client identity
+(#512 parts 2 and 3).
+
 Every client runs on a named model, never its default, which can be expensive. Cursor gets
 `--trust`, which trusts only
 the scratch repository doctor created. Without it, a headless `cursor-agent` prints "Workspace

@@ -4,6 +4,17 @@ Measured on Linux amd64 Free plan (`cursor-agent about`: Subscription Tier Free;
 
 **CLI vs IDE:** Facts below are for headless `cursor-agent` unless marked IDE/docs-only. A hook that exists only in the IDE must not be assumed in the CLI adapter.
 
+**Unified Grok Build ([#512](https://github.com/mateusz-klatt/iris/issues/512)):**
+On macOS on 2026-12-01, the repointed `cursor-agent` printed
+`grok 2.0.5 (d7d7ffad0170, public 1.0.96) [unified]` for `--version` and
+`Grok Build TUI` as the first line of `--help`. [MEASURED] Doctor uses only the
+version line (`grok ` prefix or `[unified]` marker) to report the replacement.
+It does not run that binary as Cursor in `--live` or automatically try the
+versioned binaries under `~/.local/share/cursor-agent/versions/` (Windows:
+`%LOCALAPPDATA%\cursor-agent\versions\`). A future banner without either marker
+would evade detection. Hook payload shape and client identity are not decided by
+this probe (#512 parts 2 and 3).
+
 ## A. Facts
 
 ### A1 Hooks
