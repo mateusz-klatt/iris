@@ -225,10 +225,10 @@ makes agent coordination unavailable too. Do not start an exposed old backend.
 
 Check whether the releases differ in their migrations before starting the previous image. An older
 hub binary has no startup schema-version fence: for example, a `v0.1.18` hub opens a schema-33
-database silently, then fails when registering new mailboxes against the partial `Agent` slot
-index and lacks retired-tombstone filtering. If the releases differ in their migrations, stop the
-hub and restore the compatible pre-deploy backup as described below; restoring that backup loses
-any mail and state written after the backup was taken.
+database silently, then fails on new mailbox inserts (its positional 7-value `INSERT INTO Agent`
+rejects the 10-column table) and lacks retired-tombstone filtering. If the releases differ in their
+migrations, stop the hub and restore the compatible pre-deploy backup as described below; restoring
+that backup loses any mail and state written after the backup was taken.
 
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
@@ -481,9 +481,10 @@ later deletions or recover writes made after the snapshot.
 Before the first rollout, rehearse on a copy of the pre-deploy backup and keep the original. To
 roll back across migration 033 to `v0.1.18`, stop the hub and restore the compatible pre-deploy
 backup before starting the older binary: `v0.1.18` has no startup version fence, so it would open
-schema 33 silently, then fail on `Agent` inserts against the partial slot index and omit tombstone
-filtering on reads and sends. Replacing the binary cannot undo a committed sweep, and restoring
-the pre-deploy backup loses all mail and other writes committed after that backup.
+schema 33 silently, then fail on new `Agent` inserts (positional 7-value insert against the
+10-column table) and omit tombstone filtering on reads and sends. Replacing the binary cannot undo
+a committed sweep, and restoring the pre-deploy backup loses all mail and other writes committed
+after that backup.
 
 A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real

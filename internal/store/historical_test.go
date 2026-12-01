@@ -138,15 +138,22 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 		}
 	}()
 
-	waitCh := make(chan error, 1)
+	waitDone := make(chan struct{})
+	var waitErr error
 	go func() {
 		<-drainDone
-		waitCh <- cmd.Wait()
+		waitErr = cmd.Wait()
+		close(waitDone)
 	}()
 
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
+			select {
+			case <-waitDone:
+				return
+			default:
+			}
 			if cmd.Process == nil {
 				return
 			}
@@ -156,13 +163,14 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 				_ = cmd.Process.Kill()
 			}
 			select {
-			case err := <-waitCh:
-				if runtime.GOOS != "windows" && err != nil {
-					t.Errorf("historical iris %s exited with error: %v", bin, err)
+			case <-waitDone:
+				if runtime.GOOS != "windows" && waitErr != nil {
+					t.Errorf("historical iris %s exited with error: %v", bin, waitErr)
 				}
 			case <-time.After(10 * time.Second):
 				_ = cmd.Process.Kill()
-				t.Errorf("timed out stopping historical iris %s: %v", bin, <-waitCh)
+				<-waitDone
+				t.Errorf("timed out stopping historical iris %s: %v", bin, waitErr)
 			}
 		})
 	}
@@ -171,11 +179,11 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 	var addr string
 	select {
 	case addr = <-listenCh:
-	case err := <-waitCh:
+	case <-waitDone:
 		logsMu.Lock()
 		msg := logs.String()
 		logsMu.Unlock()
-		t.Fatalf("historical iris exited early (%v):\n%s", err, msg)
+		t.Fatalf("historical iris exited early (%v):\n%s", waitErr, msg)
 	case <-time.After(15 * time.Second):
 		stop()
 		logsMu.Lock()
@@ -485,14 +493,27 @@ func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token strin
 		"client": "codex", "host": "rollback", "session_id": "new-after-rollback",
 		"cwd": "/rollback", "worktree": "/rollback", "source": "hook",
 	}
-	// The historical hub has no startup version fence. Opening the migrated DB
-	// is not a valid rollback: its first write that needs a new mailbox fails.
-	unsupported := startHistoricalHub(t, bin, migratedDB, token)
-	reply := unsupported.post(t, "/v1/sessions", req, http.StatusBadRequest)
-	if failure, ok := reply["error"].(map[string]any); !ok || failure["message"] != "hub operation failed" {
-		t.Fatalf("expected a storage refusal on the migrated DB, got %+v", reply)
+	// The pinned m1 binary (schema 29) predates #480's version<31 guard in
+	// rejectRevertedADR037Schema, so starting it directly on the migrated schema-33
+	// database (which carries 031's WorktreeIdentity and auto_claim_scope) fails at
+	// Store.Open before serving.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "serve", "--listen", "127.0.0.1:0", "--allowed-hosts", "historical.iris.test", "--db", migratedDB, "--token-file", token)
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "IRIS_") {
+			env = append(env, kv)
+		}
 	}
-	unsupported.stopFn()
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("pinned m1 hub unexpectedly started on schema 33:\n%s", out)
+	}
+	if !strings.Contains(string(out), "cannot open database with reverted ADR 037 schema (user_version=33)") {
+		t.Fatalf("expected reverted-ADR-037 startup refusal on schema 33, got %v:\n%s", err, out)
+	}
 
 	// Decision 7 restores a compatible backup while stopped and marks the copy.
 	restoredDB := filepath.Join(t.TempDir(), "rollback.db")
