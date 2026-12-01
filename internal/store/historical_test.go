@@ -363,6 +363,13 @@ func TestHistoricalHubUpgradeAndChoiceAControl(t *testing.T) {
 			if preVersion != ref.schemaVersion {
 				t.Fatalf("historical hub %s user_version=%d want=%d", ref.name, preVersion, ref.schemaVersion)
 			}
+			var preDeploy []byte
+			if ref.name == "m1" {
+				preDeploy, err = os.ReadFile(dbPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			// Upgrade: open the real historical SQLite DB with the current Store.
 			clock := &fakeClock{wall: time.Now()}
@@ -462,6 +469,57 @@ func TestHistoricalHubUpgradeAndChoiceAControl(t *testing.T) {
 			if upgLostHook["generation"] != int64(3) || upgLostHook["hook_seen"] != true {
 				t.Fatalf("%s hook did not advance S-upg-lost: %+v", ref.name, upgLostHook)
 			}
+			if preDeploy != nil {
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				rehearseMailboxRetentionRollback(t, bin, dbPath, tokenPath, preDeploy, preVersion)
+			}
 		})
+	}
+}
+
+func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token string, backup []byte, preVersion int) {
+	t.Helper()
+	req := map[string]any{
+		"client": "codex", "host": "rollback", "session_id": "new-after-rollback",
+		"cwd": "/rollback", "worktree": "/rollback", "source": "hook",
+	}
+	// The historical hub has no startup version fence. Opening the migrated DB
+	// is not a valid rollback: its first write that needs a new mailbox fails.
+	unsupported := startHistoricalHub(t, bin, migratedDB, token)
+	reply := unsupported.post(t, "/v1/sessions", req, http.StatusBadRequest)
+	if failure, ok := reply["error"].(map[string]any); !ok || failure["message"] != "hub operation failed" {
+		t.Fatalf("expected a storage refusal on the migrated DB, got %+v", reply)
+	}
+	unsupported.stopFn()
+
+	// Decision 7 restores a compatible backup while stopped and marks the copy.
+	restoredDB := filepath.Join(t.TempDir(), "rollback.db")
+	if err := os.WriteFile(restoredDB, backup, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRestored(t.Context(), restoredDB, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	supported := startHistoricalHub(t, bin, restoredDB, token)
+	ok := supported.post(t, "/v1/sessions", req, http.StatusOK)
+	if ok["generation"] != float64(1) || ok["execution_id"] == "" {
+		t.Fatalf("pinned hub cannot write to its restored backup: %+v", ok)
+	}
+	supported.stopFn()
+
+	db, err := sql.Open("sqlite", restoredDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var version, written, legacy, marker int
+	if err = db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT COUNT(*) FROM Execution WHERE session_id='new-after-rollback'),
+ (SELECT COUNT(*) FROM Execution WHERE session_id='S-ctrl-active'),
+ (SELECT COUNT(*) FROM RestoreMarker)`).Scan(&version, &written, &legacy, &marker); err != nil ||
+		version != preVersion || written != 1 || legacy != 1 || marker != 0 {
+		t.Fatalf("restored pinned hub: schema=%d new=%d legacy=%d marker=%d: %v", version, written, legacy, marker, err)
 	}
 }

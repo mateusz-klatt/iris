@@ -223,6 +223,9 @@ existing browser connections. Agents can prepare and rehearse it. While the owne
 keep a supported named-authentication image, or stop/move the hub off the proxied port; the latter
 makes agent coordination unavailable too. Do not start an exposed old backend.
 
+Check whether the releases differ in their migrations before starting the previous image. If they
+do, stop the hub and restore the compatible pre-deploy backup as described below.
+
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
 `$IMAGE`:
@@ -409,9 +412,21 @@ Setup cannot fetch or provision this credential. Back up the database with
 ### Retention and restore (ADR 006)
 
 The hub sweeps at start and then hourly. It drops events after 7 days, idempotency records after a
-day, claims finished 30 days ago, and Executions that ended 30 days ago and that no mail names. Mail
-is never deleted, so the database grows with it; `GET /v1/status` and `iris doctor` show its size.
-The first sweep after an upgrade logs what it removed, which can be a lot once.
+day, claims finished 30 days ago, and terminal Executions last seen more than 30 days ago when no
+retained record needs them. It retires a client Agent at least 30 days after its newest Execution
+entered `ended`, once it has no active or recovering Execution, no unacknowledged incoming delivery,
+and no live claim. Lost and offline Agents start no clock. A retired mailbox stops accepting new
+mail. It remains in retained history with its original name followed by `(retired)` until its
+references and retry dependencies are gone. The human inbox remains available.
+
+Repositories qualify for removal after 30 continuous days with no client or human mailbox and no
+retained mail, including cross-repository mail. A tombstone alone does not restart the clock. Any
+remaining Agent row or other dependency defers deletion. Removing the repository removes its
+aliases and grants, and revokes affected console sessions. Later discovery can assign a new id.
+`iris serve` logs the counts of Agent retirements and repository removals with the other sweep
+counts, including zero at startup. The sweep cannot tell a probe from a real checkout, establish
+that a client process exited, bound mail storage, or erase copies in backups. It changes hub records
+without changing client processes or checkout files. Claims remain advisory outside mediated actions.
 
 To take a backup while the hub runs, on the hub's machine:
 
@@ -451,7 +466,19 @@ throwaway hub on a loopback port with a token of its own. It then checks:
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
   one gets a warning instead of this check, which names `iris admin mark-restored` (below).
 
-It also prints what the first retention sweep would remove. A failed check prints `FAIL` and exits
+It also runs the regular retention sweep on scratch and prints how many Agents it retires and
+repositories it removes, including zero. The check changes only scratch. A pre-migration backup
+has no recorded Agent end time. Migration 033 starts a full 30-day clock at its first observation
+of each already ended Agent, so the immediate scratch sweep can retire zero. A pre-sweep backup
+can contain records since removed from the live database. A restore may bring them back and a
+later sweep may remove them again once the restored evidence qualifies. A restore cannot replay
+later deletions or recover writes made after the snapshot.
+
+Before the first rollout, rehearse on a copy of the pre-deploy backup and keep the original. To
+roll back across migration 033, stop the hub and restore the compatible pre-deploy backup before
+starting the older binary. Replacing the binary cannot undo a committed sweep.
+
+A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real
 restore, stop the hub and follow [console isolation, fresh-key activation and grant
 review](console-activation.md#restore-a-database-with-browser-access-isolated). Copy the
