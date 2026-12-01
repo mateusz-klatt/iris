@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ type Runner struct {
 	Find              func(dir string) (gitinfo.Repo, error)
 	Ancestor          func() (proc.Ancestor, error)
 	Host              func() string
+	Getwd             func() (string, error)
 	GOOS              string
 	IrisPath          func() string
 	PinnedConfigDir   func() (string, error)
@@ -556,6 +558,13 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 		if !ok {
 			return hubclient.SessionResponse{}, attempt, errOlderHub
 		}
+		if ev.Client == ClientAntigravity && req.CWD == "" {
+			cwd, err := r.outsideProcessDir()
+			if err != nil {
+				return hubclient.SessionResponse{}, attempt, err
+			}
+			req.CWD = cwd
+		}
 		send = outside.RegisterOutsideSession
 	}
 	sess, err := send(ctx, req)
@@ -794,6 +803,33 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) hubclient.SessionRequest
 		SingleSession:    singleSession(ev.Client) || proc.SingleSession(anc, string(ev.Client)),
 		Source:           "hook",
 	}
+}
+
+// outsideProcessDir returns a validated absolute directory for an Antigravity hook registering
+// on the outside route when the payload supplied no workspace path. It runs only after
+// repository discovery already classified the event as outside git, so the hook process
+// directory supplies metadata alone and can never select a repository or take claims (ADR 034).
+func (r Runner) outsideProcessDir() (string, error) {
+	getwd := r.Getwd
+	if getwd == nil {
+		getwd = os.Getwd
+	}
+	dir, err := getwd()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(dir) {
+		return "", failBadProcessDir
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", failBadProcessDir
+	}
+	return dir, nil
 }
 
 // nearestAncestor is a Claude hook's walk, which reads Cursor's marker pair because Cursor

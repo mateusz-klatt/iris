@@ -107,6 +107,7 @@ const (
 	failNoHub         hookFailure = "hub client is not configured"
 	failNoPaths       hookFailure = "edit tool has no usable paths"
 	failBadTouch      hookFailure = "hub returned an invalid touch action"
+	failBadProcessDir hookFailure = "hook process directory is not an absolute directory"
 	// failSessionsLock reports that the sessions directory's lock was not taken within its
 	// budget, so the operation that needed it was skipped (ADR 017).
 	failSessionsLock hookFailure = "sessions directory lock held past its budget"
@@ -118,7 +119,7 @@ var hubCodes = []string{"unauthorized", "bad_request", "not_found", "conflict", 
 // fixedFailures are the failure texts that carry no variable part.
 var fixedFailures = []string{
 	string(failPanic), string(failPanicShell), string(failUnknownClient), string(failNoHub),
-	string(failNoPaths), string(failBadTouch), string(failSessionsLock), string(errRestoreFloor), shellOverBudget, shellScopeUnknown, errNoSession.Error(),
+	string(failNoPaths), string(failBadTouch), string(failBadProcessDir), string(failSessionsLock), string(errRestoreFloor), shellOverBudget, shellScopeUnknown, errNoSession.Error(),
 	"hook deadline exceeded", "hook operation canceled", "incomplete hook input or hub response",
 	"hub request failed",
 	"hub request failed: too_large (" + hubclient.LimitClaim + ")",
