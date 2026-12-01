@@ -15,6 +15,10 @@ import (
 // SessionEvidenceWriteFailed names the local observation recorded when hook evidence persistence fails.
 const SessionEvidenceWriteFailed = "session evidence write failed"
 
+// SessionEvidenceCleanupFailed names the local observation recorded when SessionEnd wrote the
+// .ended marker but could not remove a vetoed proof file left behind on disk (ADR 039).
+const SessionEvidenceCleanupFailed = "session evidence cleanup failed"
+
 var (
 	lstatSessionFile      = os.Lstat
 	removeSessionFile     = os.Remove

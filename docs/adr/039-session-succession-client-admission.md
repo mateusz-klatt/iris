@@ -443,12 +443,15 @@ writer and pruner of that directory or isolate older clients.
 
 #### Implementation notes
 
-Optional hook publication still prepares its temporary files during the final admission lock
-hold. The prepare-before-lock path is in use for shim succession and the required SessionEnd
-marker. After a successful marker write, SessionEnd cleanup can leave a vetoed generation or
-exact record behind without a separate cleanup observation. The marker still vetoes the
-surviving files. [Issue #498](https://github.com/mateusz-klatt/iris/issues/498) tracks both
-gaps and blocks enabling `session_succession`. v0.1.18 can ship with succession off.
+Optional hook publication, shim succession, and the required SessionEnd marker all prepare
+their temporary files before taking the sessions lock hold so directory protection and temp
+preparation stay outside the 50 ms hold budget. After a successful SessionEnd marker write
+with succession enabled, vetoed generation and exact-record files are inspected and removed
+independently; any leftover file whose removal fails or misses the hold budget is reported
+as `session evidence cleanup failed at <path>` for `iris doctor` (with the path stripped
+from stored reports and bundles) while the `.ended` marker continues to veto the ended
+session. Evidence-read and lock-budget timeouts under succession enabled surface as
+transient `unavailable` errors rather than `lost` or malformed proof.
 
 ## Invariants
 

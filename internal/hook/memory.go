@@ -245,6 +245,10 @@ func (m fileMemory) forget(client, session string, generation int) string {
 }
 
 func (m fileMemory) forgetEvidence(client, session string, generation int, callerDeadline time.Time, successionEnabled bool) string {
+	return m.forgetEvidenceObserved(client, session, generation, callerDeadline, successionEnabled, nil)
+}
+
+func (m fileMemory) forgetEvidenceObserved(client, session string, generation int, callerDeadline time.Time, successionEnabled bool, observeLeftover func(string)) string {
 	if generation <= 0 {
 		return ""
 	}
@@ -273,7 +277,14 @@ func (m fileMemory) forgetEvidence(client, session string, generation int, calle
 	if err != nil {
 		return marker
 	}
-	defer unlock()
+	unlocked := false
+	release := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer release()
 
 	// Record the end first, even if pruning already removed the proof. The same lock
 	// prevents a delayed refusal from treating a cleared file as merely pruned.
@@ -292,15 +303,15 @@ func (m fileMemory) forgetEvidence(client, session string, generation int, calle
 		return marker
 	}
 	tmp = ""
-	current, err := readGenerationDeadline(path, mono, holdDeadline)
-	if err != nil {
-		return ""
-	}
-	if current > 0 && current <= floor && !deadlineExpired(mono, holdDeadline) {
-		_ = removeSessionFile(path)
-	}
 	execPath := executionPath(path)
 	if !successionEnabled {
+		current, err := readGenerationDeadline(path, mono, holdDeadline)
+		if err != nil {
+			return ""
+		}
+		if current > 0 && current <= floor {
+			_ = removeSessionFile(path)
+		}
 		if current <= floor {
 			if _, lerr := lstatSessionFile(execPath); lerr == nil {
 				_ = removeSessionFile(execPath)
@@ -308,9 +319,51 @@ func (m fileMemory) forgetEvidence(client, session string, generation int, calle
 		}
 		return ""
 	}
+	// Under succession ON, inspect and remove vetoed generation and exact-record files
+	// independently after the .ended marker is durable, and report any leftover vetoed
+	// files outside the lock so doctor can name them (ADR 039).
+	var (
+		leftovers         []string
+		checkPathLeftover bool
+		checkExecLeftover bool
+	)
+	current, genErr := readGenerationDeadline(path, mono, holdDeadline)
+	switch {
+	case errors.Is(genErr, os.ErrDeadlineExceeded):
+		checkPathLeftover = true
+	case genErr == nil && current > 0 && current <= floor:
+		if deadlineExpired(mono, holdDeadline) {
+			leftovers = append(leftovers, path)
+		} else if remErr := removeSessionFile(path); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+			leftovers = append(leftovers, path)
+		}
+	}
 	rec, state, recErr := readExactRecordDeadline(execPath, mono, holdDeadline)
-	if recErr == nil && state == sessionproof.FileValid && recordEndedAt(rec, floor) && !deadlineExpired(mono, holdDeadline) {
-		_ = removeSessionFile(execPath)
+	switch {
+	case errors.Is(recErr, os.ErrDeadlineExceeded):
+		checkExecLeftover = true
+	case recErr == nil && state == sessionproof.FileValid && recordEndedAt(rec, floor):
+		if deadlineExpired(mono, holdDeadline) {
+			leftovers = append(leftovers, execPath)
+		} else if remErr := removeSessionFile(execPath); remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+			leftovers = append(leftovers, execPath)
+		}
+	}
+	release()
+	if checkPathLeftover {
+		if _, lerr := lstatSessionFile(path); !sessionPathAbsent(path, lerr) {
+			leftovers = append(leftovers, path)
+		}
+	}
+	if checkExecLeftover {
+		if _, lerr := lstatSessionFile(execPath); !sessionPathAbsent(execPath, lerr) {
+			leftovers = append(leftovers, execPath)
+		}
+	}
+	if observeLeftover != nil {
+		for _, leftover := range leftovers {
+			observeLeftover(leftover)
+		}
 	}
 	return ""
 }

@@ -648,6 +648,9 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			if seen[hook.EndedGenerationRefused]+seen[hook.BindingGenerationRefused] > 0 || otherDamage[row.Client] {
 				row.Detail = joinDetail(row.Detail, "start a new client session to obtain fresh proof. To resume this session, verify the configured hub and its session history before archiving any named file. Keep the end marker while it protects against a backup of the ended session")
 			}
+			if seen[hook.SessionEvidenceCleanupFailed] > 0 {
+				row.Detail = joinDetail(row.Detail, "SessionEnd wrote the end marker, which still vetoes the ended session, but could not remove the named leftover proof file. Keep the .ended marker and archive or remove the named leftover file once the session is closed")
+			}
 			if row.Client == integrate.Claude {
 				if seen["cross-load: ran in a session of cursor"] > 0 {
 					row.Detail = joinDetail(row.Detail, cursorClaudeHookWarning)
@@ -1151,7 +1154,7 @@ const crlfFloor = 20
 // The kind is what a stored report may count. The path stays on the machine that holds the file.
 // The longer refusal is listed first so it is not read as the shorter one.
 func observedLocalPath(note string) (kind, path string, ok bool) {
-	for _, kind := range []string{hook.RestoreFloorHubTooOld, hook.DamagedGenerationProof, hook.RestoreFloorRefused, hook.EndedGenerationRefused, hook.BindingGenerationRefused, hook.SessionEvidenceWriteFailed} {
+	for _, kind := range []string{hook.RestoreFloorHubTooOld, hook.DamagedGenerationProof, hook.RestoreFloorRefused, hook.EndedGenerationRefused, hook.BindingGenerationRefused, hook.SessionEvidenceWriteFailed, hook.SessionEvidenceCleanupFailed} {
 		if path, ok := strings.CutPrefix(note, kind+" at "); ok {
 			return kind, path, true
 		}

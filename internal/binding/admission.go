@@ -2,10 +2,21 @@ package binding
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
+
+// errEvidenceTimeout answers a bounded local evidence inspection or lock-budget
+// timeout under succession ON as a transient, retryable condition, never lost.
+var errEvidenceTimeout = &hubclient.Error{Code: "unavailable", Message: "local session evidence inspection timed out; retry"}
+
+func isEvidenceDeadline(err error) bool {
+	var timeout interface{ Timeout() bool }
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
 
 // EvidenceStore reads a session's files in one bounded snapshot. An inspection
 // with succession disabled skips the contents of the exact execution record.
@@ -51,6 +62,9 @@ func (r *Resolver) inspectEvidence(ctx context.Context, session string, opted bo
 	deadline, _ := ctx.Deadline()
 	snap, err := r.Evidence.InspectEvidence(r.Client, session, deadline, opted, false)
 	if err != nil {
+		if opted && isEvidenceDeadline(err) {
+			return sessionproof.Snapshot{}, errEvidenceTimeout
+		}
 		return sessionproof.Snapshot{}, errMalformedGeneration
 	}
 	for _, file := range []struct {

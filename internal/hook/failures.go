@@ -99,6 +99,11 @@ type hookFailure string
 
 func (e hookFailure) Error() string { return string(e) }
 
+// Timeout reports whether e is a transient lock-budget timeout so callers outside package hook
+// (such as binding) can distinguish bounded evidence-lock deadlines from malformed proof without
+// treating failSessionsLock as os.ErrDeadlineExceeded in hook failure logs.
+func (e hookFailure) Timeout() bool { return e == failSessionsLock }
+
 // The hook's own failures. Each is a fixed text with nothing from a payload in it.
 const (
 	failPanic         hookFailure = "panic during hook execution"

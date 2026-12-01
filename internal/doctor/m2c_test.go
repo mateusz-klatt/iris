@@ -117,4 +117,48 @@ func TestDoctorRow2SilentAndSessionEvidenceWriteFailedNonSilent(t *testing.T) {
 			t.Fatalf("unexpected bundle observations: %+v", bundle.Observations)
 		}
 	})
+
+	t.Run("session evidence cleanup failed names leftover and recovery step and strips path from bundle", func(t *testing.T) {
+		dir := t.TempDir()
+		token := filepath.Join(dir, "token")
+		if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hashPath := testHashPrefix(dir, "claude", "s3")
+		execPath := hashPath + ".execution"
+		appendDoctorLogLines(t, filepath.Join(dir, "hook-observed.log"),
+			hook.Failure{Time: now.Add(-time.Minute), Client: integrate.Claude, Event: "SessionEnd", Stage: "observed", Error: hook.SessionEvidenceCleanupFailed + " at " + hashPath},
+			hook.Failure{Time: now.Add(-time.Minute), Client: integrate.Claude, Event: "SessionEnd", Stage: "observed", Error: hook.SessionEvidenceCleanupFailed + " at " + execPath},
+		)
+		res := Result{tokenFile: token, Report: Report{Clients: []ClientReport{{Client: integrate.Claude, Status: StatusOK}}}}
+		if err := applyFailures(&res, token, now); err != nil {
+			t.Fatal(err)
+		}
+		row := res.Report.Clients[0]
+		if row.Status == StatusSilent {
+			t.Fatalf("SessionEvidenceCleanupFailed must not grade silent: %+v", row)
+		}
+		if !strings.Contains(row.Detail, "Keep the .ended marker and archive or remove the named leftover file once the session is closed") {
+			t.Fatalf("missing cleanup recovery guidance in detail: %q", row.Detail)
+		}
+		if strings.Contains(row.Detail, hashPath) || strings.Contains(row.Detail, execPath) {
+			t.Fatalf("stored report detail leaked local path: %q", row.Detail)
+		}
+		report := res.Format()
+		if !strings.Contains(report, hook.SessionEvidenceCleanupFailed+" at "+hashPath) ||
+			!strings.Contains(report, hook.SessionEvidenceCleanupFailed+" at "+execPath) {
+			t.Fatalf("missing leftover proof paths in local doctor report:\n%s", report)
+		}
+		bundle := NewBundle(res, "v0.2.0", now)
+		if len(bundle.Observations) != 1 || bundle.Observations[0].Category != hook.SessionEvidenceCleanupFailed || bundle.Observations[0].Count != 2 {
+			t.Fatalf("unexpected bundle observations: %+v", bundle.Observations)
+		}
+		rawBundle, err := json.Marshal(bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(rawBundle), hashPath) || strings.Contains(string(rawBundle), execPath) {
+			t.Fatalf("doctor bundle leaked leftover path: %s", rawBundle)
+		}
+	})
 }

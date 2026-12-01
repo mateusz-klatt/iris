@@ -1875,11 +1875,11 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 						return origExactOpen(path, expected)
 					}
 				case "replace":
-					mf.restrict = func(p string) error {
-						if p != mf.dir {
-							clock.Store(now.Add(time.Hour).UnixNano())
-						}
-						return nil
+					origPublish := publishSessionFile
+					t.Cleanup(func() { publishSessionFile = origPublish })
+					publishSessionFile = func(oldpath, newpath string, deadline time.Time, required bool, mono func() time.Time, pause func(time.Duration)) error {
+						clock.Store(now.Add(time.Hour).UnixNano())
+						return origPublish(oldpath, newpath, deadline, required, mono, pause)
 					}
 				}
 				h := &m2cHub{

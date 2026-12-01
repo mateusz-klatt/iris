@@ -296,7 +296,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if r.bound.ExecutionID != "" && (handle == "" || handle == r.bound.ExecutionID || r.wasLostHeld(handle)) {
 		original := r.bound
 		b, err := r.refreshFor(ctx, handle == "", replay)
-		if err == nil || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] {
+		if err == nil || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] || errors.Is(err, errEvidenceTimeout) {
 			return b, err
 		}
 	}
@@ -312,7 +312,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if err == nil && r.wasLostHeld(b.ExecutionID) {
 		b, err = Bound{}, &hubclient.Error{Code: "lost", Message: "the binding retry returned an Execution already found lost"}
 	}
-	if err != nil && r.lost {
+	if err != nil && r.lost && !errors.Is(err, errEvidenceTimeout) {
 		return Bound{}, &LostError{Cause: err}
 	}
 	if err == nil {
@@ -973,8 +973,10 @@ func (r *Resolver) resolve(ctx context.Context, handle, exclude string) (Bound, 
 			return Bound{}, err
 		}
 		if err := r.admitHeld(ctx, b, callerHandle == "" && exclude == "" && r.shimSessionHeld(b), opted, before); err != nil {
-			if next, ok, succErr := r.admitDiscoveredChild(ctx, named, b, before, replay); ok {
-				return next, succErr
+			if !errors.Is(err, errEvidenceTimeout) {
+				if next, ok, succErr := r.admitDiscoveredChild(ctx, named, b, before, replay); ok {
+					return next, succErr
+				}
 			}
 			return Bound{}, err
 		}

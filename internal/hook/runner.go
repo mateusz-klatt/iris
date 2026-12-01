@@ -334,7 +334,10 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		r.forgetGrokSessionFile(ev)
 		if m := r.memory(); m != nil {
 			if files, ok := m.(fileMemory); ok {
-				if failed := files.forgetEvidence(string(ev.Client), ev.SessionID, sess.Generation, lockDeadlineFromCtx(ctx), attempt.successionEnabled); failed != "" {
+				observeLeftover := func(leftover string) {
+					state.observe(SessionEvidenceCleanupFailed + " at " + leftover)
+				}
+				if failed := files.forgetEvidenceObserved(string(ev.Client), ev.SessionID, sess.Generation, lockDeadlineFromCtx(ctx), attempt.successionEnabled, observeLeftover); failed != "" {
 					if attempt.successionEnabled {
 						state.observe(SessionEvidenceWriteFailed + " at " + failed)
 					} else {
