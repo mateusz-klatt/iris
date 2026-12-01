@@ -29,7 +29,7 @@ func TestCompatM2dOffParityOnV0115Hub(t *testing.T) {
 	old := compatBuildBinary(t, root, ref)
 	current := compatBuildCurrentBinary(t)
 	oldWake := compatBuildWakeDriver(t, root, ref)
-	currentWake := compatBuildWakeDriver(t, root, compatHistoricalRef{name: "current"})
+	currentWake := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	hub := startLiveCompatHub(t, old)
 	seed := compatClient(compatHookEnv(t, hub), nil)
 	cwd := gitRepo(t)

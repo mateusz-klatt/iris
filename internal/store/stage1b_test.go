@@ -385,10 +385,17 @@ func TestStage1bCompatibilityGuardsAndHookUnlock(t *testing.T) {
 		// while non-hook registration stays refused on both routes.
 		s = restart(t, s, dbPath, clock)
 		beforeRec := databaseState(t, s)
-		for _, source := range []string{"hook", "watch", "shim"} {
+		expectError(t, s, "bind", Request{Client: "codex", Host: "host", Execution: childID}, "lost")
+		expectError(t, s, "bind", Request{Client: "codex", Host: "host", SessionID: "S-rec-g"}, "unbound")
+		for _, r := range []Request{
+			{Source: "hook"},
+			{Source: "hook", SuccessionProof: true},
+			{Source: "watch"},
+			{Source: "watch", SuccessionProof: true},
+			{Source: "shim"},
+		} {
 			expectError(t, s, "heartbeat", Request{
-				ExecutionID: childID, Generation: 2, Source: source,
-				SuccessionProof: source != "shim", // hook/watch even WITH opt-in must still fail!
+				ExecutionID: childID, Generation: 2, Source: r.Source, SuccessionProof: r.SuccessionProof,
 			}, "lost")
 		}
 		for _, base := range []Request{

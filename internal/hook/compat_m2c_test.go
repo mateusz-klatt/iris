@@ -3,18 +3,12 @@
 package hook
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,22 +17,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
-type compatHistoricalRef struct {
-	name   string
-	commit string
-}
+type compatHistoricalRef = compattest.Ref
 
-var (
-	compatHostHome       = os.Getenv("HOME")
-	compatHostGOPATH     = os.Getenv("GOPATH")
-	compatHostGoModCache = os.Getenv("GOMODCACHE")
-)
-
-var compatHistoricalRefs = map[string]compatHistoricalRef{
-	"v0.1.15": {name: "v0.1.15", commit: "6deecd0c26d9bfdd9bf01dfd376acc23739cd26f"},
-	"stage1a": {name: "stage1a", commit: "02ed40ec73102fb178298dbc5057b9729d2da592"},
-	"m1":      {name: "m1", commit: "90546a36ce0ea340d5b47776be1574851f6f45cd"},
-}
+var compatHistoricalRefs = compattest.HistoricalRefs
+var compatGoEnv = compattest.GoEnv
 
 type compatRoundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -65,75 +47,26 @@ func (w compatSplitWrapper) Reconcile(ctx context.Context, r hubclient.Reconcile
 	return w.c.Reconcile(ctx, r)
 }
 
+// Keep the hook scenarios on the same pinned binaries and store-backed hub as the wire and
+// rollback checks.
 func compatRepoRoot(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").CombinedOutput()
-	if err != nil {
-		t.Fatalf("git rev-parse --show-toplevel: %v\n%s", err, out)
-	}
-	return strings.TrimSpace(string(out))
+	return compattest.RepoRoot(t)
 }
 
 func compatBuildBinary(t *testing.T, root string, ref compatHistoricalRef) string {
 	t.Helper()
-	wt, removeWT := compatHistoricalWorktree(t, root, ref)
-	defer removeWT()
-	return compatBuildIris(t, wt, ref.name)
+	return compattest.BuildHistorical(t, root, ref)
 }
 
 func compatHistoricalWorktree(t *testing.T, root string, ref compatHistoricalRef) (string, func()) {
 	t.Helper()
-	wt := filepath.Join(t.TempDir(), "wt-"+ref.name)
-	var removeOnce sync.Once
-	removeWT := func() {
-		removeOnce.Do(func() {
-			_, _ = exec.Command("git", "-C", root, "worktree", "remove", "--force", wt).CombinedOutput()
-		})
-	}
-	t.Cleanup(removeWT)
-
-	if out, err := exec.Command("git", "-C", root, "worktree", "add", "--detach", wt, ref.commit).CombinedOutput(); err != nil {
-		t.Fatalf("git worktree add %s (%s): %v\n%s", ref.name, ref.commit, err, out)
-	}
-	return wt, removeWT
+	return compattest.HistoricalWorktree(t, root, ref)
 }
 
 func compatBuildCurrentBinary(t *testing.T) string {
 	t.Helper()
-	return compatBuildIris(t, compatRepoRoot(t), "current")
-}
-
-func compatBuildIris(t *testing.T, dir, name string) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "iris-"+name)
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	cmd := exec.Command("go", "build", "-modcacherw", "-buildvcs=false", "-trimpath", "-o", bin, "./cmd/iris")
-	cmd.Dir = dir
-	cmd.Env = compatGoEnv()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build iris %s: %v\n%s", name, err, out)
-	}
-	return bin
-}
-
-func compatGoEnv() []string {
-	env := make([]string, 0, len(os.Environ())+3)
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "CGO_ENABLED=") && !strings.HasPrefix(kv, "GOMODCACHE=") && !strings.HasPrefix(kv, "GOPATH=") {
-			env = append(env, kv)
-		}
-	}
-	if compatHostGOPATH != "" {
-		env = append(env, "GOPATH="+compatHostGOPATH)
-	} else if compatHostHome != "" {
-		env = append(env, "GOPATH="+filepath.Join(compatHostHome, "go"))
-	}
-	if compatHostGoModCache != "" {
-		env = append(env, "GOMODCACHE="+compatHostGoModCache)
-	}
-	return append(env, "CGO_ENABLED=0")
+	return compattest.BuildCurrent(t)
 }
 
 type liveCompatHub struct {
@@ -147,94 +80,10 @@ func startLiveCompatHub(t *testing.T, bin string) *liveCompatHub {
 	return startLiveCompatHubAt(t, bin, t.TempDir())
 }
 
-func startLiveCompatHubAt(t *testing.T, bin, hubDir string) *liveCompatHub {
+func startLiveCompatHubAt(t *testing.T, bin, dir string) *liveCompatHub {
 	t.Helper()
-	dbPath := filepath.Join(hubDir, "iris.db")
-	tokenPath := filepath.Join(hubDir, "hub.token")
-	cmd := exec.Command(bin, "serve", "--listen", "127.0.0.1:0", "--allowed-hosts", "historical.iris.test", "--db", dbPath, "--token-file", tokenPath)
-	cmd.Env = compattest.ScrubEnv(cmd.Environ())
-	cmd.Stdout = io.Discard
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start %s: %v", bin, err)
-	}
-
-	listenCh := make(chan string, 1)
-	var logs bytes.Buffer
-	var logsMu sync.Mutex
-	drainDone := make(chan struct{})
-	go func() {
-		defer close(drainDone)
-		scanner := bufio.NewScanner(stderr)
-		for scanner.Scan() {
-			line := scanner.Text()
-			logsMu.Lock()
-			logs.WriteString(line)
-			logs.WriteByte('\n')
-			logsMu.Unlock()
-			if strings.HasPrefix(line, "Iris listening on ") {
-				select {
-				case listenCh <- strings.TrimSpace(strings.TrimPrefix(line, "Iris listening on ")):
-				default:
-				}
-			}
-		}
-	}()
-
-	waitCh := make(chan error, 1)
-	go func() {
-		<-drainDone
-		waitCh <- cmd.Wait()
-	}()
-
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			if cmd.Process == nil {
-				return
-			}
-			if runtime.GOOS == "windows" {
-				_ = cmd.Process.Kill()
-			} else if err := cmd.Process.Signal(os.Interrupt); err != nil {
-				_ = cmd.Process.Kill()
-			}
-			select {
-			case err := <-waitCh:
-				if runtime.GOOS != "windows" && err != nil {
-					t.Errorf("historical iris %s exited with error: %v", bin, err)
-				}
-			case <-time.After(10 * time.Second):
-				_ = cmd.Process.Kill()
-				<-waitCh
-			}
-		})
-	}
-	t.Cleanup(stop)
-
-	var addr string
-	select {
-	case addr = <-listenCh:
-	case err := <-waitCh:
-		logsMu.Lock()
-		msg := logs.String()
-		logsMu.Unlock()
-		t.Fatalf("historical iris exited early (%v):\n%s", err, msg)
-	case <-time.After(15 * time.Second):
-		stop()
-		logsMu.Lock()
-		msg := logs.String()
-		logsMu.Unlock()
-		t.Fatalf("timed out waiting for historical iris listen line:\n%s", msg)
-	}
-
-	return &liveCompatHub{
-		baseURL:   "http://" + addr,
-		tokenFile: tokenPath,
-		stop:      stop,
-	}
+	hub := compattest.StartHubAt(t, bin, dir)
+	return &liveCompatHub{baseURL: hub.URL, tokenFile: hub.TokenFile, stop: hub.Stop}
 }
 
 func compatHookEnv(t *testing.T, h *liveCompatHub) func(string) string {

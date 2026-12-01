@@ -72,6 +72,22 @@ func RunUnderParent(t *testing.T, name string, env []string) (proc.Snapshot, boo
 	return proc.Snapshot{}, false
 }
 
+// NamedParentBinary copies the running test binary to a file named for a client,
+// so a child process can be started under a recognizable client parent.
+func NamedParentBinary(t *testing.T, name string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	copyExecutable(t, self, path)
+	return path
+}
+
 func copyExecutable(t *testing.T, source, target string) {
 	t.Helper()
 	from, err := os.Open(source)

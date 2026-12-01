@@ -921,19 +921,19 @@ Changes from the reference schema:
    file open keeps its contents while later opens see the replacement. Readers outside Iris,
    including antivirus, indexers and editors, need not grant FILE_SHARE_DELETE and can still make
    that replacement fail. On Windows versions or volumes without POSIX rename, the helper falls back
-   to MoveFileEx, where any held handle can still block replacement. Access-denied and
-   sharing-violation retries stay within the existing 50 ms session-lock budget and attempt cap;
-   the deadline is checked before every attempt, the MoveFileEx fallback included (the single
-   deadline covers succession-evidence holds only; other `.lock` writers keep v0.1.15's
-   acquisition-only budget and per-rename retry). On SessionEnd's
-   marker-write path, a failure after the bounded retries records the existing damaged-marker
-   observation, preserves live proof and still returns valid hook output. Ordinary proof publication
-   still discards write errors and adds no observation. Other systems keep `os.Rename`. Registration
-   reads the marker before refreshing live
-   proof under the bounded session lock. Absent proof takes no lock, so unrelated attention or
-   cleanup cannot suppress a fresh SessionStart. The reads are not atomic and the lock is released
-   before dispatch: SessionEnd can leave a request with an older floor, a known B1-min limit. A readable
-   marker vetoes hook proof and delayed generation writes at or below its value. A refusal can
+   to MoveFileEx, where any held handle can still block replacement. With succession enabled,
+   evidence holds check the same deadline before each replacement attempt, including the
+   MoveFileEx fallback. Optional replacements skip retry sleeps. A required SessionEnd marker
+   replacement can retry within the remaining hold budget and attempt cap. The other writers
+   retain the v0.1.15 acquisition budget and per-rename retries. If the SessionEnd marker write
+   fails, the hook preserves live proof and returns valid output. It records
+   `SessionEvidenceWriteFailed` with succession on and the legacy damaged-marker observation
+   with succession off. Other systems keep
+   `os.Rename`. Registration inspects local evidence under the sessions lock and releases it
+   before dispatch. With succession off, fresh SessionStart and PreToolUse also take the lock.
+   With succession on, mandatory reads and optional publication share a deadline within each
+   succession-evidence lock hold. SessionEnd can leave an in-flight request with an older floor.
+   A readable marker vetoes hook proof and delayed generation writes at or below its value. A refusal can
    restore proof to a missing file only above the recorded end. Generation writes keep the highest
    proof and SessionEnd clears proof at or below the generation it ended. Every ordinary,
    outside-git, combined shell and SessionStart registration carries an unexpired marker as
@@ -952,18 +952,16 @@ Changes from the reference schema:
    still lets a normal SessionStart allocate its successor. A recovering Execution still requires
    exact live proof. An ordinary hook with stale proof makes no registration request and records
    the marker path for `iris doctor`. A registration response is checked against the marker again
-   before its generation is remembered. A split shell path makes a lock-free check immediately
-   before its separate reconcile, but SessionEnd can advance the marker after that check and before
-   the hub commits. An ordinary grouped edit has no marker check after checkout discovery and can
-   still send `TouchFiles` for an ended generation. Proof publication is best-effort and discards
-   marker read errors, adding no observation for that write failure. A combined shell reconcile has
-   already run on the hub before its reply, and an older hub can commit it at or below the marker
-   before the client discards the reply. B1-min does not close these remaining client races. An old
-   hook that reports no floor cannot be protected server-side.
-   After a successful registration, the hook can discard vetoed proof and remove the expired marker
-   before publishing replacement proof, under the same lock and independent of the general sweep.
-   The hook reads and refreshes any still-usable idle proof before successful SessionStart pruning
-   can remove old files.
+   before its generation is remembered. With succession enabled, split shell and grouped edit
+   paths also recheck evidence under the lock after intervening work and before their dependent
+   request. The hub can commit a combined reconcile before the client rejects its reply. A
+   mandatory local evidence failure follows D3 and records why. After admission, an opted-in
+   hook records optional publication failures and continues the ordinary claim check.
+   An older hook that omits the floor cannot get the server-side protection. End-marker cleanup
+   under the sessions lock first retires the files vetoed by the marker, then removes the marker.
+   With succession off, cleanup checks for the exact record by filename and leaves both the
+   record and marker in place when the generation file is above the marker's floor. An opted-in
+   attempt keeps the highest floors it has already observed through retry and repair.
 
    The shim, plain watch and Antigravity wake helper check same-session bindings against
    retained process proof and live hook-file proof. They also read the local `.ended` marker
@@ -1007,9 +1005,19 @@ Changes from the reference schema:
    session alias after its hooked session is lost or ended. An opted Claude shim with a verified
    process tuple uses the process-scoped D6 fallback, so Choice A checks the retained hook row.
    Genuine hookless D6 bootstrap and positive-generation D9 reattachment remain available.
-   Opted shims admit a hookless succession child only against matching local shim lineage.
-   A recovering opted Rung-3 binding reattaches by positive-generation registration with its
-   process tuple.
+   Eligible opted shims admit a hookless succession child only against matching local shim lineage.
+   After a dropped reply, a surviving predecessor record can authorize replay. Publication checks
+   that the predecessor still matches under the lock and commits the exact record before writing
+   the generation file. An opted Rung-3 shim or process-bound wake helper uses positive-generation
+   registration with its process tuple to reattach after a restart. Un-opted clients retain the
+   v0.1.15 heartbeat recovery path.
+
+   `session_succession` defaults to off and is reloaded when used. Before the owner sets it to
+   `true` in local `client.json`, upgrade every process that writes or prunes the shared sessions
+   directory, including hooks, shims and watchers, or isolate older clients in a separate
+   sessions directory. Once a hookless child exists, roll back the hub with a build that
+   understands its provenance or restore the pre-029 backup. Restoring the backup discards
+   changes made after it. See [ADR 039](adr/039-session-succession-client-admission.md).
    The [API recovery guidance](api.md#mcp-tools-answering-lost) lists the events and the binding-mode
    limits.
 3. A claim has `origin` (`explicit` or `auto`) and an optional expiry instead of a mandatory

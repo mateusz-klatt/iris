@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -382,68 +381,6 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		bCls, err := bound.Classify()
 		if err != nil || bCls.Kind != hubclient.CandidateLegacy || !bCls.HookSeen {
 			t.Fatalf("migrated bind classification=%+v err=%v", bCls, err)
-		}
-	})
-
-	t.Run("stage1b client against v0.1.15 hub and unreleased stage1a hub", func(t *testing.T) {
-		var hitStage1a, hitRegister atomic.Int64
-		mux := http.NewServeMux()
-		mux.HandleFunc("POST /v1/bind", func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{
-				"execution_id":"ex_old","generation":1,"agent":{"id":"ag_1","name":"codex-h-w"},
-				"session_id":"S1","worktree":"/w","capabilities":["shell_scope","file_claims"],"hook_seen":true
-			}`))
-		})
-		mux.HandleFunc("POST /v1/executions/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"lease_ms":60000}`))
-		})
-		mux.HandleFunc("POST /v1/sessions", func(w http.ResponseWriter, r *http.Request) {
-			hitRegister.Add(1)
-			w.WriteHeader(http.StatusInternalServerError)
-		})
-		mux.HandleFunc("POST /v1/sessions/succeed", func(w http.ResponseWriter, r *http.Request) {
-			hitStage1a.Add(1)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"execution_id":"ex_unexpected","generation":2}`))
-		})
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"unknown API route","details":{}}}`))
-		})
-
-		srv := httptest.NewServer(mux)
-		defer srv.Close()
-		c := &hubclient.Client{Config: mixedHubConfig{url: srv.URL, token: "tok"}}
-
-		cand, err := c.Bind(t.Context(), hubclient.BindRequest{
-			Client: "codex", Host: "h", SessionID: "S1", SuccessionProof: true,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cls, err := cand.Classify(); err != nil || cls != (hubclient.Classification{Kind: hubclient.CandidateUnclassified, HookSeen: true}) {
-			t.Fatalf("older hub bind cls=%+v err=%v", cls, err)
-		}
-
-		hb, err := c.Heartbeat(t.Context(), "ex_old", hubclient.HeartbeatRequest{
-			Generation: 1, Source: "shim", SuccessionProof: true,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !hb.IsLeaseOnly() {
-			t.Fatalf("expected lease-only heartbeat from older hub: %+v", hb)
-		}
-
-		_, err = c.Succeed(t.Context(), hubclient.SucceedRequest{
-			Client: "codex", Host: "h", SessionID: "S1", Source: "shim",
-			PriorGeneration: 1, PriorExecutionID: "ex_old",
-		})
-		if !hubclient.OlderHub(err) {
-			t.Fatalf("expected OlderHub error when hub lacks /v1/sessions/succeed/exact, got %v", err)
-		}
-		if hitStage1a.Load() != 0 || hitRegister.Load() != 0 {
-			t.Fatalf("unexpected fallback mutation calls: stage1a=%d register=%d", hitStage1a.Load(), hitRegister.Load())
 		}
 	})
 

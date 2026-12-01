@@ -201,6 +201,9 @@ func TestOptedCodexRootRequiresPublishedShimChildLineage(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(&hubclient.Client{Config: config{h.srv.URL}}, req.Client)
+	var requests []resolverWireRequest
+	r.Hub.HTTP = h.srv.Client()
+	recordResolverRequests(r.Hub.HTTP, &requests)
 	r.Host, r.Evidence, r.SuccessionEnabled, r.Grace = req.Host, sessions, enableResolverSuccession, 0
 	r.ParentAlive = func() bool { return true }
 	writeRecord := func(record sessionproof.Record) {
@@ -226,11 +229,16 @@ func TestOptedCodexRootRequiresPublishedShimChildLineage(t *testing.T) {
 	if err != nil || b.ExecutionID != childID || !b.Class.IsHooklessSuccession() || b.HookSeen {
 		t.Fatalf("published shim lineage did not admit the child: %+v, %v", b, err)
 	}
-	if _, ok := r.Primary(); ok {
-		t.Fatal("hookless child armed the primary")
+	beforeWake := len(requests)
+	noWakeTarget(t, r)
+	if len(requests) != beforeWake {
+		t.Fatalf("hookless child caused a wake probe: %+v", requests[beforeWake:])
 	}
 	if after, err := r.RenewPrimary(t.Context(), b); err != nil || after != b {
 		t.Fatalf("admitted hookless child could not renew: %+v, %v", after, err)
+	}
+	if got := requests[beforeWake:]; len(got) != 1 || got[0].path != "/v1/executions/"+childID+"/heartbeat" || got[0].body != rung3OnHeartbeat {
+		t.Fatalf("primary renewal traffic: %+v", got)
 	}
 	r.SuccessionEnabled = nil
 	if after, err := resolve(); after != (Bound{}) || !IsCode(err, "lost") || len(r.gone) != 0 || r.Lost() {
@@ -246,8 +254,13 @@ func TestOptedCodexRootRequiresPublishedShimChildLineage(t *testing.T) {
 	if after, err := resolve(); err != nil || after.ExecutionID != b.ExecutionID || !after.HookSeen {
 		t.Fatalf("real hook did not restore primary eligibility: %+v, %v", after, err)
 	}
-	if target, ok := r.Primary(); !ok || target.Bound.ExecutionID != b.ExecutionID {
+	target, ok := r.Primary()
+	if !ok || target.Bound.ExecutionID != b.ExecutionID {
 		t.Fatalf("hooked child could not arm the primary: %+v, %t", target, ok)
+	}
+	started, err := r.StartIfPrimary(target, func() error { return nil })
+	if err != nil || !started {
+		t.Fatalf("registered hook did not enable wake: %t, %v", started, err)
 	}
 }
 

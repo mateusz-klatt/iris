@@ -159,7 +159,7 @@ func TestCompatM2dOFFWakeAcrossRestart(t *testing.T) {
 	}
 	root := compatRepoRoot(t)
 	old := compatBuildWakeDriver(t, root, compatHistoricalRefs["v0.1.15"])
-	current := compatBuildWakeDriver(t, root, compatHistoricalRef{name: "current"})
+	current := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	hubBin := compatBuildCurrentBinary(t)
 	host, err := os.Hostname()
 	if err != nil {

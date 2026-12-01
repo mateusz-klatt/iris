@@ -34,7 +34,7 @@ func compatBuildPackageDriver(t *testing.T, root string, ref compatHistoricalRef
 	}
 	args := []string{"test", "-c", "-tags", "compat", "-modcacherw", "-buildvcs=false", "-o", bin}
 	buildDir := root
-	if ref.commit != "" {
+	if ref.Commit != "" {
 		wt, remove := compatHistoricalWorktree(t, root, ref)
 		defer remove()
 		// Go discovers the package under the physical working directory.
@@ -60,7 +60,7 @@ func compatBuildPackageDriver(t *testing.T, root string, ref compatHistoricalRef
 	cmd.Dir = buildDir
 	cmd.Env = compatGoEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build %s driver %s: %v\n%s", pkg, ref.name, err, out)
+		t.Fatalf("build %s driver %s: %v\n%s", pkg, ref.Name, err, out)
 	}
 	return bin
 }
