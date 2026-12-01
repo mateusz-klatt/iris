@@ -326,7 +326,7 @@ func TestEveryLostPathUsesV0115WhenOffAtReply(t *testing.T) {
 		{"send", map[string]any{"to": []any{"agent"}, "body": "hello"}},
 		{"ack", map[string]any{"delivery_id": "delivery-1", "attempt": 1}},
 		{"claim", map[string]any{"kind": "exclusive", "path": "file.txt"}},
-		{"release", nil},
+		{"release", map[string]any{"all": true}},
 		{"watch_ticket", nil},
 		{"whoami", nil},
 	}

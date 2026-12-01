@@ -604,6 +604,9 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if !r.All {
+		if r.Fence <= 0 {
+			return nil, fail("bad_request", "fence is required unless all=true; token only validates a supplied fence")
+		}
 		var owner string
 		var epoch int64
 		if err = t.row("SELECT execution_id,boot_epoch FROM Claim WHERE fence=?", r.Fence).Scan(&owner, &epoch); err != nil {
