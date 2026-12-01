@@ -325,6 +325,9 @@ of an opted-in repository, not only to a coordinator's delegates.
     An unobserved end falls back to normal Execution lease or recovery expiry for the credential
     and normal lease or claim expiry for claims. A delegate retains its own claim lifetime when
     its parent ends.
+    Only the delegate's exact end deletes the authorization. A parent's end, a lease expiry or a
+    replacement generation does not delete it. Release fails because it requires the exact live
+    parent generation and an active delegate, and retention removes the row later.
 
     A confirmed commit would need to identify the committed paths, the checkout, and the
     Execution that owned the edits. The pre-commit guard runs before Git writes a commit and
