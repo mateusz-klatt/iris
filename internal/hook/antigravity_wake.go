@@ -41,6 +41,7 @@ var (
 	terminateAntigravityProc   = proc.Terminate
 	irisExecutablePath         = os.Executable
 	pinnedAntigravityConfigDir = hubclient.PinnedConfigDir
+	readAntigravityConvBytes   = readAntigravityStateFile
 	readTranscriptChunk        = func(f *os.File, off, limit int64) ([]byte, error) {
 		return io.ReadAll(io.NewSectionReader(f, off, limit))
 	}
@@ -154,16 +155,16 @@ func readAntigravityProcState(dir string, pid int, startMS int64) antigravityPro
 	return st
 }
 
-func readAntigravityConvFile(dir, sessionID string) (AntigravityConvState, bool) {
-	raw, err := readAntigravityStateFile(antigravityConvFile(dir, sessionID))
+func readAntigravityConvFile(path string) (AntigravityConvState, error) {
+	raw, err := readAntigravityConvBytes(path)
 	if err != nil {
-		return AntigravityConvState{}, false
+		return AntigravityConvState{}, err
 	}
 	var st AntigravityConvState
-	if json.Unmarshal(raw, &st) != nil {
-		return AntigravityConvState{}, false
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return AntigravityConvState{}, err
 	}
-	return st, true
+	return st, nil
 }
 
 // ReadAntigravityConvState reads the hook-recorded idle and transcript state for sessionID.
@@ -171,7 +172,8 @@ func ReadAntigravityConvState(configDir, sessionID string) (AntigravityConvState
 	if configDir == "" || !validGrokSession(sessionID) {
 		return AntigravityConvState{}, false
 	}
-	return readAntigravityConvFile(filepath.Join(configDir, antigravityHelperDirName), sessionID)
+	st, err := readAntigravityConvFile(antigravityConvFile(filepath.Join(configDir, antigravityHelperDirName), sessionID))
+	return st, err == nil
 }
 
 func writeAntigravityJSON(dir, target string, v any) error {
@@ -787,7 +789,8 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 			}
 		}
 
-		convState, _ := readAntigravityConvFile(m.dir, ev.SessionID)
+		convPath := antigravityConvFile(m.dir, ev.SessionID)
+		convState, convReadErr := readAntigravityConvFile(convPath)
 		convDirty := false
 
 		switch ev.Kind {
@@ -797,6 +800,8 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				convDirty = true
 			}
 		case KindPreInvocation:
+			// A failed read can hide an idle marker; overwrite it before the turn starts.
+			convDirty = convReadErr != nil && !sessionPathAbsent(convPath, convReadErr)
 			if ev.TranscriptPath != "" && convState.TranscriptPath != ev.TranscriptPath {
 				convState.TranscriptPath = ev.TranscriptPath
 				convDirty = true
@@ -870,7 +875,7 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 			}
 		}
 		if convDirty {
-			if err := writeAntigravityHookJSONDeadline(m.dir, antigravityConvFile(m.dir, ev.SessionID), convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {
+			if err := writeAntigravityHookJSONDeadline(m.dir, convPath, convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {
 				persistErr = err
 			}
 		}

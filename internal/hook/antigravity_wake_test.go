@@ -1791,6 +1791,60 @@ func TestAntigravityHooksSkipFsyncAndRedundantPreInvocationWrites(t *testing.T) 
 	}
 }
 
+func TestAntigravityPreInvocationReplacesUnreadableIdleState(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	preInvocation := func(sessionID string) {
+		t.Helper()
+		out := (Runner{
+			ClientName: "antigravity",
+			EventName:  "PreInvocation",
+			Stdin:      agyJSON(t, map[string]any{"conversationId": sessionID}),
+			Getenv:     getenv,
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+			after:      never,
+			logAfter:   never,
+		}).Run()
+		if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+			t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+		}
+	}
+
+	preInvocation("conv-missing")
+	if _, err := os.Stat(antigravityConvFile(m.dir, "conv-missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PreInvocation wrote absent conversation state without a transcript: %v", err)
+	}
+
+	const sessionID = "conv-unreadable"
+	target := antigravityConvFile(m.dir, sessionID)
+	idle := AntigravityConvState{Idle: true, TranscriptPath: "turn.jsonl", FileID: "file", IdleOffset: 42}
+	if err := writeAntigravityJSON(m.dir, target, idle); err != nil {
+		t.Fatal(err)
+	}
+	origRead := readAntigravityConvBytes
+	t.Cleanup(func() { readAntigravityConvBytes = origRead })
+	failRead := true
+	readAntigravityConvBytes = func(path string) ([]byte, error) {
+		if path == target && failRead {
+			failRead = false
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+		return origRead(path)
+	}
+
+	preInvocation(sessionID)
+	if failRead {
+		t.Fatal("PreInvocation did not encounter the injected read failure")
+	}
+	state, ok := ReadAntigravityConvState(configDir, sessionID)
+	if !ok || state.Idle || state.FileID != "" || state.IdleOffset != 0 {
+		t.Fatalf("PreInvocation did not replace unreadable idle state: %+v, %v", state, ok)
+	}
+}
+
 func TestAntigravitySessionStartPrunesOrphanedTempAndStaleHelperFiles(t *testing.T) {
 	configDir, _, getenv := agyTestEnv(t)
 	helperDir := filepath.Join(configDir, antigravityHelperDirName)
