@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 )
@@ -54,7 +53,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "touch", "touch_files", "claim", "claim_files", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -109,6 +108,12 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			out, err = t.explicitFile(r)
 		case "release":
 			out, err = t.release(r)
+		case "delegate_invite":
+			out, err = t.inviteClaimDelegate(r)
+		case "delegate_accept":
+			out, err = t.acceptClaimParent(r)
+		case "delegate_release":
+			out, err = t.releaseDelegateClaims(r)
 		case "claims":
 			var v []map[string]any
 			v, err = t.claims(r.RepositoryID)
@@ -148,6 +153,8 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			out, err = t.events(r)
 		case "contact":
 			out, err = t.contact(r)
+		case "policy":
+			out, err = t.autoClaimScope(r)
 		case "hooks_seen":
 			out, err = t.hooksSeen(r.Host)
 		case "forget":
@@ -298,8 +305,10 @@ func (t *transaction) monitorCursor(r Request) (map[string]any, error) {
 const pendingReplaySQL = `SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM Event WHERE seq=Delivery.attention_seq AND kind='inbox_changed' AND object_id=Delivery.id AND created_ms>=?)),0),MIN(attention_seq)
  FROM Delivery WHERE recipient_agent_id=? AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)`
 
-// freedRewindSQL lists the paths freed for e within the last waitLimit, newest first.
-const freedRewindSQL = `SELECT seq,object_id FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=? AND created_ms>=? ORDER BY seq DESC`
+// freedRewindSQL lists the paths freed for e within the last waitLimit, newest first,
+// with the waiter's worktree key and the repository that owned the wait. An old event
+// has a null key and stays repository-wide. An event with no repository is legacy.
+const freedRewindSQL = `SELECT seq,object_id,COALESCE(worktree_key,''),COALESCE(repository_id,'') FROM Event WHERE agent_id=? AND kind='claim_available' AND execution_id=? AND created_ms>=? ORDER BY seq DESC`
 
 // freedRewind is the cursor just before the newest path freed for e that is still free, or the
 // largest cursor when there is none. Unlike freedPathsSQL, which counts every such event because
@@ -308,19 +317,31 @@ const freedRewindSQL = `SELECT seq,object_id FROM Event WHERE agent_id=? AND kin
 // but not whether the wait was exact or prefix, so the path is compared as a prefix, which skips
 // more rather than less. An event older than waitLimit is skipped too, as its waiter would have
 // expired. That bounds the replay to the agent's events of the last hour.
+//
+// Each event is judged against the repository that owned the wait, not e's repository. A
+// superproject Execution can be waiting on a submodule path, and the two repositories can
+// hold the same path name under different policies (ADR 033). Under worktree, only decision
+// 2's exempt automatic pair is non-blocking. Under repository any overlap still blocks, and
+// the event's key is ignored (ADR 037).
+//
+// A legacy event with no repository is only rewound if the path is free across all
+// repositories. The Execution's repository alone could miss a submodule claim. A
+// known repository that was removed cannot be resolved for replay.
 func (t *transaction) freedRewind(e execution) (int64, error) {
 	rows, err := t.rows(freedRewindSQL, e.AgentID, e.ID, t.s.clock.Now().Add(-waitLimit).UnixMilli())
 	if err != nil {
 		return 0, err
 	}
 	type freed struct {
-		seq int64
-		key string
+		seq         int64
+		key         string
+		worktreeKey string
+		repo        string
 	}
 	var fs []freed
 	for rows.Next() {
 		var f freed
-		rows.Scan(&f.seq, &f.key)
+		rows.Scan(&f.seq, &f.key, &f.worktreeKey, &f.repo)
 		fs = append(fs, f)
 	}
 	err = rows.Err()
@@ -328,16 +349,81 @@ func (t *transaction) freedRewind(e execution) (int64, error) {
 	if err != nil || len(fs) == 0 {
 		return math.MaxInt64, err
 	}
-	cs, err := t.claimRows(e.Repo)
-	if err != nil {
-		return 0, err
-	}
+	scopes := map[string]string{}
+	claims := map[string][]claim{}
 	for _, f := range fs {
-		if !slices.ContainsFunc(cs, func(c claim) bool { return overlaps(f.key, "prefix", c.Key, c.Kind) }) {
+		if f.repo == "" {
+			legacy, loaded := claims[""]
+			if !loaded {
+				legacy, err = t.legacyWaitClaims()
+				if err != nil {
+					return 0, err
+				}
+				claims[""] = legacy
+			}
+			// No repository policy is known, so use the more conservative folded
+			// comparison and give no cross-worktree exemption.
+			if !rewindBlocked("repository", pathKey(f.key, "folded"), "", legacy) {
+				return f.seq - 1, nil
+			}
+			continue
+		}
+		scope, seen := scopes[f.repo]
+		if !seen {
+			scope, err = t.claimScope(f.repo)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			cs, err := t.claimRows(f.repo)
+			if err != nil {
+				return 0, err
+			}
+			scopes[f.repo] = scope
+			claims[f.repo] = cs
+		}
+		if !rewindBlocked(scope, f.key, f.worktreeKey, claims[f.repo]) {
 			return f.seq - 1, nil
 		}
 	}
 	return math.MaxInt64, nil
+}
+
+func (t *transaction) legacyWaitClaims() ([]claim, error) {
+	rows, err := t.rows("SELECT c.path,c.kind FROM Claim c JOIN Execution e ON e.id=c.execution_id WHERE c.revoked_ms IS NULL AND e.state='active'")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var claims []claim
+	for rows.Next() {
+		var c claim
+		rows.Scan(&c.Path, &c.Kind)
+		c.Key = pathKey(c.Path, "folded")
+		claims = append(claims, c)
+	}
+	return claims, rows.Err()
+}
+
+// rewindBlocked reports whether any live claim still covers the freed path. A null event
+// key is treated as an explicit wait, so it is never the exempt automatic pair.
+func rewindBlocked(scope, key, worktreeKey string, cs []claim) bool {
+	incoming := "explicit"
+	if worktreeKey != "" {
+		incoming = "auto"
+	}
+	for _, c := range cs {
+		if !overlaps(key, "prefix", c.Key, c.Kind) {
+			continue
+		}
+		if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, incoming, worktreeKey) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 const agentEventsSQL = `SELECT seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)) FROM Event WHERE seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY seq LIMIT ?`

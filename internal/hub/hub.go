@@ -86,6 +86,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		"POST /v1/sessions":        "sessions", "POST /v1/sessions/succeed/exact": "succeed", "POST /v1/sessions/outside": "sessions_outside", "POST /v1/bind": "bind", "POST /v1/shell/scoped": "reconcile_scoped",
 		"POST /v1/executions/{id}/heartbeat": "heartbeat", "POST /v1/executions/{id}/end": "end",
 		"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
+		"POST /v1/claims/delegates/invite": "delegate_invite", "POST /v1/claims/delegates/accept": "delegate_accept", "POST /v1/claims/delegates/release": "delegate_release",
 		"POST /v1/messages": "messages", "GET /v1/inbox": "inbox", "POST /v1/inbox/receipt": "inbox_receipt", "POST /v1/deliveries/{id}/ack": "ack",
 		"GET /v1/messages/{id}/status": "receipts",
 		"GET /v1/messages/history":     "history", "GET /v1/threads/{id}": "thread",

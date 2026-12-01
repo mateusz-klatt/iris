@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,8 @@ type LiveResult struct {
 	// Marker is the scratch repository's origin, by which stray records can be found.
 	Marker string
 	Detail string
+	// cursorShellIsolated records which launch environment doctor prepared.
+	cursorShellIsolated bool
 }
 
 // OK is true when every part of the client answered.
@@ -272,7 +275,14 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 			}
 		}()
 	}
-	env := liveEnv(os.Environ(), h.url, h.tokenFile)
+	var extraDrop []string
+	if plan.Client == integrate.Cursor && opt.Layout.OS() == "windows" {
+		// Cursor Agent 2026.11.22 can pick Git Bash from these hints, then send
+		// its own PowerShell hook bootstrap to Bash before the hook can start.
+		extraDrop = []string{"SHELL", "MSYSTEM", "EXEPATH"}
+		res.cursorShellIsolated = true
+	}
+	env := liveEnv(os.Environ(), h.url, h.tokenFile, extraDrop...)
 	if plan.Client == integrate.Cursor {
 		env = setEnv(env, "CURSOR_DATA_DIR", filepath.Join(repo, cursorDataDir))
 		env = setEnv(env, "CURSOR_CONFIG_DIR", configDir)
@@ -358,12 +368,13 @@ var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EPHEMERAL", "I
 // stdio MCP server does not keep it: measured on cursor-agent 2026.11.22, a
 // server with no env block sees neither variable. The project mcp.json for
 // that run carries them instead.
-func liveEnv(base []string, url, tokenFile string) []string {
+func liveEnv(base []string, url, tokenFile string, extraDrop ...string) []string {
 	env := make([]string, 0, len(base)+2)
+	drops := slices.Concat(inherited, extraDrop)
 next:
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
-		for _, drop := range inherited {
+		for _, drop := range drops {
 			if strings.EqualFold(key, drop) {
 				continue next
 			}
@@ -737,6 +748,9 @@ func FormatLive(results []LiveResult) string {
 			state = "failed"
 		}
 		fmt.Fprintf(&b, "%s (%s, model %s): %s\n", r.Client, r.Binary, r.Model, state)
+		if r.cursorShellIsolated {
+			b.WriteString("  Cursor Agent launch omits SHELL, MSYSTEM and EXEPATH so Cursor can select PowerShell on Windows.\n")
+		}
 		fmt.Fprintf(&b, "  hook fired: %s\n  claim reached the hub: %s\n  MCP tools answered: %s\n  scratch file edited: %s\n",
 			mark(r.HookFired), mark(r.ClaimReached), mark(r.ToolsAnswered), mark(r.FileEdited))
 		if r.Detail != "" {

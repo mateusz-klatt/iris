@@ -22,7 +22,7 @@ func TestEphemeralOffKeepsHubRequestsByteIdentical(t *testing.T) {
 	const claude = `{"session_id":"s","cwd":"` + root + `"}`
 	const shell = `{"session_id":"s","cwd":"` + root + `","tool_name":"Bash","tool_input":{"command":"touch a.go"}}`
 	const edit = `{"session_id":"s","cwd":"` + root + `","tool_name":"Write","tool_use_id":"t1","tool_input":{"file_path":"` + root + `/a.go"}}`
-	const editRequest = `POST /v1/claims/touch/files {"execution_id":"ex_wire","generation":1,"tool_call_id":"c5a22f2468d30152fbba6c2f2c297e15dcfde9d551477743a2e8080cc132e766","groups":[{"worktree":"` + root + `","worktree_id":"worktree-42","common_dir":"` + root + `/.git","remote_url":"https://example.invalid/team/review.git","root_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["a.go"]}]}`
+	const editRequest = `POST /v1/claims/touch/files {"execution_id":"ex_wire","generation":1,"tool_call_id":"c5a22f2468d30152fbba6c2f2c297e15dcfde9d551477743a2e8080cc132e766","groups":[{"worktree":"` + root + `","worktree_id":"worktree-42","common_dir":"` + root + `/.git","remote_url":"https://example.invalid/team/review.git","root_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","branch":"main","paths":["a.go"]}]}`
 	const endRequest = `POST /v1/executions/ex_wire/end {"generation":1}`
 	const sessionBody = `{"common_dir":"` + root + `/.git","generation":0,"client":%q,"session_id":%q,"host":"wire-host","cwd":"` + root + `","worktree":"` + root + `","worktree_id":"worktree-42","remote_url":"https://example.invalid/team/review.git","root_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","branch":"main","parent_session_id":%q,"client_pid":%d,"client_pid_start_ms":%d,"single_session":%t,"source":"hook"}`
 	const sessionRoute = "POST /v1/sessions "

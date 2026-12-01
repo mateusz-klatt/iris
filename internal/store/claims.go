@@ -17,10 +17,35 @@ type claim struct {
 	Origin, Holder                   string
 	Epoch                            int64
 	Expiry                           sql.NullInt64
+	// WorktreeKey is empty when the claim is repository-wide. WorktreePath and Branch
+	// are the checkout that was observed; they are display, not identity (ADR 037).
+	// Host is the holding Execution's host, so two equal display paths can be told apart.
+	WorktreeKey, WorktreePath, Branch, Host string
 }
 
 func (c claim) public() map[string]any {
 	return map[string]any{"fence": c.Fence, "path": c.Path, "kind": c.Kind, "holder": c.Holder, "origin": c.Origin, "expires_at": timestamp(c.Expiry)}
+}
+
+// listed is one claim as the console and GET /v1/claims show it (ADR 037).
+// An empty worktree path is a legacy row, and an ambiguous marker is the same
+// unknown location: neither is the holder's current checkout. effective_scope is
+// worktree only for an automatic claim with a key while the repository has opted
+// in. A null key or an explicit claim stays repository-wide even when a display
+// path is recorded.
+func (c claim) listed(scope string) map[string]any {
+	out := c.public()
+	out["worktree_path"] = c.WorktreePath
+	if c.WorktreePath == ambiguousWorktree {
+		out["worktree_path"] = ""
+	}
+	out["branch"] = c.Branch
+	out["host"] = c.Host
+	out["effective_scope"] = "repository"
+	if scope == "worktree" && c.Origin == "auto" && c.WorktreeKey != "" {
+		out["effective_scope"] = "worktree"
+	}
+	return out
 }
 func (t *transaction) conflict(c claim) (map[string]any, error) {
 	var deadline int64
@@ -42,7 +67,7 @@ func (t *transaction) conflict(c claim) (map[string]any, error) {
 }
 
 func (t *transaction) claimRows(repo string) ([]claim, error) {
-	rows, err := t.rows(`SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active' ORDER BY c.fence`, repo)
+	rows, err := t.rows(`SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,'') FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active' ORDER BY c.fence`, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +75,7 @@ func (t *transaction) claimRows(repo string) ([]claim, error) {
 	out := []claim{}
 	for rows.Next() {
 		var c claim
-		rows.Scan(&c.Fence, &c.Execution, &c.Repo, &c.Kind, &c.Path, &c.Key, &c.Origin, &c.Holder, &c.Epoch, &c.Expiry)
+		rows.Scan(&c.Fence, &c.Execution, &c.Repo, &c.Kind, &c.Path, &c.Key, &c.Origin, &c.Holder, &c.Epoch, &c.Expiry, &c.WorktreeKey, &c.WorktreePath, &c.Branch, &c.Host)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -61,8 +86,15 @@ func (t *transaction) claims(repo string) ([]map[string]any, error) {
 		return nil, err
 	}
 	out := []map[string]any{}
+	if len(cs) == 0 {
+		return out, nil
+	}
+	scope, err := t.claimScope(repo)
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range cs {
-		out = append(out, c.public())
+		out = append(out, c.listed(scope))
 	}
 	return out, nil
 }
@@ -151,6 +183,24 @@ func (s *Store) SetRepositoryPolicy(ctx context.Context, repo, casePolicy, actio
 		return t.rekeyRepository(repo)
 	})
 }
+
+// autoClaimScope is the only writer of Repository.auto_claim_scope (ADR 037).
+// The owner sets it. Other operations ignore the field, and this write does not
+// rekey or rewrite claims.
+func (t *transaction) autoClaimScope(r Request) (map[string]any, error) {
+	if r.ClaimAutoScope != "repository" && r.ClaimAutoScope != "worktree" {
+		return nil, fail("bad_request", "claim auto scope must be repository or worktree")
+	}
+	var repo string
+	if err := t.row("SELECT id FROM Repository WHERE id=?", r.RepositoryID).Scan(&repo); err != nil {
+		return nil, missing(err, "unknown repository")
+	}
+	if _, err := t.exec("UPDATE Repository SET auto_claim_scope=? WHERE id=?", r.ClaimAutoScope, repo); err != nil {
+		return nil, err
+	}
+	return map[string]any{"repository_id": repo, "claim_auto_scope": r.ClaimAutoScope}, t.event("", "", "changed", "")
+}
+
 func (t *transaction) touch(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
@@ -163,39 +213,6 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 	if r.ToolCallID == "" {
 		return nil, fail("bad_request", "tool_call_id is required")
 	}
-	cached, found, err := t.cached(e, key, "touch", r)
-	if err != nil {
-		return nil, err
-	}
-	if found {
-		// A replay cannot grant permission after the cached claims have expired or been released.
-		if cached["action"] == "allow" {
-			if grants, ok := cached["granted"].([]any); ok {
-				policy, _, err := t.policy(e.Repo)
-				if err != nil {
-					return nil, err
-				}
-				for _, p := range grants {
-					var n int
-					key := pathKey(p.(string), policy)
-					// Only a claim in e's repository counts: e may hold the same name in another
-					// repository's checkout (ADR 033), which is another file.
-					err = t.row("SELECT COUNT(*) FROM Claim WHERE execution_id=? AND repository_id=? AND (path_key=? OR (kind='prefix' AND (path_key='' OR substr(?,1,length(path_key)+1)=path_key||'/'))) AND revoked_ms IS NULL AND boot_epoch=?", e.ID, e.Repo, key, key, t.s.epoch).Scan(&n)
-					if err != nil {
-						return nil, err
-					}
-					if n == 0 {
-						return nil, fail("lost", "cached touch no longer owns the path; use a new tool call")
-					}
-				}
-			}
-		}
-		return cached, nil
-	}
-	policy, action, err := t.policy(e.Repo)
-	if err != nil {
-		return nil, err
-	}
 	paths := append([]string{}, r.Paths...)
 	if r.RenameFrom != "" {
 		paths = append(paths, r.RenameFrom)
@@ -203,6 +220,31 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 	if r.RenameTo != "" {
 		paths = append(paths, r.RenameTo)
 	}
+	cached, found, err := t.cached(e, key, "touch", r)
+	if isKeyReused(err) {
+		replay := touchReplay{repos: make(map[string]*replayRepository)}
+		if checkErr := t.checkReusedPaths(e, e.Repo, e.WorktreeKey, paths, &replay); checkErr != nil {
+			return nil, checkErr
+		}
+		if len(replay.conflicts) > 0 {
+			return replay.result(e, map[string]any{})
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return t.replayPlainTouch(e, cached)
+	}
+	policy, action, err := t.policy(e.Repo)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := t.claimScope(e.Repo)
+	if err != nil {
+		return nil, err
+	}
+	loc := e.location()
 	if len(paths) == 0 {
 		return nil, fail("bad_request", "at least one path is required")
 	}
@@ -233,6 +275,7 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	conflicts := []map[string]any{}
+	advisories := []map[string]any{}
 	reuse := map[string]claim{}
 	// Ignored paths take no automatic claim, but another session's explicit claim on one
 	// still applies (D10), so every requested path is checked for conflicts.
@@ -242,15 +285,26 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 				continue
 			}
 			if c.Execution == e.ID {
-				reuse[p] = c
-				continue
-			}
-			family, err := t.related(e.ID, c.Execution)
-			if err != nil {
-				return nil, err
-			}
-			if family {
-				continue
+				if reusesOwn(scope, c.Origin, c.WorktreeKey, loc.key) {
+					reuse[p] = c
+					continue
+				}
+				if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", loc.key) {
+					advisories = append(advisories, advisoryOf(c, p, e.Repo))
+					continue
+				}
+			} else {
+				family, err := t.related(e.ID, c.Execution)
+				if err != nil {
+					return nil, err
+				}
+				if family {
+					continue
+				}
+				if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", loc.key) {
+					advisories = append(advisories, advisoryOf(c, p, e.Repo))
+					continue
+				}
 			}
 			v, err := t.conflict(c)
 			if err != nil {
@@ -259,8 +313,11 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 			v["path"] = p
 			conflicts = append(conflicts, v)
 			// The holder's release of this path is what this session waits for.
-			if err = t.wait(e, e.Repo, pathKey(p, policy), "exact"); err != nil {
-				return nil, err
+			// A conflict with this Execution's own other claim does not wait on itself.
+			if c.Execution != e.ID {
+				if err = t.wait(e, e.Repo, pathKey(p, policy), "exact", loc.key); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -280,29 +337,42 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 			out["message"] = out["message"].(string) + " Ask the human if you need help resolving this conflict."
 		}
 		// No paths are granted on any conflict, even when policy permits proceeding.
+		// An advisory does not weaken that refusal, so it is left out of the response.
 	} else {
 		if err = t.claimLimit(e, len(normalized)-len(reuse)); err != nil {
 			return nil, err
 		}
+		expiry := t.s.clock.Now().Add(10 * time.Minute).UnixMilli()
 		for _, p := range normalized {
 			if c, ok := reuse[p]; ok {
 				if c.Origin == "auto" {
-					if _, err = t.exec("UPDATE Claim SET expires_ms=? WHERE fence=?", t.s.clock.Now().Add(10*time.Minute).UnixMilli(), c.Fence); err != nil {
+					if err = t.renewAuto(c.Fence, expiry, loc, scope, true); err != nil {
 						return nil, err
 					}
 				}
 				continue
 			}
-			if _, err = t.exec("INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms) VALUES(?,?,'exact',?,?,'auto',?,?)", e.ID, e.Repo, p, pathKey(p, policy), t.s.epoch, t.s.clock.Now().Add(10*time.Minute).UnixMilli()); err != nil {
+			if _, err = t.insertClaim(e, e.Repo, "exact", p, pathKey(p, policy), "auto", sql.NullInt64{Int64: expiry, Valid: true}, loc); err != nil {
 				return nil, err
 			}
 		}
 		for _, p := range normalized {
-			if err = t.took(e, e.Repo, pathKey(p, policy)); err != nil {
+			if err = t.took(e, e.Repo, pathKey(p, policy), loc.key); err != nil {
 				return nil, err
 			}
 		}
 		out["granted"] = normalized
+		if scope == "worktree" {
+			out["worktree_key"] = loc.key
+		}
+		if len(advisories) > 0 {
+			out["advisories"] = advisories
+			text := advisoryMessage(advisories)
+			if note, _ := out["message"].(string); note != "" {
+				text += " " + note
+			}
+			out["message"] = text
+		}
 	}
 	if out["attention"], err = t.attention(e); err != nil {
 		return nil, err
@@ -378,11 +448,12 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		return nil, fail("bad_request", "ttl_s is outside the supported range")
 	}
 	repo := e.Repo
+	shown := ""
 	if route == "claim_files" {
 		if r.Checkout == nil {
 			return nil, fail("bad_request", "checkout is required")
 		}
-		if repo, err = t.fileRepository(e, *r.Checkout); err != nil {
+		if repo, shown, err = t.fileRepository(e, *r.Checkout); err != nil {
 			return nil, err
 		}
 		if repo == "" {
@@ -392,6 +463,19 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 	policy, _, err := t.policy(repo)
 	if err != nil {
 		return nil, err
+	}
+	scope, err := t.claimScope(repo)
+	if err != nil {
+		return nil, err
+	}
+	loc := e.location()
+	if route == "claim_files" {
+		loc.key, err = t.ensureWorktreeKey(e.Host, r.Checkout.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		// shown is the alias-folded display path. The raw checkout spelling is not stored.
+		loc.path, loc.branch = shown, r.Checkout.Branch
 	}
 	if err = refuseControl(r.Path); err != nil {
 		return nil, err
@@ -426,7 +510,10 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 			continue
 		}
 		if c.Execution == e.ID {
-			if c.Kind == r.Kind && c.Key == key {
+			// An incoming explicit claim never uses the automatic exemption, including
+			// against this Execution's automatic row in another worktree. That row is
+			// not a conflict with itself; an exact grant selects it only by checkout key.
+			if c.Kind == r.Kind && c.Key == key && explicitSelects(scope, r.Kind, c.Origin, c.WorktreeKey, loc.key) {
 				copy := c
 				reuse = &copy
 			}
@@ -443,17 +530,19 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 			}
 			v["path"] = p
 			conflicts = append(conflicts, v)
-			if err = t.wait(e, repo, key, r.Kind); err != nil {
+			// An explicit wait is repository-wide, so it stores no worktree key.
+			if err = t.wait(e, repo, key, r.Kind, ""); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if len(conflicts) > 0 {
 		// The refusal is returned after the commit, so the waiter it leaves is kept.
+		// The original automatic claim is unchanged: nothing was revoked.
 		t.refused = &Error{"conflict", "claim overlaps another Execution", map[string]any{"conflicts": conflicts}}
 		return nil, nil
 	}
-	if err = t.took(e, repo, key); err != nil {
+	if err = t.took(e, repo, key, ""); err != nil {
 		return nil, err
 	}
 	expiry := sql.NullInt64{}
@@ -465,19 +554,35 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		c = *reuse
 		c.Origin = "explicit"
 		c.Expiry = expiry
-		if _, err = t.exec("UPDATE Claim SET origin='explicit',expires_ms=? WHERE fence=?", expiry, c.Fence); err != nil {
+		c.WorktreeKey = ""
+		// The row becomes explicit and drops its key. Its display location stays.
+		if _, err = t.exec("UPDATE Claim SET origin='explicit',expires_ms=?,worktree_key=NULL WHERE fence=?", expiry, c.Fence); err != nil {
 			return nil, err
 		}
 	} else {
 		if err = t.claimLimit(e, 1); err != nil {
 			return nil, err
 		}
-		res, err := t.exec("INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms) VALUES(?,?,?,?,?,'explicit',?,?)", e.ID, repo, r.Kind, p, key, t.s.epoch, expiry)
+		// An explicit claim has a null key and keeps the checkout it was made from.
+		loc.key = ""
+		f, err := t.insertClaim(e, repo, r.Kind, p, key, "explicit", expiry, loc)
 		if err != nil {
 			return nil, err
 		}
-		f, _ := res.LastInsertId() // modernc SQLite always provides the last inserted rowid
 		c = claim{Fence: f, Execution: e.ID, Repo: repo, Kind: r.Kind, Path: p, Origin: "explicit", Epoch: t.s.epoch, Expiry: expiry}
+	}
+	if r.Kind == "exact" {
+		n, err := t.revokeAutoSiblings(e.ID, repo, key, c.Fence)
+		if err != nil {
+			return nil, err
+		}
+		// The revoked siblings run a normal release. The new repository-wide explicit
+		// row still blocks overlapping waiters, so a sibling's waiter does not wake.
+		if n > 0 {
+			if err = t.released(repo, e.ID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	out = map[string]any{"fence": c.Fence, "token": t.fenceToken(c), "expires_at": timestamp(c.Expiry)}
 	if err = t.remember(e, r.Key, route, r, out); err != nil {
@@ -509,11 +614,15 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 		where += " AND fence=?"
 		args = append(args, r.Fence)
 	}
-	// A claim lies in the repository of its file, which need not be e's own (ADR 033), so each
+	return map[string]any{}, t.revokeClaims(e.ID, where, args)
+}
+
+func (t *transaction) revokeClaims(executionID, where string, args []any) error {
+	// A claim lies in the repository of its file, which need not be the Execution's own (ADR 033), so each
 	// repository it freed is told, and its waiters woken.
 	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim"+where+" ORDER BY repository_id", args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var repos []string
 	for rows.Next() {
@@ -524,17 +633,17 @@ func (t *transaction) release(r Request) (map[string]any, error) {
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err = t.exec("UPDATE Claim SET revoked_ms=?"+where, append([]any{t.s.clock.Now().UnixMilli()}, args...)...); err != nil {
-		return nil, err
+		return err
 	}
 	for _, repo := range repos {
-		if err = t.released(repo, e.ID); err != nil {
-			return nil, err
+		if err = t.released(repo, executionID); err != nil {
+			return err
 		}
 	}
-	return map[string]any{}, nil
+	return nil
 }
 
 // released records a release for every agent in repo, which the console and

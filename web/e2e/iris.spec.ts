@@ -163,6 +163,7 @@ test("a busy hub fits the screen", async ({ page }) => {
     id: `rp_${i}`,
     name: `repository-${i}`,
     console_access: "rw",
+    claim_auto_scope: i === 0 ? "worktree" : "repository",
     aliases: [`gitdir:holzera:/mnt/d/projects/repository-${i}/.git`, `local:home:/home/someone/projects/repository-${i}-wt-a-long-worktree-name`],
   }));
   const agents = Array.from({ length: 6 }, (_, i) => ({
@@ -185,6 +186,9 @@ test("a busy hub fits the screen", async ({ page }) => {
     holder: `${long}-${i}`,
     origin: "auto",
     expires_at: "2026-11-08T10:57:00Z",
+    worktree_path: `/home/someone/projects/repository-0-wt-a-long-worktree-name-${i}`,
+    branch: `feat/a-branch-with-a-long-name-${i}`,
+    effective_scope: "worktree",
   }));
   const slow = {
     client: "claude",
@@ -223,6 +227,7 @@ test("a busy hub fits the screen", async ({ page }) => {
   const navigation = page.getByRole("navigation");
   await navigation.getByRole("button", { name: /^Fleet/ }).click();
   await expect(page.getByRole("heading", { name: "Fleet", exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Repositories" }).getByText("Worktree-scoped", { exact: true })).toBeVisible();
   await page.getByText("Technical details", { exact: true }).first().click();
   await expect(page.getByText(repositories[0]!.aliases[0]!, { exact: true })).toBeVisible();
   await expectLayoutToFit(page);
@@ -235,6 +240,7 @@ test("a busy hub fits the screen", async ({ page }) => {
 
   await navigation.getByRole("button", { name: /^Claims/ }).click();
   await expect(page.getByText(claims[0]!.path, { exact: true })).toBeVisible();
+  await expect(page.locator(".claim-row").first()).toContainText(`Worktree ${claims[0]!.worktree_path} · Branch ${claims[0]!.branch} · Applies in this worktree`);
   await expectLayoutToFit(page);
 
   await navigation.getByRole("button", { name: "Diagnostics", exact: true }).click();

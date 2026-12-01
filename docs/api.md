@@ -424,7 +424,42 @@ server places an explicit claim's path.
 `POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. An optional `token` validates the complete stream/epoch fence returned
 by explicit claim creation. Generation and ownership are always checked.
 
-`GET /v1/claims?repository_id=...` lists live claims.
+`GET /v1/claims?repository_id=...` lists live claims. Each row has `fence`, `path`, `kind`,
+`holder`, `origin`, `expires_at`, and the claim's own checkout as `worktree_path`, `branch` and
+`host` (ADR 037). An empty string means that fact was not recorded. A legacy row therefore shows
+an unknown location; the hub does not copy the holder's current checkout into it. `effective_scope`
+is `worktree` only when the repository's `claim.auto_scope` is `worktree`, the origin is `auto`
+and the claim's worktree key is set. Otherwise it is `repository`: an explicit claim stays
+repository-wide even with a display path, and so does a null-key claim. The key itself is not
+returned. The same fields are on each claim in `GET /v1/ui/overview`.
+
+
+### Delegate claim release
+
+All three operations require the caller's `execution_id`, positive `generation`, and the normal
+hub bearer. The parent and delegate must share a repository with `claim_auto_scope: worktree`.
+
+| Route | Additional fields | Result |
+| --- | --- | --- |
+| `POST /v1/claims/delegates/invite` | `delegate_execution_id` | Separate `invitation` and `release_credential`, with the pending invitation's `expires_at` |
+| `POST /v1/claims/delegates/accept` | `token` with the invitation | `parent_execution_id` |
+| `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
+
+The parent keeps the release credential and shares only the invitation through trusted runner
+input. A pending invitation expires after five minutes. The delegate accepts from its own live
+Execution. Only the accepted direct parent with that pair's release credential may release. The
+hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
+policy. A new Execution needs its own invitation. An accepted link survives a hub restart within
+the normal Execution recovery window.
+
+Release revokes the delegate's automatic claims in currently opted-in owning repositories and
+wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
+`invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
+the caller's IDs from its usual binding. An older hub reports `not_found` for the added routes.
+
+An exact `POST /v1/executions/{id}/end` revokes the ended Execution's claims and wakes its waiters
+in the same transaction. The guard only checks staged paths. A separate commit-driven release
+requires reliable observation of the commit, checkout and owning Execution, and is deferred.
 
 ## Messages
 
@@ -910,13 +945,19 @@ It is presentation metadata, not authorization supplied by the browser. Member
 queries remain scoped by current grants in the store transaction.
 
 ```json
-{"repositories":[{"id":"rp_...","name":"iris","aliases":["..."],"kind":"repository"}],
+{"repositories":[{"id":"rp_...","name":"iris","aliases":["..."],"kind":"repository","claim_auto_scope":"repository"}],
  "agents":[{"id":"ag_...","name":"...","client":"claude","host":"...","repository_id":"rp_...",
             "worktree":"...","branch":"main","state":"active","last_seen":"...","hook_seen":"...","watch_seen":"...","unread":0}],
  "claims":[{"fence":1,"repository_id":"rp_...","path":"...","kind":"exact","holder":"...",
-            "origin":"auto","expires_at":"..."}],
+            "origin":"auto","expires_at":"...","worktree_path":"...","branch":"main","host":"...",
+            "effective_scope":"repository"}],
  "human_unread":0}
 ```
+
+A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
+sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
+the fields described under `GET /v1/claims`. The console shows the policy and each claim's
+checkout. It does not change the setting; only the owner token does.
 
 Each agent's `last_seen`, `hook_seen` and `watch_seen` come from its latest Execution on the hub
 (`null` when never observed). The console's Fleet → Agents table shows these per-session liveness
@@ -1047,10 +1088,22 @@ one ask for a single more, which starts when it ends and no sooner than two seco
 `root_commit` and repository-relative `paths`. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
-the commit (ADR 032). The response contains `message` and `conflicts`; a nonempty message means a
-live claim overlaps a path in another host/worktree. Repository case policy and
+the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy` and `claim_auto_scope`
+(`repository` or `worktree`, ADR 037). `claim_auto_scope` is always present. A hub from
+before that field omits it, and `iris doctor` then says the scope is unknown. A nonempty
+message means a live claim overlaps a path in another host/worktree. Repository case policy and
 prefix boundaries apply. Same-worktree claims are excluded. Git's staged rename
 source and destination are both checked by the CLI.
+
+Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
+worktree keys leaves `message` empty and returns `advisories`. Each advisory has `path`, `holder`,
+`worktree`, `branch`, `repository_id` and `fence`. `advisories` is omitted when there are none.
+An advisory allows the commit: the overlap can meet in one filesystem or at rebase or merge, and
+it does not make concurrent edits safe or prove the edits are disjoint. A real conflict still
+fills `message` and `conflicts`; advisories do not weaken that refusal. `iris guard` prints
+advisories to standard error and exits successfully. An older guard that reads only `message`
+allows the same commit without printing them. Shell reconciliation uses the same classification
+and includes advisories in `message` alongside any conflict or claim-limit warning.
 
 This endpoint identifies a checkout, not the committing session. Session or Execution fields
 do not exempt claims in another worktree. Each conflict includes the holder's `branch`,
@@ -1161,6 +1214,17 @@ rotated through its file rather than this API.
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
+
+## Claim scope
+
+`POST /v1/admin/policy` takes `{"repository_id":"...","claim_auto_scope":"repository"}` or
+`"worktree"` (ADR 037). Only the owner token may call it. It stores `claim.auto_scope` on that
+repository and does not rewrite existing claims. Later checks, claim lists and the overview read
+the new value. The response is `{"repository_id":"...","claim_auto_scope":"worktree"}`. Any other
+value is `bad_request` (400). An unknown repository is `not_found` (404). A host token or a console
+account gets `forbidden` (403). `iris admin policy --repository <id> --claim-auto-scope
+repository|worktree` prints the response. A hook payload, a message body and a coordination
+envelope are not inputs to this value.
 
 ## Removing aliases
 

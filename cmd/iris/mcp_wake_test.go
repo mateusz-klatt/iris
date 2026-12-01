@@ -137,7 +137,7 @@ func TestMCPWakeOptOutCreatesNoWorkerAndKeepsInitializationLazy(t *testing.T) {
 			}
 			session, done := connectMCPCommand(t, args, "0.167.0")
 			tools, err := session.ListTools(t.Context(), nil)
-			if err != nil || len(tools.Tools) != 13 {
+			if err != nil || len(tools.Tools) != irisMCPToolCount {
 				t.Fatalf("disabled-wake tools: %+v, %v", tools, err)
 			}
 			_ = session.Close()
@@ -239,7 +239,7 @@ func TestMCPWakeInvalidTokenPathIsObservedAndLeavesToolsAvailable(t *testing.T) 
 		t.Fatal("the unusable token path was not observed")
 	}
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 13 || workers.Load() != 0 {
+	if err != nil || len(tools.Tools) != irisMCPToolCount || workers.Load() != 0 {
 		t.Fatalf("unusable wake state affected tools: %+v, %v; workers %d", tools, err, workers.Load())
 	}
 	_ = session.Close()
@@ -250,7 +250,7 @@ func TestMCPWakeRealWorkerWaitsForBindingAfterInitialize(t *testing.T) {
 	token, requests := mcpWakeTrap(t)
 	session, done := connectMCPCommand(t, []string{"--client", "codex", "--wake"}, "0.167.0")
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 13 {
+	if err != nil || len(tools.Tools) != irisMCPToolCount {
 		t.Fatalf("unbound initialized tools: %+v, %v", tools, err)
 	}
 	_ = session.Close()

@@ -15,6 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const irisMCPToolCount = 16
+
 func TestMCPStdio(t *testing.T) {
 	if os.Getenv("IRIS_TEST_MCP_CHILD") == "1" {
 		// TestMain clears inherited credentials. The parent passed the fixture
@@ -61,7 +63,7 @@ func TestMCPStdio(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 13 {
+	if err != nil || len(tools.Tools) != irisMCPToolCount {
 		t.Fatalf("tools=%v err=%v", tools, err)
 	}
 	call := func(name string, args map[string]any) map[string]any {

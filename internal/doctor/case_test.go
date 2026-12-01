@@ -43,30 +43,29 @@ func TestDoctorWarnsOfASensitiveRepositoryOnAFoldingCheckout(t *testing.T) {
 	for _, tc := range []struct {
 		name, dir, policy string
 		status            int
-		warn              bool
+		warn, inGit       bool
 	}{
-		{"a sensitive repository on a folding checkout", folding, "sensitive", http.StatusOK, true},
-		{"a folded repository", folding, "folded", http.StatusOK, false},
-		{"a hub that cannot say", folding, "sensitive", http.StatusInternalServerError, false},
-		{"a checkout that does not fold", gitRepoFolding(t, "false"), "sensitive", http.StatusOK, false},
-		{"no repository at all", t.TempDir(), "sensitive", http.StatusOK, false},
+		{"a sensitive repository on a folding checkout", folding, "sensitive", http.StatusOK, true, true},
+		{"a folded repository", folding, "folded", http.StatusOK, false, true},
+		{"a hub that cannot say", folding, "sensitive", http.StatusInternalServerError, false, true},
+		{"a checkout that does not fold", gitRepoFolding(t, "false"), "sensitive", http.StatusOK, false, true},
+		{"no repository at all", t.TempDir(), "sensitive", http.StatusOK, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked = nil
 			srv := hub(tc.policy, tc.status)
 			defer srv.Close()
-			got := caseLine(ctx, srv.URL, "t", "this-host", tc.dir, srv.Client())
+			got, _ := repositoryPolicyLines(ctx, srv.URL, "t", "this-host", tc.dir, srv.Client(), true)
 			if (got != "") != tc.warn || (tc.warn && !strings.Contains(got, "A.GO")) {
 				t.Fatalf("%q, want a warning: %v", got, tc.warn)
 			}
-			// Only a folding checkout needs the hub's answer.
-			if folds := tc.dir == folding; folds != (len(asked) == 1) || (folds && asked[0] != "/v1/guard/check this-host") {
+			if tc.inGit != (len(asked) == 1) || (tc.inGit && asked[0] != "/v1/guard/check this-host") {
 				t.Fatalf("asked %v", asked)
 			}
 		})
 	}
-	if got := caseLine(ctx, "http://127.0.0.1:9", "t", "h", folding, http.DefaultClient); got != "" {
-		t.Fatalf("an unreachable hub warned: %q", got)
+	if got, scope := repositoryPolicyLines(ctx, "http://127.0.0.1:9", "t", "h", folding, http.DefaultClient, true); got != "" || !strings.HasPrefix(scope, "unknown.") {
+		t.Fatalf("an unreachable hub reported case %q and scope %q", got, scope)
 	}
 	if out := (Result{Case: "the warning"}).Format(); !strings.Contains(out, "case policy: the warning\n") {
 		t.Fatal(out)

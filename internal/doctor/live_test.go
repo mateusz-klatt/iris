@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -593,6 +594,74 @@ func TestLiveEnvReplacesTheHubAndDropsTheParentSessionAndEphemeralOptIn(t *testi
 	replaced := setEnv(append(env, "CURSOR_DATA_DIR=/home/user/.cursor"), "CURSOR_DATA_DIR", "/scratch/.cursor-data")
 	if strings.Join(replaced, "\n") != strings.Join(append(want, "CURSOR_DATA_DIR=/scratch/.cursor-data"), "\n") {
 		t.Fatal(replaced)
+	}
+}
+
+func TestLiveRunIsolatesOnlyTheWindowsCursorExecutor(t *testing.T) {
+	orig := cursorEnableProject
+	t.Cleanup(func() { cursorEnableProject = orig })
+	var enableEnv []string
+	cursorEnableProject = func(_ context.Context, _, _, _, _, _, _, _, _ string, env []string) error {
+		enableEnv = env
+		return nil
+	}
+	hinted := func(env []string, key, value string, isolated bool) bool {
+		return slices.ContainsFunc(env, func(kv string) bool {
+			k, v, _ := strings.Cut(kv, "=")
+			return strings.EqualFold(k, key) && (isolated || v == value)
+		})
+	}
+	for _, tc := range []struct {
+		client, goos string
+		isolated     bool
+	}{
+		{integrate.Cursor, "windows", true},
+		{integrate.Cursor, "linux", false},
+		{integrate.Claude, "windows", false},
+	} {
+		t.Run(tc.client+"/"+tc.goos, func(t *testing.T) {
+			hints := map[string]string{"sHeLl": "/usr/bin/bash", "MSYSTEM": "MINGW64", "EXEPATH": `C:\Program Files\Git`}
+			for key, value := range hints {
+				t.Setenv(key, value)
+			}
+			t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
+			plan := fakePlan(t, "full")
+			plan.Client = tc.client
+			plan.Model = liveClients[tc.client].model
+			enableEnv = nil
+			res := RunLive(context.Background(), LiveOptions{
+				Layout: integrate.Layout{GOOS: tc.goos},
+				Run: func(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error) {
+					for key, value := range hints {
+						if found := hinted(env, key, value, tc.isolated); found == tc.isolated {
+							t.Errorf("child environment %s present = %v, want %v", key, found, !tc.isolated)
+						}
+					}
+					return execLive(ctx, dir, env, name, args)
+				},
+			}, plan)
+			if !res.OK() {
+				t.Fatalf("%+v", res)
+			}
+			// The approval step runs cursor-agent too, so it gets the same environment.
+			if (enableEnv != nil) != (tc.client == integrate.Cursor) {
+				t.Fatalf("approval ran = %v for %s", enableEnv != nil, tc.client)
+			}
+			for key, value := range hints {
+				if enableEnv != nil && hinted(enableEnv, key, value, tc.isolated) == tc.isolated {
+					t.Errorf("approval environment %s isolation wrong for %s/%s", key, tc.client, tc.goos)
+				}
+			}
+			out := FormatLive([]LiveResult{res})
+			if strings.Contains(out, "launch omits SHELL, MSYSTEM and EXEPATH so Cursor can select PowerShell on Windows.") != tc.isolated {
+				t.Fatal(out)
+			}
+			for key, value := range hints {
+				if got := os.Getenv(key); got != value {
+					t.Errorf("parent environment %s = %q, want %q", key, got, value)
+				}
+			}
+		})
 	}
 }
 

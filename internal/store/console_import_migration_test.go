@@ -81,7 +81,7 @@ func TestConsoleAssignmentMigrationFromPopulatedVersion19PreservesHistory(t *tes
 	}
 	// Today's code filled the fixture, so it still has migrations 023 and 028's columns. Take
 	// them out now, so the tables have version 19's shape too.
-	if _, err := s.db.Exec(removeAttentionIdentitySchema + removeLeaseRenewedTickSchema); err != nil {
+	if _, err := s.db.Exec(dropHistoricalWorktreeColumns + removeAttentionIdentitySchema + removeLeaseRenewedTickSchema); err != nil {
 		t.Fatal("could not reconstruct version 19 deliveries")
 	}
 	before := consoleMigrationState(t, s)
