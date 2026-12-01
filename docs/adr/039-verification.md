@@ -85,7 +85,7 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 ## OFF parity release gate
 
 OFF == v0.1.15 except listed, released or reviewed non-succession changes. The full replay
-controls the hooks' client ancestry and checks 152 invocations and 85 hub requests per binary.
+controls the hooks' client ancestry and checks 157 invocations and 92 hub requests per binary.
 It compares complete stdout and stderr, using exact expectations for the listed changes.
 The M2-attributed differences list must be empty. The Grok cross-load test exercises foreign
 ancestry separately.
@@ -103,4 +103,5 @@ ancestry separately.
 
 | PR | Merge commit on main | Surface and exact replay expectation |
 |---|---|---|
-| #482 | `06a10237393cbb4e81a0dd0e63cdeb21a5ba9ef2` | Peer list in SessionStart context, also used by SubagentStart. The hook lists active peers other than the agent named on the handle line and counts inactive agents. In the 16 replay cases, every peer is active and the list fits. The test removes exactly the handle agent's row from the legacy output, preserves the other rows in order and expects `Peers: none active.` when the list is empty. It compares the resulting full stdout and checks stderr, exit status and hub traffic. |
+| #482 | `06a10237393cbb4e81a0dd0e63cdeb21a5ba9ef2` | Peer list in SessionStart context, also used by SubagentStart. The hook lists active peers other than the agent named on the handle line and counts inactive agents. In the 17 replay cases, every peer is active and the list fits. The test removes exactly the handle agent's row from the legacy output, preserves the other rows in order and expects `Peers: none active.` when the list is empty. It compares the resulting full stdout and checks stderr, exit status and hub traffic. |
+| #480 | `af447808a617aa4b25241d3ac785c4c6e2aba1d1` | Claim group `branch` on `POST /v1/claims/touch/files`. For the second request in each of the 11 named edit events, the only byte change to the expected body is the addition of `"branch":"main"` to the group. Both requests must receive HTTP 200 from the pinned v0.1.15 hub. |

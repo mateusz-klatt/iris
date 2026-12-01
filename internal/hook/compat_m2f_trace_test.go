@@ -69,18 +69,25 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	}
 	outside := t.TempDir()
 
-	var reviewedPeerOutputs int
+	var reviewedPeerOutputs, reviewedBranchEntries int
 	t.Run("session_lifecycle", func(t *testing.T) {
-		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookLifecycle(repo, outside), 18, 15)
+		reviewedPeerOutputs += peers
+		reviewedBranchEntries += branches
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 139, 77)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 139, 77)
+		reviewedPeerOutputs += peers
+		reviewedBranchEntries += branches
 	})
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	t.Logf("Checked %d peer outputs against the reviewed #482 expectation.", reviewedPeerOutputs)
+	if reviewedBranchEntries != 11 {
+		t.Errorf("checked %d #480 claim group branch entries, want 11", reviewedBranchEntries)
+	}
+	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
 }
 
 // Re-exec the whole test under a client name so both Iris binaries get the
@@ -316,7 +323,7 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 	return events
 }
 
-func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) int {
+func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
 	t.Helper()
 	legacy := replayHookBinary(t, old, hub, proxy, db, events)
 	legacyIDs := resetReplayHub(t, direct, db)
@@ -328,14 +335,21 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 	for i, event := range events {
 		before, after := legacy[i].requests, off[i].requests
 		count := min(len(before), len(after))
+		_, reviewedBranch := replay480BranchEntries[event.name]
 		for j := range count {
 			want, got := before[j], after[j]
 			want.body = expectReplayRetryKey(t, event, want)
+			branchEntry := reviewedBranch && j == 1
+			if branchEntry {
+				want.body = expectReplay480Branch(t, event.name, want)
+			}
 			want.uri, want.body = legacyIDs.Replace(want.uri), legacyIDs.Replace(want.body)
 			got.uri, got.body = offIDs.Replace(got.uri), offIDs.Replace(got.body)
 			if want != got {
 				t.Errorf("diverging request #%d at %s (request %d)\nv0.1.15 (expected OFF wire): %+v\nM2 OFF: %+v",
 					requestIndex+j+1, event.name, j+1, want, got)
+			} else if branchEntry {
+				reviewedBranchEntries++
 			}
 		}
 		if len(before) != len(after) {
@@ -355,7 +369,6 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 	}
 	assertReplayCounts(t, "v0.1.15", legacy, wantEvents, wantRequests)
 	assertReplayCounts(t, "M2 OFF", off, wantEvents, wantRequests)
-	var reviewedPeerOutputs int
 	var m2Differences []string
 	for i, event := range events {
 		t.Run(event.name, func(t *testing.T) {
@@ -393,7 +406,38 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 		t.Errorf("unlisted M2 OFF output differences: %v", m2Differences)
 	}
 	t.Logf("Replayed %d hook events and %d requests from each client binary.", len(events), requestIndex)
-	return reviewedPeerOutputs
+	return reviewedPeerOutputs, reviewedBranchEntries
+}
+
+// The reviewed v0.1.18 branch metadata change (#480, af44780) applies to
+// the second request of each of these events, a touch with one claim group.
+var replay480BranchEntries = map[string]struct{}{
+	"pre_edit":                                       {},
+	"next_generation_edit":                           {},
+	"antigravity/pre_tool_use.json":                  {},
+	"claude/PreToolUse-write.json":                   {},
+	"codex/PreToolUse-apply_patch.json":              {},
+	"copilot/preToolUse-apply_patch.json":            {},
+	"cursor/claude-settings-PreToolUse-windows.json": {},
+	"cursor/preToolUse-windows.json":                 {},
+	"cursor/preToolUse.json":                         {},
+	"grok/PreToolUse.json":                           {},
+	"kimi/pre_tool_use_write_denied.json":            {},
+}
+
+// Add the approved field to the expected bytes. Comparing the complete
+// exchange also requires HTTP 200 on the same route from the same hub.
+func expectReplay480Branch(t *testing.T, event string, req compatExchange) string {
+	t.Helper()
+	if req.method != http.MethodPost || req.uri != "/v1/claims/touch/files" || req.status != http.StatusOK {
+		t.Fatalf("%s: #480 requires a legacy grouped touch with HTTP 200, got %+v", event, req)
+	}
+	const paths = `,"paths":`
+	prefix, suffix, found := strings.Cut(req.body, paths)
+	if !found || strings.Contains(suffix, paths) || strings.Contains(req.body, `"branch":`) {
+		t.Fatalf("%s: #480 requires one legacy claim group without a branch, got %s", event, req.body)
+	}
+	return prefix + `,"branch":"main"` + paths + suffix
 }
 
 // The reviewed v0.1.18 peer display change (#482, 06a1023) applies only to
