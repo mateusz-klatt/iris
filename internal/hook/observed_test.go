@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -27,20 +29,13 @@ func TestAnUnknownToolIsObservedForDoctor(t *testing.T) {
 }
 
 // iris mcp records what a tool call's ids showed in the same log, as the client's event "mcp".
-// The write is best effort and may finish after Observer returns, so the test waits for it.
 func TestTheMCPServerObservesInTheHooksLog(t *testing.T) {
+	const message = "calls of two sessions"
 	env := failureEnv(t)
-	Observer(env, "codex")("calls of two sessions")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if seen, _ := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 1); len(seen) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the write never finished")
-		}
-	}
+	// The bubble joins the recorder goroutine before the reader takes a shared lock.
+	synctest.Test(t, func(*testing.T) { Observer(env, "codex")(message) })
 	got := observedOnly(t, env("IRIS_TOKEN_FILE"))
-	if !got.Observed() || got.Client != "codex" || got.Event != "mcp" || got.Error != "calls of two sessions" {
+	if !got.Observed() || got.Client != "codex" || got.Event != "mcp" || got.Error != message {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -48,35 +43,64 @@ func TestTheMCPServerObservesInTheHooksLog(t *testing.T) {
 // An observation never holds the MCP server's call: a write that cannot go ahead is left to finish
 // later, past the budget, and one that panics is recovered.
 func TestAnObservationNeverHoldsItsCaller(t *testing.T) {
+	const message = "calls of two sessions"
 	token := failureEnv(t)("IRIS_TOKEN_FILE")
+	started := make(chan struct{})
 	release := make(chan struct{})
-	blocked := func(k string) string {
-		<-release
-		if k == "IRIS_TOKEN_FILE" {
-			return token
-		}
-		return ""
+	releaseWriter := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseWriter)
+	armed := make(chan struct{})
+	expired := make(chan time.Time)
+	logged := make(chan struct{})
+	r := Runner{
+		ClientName: "codex",
+		Getenv: func(k string) string {
+			if k == "IRIS_TOKEN_FILE" {
+				close(started)
+				<-release
+				return token
+			}
+			return ""
+		},
+		logAfter: func(budget time.Duration) <-chan time.Time {
+			if budget != failureLogBudget {
+				t.Errorf("log budget = %v, want %v", budget, failureLogBudget)
+			}
+			close(armed)
+			return expired
+		},
+		logged: func() { close(logged) },
 	}
+	waitFor := func(signal <-chan struct{}, failure string) {
+		t.Helper()
+		select {
+		case <-signal:
+		case <-time.After(5 * time.Second):
+			t.Fatal(failure)
+		}
+	}
+
 	done := make(chan struct{})
 	go func() {
-		Observer(blocked, "codex")("calls of two sessions")
+		r.observe(message)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the caller waited for a blocked write")
+	waitFor(started, "the writer never checked the environment")
+	waitFor(armed, "the log budget was never armed")
+	close(expired)
+	waitFor(done, "the caller waited for a blocked write")
+	releaseWriter()
+
+	// Reading takes a shared log lock, so wait for the append to release its exclusive lock.
+	waitFor(logged, "the write never finished")
+	if got := observedOnly(t, token); !got.Observed() || got.Client != "codex" || got.Event != "mcp" || got.Error != message {
+		t.Fatalf("%+v", got)
 	}
-	close(release)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if seen, _ := ReadRecentObservations(token, 1); len(seen) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the write never finished")
-		}
-	}
-	Observer(func(string) string { panic("a broken environment") }, "codex")("calls of two sessions")
+	Runner{
+		ClientName: "codex",
+		Getenv:     func(string) string { panic("a broken environment") },
+		logAfter:   never,
+	}.observe(message)
 }
 
 // A cross-load, this client's hook running in another client's session, is observed too.

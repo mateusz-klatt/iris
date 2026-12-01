@@ -18,11 +18,11 @@ import (
 
 type mcpWakeWorker interface{ Run(context.Context) }
 
-// These boundaries keep stdio transport and the optional worker's lifetime independently
-// observable. The normal command uses the real MCP transport and wake runner.
+// These boundaries let tests control stdio transport, evidence timing and the optional worker.
 var mcpStdioTransport = func() mcp.Transport { return &mcp.StdioTransport{} }
 var mcpObserver = hook.Observer
 var mcpAncestor = binding.AncestorFor
+var newBindingSessions = hook.NewSessions
 var newMCPWakeWorker = func(resolver *binding.Resolver, sessions *hook.Sessions, version func() string, observe func(string)) mcpWakeWorker {
 	return wake.New(resolver, sessions, version, observe)
 }
@@ -94,7 +94,7 @@ func bindingSessions(resolver *binding.Resolver, config hubclient.Resolved) (*ho
 	if err != nil {
 		return nil, err
 	}
-	sessions := hook.NewSessions(tokenPath)
+	sessions := newBindingSessions(tokenPath)
 	connectBindingSessions(resolver, sessions)
 	return sessions, nil
 }

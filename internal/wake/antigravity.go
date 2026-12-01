@@ -65,6 +65,7 @@ type antigravityOptions struct {
 	queueTimeout     time.Duration
 	waitDelay        time.Duration
 	now              func() time.Time
+	newSessions      func(string) *hook.Sessions
 	host             string
 	cwd              string
 }
@@ -97,6 +98,7 @@ func defaultAntigravityOptions() antigravityOptions {
 		queueTimeout:     30 * time.Second,
 		waitDelay:        time.Second,
 		now:              time.Now,
+		newSessions:      hook.NewSessions,
 		host:             host,
 		cwd:              cwd,
 	}
@@ -368,7 +370,7 @@ func runAntigravityChild(parentCtx context.Context, opts antigravityOptions, raw
 	}
 
 	hubClient := &hubclient.Client{Config: resolved}
-	sessions := hook.NewSessions(resolved.TokenFile)
+	sessions := opts.newSessions(resolved.TokenFile)
 	resolver := binding.NewAntigravityWake(hubClient, convID, proc.Ancestor{PID: agyPID, StartMS: agyStartMS, Name: "agy"})
 	resolver.Host, resolver.CWD = opts.host, opts.cwd
 	resolver.Recall = sessions.RecallBindingGeneration

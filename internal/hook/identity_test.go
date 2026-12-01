@@ -859,10 +859,13 @@ func TestTheSessionsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	if _, err := m.lock(10 * time.Millisecond); !errors.Is(err, failSessionsLock) || time.Since(started) < 10*time.Millisecond {
-		t.Fatalf("a held lock was taken, or given up before its budget: %v", err)
-	}
+	blockedUnlock, err := m.lock(sessionsLockTimeoutTestBudget)
+	elapsed := time.Since(started)
 	release()
+	if blockedUnlock != nil {
+		blockedUnlock()
+	}
+	assertSessionsLockTimedOut(t, err, elapsed)
 	// An Iris from before ADR 017 prunes a file untouched for 30 days; every lock keeps .lock young.
 	old := time.Now().Add(-memoryAge - time.Hour)
 	if err := os.Chtimes(filepath.Join(m.dir, sessionsLock), old, old); err != nil {

@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -107,6 +109,14 @@ func TestMCPSuccessionReloadChecksExactEvidence(t *testing.T) {
 		}
 	}
 	writeConfig(false, server.URL)
+	// This test checks which evidence is read after a config reload. Slow filesystem
+	// calls must not spend the succession hold budget before the assertions run.
+	frozen := time.Now()
+	previous := newBindingSessions
+	t.Cleanup(func() { newBindingSessions = previous })
+	newBindingSessions = func(tokenPath string) *hook.Sessions {
+		return hook.NewTestSessions(tokenPath, func() time.Time { return frozen }, func(time.Duration) <-chan time.Time { return nil })
+	}
 	session, _ := connectMCPCommand(t, []string{"--client", "claude"}, "test")
 	whoami := func(wantSuccess bool) {
 		t.Helper()
