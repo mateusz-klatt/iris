@@ -39,7 +39,11 @@ func TestWindowsStdinChild(t *testing.T) {
 		} else {
 			status = []byte(err.Error())
 		}
-		_ = os.WriteFile(report, status, 0o600)
+		// The parent polls for this file, so it must never see it created but still empty:
+		// write it aside and rename it into place.
+		if os.WriteFile(report+".tmp", status, 0o600) == nil {
+			_ = os.Rename(report+".tmp", report)
+		}
 	}
 	time.Sleep(time.Minute)
 }
