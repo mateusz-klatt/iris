@@ -73,6 +73,53 @@ func TestSessionsBudgetClockIsTheEvidenceDeadline(t *testing.T) {
 	}
 }
 
+func TestSessionsLockPauseObservesAContendedWaiter(t *testing.T) {
+	frozen := time.Unix(1_800_000_000, 0).UTC()
+	paused := make(chan struct{})
+	proceed := make(chan struct{})
+	var pauseOnce sync.Once
+	s := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { return frozen }, nil)
+	s.SetLockPause(func(delay time.Duration) {
+		pauseOnce.Do(func() { close(paused) })
+		<-proceed
+		frozen = frozen.Add(delay)
+	})
+	if err := s.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.Lock(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(func() {
+		unlock()
+		close(proceed)
+	})
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		release, lockErr := s.Lock(time.Second)
+		if lockErr == nil {
+			release()
+		}
+		done <- lockErr
+	}()
+	select {
+	case <-paused:
+	case err := <-done:
+		t.Fatalf("the waiter finished before pausing on the contended lock: %v", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the waiter acquired the lock while the first hold was open: %v", err)
+	default:
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		testSessionsRecordWaitBlocksUntilTheObservationIsWritten(t)
