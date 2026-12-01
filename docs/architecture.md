@@ -1856,9 +1856,12 @@ report was checked (gap review C4). A silent client must show its cause, not an 
 
 Records outlive the sessions that made them, and measurement runs leave repositories and
 agents nobody wants. `iris admin forget` removes one repository, or one agent whose sessions
-have ended, with everything that refers to it, in one transaction. It is the only deletion
-besides event pruning, so it is narrow: owner token only, a dry run first, and a refusal while
-anything it would remove is in use.
+have ended, with everything that refers to it, in one transaction. Alongside the automatic
+retention sweep of [ADR 006](adr/006-retention-and-restore.md) (which prunes aged coordination
+records, retires qualifying ended agents as tombstones, and removes long-empty repositories while
+preserving mail), it is the only operation that deletes mail and arbitrary non-empty records, so it
+is narrow: owner token only, a dry run first, and a refusal while anything it would remove is in
+use.
 
 R4 still holds. A delivery is never lost by accident; this removes it because the owner asked,
 and reports how many. The event log stays consistent: events of the removed agent go, and other
@@ -2023,8 +2026,12 @@ On `modernc.org/sqlite`, with real concurrency:
   required by `single_session`. Like all session routes, `succeed` uses bearer authentication
   without cross-host `HostToken.name`-to-`host` scoping (a valid host token can invoke `succeed` for
   any host whose proof it presents; named tokens provide attribution only). Created children preserve
-  mailbox and repository context with zero
-  claims and `hook_seen_ms = 0`; replays arbitrate before `expire()`, skip expiry sweeps and stall
+  repository context and start with zero claims and `hook_seen_ms = 0`. They keep the predecessor's
+  mailbox when it is nonretired. From an eligible retired predecessor they get a fresh Agent in
+  the same repository. Replay permits that mailbox difference only for the live exact-succession
+  child identified by its recorded predecessor id and `shim` / `shim_succession` creation
+  provenance (ADR 006). Other mailbox differences are refused. Replays arbitrate before
+  `expire()`, skip expiry sweeps and stall
   credit, enforce a strictly positive remaining lease, restrict replay to shim-succession (`shim` /
   `shim_succession`) or eligible hook-registered (`hook` with `hook_seen_ms > 0`) children, and
   return eligible live children without

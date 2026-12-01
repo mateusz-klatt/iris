@@ -105,7 +105,7 @@ func run(ctx context.Context, backup, scratch, listen string, out io.Writer) err
 	}
 
 	removed, err := s.Sweep(ctx)
-	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d Executions", removed["events"], removed["operations"], removed["claims"], removed["executions"])
+	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
 	if c.failed > 0 {
 		return fmt.Errorf("%d of the restore checks failed", c.failed)
 	}

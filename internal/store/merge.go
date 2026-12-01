@@ -220,10 +220,11 @@ func (t *transaction) mergeClaimCheck(from, into, policy string) error {
 type mergeAgent struct {
 	id, name, host, client, worktree string
 	slot                             int
+	retired                          bool
 }
 
 func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[string]any, error) {
-	rows, err := t.rows("SELECT id,name,host,client,worktree,slot,repository_id FROM Agent WHERE repository_id IN (?,?) ORDER BY host,client,worktree,slot,id", from, into)
+	rows, err := t.rows("SELECT id,name,host,client,worktree,slot,repository_id,retired_ms IS NOT NULL FROM Agent WHERE repository_id IN (?,?) ORDER BY host,client,worktree,slot,id", from, into)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -237,11 +238,11 @@ func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[st
 	for rows.Next() {
 		var a mergeAgent
 		var repo string
-		rows.Scan(&a.id, &a.name, &a.host, &a.client, &a.worktree, &a.slot, &repo)
-		if repo == into {
-			occupied[key(a)] = true
-		} else {
+		rows.Scan(&a.id, &a.name, &a.host, &a.client, &a.worktree, &a.slot, &repo, &a.retired)
+		if repo == from {
 			agents = append(agents, a)
+		} else if !a.retired {
+			occupied[key(a)] = true
 		}
 	}
 	err = rows.Err()
@@ -252,6 +253,9 @@ func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[st
 	// Reserve source slots that already fit before relocating colliding slots.
 	collisions := map[string]bool{}
 	for _, a := range agents {
+		if a.retired {
+			continue
+		}
 		if occupied[key(a)] {
 			collisions[a.id] = true
 		} else {

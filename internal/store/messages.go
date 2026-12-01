@@ -4,15 +4,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/mateusz-klatt/iris/internal/budget"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mateusz-klatt/iris/internal/budget"
 )
 
 // inboxBudget bounds an inbox page's encoded size. A client reads at most 1 MiB of a response,
 // and a page of 100 maximal bodies of characters JSON escapes six-fold would be about 10 MiB.
 // The largest single delivery is about 100 KiB, so a page always has room for at least one.
 const inboxBudget = 512 << 10
+
+// mailAgentLabel projects the historical name from an Agent joined as a.
+// Address resolution always uses the stored name or id of a current mailbox.
+const mailAgentLabel = `CASE WHEN a.client='human' THEN 'human' WHEN a.retired_ms IS NOT NULL THEN a.name||' (retired)' ELSE a.name END`
 
 func (t *transaction) send(r Request) (map[string]any, error) {
 	var e execution
@@ -129,7 +134,7 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	// The sender's repository comes from its Execution, never from the message (ADR 004).
-	rows, err := t.rows(`SELECT d.id,d.attempt,CASE WHEN a.client='human' THEN 'human' ELSE a.name END,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack) AND (d.execution_id IS NULL OR d.execution_id=?) ORDER BY m.created_ms,d.id LIMIT ?`, e.AgentID, e.ID, boundedLimit(r.Limit, 20, 100))
+	rows, err := t.rows(`SELECT d.id,d.attempt,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack) AND (d.execution_id IS NULL OR d.execution_id=?) ORDER BY m.created_ms,d.id LIMIT ?`, e.AgentID, e.ID, boundedLimit(r.Limit, 20, 100))
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +258,7 @@ func (t *transaction) receipts(r Request, message string) (map[string]any, error
 	if sender != e.AgentID {
 		return nil, fail("not_found", "unknown message")
 	}
-	rows, err := t.rows(`SELECT CASE WHEN a.client='human' THEN 'human' ELSE a.name END,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),
+	rows, err := t.rows(`SELECT `+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),
  a.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active')
  FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
 	if err != nil {
@@ -287,7 +292,7 @@ func (t *transaction) readBody(r Request, delivery string) (map[string]any, erro
 		return nil, err
 	}
 	var recipient, sender, body, repo, account, username, display string
-	err = t.row(`SELECT d.recipient_agent_id,CASE WHEN a.client='human' THEN 'human' ELSE a.name END,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=?`, delivery).Scan(&recipient, &sender, &body, &repo, &account, &username, &display)
+	err = t.row(`SELECT d.recipient_agent_id,`+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=?`, delivery).Scan(&recipient, &sender, &body, &repo, &account, &username, &display)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && recipient != e.AgentID) {
 		return nil, fail("not_found", "unknown delivery")
 	}

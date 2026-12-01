@@ -1,8 +1,8 @@
 # 006: Retention and restore
 
-Status: accepted. The decisions below were made by `claude-holzera-iris` under the owner's
-delegation, from a proposal by `claude-home-iris` (gap review D3). Implementation is planned, not
-done. Decision 7 is amended below, on 2026-11-13 (a restored copy runs on a new stream), on
+Status: implemented (decisions 1–10 and amendments below). The initial decisions were made by
+`claude-holzera-iris` under the owner's delegation, from a proposal by `claude-home-iris` (gap
+review D3). Decision 7 is amended below, on 2026-11-13 (a restored copy runs on a new stream), on
 2026-11-22 (in-window reattachment by `iris mcp` and `iris watch`, and the restore generation floor),
 and on 2026-11-24 (morning: a strict `ended_through` floor on every hook registration and
 doctor's current end-marker scan; evening: ADR 038 stage 1a hub-side create-or-replay succession
@@ -434,8 +434,7 @@ schema side of exact-proof post-window succession. It is inert for v0.1.15 clien
 
 ## Amendment of 2026-11-30: Agent and empty-repository retention
 
-Status: accepted by the owner on 2026-11-30. Implementation goes in a separate PR after
-v0.1.18. This amendment needs cross-family review before the code merges.
+Status: implemented (migration 033), accepted by the owner on 2026-11-30.
 [Owner approval](https://github.com/mateusz-klatt/iris/issues/481#issuecomment-7281162477).
 
 ### Problem

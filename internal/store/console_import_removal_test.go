@@ -44,11 +44,17 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 			t.Fatal(err)
 		}
 	}
-	// Today's claim and end paths also use the additive columns and delegation table.
+	// Today's claim, end, and retention paths also use the additive columns, delegation table, and retention projection.
 	// Preserve the fixture's original trigger and user_version while populating its rows.
 	columns, _, _ := strings.Cut(worktreeScopeSchema, "DROP TRIGGER console_revision_claim_update;")
 	delegations, _, _ := strings.Cut(claimDelegationSchema, "PRAGMA user_version=")
 	if _, err = db.Exec(columns + delegations); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(mailboxRetentionSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
 	stream := newStreamID()
@@ -78,7 +84,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 32
+const latestVersion = 33
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()

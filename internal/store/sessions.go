@@ -129,16 +129,17 @@ type execution struct {
 	Recovery                                                                sql.NullInt64
 	Parent, PriorExecutionID, CreationSource, CreationProof                 sql.NullString
 	Single, Heartbeat                                                       bool
+	RetiredMailbox                                                          bool
 	// Outside says e belongs to its host's context of sessions outside git (ADR 034).
 	Outside bool
 	// WorktreeKey identifies the registered checkout, when a directory ID is known.
 	WorktreeKey string
 }
 
-const executionSelect = `SELECT e.id,e.agent_id,e.repository_id,e.host_id,e.client,e.session_id,e.worktree,e.branch,e.state,a.name,e.generation,e.boot_epoch,e.deadline_tick_ms,e.client_pid,e.client_pid_start_ms,e.hook_seen_ms,e.recovery_deadline,e.parent_id,e.prior_execution_id,e.creation_source,e.creation_proof,e.single_session,e.heartbeat_mode,COALESCE(e.worktree_key,''),EXISTS(SELECT 1 FROM RepositoryAlias o WHERE o.alias='outside:'||e.host_id AND o.repository_id=e.repository_id) FROM Execution e JOIN Agent a ON a.id=e.agent_id `
+const executionSelect = `SELECT e.id,e.agent_id,e.repository_id,e.host_id,e.client,e.session_id,e.worktree,e.branch,e.state,a.name,e.generation,e.boot_epoch,e.deadline_tick_ms,e.client_pid,e.client_pid_start_ms,e.hook_seen_ms,e.recovery_deadline,e.parent_id,e.prior_execution_id,e.creation_source,e.creation_proof,e.single_session,e.heartbeat_mode,a.retired_ms IS NOT NULL,COALESCE(e.worktree_key,''),EXISTS(SELECT 1 FROM RepositoryAlias o WHERE o.alias='outside:'||e.host_id AND o.repository_id=e.repository_id) FROM Execution e JOIN Agent a ON a.id=e.agent_id `
 
 func (e *execution) fields() []any {
-	return []any{&e.ID, &e.AgentID, &e.Repo, &e.Host, &e.Client, &e.Session, &e.Worktree, &e.Branch, &e.State, &e.Name, &e.Generation, &e.Epoch, &e.Deadline, &e.PID, &e.PIDStart, &e.HookSeenMS, &e.Recovery, &e.Parent, &e.PriorExecutionID, &e.CreationSource, &e.CreationProof, &e.Single, &e.Heartbeat, &e.WorktreeKey, &e.Outside}
+	return []any{&e.ID, &e.AgentID, &e.Repo, &e.Host, &e.Client, &e.Session, &e.Worktree, &e.Branch, &e.State, &e.Name, &e.Generation, &e.Epoch, &e.Deadline, &e.PID, &e.PIDStart, &e.HookSeenMS, &e.Recovery, &e.Parent, &e.PriorExecutionID, &e.CreationSource, &e.CreationProof, &e.Single, &e.Heartbeat, &e.RetiredMailbox, &e.WorktreeKey, &e.Outside}
 }
 
 func scanExecution(row interface{ Scan(...any) error }) (e execution, err error) {
@@ -347,7 +348,8 @@ func (t *transaction) repository(r Request) (string, error) {
 	}
 	if repo == "" {
 		repo = id("rp_")
-		if _, err = t.exec("INSERT INTO Repository(id,case_policy,root_commit,name) VALUES(?,'folded',?,?)", repo, r.RootCommit, repositoryName(r.RemoteURL, r.Worktree)); err != nil {
+		if _, err = t.exec("INSERT INTO Repository(id,case_policy,root_commit,name,empty_since_ms) VALUES(?,'folded',?,?,?)",
+			repo, r.RootCommit, repositoryName(r.RemoteURL, r.Worktree), t.s.clock.Now().UnixMilli()); err != nil {
 			return "", err
 		}
 		if ambiguous && r.RootCommit == "" {
@@ -621,49 +623,17 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	var agent, agentName string
-	// A session that ran here before gets its own mailbox back, unless another active
-	// session holds it now. Without this, the first free slot was taken, so the
-	// order in which sessions resumed decided whose mail each one saw.
-	prior, priorName, err := t.priorAgent(r, repo)
+	// Prefer the session's own mailbox so the order of resumption does not assign its mail
+	// to another session. A retired mailbox requires a new Agent in an unoccupied slot.
+	agent, retired, err := t.priorAgent(r, repo)
 	if err != nil {
 		return nil, err
 	}
-	slot := 1
-	for prior == "" {
-		var busy int
-		err = t.row("SELECT id,name FROM Agent WHERE repository_id=? AND host=? AND client=? AND worktree=? AND slot=?", repo, r.Host, r.Client, r.Worktree, slot).Scan(&agent, &agentName)
-		if errors.Is(err, sql.ErrNoRows) {
-			agent = id("ag_")
-			agentName = namePart(r.Client) + "-" + namePart(r.Host) + "-" + namePart(path.Base(strings.ReplaceAll(r.Worktree, "\\", "/")))
-			if slot > 1 {
-				agentName += fmt.Sprintf("-%d", slot)
-			}
-			var duplicate int
-			if err = t.row("SELECT COUNT(*) FROM Agent WHERE name=?", agentName).Scan(&duplicate); err != nil {
-				return nil, err
-			}
-			if duplicate > 0 {
-				agentName += "-" + strings.TrimPrefix(agent, "ag_")[:8]
-			}
-			if _, err = t.exec("INSERT INTO Agent VALUES(?,?,?,?,?,?,?)", agent, agentName, repo, r.Host, r.Client, r.Worktree, slot); err != nil {
-				return nil, err
-			}
-			break
-		}
+	if agent == "" {
+		agent, err = t.slotAgent(repo, r.Host, r.Client, r.Worktree, retired)
 		if err != nil {
 			return nil, err
 		}
-		if err = t.row("SELECT COUNT(*) FROM Execution WHERE agent_id=? AND state='active'", agent).Scan(&busy); err != nil {
-			return nil, err
-		}
-		if busy == 0 {
-			break
-		}
-		slot++
-	}
-	if prior != "" {
-		agent, agentName = prior, priorName
 	}
 	var parent any
 	if r.ParentSessionID != "" {
@@ -882,6 +852,9 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 	if _, err := t.exec("UPDATE Execution SET state='ended' WHERE id=?", r.ExecutionID); err != nil {
 		return nil, err
 	}
+	if err := t.recordAgentTerminalState(r.ExecutionID, t.s.clock.Now().UnixMilli()); err != nil {
+		return nil, err
+	}
 	if err = t.requeue(r.ExecutionID); err != nil {
 		return nil, err
 	}
@@ -950,7 +923,7 @@ func (t *transaction) handOver(from execution, to string) error {
 	return nil
 }
 func (t *transaction) agents(repo string) ([]map[string]any, error) {
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline') FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? ORDER BY a.name`, repo)
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline') FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.repository_id=? AND a.retired_ms IS NULL ORDER BY a.name`, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -970,17 +943,52 @@ func timestamp(ms sql.NullInt64) any {
 	return time.UnixMilli(ms.Int64).UTC().Format(time.RFC3339Nano)
 }
 
-// priorAgent is the mailbox this session used last in repo, from the same host,
-// client and worktree, when no active Execution holds it now. It is "" otherwise.
-func (t *transaction) priorAgent(r Request, repo string) (id, name string, err error) {
-	err = t.row(`SELECT a.id,a.name FROM Execution e JOIN Agent a ON a.id=e.agent_id
+// priorAgent finds the newest available mailbox used by this session here. If the newest
+// matching Execution's mailbox was retired, registration must allocate a new one.
+func (t *transaction) priorAgent(r Request, repo string) (agent string, retired bool, err error) {
+	err = t.row(`WITH history AS (
+ SELECT a.id,a.retired_ms,e.generation FROM Execution e JOIN Agent a ON a.id=e.agent_id
  WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.repository_id=? AND a.worktree=?
- AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=e.agent_id AND x.state='active')
- ORDER BY e.generation DESC LIMIT 1`, r.Host, r.Client, r.SessionID, repo, r.Worktree).Scan(&id, &name)
+ ), newest AS (SELECT retired_ms IS NOT NULL AS retired FROM history ORDER BY generation DESC LIMIT 1)
+ SELECT COALESCE(h.id,''),newest.retired FROM newest LEFT JOIN history h
+ ON NOT newest.retired AND h.retired_ms IS NULL
+ AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=h.id AND x.state='active')
+ ORDER BY h.generation DESC LIMIT 1`, r.Host, r.Client, r.SessionID, repo, r.Worktree).Scan(&agent, &retired)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
+		return "", false, nil
 	}
-	return id, name, err
+	return agent, retired, err
+}
+
+// slotAgent reuses an idle mailbox when permitted, or creates one in the first unoccupied slot.
+// Retired mailboxes still reserve their names for history.
+func (t *transaction) slotAgent(repo, host, client, worktree string, fresh bool) (string, error) {
+	for slot := 1; ; slot++ {
+		var agent string
+		var reserved bool
+		err := t.row(`SELECT a.id,? OR EXISTS (SELECT 1 FROM Execution e WHERE e.agent_id=a.id AND e.state='active')
+ FROM Agent a WHERE a.repository_id=? AND a.host=? AND a.client=? AND a.worktree=? AND a.slot=? AND a.retired_ms IS NULL`,
+			fresh, repo, host, client, worktree, slot).Scan(&agent, &reserved)
+		if errors.Is(err, sql.ErrNoRows) {
+			agent = id("ag_")
+			name := namePart(client) + "-" + namePart(host) + "-" + namePart(path.Base(strings.ReplaceAll(worktree, "\\", "/")))
+			if slot > 1 {
+				name += fmt.Sprintf("-%d", slot)
+			}
+			var duplicate int
+			if err = t.row("SELECT COUNT(*) FROM Agent WHERE name=?", name).Scan(&duplicate); err != nil {
+				return "", err
+			}
+			if duplicate > 0 {
+				name += "-" + strings.TrimPrefix(agent, "ag_")[:8]
+			}
+			_, err = t.exec("INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES(?,?,?,?,?,?,?)", agent, name, repo, host, client, worktree, slot)
+			return agent, err
+		}
+		if err != nil || !reserved {
+			return agent, err
+		}
+	}
 }
 
 // hooksSeen is, for each client on host, when its hooks last reached the hub, or nothing for a

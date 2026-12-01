@@ -138,15 +138,22 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 		}
 	}()
 
-	waitCh := make(chan error, 1)
+	waitDone := make(chan struct{})
+	var waitErr error
 	go func() {
 		<-drainDone
-		waitCh <- cmd.Wait()
+		waitErr = cmd.Wait()
+		close(waitDone)
 	}()
 
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
+			select {
+			case <-waitDone:
+				return
+			default:
+			}
 			if cmd.Process == nil {
 				return
 			}
@@ -156,13 +163,14 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 				_ = cmd.Process.Kill()
 			}
 			select {
-			case err := <-waitCh:
-				if runtime.GOOS != "windows" && err != nil {
-					t.Errorf("historical iris %s exited with error: %v", bin, err)
+			case <-waitDone:
+				if runtime.GOOS != "windows" && waitErr != nil {
+					t.Errorf("historical iris %s exited with error: %v", bin, waitErr)
 				}
 			case <-time.After(10 * time.Second):
 				_ = cmd.Process.Kill()
-				t.Errorf("timed out stopping historical iris %s: %v", bin, <-waitCh)
+				<-waitDone
+				t.Errorf("timed out stopping historical iris %s: %v", bin, waitErr)
 			}
 		})
 	}
@@ -171,11 +179,11 @@ func startHistoricalHub(t *testing.T, bin, dbPath, tokenPath string) *historical
 	var addr string
 	select {
 	case addr = <-listenCh:
-	case err := <-waitCh:
+	case <-waitDone:
 		logsMu.Lock()
 		msg := logs.String()
 		logsMu.Unlock()
-		t.Fatalf("historical iris exited early (%v):\n%s", err, msg)
+		t.Fatalf("historical iris exited early (%v):\n%s", waitErr, msg)
 	case <-time.After(15 * time.Second):
 		stop()
 		logsMu.Lock()
@@ -363,6 +371,13 @@ func TestHistoricalHubUpgradeAndChoiceAControl(t *testing.T) {
 			if preVersion != ref.schemaVersion {
 				t.Fatalf("historical hub %s user_version=%d want=%d", ref.name, preVersion, ref.schemaVersion)
 			}
+			var preDeploy []byte
+			if ref.name == "m1" {
+				preDeploy, err = os.ReadFile(dbPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			// Upgrade: open the real historical SQLite DB with the current Store.
 			clock := &fakeClock{wall: time.Now()}
@@ -462,6 +477,70 @@ func TestHistoricalHubUpgradeAndChoiceAControl(t *testing.T) {
 			if upgLostHook["generation"] != int64(3) || upgLostHook["hook_seen"] != true {
 				t.Fatalf("%s hook did not advance S-upg-lost: %+v", ref.name, upgLostHook)
 			}
+			if preDeploy != nil {
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				rehearseMailboxRetentionRollback(t, bin, dbPath, tokenPath, preDeploy, preVersion)
+			}
 		})
+	}
+}
+
+func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token string, backup []byte, preVersion int) {
+	t.Helper()
+	req := map[string]any{
+		"client": "codex", "host": "rollback", "session_id": "new-after-rollback",
+		"cwd": "/rollback", "worktree": "/rollback", "source": "hook",
+	}
+	// The pinned m1 binary (schema 29) predates #480's version<31 guard in
+	// rejectRevertedADR037Schema, so starting it directly on the migrated schema-33
+	// database (which carries 031's WorktreeIdentity and auto_claim_scope) fails at
+	// Store.Open before serving.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "serve", "--listen", "127.0.0.1:0", "--allowed-hosts", "historical.iris.test", "--db", migratedDB, "--token-file", token)
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "IRIS_") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("pinned m1 hub unexpectedly started on schema 33:\n%s", out)
+	}
+	if !strings.Contains(string(out), "cannot open database with reverted ADR 037 schema (user_version=33)") {
+		t.Fatalf("expected reverted-ADR-037 startup refusal on schema 33, got %v:\n%s", err, out)
+	}
+
+	// Decision 7 restores a compatible backup while stopped and marks the copy.
+	restoredDB := filepath.Join(t.TempDir(), "rollback.db")
+	if err := os.WriteFile(restoredDB, backup, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRestored(t.Context(), restoredDB, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	supported := startHistoricalHub(t, bin, restoredDB, token)
+	ok := supported.post(t, "/v1/sessions", req, http.StatusOK)
+	if ok["generation"] != float64(1) || ok["execution_id"] == "" {
+		t.Fatalf("pinned hub cannot write to its restored backup: %+v", ok)
+	}
+	supported.stopFn()
+
+	db, err := sql.Open("sqlite", restoredDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var version, written, legacy, marker int
+	if err = db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT COUNT(*) FROM Execution WHERE session_id='new-after-rollback'),
+ (SELECT COUNT(*) FROM Execution WHERE session_id='S-ctrl-active'),
+ (SELECT COUNT(*) FROM RestoreMarker)`).Scan(&version, &written, &legacy, &marker); err != nil ||
+		version != preVersion || written != 1 || legacy != 1 || marker != 0 {
+		t.Fatalf("restored pinned hub: schema=%d new=%d legacy=%d marker=%d: %v", version, written, legacy, marker, err)
 	}
 }

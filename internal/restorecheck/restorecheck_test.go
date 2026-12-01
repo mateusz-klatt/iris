@@ -71,7 +71,7 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out.String())
 			}
 			text := out.String()
-			for _, want := range []string{"recovering, none live", "answers status", "refuses a generation-zero retry with floor 3 (409 lost, highest_generation=1) and leaves no generation 2", "gets a reset", "first retention sweep"} {
+			for _, want := range []string{"recovering, none live", "answers status", "refuses a generation-zero retry with floor 3 (409 lost, highest_generation=1) and leaves no generation 2", "gets a reset", "first retention sweep", "retire 0 Agents and remove 0 repositories"} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("no %q in\n%s", want, text)
 				}
