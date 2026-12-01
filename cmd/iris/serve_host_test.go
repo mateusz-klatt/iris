@@ -8,10 +8,83 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestListenAllowedHosts(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured string
+		bound      string
+		want       []string
+	}{
+		{
+			name:       "ipv4-ephemeral",
+			configured: "127.0.0.1:0",
+			bound:      "127.0.0.1:54321",
+			want:       []string{"127.0.0.1:54321"},
+		},
+		{
+			name:       "ipv4-explicit",
+			configured: "127.0.0.1:7878",
+			bound:      "127.0.0.1:7878",
+			want:       []string{"127.0.0.1:7878"},
+		},
+		{
+			name:       "ipv6-ephemeral",
+			configured: "[::1]:0",
+			bound:      "[::1]:54321",
+			want:       []string{"[::1]:54321"},
+		},
+		{
+			name:       "ipv6-case-dedup",
+			configured: "[2001:DB8::1]:8443",
+			bound:      "[2001:db8::1]:8443",
+			want:       []string{"[2001:db8::1]:8443"},
+		},
+		{
+			name:       "named-tls-explicit-port",
+			configured: "iris.lan:7878",
+			bound:      "192.0.2.10:7878",
+			want:       []string{"192.0.2.10:7878", "iris.lan:7878"},
+		},
+		{
+			name:       "named-tls-ephemeral-port",
+			configured: "iris.lan:0",
+			bound:      "192.0.2.10:54321",
+			want:       []string{"192.0.2.10:54321", "iris.lan:54321"},
+		},
+		{
+			name:       "localhost-tls-explicit-port",
+			configured: "localhost:7878",
+			bound:      "127.0.0.1:7878",
+			want:       []string{"127.0.0.1:7878", "localhost:7878"},
+		},
+		{
+			name:       "wildcard-ephemeral",
+			configured: ":0",
+			bound:      "[::]:54321",
+			want:       []string{"[::]:54321"},
+		},
+		{
+			name:       "zero-addr-ephemeral",
+			configured: "0.0.0.0:0",
+			bound:      "0.0.0.0:54321",
+			want:       []string{"0.0.0.0:54321"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := listenAllowedHosts(tc.configured, tc.bound)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("listenAllowedHosts(%q, %q) = %v, want %v", tc.configured, tc.bound, got, tc.want)
+			}
+		})
+	}
+}
 
 // startServeForHostTest runs `iris serve` in-process until it announces its
 // bound address, then returns that address, the generated token path, and a
@@ -30,11 +103,13 @@ func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (bo
 	origCtx := serveContext
 	ctx, cancel := context.WithCancel(context.Background())
 	serveContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		cancel()
+		serveContext = origCtx
+	})
 
 	errR, errW, err := os.Pipe()
 	if err != nil {
-		serveContext = origCtx
-		cancel()
 		t.Fatal(err)
 	}
 	origStderr := os.Stderr
@@ -79,7 +154,6 @@ func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (bo
 		<-drainDone
 		_ = errR.Close()
 		os.Stderr = origStderr
-		serveContext = origCtx
 		if runErr != nil {
 			t.Errorf("serve exited with error: %v", runErr)
 		}
@@ -95,7 +169,6 @@ func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (bo
 		<-drainDone
 		_ = errR.Close()
 		os.Stderr = origStderr
-		serveContext = origCtx
 		t.Fatalf("serve exited before listening: %v", runErr)
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for serve to announce its bound address")
@@ -212,6 +285,10 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 
 func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("AppData", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "cfg"))
 	for _, addr := range []string{"0.0.0.0:0", "localhost:0"} {
 		err := run([]string{"serve", "--listen", addr, "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "hub.token")})
 		if err == nil || !strings.Contains(err.Error(), "non-loopback") {

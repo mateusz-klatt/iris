@@ -150,7 +150,7 @@ func run(args []string) error {
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	allowed := []string{listener.Addr().String()}
+	allowed := listenAllowedHosts(cfg.Listen, listener.Addr().String())
 	for _, host := range strings.Split(hosts, ",") {
 		if host = strings.TrimSpace(host); host != "" {
 			allowed = append(allowed, host)
@@ -191,6 +191,23 @@ func run(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// listenAllowedHosts returns the default Host allowlist entries for a bound
+// listener: always the bound address (so ephemeral ports like :0 resolve to
+// their real port), plus the configured hostname with the bound port when
+// --listen named a non-empty host distinct from the bound IP (for example
+// --listen iris.lan:7878 or --listen iris.lan:0 with TLS).
+func listenAllowedHosts(configured, bound string) []string {
+	allowed := []string{bound}
+	origHost, _, origErr := net.SplitHostPort(configured)
+	_, boundPort, boundErr := net.SplitHostPort(bound)
+	if origErr == nil && boundErr == nil && origHost != "" && boundPort != "" {
+		if named := net.JoinHostPort(origHost, boundPort); !strings.EqualFold(named, bound) {
+			allowed = append(allowed, named)
+		}
+	}
+	return allowed
 }
 
 // consoleConfiguration is the immutable hub setup boundary, before serving any
