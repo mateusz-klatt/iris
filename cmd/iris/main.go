@@ -142,7 +142,15 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	allowed := []string{cfg.Listen}
+	// Bind before building the Host allowlist or announcing: an ephemeral port
+	// (:0) is only known once bound, and a port already in use must not read as
+	// a hub that started.
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+	allowed := []string{listener.Addr().String()}
 	for _, host := range strings.Split(hosts, ",") {
 		if host = strings.TrimSpace(host); host != "" {
 			allowed = append(allowed, host)
@@ -158,11 +166,6 @@ func run(args []string) error {
 	}
 	handler.SetUI(webui.Handler())
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	// Bind before announcing: a port already in use must not read as a hub that started.
-	listener, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
 	ctx, stop := serveContext()
 	defer stop()
 	done := make(chan struct{})

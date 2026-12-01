@@ -1,0 +1,221 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startServeForHostTest runs `iris serve` in-process until it announces its
+// bound address, then returns that address, the generated token path, and a
+// stop helper that shuts the hub down cleanly before os.Stderr is restored.
+func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (boundAddr, tokenPath string, shutdown func()) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("AppData", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "cfg"))
+
+	dbPath := filepath.Join(dir, "hub.db")
+	tokenPath = filepath.Join(dir, "hub.token")
+
+	origCtx := serveContext
+	ctx, cancel := context.WithCancel(context.Background())
+	serveContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		serveContext = origCtx
+		cancel()
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = errW
+
+	const listenPrefix = "Iris listening on "
+	addrCh := make(chan string, 1)
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		scanner := bufio.NewScanner(errR)
+		sent := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !sent && strings.HasPrefix(line, listenPrefix) {
+				addrCh <- strings.TrimSpace(strings.TrimPrefix(line, listenPrefix))
+				sent = true
+			}
+		}
+	}()
+
+	args := append([]string{"serve", "--listen", listen, "--db", dbPath, "--token-file", tokenPath}, extraArgs...)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run(args)
+	}()
+
+	stopped := false
+	shutdown = func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		var runErr error
+		select {
+		case runErr = <-errCh:
+		case <-time.After(10 * time.Second):
+			t.Error("the hub did not stop")
+		}
+		_ = errW.Close()
+		<-drainDone
+		_ = errR.Close()
+		os.Stderr = origStderr
+		serveContext = origCtx
+		if runErr != nil {
+			t.Errorf("serve exited with error: %v", runErr)
+		}
+	}
+	t.Cleanup(shutdown)
+
+	select {
+	case boundAddr = <-addrCh:
+	case runErr := <-errCh:
+		stopped = true
+		cancel()
+		_ = errW.Close()
+		<-drainDone
+		_ = errR.Close()
+		os.Stderr = origStderr
+		serveContext = origCtx
+		t.Fatalf("serve exited before listening: %v", runErr)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for serve to announce its bound address")
+	}
+	return boundAddr, tokenPath, shutdown
+}
+
+func doHostRequest(t *testing.T, client *http.Client, url, hostHeader, bearer string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hostHeader != "" {
+		req.Host = hostHeader
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testing.T) {
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+		},
+	}
+
+	t.Run("ipv4-loopback", func(t *testing.T) {
+		addr, tokenPath, shutdown := startServeForHostTest(t, "127.0.0.1:0")
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || host != "127.0.0.1" || port == "" || port == "0" {
+			t.Fatalf("unexpected bound address %q (err=%v)", addr, err)
+		}
+		rawToken, err := os.ReadFile(tokenPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := strings.TrimSpace(string(rawToken))
+
+		base := "http://" + addr
+		if code, body := doHostRequest(t, client, base+"/v1/status", "", ""); code != http.StatusOK {
+			t.Fatalf("GET /v1/status on bound host %q = %d %q, want 200", addr, code, body)
+		}
+		if code, body := doHostRequest(t, client, base+"/v1/agents", "", token); code != http.StatusOK {
+			t.Fatalf("GET /v1/agents on bound host %q = %d %q, want 200", addr, code, body)
+		}
+		for _, disallowed := range []string{"127.0.0.1:0", "evil.example:" + port, "localhost:" + port} {
+			code, body := doHostRequest(t, client, base+"/v1/status", disallowed, "")
+			if code != http.StatusUnauthorized || !strings.Contains(body, "Host is not allowed") {
+				t.Fatalf("Host %q got %d %q, want 401 Host is not allowed", disallowed, code, body)
+			}
+		}
+		shutdown()
+	})
+
+	t.Run("ipv6-loopback", func(t *testing.T) {
+		probe, err := net.Listen("tcp", "[::1]:0")
+		if err != nil {
+			t.Skipf("IPv6 loopback unavailable: %v", err)
+		}
+		_ = probe.Close()
+
+		addr, _, shutdown := startServeForHostTest(t, "[::1]:0")
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || host != "::1" || port == "" || port == "0" || !strings.HasPrefix(addr, "[::1]:") {
+			t.Fatalf("unexpected IPv6 bound address %q (err=%v)", addr, err)
+		}
+
+		base := "http://" + addr
+		if code, body := doHostRequest(t, client, base+"/v1/status", "", ""); code != http.StatusOK {
+			t.Fatalf("GET /v1/status on IPv6 bound host %q = %d %q, want 200", addr, code, body)
+		}
+		for _, disallowed := range []string{"[::1]:0", "127.0.0.1:" + port, "evil.example"} {
+			code, body := doHostRequest(t, client, base+"/v1/status", disallowed, "")
+			if code != http.StatusUnauthorized || !strings.Contains(body, "Host is not allowed") {
+				t.Fatalf("IPv6 Host %q got %d %q, want 401 Host is not allowed", disallowed, code, body)
+			}
+		}
+		shutdown()
+	})
+
+	t.Run("explicit-allowed-hosts-and-public-url", func(t *testing.T) {
+		addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", "--allowed-hosts", "extra.example:443", "--public-url", "https://iris.example")
+		base := "http://" + addr
+
+		for _, allowed := range []string{addr, "extra.example:443", "iris.example"} {
+			code, body := doHostRequest(t, client, base+"/v1/status", allowed, "")
+			if code != http.StatusOK {
+				t.Fatalf("allowed Host %q got %d %q, want 200", allowed, code, body)
+			}
+		}
+		for _, disallowed := range []string{"127.0.0.1:0", "evil.example"} {
+			code, body := doHostRequest(t, client, base+"/v1/status", disallowed, "")
+			if code != http.StatusUnauthorized || !strings.Contains(body, "Host is not allowed") {
+				t.Fatalf("disallowed Host %q got %d %q, want 401 Host is not allowed", disallowed, code, body)
+			}
+		}
+		shutdown()
+	})
+}
+
+func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {
+	dir := t.TempDir()
+	for _, addr := range []string{"0.0.0.0:0", "localhost:0"} {
+		err := run([]string{"serve", "--listen", addr, "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "hub.token")})
+		if err == nil || !strings.Contains(err.Error(), "non-loopback") {
+			t.Fatalf("serve --listen %s without TLS: got %v, want non-loopback TLS error", addr, err)
+		}
+	}
+}
