@@ -86,8 +86,7 @@ func TestReleaseEndToEndWithHubAndStore(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	var srv *httptest.Server
-	srv = httptest.NewUnstartedServer(nil)
+	srv := httptest.NewUnstartedServer(nil)
 	srv.Config.Handler = hub.New(db, "token", []string{srv.Listener.Addr().String()})
 	srv.Start()
 	defer srv.Close()
@@ -150,11 +149,11 @@ func TestReleaseEndToEndWithHubAndStore(t *testing.T) {
 		t.Fatalf("expected 0 claims after fence+token release: %v (failed=%v)", listed, failed)
 	}
 
-	// Claim again and release with all=true.
+	// Claim again and release with all=true (fence and token are ignored when all=true).
 	if out, failed := use(t, client, "claim", map[string]any{"kind": "exact", "path": "b.go"}); failed {
 		t.Fatalf("second claim failed: %v", out)
 	}
-	if out, failed := use(t, client, "release", map[string]any{"all": true}); failed {
+	if out, failed := use(t, client, "release", map[string]any{"all": true, "fence": 999999, "token": "ignored-token"}); failed {
 		t.Fatalf("all=true release failed: %v", out)
 	}
 	listed, failed = use(t, client, "claims", nil)

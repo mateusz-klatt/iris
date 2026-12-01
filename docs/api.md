@@ -435,8 +435,8 @@ the hub finds ambiguous is refused with `ambiguous`. Every binding answer (`POST
 `POST /v1/bind`) names the Execution's `worktree` and the hub's `capabilities`, from which an MCP
 server places an explicit claim's path.
 
-`POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. An optional `token` validates the complete stream/epoch fence returned
-by explicit claim creation and is not accepted without a positive `fence` when `all` is false (the hub answers `bad_request` before looking up a claim). Generation and ownership are always checked.
+`POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. Without `"all":true`, `fence` must be positive or the hub answers `bad_request` before looking up a claim; an optional `token` validates the complete stream/epoch fence returned
+by explicit claim creation. When `"all":true`, `fence` and `token` are ignored and every live claim of the Execution is released. Generation and ownership are always checked.
 
 `GET /v1/claims?repository_id=...` lists live claims. Each row has `fence`, `path`, `kind`,
 `holder`, `origin`, `expires_at`, and the claim's own checkout as `worktree_path`, `branch` and

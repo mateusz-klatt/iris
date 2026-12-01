@@ -70,7 +70,7 @@ func TestReleaseRequiresFenceOrAllAndValidatesToken(t *testing.T) {
 	}
 
 	call(t, s, "claim", claimRequest(a, "k3", "third.go", "exact"))
-	call(t, s, "release", Request{ExecutionID: a.ExecutionID, Generation: a.Generation, All: true})
+	call(t, s, "release", Request{ExecutionID: a.ExecutionID, Generation: a.Generation, All: true, Fence: 999999, Token: "ignored-token"})
 	if liveCount() != 0 {
 		t.Fatalf("expected 0 live claims after all=true release, got %d", liveCount())
 	}
