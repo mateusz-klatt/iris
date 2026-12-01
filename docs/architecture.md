@@ -1493,11 +1493,11 @@ Its `needs_human` grade alone leaves plain `iris doctor` at exit code 0.
 
 The live check skips a known replacement and never falls back to a versioned Cursor
 installation. Before scratch setup, it rechecks the selected path with the bounded
-`commandVersion` probe. A timeout or probe failure means the live check reports
-`not run` and stops before `mcp enable` or the headless run. The path can still be
-repointed between the recheck and either invocation. A future banner without either
-marker would evade detection. The probe cannot establish hook payload shape or client
-identity (#512 parts 2 and 3).
+`commandVersion` probe. A timeout or probe failure makes the live check report
+failed, with the detail "cursor-agent was not run live", and stop before `mcp enable`
+or the headless run. The path can still be repointed between the recheck and either
+invocation. A future banner without either marker would evade detection. The probe
+cannot establish hook payload shape or client identity (#512 parts 2 and 3).
 
 Every client runs on a named model, never its default, which can be expensive. Cursor gets
 `--trust`, which trusts only
