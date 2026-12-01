@@ -124,9 +124,9 @@ func TestStoppedDiagnosticResetsOnlyAfterResumingAndFollowsTheNewCursor(t *testi
 func diagnosticRecovery(t *testing.T, prompt bool) {
 	t.Helper()
 	answers := []string{"lost", "lost", "lost", "ambiguous", "unauthorized", "", "lost", "lost", "unbound", ""}
-	ages := []time.Duration{0, 150 * time.Second, 209 * time.Second, 210 * time.Second, 500 * time.Second, 500 * time.Second, 500 * time.Second, 559 * time.Second, 560 * time.Second, 900 * time.Second}
+	ages := []time.Duration{0, 150 * time.Second, 209 * time.Second, 210 * time.Second, 500 * time.Second, 500 * time.Second, 500 * time.Second, 560 * time.Second, 620 * time.Second, 900 * time.Second}
 	if prompt {
-		ages = []time.Duration{0, 150 * time.Second, 160 * time.Second, 170 * time.Second, 175 * time.Second, 180 * time.Second, 180 * time.Second, 190 * time.Second, 200 * time.Second, 210 * time.Second}
+		ages = []time.Duration{0, 150 * time.Second, 160 * time.Second, 170 * time.Second, 175 * time.Second, 180 * time.Second, 180 * time.Second, 239 * time.Second, 240 * time.Second, 241 * time.Second}
 	}
 	var binds, watches, checkpoints atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

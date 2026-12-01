@@ -76,6 +76,12 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 			return c.Write(ctx, websocket.MessageText, raw)
 		},
 		pingSocket: func(ctx context.Context, c *websocket.Conn) error { return c.Ping(ctx) }, rates: map[string]window{}, socketCounts: map[string]int{}, sockets: map[string]map[*websocket.Conn]bool{}, monitors: map[string]bool{}, store: s, token: token, hosts: map[string]bool{}, mux: http.NewServeMux(), tickets: map[string]ticket{}, used: map[string]bool{}, now: time.Now}
+	if s != nil {
+		s.SetLeaseExpiryObserver(func(expiry store.LeaseExpiry) {
+			h.logger().Printf("session lease expired: execution=%s heartbeat_mode=%t renewal_age_ms=%d overdue_ms=%d expire_gap_ms=%d",
+				expiry.ExecutionID, expiry.HeartbeatMode, expiry.RenewalAgeMS, expiry.OverdueMS, expiry.ExpireGapMS)
+		})
+	}
 	h.ticketChanged = make(chan struct{})
 	for _, host := range allowedHosts {
 		h.hosts[strings.ToLower(host)] = true
@@ -273,13 +279,40 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		// Sends to other repositories are counted per credential (ADR 004).
 		ctx = store.WithPrincipal(ctx, requestPrincipal(r).digest)
 	}
-	out, err := h.call(ctx, operation, req)
+	var out map[string]any
+	if operation == "heartbeat" {
+		out, err = h.heartbeat(ctx, req)
+	} else {
+		out, err = h.call(ctx, operation, req)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, out)
 }
+
+const (
+	heartbeatBudget = 30 * time.Second
+	slowHeartbeat   = 2 * time.Second
+)
+
+func (h *Hub) heartbeat(ctx context.Context, req store.Request) (map[string]any, error) {
+	// A client that stops waiting should not undo an authenticated renewal.
+	// Include time queued for the writer in the hub's independent budget.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heartbeatBudget)
+	defer cancel()
+	start := time.Now()
+	var lockWait time.Duration
+	ctx = store.WithLockObserver(ctx, func(wait, _ time.Duration) { lockWait = wait })
+	out, err := h.call(ctx, "heartbeat", req)
+	if total := time.Since(start); total > slowHeartbeat {
+		execution, _ := out["execution_id"].(string)
+		h.logger().Printf("heartbeat slow: execution=%q lock_wait_ms=%d total_ms=%d", execution, lockWait.Milliseconds(), total.Milliseconds())
+	}
+	return out, err
+}
+
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

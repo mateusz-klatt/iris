@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -169,13 +170,7 @@ func TestGenerationObserverCanReadAndRenewTheCommittedSession(t *testing.T) {
 	call(t, s, "end", authority)
 	observed := false
 	ctx := WithGenerationObserver(context.Background(), func(change GenerationChange) {
-		// Keep the regression timing-free: the old callback ran with this lock
-		// held, so a reentrant Call would deadlock instead of reporting failure.
-		if !s.mu.TryLock() {
-			t.Error("generation observer prevents other store operations")
-			return
-		}
-		s.mu.Unlock()
+		requireWriterUnlocked(t, s)
 		status := call(t, s, "status", Request{})
 		if status["counts"].(map[string]int)["Execution"] != 2 {
 			t.Fatalf("observer did not see the committed replacement: %v", status)
@@ -193,4 +188,83 @@ func TestGenerationObserverCanReadAndRenewTheCommittedSession(t *testing.T) {
 	if err != nil || !observed {
 		t.Fatalf("observer could not use the committed session: %v, observed %v", err, observed)
 	}
+}
+
+func requireWriterUnlocked(t *testing.T, s *Store) {
+	t.Helper()
+	select {
+	case s.mu.slot() <- struct{}{}:
+		s.mu.Unlock()
+	default:
+		t.Fatal("observer ran with the writer lock held")
+	}
+}
+
+func TestLeaseExpiryObserverSeesOnlyCommittedLeaseLosses(t *testing.T) {
+	s, clock, _ := testStore(t)
+	lease, _ := session(t, s, 1)
+	recovering, _ := session(t, s, 2)
+	oldBoot, _ := session(t, s, 3)
+	lease.Source = "watch"
+	call(t, s, "heartbeat", lease)
+	clock.advance(59 * time.Second)
+	call(t, s, "expire", Request{})
+	if _, err := s.db.Exec("UPDATE Execution SET boot_epoch=boot_epoch-1 WHERE id IN (?,?)", recovering.ExecutionID, oldBoot.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.db.Exec("UPDATE Execution SET recovery_deadline=? WHERE id=?", clock.Now().Add(time.Second).UnixMilli(), recovering.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(2 * time.Second)
+	var observed []LeaseExpiry
+	s.SetLeaseExpiryObserver(func(event LeaseExpiry) {
+		observed = append(observed, event)
+		requireWriterUnlocked(t, s)
+		for _, ex := range []Request{lease, recovering, oldBoot} {
+			expectError(t, s, "validate", ex, "lost")
+		}
+	})
+	expectError(t, s, "heartbeat", lease, "lost")
+	if len(observed) != 0 {
+		t.Fatalf("rolled-back expiry was observed: %+v", observed)
+	}
+	call(t, s, "expire", Request{})
+	call(t, s, "expire", Request{})
+	want := LeaseExpiry{ExecutionID: lease.ExecutionID, HeartbeatMode: true, RenewalAgeMS: 61000, OverdueMS: 1000, ExpireGapMS: 2000}
+	if len(observed) != 1 || observed[0] != want {
+		t.Fatalf("observed %+v, want exactly %+v", observed, want)
+	}
+}
+
+func TestWriterQueueCancellationDropsWorkAndReportsOnlyWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _ := testStore(t)
+		before := s.TransactionCount()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var waited, held time.Duration
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		ctx = WithLockObserver(ctx, func(wait, hold time.Duration) { waited, held = wait, hold })
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.Call(ctx, "status", Request{})
+			done <- err
+		}()
+		synctest.Wait()
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("queued transaction returned %v", err)
+			}
+		default:
+			t.Fatal("transaction waited for the writer after its deadline")
+		}
+		if waited != 3*time.Second || held != 0 || s.TransactionCount() != before {
+			t.Fatalf("canceled writer reported wait %s, hold %s, transactions %d -> %d", waited, held, before, s.TransactionCount())
+		}
+	})
 }

@@ -151,7 +151,7 @@ func absent(err error, code, message string) error {
 }
 
 type Store struct {
-	mu     sync.Mutex
+	mu     writerMutex
 	db     *sql.DB
 	readDB *sql.DB
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
@@ -178,8 +178,9 @@ type Store struct {
 	cross map[string]crossWindow
 	// sweepArmed tracks whether the hub's stream expiry sweep is armed.
 	// lastExpireTick holds the monotonic tick of the last committed expire or arming.
-	sweepArmed     bool
-	lastExpireTick int64
+	sweepArmed         bool
+	lastExpireTick     int64
+	observeLeaseExpiry func(LeaseExpiry)
 }
 type transaction struct {
 	// console is set only after transactional account/session authorization.
@@ -192,6 +193,7 @@ type transaction struct {
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
 	hasExpireTick bool
+	leaseExpiries []LeaseExpiry
 	// refused is a refusal whose side effects must still commit, such as the
 	// waiter a conflicting claim leaves. Call returns it after the commit.
 	refused *Error
@@ -649,6 +651,30 @@ func (s *Store) Restored() bool { return s.restored }
 // It includes transactions that later rolled back and resets when the Store is reopened.
 func (s *Store) TransactionCount() uint64 { return s.transactions.Load() }
 
+// writerMutex lets a transaction leave the queue when its own deadline passes,
+// without a goroutine that could acquire the lock after the caller has left.
+type writerMutex struct {
+	init sync.Once
+	held chan struct{}
+}
+
+func (m *writerMutex) slot() chan struct{} {
+	m.init.Do(func() { m.held = make(chan struct{}, 1) })
+	return m.held
+}
+
+func (m *writerMutex) Lock()   { m.slot() <- struct{}{} }
+func (m *writerMutex) Unlock() { <-m.held }
+
+func (m *writerMutex) lock(ctx context.Context) error {
+	select {
+	case m.slot() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 type lockObserver struct {
 	beforeLock  func()
 	afterUnlock func(wait, held time.Duration)
@@ -660,29 +686,58 @@ func withLockObserver(ctx context.Context, observer lockObserver) context.Contex
 	return context.WithValue(ctx, lockObserverKey{}, observer)
 }
 
+// WithLockObserver reports time spent waiting for and holding the writer lock.
+// The observer runs after unlock, or with zero hold time if the wait was canceled.
+func WithLockObserver(ctx context.Context, observe func(wait, held time.Duration)) context.Context {
+	return withLockObserver(ctx, lockObserver{afterUnlock: observe})
+}
+
+// LeaseExpiry describes a committed monotonic lease expiry in the current boot.
+type LeaseExpiry struct {
+	ExecutionID                          string
+	HeartbeatMode                        bool
+	RenewalAgeMS, OverdueMS, ExpireGapMS int64
+}
+
+// SetLeaseExpiryObserver observes committed lease losses after releasing the
+// writer lock. Recovery deadline and old-epoch losses do not use this observer.
+func (s *Store) SetLeaseExpiryObserver(observe func(LeaseExpiry)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observeLeaseExpiry = observe
+}
+
 func (s *Store) transact(ctx context.Context, f func(*transaction) error) error {
 	observer, hasObserver := ctx.Value(lockObserverKey{}).(lockObserver)
-	var wait time.Duration
-	var acquired time.Time
+	var requested, acquired time.Time
 	if hasObserver {
 		if observer.beforeLock != nil {
 			observer.beforeLock()
 		}
-		requested := time.Now()
-		s.mu.Lock()
-		acquired = time.Now()
-		wait = acquired.Sub(requested)
-	} else {
-		s.mu.Lock()
+		requested = time.Now()
 	}
+	if err := s.mu.lock(ctx); err != nil {
+		if hasObserver {
+			observer.afterUnlock(time.Since(requested), 0)
+		}
+		return err
+	}
+	if hasObserver {
+		acquired = time.Now()
+	}
+	var expiries []LeaseExpiry
 	defer func() {
 		var held time.Duration
 		if hasObserver {
 			held = time.Since(acquired)
 		}
+		observe := s.observeLeaseExpiry
 		s.mu.Unlock()
 		if hasObserver {
-			observer.afterUnlock(wait, held)
+			observer.afterUnlock(acquired.Sub(requested), held)
+		}
+		for _, expiry := range expiries {
+			observe(expiry)
 		}
 	}()
 	c, err := s.db.Conn(ctx)
@@ -707,6 +762,7 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
 	}
+	expiries = tx.leaseExpiries
 	if tx.notify {
 		close(s.changed)
 		s.changed = make(chan struct{})
@@ -785,6 +841,8 @@ const expireExecutionsSQL = `UPDATE Execution SET state='lost' WHERE state='acti
  ((recovery_deadline IS NOT NULL AND recovery_deadline<=?) OR
  (recovery_deadline IS NULL AND (boot_epoch<>? OR deadline_tick_ms<=?))) RETURNING id`
 
+const observeExpirySQL = expireExecutionsSQL + `,heartbeat_mode,lease_renewed_tick_ms,deadline_tick_ms,boot_epoch,recovery_deadline IS NULL`
+
 const expiredClaimsSQL = `SELECT c.fence,c.repository_id FROM Claim c JOIN Execution e ON e.id=c.execution_id
  WHERE c.revoked_ms IS NULL AND (e.state<>'active' OR (c.expires_ms IS NOT NULL AND c.expires_ms<=?))`
 
@@ -796,21 +854,39 @@ const expireConsoleSessionsSQL = `DELETE FROM ConsoleSession WHERE expires_ms<=?
 
 func (t *transaction) expire() error {
 	now, tick := t.s.clock.Now().UnixMilli(), t.s.clock.Tick()
-	if prev, stalled := t.stallCreditGap(tick); stalled {
+	prev, stalled := t.stallCreditGap(tick)
+	if stalled {
 		args := append([]any{tick, stallStepMS, stallCapMS}, t.stallCreditArgs(prev, tick)...)
 		if _, err := t.execQuiet(creditStallSQL, args...); err != nil {
 			return err
 		}
 	}
 	t.expireTick, t.hasExpireTick = tick, true
-	rows, err := t.rows(expireExecutionsSQL, now, t.s.epoch, tick)
+	observed := t.s.observeLeaseExpiry != nil
+	q := expireExecutionsSQL
+	if observed {
+		q = observeExpirySQL
+	}
+	rows, err := t.rows(q, now, t.s.epoch, tick)
 	if err != nil {
 		return err
 	}
 	var lost []string
 	for rows.Next() {
 		var ex string
-		rows.Scan(&ex)
+		if observed {
+			var heartbeatMode, ordinaryLease bool
+			var renewed, deadline, epoch int64
+			rows.Scan(&ex, &heartbeatMode, &renewed, &deadline, &epoch, &ordinaryLease)
+			if ordinaryLease && epoch == t.s.epoch {
+				t.leaseExpiries = append(t.leaseExpiries, LeaseExpiry{
+					ExecutionID: ex, HeartbeatMode: heartbeatMode,
+					RenewalAgeMS: tick - renewed, OverdueMS: tick - deadline, ExpireGapMS: tick - prev,
+				})
+			}
+		} else {
+			rows.Scan(&ex)
+		}
 		lost = append(lost, ex)
 	}
 	err = rows.Err()

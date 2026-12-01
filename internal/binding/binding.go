@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -1081,8 +1082,13 @@ func (r *Resolver) beatOne(ctx context.Context, b Bound, source string) error {
 	return err
 }
 
+const (
+	heartbeatTimeout = 10 * time.Second
+	heartbeatRetry   = 5 * time.Second
+)
+
 func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, explicit bool) (Bound, error) {
-	call, cancel := context.WithTimeout(ctx, 5*time.Second)
+	call, cancel := context.WithTimeout(ctx, heartbeatTimeout)
 	defer cancel()
 	opted := r.successionEnabled(call)
 	r.mu.Lock()
@@ -1162,7 +1168,7 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, e
 // this context when the transport reaches EOF. A generation the heartbeat finds lost is
 // dropped, never renewed, and the process keeps running. A shim's next tick looks for the
 // session's current Execution, as a call would (ADR 027); the watch's own loop and a call's
-// Resolve bind afresh too.
+// Resolve bind afresh too. A transient failure gets one retry within the same tick interval.
 func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Duration, parentAlive func() bool, onStop func()) {
 	if r.mismatch != "" || r.unidentified {
 		return
@@ -1170,10 +1176,11 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
+		var at time.Time
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case at = <-tick.C:
 		}
 		if !parentAlive() {
 			onStop()
@@ -1189,6 +1196,15 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 			renew = append(renew, r.pending.from)
 		}
 		r.mu.Unlock()
+		beat := func(ctx context.Context, b Bound) error {
+			err := r.beatOne(ctx, b, source)
+			if err == nil && rebound {
+				// A rebind is this tick's sole target: the lookup runs without a handover.
+				r.observe(ObservedRebound)
+			}
+			return err
+		}
+		var retry []Bound
 		for _, b := range renew {
 			if b.ExecutionID == "" {
 				continue
@@ -1197,13 +1213,43 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 				onStop()
 				return
 			}
-			if r.beatOne(ctx, b, source) == nil && rebound {
-				// A rebind is only ever this tick's sole renewal: the lookup runs
-				// without a pending handover.
-				r.observe(ObservedRebound)
+			if err := beat(ctx, b); retryHeartbeat(err) {
+				retry = append(retry, b)
 			}
 		}
+		next := at.Add(interval)
+		if len(retry) == 0 || time.Until(next) <= heartbeatRetry {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(heartbeatRetry):
+		}
+		if !parentAlive() {
+			onStop()
+			return
+		}
+		call, cancel := context.WithDeadline(ctx, next)
+		for _, b := range retry {
+			r.mu.Lock()
+			current := r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation ||
+				r.pending != nil && r.pending.from.ExecutionID == b.ExecutionID && r.pending.from.Generation == b.Generation
+			r.mu.Unlock()
+			if current && call.Err() == nil {
+				_ = beat(call, b)
+			}
+		}
+		cancel()
 	}
+}
+
+func retryHeartbeat(err error) bool {
+	if err == nil || IsCode(err, "lost") || IsCode(err, "unauthorized") {
+		return false
+	}
+	var status *hubclient.StatusError
+	return !errors.As(err, &status) || status.Code != http.StatusUnauthorized
 }
 
 // lookupHeld is a shim's tick looking for its session's current Execution while the process

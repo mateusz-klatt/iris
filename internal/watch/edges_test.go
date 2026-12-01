@@ -333,41 +333,57 @@ func TestALostBindIsRetriedNotTheEnd(t *testing.T) {
 	}
 }
 
-// A monitor that never bound has no heartbeat to confirm a loss, so lost answers that outlast the
-// hub's recovery window are believed: the monitor says so in one line and ends, instead of
-// retrying forever in silence. A non-lost answer in between starts the window again.
-func TestLostAnswersPastTheRecoveryWindowEndTheMonitor(t *testing.T) {
-	var answers atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if answers.Add(1) == 2 {
-			http.Error(w, "restarting", http.StatusServiceUnavailable)
-			return
+// A monitor without a heartbeat can still report a persistent loss, but a
+// non-lost answer starts its longer restart-recovery window over.
+func TestLostAnswersPastTheRecoveryWindowAreAnnounced(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		name := "working output"
+		if closed {
+			name = "closed output"
 		}
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"unknown"}}`))
-	}))
-	defer srv.Close()
-	start := time.Unix(1_800_000_000, 0)
-	var calls atomic.Int64
-	// Each reading of the clock is a minute later than the last.
-	now := func() time.Time { return start.Add(time.Duration(calls.Add(1)) * time.Minute) }
-	out := &lines{}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	err := (&Runner{Resolver: binding.New(&hubclient.Client{Config: testConfig{url: srv.URL}}, "claude"), Output: out, Backoff: time.Millisecond, Now: now}).Run(ctx)
-	if !errors.Is(err, ErrLost) || strings.Count(out.String(), "Iris: notifications stopped: ") != 1 {
-		t.Fatalf("err %v, output %q", err, out.String())
-	}
-	// Answer 2 was not lost, so the window restarted at answer 3 and needed three minutes more.
-	if n := answers.Load(); n < 5 {
-		t.Fatalf("ended after %d answers: a non-lost answer must restart the window", n)
+		t.Run(name, func(t *testing.T) {
+			var answers atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if answers.Add(1) == 2 {
+					http.Error(w, "restarting", http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"unknown"}}`))
+			}))
+			defer srv.Close()
+			now := time.Unix(1_800_000_000, 0)
+			out := &lines{}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			runner := Runner{Resolver: sessionResolver(srv.URL), Output: out, Now: func() time.Time { return now }}
+			writeErr := errors.New("output closed during recovery")
+			if closed {
+				runner.Output = failWriter{err: writeErr}
+			}
+			runner.after = func(time.Duration) <-chan time.Time {
+				if answers.Load() == 6 {
+					cancel()
+				} else if out.String() != "" {
+					t.Fatalf("recovery announced too early, after %d replies: %q", answers.Load(), out.String())
+				}
+				now = now.Add(time.Minute)
+				return backoffReady(now)
+			}
+			err := runner.Run(ctx)
+			if closed {
+				var outputErr outputError
+				if !errors.As(err, &outputErr) || outputErr.error != writeErr || answers.Load() != 6 {
+					t.Fatalf("after %d replies, want failed stop announcement, got %v", answers.Load(), err)
+				}
+			} else if !errors.Is(err, ErrLost) || strings.Count(out.String(), "Iris: notifications stopped: ") != 1 {
+				t.Fatalf("err %v, output %q", err, out.String())
+			}
+		})
 	}
 }
 
-// Once a heartbeat confirms the generation is gone, the monitor says so in one line and keeps
-// trying a fresh bind; the hub here only ever offers the lost Execution, so none succeeds. When
-// its caller ends it, it reports the loss it never got past (D9).
-func TestAGenerationTheHeartbeatFindsGoneIsSaidOnceAndOutlived(t *testing.T) {
+func TestWatchObservesHeartbeatLossWithAStreamStillOpen(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/bind":
@@ -375,44 +391,54 @@ func TestAGenerationTheHeartbeatFindsGoneIsSaidOnceAndOutlived(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"gone"}}`))
-		default:
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"error":{"code":"lost","message":"recovering"}}`))
+		case r.URL.Path == "/v1/watch":
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"iris.v1"}})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			_, _, _ = conn.Read(r.Context())
 		}
 	}))
 	defer srv.Close()
-	resolver := binding.New(&hubclient.Client{Config: testConfig{url: srv.URL}}, "claude")
-	resolver.Getenv = func(k string) string {
-		if k == "IRIS_EXECUTION" {
-			return "ex"
-		}
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	resolver := sessionResolver(srv.URL)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	go resolver.Maintain(ctx, "watch", 20*time.Millisecond, func() bool { return true }, func() { t.Error("a lost generation stopped the monitor") })
 	out := &lines{}
-	done := make(chan error, 1)
-	go func() { done <- (&Runner{Resolver: resolver, Output: out, Backoff: time.Millisecond}).Run(ctx) }()
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "Iris: notifications stopped: "); {
-		if time.Now().After(deadline) {
-			t.Fatalf("never said it stopped: %q", out.String())
+	now := time.Unix(1_800_000_000, 0)
+	lose := sync.OnceFunc(func() {
+		if err := resolver.Heartbeat(ctx, "watch"); !binding.IsCode(err, "lost") {
+			t.Errorf("heartbeat did not find the open stream's generation lost: %v", err)
 		}
-		time.Sleep(5 * time.Millisecond)
+	})
+	reconnecting := false
+	runner := &Runner{Resolver: resolver, Output: out, Now: func() time.Time { lose(); return now }}
+	runner.after = func(time.Duration) <-chan time.Time {
+		if out.String() != "" || !resolver.Lost() {
+			t.Fatalf("watch did not begin retrying during the silent grace: %q", out.String())
+		}
+		reconnecting = true
+		cancel()
+		return backoffReady(now)
 	}
-	time.Sleep(100 * time.Millisecond) // many more retries, which must not say it again
-	select {
-	case err := <-done:
-		t.Fatalf("the monitor ended by itself: %v", err)
-	default:
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, ErrLost) || strings.Count(out.String(), "Iris: notifications stopped: ") != 1 {
+	if err := runner.Run(ctx); !reconnecting || !errors.Is(err, ErrLost) || strings.Count(out.String(), "Iris: notifications stopped: ") != 1 {
 		t.Fatalf("err %v, output %q", err, out.String())
 	}
 	// The line is the monitor's last word even when it cannot be printed.
-	broken := &Runner{Resolver: resolver, Output: failWriter{err: errors.New("closed")}}
-	if err := broken.Run(context.Background()); err == nil || errors.Is(err, ErrLost) {
+	deadline := now.Add(time.Minute)
+	broken := &Runner{
+		Resolver: resolver, Output: failWriter{err: errors.New("closed")},
+		Now: func() time.Time { return now },
+		after: func(time.Duration) <-chan time.Time {
+			if now.Equal(deadline) {
+				t.Fatal("watch kept retrying after failing to print the stop line")
+			}
+			now = deadline
+			return backoffReady(now)
+		},
+	}
+	if err := broken.Run(t.Context()); !errors.As(err, new(outputError)) {
 		t.Fatalf("a failed stop line: %v", err)
 	}
 }

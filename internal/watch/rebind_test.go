@@ -16,90 +16,81 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-// A monitor whose generation is found lost, as after a laptop sleeps past its lease, says once
-// that notifications stopped and keeps going: a plugin monitor that exits is not restarted, and
-// the session would go deaf. When the session's hook has registered it again, the monitor binds
-// to that Execution, never to the lost one and never to one of its own, says notifications
-// resumed, and follows it from its own cursor (D9).
-func TestAMonitorResumesOnTheSessionsNextExecution(t *testing.T) {
-	h := newRestartableHub(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func TestWatchSilentlyFollowsAQuickReplacementAndAnnouncesWaitingMail(t *testing.T) {
+	h := newObservedWatchHub(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	out, err := h.store.Call(ctx, "sessions", store.Request{Client: "claude", Host: "host", SessionID: "s", Cwd: "/repo", Source: "hook"})
-	if err != nil {
-		t.Fatal(err)
+	call := (realHub{h.store, h.server.URL}).call
+	reg := store.Request{Client: "claude", Host: "host", SessionID: "s", Cwd: "/repo", Source: "hook"}
+	old := call(t, "sessions", reg)
+	first := store.Request{ExecutionID: old["execution_id"].(string), Generation: 1, Source: "watch"}
+	call(t, "heartbeat", first)
+	sender := call(t, "sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender", Cwd: "/repo", Source: "hook"})
+	send := func(key string) {
+		call(t, "messages", store.Request{
+			ExecutionID: sender["execution_id"].(string), Generation: 1, Key: key, Body: key,
+			To: []string{old["agent"].(map[string]any)["name"].(string)},
+		})
 	}
-	first := store.Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
-	resolver := &binding.Resolver{Hub: &hubclient.Client{Config: testConfig{h.server.URL}}, Client: "claude", Host: "host", CWD: "/repo",
-		Getenv: func(k string) string {
-			if k == "CLAUDE_CODE_SESSION_ID" {
-				return "s"
-			}
-			return ""
-		}, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }}
-	runCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	go resolver.Maintain(runCtx, "watch", 20*time.Millisecond, func() bool { return true }, func() { t.Error("the monitor was stopped") })
+	send("before loss")
+	resolver := sessionResolver(h.server.URL)
+	resolver.HeartbeatSource = "watch"
 	output := &lines{}
-	done := make(chan error, 1)
-	go func() {
-		done <- (&Runner{Resolver: resolver, Output: output, Backoff: 10 * time.Millisecond}).Run(runCtx)
-	}()
-	bound := func() string {
-		b, err := resolver.Resolve(ctx, "")
-		if err != nil {
-			return ""
-		}
-		return b.ExecutionID
+	const attention = "Iris: 1 new message. Use the inbox tool.\n"
+	var firstCursor, nextCursor int64
+	var next store.Request
+	runner := Runner{
+		Resolver: resolver, Output: output, Now: h.clock.Now,
+		checkpointed: func(cursor int64) {
+			if firstCursor != 0 {
+				nextCursor = cursor
+				cancel()
+				return
+			}
+			firstCursor = cursor
+			mail := call(t, "inbox", first)["deliveries"].([]map[string]any)
+			if len(mail) != 1 || mail[0]["body"] != "before loss" {
+				t.Fatalf("unexpected inbox before the loss: %v", mail)
+			}
+			ack := first
+			ack.Key, ack.Attempt = mail[0]["id"].(string), 1
+			call(t, "ack", ack)
+			h.clock.Advance(59 * time.Second)
+			call(t, "expire", store.Request{})
+			h.clock.Advance(2 * time.Second)
+			call(t, "expire", store.Request{})
+		},
+		after: func(time.Duration) <-chan time.Time {
+			if resolver.Lost() {
+				if got := output.String(); got != attention || next.ExecutionID != "" {
+					t.Fatalf("unexpected output while waiting for replacement: %q", got)
+				}
+				send("in the gap")
+				h.clock.Advance(59 * time.Second)
+				replacement := call(t, "sessions", reg)
+				next = store.Request{ExecutionID: replacement["execution_id"].(string), Generation: replacement["generation"].(int64)}
+				if next.ExecutionID == first.ExecutionID || next.Generation != 2 {
+					t.Fatalf("hook did not replace the expired Execution: %+v", next)
+				}
+			}
+			return backoffReady(h.clock.Now())
+		},
 	}
-	for deadline := time.Now().Add(5 * time.Second); bound() != first.ExecutionID; {
-		if time.Now().After(deadline) {
-			t.Fatal("never bound the first Execution")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := runner.Run(ctx); err != nil || nextCursor <= firstCursor || output.String() != attention+attention {
+		t.Fatalf("replacement output %q, cursors %d -> %d, error %v", output.String(), firstCursor, nextCursor, err)
 	}
-	// The session's Execution goes; the next heartbeat finds it lost. The monitor never
-	// registers the session itself, which would split it from its hook, so it waits until
-	// the hook has registered again.
-	if _, err = h.store.Call(ctx, "end", first); err != nil {
-		t.Fatal(err)
+	if saved := call(t, "monitor_cursor", next); saved["cursor"] != nextCursor {
+		t.Fatalf("attention was not saved on the replacement: %v", saved)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), "Iris: notifications stopped: "); {
-		if time.Now().After(deadline) {
-			t.Fatalf("never said it stopped: %q", output.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	if mail := call(t, "inbox", next)["deliveries"].([]map[string]any); len(mail) != 1 || mail[0]["body"] != "in the gap" {
+		t.Fatalf("attention did not announce the gap's waiting mail: %v", mail)
 	}
-	if _, err = h.store.Call(ctx, "sessions", store.Request{Client: "claude", Host: "host", SessionID: "s", Cwd: "/repo", Source: "hook"}); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		select {
-		case err := <-done:
-			t.Fatalf("the monitor ended: %v, output %q", err, output.String())
-		default:
-		}
-		if now := bound(); now != "" && now != first.ExecutionID {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("never bound afresh: output %q", output.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), "Iris: notifications resumed."); {
-		if time.Now().After(deadline) {
-			t.Fatalf("never said it resumed: %q", output.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := output.String(); strings.Count(got, "Iris: notifications stopped: ") != 1 || strings.Index(got, "stopped") > strings.Index(got, "resumed") {
-		t.Fatalf("output %q", got)
-	}
-	stop()
-	if err = <-done; err != nil {
-		t.Fatalf("a resumed monitor ended with %v", err)
-	}
+}
+
+func backoffReady(now time.Time) <-chan time.Time {
+	ready := make(chan time.Time, 1)
+	ready <- now
+	return ready
 }
 
 // scriptedLossHub binds to ex1 until its heartbeat is lost, then offers ex1 again for a few
@@ -147,40 +138,60 @@ func sessionResolver(url string) *binding.Resolver {
 // A gap the monitor announced is closed by saying notifications resumed, once, on the new
 // Execution; a resumption line it cannot print ends it like any line it cannot print.
 func TestAnAnnouncedGapEndsWithResumed(t *testing.T) {
-	srv := httptest.NewServer(&scriptedLossHub{})
-	defer srv.Close()
-	resolver := sessionResolver(srv.URL)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	go resolver.Maintain(ctx, "watch", 5*time.Millisecond, func() bool { return true }, func() { t.Error("stopped") })
-	output := &lines{}
-	done := make(chan error, 1)
-	go func() { done <- (&Runner{Resolver: resolver, Output: output, Backoff: time.Millisecond}).Run(ctx) }()
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(output.String(), "Iris: notifications resumed."); {
-		if time.Now().After(deadline) {
-			t.Fatalf("never resumed: %q", output.String())
+	for _, resume := range []bool{true, false} {
+		name := "working output"
+		if !resume {
+			name = "output fails at resumption"
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	got := output.String()
-	if strings.Count(got, "Iris: notifications stopped: ") != 1 || strings.Count(got, "Iris: notifications resumed.") != 1 || strings.Index(got, "stopped") > strings.Index(got, "resumed") {
-		t.Fatalf("output %q", got)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("a resumed monitor ended with %v", err)
-	}
-
-	broken := httptest.NewServer(&scriptedLossHub{})
-	defer broken.Close()
-	resolver = sessionResolver(broken.URL)
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel2()
-	go resolver.Maintain(ctx2, "watch", 5*time.Millisecond, func() bool { return true }, func() {})
-	// The stop line prints; the resumption is the first write that fails.
-	out := &failAfter{ok: 1}
-	if err := (&Runner{Resolver: resolver, Output: out, Backoff: time.Millisecond}).Run(ctx2); err == nil || errors.Is(err, ErrLost) {
-		t.Fatalf("a resumption it could not print: %v", err)
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(&scriptedLossHub{})
+			defer srv.Close()
+			resolver := sessionResolver(srv.URL)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			output := &lines{}
+			runner := Runner{Resolver: resolver, Output: output}
+			if !resume {
+				runner.Output = &failAfter{ok: 1}
+			}
+			const stopped = "Iris: notifications stopped: the hub no longer has this session's generation; they resume once the session is back.\n"
+			const resumed = "Iris: notifications resumed.\n"
+			now := time.Unix(1_800_000_000, 0)
+			runner.Now = func() time.Time { return now }
+			step := 0
+			runner.after = func(delay time.Duration) <-chan time.Time {
+				if resume {
+					want := []string{"", "", "", stopped, stopped + resumed}
+					if step >= len(want) || output.String() != want[step] {
+						t.Fatalf("try %d: unexpected output %q", step, output.String())
+					}
+				}
+				switch step {
+				case 1:
+					if !resolver.Lost() {
+						t.Fatal("the heartbeat did not confirm the loss")
+					}
+					now = now.Add(59 * time.Second)
+				case 2:
+					if delay != time.Second {
+						t.Fatalf("backoff %s would miss the replacement deadline", delay)
+					}
+					now = now.Add(time.Second)
+				case 4:
+					cancel()
+				}
+				step++
+				return backoffReady(now)
+			}
+			err := runner.Run(ctx)
+			if resume {
+				if err != nil || step != 5 {
+					t.Fatalf("a resumed monitor ended after %d tries with %v", step, err)
+				}
+			} else if !errors.As(err, new(outputError)) || step != 4 {
+				t.Fatalf("a resumption it could not print: %v after %d tries", err, step)
+			}
+		})
 	}
 }
 
@@ -192,13 +203,9 @@ func TestALossNotYetSeenIsSaidAtTheEnd(t *testing.T) {
 	if _, err := resolver.Resolve(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	go resolver.Maintain(ctx, "watch", time.Millisecond, func() bool { return true }, func() {})
-	for deadline := time.Now().Add(5 * time.Second); !resolver.Lost(); {
-		if time.Now().After(deadline) {
-			t.Fatal("the heartbeat never found the loss")
-		}
-		time.Sleep(time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := resolver.Heartbeat(ctx, "watch"); !binding.IsCode(err, "lost") {
+		t.Fatalf("the heartbeat never found the loss: %v", err)
 	}
 	cancel()
 	output := &lines{}
