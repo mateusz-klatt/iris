@@ -142,7 +142,15 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	allowed := []string{cfg.Listen}
+	// Bind before building the Host allowlist or announcing: an ephemeral port
+	// (:0) is only known once bound, and a port already in use must not read as
+	// a hub that started.
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+	allowed := listenAllowedHosts(cfg.Listen, listener.Addr().String())
 	for _, host := range strings.Split(hosts, ",") {
 		if host = strings.TrimSpace(host); host != "" {
 			allowed = append(allowed, host)
@@ -158,11 +166,6 @@ func run(args []string) error {
 	}
 	handler.SetUI(webui.Handler())
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	// Bind before announcing: a port already in use must not read as a hub that started.
-	listener, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
 	ctx, stop := serveContext()
 	defer stop()
 	done := make(chan struct{})
@@ -188,6 +191,23 @@ func run(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// listenAllowedHosts returns the default Host allowlist entries for a bound
+// listener: always the bound address (so ephemeral ports like :0 resolve to
+// their real port), plus the configured hostname with the bound port when
+// --listen named a non-empty host distinct from the bound IP (for example
+// --listen iris.lan:7878 or --listen iris.lan:0 with TLS).
+func listenAllowedHosts(configured, bound string) []string {
+	allowed := []string{bound}
+	origHost, _, origErr := net.SplitHostPort(configured)
+	_, boundPort, boundErr := net.SplitHostPort(bound)
+	if origErr == nil && boundErr == nil && origHost != "" && boundPort != "" {
+		if named := net.JoinHostPort(origHost, boundPort); !strings.EqualFold(named, bound) {
+			allowed = append(allowed, named)
+		}
+	}
+	return allowed
 }
 
 // consoleConfiguration is the immutable hub setup boundary, before serving any

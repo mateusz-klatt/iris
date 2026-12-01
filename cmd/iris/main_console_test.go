@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,12 +212,12 @@ func TestServeConsoleKeyPathFollowsDatabaseOrExplicitFlag(t *testing.T) {
 			if _, err := config.ConsoleKey(keyFile); err != nil {
 				t.Fatal(err)
 			}
-			taken, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = taken.Close() }()
-			args := []string{"serve", "--listen", taken.Addr().String(), "--db", dbFile, "--token-file", filepath.Join(dir, "hub.token")}
+			original := serveContext
+			t.Cleanup(func() { serveContext = original })
+			ctx, stop := context.WithCancel(context.Background())
+			stop()
+			serveContext = func() (context.Context, context.CancelFunc) { return ctx, stop }
+			args := []string{"serve", "--listen", "127.0.0.1:0", "--db", dbFile, "--token-file", filepath.Join(dir, "hub.token")}
 			if explicit {
 				args = append(args, "--console-key-file", keyFile)
 			}
@@ -225,7 +225,7 @@ func TestServeConsoleKeyPathFollowsDatabaseOrExplicitFlag(t *testing.T) {
 			_, logs := capture(t, func() { serveErr = run(args) })
 			// The key exists but there is no operator. Reaching the account setup
 			// refusal proves startup loaded the selected path without activating it.
-			if serveErr == nil || !strings.Contains(logs, "account authentication unavailable") || strings.Contains(logs, "console key unavailable") || strings.Contains(logs, keyFile) {
+			if serveErr != nil || !strings.Contains(logs, "account authentication unavailable") || strings.Contains(logs, "console key unavailable") || strings.Contains(logs, keyFile) {
 				t.Fatal("serve ignored the selected key path or disclosed it", serveErr, logs)
 			}
 		})
