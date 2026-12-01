@@ -305,3 +305,50 @@ func TestCachedAllowMatchesTheCheckoutItGranted(t *testing.T) {
 		t.Fatal("a cached allow without a checkout followed the new fence key", replay)
 	}
 }
+
+func TestPlannedOverlapRefusalMessage(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, ao := scopeSession(t, s, "", "a", "/repo/wt1", "dev:1", "main")
+	repo := ao["repository_id"].(string)
+	setScope(t, s, repo, "worktree")
+
+	unkeyed := func(path string) ClaimGroup {
+		return ClaimGroup{Worktree: "/repo/wt2", RemoteURL: scopeRemote, RootCommit: "root", Branch: "other", Paths: []string{path}}
+	}
+
+	got := call(t, s, "touch_files", filesTouch(a, "same-path", wtGroup("/repo/wt1", "dev:1", "main", "a.go"), unkeyed("a.go")))
+	const wantSame = "Iris: this request names overlapping grants for a.go across checkouts. Edit one checkout at a time, or work on something else. Do not bypass this with a shell command. Ask the human if you need help resolving this conflict."
+	if got["action"] != "deny" || got["message"] != wantSame {
+		t.Fatalf("same-path planned overlap:\ngot:  action=%v message=%q\nwant: action=deny message=%q", got["action"], got["message"], wantSame)
+	}
+	conflicts := got["conflicts"].([]map[string]any)
+	if len(conflicts) != 1 || conflicts[0]["path"] != "a.go" || conflicts[0]["claimed_path"] != "a.go" || conflicts[0]["repository_id"] != repo {
+		t.Fatalf("conflicts = %v", conflicts)
+	}
+	for _, bogus := range []string{"holder", "expires_at", "claim_expires_at", "fence"} {
+		if _, present := conflicts[0][bogus]; present {
+			t.Fatalf("planned overlap invented %s in conflict %v", bogus, conflicts[0])
+		}
+	}
+
+	folded := call(t, s, "touch_files", filesTouch(a, "folded-path", wtGroup("/repo/wt1", "dev:1", "main", "src/a.go"), unkeyed("src/A.go")))
+	const wantFolded = "Iris: this request names overlapping grants for src/a.go and src/A.go across checkouts. Edit one checkout at a time, or work on something else. Do not bypass this with a shell command. Ask the human if you need help resolving this conflict."
+	if folded["action"] != "deny" || folded["message"] != wantFolded {
+		t.Fatalf("folded planned overlap:\ngot:  action=%v message=%q\nwant: action=deny message=%q", folded["action"], folded["message"], wantFolded)
+	}
+
+	const feRemote = "https://example.com/team/frontend.git"
+	fe := call(t, s, "sessions", Request{Client: "codex", Host: "host", Cwd: "/fe/wt1", Worktree: "/fe/wt1", WorktreeID: "fe:1", Branch: "main", RemoteURL: feRemote, RootCommit: "fe-root", SessionID: "fe", Source: "hook"})
+	feRepo := fe["repository_id"].(string)
+	setScope(t, s, feRepo, "worktree")
+	if err := s.SetRepositoryPolicy(t.Context(), feRepo, "folded", "warn"); err != nil {
+		t.Fatal(err)
+	}
+	feKeyed := ClaimGroup{Worktree: "/fe/wt1", WorktreeID: "fe:1", RemoteURL: feRemote, RootCommit: "fe-root", Branch: "main", Paths: []string{"src/x.ts"}}
+	feUnkeyed := ClaimGroup{Worktree: "/fe/wt2", RemoteURL: feRemote, RootCommit: "fe-root", Branch: "other", Paths: []string{"src/x.ts"}}
+	warned := call(t, s, "touch_files", filesTouch(a, "foreign-overlap", feKeyed, feUnkeyed))
+	const wantForeign = "Iris: this request names overlapping grants for src/x.ts across checkouts in repository frontend. Edit one checkout at a time, or work on something else. Do not bypass this with a shell command."
+	if warned["action"] != "warn" || warned["message"] != wantForeign {
+		t.Fatalf("foreign planned overlap:\ngot:  action=%v message=%q\nwant: action=warn message=%q", warned["action"], warned["message"], wantForeign)
+	}
+}
