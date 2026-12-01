@@ -1558,6 +1558,15 @@ On Unix, cancellation while waiting for the launcher kills its process group. A 
 leaves the group is outside its reach. The one-second `WaitDelay` bounds the wait for an
 inherited output pipe after cancellation or launcher exit.
 
+On native Windows, Cursor Agent 2026.11.22 can select Git Bash and then give it a PowerShell
+bootstrap. Bash fails before Iris starts. A direct launch from a Git Bash process tree still
+failed after clearing `SHELL`, `MSYSTEM`, and `EXEPATH`. Iris controls only its own Cursor child
+in `iris doctor --live`. The native `iris.exe` is the parent and omits those three variables
+from its child's environment. Cursor used PowerShell in that measured launch. Iris cannot
+control how users launch Cursor Agent or which executor Cursor selects. Offline doctor sees
+only its own environment and cannot establish another process's executor.
+[Windows Cursor hook measurements](research/clients/cursor-windows-hooks-2026-11-30.md)
+
 The offline grades remain visible with `--live`, but its exit status reflects the selected
 live runs and the configured hub, token and current end-marker health. It exits 0 only when at
 least one client runs, every live result passes, the hub and token are usable, and the host scan
