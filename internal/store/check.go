@@ -45,7 +45,7 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 		c := conflicts[0]
 		// Checkout identity cannot establish who started git commit. Keep the refusal even
 		// when the holder might be the same session working from another checkout.
-		out["message"] = fmt.Sprintf("Iris: %s %s until %v (%s claim). The guard cannot identify the committing session. If this is your session in another worktree, call the release tool with {\"fence\":%v} from that session, then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim.", heldBy(c), where(c), c["expires_at"], c["origin"], c["fence"])
+		out["message"] = claimConflictText(c, " "+where(c)) + fmt.Sprintf(" The guard cannot identify the committing session. If this is your session in another worktree, call the release tool with {\"fence\":%v} from that session, then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim.", c["fence"])
 	}
 	return out, nil
 }
@@ -126,7 +126,7 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 	message := ""
 	if len(conflicts) > 0 {
 		c := conflicts[0]
-		message = fmt.Sprintf("Iris: %s %s until %v (%s claim). Message them with the send tool, or work on something else. Ask the human if you need help resolving this conflict.", heldBy(c), where(c), c["expires_at"], c["origin"])
+		message = claimConflictText(c, " "+where(c)) + " Message them with the send tool, or work on something else. Ask the human if you need help resolving this conflict."
 	}
 	// case_policy lets iris doctor warn when this repository is case-sensitive while a host
 	// that folds case works in it (ADR 003). advisories is omitted when empty so a check

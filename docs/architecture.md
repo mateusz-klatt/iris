@@ -729,9 +729,9 @@ shown as `active` until its lease expired.
 An Execution in heartbeat mode has a 60 s lease, including after its shim or watch process
 exits. A hook-only Execution that has not entered heartbeat mode has a 15-minute lease, renewed
 by hook activity, because no hook fires during a long model call. That is also how long a dead
-session of that kind can hold a claim. Claims need
-no renewal of their own: a claim is valid while its Execution is live and its own optional expiry
-has not passed.
+session of that kind can hold a claim. A claim can remain live while its Execution is live and
+its own expiry, if set, has yet to pass. Renewing the Execution's lease leaves the claim's own
+expiry in place. A successful touch can extend an automatic claim's expiry (D10).
 
 `Stop` is a turn boundary and releases nothing. `SessionEnd` is a best-effort speed-up: it
 does not fire reliably, and it has a 1 to 1.5 s budget. Leases are measured on the hub's
@@ -1137,12 +1137,13 @@ as `go.sum`, `package-lock.json`, `pnpm-lock.yaml` and `Cargo.lock`, changelogs,
 output. An `explicit` claim still applies to them.
 
 The conflict action per repository is `deny` by default, or `ask` or `warn`. Refusing before the
-edit is what Iris is for, so `deny` stays the default, and the first deny must read as
-coordination, not as a failure. It names the path, the holder and the expiry, and gives one
-concrete next step:
+edit is what Iris is for, so `deny` stays the default. The refusal helps the agent coordinate.
+It names the path, the holder and the claim's own expiry when set. It explains that the claim
+can lapse if the holder stops renewing, and gives one concrete next step:
 
 ```
-Iris: src/api.go is held by codex-host-api until 14:32 (auto claim).
+Iris: src/api.go is held by codex-host-api (auto claim).
+The claim expires at 2026-11-27T14:32:00Z and may end sooner if the holder stops renewing.
 Message them with the send tool, or work on something else. Do not bypass this with a shell command.
 ```
 

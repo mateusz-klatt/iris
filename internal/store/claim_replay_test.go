@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -149,5 +150,83 @@ func TestPlainTouchReplayKeepsTheCachedRefusal(t *testing.T) {
 	call(t, s, "release", releaseAll(b))
 	if replay := call(t, s, "touch", request); replay["action"] != "deny" || replay["message"] != denied["message"] {
 		t.Fatal("cached refusal was replaced after the holder released", replay)
+	}
+}
+
+func TestTouchReplayConflictMessageUsesTheClaimsOwnExpiry(t *testing.T) {
+	for _, route := range []string{"touch", "touch_files"} {
+		t.Run(route, func(t *testing.T) {
+			for _, tc := range []struct {
+				name   string
+				origin string
+				ttl    int64
+			}{
+				{name: "explicit ttl", origin: "explicit", ttl: 900},
+				{name: "explicit no fixed expiry", origin: "explicit"},
+				{name: "auto no fixed expiry", origin: "auto"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					s, clock, _ := testStore(t)
+					peer, initial := scopeSession(t, s, "", "peer", "/repo/wt1", "dev:1", "main")
+					holder, holderOut := scopeSession(t, s, "", "holder", "/repo/wt2", "dev:2", "side")
+					holderName := holderOut["agent"].(map[string]any)["name"].(string)
+					repo := initial["repository_id"].(string)
+					setScope(t, s, repo, "worktree")
+
+					hb := holder
+					hb.Source = "shim"
+					call(t, s, "heartbeat", hb)
+
+					const path = "src/api.go"
+					request := touchRequest(peer, "retry-edit", path)
+					if route == "touch_files" {
+						request = filesTouch(peer, "retry-edit", wtGroup("/repo/wt1", "dev:1", "main", path))
+					}
+					if first := call(t, s, route, request); first["action"] != "allow" {
+						t.Fatalf("initial %s: %v", route, first)
+					}
+					call(t, s, "release", releaseAll(peer))
+
+					var claimExpiry any
+					expirySentence := "The claim has no fixed expiry and may end if the holder stops renewing."
+					if tc.origin == "explicit" {
+						claim := claimRequest(holder, "hold", path, "exact")
+						claim.TTLS = tc.ttl
+						call(t, s, "claim", claim)
+						if tc.ttl > 0 {
+							expires := clock.Now().Add(time.Duration(tc.ttl) * time.Second).UTC().Format(time.RFC3339)
+							claimExpiry = expires
+							expirySentence = "The claim expires at " + expires + " and may end sooner if the holder stops renewing."
+						}
+					} else {
+						if got := call(t, s, "touch", touchRequest(holder, "hold", path)); got["action"] != "allow" {
+							t.Fatalf("holder touch: %v", got)
+						}
+						if _, err := s.db.Exec("UPDATE Claim SET expires_ms=NULL WHERE execution_id=? AND path=?", holder.ExecutionID, path); err != nil {
+							t.Fatal(err)
+						}
+						setScope(t, s, repo, "repository")
+					}
+
+					lapse := clock.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+					want := fmt.Sprintf("Iris: %s is held by %s (%s claim). %s Message them with the send tool, or ask the human to help resolve the claim.", path, holderName, tc.origin, expirySentence)
+
+					got := call(t, s, route, request)
+					if got["action"] != "deny" {
+						t.Fatalf("%s action = %v, want deny", route, got)
+					}
+					if got["message"] != want {
+						t.Fatalf("%s message:\ngot:  %q\nwant: %q", route, got["message"], want)
+					}
+					conflicts := got["conflicts"].([]map[string]any)
+					if len(conflicts) != 1 {
+						t.Fatalf("%s conflicts = %v, want 1", route, conflicts)
+					}
+					if actual, ok := conflicts[0]["claim_expires_at"]; !ok || actual != claimExpiry || conflicts[0]["expires_at"] != lapse {
+						t.Fatalf("%s conflict = %v, want claim_expires_at=%v and expires_at=%s", route, conflicts[0], claimExpiry, lapse)
+					}
+				})
+			}
+		})
 	}
 }

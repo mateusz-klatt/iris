@@ -4,7 +4,84 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestConflictMessagesGiveTheClaimsOwnExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ttl      int64
+		lapsesIn time.Duration
+	}{
+		{name: "claim expires first", ttl: 10, lapsesIn: 10 * time.Second},
+		{name: "lease expires first", ttl: 900, lapsesIn: time.Minute},
+		{name: "no fixed expiry", lapsesIn: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, clock, _ := testStore(t)
+			holder, _ := session(t, s, 1)
+			peer, _ := session(t, s, 2)
+			holder.Source = "shim"
+			call(t, s, "heartbeat", holder)
+
+			const path = "shared.go"
+			request := claimRequest(holder, "hold", path, "exact")
+			request.TTLS = tc.ttl
+			call(t, s, "claim", request)
+
+			var claimExpiry any
+			wantText := "The claim has no fixed expiry and may end if the holder stops renewing."
+			if tc.ttl > 0 {
+				expires := clock.Now().Add(time.Duration(tc.ttl) * time.Second).UTC().Format(time.RFC3339)
+				claimExpiry = expires
+				wantText = "The claim expires at " + expires + " and may end sooner if the holder stops renewing."
+			}
+			lapse := clock.Now().Add(tc.lapsesIn).UTC().Format(time.RFC3339)
+			assertConflict := func(op string, out map[string]any) {
+				t.Helper()
+				message := out["message"].(string)
+				if !strings.Contains(message, wantText) || (claimExpiry != lapse && strings.Contains(message, lapse)) {
+					t.Errorf("%s message = %q, want %q with no lease deadline presented as expiry", op, message, wantText)
+				}
+				conflicts := out["conflicts"].([]map[string]any)
+				if len(conflicts) != 1 {
+					t.Fatalf("%s conflicts = %v, want one", op, conflicts)
+				}
+				if actual, ok := conflicts[0]["claim_expires_at"]; !ok || actual != claimExpiry || conflicts[0]["expires_at"] != lapse {
+					t.Errorf("%s conflict = %v, want claim expiry %v and effective lapse %s", op, conflicts[0], claimExpiry, lapse)
+				}
+			}
+			group := ClaimGroup{Worktree: "/repo/w2", Paths: []string{path}}
+			for _, edit := range []struct {
+				op string
+				r  Request
+			}{
+				{op: "touch", r: touchRequest(peer, "edit", path)},
+				{op: "touch_files", r: filesTouch(peer, "group-edit", group)},
+			} {
+				out := call(t, s, edit.op, edit.r)
+				if out["action"] != "deny" {
+					t.Fatalf("%s allowed a conflicting edit: %v", edit.op, out)
+				}
+				assertConflict(edit.op, out)
+			}
+			check := Request{Host: "host", Worktree: group.Worktree, RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Paths: group.Paths}
+			assertConflict("check", call(t, s, "check", check))
+
+			peer.Kind = "before"
+			peer.Status = map[string]string{}
+			call(t, s, "reconcile", peer)
+			peer.Kind = "after"
+			peer.Status = map[string]string{path: " M"}
+			assertConflict("reconcile", call(t, s, "reconcile", peer))
+
+			clock.advance(tc.lapsesIn + time.Millisecond)
+			if out := call(t, s, "check", check); out["message"] != "" {
+				t.Fatalf("claim still blocked after its effective lapse: %v", out)
+			}
+		})
+	}
+}
 
 func TestCheckOtherWorktreeAndExpiry(t *testing.T) {
 	s, clock, _ := testStore(t)

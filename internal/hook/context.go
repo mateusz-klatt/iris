@@ -176,11 +176,11 @@ func peerLines(peers []hubclient.Peer) []string {
 func claimLines(claims []hubclient.Claim) []string {
 	lines := make([]string, 0, len(claims))
 	for _, c := range claims {
-		exp := c.ExpiresAt
-		if exp == "" {
-			exp = "no expiry"
+		expiry := "The claim has no fixed expiry and may end if the holder stops renewing."
+		if c.ExpiresAt != "" {
+			expiry = fmt.Sprintf("The claim expires at %s and may end sooner if the holder stops renewing.", display.Inline(c.ExpiresAt))
 		}
-		lines = append(lines, fmt.Sprintf("- %s held by %s (%s) until %s\n", display.Inline(c.Path), display.Inline(c.Holder), display.Inline(c.Origin), display.Inline(exp)))
+		lines = append(lines, fmt.Sprintf("- %s held by %s (%s). %s\n", display.Inline(c.Path), display.Inline(c.Holder), display.Inline(c.Origin), expiry))
 	}
 	return lines
 }
