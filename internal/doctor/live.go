@@ -152,7 +152,8 @@ var liveClients = map[string]liveClient{
 	integrate.Cursor: {model: "auto", args: func(model, prompt string) []string {
 		return []string{"-p", "--trust", "--model", model, prompt}
 	}},
-	integrate.Antigravity: {model: "gemini-3.8-flash-low", guard: agyWrite, args: func(model, prompt string) []string {
+	// Antigravity 1.5.21 removed gemini-3.8-flash-low; gemini-4-hydrogen-low is its fast low-tier successor.
+	integrate.Antigravity: {model: "gemini-4-hydrogen-low", guard: agyWrite, args: func(model, prompt string) []string {
 		return []string{"--print=" + prompt, "--model", model}
 	}},
 	// A headless Grok cannot ask for approval, so the tools the prompt needs

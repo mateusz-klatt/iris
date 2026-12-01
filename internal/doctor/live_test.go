@@ -798,6 +798,25 @@ func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
 	}
 }
 
+func TestAntigravityLivePlanUsesCurrentModel(t *testing.T) {
+	layout := integrate.Layout{LookPath: func(name string) (string, error) {
+		return "/bin/" + name, nil
+	}}
+	rows := []ClientReport{{Client: integrate.Antigravity, Status: StatusSilent}}
+	plans, skipped := LivePlans(layout, rows, integrate.Antigravity)
+	if len(skipped) != 0 || len(plans) != 1 {
+		t.Fatalf("plans=%+v skipped=%v", plans, skipped)
+	}
+	if plans[0].Model != "gemini-4-hydrogen-low" {
+		t.Fatalf("Antigravity live model = %q, want gemini-4-hydrogen-low", plans[0].Model)
+	}
+	spec := liveClients[integrate.Antigravity]
+	args := spec.args(plans[0].Model, "probe")
+	if !slices.Equal(args, []string{"--print=probe", "--model", "gemini-4-hydrogen-low"}) {
+		t.Fatalf("unexpected Antigravity args: %v", args)
+	}
+}
+
 func TestExecLiveClosesStdin(t *testing.T) {
 	bin, err := integrate.PlaceFake(t.TempDir(), "codex")
 	if err != nil {
