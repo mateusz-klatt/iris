@@ -1682,7 +1682,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		}
 	})
 
-	t.Run("finalInspectAndPublishON and writeEvidenceFile deadline, conflict, downgrade, and shim ended branches", func(t *testing.T) {
+	t.Run("finalInspectAndPublishON deadline, conflict, downgrade, and shim ended branches", func(t *testing.T) {
 		parent := t.TempDir()
 		mainDir := filepath.Join(parent, "main")
 		sibDir := filepath.Join(parent, "sib")
@@ -1815,7 +1815,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 			})
 		}
 
-		// 3) Deadlines inside finalInspectAndPublishON (lock, .ended, <hash>, .execution) and writeEvidenceFile replaceSessionFileDeadline.
+		// 3) Deadlines inside finalInspectAndPublishON (lock, .ended, <hash>, .execution, and publishSessionFile).
 		for _, step := range []string{"lock", "ended", "gen", "exec", "replace"} {
 			t.Run("finalInspectON_deadline_"+step, func(t *testing.T) {
 				generationFileOpen = origGenOpen
@@ -1875,11 +1875,11 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 						return origExactOpen(path, expected)
 					}
 				case "replace":
-					mf.restrict = func(p string) error {
-						if p != mf.dir {
-							clock.Store(now.Add(time.Hour).UnixNano())
-						}
-						return nil
+					origPublish := publishSessionFile
+					t.Cleanup(func() { publishSessionFile = origPublish })
+					publishSessionFile = func(oldpath, newpath string, deadline time.Time, required bool, mono func() time.Time, pause func(time.Duration)) error {
+						clock.Store(now.Add(time.Hour).UnixNano())
+						return origPublish(oldpath, newpath, deadline, required, mono, pause)
 					}
 				}
 				h := &m2cHub{

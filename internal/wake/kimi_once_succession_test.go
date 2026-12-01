@@ -434,6 +434,17 @@ func TestKimiWakeD3RetriesLegacyDamageAndLockContention(t *testing.T) {
 			t.Fatalf("watcher could not renew when %s was readable: %v %t", base+file.suffix, out, stop)
 		}
 	}
+
+	// An expired evidence-read deadline on beat or decide stays transient/retryable,
+	// never exits Lost, and records no damage observation.
+	expiredCtx, cancelExpired := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer cancelExpired()
+	if _, err := o.wakeProof(expiredCtx); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected os.ErrDeadlineExceeded from expired wakeProof, got %v", err)
+	}
+	if out, stop = o.beat(expiredCtx); stop || len(trace.take()) != 0 {
+		t.Fatalf("expired evidence-read deadline ended watcher or renewed: %v %t", out, stop)
+	}
 }
 
 func TestKimiWakeD3DiscardsInadmissibleRecovery(t *testing.T) {

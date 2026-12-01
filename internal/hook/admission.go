@@ -50,6 +50,7 @@ type registrationAttempt struct {
 	admittedGen    int
 	candidate      hubclient.Candidate
 	classification hubclient.Classification
+	preSnap        sessionproof.Snapshot
 }
 
 func lockDeadlineFromCtx(ctx context.Context) time.Time {
@@ -153,6 +154,7 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		return 0, a.endedFloor, inspectErr
 	}
 	a.state.leaveMandatory()
+	a.preSnap = snap
 
 	switch snap.EndedState {
 	case sessionproof.FileDamaged:
@@ -411,6 +413,51 @@ func (a *registrationAttempt) finalInspectOFF(callerDeadline time.Time) error {
 }
 
 func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time) (bool, error) {
+	// Prepare optional evidence temp files before taking the admission lock so
+	// directory setup, temp creation, and ACL protection stay outside the 50 ms
+	// lock hold budget (ADR 039). Unused temps are discarded after unlocking.
+	var (
+		wantExec     sessionproof.Record
+		needExecPrep bool
+		tmpExec      string
+		tmpGen       string
+	)
+	if a.classification.Kind != "" && a.classification.Kind != hubclient.CandidateShimSuccession {
+		wantExec = sessionproof.Record{
+			Version:     sessionproof.FormatVersion,
+			Origin:      sessionproof.OriginHook,
+			Generation:  a.admittedGen,
+			ExecutionID: a.executionID,
+		}
+		needExecPrep = true
+	}
+	mono := a.files.monoClock()
+	prepExec := needExecPrep && (a.preSnap.RecordState != sessionproof.FileValid || a.preSnap.Record != wantExec)
+	prepGen := a.preSnap.GenerationState != sessionproof.FileValid || a.preSnap.Generation != a.admittedGen
+	// Gate optional pre-lock prep so slow filesystem prep cannot starve the
+	// mandatory admission hold when callerDeadline is nearly exhausted.
+	hasPrepBudget := func() bool {
+		return callerDeadline.IsZero() || callerDeadline.Sub(mono()) > hookLockBudget
+	}
+	if (prepExec || prepGen) && hasPrepBudget() && a.files.directory() == nil {
+		if prepExec && hasPrepBudget() {
+			if body, err := sessionproof.EncodeRecord(wantExec); err == nil {
+				tmpExec, _ = prepareSessionFile(a.files.dir, string(body), a.files.restrict)
+			}
+		}
+		if prepGen && hasPrepBudget() {
+			tmpGen, _ = prepareSessionFile(a.files.dir, strconv.Itoa(a.admittedGen), a.files.restrict)
+		}
+	}
+	defer func() {
+		if tmpExec != "" {
+			_ = os.Remove(tmpExec)
+		}
+		if tmpGen != "" {
+			_ = os.Remove(tmpGen)
+		}
+	}()
+
 	a.state.enterMandatory(a.stage)
 	mode := a.files.fullHold(callerDeadline)
 	unlock, lockErr := a.files.lockAcquire(mode)
@@ -420,7 +467,6 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	}
 	defer unlock()
 
-	mono := a.files.monoClock()
 	holdDeadline := mode.holdDeadline
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
@@ -525,38 +571,28 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	// SessionEnd publishes here, before EndExecution and the end marker. A failed
 	// proof write is still a write observation (ADR 039). The marker failure, when
 	// Forget reaches it, is recorded separately.
-	if a.classification.Kind != "" && a.classification.Kind != hubclient.CandidateShimSuccession {
-		wantExec := sessionproof.Record{
-			Version:     sessionproof.FormatVersion,
-			Origin:      sessionproof.OriginHook,
-			Generation:  a.admittedGen,
-			ExecutionID: a.executionID,
-		}
-		if recState != sessionproof.FileValid || rec != wantExec {
-			if body, err := sessionproof.EncodeRecord(wantExec); err == nil {
-				if err := writeEvidenceFile(execPath, string(body), holdDeadline, a.files); err != nil {
-					a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
-				}
+	if needExecPrep && (recState != sessionproof.FileValid || rec != wantExec) {
+		if tmpExec != "" {
+			if publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) != nil {
+				a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
+			} else {
+				tmpExec = ""
 			}
+		} else if prepExec {
+			a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
 		}
 	}
 	if genState != sessionproof.FileValid || gen != a.admittedGen {
-		if err := writeEvidenceFile(prefix, strconv.Itoa(a.admittedGen), holdDeadline, a.files); err != nil {
+		if tmpGen != "" {
+			if publishSessionFile(tmpGen, prefix, holdDeadline, false, mono, a.files.pause) != nil {
+				a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
+			} else {
+				tmpGen = ""
+			}
+		} else if prepGen {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
 		}
 	}
 	a.published = true
 	return true, nil
-}
-
-func writeEvidenceFile(path, body string, deadline time.Time, files fileMemory) error {
-	tmp, err := prepareSessionFile(files.dir, body, files.restrict)
-	if err != nil {
-		return err
-	}
-	if err := replaceSessionFileDeadline(tmp, path, deadline, false, files.monoClock(), files.pause); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }

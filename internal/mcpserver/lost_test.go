@@ -22,6 +22,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/mcpserver/testdata/mcptest"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -784,5 +785,64 @@ func TestReleasedClaimReplayExplainsRecoveryWithoutLosingTheSession(t *testing.T
 	args["key"] = "new"
 	if out, failed := use(t, session, "claim", args); failed || out["key"] != "new" {
 		t.Fatalf("a fresh key could not obtain a new claim: %+v", out)
+	}
+}
+
+type timeoutEvidenceStore struct {
+	fail atomic.Bool
+	snap sessionproof.Snapshot
+}
+
+func (e *timeoutEvidenceStore) InspectEvidence(string, string, time.Time, bool, bool) (sessionproof.Snapshot, error) {
+	if e.fail.Load() {
+		return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
+	}
+	return e.snap, nil
+}
+
+func (e *timeoutEvidenceStore) ObserveRefusal(string, string, string, bool) {}
+
+func TestEvidenceReadDeadlineSurfacesUnavailableNotLost(t *testing.T) {
+	const execID = "ex_11111111111111111111111111111111"
+	const priorID = "ex_33333333333333333333333333333333"
+	ev := &timeoutEvidenceStore{
+		snap: sessionproof.Snapshot{
+			Generation: 2, GenerationState: sessionproof.FileValid,
+			Record:      sessionproof.Record{Version: 1, Origin: sessionproof.OriginHook, Generation: 2, ExecutionID: execID},
+			RecordState: sessionproof.FileValid,
+			EndedState:  sessionproof.FileAbsent,
+		},
+	}
+	ev.fail.Store(true)
+
+	session, resolver := lostSession(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"execution_id": execID, "generation": 2, "session_id": "s",
+			"repository_id": "rp_1", "hook_seen": true,
+			"capabilities":    []string{hubclient.SuccessionProofCapability},
+			"creation_source": "hook", "creation_proof": "stale_retry",
+			"prior_execution_id": priorID,
+		})
+	}), "claude", map[string]string{"CLAUDE_CODE_SESSION_ID": "s"})
+	resolver.Evidence = ev
+	resolver.SuccessionEnabled = func(context.Context) bool { return true }
+	resolver.ParentAlive = func() bool { return true }
+
+	out, failed := use(t, session, "whoami", nil)
+	if !failed {
+		t.Fatalf("expected error on evidence deadline, got %+v", out)
+	}
+	errObj, _ := out["error"].(map[string]any)
+	if errObj["code"] != "unavailable" {
+		t.Fatalf("expected error.code=unavailable (not lost) on evidence deadline, got %+v", out)
+	}
+	if resolver.Lost() {
+		t.Fatal("evidence deadline must not mark resolver lost")
+	}
+
+	ev.fail.Store(false)
+	out, failed = use(t, session, "whoami", nil)
+	if failed || out["execution_id"] != execID || resolver.Lost() {
+		t.Fatalf("retry whoami after evidence deadline failed: failed=%t out=%+v lost=%t", failed, out, resolver.Lost())
 	}
 }

@@ -415,6 +415,9 @@ func (r *Resolver) admitSuccessionReply(ctx context.Context, attempt *succession
 	if endedFloor > attempt.maxEndedFloor {
 		attempt.maxEndedFloor = endedFloor
 	}
+	if isEvidenceDeadline(pubErr) {
+		return errEvidenceTimeout
+	}
 	if pubErr != nil || veto || !admitted {
 		return errGenerationFloor
 	}

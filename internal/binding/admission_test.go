@@ -194,8 +194,21 @@ func TestCandidateAdmissionRefusesEvidenceLockContentionAndNamesDamage(t *testin
 	r.Evidence = live
 	err = r.admitCandidate(t.Context(), b, 0, true, true, true, sessionproof.Snapshot{})
 	unlock()
-	if !errors.Is(err, errMalformedGeneration) {
-		t.Fatalf("admitted while evidence lock was unavailable: %v", err)
+	if !errors.Is(err, errEvidenceTimeout) || !IsCode(err, "unavailable") || IsCode(err, "lost") || errors.Is(err, errMalformedGeneration) {
+		t.Fatalf("expected transient unavailable timeout while evidence lock was contended: %v", err)
+	}
+	if obs, obsErr := hook.ReadRecentObservations(token, 10); obsErr != nil || len(obs) != 0 {
+		t.Fatalf("evidence lock contention must not record damage observation: obs=%+v err=%v", obs, obsErr)
+	}
+	// Succession OFF keeps existing lock-contention refusal behavior unchanged.
+	unlockOff, err := live.Lock(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errOff := r.admitCandidate(t.Context(), b, 0, true, true, false, sessionproof.Snapshot{})
+	unlockOff()
+	if !errors.Is(errOff, errMalformedGeneration) {
+		t.Fatalf("expected legacy refusal under succession OFF on lock contention: %v", errOff)
 	}
 	r.Evidence = pinned
 	writeBindingEvidence(t, prefix+".execution", "corrupt")

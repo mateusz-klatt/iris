@@ -2,6 +2,7 @@ package binding
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -180,7 +181,7 @@ func (r *Resolver) sessionBinding(ctx context.Context, session string, explicit 
 	if r.bound.ExecutionID != "" {
 		// An explicit handle never refreshes as a native succession caller.
 		b, err = r.refreshFor(ctx, !explicit, !explicit)
-		if err == nil || r.bound.ExecutionID != "" {
+		if err == nil || r.bound.ExecutionID != "" || errors.Is(err, errEvidenceTimeout) {
 			return b, false, err
 		}
 	}
@@ -252,11 +253,13 @@ func (r *Resolver) bindSession(ctx context.Context, session string, retained int
 		return Bound{}, before, err
 	}
 	if err := r.admitCandidate(ctx, b, retained, own, allowHookless, opted, before); err != nil {
-		if next, ok, succErr := r.admitDiscoveredChild(ctx, session, b, before, replay); ok {
-			if succErr != nil {
-				return Bound{}, before, succErr
+		if !errors.Is(err, errEvidenceTimeout) {
+			if next, ok, succErr := r.admitDiscoveredChild(ctx, session, b, before, replay); ok {
+				if succErr != nil {
+					return Bound{}, before, succErr
+				}
+				return next, before, nil
 			}
-			return next, before, nil
 		}
 		return Bound{}, before, err
 	}

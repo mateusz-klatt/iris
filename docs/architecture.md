@@ -930,11 +930,17 @@ Changes from the reference schema:
    retain the v0.1.15 acquisition budget and per-rename retries. If the SessionEnd marker write
    fails, the hook preserves live proof and returns valid output. It records
    `SessionEvidenceWriteFailed` with succession on and the legacy damaged-marker observation
-   with succession off. Other systems keep
+   with succession off. When the marker write succeeds with succession on, vetoed generation and
+   exact-record files are retired independently and any leftover file that fails removal or misses
+   the hold budget records `SessionEvidenceCleanupFailed` for `iris doctor` (with its path kept
+   local and stripped from stored reports and bundles). Other systems keep
    `os.Rename`. Registration inspects local evidence under the sessions lock and releases it
    before dispatch. With succession off, fresh SessionStart and PreToolUse also take the lock.
-   With succession on, mandatory reads and optional publication share a deadline within each
-   succession-evidence lock hold. SessionEnd can leave an in-flight request with an older floor.
+   With succession on, optional publication prepares any needed temporary files before taking the
+   final admission lock; mandatory reads and optional renames share a deadline within each
+   succession-evidence lock hold, and evidence-read or lock-budget timeouts during binding,
+   succession publication, or wake inspection surface as transient `unavailable` errors rather
+   than `lost` or malformed proof. SessionEnd can leave an in-flight request with an older floor.
    A readable marker vetoes hook proof and delayed generation writes at or below its value. A refusal can
    restore proof to a missing file only above the recorded end. Generation writes keep the highest
    proof and SessionEnd clears proof at or below the generation it ended. Every ordinary,
