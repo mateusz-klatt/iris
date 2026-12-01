@@ -275,15 +275,47 @@ func collectStaleAntigravityEntries(dir string, now time.Time) []staleHelperEntr
 }
 
 func removeStaleAntigravityEntries(stale []staleHelperEntry, mono func() time.Time, deadline time.Time) {
+	var liveConvs map[string]bool
 	for _, s := range stale {
 		if deadlineExpired(mono, deadline) {
 			return
+		}
+		if liveConvs == nil && strings.HasPrefix(filepath.Base(s.path), "conv-") {
+			// Read references under the helper lock, after SessionStart publishes its binding.
+			liveConvs = liveAntigravityConvFiles(filepath.Dir(s.path), mono, deadline)
+			if deadlineExpired(mono, deadline) {
+				return
+			}
+		}
+		if liveConvs[s.path] {
+			continue
 		}
 		if info, err := lstatSessionFile(s.path); err == nil && info.ModTime().Before(s.cutoff) &&
 			!antigravityProcFileAlive(s.path) && !deadlineExpired(mono, deadline) {
 			_ = removeSessionFile(s.path)
 		}
 	}
+}
+
+func liveAntigravityConvFiles(dir string, mono func() time.Time, deadline time.Time) map[string]bool {
+	entries, _ := os.ReadDir(dir)
+	live := make(map[string]bool)
+	for _, entry := range entries {
+		if deadlineExpired(mono, deadline) {
+			break
+		}
+		path := filepath.Join(dir, entry.Name())
+		if entry.Type().IsRegular() && antigravityProcFileAlive(path) {
+			state, _ := readAntigravityProcFile(path)
+			if state.CurrentSessionID != "" {
+				live[antigravityConvFile(dir, state.CurrentSessionID)] = true
+			}
+			for _, id := range state.SupersededSessionIDs {
+				live[antigravityConvFile(dir, id)] = true
+			}
+		}
+	}
+	return live
 }
 
 func antigravityProcFileAlive(path string) bool {

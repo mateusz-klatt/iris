@@ -1928,6 +1928,26 @@ func TestAntigravitySessionStartPrunesOrphanedTempAndStaleHelperFiles(t *testing
 	if _, err := os.Stat(lateTmp); err != nil {
 		t.Fatalf("expected deadline-expired prune to stop before removing %s: %v", lateTmp, err)
 	}
+
+	// If the deadline expires while scanning live references, keep the conversation.
+	lateConv := antigravityConvFile(helperDir, "conv-deadline")
+	if err := os.WriteFile(lateConv, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mono := now
+	deadline := now.Add(time.Second)
+	removeStaleAntigravityEntries(
+		[]staleHelperEntry{{path: lateConv, cutoff: now.Add(time.Hour)}},
+		func() time.Time {
+			current := mono
+			mono = deadline
+			return current
+		},
+		deadline,
+	)
+	if _, err := os.Stat(lateConv); err != nil {
+		t.Fatalf("expected conversation to survive an expired reference scan: %v", err)
+	}
 }
 
 func TestAntigravitySessionStartKeepsStaleStateForLiveProcessIdentity(t *testing.T) {
@@ -2000,6 +2020,85 @@ func TestAntigravitySessionStartKeepsStaleStateForLiveProcessIdentity(t *testing
 	for _, path := range []string{reusedPath, deadPath} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected stale process state %s to be pruned, stat err=%v", path, err)
+		}
+	}
+}
+
+func TestAntigravitySessionStartKeepsStaleConversationsForLiveProcesses(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+
+	const livePID, deadPID, newPID = 6200, 6201, 6202
+	const liveStart, oldStart, newStart = int64(88000), int64(87000), int64(90000)
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case livePID:
+			return proc.Snapshot{PID: pid, StartMS: liveStart}, true
+		case newPID:
+			return proc.Snapshot{PID: pid, StartMS: newStart}, true
+		}
+		return proc.Snapshot{}, false
+	}
+
+	now := time.Now()
+	old := now.Add(-memoryAge - time.Hour)
+	for _, p := range []struct {
+		pid     int
+		startMS int64
+		state   antigravityProcState
+	}{
+		{livePID, liveStart, antigravityProcState{
+			CurrentSessionID:     "conv-current",
+			SupersededSessionIDs: []string{"conv-superseded"},
+		}},
+		{deadPID, oldStart, antigravityProcState{CurrentSessionID: "conv-dead"}},
+		{livePID, oldStart, antigravityProcState{SupersededSessionIDs: []string{"conv-reused"}}},
+	} {
+		if err := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, p.pid, p.startMS), p.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idle := AntigravityConvState{Idle: true, TranscriptPath: "turn.jsonl", FileID: "file", IdleOffset: 42}
+	keep := []string{"conv-current", "conv-superseded", "conv-resumed"}
+	prune := []string{"conv-orphan", "conv-dead", "conv-reused"}
+	for _, id := range append(keep, prune...) {
+		path := antigravityConvFile(m.dir, id)
+		if err := writeAntigravityJSON(m.dir, path, idle); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := (Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-resumed"}),
+		Getenv:     getenv,
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: newPID, StartMS: newStart, Name: "agy"}, nil
+		},
+		Now:      func() time.Time { return now },
+		after:    never,
+		logAfter: never,
+	}).Run()
+	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+	}
+	for _, id := range keep {
+		if state, ok := ReadAntigravityConvState(configDir, id); !ok || state != idle {
+			t.Errorf("live process's conversation %q lost idle state: %+v, %v", id, state, ok)
+		}
+	}
+	for _, id := range prune {
+		if _, err := os.Stat(antigravityConvFile(m.dir, id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected stale conversation %q to be pruned, stat err=%v", id, err)
 		}
 	}
 }
