@@ -28,6 +28,7 @@ const AntigravityWakeFileName = "antigravity-wake"
 const (
 	antigravityHelperDirName    = "antigravity-helpers"
 	antigravityHelperLockBudget = time.Second
+	antigravityTempAge          = time.Hour
 	maxSupersededSessions       = 16
 	antigravityScanPassBudget   = 4 << 20
 	antigravityMaxLineBytes     = 64 << 10
@@ -174,10 +175,20 @@ func ReadAntigravityConvState(configDir, sessionID string) (AntigravityConvState
 }
 
 func writeAntigravityJSON(dir, target string, v any) error {
-	return writeAntigravityJSONDeadline(dir, target, v, time.Time{}, time.Now)
+	return writeAntigravityJSONMode(dir, target, v, time.Time{}, time.Now, true)
 }
 
 func writeAntigravityJSONDeadline(dir, target string, v any, deadline time.Time, now func() time.Time) error {
+	return writeAntigravityJSONMode(dir, target, v, deadline, now, true)
+}
+
+// Hook state files are local atomic snapshots replaced by rename, matching sessionMemory; skipping
+// fsync keeps hook writes sub-millisecond so ext4 journal flushes cannot stall antigravity-helpers/.lock.
+func writeAntigravityHookJSONDeadline(dir, target string, v any, deadline time.Time, now func() time.Time) error {
+	return writeAntigravityJSONMode(dir, target, v, deadline, now, false)
+}
+
+func writeAntigravityJSONMode(dir, target string, v any, deadline time.Time, now func() time.Time, syncTemp bool) error {
 	// State structs hold only strings, ints and bools, so Marshal cannot fail.
 	raw, _ := json.Marshal(v)
 	if deadlineExpired(now, deadline) {
@@ -199,7 +210,7 @@ func writeAntigravityJSONDeadline(dir, target string, v any, deadline time.Time,
 		return os.ErrDeadlineExceeded
 	}
 	_, err = f.Write(append(raw, '\n'))
-	if err == nil {
+	if err == nil && syncTemp {
 		if deadlineExpired(now, deadline) {
 			_ = f.Close()
 			return os.ErrDeadlineExceeded
@@ -230,6 +241,46 @@ func writeAntigravityJSONDeadline(dir, target string, v any, deadline time.Time,
 		cleanup = false
 	}
 	return err
+}
+
+type staleHelperEntry struct {
+	path   string
+	cutoff time.Time
+}
+
+func collectStaleAntigravityEntries(dir string, now time.Time) []staleHelperEntry {
+	entries, _ := os.ReadDir(dir)
+	stateCutoff := now.Add(-memoryAge)
+	tempCutoff := now.Add(-antigravityTempAge)
+	var stale []staleHelperEntry
+	for _, e := range entries {
+		if len(stale) == pruneLimit {
+			break
+		}
+		name := e.Name()
+		if name == sessionsLock || e.IsDir() {
+			continue
+		}
+		cutoff := stateCutoff
+		if strings.HasPrefix(name, ".tmp-") {
+			cutoff = tempCutoff
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+			stale = append(stale, staleHelperEntry{path: filepath.Join(dir, name), cutoff: cutoff})
+		}
+	}
+	return stale
+}
+
+func removeStaleAntigravityEntries(stale []staleHelperEntry, mono func() time.Time, deadline time.Time) {
+	for _, s := range stale {
+		if deadlineExpired(mono, deadline) {
+			return
+		}
+		if info, err := lstatSessionFile(s.path); err == nil && info.ModTime().Before(s.cutoff) {
+			_ = os.Remove(s.path)
+		}
+	}
 }
 
 func helperAlive(h *antigravityHelperRecord, lookup func(int) (proc.Snapshot, bool)) bool {
@@ -684,6 +735,10 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 	if err := m.directory(); err != nil {
 		return Output{}, false
 	}
+	var stale []staleHelperEntry
+	if ev.Kind == KindSessionStart {
+		stale = collectStaleAntigravityEntries(m.dir, r.now())
+	}
 	// Keep v0.1.15's acquisition-only lock budget. The outer hook deadline bounds the writes.
 	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
 	if err != nil {
@@ -730,13 +785,16 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 				convDirty = true
 			}
 		case KindPreInvocation:
-			if ev.TranscriptPath != "" {
+			if ev.TranscriptPath != "" && convState.TranscriptPath != ev.TranscriptPath {
 				convState.TranscriptPath = ev.TranscriptPath
+				convDirty = true
 			}
-			convState.Idle = false
-			convState.FileID = ""
-			convState.IdleOffset = 0
-			convDirty = true
+			if convState.Idle || convState.FileID != "" || convState.IdleOffset != 0 {
+				convState.Idle = false
+				convState.FileID = ""
+				convState.IdleOffset = 0
+				convDirty = true
+			}
 		case KindPostTool:
 			if hasAnc && ev.ToolName == "run_command" && isAntigravityWakeCommand(ev.Command, r.irisBinaryPath()) {
 				if procState.Helper == nil || procState.Helper.SessionID != ev.SessionID || !helperAlive(procState.Helper, lookupAntigravityProc) {
@@ -790,7 +848,7 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 		}
 
 		if procDirty {
-			if err := writeAntigravityJSONDeadline(m.dir, antigravityProcFile(m.dir, anc.PID, anc.StartMS), procState, writeDeadline, m.monoClock()); err != nil {
+			if err := writeAntigravityHookJSONDeadline(m.dir, antigravityProcFile(m.dir, anc.PID, anc.StartMS), procState, writeDeadline, m.monoClock()); err != nil {
 				// The current session and an arm marker live in this file. A failed replace
 				// leaves the previous contents in place. Stop must not ask again, and the
 				// hook still allows (D3). The failure is recorded once the lock is released,
@@ -800,9 +858,12 @@ func (r Runner) antigravityHook(ctx context.Context, ev Event, note func(string)
 			}
 		}
 		if convDirty {
-			if err := writeAntigravityJSONDeadline(m.dir, antigravityConvFile(m.dir, ev.SessionID), convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {
+			if err := writeAntigravityHookJSONDeadline(m.dir, antigravityConvFile(m.dir, ev.SessionID), convState, writeDeadline, m.monoClock()); err != nil && persistErr == nil {
 				persistErr = err
 			}
+		}
+		if len(stale) > 0 {
+			removeStaleAntigravityEntries(stale, m.monoClock(), writeDeadline)
 		}
 	}()
 	if persistErr != nil {
