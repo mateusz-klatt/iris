@@ -33,12 +33,13 @@ type compatM2fMode struct {
 // against that database. The same M2 resolver is used before and after the
 // owner disables succession.
 func TestCompatM2fLiveMatrix(t *testing.T) {
-	// Run under a controlled claude parent so the inherited ancestry and client
-	// environment of whoever runs the test cannot change any cell (#508).
+	// The historical hooks run as children of this controlled Claude process.
+	// The in-process runners start here, so their real walk would skip it.
 	ancestor, runHere := compattest.RunUnderParent(t, "claude", compatGoEnv())
 	if !runHere {
 		return
 	}
+	hookAncestor := func() (proc.Ancestor, error) { return proc.Ancestor(ancestor), nil }
 	root := compatRepoRoot(t)
 	ref := compatHistoricalRefs["v0.1.15"]
 	old := compatBuildBinary(t, root, ref)
@@ -100,15 +101,10 @@ func TestCompatM2fLiveMatrix(t *testing.T) {
 					evidenceTime := time.Now()
 					sessions := NewTestSessions(token, func() time.Time { return evidenceTime }, nil)
 					cfg := (hubclient.EnvConfig{Getenv: getenv}).Load()
-					hookAncestor := proc.Nearest
-					if mode.on {
-						hookAncestor = func() (proc.Ancestor, error) {
-							return proc.Ancestor{PID: ancestor.PID, StartMS: ancestor.StartMS, Name: "claude"}, nil
-						}
-					}
 					runHook := compatM2fHook(t, mode, old, repo, cfgDir, host, hookAncestor, getenv, sessions, cfg)
 					reg := compatM2fHooks(t, name, mode, repo, host, seed, sessions, runHook, trace)
 					hooks := trace.snapshot()
+					assertReplayRegistrationParent(t, "matrix SessionStart", hooks[:1], ancestor)
 					start := len(hooks)
 
 					if mode.on {
