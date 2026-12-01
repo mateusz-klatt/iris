@@ -20,11 +20,10 @@ func cursorReplacementDetail(binary, version string) string {
 }
 
 func cursorLiveRefusal(detail, goos string) string {
-	dir := "~/.local/share/cursor-agent/versions/"
 	if goos == "windows" {
-		dir = `%LOCALAPPDATA%\cursor-agent\versions\`
+		return detail + "; not run as Cursor. No automatic fallback to a versioned Cursor installation"
 	}
-	return detail + "; not run as Cursor. Versioned Cursor binaries may remain under " + dir + " (no automatic fallback)"
+	return detail + "; not run as Cursor. Versioned Cursor binaries may remain under ~/.local/share/cursor-agent/versions/ (no automatic fallback)"
 }
 
 // cursorConfigMax is the most doctor will read from the user's cli-config.json.

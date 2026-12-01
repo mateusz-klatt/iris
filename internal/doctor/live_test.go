@@ -637,10 +637,13 @@ func TestLiveRunIsolatesOnlyTheWindowsCursorExecutor(t *testing.T) {
 			for key, value := range hints {
 				t.Setenv(key, value)
 			}
-			t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
-			plan := fakePlan(t, "full")
-			plan.Client = tc.client
-			plan.Model = liveClients[tc.client].model
+			var plan LivePlan
+			if tc.client == integrate.Cursor {
+				plan = fakeCursorPlan(t)
+			} else {
+				t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
+				plan = fakePlan(t, "full")
+			}
 			enableEnv = nil
 			res := RunLive(context.Background(), LiveOptions{
 				Layout: integrate.Layout{GOOS: tc.goos},

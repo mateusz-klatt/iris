@@ -217,8 +217,9 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		opt.Timeout = liveTimeout
 	}
 	if plan.Client == integrate.Cursor {
-		// Live planning resolves the binary again, and an update can repoint it
-		// since the offline check. Probe the path we would actually run.
+		// Live planning resolves the path again. The bounded commandVersion probe
+		// checks that path before scratch setup. A timeout or failure means no live run.
+		// The path can still be repointed before mcp enable or the headless run.
 		version, err := commandVersion(ctx, plan.Binary, min(versionTimeout, opt.Timeout))
 		if err != nil {
 			res.Detail = "cursor-agent was not run live: " + describeVersion(version, err)

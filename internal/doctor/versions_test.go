@@ -16,6 +16,10 @@ import (
 )
 
 const testCursorVersion = "2026.11.22-e9042b2"
+
+// Captured on macOS Intel on 2026-12-01 with Grok 2.0.5. Both
+// ~/.local/bin/cursor-agent --version and ~/.local/bin/cursor-agent --help
+// exited 0, with stdout and stderr combined in the saved output.
 const unifiedGrokCaptureExit = 0
 
 func unifiedGrokCapture(t *testing.T, flag string) string {
@@ -33,27 +37,39 @@ func TestDoctorCursorResolvedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := strings.TrimSpace(unifiedGrokCapture(t, "version"))
+	const unixRefusal = "; not run as Cursor. Versioned Cursor binaries may remain under ~/.local/share/cursor-agent/versions/ (no automatic fallback)"
+	const windowsRefusal = "; not run as Cursor. No automatic fallback to a versioned Cursor installation"
 	for _, tc := range []struct {
-		name, stdout, alias, goos, status, hint string
-		history, historyDetail                  string
-		historyCount                            int
+		name, stdout, alias, goos, status string
+		refusal, history, historyDetail   string
+		msystem                           string
+		historyCount, exitCode            int
 	}{
 		{name: "captured unified version", stdout: version, alias: "cursor-agent", goos: "darwin",
-			status: StatusNeedsHuman, hint: "~/.local/share/cursor-agent/versions/"},
+			status: StatusNeedsHuman, refusal: unixRefusal},
+		{name: "Windows replacement without Git Bash hint", stdout: version, alias: "cursor-agent", goos: "windows",
+			status: StatusNeedsHuman, refusal: windowsRefusal},
 		{name: "prefix alone with slow history", stdout: strings.TrimSuffix(version, " [unified]"), alias: "cursor-agent", goos: "linux",
-			status: StatusSlow, hint: "~/.local/share/cursor-agent/versions/", history: "shell reconciliation passed its deadline",
-			historyDetail: "11 shell reconciliations ran past their budget", historyCount: 11},
+			status: StatusSlow, refusal: unixRefusal, history: "shell reconciliation passed its deadline", historyCount: 11, exitCode: 1,
+			historyDetail: "; 11 shell reconciliations ran past their budget (1s, or 300ms for a hub on this machine) in 24 h, " +
+				"so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network"},
 		{name: "marker alone via agent with failed history", stdout: strings.TrimPrefix(version, "grok "), alias: "agent", goos: "windows",
-			status: StatusSilent, hint: `%LOCALAPPDATA%\cursor-agent\versions\`, history: "test hook failure",
-			historyDetail: "hook failed open", historyCount: 1},
-		{name: "real Cursor version", stdout: testCursorVersion, alias: "cursor-agent", status: StatusNotConfigured},
-		{name: "help banner alone is not a version signal", stdout: unifiedGrokCapture(t, "help"), alias: "cursor-agent", status: StatusNotConfigured},
+			status: StatusSilent, refusal: windowsRefusal, msystem: "MINGW64", history: "test hook failure", historyCount: 1, exitCode: 1,
+			historyDetail: "; hook failed open in the last 24 h; edits may have gone unclaimed: PostToolUse shell status: test hook failure, at 01:00 UTC"},
+		{name: "real Cursor version", stdout: testCursorVersion, alias: "cursor-agent", goos: "darwin", status: StatusNotConfigured},
+		{name: "help banner alone is not a version signal", stdout: unifiedGrokCapture(t, "help"), alias: "cursor-agent", goos: "darwin", status: StatusNotConfigured},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("IRIS_FAKE_STDOUT", tc.stdout)
 			t.Setenv("IRIS_FAKE_EXIT", strconv.Itoa(unifiedGrokCaptureExit))
 			layout := emptyLayout(t)
 			layout.GOOS = tc.goos
+			layout.Getenv = func(key string) string {
+				if key == "MSYSTEM" {
+					return tc.msystem
+				}
+				return ""
+			}
 			layout.LookPath = func(name string) (string, error) {
 				if name == tc.alias {
 					return bin, nil
@@ -88,16 +104,19 @@ func TestDoctorCursorResolvedVersion(t *testing.T) {
 			if row.Status != tc.status {
 				t.Fatalf("want %s, got %+v", tc.status, row)
 			}
-			if tc.hint == "" {
+			if got := res.ExitCode(); got != tc.exitCode {
+				t.Fatalf("exit code = %d, want %d:\n%s", got, tc.exitCode, res.Format())
+			}
+			if tc.refusal == "" {
 				if row.Version != firstLine || row.Detail != "configuration is absent" {
 					t.Fatalf("ordinary version check changed: %+v", row)
 				}
 				return
 			}
 			finding := "Cursor CLI replaced by Grok Build (unified): " + bin + " reports " + firstLine
-			if row.Version != "" || !strings.HasPrefix(row.Detail, finding) || !strings.Contains(row.Detail, tc.historyDetail) ||
-				strings.Contains(row.Detail, "older than the tested") || !strings.Contains(res.Format(), "cursor\t"+tc.status+"\t\t"+finding) {
-				t.Fatalf("incorrect Cursor report:\n%s", res.Format())
+			wantDetail := finding + tc.historyDetail
+			if row.Version != "" || row.Detail != wantDetail || !strings.Contains(res.Format(), "cursor\t"+tc.status+"\t\t"+wantDetail) {
+				t.Fatalf("want detail %q, got:\n%s", wantDetail, res.Format())
 			}
 			layout.LookPath = func(name string) (string, error) {
 				t.Fatalf("an unverified Cursor should not resolve another binary: %s", name)
@@ -105,8 +124,7 @@ func TestDoctorCursorResolvedVersion(t *testing.T) {
 			}
 			for _, only := range []string{"", integrate.Cursor} {
 				plans, skipped := LivePlans(layout, []ClientReport{row}, only)
-				if len(plans) != 0 || len(skipped) != 1 || !strings.HasPrefix(skipped[0], "cursor: unverified: "+finding) ||
-					!strings.Contains(skipped[0], tc.hint) || !strings.Contains(skipped[0], "no automatic fallback") {
+				if len(plans) != 0 || !slices.Equal(skipped, []string{"cursor: unverified: " + finding + tc.refusal}) {
 					t.Fatalf("only %q: plans %+v, skipped %v", only, plans, skipped)
 				}
 			}

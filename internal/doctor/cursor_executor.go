@@ -12,7 +12,7 @@ const cursorBashNotObserved = "Cursor Agent Git Bash hint not observed in doctor
 const cursorBashBootstrap = "When Cursor Agent on Windows selects Git Bash, its own PowerShell hook bootstrap fails before any Iris hook runs. Iris cannot repair this. Start Cursor Agent in native PowerShell with MSYSTEM unset and SHELL either unset or pointing at PowerShell."
 
 func applyCursorExecutorObservation(row *ClientReport, layout integrate.Layout) {
-	if row.Client != integrate.Cursor || layout.OS() != "windows" {
+	if row.Client != integrate.Cursor || row.cursorReplacement != "" || layout.OS() != "windows" {
 		return
 	}
 	hint := cursorBashHint(layout)
