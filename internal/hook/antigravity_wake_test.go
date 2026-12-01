@@ -1875,3 +1875,77 @@ func TestAntigravitySessionStartPrunesOrphanedTempAndStaleHelperFiles(t *testing
 		t.Fatalf("expected deadline-expired prune to stop before removing %s: %v", lateTmp, err)
 	}
 }
+
+func TestAntigravitySessionStartKeepsStaleStateForLiveProcessIdentity(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	enableAgyWake(t, configDir)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+
+	const livePID, deadPID = 6200, 6201
+	const liveStart, oldStart = int64(88000), int64(87000)
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		if pid == livePID {
+			return proc.Snapshot{PID: pid, StartMS: liveStart}, true
+		}
+		return proc.Snapshot{}, false
+	}
+
+	owner := AntigravityHelperOwner{
+		AgyPID: livePID, AgyStartMS: liveStart, HelperPID: 6300, HelperStartMS: 89000,
+		SessionID: "conv-live", AttemptID: "att-live",
+	}
+	state := antigravityProcState{
+		CurrentSessionID:     owner.SessionID,
+		SupersededSessionIDs: []string{"conv-superseded"},
+		Helper: &antigravityHelperRecord{
+			Status: "live", PID: owner.HelperPID, StartMS: owner.HelperStartMS,
+			SessionID: owner.SessionID, AttemptID: owner.AttemptID,
+		},
+	}
+	livePath := antigravityProcFile(m.dir, livePID, liveStart)
+	reusedPath := antigravityProcFile(m.dir, livePID, oldStart)
+	deadPath := antigravityProcFile(m.dir, deadPID, oldStart)
+	now := time.Now()
+	old := now.Add(-memoryAge - time.Hour)
+	for _, path := range []string{livePath, reusedPath, deadPath} {
+		if err := writeAntigravityJSON(m.dir, path, state); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := (Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-new"}),
+		Getenv:     getenv,
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: 6202, StartMS: 90000, Name: "agy"}, nil
+		},
+		Now:      func() time.Time { return now },
+		after:    never,
+		logAfter: never,
+	}).Run()
+	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+	}
+	if !VerifyAntigravityHelper(configDir, owner, nil) {
+		t.Fatal("pruning invalidated the live process's helper")
+	}
+	kept, ok := readAntigravityProcFile(livePath)
+	if !ok || len(kept.SupersededSessionIDs) != 1 || kept.SupersededSessionIDs[0] != "conv-superseded" {
+		t.Fatalf("live process lost its superseded sessions: %+v, %v", kept, ok)
+	}
+	for _, path := range []string{reusedPath, deadPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected stale process state %s to be pruned, stat err=%v", path, err)
+		}
+	}
+}

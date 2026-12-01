@@ -277,10 +277,22 @@ func removeStaleAntigravityEntries(stale []staleHelperEntry, mono func() time.Ti
 		if deadlineExpired(mono, deadline) {
 			return
 		}
-		if info, err := lstatSessionFile(s.path); err == nil && info.ModTime().Before(s.cutoff) {
-			_ = os.Remove(s.path)
+		if info, err := lstatSessionFile(s.path); err == nil && info.ModTime().Before(s.cutoff) &&
+			!antigravityProcFileAlive(s.path) && !deadlineExpired(mono, deadline) {
+			_ = removeSessionFile(s.path)
 		}
 	}
+}
+
+func antigravityProcFileAlive(path string) bool {
+	var pid int
+	var startMS int64
+	if _, err := fmt.Sscanf(filepath.Base(path), "%d-%d.json", &pid, &startMS); err != nil ||
+		pid <= 0 || startMS <= 0 || antigravityProcFile(filepath.Dir(path), pid, startMS) != path {
+		return false
+	}
+	snap, ok := lookupAntigravityProc(pid)
+	return ok && snap.StartMS == startMS
 }
 
 func helperAlive(h *antigravityHelperRecord, lookup func(int) (proc.Snapshot, bool)) bool {
