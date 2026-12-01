@@ -221,16 +221,16 @@ func (r Runner) reducedDue(repo gitinfo.Repo) bool {
 
 // fullSucceeded returns a reduced worktree to full scope once a full status has finished. It
 // leaves the status stage first: git is done, so a deadline that passes during this write is
-// not git's and must not trip the breaker again.
-func (r Runner) fullSucceeded(state *runState, repo gitinfo.Repo) {
+// not git's and must not trip the breaker again. A stalled reset can still finish, but the
+// rest of the reconcile must stop if the budget expired while it was writing.
+func (r Runner) fullSucceeded(ctx context.Context, state *runState, repo gitinfo.Repo) error {
 	state.at("shell scope")
-	m, ok := r.scopeMemory()
-	if !ok {
-		return
+	if m, ok := r.scopeMemory(); ok {
+		if b, found := m.Breaker(worktreeKey(repo)); found && b.Scope == scopeReduced {
+			m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: r.now().UnixMilli()})
+		}
 	}
-	if b, found := m.Breaker(worktreeKey(repo)); found && b.Scope == scopeReduced {
-		m.SetBreaker(worktreeKey(repo), breaker{V: 1, Worktree: repo.Worktree, Scope: scopeFull, LastFullOKMS: r.now().UnixMilli()})
-	}
+	return ctx.Err()
 }
 
 // tripIfSlow records a trip when the reconcile's own deadline passed, its parent not cancelled,
@@ -308,7 +308,9 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 			if err != nil {
 				return out, true, err
 			}
-			r.fullSucceeded(state, repo)
+			if err = r.fullSucceeded(ctx, state, repo); err != nil {
+				return out, false, err
+			}
 			if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 				return out, false, admitErr
 			}

@@ -2,12 +2,15 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +25,20 @@ import (
 // it would start claude, so the process, its directory and its environment are
 // the real ones; only the client's behaviour is scripted.
 func TestMain(m *testing.M) {
+	if os.Getenv("IRIS_FAKE_CURSOR_ENABLE") == "1" {
+		os.Exit(fakeCursorEnable())
+	}
 	if mode := os.Getenv("IRIS_FAKE_LIVE_CLIENT"); mode != "" {
 		os.Exit(fakeLiveClient(mode, os.Args[1:]))
 	}
 	dir, err := os.MkdirTemp("", "iris-test-home")
 	if err != nil {
 		panic(err)
+	}
+	// Suites must not read the developer's cli-config.json. A test that needs
+	// a fixture replaces this and puts it back.
+	cursorUserConfigPath = func() (string, error) {
+		return filepath.Join(dir, "missing-cli-config.json"), nil
 	}
 	restore := config.SetPinnedForTest(filepath.Join(dir, "pinned-iris"))
 	code := m.Run()
@@ -38,12 +49,19 @@ func TestMain(m *testing.M) {
 }
 
 var nonceInPrompt = regexp.MustCompile(`containing exactly ([0-9a-f]+) to`)
+var cursorServerInPrompt = regexp.MustCompile(`call the whoami tool of the MCP server named (iris-doctor-[0-9a-f]{24}) and`)
 
 // fakeLiveClient does what a hooked client does on the live prompt: its hook
 // registers the session and claims the file, its MCP server returns the
-// execution id, and the model writes the line and repeats the id.
+// repository id, and the model writes the line and repeats the id.
 func fakeLiveClient(mode string, args []string) int {
 	cwd, _ := os.Getwd()
+	if report := os.Getenv("IRIS_FAKE_CURSOR_REPORT"); report != "" {
+		if err := reportCursorCLI(report, cwd); err != nil {
+			fmt.Print(err)
+			return 14
+		}
+	}
 	if mode == "fail" {
 		fmt.Print("the model is not available")
 		return 3
@@ -51,6 +69,9 @@ func fakeLiveClient(mode string, args []string) int {
 	if mode == "sleep" {
 		time.Sleep(time.Minute)
 		return 0
+	}
+	if mode == "holdout" {
+		return holdStdout(os.Getenv("IRIS_FAKE_HOLDOUT_PID"))
 	}
 	nonce := nonceInPrompt.FindStringSubmatch(strings.Join(args, " "))
 	if nonce == nil {
@@ -106,10 +127,58 @@ func fakeLiveClient(mode string, args []string) int {
 			fmt.Println("execution_id:", own.ExecutionID)
 		default:
 			// What the Iris whoami tool does: bind with the handle and report the binding.
+			// Cursor does not pass the process environment to the MCP server. The
+			// project file is the only source, so a poisoned process variable must
+			// not be the one that reaches the hub.
+			mcp := hub
+			if client == integrate.Cursor {
+				server := cursorServerInPrompt.FindStringSubmatch(strings.Join(args, " "))
+				if server == nil {
+					fmt.Print("no scratch MCP server named in the prompt")
+					return 12
+				}
+				hubURL, tokenFile, err := cursorProjectHub(cwd, server[1])
+				if err != nil {
+					fmt.Print(err)
+					return 12
+				}
+				const ignored = "http://127.0.0.1:1"
+				if err := os.Setenv("IRIS_HUB_URL", ignored); err != nil {
+					fmt.Print(err)
+					return 12
+				}
+				if err := os.Setenv("IRIS_TOKEN_FILE", filepath.Join(cwd, "not-the-project-token")); err != nil {
+					fmt.Print(err)
+					return 12
+				}
+				if report := os.Getenv("IRIS_FAKE_CURSOR_REPORT"); report != "" {
+					f, err := os.OpenFile(report, os.O_APPEND|os.O_WRONLY, 0)
+					if err != nil {
+						fmt.Print(err)
+						return 12
+					}
+					_, err = fmt.Fprintf(f, "--\nbound %s\nignored %s\n", hubURL, ignored)
+					_ = f.Close()
+					if err != nil {
+						fmt.Print(err)
+						return 12
+					}
+				}
+				mcp = &hubclient.Client{Config: hubclient.EnvConfig{Getenv: func(key string) string {
+					switch key {
+					case "IRIS_HUB_URL":
+						return hubURL
+					case "IRIS_TOKEN_FILE":
+						return tokenFile
+					default:
+						return ""
+					}
+				}}.Load()}
+			}
 			var bound struct {
 				RepositoryID string `json:"repository_id"`
 			}
-			if err := hub.Do(ctx, "POST", "/v1/bind", map[string]any{"client": client, "host": "fake", "cwd": cwd, "execution": own.ExecutionID}, &bound); err != nil {
+			if err := mcp.Do(ctx, "POST", "/v1/bind", map[string]any{"client": client, "host": "fake", "cwd": cwd, "execution": own.ExecutionID}, &bound); err != nil {
 				fmt.Print(err)
 				return 11
 			}
@@ -132,6 +201,153 @@ func fakeLiveClient(mode string, args []string) int {
 		return 9
 	}
 	return 0
+}
+
+// reportCursorCLI records the permission file the client saw. The scratch
+// directory is removed before the test can read it.
+func reportCursorCLI(report, cwd string) error {
+	body, err := os.ReadFile(filepath.Join(cwd, ".cursor", "cli.json"))
+	text := "absent\n" + cwd + "\n"
+	if err == nil {
+		text = string(body) + "\n--\n" + cwd + "\n"
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.WriteFile(report, []byte(text), 0o600)
+}
+
+func fakeCursorEnable() int {
+	if os.Getenv("IRIS_FAKE_CURSOR_ENABLE_SLEEP") == "1" {
+		time.Sleep(time.Minute)
+		return 0
+	}
+	if os.Getenv("IRIS_FAKE_CURSOR_ENABLE_HOLDOUT") == "1" {
+		return holdStdout(os.Getenv("IRIS_FAKE_HOLDOUT_PID"))
+	}
+	report := os.Getenv("IRIS_FAKE_CURSOR_ENABLE_REPORT")
+	cwd, _ := os.Getwd()
+	text := strings.Join(os.Args[1:], "\n") + "\n--\n" + cwd + "\n--\n" + os.Getenv("CURSOR_DATA_DIR") + "\n--\n" + os.Getenv("CURSOR_CONFIG_DIR") + "\n"
+	if strings.Contains(text, "--approve-mcps") || strings.Contains(text, "--force") {
+		fmt.Fprint(os.Stderr, "trust bypass")
+		return 9
+	}
+	if report != "" {
+		if err := os.WriteFile(report, []byte(text), 0o600); err != nil {
+			fmt.Fprint(os.Stderr, err)
+			return 8
+		}
+	}
+	code := 0
+	if raw := os.Getenv("IRIS_FAKE_CURSOR_ENABLE_EXIT"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return 7
+		}
+		code = n
+	}
+	if code == 0 && os.Getenv("IRIS_FAKE_CURSOR_ENABLE_NO_APPROVAL") != "1" {
+		if len(os.Args) != 4 || os.Args[1] != "mcp" || os.Args[2] != "enable" {
+			fmt.Fprint(os.Stderr, "expected mcp enable <server>")
+			return 8
+		}
+		if err := writeFakeApproval(os.Getenv("CURSOR_DATA_DIR"), os.Args[3]); err != nil {
+			fmt.Fprint(os.Stderr, err)
+			return 8
+		}
+	}
+	return code
+}
+
+// holdStdout exits immediately and leaves a child holding the output pipe.
+// The child is the sleep mode, so a caller without WaitDelay waits out the minute.
+func holdStdout(pidPath string) int {
+	cmd := exec.Command(os.Args[0])
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(key) {
+		case "IRIS_FAKE_CURSOR_ENABLE", "IRIS_FAKE_CURSOR_ENABLE_HOLDOUT", "IRIS_FAKE_LIVE_CLIENT":
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "IRIS_FAKE_LIVE_CLIENT=sleep")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Fprint(os.Stderr, err)
+		return 15
+	}
+	if pidPath != "" {
+		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+			fmt.Fprint(os.Stderr, err)
+			return 16
+		}
+	}
+	return 0
+}
+
+func writeFakeApproval(dataDir, serverName string) error {
+	if dataDir == "" {
+		return errors.New("no data dir")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(cwd, ".cursor", "mcp.json"))
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	srv := doc.MCPServers[serverName]
+	if srv.Command == "" || srv.Env["IRIS_HUB_URL"] == "" || srv.Env["IRIS_TOKEN_FILE"] == "" {
+		return errors.New("project mcp.json has no scratch iris server")
+	}
+	projectRoot, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return err
+	}
+	id := cursorApprovalID(projectRoot, serverName, srv.Command, srv.Env["IRIS_HUB_URL"], srv.Env["IRIS_TOKEN_FILE"])
+	slug := cursorProjectSlug(projectRoot)
+	path := filepath.Join(dataDir, "projects", slug, "mcp-approvals.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	body, err := json.Marshal([]string{id})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(body, '\n'), 0o600)
+}
+
+// cursorProjectHub reads the scratch server selected by the prompt.
+func cursorProjectHub(cwd, serverName string) (hubURL, tokenFile string, err error) {
+	raw, err := os.ReadFile(filepath.Join(cwd, ".cursor", "mcp.json"))
+	if err != nil {
+		return "", "", err
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Env map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", "", err
+	}
+	env := doc.MCPServers[serverName].Env
+	if env["IRIS_HUB_URL"] == "" || env["IRIS_TOKEN_FILE"] == "" {
+		return "", "", errors.New("project mcp.json has no scratch hub env")
+	}
+	return env["IRIS_HUB_URL"], env["IRIS_TOKEN_FILE"], nil
 }
 
 func fakePlan(t *testing.T, mode string) LivePlan {
@@ -368,11 +584,15 @@ func TestScratchRepoIsARepositoryOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestLiveEnvReplacesTheHubAndDropsTheParentSession(t *testing.T) {
-	env := liveEnv([]string{"PATH=/bin", "IRIS_HUB_URL=http://configured", "iris_token_file=/real", "IRIS_EXECUTION=ex_parent", "CLAUDE_CODE_SESSION_ID=parent", "COPILOT_AGENT_SESSION_ID=p", "GROK_SESSION_ID=p"}, "http://127.0.0.1:9", "/tmp/t")
+func TestLiveEnvReplacesTheHubAndDropsTheParentSessionAndEphemeralOptIn(t *testing.T) {
+	env := liveEnv([]string{"PATH=/bin", "IRIS_HUB_URL=http://configured", "iris_token_file=/real", "IRIS_EPHEMERAL=1", "IRIS_EXECUTION=ex_parent", "CLAUDE_CODE_SESSION_ID=parent", "COPILOT_AGENT_SESSION_ID=p", "GROK_SESSION_ID=p"}, "http://127.0.0.1:9", "/tmp/t")
 	want := []string{"PATH=/bin", "IRIS_HUB_URL=http://127.0.0.1:9", "IRIS_TOKEN_FILE=/tmp/t"}
 	if strings.Join(env, "\n") != strings.Join(want, "\n") {
 		t.Fatal(env)
+	}
+	replaced := setEnv(append(env, "CURSOR_DATA_DIR=/home/user/.cursor"), "CURSOR_DATA_DIR", "/scratch/.cursor-data")
+	if strings.Join(replaced, "\n") != strings.Join(append(want, "CURSOR_DATA_DIR=/scratch/.cursor-data"), "\n") {
+		t.Fatal(replaced)
 	}
 }
 
@@ -481,7 +701,7 @@ func TestLivePlansIncludeSlowClients(t *testing.T) {
 }
 
 func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
-	banned := []string{"--trust", "--always-approve", "--dangerously-skip-permissions", "--trust-folder", "--yolo", "bypassPermissions"}
+	banned := []string{"--trust", "--always-approve", "--dangerously-skip-permissions", "--trust-folder", "--yolo", "bypassPermissions", "--approve-mcps", "--force"}
 	for _, name := range integrate.Names {
 		spec, ok := liveClients[name]
 		if !ok {
@@ -491,8 +711,8 @@ func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
 		if spec.model == "" {
 			t.Fatalf("%s runs on its default model", name)
 		}
-		args := spec.args(spec.model, livePrompt("n"))
-		if !strings.Contains(strings.Join(args, " "), livePrompt("n")) || !strings.Contains(strings.Join(args, " "), spec.model) {
+		args := spec.args(spec.model, livePrompt("n", ""))
+		if !strings.Contains(strings.Join(args, " "), livePrompt("n", "")) || !strings.Contains(strings.Join(args, " "), spec.model) {
 			t.Fatalf("%s drops the prompt or the model: %v", name, args)
 		}
 		for _, a := range args {
@@ -522,6 +742,157 @@ func TestExecLiveClosesStdin(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(out)) != "done" {
 		t.Fatalf("out %q err %v", out, err)
 	}
+}
+
+func TestLiveProtectsTheScratchDirectoryBeforeTheToken(t *testing.T) {
+	orig := liveOwnerOnly
+	t.Cleanup(func() { liveOwnerOnly = orig })
+	tokenExisted := false
+	liveOwnerOnly = func(path string) error {
+		if _, err := os.Lstat(filepath.Join(path, "hub.token")); err == nil {
+			tokenExisted = true
+		}
+		return orig(path)
+	}
+	res := RunLive(context.Background(), LiveOptions{Timeout: time.Minute}, fakePlan(t, "full"))
+	if !res.OK() || tokenExisted {
+		t.Fatalf("token already written %v %+v", tokenExisted, res)
+	}
+}
+
+func TestLiveStopsWhenTheScratchDirectoryCannotBeProtected(t *testing.T) {
+	orig := liveOwnerOnly
+	t.Cleanup(func() { liveOwnerOnly = orig })
+	liveOwnerOnly = func(string) error { return errors.New("dacl") }
+	ran := false
+	res := RunLive(context.Background(), LiveOptions{
+		Timeout: time.Minute,
+		Run: func(context.Context, string, []string, string, []string) ([]byte, error) {
+			ran = true
+			return nil, nil
+		},
+	}, LivePlan{Client: integrate.Claude, Binary: "claude", Model: "haiku"})
+	if ran || res.HookFired || res.ClaimReached || res.ToolsAnswered || res.FileEdited || !strings.Contains(res.Detail, "scratch setup: dacl") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestLiveReportsAScratchDirectoryItCannotRemove(t *testing.T) {
+	orig := removeLiveDir
+	t.Cleanup(func() { removeLiveDir = orig })
+	kept := ""
+	removeLiveDir = func(path string) error {
+		kept = path
+		return errors.New("busy")
+	}
+	t.Cleanup(func() {
+		if kept != "" {
+			_ = os.RemoveAll(kept)
+		}
+	})
+	res := RunLive(context.Background(), LiveOptions{Timeout: time.Minute}, fakePlan(t, "full"))
+	if !res.HookFired || !res.ClaimReached || !res.ToolsAnswered || !res.FileEdited || res.OK() {
+		t.Fatalf("%+v", res)
+	}
+	if !strings.Contains(res.Detail, "could not remove the scratch directory") || !strings.Contains(res.Detail, "busy") {
+		t.Fatal(res.Detail)
+	}
+	if _, err := os.Lstat(filepath.Join(kept, "hub.token")); err != nil {
+		t.Fatalf("token was removed despite the reported failure: %v", err)
+	}
+}
+
+func TestLiveCursorDoesNotStartWhenTheConfigDirectoryCannotBeCreated(t *testing.T) {
+	orig := liveOwnerOnly
+	t.Cleanup(func() { liveOwnerOnly = orig })
+	liveOwnerOnly = func(path string) error {
+		return os.WriteFile(filepath.Join(path, cursorConfigDirName), []byte("x"), 0o600)
+	}
+	ran := false
+	res := RunLive(context.Background(), LiveOptions{
+		Timeout: time.Minute,
+		Run: func(context.Context, string, []string, string, []string) ([]byte, error) {
+			ran = true
+			return nil, nil
+		},
+	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	if ran || res.HookFired || res.ToolsAnswered || res.FileEdited {
+		t.Fatalf("cursor-agent ran: %+v", res)
+	}
+	if !strings.Contains(res.Detail, cursorConfigDirName) || !strings.Contains(res.Detail, "could not write") || !strings.Contains(res.Detail, "cursor-agent was not run") || strings.Contains(res.Detail, "scratch hub") {
+		t.Fatal(res.Detail)
+	}
+}
+
+func TestExecLiveDoesNotWaitOnADescendantPipe(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidPath := filepath.Join(t.TempDir(), "pid")
+	t.Setenv("IRIS_FAKE_LIVE_CLIENT", "holdout")
+	t.Setenv("IRIS_FAKE_HOLDOUT_PID", pidPath)
+	t.Cleanup(func() { killHeld(pidPath) })
+	start := time.Now()
+	_, err = execLive(context.Background(), t.TempDir(), os.Environ(), exe, []string{"x"})
+	if time.Since(start) > 15*time.Second {
+		t.Fatalf("waited %s for a descendant pipe", time.Since(start))
+	}
+	if err == nil {
+		t.Fatal("a descendant holding the pipe was a success")
+	}
+}
+
+func TestRunCursorEnableReturnsWhenCancelled(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IRIS_FAKE_CURSOR_ENABLE", "1")
+	t.Setenv("IRIS_FAKE_CURSOR_ENABLE_SLEEP", "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	err = runCursorEnable(ctx, t.TempDir(), exe, t.TempDir(), t.TempDir(), testCursorServerName, "/iris", "http://127.0.0.1:9", "/token", os.Environ())
+	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
+		t.Fatalf("%v after %s", err, time.Since(start))
+	}
+}
+
+func TestRunCursorEnableDoesNotWaitOnADescendantPipe(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidPath := filepath.Join(t.TempDir(), "pid")
+	t.Setenv("IRIS_FAKE_CURSOR_ENABLE", "1")
+	t.Setenv("IRIS_FAKE_CURSOR_ENABLE_HOLDOUT", "1")
+	t.Setenv("IRIS_FAKE_HOLDOUT_PID", pidPath)
+	t.Cleanup(func() { killHeld(pidPath) })
+	start := time.Now()
+	err = runCursorEnable(context.Background(), t.TempDir(), exe, t.TempDir(), t.TempDir(), testCursorServerName, "/iris", "http://127.0.0.1:9", "/token", os.Environ())
+	if time.Since(start) > 15*time.Second || err == nil || !strings.Contains(err.Error(), "cursor-agent was not run") {
+		t.Fatalf("%v after %s", err, time.Since(start))
+	}
+}
+
+func killHeld(pidPath string) {
+	raw, err := os.ReadFile(pidPath)
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	_ = proc.Kill()
 }
 
 func TestClipKeepsTheStartOfLongOutput(t *testing.T) {

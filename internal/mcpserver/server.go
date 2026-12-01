@@ -146,17 +146,21 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			resolver.Note(session)
 			var in Input
 			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-				return toolError(&hubclient.Error{Code: "bad_request", Message: "invalid tool arguments"}), nil
+				return toolError(&hubclient.Error{Code: "bad_request", Message: "invalid tool arguments"}, false), nil
 			}
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
+			// Lost wording is decided when the reply is formatted, not from a
+			// sample taken before the call. ON bytes require the setting to be
+			// on then, and no OFF observation anywhere in the call.
+			ctx = binding.WithSuccessionObservations(ctx)
 			b, primary, err := resolver.ResolveCall(ctx, in.Execution, session, thread)
 			if err != nil {
-				return toolError(err), nil
+				return toolError(err, successionOnAtReply(ctx, resolver)), nil
 			}
 			out, err := call(ctx, resolver, b, primary, spec.name, in)
 			if err != nil {
-				return toolError(err), nil
+				return toolError(err, successionOnAtReply(ctx, resolver)), nil
 			}
 			raw, _ := json.Marshal(out)
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}, nil
@@ -180,6 +184,31 @@ func callIDs(client string, meta mcp.Meta) (session, thread string) {
 // lostMessage applies to binding failures and hub operation failures alike. A lost claim
 // replay need not mean a lost session, and a recovery refusal need not mean a lost generation.
 // Keep the advice conditional rather than inferring either from the shared error code.
+// legacyLostMessage is the v0.1.15 wording. An OFF client must receive those bytes.
+const legacyLostMessage = "This call's Execution or cached claim is not usable. " +
+	"After a hub restart, a recovering session reattaches only when the hub accepts its " +
+	"remembered generation within the 120 s recovery window. " +
+	"Resume the session that owns the Execution in its Git worktree to run an enabled Iris " +
+	"SessionStart hook, then retry. " +
+	"A prompt also registers through working Iris hooks on Claude Code, Codex, Copilot and Kimi, " +
+	"or through Antigravity's PreInvocation. Cursor and Grok prompts do not register. " +
+	"A recognized pre-edit hook with paths inside the worktree also registers. " +
+	"Hooks need hub access and the remembered generation. " +
+	"A shell command is not a reliable remedy: a reconcile that times out before registration " +
+	"reaches the hub does not reattach. " +
+	"An MCP tool retry with a retained binding heartbeats immediately to reattach inside the 120 s window. " +
+	"An unbound shim can reattach a positively identified, hook-registered session inside that window using the hook's remembered generation, never with generation 0. " +
+	"Without matching proof, or after the window or SessionEnd, the shim cannot reattach. " +
+	"Codex id-mode sub-agents never renew or reattach the Execution. " +
+	"Waiting past the recovery deadline cannot revive the old Execution; " +
+	"a registering hook must obtain a new generation. " +
+	"For IRIS_EXECUTION, hooks must belong to the session whose Execution the override names. " +
+	"Another session's hooks do not reattach that Execution. " +
+	"Legacy binding may need the current SessionStart execution handle, or a shim restart with " +
+	"an updated IRIS_EXECUTION; Codex id mode binds by session id, never a handle. " +
+	"For a replayed claim that is no longer live, check claims and request a new claim with a fresh key. " +
+	"Run `iris doctor` if hooks or binding still fail."
+
 const lostMessage = "This call's Execution or cached claim is not usable. " +
 	"After a hub restart, a recovering session reattaches only when the hub accepts its " +
 	"remembered generation within the 120 s recovery window. " +
@@ -194,6 +223,9 @@ const lostMessage = "This call's Execution or cached claim is not usable. " +
 	"An MCP tool retry with a retained binding attempts to reattach immediately inside the 120 s window. " +
 	"An unbound shim can reattach a positively identified, hook-registered session inside that window using the hook's remembered generation, never with generation 0. " +
 	"Without matching proof, or after the window or SessionEnd, the shim cannot reattach. " +
+	"When session succession is enabled, an eligible shim publishes at most one immediate successor of a lost hook-registered Execution. " +
+	"That successor can serve MCP and does not wake or extend another hop until a registering hook. " +
+	"A refused succession stays lost or unbound and does not fall back to generation 0. " +
 	"Codex id-mode sub-agents never renew or reattach the Execution. " +
 	"Waiting past the recovery deadline cannot revive the old Execution; " +
 	"a registering hook must obtain a new generation. " +
@@ -204,14 +236,38 @@ const lostMessage = "This call's Execution or cached claim is not usable. " +
 	"For a replayed claim that is no longer live, check claims and request a new claim with a fresh key. " +
 	"Run `iris doctor` if hooks or binding still fail."
 
-func toolError(err error) *mcp.CallToolResult {
+func lostText(succession bool) string {
+	if succession {
+		return lostMessage
+	}
+	return legacyLostMessage
+}
+
+// replyReadKey marks the succession read that formats the reply, so a test can
+// distinguish it from the reads the resolver made while the call was running.
+type replyReadKey struct{}
+
+// successionOnAtReply is the ON wording bit. It is true only when succession is
+// on at reply time and the call never observed it off.
+func successionOnAtReply(ctx context.Context, resolver *binding.Resolver) bool {
+	on := false
+	if resolver.SuccessionEnabled != nil {
+		on = resolver.SuccessionEnabled(context.WithValue(ctx, replyReadKey{}, true))
+	}
+	if !on {
+		binding.NoteSuccessionOff(ctx)
+	}
+	return on && !binding.SawSuccessionOff(ctx)
+}
+
+func toolError(err error, succession bool) *mcp.CallToolResult {
 	var typed *hubclient.Error
 	if !errors.As(err, &typed) {
 		typed = &hubclient.Error{Code: "unavailable", Message: err.Error()}
 	}
 	if typed.Code == "lost" {
 		// Do not mutate a shared binding error or discard a mutation's retry key.
-		typed = &hubclient.Error{Code: typed.Code, Message: lostMessage, Details: typed.Details}
+		typed = &hubclient.Error{Code: typed.Code, Message: lostText(succession), Details: typed.Details}
 	}
 	out := map[string]any{"error": typed}
 	raw, _ := json.Marshal(out)
@@ -227,7 +283,14 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		// A shim's heartbeat puts an Execution on a 60-second lease, so
 		// renew only the binding its own maintainer keeps.
 		if primary {
-			renewed, err := resolver.RenewPrimary(ctx, b)
+			// A handle on the call is explicit. Renewal must not succeed or admit a hookless child.
+			var renewed binding.Bound
+			var err error
+			if in.Execution != "" {
+				renewed, err = resolver.RenewExplicit(ctx, b)
+			} else {
+				renewed, err = resolver.RenewPrimary(ctx, b)
+			}
 			if err != nil {
 				return nil, err
 			}

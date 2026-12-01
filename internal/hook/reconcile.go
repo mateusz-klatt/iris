@@ -241,7 +241,9 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		r.fullSucceeded(state, repo)
+		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+			return out, false, err
+		}
 		state.at("shell session")
 		out, err = r.reconcileSessionWithAttempt(ctx, state, combined, ev, repo, phase, taken, attempt)
 		// A lost answer may also be an older hub's to a request with no Execution, so the
@@ -260,7 +262,9 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
-		r.fullSucceeded(state, repo)
+		if err = r.fullSucceeded(ctx, state, repo); err != nil {
+			return out, false, err
+		}
 	}
 	if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 		return out, false, admitErr

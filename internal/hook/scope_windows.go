@@ -20,6 +20,10 @@ func (r Runner) shell(ctx context.Context, hub shellHub, ev Event, repo gitinfo.
 
 func (Runner) learnScope([]string) {}
 
-func (Runner) fullSucceeded(*runState, gitinfo.Repo) {}
+// fullSucceeded keeps no breaker here, but the reconcile still stops when its budget ran out
+// during the status, as it does on Unix, so nothing is published after the hook returned.
+func (Runner) fullSucceeded(ctx context.Context, _ *runState, _ gitinfo.Repo) error {
+	return ctx.Err()
+}
 
 func (Runner) tripIfSlow(context.Context, context.Context, time.Duration, *runState, *shellRun) {}

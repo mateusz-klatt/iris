@@ -21,35 +21,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/mcpserver/testdata/mcptest"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-// Keep the expected prose independent of the production constant so both result forms
-// assert the exact public wording.
-const wantLostMessage = "This call's Execution or cached claim is not usable. " +
-	"After a hub restart, a recovering session reattaches only when the hub accepts its " +
-	"remembered generation within the 120 s recovery window. " +
-	"Resume the session that owns the Execution in its Git worktree to run an enabled Iris " +
-	"SessionStart hook, then retry. " +
-	"A prompt also registers through working Iris hooks on Claude Code, Codex, Copilot and Kimi, " +
-	"or through Antigravity's PreInvocation. Cursor and Grok prompts do not register. " +
-	"A recognized pre-edit hook with paths inside the worktree also registers. " +
-	"Hooks need hub access and the remembered generation. " +
-	"A shell command is not a reliable remedy: a reconcile that times out before registration " +
-	"reaches the hub does not reattach. " +
-	"An MCP tool retry with a retained binding attempts to reattach immediately inside the 120 s window. " +
-	"An unbound shim can reattach a positively identified, hook-registered session inside that window using the hook's remembered generation, never with generation 0. " +
-	"Without matching proof, or after the window or SessionEnd, the shim cannot reattach. " +
-	"Codex id-mode sub-agents never renew or reattach the Execution. " +
-	"Waiting past the recovery deadline cannot revive the old Execution; " +
-	"a registering hook must obtain a new generation. " +
-	"For IRIS_EXECUTION, hooks must belong to the session whose Execution the override names. " +
-	"Another session's hooks do not reattach that Execution. " +
-	"Legacy binding may need the current SessionStart execution handle, or a shim restart with " +
-	"an updated IRIS_EXECUTION; Codex id mode binds by session id, never a handle. " +
-	"For a replayed claim that is no longer live, check claims and request a new claim with a fresh key. " +
-	"Run `iris doctor` if hooks or binding still fail."
 
 // Both forms reach clients: some read text, others read structuredContent.
 func assertLostResult(t *testing.T, result *mcp.CallToolResult, details any) {
@@ -65,7 +40,7 @@ func assertLostResult(t *testing.T, result *mcp.CallToolResult, details any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"error": map[string]any{"code": "lost", "message": wantLostMessage, "details": details}}
+	want := map[string]any{"error": map[string]any{"code": "lost", "message": mcptest.LostMessageV0115, "details": details}}
 	for name, raw := range map[string][]byte{"text": []byte(content.Text), "structured": structured} {
 		var got map[string]any
 		if err := json.Unmarshal(raw, &got); err != nil {
@@ -101,7 +76,7 @@ func TestLostAnswersKeepDetailsWithoutMutatingTheirSource(t *testing.T) {
 				details = nil
 			}
 			before := err.Error()
-			assertLostResult(t, toolError(err), details)
+			assertLostResult(t, toolError(err, false), details)
 			if source.Message != "a specific hub diagnosis" || err.Error() != before || !errors.Is(err, source) {
 				t.Fatalf("formatting changed the diagnostic source: %+v, %v", source, err)
 			}
@@ -109,6 +84,356 @@ func TestLostAnswersKeepDetailsWithoutMutatingTheirSource(t *testing.T) {
 				t.Fatalf("formatting changed the source details: %+v", source)
 			}
 		})
+	}
+}
+
+func TestOffLostAnswerMatchesV0115Bytes(t *testing.T) {
+	if legacyLostMessage != mcptest.LostMessageV0115 {
+		t.Fatalf("OFF prose drifted from the v0.1.15 golden")
+	}
+	details := map[string]any{"reason": "unknown"}
+	source := &hubclient.Error{Code: "lost", Message: "a specific hub diagnosis", Details: details}
+	off := toolError(source, false)
+	on := toolError(source, true)
+	text := off.Content[0].(*mcp.TextContent).Text
+	structured, err := json.Marshal(off.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := mcptest.LostJSONV0115(t, details)
+	if text != want || string(structured) != want {
+		t.Fatalf("OFF forms\ntext %s\nstructured %s\nwant %s", text, structured, want)
+	}
+	onText := on.Content[0].(*mcp.TextContent).Text
+	onStructured, err := json.Marshal(on.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onText == text || string(onStructured) == string(structured) || !strings.Contains(onText, "When session succession is enabled") || strings.Contains(text, "When session succession is enabled") {
+		t.Fatalf("ON did not add the succession sentence\noff %s\non %s", text, onText)
+	}
+	if !strings.Contains(text, "heartbeats immediately to reattach") || strings.Contains(onText, "heartbeats immediately to reattach") {
+		t.Fatalf("the v0.1.15 retry sentence was not kept for OFF only\noff %s\non %s", text, onText)
+	}
+}
+
+func TestLostWordingFollowsSuccession(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeLost(w, "Execution is unknown; register the session again", map[string]any{"reason": "unknown"})
+	})
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprint(on), func(t *testing.T) {
+			session, resolver := lostSession(t, handler, "codex", nil)
+			resolver.SuccessionEnabled = func(context.Context) bool { return on }
+			result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "peers", Arguments: map[string]any{"execution": "ex"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := result.Content[0].(*mcp.TextContent).Text
+			structured, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fromText, fromStructured map[string]any
+			if err := json.Unmarshal([]byte(text), &fromText); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(structured, &fromStructured); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(fromText, fromStructured) {
+				t.Fatalf("response forms differ\n%s\n%s", text, structured)
+			}
+			message, _ := fromText["error"].(map[string]any)["message"].(string)
+			if on != strings.Contains(message, "When session succession is enabled") {
+				t.Fatalf("succession %t text %s", on, message)
+			}
+			if on == strings.Contains(message, "heartbeats immediately to reattach") {
+				t.Fatalf("legacy retry sentence with succession %t: %s", on, message)
+			}
+		})
+	}
+}
+
+// Succession is on when the handler samples it and off when the resolver finishes
+// the exact-succession request. Both result forms must follow that later observation.
+func TestMidCallDisableUsesTheObservedOffLostAnswer(t *testing.T) {
+	const sessionID = "codex-root-session"
+	const prior = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var on atomic.Bool
+	on.Store(true)
+	var sawSucceed atomic.Bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sessions/succeed/exact":
+			on.Store(false)
+			sawSucceed.Store(true)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			writeLost(w, "expired generations cannot be revived", map[string]any{"reason": "expired"})
+		}
+	})
+	session, resolver := lostSession(t, handler, "codex", nil)
+	installHookRecord(t, resolver, "codex", sessionID, prior)
+	resolver.SuccessionEnabled = func(context.Context) bool { return on.Load() }
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "peers", Arguments: map[string]any{},
+		Meta: mcp.Meta{"sessionId": sessionID, "threadId": sessionID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawSucceed.Load() || on.Load() {
+		t.Fatalf("succession was not disabled during the exact request: saw %t still on %t", sawSucceed.Load(), on.Load())
+	}
+	assertLostResult(t, result, nil)
+}
+
+func replyRead(ctx context.Context) bool {
+	set, _ := ctx.Value(replyReadKey{}).(bool)
+	return set
+}
+
+func offAtReply(ctx context.Context) bool {
+	return !replyRead(ctx)
+}
+
+// TestDiscoveredChildOffFlipKeepsV0115Bytes is the post-HTTP OFF flip after bind
+// discovered an unpublished hookless child. The reply setting is on again, and
+// both forms still use the v0.1.15 bytes. Recovery must not run on the floor veto.
+func TestDiscoveredChildOffFlipKeepsV0115Bytes(t *testing.T) {
+	const sessionID = "codex-root-session"
+	const prior = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const child = "ex_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	var sawSucceed atomic.Bool
+	var paths []string
+	var mu sync.Mutex
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/sessions/succeed/exact":
+			sawSucceed.Store(true)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		case "/v1/bind":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, `{"execution_id":%q,"generation":2,"session_id":%q,"capabilities":["shell_scope","file_claims","succession_proof"],"prior_execution_id":%q,"creation_source":"shim","creation_proof":"shim_succession","hook_seen":false,"lease_ms":60000}`, child, sessionID, prior)
+		default:
+			writeLost(w, "recovery ran after a local floor veto", nil)
+		}
+	})
+	session, resolver := lostSession(t, handler, "codex", nil)
+	installHookRecord(t, resolver, "codex", sessionID, prior)
+	var afterSucceed atomic.Int32
+	resolver.SuccessionEnabled = func(ctx context.Context) bool {
+		if replyRead(ctx) {
+			return true
+		}
+		if !sawSucceed.Load() {
+			return true
+		}
+		return afterSucceed.Add(1) != 1
+	}
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "peers", Arguments: map[string]any{},
+		Meta: mcp.Meta{"sessionId": sessionID, "threadId": sessionID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := append([]string(nil), paths...)
+	mu.Unlock()
+	if !sawSucceed.Load() || len(got) != 2 || got[0] != "/v1/bind" || got[1] != "/v1/sessions/succeed/exact" {
+		t.Fatalf("exact veto did not stay local: saw %t paths %v", sawSucceed.Load(), got)
+	}
+	assertLostResult(t, result, nil)
+}
+
+// TestPreDispatchOffKeepsV0115Bytes turns succession off before exact succeed is
+// sent, then back on at reply time. Both forms stay the v0.1.15 bytes.
+func TestPreDispatchOffKeepsV0115Bytes(t *testing.T) {
+	const sessionID = "codex-root-session"
+	const prior = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const child = "ex_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	var afterBind atomic.Int32
+	var paths []string
+	var mu sync.Mutex
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		if strings.Contains(r.URL.Path, "succeed") {
+			t.Errorf("pre-dispatch rejection sent %s", r.URL.Path)
+			writeLost(w, "succeed was sent", nil)
+			return
+		}
+		if r.URL.Path != "/v1/bind" {
+			t.Errorf("unexpected %s", r.URL.Path)
+			writeLost(w, "unexpected request", nil)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"execution_id":%q,"generation":2,"session_id":%q,"capabilities":["shell_scope","file_claims","succession_proof"],"prior_execution_id":%q,"creation_source":"shim","creation_proof":"shim_succession","hook_seen":false,"lease_ms":60000}`, child, sessionID, prior)
+	})
+	session, resolver := lostSession(t, handler, "codex", nil)
+	installHookRecord(t, resolver, "codex", sessionID, prior)
+	resolver.SuccessionEnabled = func(ctx context.Context) bool {
+		if replyRead(ctx) {
+			return true
+		}
+		if len(paths) == 0 {
+			return true
+		}
+		// Bind has returned the unpublished child. The third setting read is the
+		// pre-dispatch check: entry, prepare, then the check itself.
+		return afterBind.Add(1) != 3
+	}
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "peers", Arguments: map[string]any{},
+		Meta: mcp.Meta{"sessionId": sessionID, "threadId": sessionID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != "/v1/bind" {
+		t.Fatalf("pre-dispatch rejection paths %v", got)
+	}
+	assertLostResult(t, result, nil)
+}
+
+// TestEveryLostPathUsesV0115WhenOffAtReply runs each tool that can answer lost.
+// Succession stays on while the call runs and is off when the reply is formatted.
+func TestEveryLostPathUsesV0115WhenOffAtReply(t *testing.T) {
+	const execution = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tools := []struct {
+		name string
+		args map[string]any
+	}{
+		{"peers", nil},
+		{"claims", nil},
+		{"inbox", nil},
+		{"history", nil},
+		{"thread", map[string]any{"thread_id": "thread-1"}},
+		{"read", map[string]any{"message_id": "message-1"}},
+		{"receipts", map[string]any{"message_id": "message-1"}},
+		{"send", map[string]any{"to": []any{"agent"}, "body": "hello"}},
+		{"ack", map[string]any{"delivery_id": "delivery-1", "attempt": 1}},
+		{"claim", map[string]any{"kind": "exclusive", "path": "file.txt"}},
+		{"release", nil},
+		{"watch_ticket", nil},
+		{"whoami", nil},
+	}
+	for _, tool := range tools {
+		t.Run(tool.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/bind" {
+					w.WriteHeader(http.StatusOK)
+					_, _ = fmt.Fprintf(w, `{"execution_id":%q,"generation":1,"session_id":"native-session","hook_seen":true,"lease_ms":60000}`, execution)
+					return
+				}
+				writeLost(w, "the hub lost this call", map[string]any{"reason": "unknown"})
+			})
+			session, resolver := lostSession(t, handler, "claude", nil)
+			resolver.SuccessionEnabled = offAtReply
+			args := tool.args
+			if args == nil {
+				args = map[string]any{}
+			}
+			args["execution"] = execution
+			result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.name, Arguments: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertOffLostMessage(t, result)
+		})
+		t.Run(tool.name+" bind lost", func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeLost(w, "the hub lost this call", map[string]any{"reason": "unknown"})
+			})
+			session, resolver := lostSession(t, handler, "claude", nil)
+			resolver.SuccessionEnabled = offAtReply
+			args := map[string]any{"execution": execution}
+			result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.name, Arguments: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertLostResult(t, result, map[string]any{"reason": "unknown"})
+		})
+	}
+}
+
+func assertOffLostMessage(t *testing.T, result *mcp.CallToolResult) {
+	t.Helper()
+	if !result.IsError || len(result.Content) != 1 {
+		t.Fatalf("lost was not a single tool error: %+v", result)
+	}
+	content, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("lost was not text: %T", result.Content[0])
+	}
+	structured, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{"text": []byte(content.Text), "structured": structured} {
+		var got map[string]any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("%s is not JSON: %v", name, err)
+		}
+		message, _ := got["error"].(map[string]any)["message"].(string)
+		if message != mcptest.LostMessageV0115 || strings.Contains(message, "When session succession is enabled") {
+			t.Fatalf("%s lost wording: %s", name, message)
+		}
+	}
+}
+
+func installHookRecord(t *testing.T, resolver *binding.Resolver, client, sessionID, prior string) {
+	t.Helper()
+	frozen := time.Now()
+	sessions := hook.NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { return frozen }, func(time.Duration) <-chan time.Time { return nil })
+	mcptest.InstallHookRecord(t, sessions, client, sessionID, prior)
+	resolver.Evidence = sessions
+	resolver.ParentAlive = func() bool { return true }
+}
+
+// TestExplicitWhoamiDoesNotSucceed resolves a live handle, then loses it on the
+// whoami renewal. The handle on the call must not send exact succession.
+func TestExplicitWhoamiDoesNotSucceed(t *testing.T) {
+	const sessionID = "native-session"
+	const prior = "ex_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var sawSucceed atomic.Bool
+	var binds atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "succeed"):
+			sawSucceed.Store(true)
+			writeLost(w, "explicit whoami must not succeed", nil)
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			writeLost(w, "expired generations cannot be revived", map[string]any{"reason": "expired"})
+		default:
+			binds.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, `{"execution_id":%q,"generation":1,"session_id":%q,"hook_seen":true,"lease_ms":60000}`, prior, sessionID)
+		}
+	})
+	session, resolver := lostSession(t, handler, "claude", map[string]string{"CLAUDE_CODE_SESSION_ID": sessionID})
+	installHookRecord(t, resolver, "claude", sessionID, prior)
+	resolver.SuccessionEnabled = func(context.Context) bool { return true }
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "whoami", Arguments: map[string]any{"execution": prior},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || sawSucceed.Load() || binds.Load() == 0 {
+		t.Fatalf("explicit whoami err %t succeed %t binds %d result %+v", result.IsError, sawSucceed.Load(), binds.Load(), result)
 	}
 }
 
@@ -225,7 +550,7 @@ func TestWhoamiHonorsAnEndRecordedAfterBinding(t *testing.T) {
 	for _, phase := range []string{"before heartbeat", "during heartbeat"} {
 		t.Run(phase, func(t *testing.T) {
 			token := filepath.Join(t.TempDir(), "hub.token")
-			proof := hook.NewSessions(token)
+			proof := hook.NewTestSessions(token, nil, func(time.Duration) <-chan time.Time { return nil })
 			if err := os.MkdirAll(proof.Dir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -270,22 +595,12 @@ func TestWhoamiHonorsAnEndRecordedAfterBinding(t *testing.T) {
 			if beats.Load() != want || !resolver.Lost() {
 				t.Fatalf("whoami sent %d heartbeats, want %d, binding lost = %t", beats.Load(), want, resolver.Lost())
 			}
-			deadline := time.Now().Add(time.Second)
-			for {
-				entries, err := hook.ReadRecentObservations(token, 10)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(entries) > 0 {
-					if len(entries) != 1 || !entries[0].Observed() || !strings.Contains(entries[0].Error, marker) {
-						t.Fatalf("doctor observations = %+v, want %s", entries, marker)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("doctor did not report %s", marker)
-				}
-				time.Sleep(time.Millisecond)
+			entries, err := hook.ReadRecentObservations(token, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || !entries[0].Observed() || !strings.Contains(entries[0].Error, marker) {
+				t.Fatalf("doctor observations = %+v, want %s", entries, marker)
 			}
 		})
 	}

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -65,9 +68,27 @@ type LiveOptions struct {
 	// Timeout limits one client. Zero means the default.
 	Timeout time.Duration
 	Run     func(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error)
+	// prepare, when set, runs once the scratch repository exists and before
+	// the project permission file is written. Tests plant a file the run must leave alone.
+	prepare func(repo string)
 }
 
 const liveTimeout = 3 * time.Minute
+
+// liveWaitDelay bounds the wait for a pipe a descendant keeps open after the
+// client exits or its context is cancelled. Process cleanup is separate.
+const liveWaitDelay = time.Second
+
+// cursorConfigDirName is the scratch directory for cli-config.json.
+// CURSOR_DATA_DIR does not move that file. Measured on cursor-agent 2026.11.22.
+const cursorConfigDirName = "cursor-config"
+
+// liveOwnerOnly protects the scratch directory before the token is written.
+// Mode bits are not owner-only on Windows. Tests replace it.
+var liveOwnerOnly = config.OwnerOnly
+
+// removeLiveDir deletes the scratch directory. Tests replace it.
+var removeLiveDir = os.RemoveAll
 
 // scratchFile is the one file a live run edits.
 const scratchFile = "scratch.txt"
@@ -106,6 +127,25 @@ var liveClients = map[string]liveClient{
 	// the temporary directory, never one of the user's. Without it a headless
 	// cursor-agent prints "Workspace Trust Required" and exits 0 having run
 	// nothing (measured on holzera), so no hook could fire.
+	// That trust does not approve an MCP call. Measured on macOS with
+	// cursor-agent 2026.11.22 in -p: a call without approval is rejected, and
+	// --approve-mcps alone is still rejected for each call. --force would
+	// allow the call and is not passed. The scratch repository gets its own
+	// server name and a permission for that server's whoami only. On Windows
+	// the generic prompt picked plugin-iris-iris's whoami and was denied.
+	// Naming the scratch server in the prompt guides the model's selection.
+	// Global servers and plugins still load and can contact the configured
+	// hub. The project server needs its own approval under CURSOR_DATA_DIR.
+	// On native Windows on 2026-11-30 (ed17d23, cursor-agent 2026.11.22,
+	// SHELL unset), the hook, claim and edit checks passed and doctor found
+	// the scratch approval, but the iris-doctor-<hex> whoami call failed until
+	// timeout: Cursor's Windows print-mode runtime does not load the project
+	// .cursor/mcp.json ("MCP server does not exist"), although mcp enable and
+	// list-tools see it. macOS passed. A measured Cursor limitation (#501).
+	// cli-config.json follows CURSOR_CONFIG_DIR, which doctor sets to its
+	// own scratch directory. The measured Windows run left cli-config.json,
+	// mcp.json, and hooks.json under ~/.cursor untouched. Cursor still writes
+	// its own caches there. Authentication stays in the macOS keychain.
 	integrate.Cursor: {model: "auto", args: func(model, prompt string) []string {
 		return []string{"-p", "--trust", "--model", model, prompt}
 	}},
@@ -158,9 +198,10 @@ func LivePlans(layout integrate.Layout, rows []ClientReport, only string) (plans
 	return plans, skipped
 }
 
-// RunLive runs one client headless in a scratch repository against a hub
-// that exists only for this run, so nothing is written to the configured hub
-// unless the client hides the environment from its hook.
+// RunLive runs one client headless in a scratch repository with a temporary
+// hub. Hooks can still reach the configured hub if the client hides their
+// environment. Cursor still loads its global servers and plugins, which
+// can contact the configured hub.
 func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResult) {
 	res = LiveResult{LivePlan: plan}
 	spec, ok := liveClients[plan.Client]
@@ -173,7 +214,32 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		res.Detail = err.Error()
 		return res
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() {
+		if err := removeLiveDir(dir); err != nil {
+			res.Detail = strings.TrimPrefix(res.Detail+"; could not remove the scratch directory: "+err.Error(), "; ")
+		}
+	}()
+	// The token and the database are created in dir. Protect it first, so a
+	// file does not briefly inherit a wider DACL. Removal can still fail,
+	// and a failure does not prove a descendant has released the token.
+	if err := liveOwnerOnly(dir); err != nil {
+		res.Detail = "scratch setup: " + err.Error()
+		return res
+	}
+	configDir := ""
+	var limits cursorLimits
+	if plan.Client == integrate.Cursor {
+		configDir = filepath.Join(dir, cursorConfigDirName)
+		limits, err = loadCursorLimits()
+		if err != nil {
+			res.Detail = err.Error()
+			return res
+		}
+		if err := writeCursorScratchConfig(dir, limits); err != nil {
+			res.Detail = err.Error()
+			return res
+		}
+	}
 	id, nonce := randomHex(), randomHex()
 	res.Marker = "https://example.invalid/iris-doctor-live/" + id + ".git"
 	repo, h, err := setupScratch(dir, res.Marker)
@@ -182,6 +248,22 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		return res
 	}
 	defer h.close()
+	if opt.prepare != nil {
+		opt.prepare(repo)
+	}
+	var irisExe, cursorServerName string
+	if plan.Client == integrate.Cursor {
+		cursorServerName = "iris-doctor-" + id
+		irisExe, err = cursorIrisPath()
+		if err != nil {
+			res.Detail = "could not find the iris binary, so cursor-agent was not run: " + err.Error()
+			return res
+		}
+		if err := cursorLiveFiles(repo, cursorServerName, irisExe, h.url, h.tokenFile, limits.deny); err != nil {
+			res.Detail = err.Error()
+			return res
+		}
+	}
 	if spec.guard != nil {
 		undo := spec.guard(opt.Layout, repo)
 		defer func() {
@@ -191,8 +273,12 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		}()
 	}
 	env := liveEnv(os.Environ(), h.url, h.tokenFile)
+	if plan.Client == integrate.Cursor {
+		env = setEnv(env, "CURSOR_DATA_DIR", filepath.Join(repo, cursorDataDir))
+		env = setEnv(env, "CURSOR_CONFIG_DIR", configDir)
+	}
 	model := spec.model
-	args := spec.args(model, livePrompt(nonce))
+	args := spec.args(model, livePrompt(nonce, cursorServerName))
 	if opt.Timeout == 0 {
 		opt.Timeout = liveTimeout
 	}
@@ -201,6 +287,13 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		run = execLive
 	}
 	cctx, cancel := context.WithTimeout(ctx, opt.Timeout)
+	if plan.Client == integrate.Cursor {
+		if err := cursorEnableProject(cctx, repo, plan.Binary, filepath.Join(repo, cursorDataDir), configDir, cursorServerName, irisExe, h.url, h.tokenFile, env); err != nil {
+			cancel()
+			res.Detail = err.Error()
+			return res
+		}
+	}
 	out, runErr := run(cctx, repo, env, plan.Binary, args)
 	timedOut := cctx.Err() != nil
 	cancel()
@@ -244,21 +337,27 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	return res
 }
 
-func livePrompt(nonce string) string {
+func livePrompt(nonce, cursorServerName string) string {
+	whoami := "the Iris MCP tool named whoami"
+	if cursorServerName != "" {
+		whoami = "the whoami tool of the MCP server named " + cursorServerName
+	}
 	return "This is an Iris doctor check in a scratch repository. Do exactly two things and nothing else. " +
-		"First, call the Iris MCP tool named whoami and copy the repository_id value it returns into your reply. " +
+		"First, call " + whoami + " and copy the repository_id value it returns into your reply. " +
 		"Second, using your file editing tool, append one line containing exactly " + nonce + " to the end of the file " + scratchFile + " in the current directory, keeping what is there. " +
 		"Do not run shell commands or code to write the file. End your reply with the repository_id."
 }
 
 // inherited are dropped from the client's environment. The hub variables are
-// set again below; the others would bind the scratch session to the session
-// doctor was started from, when that is itself a client.
-var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID"}
+// set again below. The live check needs a repository registration and a claim,
+// so it drops IRIS_EPHEMERAL along with the parent session's identity.
+var inherited = []string{"IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EPHEMERAL", "IRIS_EXECUTION", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "GROK_SESSION_ID"}
 
-// liveEnv points the client, its hook and its MCP server at the scratch hub.
-// Both variables win over client.json, so a client that passes its
-// environment on never reaches the configured hub.
+// liveEnv points the client and its hook at the scratch hub. Both variables
+// win over client.json for a process that keeps its environment. Cursor's
+// stdio MCP server does not keep it: measured on cursor-agent 2026.11.22, a
+// server with no env block sees neither variable. The project mcp.json for
+// that run carries them instead.
 func liveEnv(base []string, url, tokenFile string) []string {
 	env := make([]string, 0, len(base)+2)
 next:
@@ -272,6 +371,146 @@ next:
 		env = append(env, kv)
 	}
 	return append(env, "IRIS_HUB_URL="+url, "IRIS_TOKEN_FILE="+tokenFile)
+}
+
+// setEnv replaces every value of key. The last value is the one the process
+// sees when a key is repeated, and an earlier CURSOR_DATA_DIR must not win.
+func setEnv(base []string, key, value string) []string {
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, key) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, key+"="+value)
+}
+
+// cursorEnableProject runs `cursor-agent mcp enable <name>` so the project
+// server written for this run is approved. Tests replace it.
+var cursorEnableProject = runCursorEnable
+
+// runCursorEnable records the approval under CURSOR_DATA_DIR. It does not
+// pass --approve-mcps or --force. Measured on cursor-agent 2026.11.22:
+// without the approval the server is refused with "has not been approved"
+// and is not started; with the project entry, the approval file is under
+// CURSOR_DATA_DIR and the project command runs. The same command exits 0
+// against a global iris entry and writes no approval there, so a missing
+// file is not success.
+//
+// binary is the path LivePlans resolved and execLive runs. In the native
+// Windows amd64 measurement, Go 1.27.4 ran cursor-agent.cmd for both this
+// command and the agent invocation.
+func runCursorEnable(ctx context.Context, repo, binary, dataDir, configDir, serverName, command, hubURL, tokenFile string, env []string) error {
+	env = setEnv(setEnv(env, "CURSOR_DATA_DIR", dataDir), "CURSOR_CONFIG_DIR", configDir)
+	out, err := execLive(ctx, repo, env, binary, []string{"mcp", "enable", serverName})
+	if err != nil {
+		return errors.New("could not approve the scratch repository's MCP server, so cursor-agent was not run: " + err.Error() + ": " + clip(out))
+	}
+	return cursorProjectApproval(dataDir, repo, serverName, command, hubURL, tokenFile)
+}
+
+// cursorProjectApproval requires the approval cursor-agent writes for this
+// run's project and server. The path is projects/<slug>/mcp-approvals.json
+// inside dataDir. The slug and the id are what cursor-agent 2026.11.22
+// writes: the slug is the physical project path, and the id is <name>- plus
+// the first 16 hex characters of SHA-256 over the JSON object
+// {path, server} with the scratch server's command, args and env.
+// Anchor the read at the scratch repository, the parent of dataDir, so a
+// directory symlink cannot redirect the read outside that repository.
+func cursorProjectApproval(dataDir, repo, serverName, command, hubURL, tokenFile string) error {
+	projectRoot, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return approvalErr(err)
+	}
+	root, err := openDirRoot(filepath.Dir(dataDir))
+	if err != nil {
+		return approvalReadErr(err)
+	}
+	defer func() { _ = root.Close() }()
+	data := filepath.Base(dataDir)
+	projects := filepath.Join(data, "projects")
+	project := filepath.Join(projects, cursorProjectSlug(projectRoot))
+	for _, dir := range []string{data, projects, project} {
+		info, err := root.Lstat(dir)
+		if err != nil {
+			return approvalReadErr(err)
+		}
+		if !info.IsDir() {
+			return approvalErr(fmt.Errorf("%s is not a directory", dir))
+		}
+	}
+	body, err := readRootRegular(root, filepath.Join(project, "mcp-approvals.json"), cursorApprovalMax)
+	if err != nil {
+		return approvalReadErr(err)
+	}
+	var ids []string
+	if json.Unmarshal(body, &ids) != nil {
+		return approvalErr(errors.New("the approval file is not a list of ids"))
+	}
+	want := cursorApprovalID(projectRoot, serverName, command, hubURL, tokenFile)
+	for _, id := range ids {
+		if id == want {
+			return nil
+		}
+	}
+	return approvalErr(fmt.Errorf("the approval does not match the scratch repository's %s server", serverName))
+}
+
+func approvalReadErr(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return approvalErr(errors.New("the approval is not in the scratch data directory"))
+	}
+	return approvalErr(err)
+}
+
+func approvalErr(err error) error {
+	return fmt.Errorf("could not approve the scratch repository's MCP server, so cursor-agent was not run: %w", err)
+}
+
+// cursorProjectSlug is cursor-agent's project directory name: every run of
+// characters outside ASCII letters and digits becomes one hyphen, and the
+// hyphens at either end are removed. Measured on 2026.11.22, the path is the
+// physical one, so /tmp is recorded as private-tmp when /tmp is a symlink.
+func cursorProjectSlug(projectRoot string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range projectRoot {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			dash = false
+			continue
+		}
+		if !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// encoding/json always escapes the two Unicode line separators. Cursor's
+// JSON.stringify leaves them literal. Keep doubled backslashes together so
+// the replacer skips literal strings such as \u2028.
+var cursorJSONSeparators = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
+
+// cursorApprovalID is the id cursor-agent 2026.11.22 writes for one server.
+// JSON.stringify key order is path, then server, then command, args, env.
+// Go's encoding escapes &, < and >; cursor does not, so this encoder does not
+// either. Map keys are sorted, which matches the env object doctor writes.
+func cursorApprovalID(projectRoot, serverName, command, hubURL, tokenFile string) string {
+	doc := struct {
+		Path   string       `json:"path"`
+		Server cursorServer `json:"server"`
+	}{Path: projectRoot, Server: cursorLiveServer(command, hubURL, tokenFile)}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(&doc)
+	wire := cursorJSONSeparators.Replace(strings.TrimSuffix(buf.String(), "\n"))
+	sum := sha256.Sum256([]byte(wire))
+	return serverName + "-" + hex.EncodeToString(sum[:8])
 }
 
 // setupScratch makes the repository and the hub, both inside dir.
@@ -465,7 +704,8 @@ func execLive(ctx context.Context, dir string, env []string, name string, args [
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = closedStdin()
-	return cmd.CombinedOutput()
+	cmd.WaitDelay = liveWaitDelay
+	return combinedLiveOutput(ctx, cmd)
 }
 
 func clip(out []byte) string {

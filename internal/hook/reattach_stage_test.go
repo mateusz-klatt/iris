@@ -60,7 +60,7 @@ func TestSessionsRecallGeneration(t *testing.T) {
 
 func TestBindingProofDamageRecordsTheLocalPath(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
-	s := NewSessions(token)
+	s := NewTestSessions(token, nil, never)
 	if gen, ended, err := s.RecallBindingGeneration("claude", "s"); gen != 0 || ended != 0 || err != nil {
 		t.Fatalf("missing proof: generation %d, ended through %d, %v", gen, ended, err)
 	}
@@ -80,7 +80,7 @@ func TestBindingProofDamageRecordsTheLocalPath(t *testing.T) {
 
 func TestBindingEndMarkerReadErrorRecordsTheLocalPath(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "hub.token")
-	s := NewSessions(token)
+	s := NewTestSessions(token, nil, never)
 	s.memory.Remember("claude", "s", 4)
 	marker := s.memory.name("claude", "s") + ".ended"
 	if err := os.Mkdir(marker, 0o700); err != nil {
@@ -113,22 +113,12 @@ func TestBindingRecallKeepsLiveProofAndEndedThroughSeparate(t *testing.T) {
 
 func assertRecallObservation(t *testing.T, token, want string) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for {
-		notes, err := ReadRecentObservations(token, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(notes) > 0 {
-			if len(notes) != 1 || notes[0].Client != "claude" || notes[0].Event != "bind" || notes[0].Error != want {
-				t.Fatalf("observations: %+v, want %q", notes, want)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("observation %q was not recorded", want)
-		}
-		time.Sleep(time.Millisecond)
+	notes, err := ReadRecentObservations(token, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].Client != "claude" || notes[0].Event != "bind" || notes[0].Error != want {
+		t.Fatalf("observations: %+v, want %q", notes, want)
 	}
 }
 

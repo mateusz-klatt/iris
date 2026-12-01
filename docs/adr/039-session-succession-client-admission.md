@@ -280,6 +280,8 @@ reply, it validates the exact pair and classification and rechecks the current l
 The resolver discards a reply if the binding changed while the request was in flight.
 Lookup-only `whoami` performs no renewal. The MCP handler sends no separate heartbeat.
 
+MCP re-reads the succession setting at reply time for every binding or tool error. A follow-up could limit this read to typed `lost` errors.
+
 ### Hook outcomes under D3
 
 Before every registration request, including SessionStart, registration outside git, a D9

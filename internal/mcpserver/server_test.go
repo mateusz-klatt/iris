@@ -374,7 +374,7 @@ func TestAnExecutionThatCannotBindIsReported(t *testing.T) {
 }
 
 func TestToolErrorHidesNothingButWrapsPlainErrors(t *testing.T) {
-	res := toolError(errors.New("no route"))
+	res := toolError(errors.New("no route"), false)
 	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "unavailable") {
 		t.Fatal(res)
 	}

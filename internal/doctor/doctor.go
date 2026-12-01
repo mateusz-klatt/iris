@@ -468,7 +468,8 @@ func checkClient(ctx context.Context, opt Options, c integrate.Client) (row Clie
 // says nothing about whether the client is protected now.
 const failureWindow = 24 * time.Hour
 
-const cursorClaudeCrossLoadWarning = "warning: Cursor cross-loads the Claude Code plugin. For one project, `agent mcp disable plugin-iris-iris` (~/.cursor/projects/<project>/mcp-disabled.json) is the only control. Iris cannot stop Cursor from spawning the plugin's processes."
+const cursorClaudeHookWarning = "warning: Cursor ran Claude Code hooks. Iris skipped their work and cannot prevent Cursor from launching them."
+const cursorClaudeMCPWarning = "warning: Cursor cross-loads the Claude Code plugin's MCP server. `agent mcp disable plugin-iris-iris` (~/.cursor/projects/<project>/mcp-disabled.json) disables that server for one project. Iris cannot prevent Cursor from launching plugin processes."
 
 // slowLimit is how many over-budget shell reconciliations in failureWindow a client can have
 // before doctor says so. One is a cold cache; many mean changes routinely go unclaimed.
@@ -633,8 +634,13 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			if seen[hook.EndedGenerationRefused]+seen[hook.BindingGenerationRefused] > 0 || otherDamage[row.Client] {
 				row.Detail = joinDetail(row.Detail, "start a new client session to obtain fresh proof. To resume this session, verify the configured hub and its session history before archiving any named file. Keep the end marker while it protects against a backup of the ended session")
 			}
-			if row.Client == integrate.Claude && (seen[binding.ClientMismatchObservation(integrate.Claude, integrate.Cursor)] > 0 || seen["cross-load: ran in a session of cursor"] > 0) {
-				row.Detail = joinDetail(row.Detail, cursorClaudeCrossLoadWarning)
+			if row.Client == integrate.Claude {
+				if seen["cross-load: ran in a session of cursor"] > 0 {
+					row.Detail = joinDetail(row.Detail, cursorClaudeHookWarning)
+				}
+				if seen[binding.ClientMismatchObservation(integrate.Claude, integrate.Cursor)] > 0 {
+					row.Detail = joinDetail(row.Detail, cursorClaudeMCPWarning)
+				}
 			}
 		}
 		if markers := markerDamage[row.Client]; len(markers) > 0 {

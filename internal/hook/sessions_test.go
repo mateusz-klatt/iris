@@ -73,6 +73,53 @@ func TestSessionsBudgetClockIsTheEvidenceDeadline(t *testing.T) {
 	}
 }
 
+func TestSessionsLockPauseObservesAContendedWaiter(t *testing.T) {
+	frozen := time.Unix(1_800_000_000, 0).UTC()
+	paused := make(chan struct{})
+	proceed := make(chan struct{})
+	var pauseOnce sync.Once
+	s := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { return frozen }, nil)
+	s.SetLockPause(func(delay time.Duration) {
+		pauseOnce.Do(func() { close(paused) })
+		<-proceed
+		frozen = frozen.Add(delay)
+	})
+	if err := s.Protect(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.Lock(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(func() {
+		unlock()
+		close(proceed)
+	})
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		release, lockErr := s.Lock(time.Second)
+		if lockErr == nil {
+			release()
+		}
+		done <- lockErr
+	}()
+	select {
+	case <-paused:
+	case err := <-done:
+		t.Fatalf("the waiter finished before pausing on the contended lock: %v", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the waiter acquired the lock while the first hold was open: %v", err)
+	default:
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionsRecordWaitBlocksUntilTheObservationIsWritten(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		testSessionsRecordWaitBlocksUntilTheObservationIsWritten(t)
@@ -346,6 +393,21 @@ func TestSessionsProtectAndLockKeepDirectoryProtectionOutsideTheLock(t *testing.
 	}
 }
 
+const sessionsLockTimeoutTestBudget = 100 * time.Millisecond
+
+func assertSessionsLockTimedOut(t *testing.T, err error, elapsed time.Duration) {
+	t.Helper()
+	minimum := sessionsLockTimeoutTestBudget
+	if runtime.GOOS == "windows" {
+		// The native wait rounds down to milliseconds and may expire a clock tick early.
+		minimum -= 20 * time.Millisecond
+	}
+	maximum := sessionsLockTimeoutTestBudget + 500*time.Millisecond
+	if !errors.Is(err, ErrSessionsLocked) || elapsed < minimum || elapsed > maximum {
+		t.Fatalf("held sessions lock returned %v after %s, want timeout in [%s, %s]", err, elapsed, minimum, maximum)
+	}
+}
+
 func TestSessionsLockSharesTheStableHookLockAndBudget(t *testing.T) {
 	s := newSessions(t)
 	unlock, err := s.Lock(hookLockBudget)
@@ -358,15 +420,13 @@ func TestSessionsLockSharesTheStableHookLockAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	const budget = 10 * time.Millisecond
-	other, err := s.memory.lock(budget)
+	other, err := s.memory.lock(sessionsLockTimeoutTestBudget)
+	elapsed := time.Since(started)
 	if err == nil {
 		other()
 	}
 	unlock()
-	if !errors.Is(err, ErrSessionsLocked) || time.Since(started) < budget {
-		t.Fatalf("a hook ignored the shared lock or its budget: %v", err)
-	}
+	assertSessionsLockTimedOut(t, err, elapsed)
 	// Reverse the callers: an existing hook lock must also hold the exported API off.
 	held, err := s.memory.lock(hookLockBudget)
 	if err != nil {
