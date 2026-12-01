@@ -181,10 +181,8 @@ func TestStage1bClassifiedRepliesAcrossRoutesAndMigratedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS execution_prior`,
-		`ALTER TABLE Execution DROP COLUMN prior_execution_id`,
-		`ALTER TABLE Execution DROP COLUMN creation_source`,
-		`ALTER TABLE Execution DROP COLUMN creation_proof`,
+		removeWorktreeScopeSchema,
+		removeSuccessionProvenanceSchema,
 		`PRAGMA user_version = 28`,
 	} {
 		if _, err := raw.Exec(stmt); err != nil {
@@ -642,10 +640,8 @@ func TestMigratedOrdinaryNullProvenanceTouchAndReconcileSetHookSeen(t *testing.T
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS execution_prior`,
-		`ALTER TABLE Execution DROP COLUMN prior_execution_id`,
-		`ALTER TABLE Execution DROP COLUMN creation_source`,
-		`ALTER TABLE Execution DROP COLUMN creation_proof`,
+		removeWorktreeScopeSchema,
+		removeSuccessionProvenanceSchema,
 		`PRAGMA user_version = 28`,
 	} {
 		if _, err := raw.Exec(stmt); err != nil {

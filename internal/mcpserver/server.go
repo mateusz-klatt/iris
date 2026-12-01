@@ -42,6 +42,8 @@ type Input struct {
 	Fence     int64    `json:"fence,omitempty"`
 	Token     string   `json:"token,omitempty"`
 	All       bool     `json:"all,omitempty"`
+
+	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
 }
 
 // Tool annotations describe what each tool does to the hub, which is the
@@ -119,6 +121,9 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"receipts", "Show what became of a message you sent: each recipient, its repository and its state (pending, inflight, acked or handled), and when it was acked or said handled. For pending or inflight deliveries to non-human recipients, unreachable=true means the recipient has no active Execution now. It cannot predict whether a reply will come; mail stays queued and can be delivered if the agent returns. Acked or handled deliveries never show it. Human recipients never show it: the console can read their mail without a live Execution. Handled is the recipient's word, not a verified fact. Only the sender may ask.", map[string]string{"message_id": "string"}, []string{"message_id"}, reads},
 		{"claim", "Claim an exact path or prefix. Claims are advisory outside mediated actions.", map[string]string{"kind": "string", "path": "string", "repo_wide": "boolean", "ttl_s": "integer", "key": "string"}, []string{"kind", "path"}, writes(false, false)},
 		{"release", "Release a fence or all of this Execution's claims.", map[string]string{"fence": "integer", "token": "string", "all": "boolean"}, nil, writes(true, true)},
+		{"invite_claim_delegate", "Invite a live delegate Execution in this opted-in repository. Keep the release credential private and pass only the invitation to the intended delegate through trusted runner input.", map[string]string{"delegate_execution_id": "string"}, []string{"delegate_execution_id"}, writes(false, false)},
+		{"accept_claim_parent", "Accept a hub-issued invitation for this Execution. The direct parent may then release your automatic claims in repositories with worktree scope.", map[string]string{"token": "string"}, []string{"token"}, writes(false, true)},
+		{"release_delegate_claims", "Release an accepted delegate's automatic claims in opted-in repositories. Use the release credential returned by invite_claim_delegate.", map[string]string{"delegate_execution_id": "string", "token": "string"}, []string{"delegate_execution_id", "token"}, writes(true, true)},
 		{"claims", "List live claims in this repository.", nil, nil, reads},
 		{"watch_ticket", "Get a short-lived single-use attention socket ticket.", nil, nil, writes(false, false)},
 	}
@@ -361,6 +366,16 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		body["fence"] = in.Fence
 		body["token"] = in.Token
 		body["all"] = in.All
+	case "invite_claim_delegate":
+		path = "/v1/claims/delegates/invite"
+		body["delegate_execution_id"] = in.DelegateExecutionID
+	case "accept_claim_parent":
+		path = "/v1/claims/delegates/accept"
+		body["token"] = in.Token
+	case "release_delegate_claims":
+		path = "/v1/claims/delegates/release"
+		body["delegate_execution_id"] = in.DelegateExecutionID
+		body["token"] = in.Token
 	case "ack":
 		// An empty id would build /v1/deliveries//ack, which the hub can only call an unknown route.
 		if strings.TrimSpace(in.Delivery) == "" {

@@ -26,7 +26,7 @@ import {
   type WatchStatus,
 } from "./api";
 import { DeliveryProblems } from "./DeliveryProblems";
-import { ClaimsPanel } from "./ClaimsPanel";
+import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
 import { DraftBody, DraftReview } from "./DraftReview";
 import { RecipientPicker } from "./RecipientPicker";
 import { useReview } from "./review";
@@ -1357,7 +1357,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {visibleProjects.map((repository) => (
                         <tr key={repository.id}>
                           <th scope="row">{repository.name}{projectNameCounts.get(repository.name) !== 1 ? <> · <code>{repository.id}</code></> : null}</th>
-                          <td><details className="repository-details"><summary>{t("console.aliases")}</summary><code>{repository.id}</code><ul>{repository.aliases.map((alias) => <li key={alias}>{alias}</li>)}</ul></details></td>
+                          <td>
+                            <ClaimScopeLine scope={repository.claim_auto_scope} />
+                            <details className="repository-details"><summary>{t("console.aliases")}</summary><code>{repository.id}</code><ul>{repository.aliases.map((alias) => <li key={alias}>{alias}</li>)}</ul></details>
+                          </td>
                         </tr>
                       ))}
                     </tbody>

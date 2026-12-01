@@ -183,8 +183,11 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 	want := map[string]hint{
 		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true},
 		"inbox": {}, "send": {}, "claim": {}, "watch_ticket": {},
-		"ack":     {idempotent: true},
-		"release": {destructive: true, idempotent: true},
+		"ack":                     {idempotent: true},
+		"release":                 {destructive: true, idempotent: true},
+		"invite_claim_delegate":   {},
+		"accept_claim_parent":     {idempotent: true},
+		"release_delegate_claims": {destructive: true, idempotent: true},
 	}
 	for _, tool := range list.Tools {
 		a := tool.Annotations
@@ -243,6 +246,9 @@ func TestToolsReachTheirRoutes(t *testing.T) {
 		{"send", map[string]any{"to": []string{"a"}, "body": "b", "key": "k"}, "POST", "/v1/messages", "key", "k"},
 		{"claim", map[string]any{"kind": "exact", "path": "p", "key": "k", "ttl_s": 9}, "POST", "/v1/claims", "ttl_s", float64(9)},
 		{"release", map[string]any{"fence": 7, "token": "t"}, "POST", "/v1/claims/release", "fence", float64(7)},
+		{"invite_claim_delegate", map[string]any{"delegate_execution_id": "child"}, "POST", "/v1/claims/delegates/invite", "delegate_execution_id", "child"},
+		{"accept_claim_parent", map[string]any{"token": "invitation"}, "POST", "/v1/claims/delegates/accept", "token", "invitation"},
+		{"release_delegate_claims", map[string]any{"delegate_execution_id": "child", "token": "credential"}, "POST", "/v1/claims/delegates/release", "delegate_execution_id", "child"},
 		{"ack", map[string]any{"delivery_id": "a/b", "attempt": 2}, "POST", "/v1/deliveries/a%2Fb/ack", "attempt", float64(2)},
 		{"ack", map[string]any{"delivery_id": "d", "handled": true}, "POST", "/v1/deliveries/d/ack", "handled", true},
 		{"receipts", map[string]any{"message_id": "ms/1"}, "GET", "/v1/messages/ms%2F1/status?execution_id=ex", "", nil},

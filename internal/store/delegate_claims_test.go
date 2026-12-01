@@ -1,0 +1,255 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+)
+
+func setDelegateClaimScope(t *testing.T, s *Store, repo, scope string) {
+	t.Helper()
+	call(t, s, "policy", Request{RepositoryID: repo, ClaimAutoScope: scope})
+}
+
+func delegateClaimInvitation(t *testing.T, s *Store, parent, delegate Request) (Request, Request) {
+	t.Helper()
+	parent.DelegateExecutionID = delegate.ExecutionID
+	result := call(t, s, "delegate_invite", parent)
+	parent.Token = result["release_credential"].(string)
+	delegate.Token = result["invitation"].(string)
+	if result["expires_at"] == nil || parent.Token == delegate.Token {
+		t.Fatalf("expected distinct invitation and release credentials")
+	}
+	return parent, delegate
+}
+
+func TestDelegateReleaseRequiresAnAcceptedExactParentAndCredential(t *testing.T) {
+	s, clock, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	other, _ := session(t, s, 3)
+	foreign, _ := register(t, s, "foreign", "/foreign", frontendRemote, "foreign")
+	repo := info["repository_id"].(string)
+	request := parent
+	request.DelegateExecutionID = delegate.ExecutionID
+	expectError(t, s, "delegate_invite", request, "forbidden")
+	setDelegateClaimScope(t, s, repo, "worktree")
+	expectError(t, s, "delegate_invite", parent, "bad_request")
+	wrongGen := request
+	wrongGen.Generation++
+	expectError(t, s, "delegate_invite", wrongGen, "lost")
+	for _, target := range []struct{ id, code string }{
+		{parent.ExecutionID, "bad_request"},
+		{"missing", "lost"},
+		{foreign.ExecutionID, "forbidden"},
+	} {
+		request.DelegateExecutionID = target.id
+		expectError(t, s, "delegate_invite", request, target.code)
+	}
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "touch", touchRequest(delegate, "edit", "owned"))
+	expectError(t, s, "delegate_release", release, "forbidden")
+	forged := accept
+	forged.Token = parent.ExecutionID
+	expectError(t, s, "delegate_accept", forged, "forbidden")
+	forged = other
+	forged.Token = accept.Token
+	expectError(t, s, "delegate_accept", forged, "forbidden")
+	forged = accept
+	forged.Token = release.Token
+	expectError(t, s, "delegate_accept", forged, "forbidden")
+	clock.advance(claimInvitationLifetime)
+	expectError(t, s, "delegate_accept", accept, "forbidden")
+	release, accept = delegateClaimInvitation(t, s, parent, delegate)
+	setDelegateClaimScope(t, s, repo, "repository")
+	expectError(t, s, "delegate_accept", accept, "forbidden")
+	setDelegateClaimScope(t, s, repo, "worktree")
+	if got := call(t, s, "delegate_accept", accept); got["parent_execution_id"] != parent.ExecutionID {
+		t.Fatalf("accepted link = %v", got)
+	}
+	call(t, s, "delegate_accept", accept)
+	request = release
+	expectError(t, s, "delegate_invite", request, "conflict")
+	_, rivalAccept := delegateClaimInvitation(t, s, other, delegate)
+	expectError(t, s, "delegate_accept", rivalAccept, "conflict")
+
+	forged = release
+	forged.ExecutionID, forged.Generation = other.ExecutionID, other.Generation
+	expectError(t, s, "delegate_release", forged, "forbidden")
+	forged = release
+	forged.Token = accept.Token
+	expectError(t, s, "delegate_release", forged, "forbidden")
+	setDelegateClaimScope(t, s, repo, "repository")
+	expectError(t, s, "delegate_release", release, "forbidden")
+	setDelegateClaimScope(t, s, repo, "worktree")
+
+	if got := call(t, s, "claims", Request{RepositoryID: repo})["claims"].([]map[string]any); len(got) != 1 || got[0]["path"] != "owned" {
+		t.Fatalf("failed releases changed delegate claims: %v", got)
+	}
+	call(t, s, "end", parent)
+	expectError(t, s, "delegate_release", release, "lost")
+	expectError(t, s, "delegate_accept", accept, "lost")
+	replacement, _ := session(t, s, 1)
+	if replacement.ExecutionID == parent.ExecutionID || replacement.Generation <= parent.Generation {
+		t.Fatal("the replacement should have a new Execution and generation")
+	}
+	replacement.DelegateExecutionID, replacement.Token = delegate.ExecutionID, release.Token
+	expectError(t, s, "delegate_release", replacement, "forbidden")
+	if got := call(t, s, "claims", Request{RepositoryID: repo})["claims"].([]map[string]any); len(got) != 1 {
+		t.Fatalf("ending the parent released delegate claims: %v", got)
+	}
+}
+
+func TestParentReleaseSurvivesRestartAndPreservesOtherClaims(t *testing.T) {
+	s, clock, file := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	waiter, _ := session(t, s, 3)
+	_, subRepo := register(t, s, "sub", "/src/frontend", frontendRemote, "frontend-root")
+	repo := info["repository_id"].(string)
+	setDelegateClaimScope(t, s, repo, "worktree")
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	call(t, s, "touch", touchRequest(delegate, "edit", "released"))
+	call(t, s, "touch", touchRequest(parent, "edit-other", "other-owner"))
+	call(t, s, "claim", claimRequest(delegate, "explicit", "explicit", "exact"))
+	call(t, s, "touch_files", filesTouch(delegate, "file-owning-default", submodule("default-repo")))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(file, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	expectError(t, s, "delegate_release", release, "lost")
+	parent.Source, delegate.Source, waiter.Source = "shim", "shim", "shim"
+	call(t, s, "heartbeat", parent)
+	call(t, s, "heartbeat", waiter)
+	if got := call(t, s, "touch", touchRequest(waiter, "blocked", "released")); got["action"] != "deny" {
+		t.Fatalf("recovering delegate did not block before release: %v", got)
+	}
+	call(t, s, "delegate_release", release)
+	call(t, s, "delegate_release", release)
+	requireFreedDelegateClaim(t, s, waiter)
+	if got := call(t, s, "touch", touchRequest(waiter, "retry", "released")); got["action"] != "allow" {
+		t.Fatalf("claim still blocks after release: %v", got)
+	}
+	for id, want := range map[string][]string{repo: {"explicit", "other-owner", "released"}, subRepo: {"default-repo"}} {
+		claims := call(t, s, "claims", Request{RepositoryID: id})["claims"].([]map[string]any)
+		got := []string{}
+		for _, claim := range claims {
+			got = append(got, claim["path"].(string))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("remaining claims in %s = %v, want %v", id, got, want)
+		}
+	}
+	call(t, s, "heartbeat", delegate)
+	call(t, s, "end", delegate)
+	expectError(t, s, "delegate_release", release, "forbidden")
+}
+
+func requireFreedDelegateClaim(t *testing.T, s *Store, waiter Request) {
+	t.Helper()
+	events := call(t, s, "events", waiter)["events"].([]map[string]any)
+	n := 0
+	for _, event := range events {
+		if event["kind"] == "claim_available" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("expected one waiter wake, got %d in %v", n, events)
+	}
+}
+
+func TestDelegateClaimTransactionRollsBackOnStorageFailure(t *testing.T) {
+	for _, op := range []string{"delegate_invite", "delegate_accept", "delegate_release"} {
+		t.Run(op, func(t *testing.T) {
+			s, _, file := testStore(t)
+			parent, info := session(t, s, 1)
+			delegate, _ := session(t, s, 2)
+			waiter, _ := session(t, s, 3)
+			setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+			request := parent
+			request.DelegateExecutionID = delegate.ExecutionID
+			if op != "delegate_invite" {
+				release, accept := delegateClaimInvitation(t, s, parent, delegate)
+				request = accept
+				if op == "delegate_release" {
+					call(t, s, "delegate_accept", accept)
+					call(t, s, "touch", touchRequest(delegate, "edit", "held"))
+					call(t, s, "touch", touchRequest(waiter, "wait", "held"))
+					request = release
+				}
+			}
+			snapshot := func() string {
+				var links string
+				if err := s.db.QueryRow("SELECT COALESCE(GROUP_CONCAT(invitation_hash || ':' || release_hash || ':' || accepted), '') FROM ClaimDelegation").Scan(&links); err != nil {
+					t.Fatal(err)
+				}
+				return links + databaseState(t, s)
+			}
+			f := installFaultDriver(t, s, file)
+			before := snapshot()
+			f.trace = nil
+			f.discover = true
+			if _, err := s.Call(context.Background(), op, request); !errors.Is(err, errStorageFault) {
+				t.Fatalf("discovery = %v", err)
+			}
+			trace := append([]string(nil), f.trace...)
+			f.discover = false
+			for i, stmt := range trace {
+				f.count, f.at = 0, i+1
+				_, err := s.Call(context.Background(), op, request)
+				f.at = 0
+				if !errors.Is(err, errStorageFault) || snapshot() != before {
+					t.Fatalf("fault in %q returned %v or changed committed state", stmt, err)
+				}
+			}
+			call(t, s, op, request)
+			if snapshot() == before {
+				t.Fatal("retry never committed")
+			}
+		})
+	}
+}
+
+func TestDelegateInvitationCannotFollowARepositoryChange(t *testing.T) {
+	s, _, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	_, different := register(t, s, "different", "/different", frontendRemote, "different")
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	_, accept := delegateClaimInvitation(t, s, parent, delegate)
+
+	// The repository can change independently of an invitation. Losing that shared
+	// context must not grant release in the newly joined repository.
+	if _, err := s.db.Exec("UPDATE Execution SET repository_id=? WHERE id=?", different, parent.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, s, "delegate_accept", accept, "forbidden")
+}
+
+func TestClaimDelegationRetentionRemovesEndpointCredentials(t *testing.T) {
+	s, clock, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	_, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	call(t, s, "end", parent)
+	call(t, s, "end", delegate)
+	clock.advance(31 * 24 * time.Hour)
+	if _, err := s.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM ClaimDelegation").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("retained %d credentials, err = %v", n, err)
+	}
+}

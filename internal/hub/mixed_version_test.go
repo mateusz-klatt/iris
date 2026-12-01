@@ -308,6 +308,23 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, stmt := range []string{
+			// Keep this fixture at schema 28 as later migrations add claim metadata.
+			`DROP TABLE IF EXISTS ClaimDelegation`,
+			`DROP TRIGGER console_revision_claim_update`,
+			`ALTER TABLE Repository DROP COLUMN auto_claim_scope`,
+			`ALTER TABLE Execution DROP COLUMN worktree_key`,
+			`ALTER TABLE Claim DROP COLUMN worktree_key`,
+			`ALTER TABLE Claim DROP COLUMN worktree_path`,
+			`ALTER TABLE Claim DROP COLUMN branch`,
+			`ALTER TABLE Waiter DROP COLUMN worktree_key`,
+			`ALTER TABLE Event DROP COLUMN worktree_key`,
+			`ALTER TABLE Event DROP COLUMN repository_id`,
+			`DROP TABLE WorktreeIdentity`,
+			`CREATE TRIGGER console_revision_claim_update AFTER UPDATE OF execution_id,repository_id,kind,path,origin,revoked_ms ON Claim
+			 WHEN OLD.execution_id IS NOT NEW.execution_id OR OLD.repository_id IS NOT NEW.repository_id OR OLD.kind IS NOT NEW.kind OR OLD.path IS NOT NEW.path OR OLD.origin IS NOT NEW.origin OR OLD.revoked_ms IS NOT NEW.revoked_ms BEGIN
+			  INSERT INTO ConsoleRepositoryChange SELECT OLD.repository_id UNION SELECT NEW.repository_id;
+			 END`,
+			`DROP INDEX IF EXISTS execution_process_hook`,
 			`DROP INDEX IF EXISTS execution_prior`,
 			`ALTER TABLE Execution DROP COLUMN prior_execution_id`,
 			`ALTER TABLE Execution DROP COLUMN creation_source`,
