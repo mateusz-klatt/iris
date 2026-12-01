@@ -153,6 +153,106 @@ func TestParentReleaseSurvivesRestartAndPreservesOtherClaims(t *testing.T) {
 	expectError(t, s, "delegate_release", release, "forbidden")
 }
 
+func TestParentReleaseExpiresWithDelegateLease(t *testing.T) {
+	s, clock, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	delegate.Source = "shim"
+	lease := time.Duration(call(t, s, "heartbeat", delegate)["lease_ms"].(int64)) * time.Millisecond
+	clock.advance(lease - time.Millisecond)
+	call(t, s, "delegate_release", release)
+	clock.advance(time.Millisecond)
+
+	// No SessionEnd or background sweep has run. Release must apply lease expiry itself.
+	expectError(t, s, "delegate_release", release, "forbidden")
+	call(t, s, "validate", parent)
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 1 {
+		t.Fatalf("lease expiry test needs the old credential to remain persisted, got %d links", got)
+	}
+}
+
+func TestParentReleaseDoesNotTransferToSuccessorGeneration(t *testing.T) {
+	s, clock, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	repo := info["repository_id"].(string)
+	setDelegateClaimScope(t, s, repo, "worktree")
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	parent.Source = "shim"
+	lease := time.Duration(call(t, s, "heartbeat", parent)["lease_ms"].(int64)) * time.Millisecond
+	call(t, s, "touch", touchRequest(delegate, "edit", "owned"))
+	clock.advance(lease)
+	successor, _ := session(t, s, 1)
+	if successor.ExecutionID == parent.ExecutionID || successor.Generation != parent.Generation+1 {
+		t.Fatalf("parent generation did not advance: old = %+v, new = %+v", parent, successor)
+	}
+
+	expectError(t, s, "delegate_release", release, "lost")
+	successor.DelegateExecutionID, successor.Token = delegate.ExecutionID, release.Token
+	expectError(t, s, "delegate_release", successor, "forbidden")
+	if claims := call(t, s, "claims", Request{RepositoryID: repo})["claims"].([]map[string]any); len(claims) != 1 || claims[0]["path"] != "owned" {
+		t.Fatalf("parent replacement released delegate claims: %v", claims)
+	}
+}
+
+func countDelegateLinks(t *testing.T, s *Store, delegateID string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM ClaimDelegation WHERE delegate_execution_id=?", delegateID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSessionEndRevokesOnlyTheExactDelegatesCredentials(t *testing.T) {
+	s, _, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	otherParent, _ := session(t, s, 3)
+	otherDelegate, _ := session(t, s, 4)
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	delegateClaimInvitation(t, s, otherParent, delegate)
+	otherRelease, otherAccept := delegateClaimInvitation(t, s, parent, otherDelegate)
+	call(t, s, "delegate_accept", otherAccept)
+
+	staleEnd := delegate
+	staleEnd.Generation++
+	expectError(t, s, "end", staleEnd, "lost")
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 2 {
+		t.Fatalf("wrong generation removed links, got %d", got)
+	}
+	call(t, s, "end", delegate)
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 0 {
+		t.Fatalf("SessionEnd retained %d accepted or pending links", got)
+	}
+	expectError(t, s, "delegate_release", release, "forbidden")
+	call(t, s, "delegate_release", otherRelease)
+}
+
+func TestSessionEndRetryRevokesCredentialLeftByAnOlderHub(t *testing.T) {
+	s, _, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	// Before explicit revocation an end retained the link despite marking the delegate ended.
+	if _, err := s.db.Exec("UPDATE Execution SET state='ended' WHERE id=?", delegate.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, s, "delegate_release", release, "forbidden")
+	call(t, s, "end", delegate)
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 0 {
+		t.Fatalf("end retry retained %d legacy links", got)
+	}
+}
+
 func requireFreedDelegateClaim(t *testing.T, s *Store, waiter Request) {
 	t.Helper()
 	events := call(t, s, "events", waiter)["events"].([]map[string]any)
@@ -168,7 +268,7 @@ func requireFreedDelegateClaim(t *testing.T, s *Store, waiter Request) {
 }
 
 func TestDelegateClaimTransactionRollsBackOnStorageFailure(t *testing.T) {
-	for _, op := range []string{"delegate_invite", "delegate_accept", "delegate_release"} {
+	for _, op := range []string{"delegate_invite", "delegate_accept", "delegate_release", "end"} {
 		t.Run(op, func(t *testing.T) {
 			s, _, file := testStore(t)
 			parent, info := session(t, s, 1)
@@ -180,11 +280,14 @@ func TestDelegateClaimTransactionRollsBackOnStorageFailure(t *testing.T) {
 			if op != "delegate_invite" {
 				release, accept := delegateClaimInvitation(t, s, parent, delegate)
 				request = accept
-				if op == "delegate_release" {
+				if op != "delegate_accept" {
 					call(t, s, "delegate_accept", accept)
 					call(t, s, "touch", touchRequest(delegate, "edit", "held"))
 					call(t, s, "touch", touchRequest(waiter, "wait", "held"))
 					request = release
+					if op == "end" {
+						request = delegate
+					}
 				}
 			}
 			snapshot := func() string {
@@ -242,9 +345,11 @@ func TestClaimDelegationRetentionRemovesEndpointCredentials(t *testing.T) {
 	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
 	_, accept := delegateClaimInvitation(t, s, parent, delegate)
 	call(t, s, "delegate_accept", accept)
-	call(t, s, "end", parent)
-	call(t, s, "end", delegate)
 	clock.advance(31 * 24 * time.Hour)
+	call(t, s, "expire", Request{})
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 1 {
+		t.Fatalf("retention test needs a persisted link, got %d", got)
+	}
 	if _, err := s.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}

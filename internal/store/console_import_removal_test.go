@@ -44,10 +44,11 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 			t.Fatal(err)
 		}
 	}
-	// Today's claim paths also use the additive columns. Preserve the fixture's
-	// original trigger and user_version while populating its rows.
+	// Today's claim and end paths also use the additive columns and delegation table.
+	// Preserve the fixture's original trigger and user_version while populating its rows.
 	columns, _, _ := strings.Cut(worktreeScopeSchema, "DROP TRIGGER console_revision_claim_update;")
-	if _, err = db.Exec(columns); err != nil {
+	delegations, _, _ := strings.Cut(claimDelegationSchema, "PRAGMA user_version=")
+	if _, err = db.Exec(columns + delegations); err != nil {
 		t.Fatal(err)
 	}
 	stream := newStreamID()

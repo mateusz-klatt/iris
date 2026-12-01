@@ -13,6 +13,18 @@ func TestSessionEndReleasesDelegateAutoClaimsAndWakesTheWaiter(t *testing.T) {
 	request(t, server, http.MethodPost, "/v1/admin/policy", map[string]any{
 		"repository_id": repo, "claim_auto_scope": "worktree",
 	}, http.StatusOK)
+	const routes = "/v1/claims/delegates/"
+	release := authority(parent)
+	release["delegate_execution_id"] = delegate["execution_id"]
+	invitation := request(t, server, http.MethodPost, routes+"invite", release, http.StatusOK)
+	accept := authority(delegate)
+	accept["token"] = invitation["invitation"]
+	request(t, server, http.MethodPost, routes+"accept", accept, http.StatusOK)
+	release["token"] = invitation["release_credential"]
+	if got := request(t, server, http.MethodPost, routes+"release", release, http.StatusOK); got == nil || len(got) != 0 {
+		t.Fatalf("live release must return an empty JSON object, got %v", got)
+	}
+
 	dirty := authority(delegate)
 	dirty["tool_call_id"], dirty["paths"] = "edit", []string{"edited.go"}
 	if got := request(t, server, http.MethodPost, "/v1/claims/touch", dirty, http.StatusOK); got["action"] != "allow" {
@@ -33,8 +45,16 @@ func TestSessionEndReleasesDelegateAutoClaimsAndWakesTheWaiter(t *testing.T) {
 	if live := request(t, server, http.MethodGet, list, nil, http.StatusOK)["claims"].([]any); len(live) != 2 {
 		t.Fatalf("wrong generation changed the active claims: %v", live)
 	}
-	request(t, server, http.MethodPost, end, authority(delegate), http.StatusOK)
-	request(t, server, http.MethodPost, end, authority(delegate), http.StatusOK)
+	// Older hooks put the Execution ID only in the URL and send no delegation fields.
+	legacyEnd := map[string]any{"generation": delegate["generation"]}
+	if got := request(t, server, http.MethodPost, end, legacyEnd, http.StatusOK); got == nil || len(got) != 0 {
+		t.Fatalf("legacy SessionEnd must return an empty JSON object, got %v", got)
+	}
+	stale := request(t, server, http.MethodPost, routes+"release", release, http.StatusForbidden)
+	if detail, ok := stale["error"].(map[string]any); !ok || detail["code"] != "forbidden" {
+		t.Fatalf("stale release did not return forbidden: %v", stale)
+	}
+	request(t, server, http.MethodPost, end, legacyEnd, http.StatusOK)
 	if live := request(t, server, http.MethodGet, list, nil, http.StatusOK)["claims"].([]any); len(live) != 1 || live[0].(map[string]any)["path"] != "parent.go" {
 		t.Fatalf("SessionEnd did not release only the ended delegate's claims: %v", live)
 	}

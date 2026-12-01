@@ -449,17 +449,24 @@ The parent keeps the release credential and shares only the invitation through t
 input. A pending invitation expires after five minutes. The delegate accepts from its own live
 Execution. Only the accepted direct parent with that pair's release credential may release. The
 hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
-policy. A new Execution needs its own invitation. An accepted link survives a hub restart within
-the normal Execution recovery window.
+policy. At release, the hub requires the delegate's Execution to be active and the exact parent
+Execution and generation to be live. A successor generation needs a new invitation. An accepted
+link survives a hub restart within the normal Execution recovery window, which counts the
+recovering delegate as active.
 
 Release revokes the delegate's automatic claims in currently opted-in owning repositories and
 wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
 `invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
-the caller's IDs from its usual binding. An older hub reports `not_found` for the added routes.
+the caller's IDs from its usual binding. The hub accepts a valid owner or named host bearer from
+any host that can reach it, subject to the exact Execution and release credential checks. Clients
+that already support delegate release get explicit SessionEnd revocation from an updated hub.
+A hub with the original delegate release implementation retains the authorization record at
+SessionEnd and checks Execution liveness at use. A hub predating the routes reports `not_found`.
 
-An exact `POST /v1/executions/{id}/end` revokes the ended Execution's claims and wakes its waiters
-in the same transaction. The guard only checks staged paths. A separate commit-driven release
-requires reliable observation of the commit, checkout and owning Execution, and is deferred.
+An exact `POST /v1/executions/{id}/end` revokes the ended Execution's claims and parent-release
+credential and wakes eligible waiters in the same transaction. The guard only checks staged paths.
+A separate commit-driven release requires reliable observation of the commit, checkout and owning
+Execution, and is deferred.
 
 ## Messages
 
