@@ -35,7 +35,7 @@ func TestSessionTextListsActivePeersAndCountsTheRest(t *testing.T) {
 		"- a-peer (codex, active, branch -)\n" +
 		"Inactive agents not shown: 4. Use the peers tool.\n" +
 		"Claims:\n" +
-		"- src/a.go held by codex-host (auto) until no expiry\n" +
+		"- src/a.go held by codex-host (auto). The claim has no fixed expiry and may end if the holder stops renewing.\n" +
 		contextTail
 	if text != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", text, want)
