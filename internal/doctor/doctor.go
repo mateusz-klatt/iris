@@ -216,7 +216,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		res.HubDetail = joinDetail(res.HubDetail, "failure log: "+err.Error())
 	}
 	for i := range res.Report.Clients {
-		applyVersion(&res.Report.Clients[i])
+		row := &res.Report.Clients[i]
+		applyVersion(row)
+		applyCursorExecutorObservation(row, opt.Layout)
 	}
 	res.Guard = guardLine(ctx, opt.Dir)
 	res.LineEndings = lineEndingsLine(ctx, opt.Dir)

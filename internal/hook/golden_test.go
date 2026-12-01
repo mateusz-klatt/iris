@@ -240,7 +240,7 @@ func argvEvent(client, file string) string {
 		}
 		// claude-plugin-SessionStart.json is the --event the cross-loaded command
 		// was given. The payload's own hook_event_name is Cursor's sessionStart.
-		return strings.TrimPrefix(name, "claude-plugin-")
+		return strings.TrimSuffix(strings.TrimPrefix(name, "claude-plugin-"), "-windows")
 	default:
 		if i := strings.IndexByte(name, '-'); i > 0 {
 			return name[:i]
@@ -399,6 +399,7 @@ var fixtureWant = map[string]decoded{
 	"cursor/postToolUse.json":          {kind: KindPostTool, session: cursorSession, cwd: proj, tool: "Read", class: ClassRead, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
 	"cursor/postToolUseFailure.json":   {kind: KindPostToolFailure, session: cursorSession, cwd: proj, tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
 	"cursor/preToolUse.json":           {kind: KindPreTool, session: cursorSession, cwd: proj, tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/fixtures/deny-target.txt"}, call: cursorSession},
+	"cursor/preToolUse-windows.json":   {kind: KindPreTool, session: "2c8ca987-d68f-4bb5-a4f1-897026e2bf7b", cwd: `C:\Users\user\projects\iris-hook-probe`, tool: "Write", class: ClassEdit, paths: []string{`C:\Users\user\projects\iris-hook-probe\pshard.txt`}, call: "call-16e6d7d5-9b6e-408e-9594-1e8bf7ef1404-0\nfc_b4788040-a840-4dc8-b90c-bd31dab5321b_0"},
 	"cursor/sessionEnd.json":           {kind: KindSessionEnd, session: cursorSession, cwd: proj},
 	"cursor/sessionStart.json":         {kind: KindSessionStart, session: cursorSession, cwd: proj},
 	// cursor-agent 2026.11.22-e9042b2, Iris Claude plugin hook. See claude-plugin-README.md.

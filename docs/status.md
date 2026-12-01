@@ -85,6 +85,12 @@ Against the production hub, over TLS:
 
 ## Measured behaviour
 
+- **Cursor Agent 2026.11.22-e9042b2 on Windows 11.** The installed `&` command registered a
+  session and claimed an edit with Cursor's default PowerShell executor. A Git Bash shell hint
+  makes Cursor send its PowerShell bootstrap to Bash, which fails before starting the configured
+  hook. Doctor reports the hints it observes and clears them for its own live Cursor launch.
+  The IDE was absent.
+  [Windows hook measurements](research/clients/cursor-windows-hooks-2026-11-30.md)
 - **Cursor Agent 2026.11.22-e9042b2 (batch A).** On 2026-11-27, `claude-laptop-iris` (Intel macOS,
   `darwin/amd64`) ran Iris 0.1.17. The session registered, mail sent while idle started no turn,
   and the pre-edit hook refused an edit to a claimed file. The next prompted turn received no
