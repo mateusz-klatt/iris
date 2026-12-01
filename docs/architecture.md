@@ -93,9 +93,11 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 4. Non-mutating tools return without touching the network.
 5. Outside a git worktree the hook registers, renews, tells attention and ends the session on
    the outside route, and an edit or a shell command there makes no request and takes no claim
-   (ADR 034). The hook follows this same path in a checkout when `IRIS_EPHEMERAL=1` is set (D14).
-   A hub without that route gets nothing, as before. `iris doctor`'s canary, which runs in an
-   empty directory, reaches no hub.
+   (ADR 034). When an Antigravity hook payload supplies no usable workspace path, it takes that
+   same outside route and sends its validated absolute hook process directory as metadata only, so
+   the process directory never selects a repository or takes claims. The hook follows this same
+   path in a checkout when `IRIS_EPHEMERAL=1` is set (D14). A hub without that route gets nothing,
+   as before. `iris doctor`'s canary, which runs in an empty directory, reaches no hub.
 6. Every fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
    content, and `iris doctor` reports it. Recording runs under a 50 ms post-deadline budget (with
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives

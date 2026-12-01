@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,6 +70,16 @@ func TestAntigravityEmptyOrMissingWorkspaceRegistersOutsideAndNeverClaims(t *tes
 			workspaceFragment: `,"workspacePaths":[""]`,
 			sessionID:         "agy-blank-ws",
 			useDefaultGetwd:   true,
+		},
+		{
+			name:              "whitespace workspacePaths entry in git process dir",
+			workspaceFragment: `,"workspacePaths":["  "]`,
+			sessionID:         "agy-space-ws",
+		},
+		{
+			name:              "relative workspacePaths entries in git process dir",
+			workspaceFragment: `,"workspacePaths":["relative/dir","."]`,
+			sessionID:         "agy-rel-ws",
 		},
 	}
 
@@ -336,6 +347,11 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	missingDir := filepath.Join(fileDir, "does-not-exist")
+	_, missingStatErr := os.Stat(missingDir)
+	var missingErrno syscall.Errno
+	if !errors.As(missingStatErr, &missingErrno) {
+		t.Fatalf("expected os.Stat(%q) to wrap a syscall.Errno, got %v", missingDir, missingStatErr)
+	}
 
 	cases := []struct {
 		name        string
@@ -346,33 +362,33 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 	}{
 		{
 			name:        "getwd error fails open",
-			getwd:       func() (string, error) { return "", os.ErrPermission },
+			getwd:       func() (string, error) { return "", errors.New("secret /private/path") },
 			wantHubCall: 0,
-			wantErr:     failureText(os.ErrPermission),
+			wantErr:     "dependency failure (*errors.errorString)",
 		},
 		{
 			name:        "relative process dir rejected and fails open",
 			getwd:       func() (string, error) { return filepath.Join("relative", "dir"), nil },
 			wantHubCall: 0,
-			wantErr:     string(failBadProcessDir),
+			wantErr:     "hook process directory is not an absolute directory",
 		},
 		{
 			name:        "empty process dir rejected and fails open",
 			getwd:       func() (string, error) { return "", nil },
 			wantHubCall: 0,
-			wantErr:     string(failBadProcessDir),
+			wantErr:     "hook process directory is not an absolute directory",
 		},
 		{
 			name:        "missing process dir fails open",
 			getwd:       func() (string, error) { return missingDir, nil },
 			wantHubCall: 0,
-			wantErr:     failureText(&os.PathError{Op: "stat", Path: missingDir, Err: os.ErrNotExist}),
+			wantErr:     missingErrno.Error(),
 		},
 		{
 			name:        "non-directory process path fails open",
 			getwd:       func() (string, error) { return regularFile, nil },
 			wantHubCall: 0,
-			wantErr:     string(failBadProcessDir),
+			wantErr:     "hook process directory is not an absolute directory",
 		},
 		{
 			name:        "hub error on outside route fails open",
@@ -413,12 +429,11 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 			if failures[0].Stage != "session" || failures[0].Client != "antigravity" {
 				t.Fatalf("unexpected failure metadata: %+v", failures[0])
 			}
-			if tc.name == "missing process dir fails open" {
-				if failures[0].Error == "" || strings.Contains(failures[0].Error, missingDir) {
-					t.Fatalf("missing dir failure should be non-empty and path-free, got %q", failures[0].Error)
-				}
-			} else if failures[0].Error != tc.wantErr {
+			if failures[0].Error != tc.wantErr {
 				t.Fatalf("failure error = %q, want %q", failures[0].Error, tc.wantErr)
+			}
+			if strings.Contains(failures[0].Error, missingDir) || strings.Contains(failures[0].Error, "/private/path") {
+				t.Fatalf("failure leaked path details: %q", failures[0].Error)
 			}
 		})
 	}
@@ -435,12 +450,12 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 			return hubclient.SessionResponse{}, nil
 		}},
 		Find:     notRepo,
-		Getwd:    func() (string, error) { return "", os.ErrPermission },
+		Getwd:    func() (string, error) { return "", errors.New("secret /private/path") },
 		after:    never,
 		logAfter: never,
 	}).Run()
 	assertAllow(t, ClientAntigravity, out)
-	if failures, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10); err != nil || len(failures) != 1 || failures[0].Error != failureText(os.ErrPermission) {
+	if failures, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10); err != nil || len(failures) != 1 || failures[0].Error != "dependency failure (*errors.errorString)" {
 		t.Fatalf("PreInvocation failures = %+v, err = %v", failures, err)
 	}
 }

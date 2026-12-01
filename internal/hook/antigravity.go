@@ -3,6 +3,7 @@ package hook
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 )
 
 // AgyStop is the part of an Antigravity Stop payload that decides whether to ask for a
@@ -40,15 +41,18 @@ func (antigravityAdapter) Decode(eventName string, payload []byte) (Event, error
 		SessionID:         p.ConversationID,
 		ConversationID:    p.ConversationID,
 		NamespaceVerified: p.ConversationID != "",
-		Workspaces:        p.WorkspacePaths,
 		TranscriptPath:    p.TranscriptPath,
 	}
-	// The hook process runs in .agents/. The repository is workspacePaths.
+	// The hook process runs in .agents/. The repository is workspacePaths; ignore blank or
+	// relative entries so repo discovery never resolves them against the hook process directory.
 	for _, ws := range p.WorkspacePaths {
-		if ws != "" {
-			ev.CWD = ws
-			break
+		if strings.TrimSpace(ws) == "" || !isAbsPath(ws) {
+			continue
 		}
+		ev.Workspaces = append(ev.Workspaces, ws)
+	}
+	if len(ev.Workspaces) > 0 {
+		ev.CWD = ev.Workspaces[0]
 	}
 	if p.StepIdx != nil {
 		ev.ToolCallID = strconv.Itoa(*p.StepIdx)
