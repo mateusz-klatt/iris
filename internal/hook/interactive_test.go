@@ -49,6 +49,12 @@ func TestAgyModeReadsEveryFlagForm(t *testing.T) {
 		{[]string{"agy", "--model", "gemini-3.8-flash-low"}, modeInput},
 		{[]string{"agy", "-i", "reply with exactly PONG", "--model", "gemini-3.8-flash-low"}, modeInteractive},
 		{[]string{"agy", "--dangerously-skip-permissions", "--conversation=988ac0fb-0e27-4a85-9ce0-44b99133be68"}, modeInput},
+		// Resume aliases (-r, --resume) introduced in agy 1.5.16.
+		{[]string{"agy", "-r", "988ac0fb-0e27-4a85-9ce0-44b99133be68"}, modeInput},
+		{[]string{"agy", "--resume=988ac0fb-0e27-4a85-9ce0-44b99133be68"}, modeInput},
+		{[]string{"agy", "-r", "988ac0fb-0e27-4a85-9ce0-44b99133be68", "-i", "wake check"}, modeInteractive},
+		{[]string{"agy", "--resume", "988ac0fb-0e27-4a85-9ce0-44b99133be68", "-p", "x"}, modePrint},
+		{[]string{"agy", "-r"}, modeUnknown},
 		// Every spelling of print mode, the delegation bridges' among them.
 		{[]string{"agy", "--print", "x"}, modePrint},
 		{[]string{"agy", "--prompt=x"}, modePrint},
@@ -173,17 +179,19 @@ func TestInteractiveReadsTheClientProcess(t *testing.T) {
 // request and no record, and an interactive session is asked once.
 func TestAntigravityStopAsksOnlyAnInteractiveSession(t *testing.T) {
 	for _, tc := range []struct {
+		name     string
 		capture  string
 		args     []string
 		terminal bool
 		ask      bool
 		why      string
 	}{
-		{"stop_print.json", []string{"agy", "-p", "reply with exactly PONG", "--model", "gemini-3.8-flash-low"}, false, false, "print mode"},
-		{"stop_piped.json", []string{"agy", "--model", "gemini-3.8-flash-low"}, false, false, "input is not a terminal"},
-		{"stop_interactive.json", []string{"agy", "-i", "reply with exactly PONG", "--model", "gemini-3.8-flash-low"}, true, true, ""},
+		{"stop_print.json", "stop_print.json", []string{"agy", "-p", "reply with exactly PONG", "--model", "gemini-3.8-flash-low"}, false, false, "print mode"},
+		{"stop_piped.json", "stop_piped.json", []string{"agy", "--model", "gemini-3.8-flash-low"}, false, false, "input is not a terminal"},
+		{"stop_interactive.json", "stop_interactive.json", []string{"agy", "-i", "reply with exactly PONG", "--model", "gemini-3.8-flash-low"}, true, true, ""},
+		{"stop_resume_tty", "stop_interactive.json", []string{"agy", "-r", "67c3ad56-e149-4fbb-aaf9-90195aaa42e5"}, true, true, ""},
 	} {
-		t.Run(tc.capture, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			configDir, token, getenv := agyTestEnv(t)
 			enableAgyWake(t, configDir)
 			readAs(t, tc.args, nil, tc.terminal, nil)

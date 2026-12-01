@@ -42,11 +42,11 @@ func set(names ...string) map[string]bool {
 	return m
 }
 
-// agy's root flags (agy 1.5.8, measured by its parse errors). Its parser is Go's flag package: one
+// agy's root flags (agy 1.5.8, plus -r/--resume in 1.5.16, measured by its parse errors). Its parser is Go's flag package: one
 // dash or two, a value attached with = or as the next argument even when that starts with a dash.
 var (
 	agyBools  = set("c", "continue", "dangerously-skip-permissions", "disable-slash-commands", "new-project", "remote-agent", "remote-control", "sandbox")
-	agyValues = set("add-dir", "agent", "conversation", "effort", "i", "input-format", "json-schema", "log-file", "mode", "model", "output-format", "p", "print", "print-timeout", "project", "prompt", "prompt-interactive", "settings")
+	agyValues = set("add-dir", "agent", "conversation", "effort", "i", "input-format", "json-schema", "log-file", "mode", "model", "output-format", "p", "print", "print-timeout", "project", "prompt", "prompt-interactive", "r", "resume", "settings")
 	agyPrint  = set("p", "print", "prompt")
 	// -i needs a terminal: without one agy exits before any hook runs, so a running agy given it
 	// is interactive.
