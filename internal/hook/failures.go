@@ -302,7 +302,7 @@ func (s *runState) receiptLine() []byte { s.mu.Lock(); defer s.mu.Unlock(); retu
 // failureText deliberately excludes dependency-provided messages: JSON errors,
 // filesystem paths, hub replies and panic values may contain untrusted payload data.
 func failureText(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 		return "hook deadline exceeded"
 	}
 	if errors.Is(err, context.Canceled) {

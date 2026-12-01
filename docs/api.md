@@ -214,7 +214,8 @@ In one writer transaction, the hub checks the newest retained Execution for `(ho
 These proof fields are self-declared and are not host-token-isolated across hosts: they prevent
 accidental races and stale retries inside the shared bearer-token boundary rather than authenticating
 an adversarial bearer holder or scoping requests by `HostToken.name`. `POST /v1/sessions/succeed/exact`, classified replies, compatibility guards, and hub-side Choice A
-enforcement are active on the stage-1b hub; client-side exact-proof admission is not yet enabled.
+enforcement are active on the stage-1b hub. Client-side exact-proof admission ships with the client but
+runs only when the owner sets `session_succession` to `true` in `client.json`; the default is off.
 
 An unexpired local `.ended` marker for generation G is sent as `ended_through:G` on ordinary,
 outside-git and combined shell registration, including SessionStart. A generation-zero request

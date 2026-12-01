@@ -595,3 +595,13 @@ func TestHookLogsOverCapGitStatusAndAllows(t *testing.T) {
 		t.Fatalf("got %+v, want stage shell status and error %q (non-degraded)", got, failStatusTooLarge)
 	}
 }
+
+func TestFailureTextMapsOSDeadlineExceeded(t *testing.T) {
+	if got := failureText(os.ErrDeadlineExceeded); got != "hook deadline exceeded" {
+		t.Fatalf("failureText(os.ErrDeadlineExceeded) = %q, want %q", got, "hook deadline exceeded")
+	}
+	wrapped := &os.PathError{Op: "replace", Path: "/tmp/secret", Err: os.ErrDeadlineExceeded}
+	if got := failureText(wrapped); got != "hook deadline exceeded" {
+		t.Fatalf("failureText(wrapped os.ErrDeadlineExceeded) = %q, want %q", got, "hook deadline exceeded")
+	}
+}

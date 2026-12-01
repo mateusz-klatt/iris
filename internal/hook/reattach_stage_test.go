@@ -131,17 +131,17 @@ func TestAntigravityHookDeadlineRecordsAntigravityStage(t *testing.T) {
 
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	origSync := syncAntigravityTemp
-	syncAntigravityTemp = func(f *os.File) error {
+	origRename := renameAntigravityStateFile
+	renameAntigravityStateFile = func(oldpath, newpath string) error {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
 		<-release
-		return origSync(f)
+		return os.Rename(oldpath, newpath)
 	}
 	t.Cleanup(func() {
-		syncAntigravityTemp = origSync
+		renameAntigravityStateFile = origRename
 	})
 
 	fire := make(chan time.Time, 1)

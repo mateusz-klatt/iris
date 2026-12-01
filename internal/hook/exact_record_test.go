@@ -779,18 +779,18 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}
 	})
 
-	t.Run("Antigravity Stop idle update succeeds across 60ms sync while shorter hook Deadline caps writeBudget", func(t *testing.T) {
+	t.Run("Antigravity Stop idle update succeeds across 60ms replace while shorter hook Deadline caps writeBudget", func(t *testing.T) {
 		root, tokenPath, _ := agyTestEnv(t)
 		const convID = "e28a6164-6409-4810-b8ee-df8202a16a0c"
 		tr := filepath.Join(root, "transcript.jsonl")
 		if err := os.WriteFile(tr, []byte(`{"step_index":0}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		origSync := syncAntigravityTemp
-		t.Cleanup(func() { syncAntigravityTemp = origSync })
-		syncAntigravityTemp = func(f *os.File) error {
+		origRename := renameAntigravityStateFile
+		t.Cleanup(func() { renameAntigravityStateFile = origRename })
+		renameAntigravityStateFile = func(oldpath, newpath string) error {
 			time.Sleep(60 * time.Millisecond)
-			return origSync(f)
+			return os.Rename(oldpath, newpath)
 		}
 		stopPayload := `{"conversationId":"` + convID + `","transcriptPath":` + `"` + filepath.ToSlash(tr) + `"` + `,"executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
 		_ = (Runner{
@@ -808,15 +808,18 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}).Run()
 		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
 		if !ok || !conv.Idle {
-			t.Fatalf("60ms sync dropped Stop idle update: ok=%v conv=%+v", ok, conv)
+			t.Fatalf("60ms replace dropped Stop idle update: ok=%v conv=%+v", ok, conv)
 		}
+		renameAntigravityStateFile = origRename
 
-		// A short outer deadline leaves no time to replace the file after sync.
+		// A short outer deadline leaves no time to replace the file after protectPath.
 		const convShort = "e28a6164-6409-4810-b8ee-df8202a16a0d"
 		stopShort := `{"conversationId":"` + convShort + `","executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
-		syncAntigravityTemp = func(f *os.File) error {
+		origProtect := protectPath
+		t.Cleanup(func() { protectPath = origProtect })
+		protectPath = func(path string) error {
 			time.Sleep(35 * time.Millisecond)
-			return origSync(f)
+			return origProtect(path)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
@@ -834,7 +837,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
 		}).execute(ctx, &runState{})
 		if convShortState, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convShort); ok && convShortState.Idle {
-			t.Fatalf("20ms capped writeBudget recorded idle update past 35ms sync: %+v", convShortState)
+			t.Fatalf("20ms capped writeBudget recorded idle update past 35ms protect: %+v", convShortState)
 		}
 	})
 

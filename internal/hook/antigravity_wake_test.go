@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -634,15 +635,15 @@ func TestAntigravityStopArmsAfterSlowSuccessfulSync(t *testing.T) {
 	enableAgyWake(t, configDir)
 	asInteractive(t)
 	const pid, startMS, session = 5500, int64(77000), "conv-slow-sync"
-	originalSync := syncAntigravityTemp
-	t.Cleanup(func() { syncAntigravityTemp = originalSync })
-	var synced bool
-	syncAntigravityTemp = func(f *os.File) error {
-		if !synced {
-			synced = true
+	origRename := renameAntigravityStateFile
+	t.Cleanup(func() { renameAntigravityStateFile = origRename })
+	var slowed bool
+	renameAntigravityStateFile = func(oldpath, newpath string) error {
+		if !slowed {
+			slowed = true
 			time.Sleep(antigravityHelperLockBudget + 50*time.Millisecond)
 		}
-		return originalSync(f)
+		return os.Rename(oldpath, newpath)
 	}
 
 	out := (Runner{
@@ -1699,4 +1700,405 @@ func TestAntigravityIncrementalScannerEdgesAndMerge(t *testing.T) {
 		t.Fatalf("ahead cursor = %v, %v", c, err)
 	}
 	readTranscriptChunk = origRead
+}
+
+func TestAntigravityHooksSkipFsyncAndRedundantPreInvocationWrites(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	enableAgyWake(t, configDir)
+	asInteractive(t)
+	const pid, startMS, convID = 6200, int64(88000), "conv-no-fsync"
+	anc := func() (proc.Ancestor, error) {
+		return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
+	}
+
+	syncCalls := 0
+	origSync := syncAntigravityTemp
+	syncAntigravityTemp = func(f *os.File) error {
+		syncCalls++
+		return origSync(f)
+	}
+	t.Cleanup(func() { syncAntigravityTemp = origSync })
+
+	// 1. SessionStart, PreInvocation, PostInvocation, Stop must not fsync inside hooks.
+	for _, ev := range []struct {
+		name    string
+		payload map[string]any
+	}{
+		{"SessionStart", map[string]any{"conversationId": convID, "transcriptPath": "/tmp/t.jsonl"}},
+		{"PreInvocation", map[string]any{"conversationId": convID, "transcriptPath": "/tmp/t.jsonl"}},
+		{"PostInvocation", map[string]any{"conversationId": convID, "transcriptPath": "/tmp/t.jsonl"}},
+		{"Stop", map[string]any{"conversationId": convID, "transcriptPath": "/tmp/t.jsonl", "fullyIdle": true, "terminationReason": "NO_TOOL_CALL", "executionNum": 1}},
+	} {
+		(Runner{
+			ClientName: "antigravity",
+			EventName:  ev.name,
+			Stdin:      agyJSON(t, ev.payload),
+			Getenv:     getenv,
+			Ancestor:   anc,
+			after:      never,
+			logAfter:   never,
+		}).Run()
+	}
+	if syncCalls != 0 {
+		t.Fatalf("hook path called syncAntigravityTemp %d times, want 0", syncCalls)
+	}
+
+	// 2. First PreInvocation clears Idle once; second PreInvocation with identical state writes nothing.
+	origRename := renameAntigravityStateFile
+	t.Cleanup(func() { renameAntigravityStateFile = origRename })
+	writes := 0
+	renameAntigravityStateFile = func(oldpath, newpath string) error {
+		writes++
+		return os.Rename(oldpath, newpath)
+	}
+	preRun := func(path string) {
+		(Runner{
+			ClientName: "antigravity",
+			EventName:  "PreInvocation",
+			Stdin:      agyJSON(t, map[string]any{"conversationId": convID, "transcriptPath": path}),
+			Getenv:     getenv,
+			Ancestor:   anc,
+			after:      never,
+			logAfter:   never,
+		}).Run()
+	}
+	preRun("/tmp/t.jsonl")
+	if writes != 1 {
+		t.Fatalf("PreInvocation after idle Stop wrote %d times, want 1", writes)
+	}
+	preRun("/tmp/t.jsonl")
+	if writes != 1 {
+		t.Fatalf("redundant PreInvocation wrote %d times, want still 1", writes)
+	}
+	preRun("/tmp/t2.jsonl")
+	if writes != 2 {
+		t.Fatalf("PreInvocation with changed transcriptPath wrote %d times, want 2", writes)
+	}
+
+	// 3. PublishAntigravityHelper (parent launcher) still fsyncs per ADR 028.
+	if _, err := PublishAntigravityHelper(configDir, AntigravityHelperOwner{
+		AgyPID:        pid,
+		AgyStartMS:    startMS,
+		HelperPID:     9901,
+		HelperStartMS: 9902,
+		SessionID:     convID,
+		AttemptID:     "att-sync",
+	}, func(int) (proc.Snapshot, bool) { return proc.Snapshot{}, false }); err != nil {
+		t.Fatal(err)
+	}
+	if syncCalls != 1 {
+		t.Fatalf("PublishAntigravityHelper sync calls = %d, want 1", syncCalls)
+	}
+}
+
+func TestAntigravityPreInvocationReplacesUnreadableIdleState(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	preInvocation := func(sessionID string) {
+		t.Helper()
+		out := (Runner{
+			ClientName: "antigravity",
+			EventName:  "PreInvocation",
+			Stdin:      agyJSON(t, map[string]any{"conversationId": sessionID}),
+			Getenv:     getenv,
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+			after:      never,
+			logAfter:   never,
+		}).Run()
+		if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+			t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+		}
+	}
+
+	preInvocation("conv-missing")
+	if _, err := os.Stat(antigravityConvFile(m.dir, "conv-missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PreInvocation wrote absent conversation state without a transcript: %v", err)
+	}
+
+	const sessionID = "conv-unreadable"
+	target := antigravityConvFile(m.dir, sessionID)
+	idle := AntigravityConvState{Idle: true, TranscriptPath: "turn.jsonl", FileID: "file", IdleOffset: 42}
+	if err := writeAntigravityJSON(m.dir, target, idle); err != nil {
+		t.Fatal(err)
+	}
+	origRead := readAntigravityConvBytes
+	t.Cleanup(func() { readAntigravityConvBytes = origRead })
+	failRead := true
+	readAntigravityConvBytes = func(path string) ([]byte, error) {
+		if path == target && failRead {
+			failRead = false
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+		return origRead(path)
+	}
+
+	preInvocation(sessionID)
+	if failRead {
+		t.Fatal("PreInvocation did not encounter the injected read failure")
+	}
+	state, ok := ReadAntigravityConvState(configDir, sessionID)
+	if !ok || state.Idle || state.FileID != "" || state.IdleOffset != 0 {
+		t.Fatalf("PreInvocation did not replace unreadable idle state: %+v, %v", state, ok)
+	}
+}
+
+func TestAntigravitySessionStartPrunesOrphanedTempAndStaleHelperFiles(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	helperDir := filepath.Join(configDir, antigravityHelperDirName)
+	if err := os.MkdirAll(helperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	staleTmpOld := filepath.Join(helperDir, ".tmp-stale-old")
+	freshTmp := filepath.Join(helperDir, ".tmp-fresh")
+	staleJSON := filepath.Join(helperDir, "conv-stale.json")
+	freshJSON := filepath.Join(helperDir, "123-456.json")
+	lockFile := filepath.Join(helperDir, sessionsLock)
+
+	for _, f := range []struct {
+		path string
+		age  time.Duration
+	}{
+		{staleTmpOld, 2 * time.Hour},
+		{freshTmp, 5 * time.Minute},
+		{staleJSON, memoryAge + time.Hour},
+		{freshJSON, time.Hour},
+		{lockFile, memoryAge + time.Hour},
+	} {
+		if err := os.WriteFile(f.path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mt := now.Add(-f.age)
+		if err := os.Chtimes(f.path, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seed >pruneLimit extra stale temps so two passes prune everything boundedly.
+	for i := range pruneLimit + 2 {
+		p := filepath.Join(helperDir, fmt.Sprintf(".tmp-bulk-%03d", i))
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mt := now.Add(-2 * time.Hour)
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	startHook := func(sess string) {
+		(Runner{
+			ClientName: "antigravity",
+			EventName:  "SessionStart",
+			Stdin:      agyJSON(t, map[string]any{"conversationId": sess}),
+			Getenv:     getenv,
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+			Now:        func() time.Time { return now },
+			after:      never,
+			logAfter:   never,
+		}).Run()
+	}
+	startHook("conv-prune-1")
+	startHook("conv-prune-2")
+
+	for _, gone := range []string{staleTmpOld, staleJSON, filepath.Join(helperDir, ".tmp-bulk-000")} {
+		if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected stale helper artifact %s to be pruned, stat err=%v", gone, err)
+		}
+	}
+	for _, kept := range []string{freshTmp, freshJSON, lockFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("expected non-stale file %s to remain: %v", kept, err)
+		}
+	}
+
+	// Expired deadline aborts stale removal without removing remaining files.
+	lateTmp := filepath.Join(helperDir, ".tmp-deadline")
+	if err := os.WriteFile(lateTmp, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeStaleAntigravityEntries(
+		[]staleHelperEntry{{path: lateTmp, cutoff: now.Add(time.Hour)}},
+		func() time.Time { return now },
+		now,
+	)
+	if _, err := os.Stat(lateTmp); err != nil {
+		t.Fatalf("expected deadline-expired prune to stop before removing %s: %v", lateTmp, err)
+	}
+
+	// If the deadline expires while scanning live references, keep the conversation.
+	lateConv := antigravityConvFile(helperDir, "conv-deadline")
+	if err := os.WriteFile(lateConv, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mono := now
+	deadline := now.Add(time.Second)
+	removeStaleAntigravityEntries(
+		[]staleHelperEntry{{path: lateConv, cutoff: now.Add(time.Hour)}},
+		func() time.Time {
+			current := mono
+			mono = deadline
+			return current
+		},
+		deadline,
+	)
+	if _, err := os.Stat(lateConv); err != nil {
+		t.Fatalf("expected conversation to survive an expired reference scan: %v", err)
+	}
+}
+
+func TestAntigravitySessionStartKeepsStaleStateForLiveProcessIdentity(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	enableAgyWake(t, configDir)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+
+	const livePID, deadPID = 6200, 6201
+	const liveStart, oldStart = int64(88000), int64(87000)
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		if pid == livePID {
+			return proc.Snapshot{PID: pid, StartMS: liveStart}, true
+		}
+		return proc.Snapshot{}, false
+	}
+
+	owner := AntigravityHelperOwner{
+		AgyPID: livePID, AgyStartMS: liveStart, HelperPID: 6300, HelperStartMS: 89000,
+		SessionID: "conv-live", AttemptID: "att-live",
+	}
+	state := antigravityProcState{
+		CurrentSessionID:     owner.SessionID,
+		SupersededSessionIDs: []string{"conv-superseded"},
+		Helper: &antigravityHelperRecord{
+			Status: "live", PID: owner.HelperPID, StartMS: owner.HelperStartMS,
+			SessionID: owner.SessionID, AttemptID: owner.AttemptID,
+		},
+	}
+	livePath := antigravityProcFile(m.dir, livePID, liveStart)
+	reusedPath := antigravityProcFile(m.dir, livePID, oldStart)
+	deadPath := antigravityProcFile(m.dir, deadPID, oldStart)
+	now := time.Now()
+	old := now.Add(-memoryAge - time.Hour)
+	for _, path := range []string{livePath, reusedPath, deadPath} {
+		if err := writeAntigravityJSON(m.dir, path, state); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := (Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-new"}),
+		Getenv:     getenv,
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: 6202, StartMS: 90000, Name: "agy"}, nil
+		},
+		Now:      func() time.Time { return now },
+		after:    never,
+		logAfter: never,
+	}).Run()
+	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+	}
+	if !VerifyAntigravityHelper(configDir, owner, nil) {
+		t.Fatal("pruning invalidated the live process's helper")
+	}
+	kept, ok := readAntigravityProcFile(livePath)
+	if !ok || len(kept.SupersededSessionIDs) != 1 || kept.SupersededSessionIDs[0] != "conv-superseded" {
+		t.Fatalf("live process lost its superseded sessions: %+v, %v", kept, ok)
+	}
+	for _, path := range []string{reusedPath, deadPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected stale process state %s to be pruned, stat err=%v", path, err)
+		}
+	}
+}
+
+func TestAntigravitySessionStartKeepsStaleConversationsForLiveProcesses(t *testing.T) {
+	configDir, _, getenv := agyTestEnv(t)
+	m := antigravityHelpersMemory(configDir)
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+
+	const livePID, deadPID, newPID = 6200, 6201, 6202
+	const liveStart, oldStart, newStart = int64(88000), int64(87000), int64(90000)
+	origLookup := lookupAntigravityProc
+	t.Cleanup(func() { lookupAntigravityProc = origLookup })
+	lookupAntigravityProc = func(pid int) (proc.Snapshot, bool) {
+		switch pid {
+		case livePID:
+			return proc.Snapshot{PID: pid, StartMS: liveStart}, true
+		case newPID:
+			return proc.Snapshot{PID: pid, StartMS: newStart}, true
+		}
+		return proc.Snapshot{}, false
+	}
+
+	now := time.Now()
+	old := now.Add(-memoryAge - time.Hour)
+	for _, p := range []struct {
+		pid     int
+		startMS int64
+		state   antigravityProcState
+	}{
+		{livePID, liveStart, antigravityProcState{
+			CurrentSessionID:     "conv-current",
+			SupersededSessionIDs: []string{"conv-superseded"},
+		}},
+		{deadPID, oldStart, antigravityProcState{CurrentSessionID: "conv-dead"}},
+		{livePID, oldStart, antigravityProcState{SupersededSessionIDs: []string{"conv-reused"}}},
+	} {
+		if err := writeAntigravityJSON(m.dir, antigravityProcFile(m.dir, p.pid, p.startMS), p.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idle := AntigravityConvState{Idle: true, TranscriptPath: "turn.jsonl", FileID: "file", IdleOffset: 42}
+	keep := []string{"conv-current", "conv-superseded", "conv-resumed"}
+	prune := []string{"conv-orphan", "conv-dead", "conv-reused"}
+	for _, id := range append(keep, prune...) {
+		path := antigravityConvFile(m.dir, id)
+		if err := writeAntigravityJSON(m.dir, path, idle); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := (Runner{
+		ClientName: "antigravity",
+		EventName:  "SessionStart",
+		Stdin:      agyJSON(t, map[string]any{"conversationId": "conv-resumed"}),
+		Getenv:     getenv,
+		Ancestor: func() (proc.Ancestor, error) {
+			return proc.Ancestor{PID: newPID, StartMS: newStart, Name: "agy"}, nil
+		},
+		Now:      func() time.Time { return now },
+		after:    never,
+		logAfter: never,
+	}).Run()
+	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
+		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
+	}
+	for _, id := range keep {
+		if state, ok := ReadAntigravityConvState(configDir, id); !ok || state != idle {
+			t.Errorf("live process's conversation %q lost idle state: %+v, %v", id, state, ok)
+		}
+	}
+	for _, id := range prune {
+		if _, err := os.Stat(antigravityConvFile(m.dir, id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected stale conversation %q to be pruned, stat err=%v", id, err)
+		}
+	}
 }
