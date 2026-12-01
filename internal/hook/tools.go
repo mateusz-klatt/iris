@@ -31,8 +31,9 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 		// path keys as Claude Code's Read.
 		case "read_file":
 			return ClassRead, false
-		// Captures show update_steps carrying plan state and search_web carrying a query.
-		case "update_steps", "search_web":
+		// Captures show update_steps carrying plan state, search_web carrying a query, and
+		// schedule configuring an in-process timer/cron without workspace writes.
+		case "update_steps", "search_web", "schedule":
 			return ClassOther, false
 		}
 	}

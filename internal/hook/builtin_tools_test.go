@@ -44,6 +44,7 @@ func TestBuiltinToolsAreKnown(t *testing.T) {
 			"read_file":     ClassRead,
 			"update_steps":  ClassOther,
 			"search_web":    ClassOther,
+			"schedule":      ClassOther,
 			"call_mcp_tool": ClassMCP,
 		},
 		ClientKimi: {
@@ -125,6 +126,7 @@ func TestAntigravityAndKimiBuiltinsAllowWithoutObservation(t *testing.T) {
 		{ClientAntigravity, "pre_tool_use_update_steps", "post_tool_use_update_steps"},
 		{ClientAntigravity, "pre_tool_use_update_steps_done", "post_tool_use_update_steps_done"},
 		{ClientAntigravity, "pre_tool_use_search_web", "post_tool_use_search_web"},
+		{ClientAntigravity, "pre_tool_use_schedule", "post_tool_use_schedule"},
 		{ClientAntigravity, "pre_tool_use_call_mcp_tool", "post_tool_use_call_mcp_tool"},
 		{ClientKimi, "pre_tool_use_todolist_reading", "posttooluse_todolist_reading"},
 		{ClientKimi, "pre_tool_use_todolist_fetching", "posttooluse_todolist_fetching"},
@@ -387,6 +389,7 @@ func TestCapturedToolNamesStayUnknownForOtherClients(t *testing.T) {
 		{"read_file", []Client{ClientAntigravity, ClientGrok}},
 		{"update_steps", []Client{ClientAntigravity}},
 		{"search_web", []Client{ClientAntigravity}},
+		{"schedule", []Client{ClientAntigravity}},
 		{"call_mcp_tool", []Client{ClientAntigravity}},
 		{"TodoList", []Client{ClientKimi}},
 		{"FetchURL", []Client{ClientKimi}},

@@ -267,8 +267,10 @@ const (
 	agyWakeSession      = "ed1e2ecb-6339-4f6c-8851-9d2aad1bbb08"
 	agyWakeProj         = "/tmp/agy-fixture-capture/project"
 	// Captured from Antigravity 1.5.16 on Linux/WSL on 2026-11-25 for built-in tool classification.
-	agyBuiltinsSession    = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
-	agyManageTaskSession  = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
+	agyBuiltinsSession   = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
+	agyManageTaskSession = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
+	// Captured from Antigravity 1.5.21 on Linux/WSL on 2026-12-01.
+	agyScheduleSession    = "f3179931-f803-4ebe-b5b6-400627d40c81"
 	cursorSession         = "<SESSION_OR_TOOL_ID>"
 	cursorPluginSession   = "00000000-0000-4000-8000-000000000001"
 	cursorPluginRoot      = "/home/user/tmp/cursor-cap/proj"
@@ -311,6 +313,8 @@ var fixtureWant = map[string]decoded{
 	"antigravity/pre_tool_use_manage_task.json":        {kind: KindPreTool, session: agyManageTaskSession, cwd: proj, tool: "manage_task", class: ClassOther, call: "3", unknown: true},
 	"antigravity/post_tool_use_read_file.json":         {kind: KindPostTool, session: agyBuiltinsSession, cwd: proj, tool: "read_file", class: ClassRead, paths: []string{"/workspace/project/notes.txt"}, call: "3"},
 	"antigravity/pre_tool_use_read_file.json":          {kind: KindPreTool, session: agyBuiltinsSession, cwd: proj, tool: "read_file", class: ClassRead, paths: []string{"/workspace/project/notes.txt"}, call: "3"},
+	"antigravity/post_tool_use_schedule.json":          {kind: KindPostTool, session: agyScheduleSession, cwd: proj, tool: "schedule", class: ClassOther, call: "3"},
+	"antigravity/pre_tool_use_schedule.json":           {kind: KindPreTool, session: agyScheduleSession, cwd: proj, tool: "schedule", class: ClassOther, call: "3"},
 	"antigravity/post_tool_use_search_web.json":        {kind: KindPostTool, session: agyBuiltinsSession, cwd: proj, tool: "search_web", class: ClassOther, call: "5"},
 	"antigravity/pre_tool_use_search_web.json":         {kind: KindPreTool, session: agyBuiltinsSession, cwd: proj, tool: "search_web", class: ClassOther, call: "5"},
 	"antigravity/post_tool_use_update_steps.json":      {kind: KindPostTool, session: agyBuiltinsSession, cwd: proj, tool: "update_steps", class: ClassOther, call: "4"},
