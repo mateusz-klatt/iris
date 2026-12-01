@@ -75,14 +75,12 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 134, 70)
+		reviewedPeerOutputs += replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 139, 77)
 	})
-	if reviewedPeerOutputs != 16 {
-		t.Errorf("checked %d reviewed #482 peer outputs, want 16", reviewedPeerOutputs)
+	if reviewedPeerOutputs != 17 {
+		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if !t.Failed() {
-		t.Log("v0.1.15 and M2 OFF each recorded 152 invocations and 85 requests. Verified all 16 reviewed #482 outputs with zero M2-attributed differences.")
-	}
+	t.Logf("Checked %d peer outputs against the reviewed #482 expectation.", reviewedPeerOutputs)
 }
 
 // Re-exec the whole test under a client name so both Iris binaries get the
@@ -217,62 +215,67 @@ func replayHookLifecycle(repo, outside string) []replayHookEvent {
 // The v0.1.15 fixture replay sends these requests. Other captures make no
 // hub call. Keep an expectation for each event so equal empty traces fail.
 var replayFixtureRequests = map[string]int{
-	"antigravity/post_tool_use_wake.json":    1,
-	"antigravity/pre_invocation.json":        1,
-	"antigravity/pre_tool_use.json":          2,
-	"antigravity/pre_tool_use_command.json":  1,
-	"antigravity/session_start.json":         1,
-	"claude/PostToolUse-bash.json":           1,
-	"claude/PostToolUse-monitor.json":        1,
-	"claude/PostToolUse-powershell.json":     1,
-	"claude/PreToolUse-bash.json":            1,
-	"claude/PreToolUse-monitor.json":         1,
-	"claude/PreToolUse-powershell.json":      1,
-	"claude/PreToolUse-write.json":           2,
-	"claude/SessionEnd.json":                 2,
-	"claude/SessionStart.json":               1,
-	"claude/SubagentStart.json":              1,
-	"claude/UserPromptSubmit.json":           1,
-	"codex/PostToolUse-bash.json":            1,
-	"codex/PostToolUse-node_repl_js.json":    1,
-	"codex/PreToolUse-apply_patch.json":      2,
-	"codex/PreToolUse-bash.json":             1,
-	"codex/PreToolUse-node_repl_js.json":     1,
-	"codex/SessionEnd.json":                  2,
-	"codex/SessionStart-resume.json":         1,
-	"codex/SessionStart.json":                1,
-	"codex/SubagentStart.json":               1,
-	"codex/UserPromptSubmit-queued.json":     1,
-	"codex/UserPromptSubmit.json":            1,
-	"copilot/postToolUse-bash.json":          1,
-	"copilot/preToolUse-apply_patch.json":    2,
-	"copilot/preToolUse-bash.json":           1,
-	"copilot/sessionEnd.json":                2,
-	"copilot/sessionStart.json":              1,
-	"copilot/userPromptSubmitted.json":       1,
-	"cursor/afterShellExecution.json":        1,
-	"cursor/beforeShellExecution.json":       1,
-	"cursor/claude-plugin-SessionEnd.json":   2,
-	"cursor/claude-plugin-SessionStart.json": 1,
-	"cursor/preToolUse.json":                 2,
-	"cursor/sessionEnd.json":                 2,
-	"cursor/sessionStart.json":               1,
-	"grok/PostToolUse-shell.json":            1,
-	"grok/PreToolUse-shell.json":             1,
-	"grok/PreToolUse.json":                   2,
-	"grok/SessionEnd-subagent.json":          2,
-	"grok/SessionEnd.json":                   2,
-	"grok/SessionStart.json":                 1,
-	"grok/SubagentStart.json":                1,
-	"kimi/posttooluse.json":                  1,
-	"kimi/pre_tool_use_bash.json":            1,
-	"kimi/pre_tool_use_write_denied.json":    2,
-	"kimi/sessionstart.json":                 1,
-	"kimi/sessionstart_clear.json":           1,
-	"kimi/userpromptsubmit.json":             1,
-	"kimi/userpromptsubmit_hookcheck.json":   1,
-	"kimi/userpromptsubmit_print.json":       1,
-	"kimi/userpromptsubmit_tui.json":         1,
+	"antigravity/post_tool_use_wake.json":              1,
+	"antigravity/pre_invocation.json":                  1,
+	"antigravity/pre_tool_use.json":                    2,
+	"antigravity/pre_tool_use_command.json":            1,
+	"antigravity/session_start.json":                   1,
+	"claude/PostToolUse-bash.json":                     1,
+	"claude/PostToolUse-monitor.json":                  1,
+	"claude/PostToolUse-powershell.json":               1,
+	"claude/PreToolUse-bash.json":                      1,
+	"claude/PreToolUse-monitor.json":                   1,
+	"claude/PreToolUse-powershell.json":                1,
+	"claude/PreToolUse-write.json":                     2,
+	"claude/SessionEnd.json":                           2,
+	"claude/SessionStart.json":                         1,
+	"claude/SubagentStart.json":                        1,
+	"claude/UserPromptSubmit.json":                     1,
+	"codex/PostToolUse-bash.json":                      1,
+	"codex/PostToolUse-node_repl_js.json":              1,
+	"codex/PreToolUse-apply_patch.json":                2,
+	"codex/PreToolUse-bash.json":                       1,
+	"codex/PreToolUse-node_repl_js.json":               1,
+	"codex/SessionEnd.json":                            2,
+	"codex/SessionStart-resume.json":                   1,
+	"codex/SessionStart.json":                          1,
+	"codex/SubagentStart.json":                         1,
+	"codex/UserPromptSubmit-queued.json":               1,
+	"codex/UserPromptSubmit.json":                      1,
+	"copilot/postToolUse-bash.json":                    1,
+	"copilot/preToolUse-apply_patch.json":              2,
+	"copilot/preToolUse-bash.json":                     1,
+	"copilot/sessionEnd.json":                          2,
+	"copilot/sessionStart.json":                        1,
+	"copilot/userPromptSubmitted.json":                 1,
+	"cursor/afterShellExecution.json":                  1,
+	"cursor/beforeShellExecution.json":                 1,
+	"cursor/claude-plugin-SessionEnd.json":             2,
+	"cursor/claude-plugin-SessionStart.json":           1,
+	"cursor/claude-settings-PostToolUse-windows.json":  0,
+	"cursor/claude-settings-PreToolUse-windows.json":   2,
+	"cursor/claude-settings-SessionEnd-windows.json":   2,
+	"cursor/claude-settings-SessionStart-windows.json": 1,
+	"cursor/preToolUse-windows.json":                   2,
+	"cursor/preToolUse.json":                           2,
+	"cursor/sessionEnd.json":                           2,
+	"cursor/sessionStart.json":                         1,
+	"grok/PostToolUse-shell.json":                      1,
+	"grok/PreToolUse-shell.json":                       1,
+	"grok/PreToolUse.json":                             2,
+	"grok/SessionEnd-subagent.json":                    2,
+	"grok/SessionEnd.json":                             2,
+	"grok/SessionStart.json":                           1,
+	"grok/SubagentStart.json":                          1,
+	"kimi/posttooluse.json":                            1,
+	"kimi/pre_tool_use_bash.json":                      1,
+	"kimi/pre_tool_use_write_denied.json":              2,
+	"kimi/sessionstart.json":                           1,
+	"kimi/sessionstart_clear.json":                     1,
+	"kimi/userpromptsubmit.json":                       1,
+	"kimi/userpromptsubmit_hookcheck.json":             1,
+	"kimi/userpromptsubmit_print.json":                 1,
+	"kimi/userpromptsubmit_tui.json":                   1,
 }
 
 func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
@@ -319,32 +322,34 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 	legacyIDs := resetReplayHub(t, direct, db)
 	off := replayHookBinary(t, current, hub, proxy, db, events)
 	offIDs := resetReplayHub(t, direct, db)
+	// Keep checking stdout when a request differs so every reviewed peer output
+	// is exercised independently of wire parity.
 	requestIndex := 0
 	for i, event := range events {
 		before, after := legacy[i].requests, off[i].requests
 		count := min(len(before), len(after))
 		for j := range count {
-			requestIndex++
 			want, got := before[j], after[j]
 			want.body = expectReplayRetryKey(t, event, want)
 			want.uri, want.body = legacyIDs.Replace(want.uri), legacyIDs.Replace(want.body)
 			got.uri, got.body = offIDs.Replace(got.uri), offIDs.Replace(got.body)
 			if want != got {
-				t.Fatalf("first diverging request #%d at %s (request %d)\nv0.1.15 (expected OFF wire): %+v\nM2 OFF: %+v",
-					requestIndex, event.name, j+1, want, got)
+				t.Errorf("diverging request #%d at %s (request %d)\nv0.1.15 (expected OFF wire): %+v\nM2 OFF: %+v",
+					requestIndex+j+1, event.name, j+1, want, got)
 			}
 		}
 		if len(before) != len(after) {
-			t.Fatalf("first diverging request #%d at %s (request %d)\nv0.1.15 remaining: %+v\nM2 OFF remaining: %+v",
-				requestIndex+1, event.name, count+1, before[count:], after[count:])
+			t.Errorf("diverging request #%d at %s (request %d)\nv0.1.15 remaining: %+v\nM2 OFF remaining: %+v",
+				requestIndex+count+1, event.name, count+1, before[count:], after[count:])
 		}
+		requestIndex += len(before)
 		if event.name == "start" || event.name == "antigravity/session_start.json" {
 			for _, trace := range [][]compatExchange{before, after} {
 				assertReplayRegistrationParent(t, event.name, trace, parent)
 			}
 		}
 		if len(before) != event.wantRequests {
-			t.Fatalf("%s recorded %d v0.1.15 and %d M2 OFF requests, want %d per binary",
+			t.Errorf("%s recorded %d v0.1.15 and %d M2 OFF requests, want %d per binary",
 				event.name, len(before), len(after), event.wantRequests)
 		}
 	}
@@ -392,24 +397,26 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 }
 
 // The reviewed v0.1.18 peer display change (#482, 06a1023) applies only to
-// these SessionStart and SubagentStart context outputs in the replay.
+// these SessionStart and SubagentStart context outputs in the replay. The
+// Windows Cursor settings capture exercises the same change as the original 16.
 var replay482PeerOutputs = map[string]struct{}{
-	"start":                                  {},
-	"subagent_start":                         {},
-	"start_after_end":                        {},
-	"outside_start":                          {},
-	"antigravity/session_start.json":         {},
-	"claude/SessionStart.json":               {},
-	"claude/SubagentStart.json":              {},
-	"codex/SessionStart-resume.json":         {},
-	"codex/SessionStart.json":                {},
-	"codex/SubagentStart.json":               {},
-	"copilot/sessionStart.json":              {},
-	"cursor/claude-plugin-SessionStart.json": {},
-	"cursor/sessionStart.json":               {},
-	"grok/SessionStart.json":                 {},
-	"kimi/sessionstart.json":                 {},
-	"kimi/sessionstart_clear.json":           {},
+	"start":                                            {},
+	"subagent_start":                                   {},
+	"start_after_end":                                  {},
+	"outside_start":                                    {},
+	"antigravity/session_start.json":                   {},
+	"claude/SessionStart.json":                         {},
+	"claude/SubagentStart.json":                        {},
+	"codex/SessionStart-resume.json":                   {},
+	"codex/SessionStart.json":                          {},
+	"codex/SubagentStart.json":                         {},
+	"copilot/sessionStart.json":                        {},
+	"cursor/claude-plugin-SessionStart.json":           {},
+	"cursor/claude-settings-SessionStart-windows.json": {},
+	"cursor/sessionStart.json":                         {},
+	"grok/SessionStart.json":                           {},
+	"kimi/sessionstart.json":                           {},
+	"kimi/sessionstart_clear.json":                     {},
 }
 
 // Derive the exact OFF stdout from the live v0.1.15 stdout. In these fixtures
@@ -474,7 +481,7 @@ func assertReplayCounts(t *testing.T, client string, results []replayHookResult,
 		requests += len(result.requests)
 	}
 	if len(results) != wantEvents || requests != wantRequests {
-		t.Fatalf("%s recorded %d invocations and %d requests, want %d and %d", client, len(results), requests, wantEvents, wantRequests)
+		t.Errorf("%s recorded %d invocations and %d requests, want %d and %d", client, len(results), requests, wantEvents, wantRequests)
 	}
 }
 
