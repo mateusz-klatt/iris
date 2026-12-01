@@ -639,6 +639,14 @@ attention: new mail, and a claim someone is waiting for. The session context tel
 what an Iris notification means, because without it the model correctly declines to act on an
 unexplained background line (measured).
 
+After a confirmed generation loss (D9), the plain monitor gives the session one lease interval
+(60 s) to replace it without spending a model turn on a stop/resume pair. The monitor retries
+binding and follows a replacement from its own cursor. Mail still needing attention can wake the
+session normally from the replacement's reset snapshot or replay. The grace does not keep the
+lost Execution live, preserve its claims, or create a replacement. Only a hook registers a
+replacement, so the grace helps a session that is working. An idle session runs no hook, and its
+loss is still announced after the grace; the heartbeat budgets in D8 are what keep it from being lost.
+
 The next-turn tier says counts, never content. A hub that names attention gives the newest
 pending event an identity. A hook says its note when that identity is newer than the one the
 session was last told, and a prompt hook says it once more if it is still the newest ten minutes
@@ -687,19 +695,25 @@ Notifications and digests carry the `kind` only.
 
 ### D8. Liveness comes from the MCP process
 
-A stdio MCP server normally follows the client process that launched it. `iris mcp` sends a
-heartbeat every 20 s for its positively bound Execution generation, subject to the local `.ended`
-veto in D9. In id mode (ADR 017), a Codex sub-agent's `iris mcp` renews nothing, and neither does
-a call that names a session other than its shim's.
+A stdio MCP server normally follows the client process that launched it. `iris mcp` and plain
+`iris watch` send a heartbeat every 20 s for their positively bound Execution generation, subject
+to the local `.ended` veto in D9. In id mode (ADR 017), a Codex sub-agent's `iris mcp` renews
+nothing, and neither does a call that names a session other than its shim's.
 Before renewing a fallback Execution, the client may look for the hook's Execution and hand over
-to it (D6). That attempt has a five-second deadline, separate from the heartbeat's five seconds,
-so a stalled lookup or handover cannot prevent lease renewal. An outage that also prevents the
-heartbeat from reaching the hub can still cost the session its lease.
-It stops on stdin EOF or when its immediate OS parent process is gone, checked before the next
-renewal, so that an orphan cannot keep claims alive. The parent is checked by identity, because
+to it (D6). That attempt has a separate five-second deadline. A heartbeat gets up to 10 s; a
+transient failure gets one retry after 5 s if time remains, with the next regular tick as the
+retry deadline. A `lost` or `unauthorized` reply does not get the short retry. The shim stops on
+stdin EOF or when its immediate OS parent process is gone, checked before the next renewal or
+retry, so an orphan cannot keep sending heartbeats. The parent is checked by identity, because
 on Windows a process keeps its parent pid after the parent dies (found by CI). A heartbeat
 reporting a lost generation drops the binding and keeps the MCP process available for a fresh
 bind (D9). Its next tick looks for the session's current Execution (D6, ADR 027).
+
+Once the hub authenticates and decodes a heartbeat, renewal uses its own 30 s budget, including
+the writer-lock queue, instead of giving up when the client disconnects. Other operations keep
+their request cancellation. This cannot save a heartbeat that never reaches renewal (for example
+when the named bearer check is still waiting for the writer), interrupt unresponsive I/O, or
+renew a generation the hub already considers lost. The lease and stall credit below are unchanged.
 
 An Execution shown as `active` has not been ended or expired by the hub, including during D9's
 recovery window; the hub does not check whether its client process is alive. Ending a session
@@ -773,6 +787,14 @@ emit nothing. A hook that retries with `generation:0` sends its retained proof a
 Older clients that omit it are logged as registering without proof. The diagnostic records what
 led the store to replace the generation and cannot establish a network or client failure.
 
+Ordinary monotonic lease expiry logs `session lease expired` once per Execution after the
+transaction commits and releases the writer lock. It names the Execution, `heartbeat_mode`,
+`renewal_age_ms`, `overdue_ms` and `expire_gap_ms` (since the preceding expiry tick or sweep
+arming). Boot-epoch and recovery-deadline losses do not produce this line. Renewal handling
+over 2 s logs `heartbeat slow` with writer wait and total renewal time; on success it also
+names the Execution. These times distinguish a long interval between expiry runs from
+renewals spending time in the hub. They cannot establish why a heartbeat never arrived.
+
 Changes from the reference schema:
 
 1. Delivery has a recipient, and a message can have several.
@@ -821,11 +843,13 @@ Changes from the reference schema:
    or a sub-agent lookup, answers `unbound` when its session has no single usable Execution (or
    `lost` when local generation memory is malformed or refused).
    An Execution found lost is never bound again, by
-   whatever route it comes back, so no process speaks for a stale identity. `iris watch` says
-   once that notifications stopped, keeps trying a fresh bind with backoff, says when they
-   resume, and follows the new Execution from its own cursor. After the change, with and without `iris mcp`, all 16
-   edits stayed claimed by the same Execution across the restart. With the file removed, the edit
-   was refused and nothing went through unclaimed.
+   whatever route it comes back, so no process speaks for a stale identity. `iris watch` keeps
+   trying a fresh bind with backoff. If no replacement binds within the 60 s grace (D7), it
+   says once that notifications stopped and says when they resume. An unreplaced loss is also
+   said once if the monitor ends during the grace. Without heartbeat confirmation, the monitor
+   still allows 150 s of lost answers for restart recovery. In the restart measurement, with
+   and without `iris mcp`, all 16 edits stayed claimed by the same Execution. With the file
+   removed, the edit was refused and nothing went through unclaimed.
 
    After a generation-related registration `409 lost`, a hook with remembered generation G
    retries once only if the hub reports a valid `highest_generation` of at least G. This is the

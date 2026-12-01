@@ -43,6 +43,12 @@ The Codex default rests on ADR 023's gate. The earlier
 opt-in runner, so it does not validate the new gate or defaults on every platform. Further native
 and cost claims must name their own evidence; implementing a policy is not a new measurement.
 
+[#511](https://github.com/mateusz-klatt/iris/issues/511) reported fleet-wide lease losses and
+stop/resume wakes under hub load. The fix bounds accepted renewals independently of client
+cancellation and retries transient failures without changing leases. The plain monitor stays silent
+about a loss replaced within 60 s, but still announces waiting mail. See D7-D9 in
+[architecture.md](architecture.md). This is not a production load or wake-cost measurement.
+
 ## First milestone
 
 From `docs/spec/requirements.md`:
