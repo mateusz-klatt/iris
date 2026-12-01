@@ -207,9 +207,12 @@ func TestLiveCursorPermissionStaysInsideTheScratchRepo(t *testing.T) {
 			work, tmp := liveScratchParent(t)
 			report := filepath.Join(work, "report")
 			t.Setenv("IRIS_FAKE_CURSOR_REPORT", report)
-			t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
-			plan := fakePlan(t, "full")
-			plan.Client = tc.client
+			var plan LivePlan
+			if tc.client == integrate.Cursor {
+				plan = fakeCursorPlan(t)
+			} else {
+				plan = fakePlan(t, "full")
+			}
 			res := RunLive(context.Background(), LiveOptions{Timeout: time.Minute}, plan)
 			if !res.OK() {
 				t.Fatalf("%+v", res)
@@ -277,7 +280,7 @@ func TestLiveCursorRefusesAnExistingPermissionFile(t *testing.T) {
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ClaimReached || res.ToolsAnswered || res.FileEdited {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}
@@ -612,10 +615,6 @@ func TestLiveCursorDoesNotStartWhenApprovalFails(t *testing.T) {
 	t.Setenv("IRIS_FAKE_CURSOR_ENABLE", "1")
 	t.Setenv("IRIS_FAKE_CURSOR_ENABLE_EXIT", "4")
 	t.Setenv("IRIS_FAKE_CURSOR_ENABLE_REPORT", report)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ran := false
 	res := RunLive(context.Background(), LiveOptions{
 		Timeout: time.Minute,
@@ -623,7 +622,7 @@ func TestLiveCursorDoesNotStartWhenApprovalFails(t *testing.T) {
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: exe, Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ClaimReached || res.ToolsAnswered || res.FileEdited {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}
@@ -658,7 +657,7 @@ func TestLiveCursorDoesNotStartWhenIrisCannotBeFound(t *testing.T) {
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ToolsAnswered {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}

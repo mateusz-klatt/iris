@@ -63,6 +63,8 @@ type ClientReport struct {
 	// missing configuration or human step, or its reason. It is not published.
 	readinessStatus string
 	readinessDetail string
+	// cursorReplacement is current binary evidence, not a historical hook grade.
+	cursorReplacement string
 	// unusable says a call of this client named a session without a usable Execution in the
 	// last 24 hours (ADR 017), which unusableHint explains from the hub's evidence.
 	unusable bool
@@ -177,6 +179,9 @@ func (o Options) endMarkerScanConfig() endMarkerScanConfig {
 // versionTimeout is long enough for a normal client and short enough to keep doctor usable.
 // A first start under antivirus can still pass it, which says nothing about the client.
 const versionTimeout = 3 * time.Second
+
+// processWaitDelay bounds the wait for pipes a descendant keeps open.
+const processWaitDelay = time.Second
 
 // Run checks the hub and every client. It does not grant trust.
 func Run(ctx context.Context, opt Options) (Result, error) {
@@ -367,6 +372,13 @@ func checkClient(ctx context.Context, opt Options, c integrate.Client) (row Clie
 	var versionErr error
 	if binErr == nil {
 		row.Version, versionErr = commandVersion(ctx, bin, opt.VersionTimeout)
+		if row.Client == integrate.Cursor && unifiedGrokVersion(row.Version) {
+			row.cursorReplacement = cursorReplacementDetail(bin, row.Version)
+			row.Version = ""
+			row.Status = StatusNeedsHuman
+			row.Detail = row.cursorReplacement
+			return row
+		}
 	}
 	// Iris is measured on Kimi Code 2. An older kimi, whether an early Kimi Code or the
 	// separate kimi-cli, says so here instead of reporting missing configuration.
@@ -609,10 +621,10 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 		switch {
 		case len(broken[row.Client]) > 0:
 			row.Status = StatusSilent
-			row.Detail = "hook failed open in the last 24 h; edits may have gone unclaimed: " + brokenText(broken[row.Client])
+			row.Detail = joinDetail(row.cursorReplacement, "hook failed open in the last 24 h; edits may have gone unclaimed: "+brokenText(broken[row.Client]))
 		case n > slowLimit:
 			row.Status = StatusSlow
-			row.Detail = fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline)
+			row.Detail = joinDetail(row.cursorReplacement, fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline))
 		case n > 0:
 			row.Detail = joinDetail(row.Detail, fmt.Sprintf("degraded: %d shell reconciliation(s) ran past their budget in 24 h", n))
 		}
@@ -845,6 +857,7 @@ func commandVersion(ctx context.Context, bin string, limit time.Duration) (strin
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "--version")
 	cmd.Stdin = closedStdin()
+	cmd.WaitDelay = processWaitDelay
 	out, err := cmd.Output()
 	if cctx.Err() != nil {
 		return "", cctx.Err()

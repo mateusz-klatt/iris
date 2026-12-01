@@ -26,6 +26,10 @@ import (
 // it would start claude, so the process, its directory and its environment are
 // the real ones; only the client's behaviour is scripted.
 func TestMain(m *testing.M) {
+	if version := os.Getenv("IRIS_FAKE_CURSOR_VERSION"); version != "" && len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		os.Exit(0)
+	}
 	if os.Getenv("IRIS_FAKE_CURSOR_ENABLE") == "1" {
 		os.Exit(fakeCursorEnable())
 	}
@@ -361,6 +365,15 @@ func fakePlan(t *testing.T, mode string) LivePlan {
 	return LivePlan{Client: integrate.Claude, Binary: exe, Model: "haiku"}
 }
 
+func fakeCursorPlan(t *testing.T) LivePlan {
+	t.Helper()
+	plan := fakePlan(t, "full")
+	plan.Client, plan.Model = integrate.Cursor, "auto"
+	t.Setenv("IRIS_FAKE_CURSOR_VERSION", testCursorVersion)
+	t.Setenv("IRIS_FAKE_LIVE_NAME", integrate.Cursor)
+	return plan
+}
+
 func TestLiveRunProvesEveryPart(t *testing.T) {
 	// The configured hub must never be used: the client inherits these and they are replaced.
 	t.Setenv("IRIS_HUB_URL", "http://127.0.0.1:1")
@@ -624,10 +637,13 @@ func TestLiveRunIsolatesOnlyTheWindowsCursorExecutor(t *testing.T) {
 			for key, value := range hints {
 				t.Setenv(key, value)
 			}
-			t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
-			plan := fakePlan(t, "full")
-			plan.Client = tc.client
-			plan.Model = liveClients[tc.client].model
+			var plan LivePlan
+			if tc.client == integrate.Cursor {
+				plan = fakeCursorPlan(t)
+			} else {
+				t.Setenv("IRIS_FAKE_LIVE_NAME", tc.client)
+				plan = fakePlan(t, "full")
+			}
 			enableEnv = nil
 			res := RunLive(context.Background(), LiveOptions{
 				Layout: integrate.Layout{GOOS: tc.goos},
@@ -884,12 +900,57 @@ func TestLiveCursorDoesNotStartWhenTheConfigDirectoryCannotBeCreated(t *testing.
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ToolsAnswered || res.FileEdited {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}
 	if !strings.Contains(res.Detail, cursorConfigDirName) || !strings.Contains(res.Detail, "could not write") || !strings.Contains(res.Detail, "cursor-agent was not run") || strings.Contains(res.Detail, "scratch hub") {
 		t.Fatal(res.Detail)
+	}
+}
+
+func TestLiveCursorRefusesAnUnverifiedResolvedBinary(t *testing.T) {
+	orig := cursorEnableProject
+	t.Cleanup(func() { cursorEnableProject = orig })
+	cursorEnableProject = func(context.Context, string, string, string, string, string, string, string, string, []string) error {
+		t.Fatal("an unverified Cursor binary reached MCP enable")
+		return nil
+	}
+	bin, err := integrate.PlaceFake(t.TempDir(), "replacement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := strings.TrimSpace(unifiedGrokCapture(t, "version"))
+	for _, tc := range []struct {
+		name, want string
+		exit       int
+		timeout    time.Duration
+	}{
+		{name: "live path now reports unified Grok", exit: unifiedGrokCaptureExit,
+			want: "Cursor CLI replaced by Grok Build (unified): " + bin + " reports " + version +
+				"; not run as Cursor. Versioned Cursor binaries may remain under ~/.local/share/cursor-agent/versions/ (no automatic fallback)"},
+		{name: "version command failed", exit: 17, want: "cursor-agent was not run live: version check failed:"},
+		{name: "version is bounded by the live timeout", timeout: time.Nanosecond, want: "cursor-agent was not run live: version check timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("IRIS_FAKE_STDOUT", version)
+			t.Setenv("IRIS_FAKE_EXIT", strconv.Itoa(tc.exit))
+			// A plan may have resolved a different path than the offline check did.
+			plan := LivePlan{Client: integrate.Cursor, Binary: bin, Model: "auto"}
+			res := RunLive(context.Background(), LiveOptions{
+				Layout:  integrate.Layout{GOOS: "darwin"},
+				Timeout: tc.timeout,
+				prepare: func(string) { t.Fatal("an unverified Cursor binary reached scratch setup") },
+				Run: func(context.Context, string, []string, string, []string) ([]byte, error) {
+					t.Fatal("an unverified Cursor binary ran headless")
+					return nil, nil
+				},
+			}, plan)
+			if res.LivePlan != plan || res.OK() || res.Marker != "" || res.HookFired || res.ClaimReached || res.ToolsAnswered ||
+				res.FileEdited || !strings.HasPrefix(res.Detail, tc.want) || !strings.Contains(FormatLive([]LiveResult{res}), ": failed\n") {
+				t.Fatalf("%+v", res)
+			}
+		})
 	}
 }
 

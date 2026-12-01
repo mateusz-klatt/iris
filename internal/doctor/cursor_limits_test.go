@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mateusz-klatt/iris/internal/integrate"
 )
 
 func withCursorConfig(t *testing.T, path string, pathErr error) {
@@ -551,7 +549,7 @@ func TestLiveCursorDoesNotStartWhenTheUserConfigCannotBePreserved(t *testing.T) 
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ToolsAnswered || res.FileEdited {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}
@@ -597,7 +595,7 @@ func TestLiveCursorUsesTheSameRestrictionsInBothFiles(t *testing.T) {
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran {
 		t.Fatal(res.Detail)
 	}
@@ -633,7 +631,7 @@ func TestLiveCursorDoesNotStartWhenTheScratchConfigAlreadyExists(t *testing.T) {
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ToolsAnswered {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}
@@ -658,7 +656,7 @@ func TestLiveCursorDoesNotStartWhenTheConfigDirectoryCannotBeProtected(t *testin
 			ran = true
 			return nil, nil
 		},
-	}, LivePlan{Client: integrate.Cursor, Binary: "cursor-agent", Model: "auto"})
+	}, fakeCursorPlan(t))
 	if ran || res.HookFired || res.ToolsAnswered {
 		t.Fatalf("cursor-agent ran: %+v", res)
 	}

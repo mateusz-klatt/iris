@@ -1494,6 +1494,24 @@ establish that the step is complete or permit a default live run of an unreviewe
 Ready clients reported `silent` or `slow` still run: a silent grade may come from an old failure
 in the log, and a slow grade means hooks ran but shell reconciliation often exceeded its budget.
 Those histories never make a client ready when it needs a person or is not configured.
+
+To detect a Cursor replacement, doctor runs only `<binary> --version` on the resolved
+`cursor-agent` or `agent`. It cannot rule out the binary updating itself or making network
+calls when started. The macOS capture from 2026-12-01 printed
+`grok 2.0.5 (d7d7ffad0170, public 1.0.96) [unified]`
+([#512](https://github.com/mateusz-klatt/iris/issues/512)). A line starting with `grok `
+or containing `[unified]` produces a "Cursor CLI replaced by Grok Build (unified)"
+warning with the observed line and path. In offline mode, the finding is advisory.
+Its `needs_human` grade alone leaves plain `iris doctor` at exit code 0.
+
+The live check skips a known replacement and never falls back to a versioned Cursor
+installation. Before scratch setup, it rechecks the selected path with the bounded
+`commandVersion` probe. A timeout or probe failure makes the live check report
+failed, with the detail "cursor-agent was not run live", and stop before `mcp enable`
+or the headless run. The path can still be repointed between the recheck and either
+invocation. A future banner without either marker would evade detection. The probe
+cannot establish hook payload shape or client identity (#512 parts 2 and 3).
+
 Every client runs on a named model, never its default, which can be expensive. Cursor gets
 `--trust`, which trusts only
 the scratch repository doctor created. Without it, a headless `cursor-agent` prints "Workspace
