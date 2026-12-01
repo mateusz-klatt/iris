@@ -436,7 +436,7 @@ the hub finds ambiguous is refused with `ambiguous`. Every binding answer (`POST
 server places an explicit claim's path.
 
 `POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. An optional `token` validates the complete stream/epoch fence returned
-by explicit claim creation. Generation and ownership are always checked.
+by explicit claim creation and is not accepted without a positive `fence` when `all` is false (the hub answers `bad_request` before looking up a claim). Generation and ownership are always checked.
 
 `GET /v1/claims?repository_id=...` lists live claims. Each row has `fence`, `path`, `kind`,
 `holder`, `origin`, `expires_at`, and the claim's own checkout as `worktree_path`, `branch` and
