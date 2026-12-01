@@ -11,6 +11,21 @@ import (
 	"github.com/mateusz-klatt/iris/internal/config"
 )
 
+func unifiedGrokVersion(line string) bool {
+	return strings.HasPrefix(line, "grok ") || strings.Contains(line, "[unified]")
+}
+
+func cursorReplacementDetail(binary, version string) string {
+	return "Cursor CLI replaced by Grok Build (unified): " + binary + " reports " + version
+}
+
+func cursorLiveRefusal(detail, goos string) string {
+	if goos == "windows" {
+		return detail + "; not run as Cursor. No automatic fallback to a versioned Cursor installation"
+	}
+	return detail + "; not run as Cursor. Versioned Cursor binaries may remain under ~/.local/share/cursor-agent/versions/ (no automatic fallback)"
+}
+
 // cursorConfigMax is the most doctor will read from the user's cli-config.json.
 // A larger file is left unread and the run does not start: the defaults cursor
 // would write into an empty scratch config drop the user's restrictions.

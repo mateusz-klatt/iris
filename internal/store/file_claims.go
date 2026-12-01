@@ -177,7 +177,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 	// scope has folded each path to one grant. What remains is a worktree
 	// scope whose grants may share a fence or an exempt pair.
 	if action != "deny" {
-		if act := t.plannedOverlap(e, places, &conflicts); act != "" {
+		if act := plannedOverlap(e.WorktreeKey, places, &conflicts); act != "" {
 			action = stricter(action, act)
 		}
 	}
@@ -206,7 +206,13 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		text := fmt.Sprintf("Iris: %s%s until %v (%s claim). Message them with the send tool, or work on something else. Do not bypass this with a shell command.", heldBy(c), place, c["expires_at"], c["origin"])
+		var text string
+		if _, held := c["fence"]; held {
+			text = claimConflictText(c, place) + " Message them with the send tool, or work on something else."
+		} else {
+			text = plannedConflictText(c, place)
+		}
+		text += " Do not bypass this with a shell command."
 		if action == "deny" {
 			text += " Ask the human if you need help resolving this conflict."
 		}
@@ -390,7 +396,7 @@ type cover struct {
 // checkout it adopts. A keyed grant and an unkeyed grant with no shared fence
 // are a real conflict. An exempt automatic pair may both be granted. Repository
 // scope does not reach here. The caller grants nothing when this returns an action.
-func (t *transaction) plannedOverlap(e execution, places []*filePlace, conflicts *[]map[string]any) string {
+func plannedOverlap(worktreeKey string, places []*filePlace, conflicts *[]map[string]any) string {
 	buckets := map[string][]plan{}
 	for _, p := range places {
 		if p.scope != "worktree" {
@@ -400,7 +406,7 @@ func (t *transaction) plannedOverlap(e execution, places []*filePlace, conflicts
 			c, ok := p.reuse[g.path]
 			item := plan{
 				path: g.path, repo: p.repo, scope: p.scope, policy: p.policy, action: p.action,
-				loc: g.loc, reuse: c, reused: ok, own: g.loc.key != "" && g.loc.key == e.WorktreeKey,
+				loc: g.loc, reuse: c, reused: ok, own: g.loc.key != "" && g.loc.key == worktreeKey,
 			}
 			k := p.repo + "\x00" + pathKey(g.path, p.policy)
 			buckets[k] = append(buckets[k], item)
@@ -418,20 +424,25 @@ func (t *transaction) plannedOverlap(e execution, places []*filePlace, conflicts
 					continue
 				}
 				action = stricter(action, group[i].action)
-				expiry := t.s.clock.Now().Add(10 * time.Minute).UnixMilli()
 				*conflicts = append(*conflicts, map[string]any{
 					"path":          group[i].path,
 					"claimed_path":  group[j].path,
-					"holder":        e.Name,
 					"origin":        "auto",
 					"kind":          "exact",
 					"repository_id": group[i].repo,
-					"expires_at":    timestamp(sql.NullInt64{Int64: expiry, Valid: true}),
 				})
 			}
 		}
 	}
 	return action
+}
+
+func plannedConflictText(c map[string]any, place string) string {
+	paths := display.Inline(fmt.Sprint(c["path"]))
+	if c["path"] != c["claimed_path"] {
+		paths += " and " + display.Inline(fmt.Sprint(c["claimed_path"]))
+	}
+	return fmt.Sprintf("Iris: this request names overlapping grants for %s across checkouts%s. Edit one checkout at a time, or work on something else.", paths, place)
 }
 
 // coverOf is the coverage each plan has after a shared fence is adopted once.

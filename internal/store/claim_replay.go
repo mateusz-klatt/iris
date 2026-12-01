@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 )
 
 // touchReplay rechecks cached grants without renewing them. A scoped allow must
@@ -143,8 +142,7 @@ func (r touchReplay) result(e execution, cached map[string]any) (map[string]any,
 		if action == "ask" && e.Client != "claude" {
 			action = "deny"
 		}
-		c := r.conflicts[0]
-		message = fmt.Sprintf("Iris: %s until %v (%s claim). Message them with the send tool, or ask the human to help resolve the claim.", heldBy(c), c["expires_at"], c["origin"])
+		message = claimConflictText(r.conflicts[0], "") + " Message them with the send tool, or ask the human to help resolve the claim."
 	}
 	cached["action"], cached["message"], cached["conflicts"] = action, message, r.conflicts
 	cached["granted"] = []any{}

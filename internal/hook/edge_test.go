@@ -389,7 +389,7 @@ func TestSessionTextDefaults(t *testing.T) {
 		Peers:       []hubclient.Peer{{Name: "p", State: "active"}},
 		Claims:      []hubclient.Claim{{Path: "a"}},
 	})
-	for _, want := range []string{"Iris handle: ex_1", "branch -", "until no expiry"} {
+	for _, want := range []string{"Iris handle: ex_1", "branch -", "The claim has no fixed expiry"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
 		}

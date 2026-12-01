@@ -133,7 +133,7 @@ func TestClaimAtomicityBoundariesAndReplay(t *testing.T) {
 	deny.RenameFrom = "sRc/Old"
 	deny.RenameTo = "src/New"
 	out := call(t, s, "touch", deny)
-	if out["action"] != "deny" || !strings.Contains(out["message"].(string), "codex-host-w1") || !strings.Contains(out["message"].(string), "until") {
+	if out["action"] != "deny" || !strings.Contains(out["message"].(string), "sRc/Old is held by codex-host-w1 as SRC (explicit claim). The claim has no fixed expiry") {
 		t.Fatal(out)
 	}
 	list := call(t, s, "claims", Request{RepositoryID: repo})["claims"].([]map[string]any)

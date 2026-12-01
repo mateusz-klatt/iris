@@ -85,7 +85,8 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 ## OFF parity release gate
 
 OFF == v0.1.15 except listed, released or reviewed non-succession changes. The full replay
-controls the hooks' client ancestry and checks 157 invocations and 92 hub requests per binary.
+controls the hooks' client ancestry and checks 159 invocations and 92 hub requests per binary.
+The captured fixtures account for 141 invocations and 77 hub requests.
 It compares complete stdout and stderr, using exact expectations for the listed changes.
 The M2-attributed differences list must be empty. The Grok cross-load test exercises foreign
 ancestry separately.
@@ -101,7 +102,9 @@ ancestry separately.
 
 ### Intended 0.1.18 non-succession changes
 
-| PR | Merge commit on main | Surface and exact replay expectation |
+| PR | Source commit | Surface and exact replay expectation |
 |---|---|---|
 | #482 | `06a10237393cbb4e81a0dd0e63cdeb21a5ba9ef2` | Peer list in SessionStart context, also used by SubagentStart. The hook lists active peers other than the agent named on the handle line and counts inactive agents. In the 17 replay cases, every peer is active and the list fits. The test removes exactly the handle agent's row from the legacy output, preserves the other rows in order and expects `Peers: none active.` when the list is empty. It compares the resulting full stdout and checks stderr, exit status and hub traffic. |
 | #480 | `af447808a617aa4b25241d3ac785c4c6e2aba1d1` | Claim group `branch` on `POST /v1/claims/touch/files`. For the second request in each of the 11 named edit events, the only byte change to the expected body is the addition of `"branch":"main"` to the group. Both requests must receive HTTP 200 from the pinned v0.1.15 hub. |
+| #487 | `495503134b05e705d59d8cd4c0a883b1f268b6a0` (merge on main) | In `session_lifecycle/start_after_end`, the SessionStart automatic claim line ends with `(auto) until <claim expiry>` in v0.1.15 and `(auto). The claim expires at <claim expiry> and may end sooner if the holder stops renewing.` in OFF. The test normalizes only the timestamp, using the claim expiries recorded by the live hub in each replay. |
+| #518 | `5b0fad376030088154001f65ab6d142941b7b7ec` (classification commit, pending merge) | `captured_fixtures/antigravity/pre_tool_use_schedule.json` and `captured_fixtures/antigravity/post_tool_use_schedule.json` each emit exactly `iris: unknown tool schedule` followed by a newline on v0.1.15 and empty stderr in OFF. Both versions make zero hub requests for these captures and match in stdout and exit status. |

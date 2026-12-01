@@ -77,7 +77,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 139, 77)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 141, 77)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
@@ -385,10 +385,13 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 					t.Fatalf("classifying %q changed more than its unknown-tool warning: legacy stderr=%q, OFF stderr=%q, requests=%+v",
 						tool, before.stderr, after.stderr, before.requests)
 				}
-				t.Logf("Inherited built-in recognition removed the v0.1.15 stderr warning for %s.", tool)
+				t.Logf("Built-in recognition removed the v0.1.15 stderr warning for %s.", tool)
 				before.stderr = ""
 			}
 			wantStdout = replayHookText(before, legacyIDs, wantStdout)
+			if event.name == "start_after_end" {
+				wantStdout = expectReplay487ClaimExpiry(t, wantStdout)
+			}
 			wantStderr := replayHookText(before, legacyIDs, before.stderr)
 			gotStdout := replayHookText(after, offIDs, after.stdout)
 			gotStderr := replayHookText(after, offIDs, after.stderr)
@@ -507,6 +510,23 @@ func expectReplay482Peers(t *testing.T, client, stdout string) string {
 	return prefix + newline + peerText + newline + "Claims:" + claims
 }
 
+const (
+	replay487ExpiryPrefix = ". The claim expires at "
+	replay487ExpirySuffix = ` and may end sooner if the holder stops renewing.\n`
+)
+
+// The reviewed claim wording change (#487, 4955031) applies to the automatic
+// claim shown in start_after_end. Compare the rest of the output byte for byte.
+func expectReplay487ClaimExpiry(t *testing.T, stdout string) string {
+	t.Helper()
+	const old = `(auto) until <claim expiry>\n`
+	const updated = "(auto)" + replay487ExpiryPrefix + "<claim expiry>" + replay487ExpirySuffix
+	if strings.Count(stdout, old) != 1 {
+		t.Fatalf("#487 fixture needs one legacy automatic claim with a hub expiry: %q", stdout)
+	}
+	return strings.Replace(stdout, old, updated, 1)
+}
+
 func assertReplayRegistrationParent(t *testing.T, event string, trace []compatExchange, parent proc.Snapshot) {
 	t.Helper()
 	if len(trace) != 1 || trace[0].method != http.MethodPost || trace[0].uri != "/v1/sessions" || trace[0].status != http.StatusOK {
@@ -530,12 +550,14 @@ func assertReplayCounts(t *testing.T, client string, results []replayHookResult,
 }
 
 // Only captures identified in the independent built-in classification changes
-// 4b0332d and 94c76c2 may differ in stderr.
+// 4b0332d, 94c76c2 and 5b0fad3 (#518) may differ in stderr.
 var replayV0115UnknownTools = map[string]string{
 	"antigravity/pre_tool_use_call_mcp_tool.json":      "call_mcp_tool",
 	"antigravity/post_tool_use_call_mcp_tool.json":     "call_mcp_tool",
 	"antigravity/pre_tool_use_read_file.json":          "read_file",
 	"antigravity/post_tool_use_read_file.json":         "read_file",
+	"antigravity/pre_tool_use_schedule.json":           "schedule",
+	"antigravity/post_tool_use_schedule.json":          "schedule",
 	"antigravity/pre_tool_use_search_web.json":         "search_web",
 	"antigravity/post_tool_use_search_web.json":        "search_web",
 	"antigravity/pre_tool_use_update_steps.json":       "update_steps",
@@ -587,8 +609,17 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 		trace := proxy.snapshot()
 		result.requests = trace[offset:]
 		offset = len(trace)
+		if event.name == "start_after_end" {
+			if strings.Contains(result.stdout, "<claim expiry>") {
+				t.Fatalf("#487 fixture must print a hub expiry timestamp: %q", result.stdout)
+			}
+			if strings.Contains(result.stdout, replay487ExpiryPrefix) {
+				expiries := replayClaimExpiries(t, db, "(auto)"+replay487ExpiryPrefix, replay487ExpirySuffix)
+				result.stdout = expiries.Replace(result.stdout)
+			}
+		}
 		if strings.Contains(result.stdout, " until ") || strings.Contains(result.stderr, " until ") {
-			result.expiries = replayClaimExpiries(t, db)
+			result.expiries = replayClaimExpiries(t, db, " until ", "")
 		}
 		results = append(results, result)
 	}
@@ -623,7 +654,7 @@ func replayHookText(result replayHookResult, ids *strings.Replacer, output strin
 // Compare the claim path, holder and policy verbatim. Absolute expiry times
 // can differ across the two passes, and each displayed value must come from
 // a claim the same live hub actually created in that pass.
-func replayClaimExpiries(t *testing.T, db *sql.DB) *strings.Replacer {
+func replayClaimExpiries(t *testing.T, db *sql.DB, prefix, suffix string) *strings.Replacer {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), "SELECT DISTINCT expires_ms FROM Claim WHERE expires_ms IS NOT NULL")
 	if err != nil {
@@ -636,7 +667,7 @@ func replayClaimExpiries(t *testing.T, db *sql.DB) *strings.Replacer {
 		if err := rows.Scan(&ms); err != nil {
 			t.Fatal(err)
 		}
-		expiries = append(expiries, " until "+time.UnixMilli(ms).UTC().Format(time.RFC3339Nano), " until <claim expiry>")
+		expiries = append(expiries, prefix+time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)+suffix, prefix+"<claim expiry>"+suffix)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)

@@ -43,7 +43,8 @@ func TestDoReportsEachFailureAndCheckPaths(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		case "/v1/guard/check":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"message":"held","conflicts":[{"path":"a.go"}]}`))
+			// An older hub sends the effective expires_at alone and supplies the wording.
+			_, _ = w.Write([]byte(`{"message":"Iris: a.go is held by codex-host until 2026-11-27T20:19:54Z (auto claim).","conflicts":[{"path":"a.go","expires_at":"2026-11-27T20:19:54Z"}]}`))
 		case "/v1/shell/reconcile":
 			_, _ = w.Write([]byte(`{"message":""}`))
 		case "/bad-json":
@@ -68,7 +69,8 @@ func TestDoReportsEachFailureAndCheckPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	checked, err := c.CheckPaths(context.Background(), CheckRequest{Paths: []string{"a.go"}})
-	if err != nil || checked.Message != "held" || len(checked.Conflicts) != 1 {
+	if err != nil || checked.Message != "Iris: a.go is held by codex-host until 2026-11-27T20:19:54Z (auto claim)." ||
+		len(checked.Conflicts) != 1 || checked.Conflicts[0].ExpiresAt != "2026-11-27T20:19:54Z" {
 		t.Fatalf("%+v %v", checked, err)
 	}
 	reconciled, err := c.Reconcile(context.Background(), ReconcileRequest{Kind: "before"})

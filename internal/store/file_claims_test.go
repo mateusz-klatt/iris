@@ -65,7 +65,7 @@ func TestASubmoduleFileIsClaimedInItsOwnRepositoryFromEitherCheckout(t *testing.
 		t.Fatalf("after the parent released: %v", out)
 	}
 	back := call(t, s, "touch_files", filesTouch(parent, "parent-again", submodule("src/x.ts")))
-	if back["action"] != "deny" || !strings.Contains(back["message"].(string), "src/x.ts is held by codex-host-frontend in repository snapper-frontend until") {
+	if back["action"] != "deny" || !strings.Contains(back["message"].(string), "src/x.ts is held by codex-host-frontend in repository snapper-frontend (auto claim). The claim expires at ") {
 		t.Fatalf("parent touch while the child holds it: %v", back)
 	}
 	if len(back["granted"].([]map[string]any)) != 0 || back["conflicts"].([]map[string]any)[0]["repository_id"] != childRepo {
