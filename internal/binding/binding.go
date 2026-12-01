@@ -1218,7 +1218,8 @@ func (r *Resolver) Maintain(ctx context.Context, source string, interval time.Du
 			}
 		}
 		next := at.Add(interval)
-		if len(retry) == 0 || time.Until(next) <= heartbeatRetry {
+		// The retry waits heartbeatRetry and then needs at least as long again to be worth sending.
+		if len(retry) == 0 || time.Until(next) < 2*heartbeatRetry {
 			continue
 		}
 		select {
