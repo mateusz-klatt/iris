@@ -208,6 +208,54 @@ func assertWatchHeartbeatBeforeBind(t *testing.T, reqs []observedReq, ex string)
 	}
 }
 
+func assertWatchRefusesTerminalReconnect(t *testing.T, h *observedWatchHub, resolver *binding.Resolver, ex string, lose func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	output := &lines{}
+	now := time.Unix(1_800_000_000, 0)
+	graceElapsed := false
+	runner := Runner{Resolver: resolver, Output: output, Backoff: 10 * time.Millisecond, Now: func() time.Time { return now }}
+	runner.after = func(d time.Duration) <-chan time.Time {
+		if !resolver.Lost() {
+			return time.After(d)
+		}
+		if !graceElapsed {
+			if got := output.String(); got != "" {
+				t.Errorf("watch announced a loss before its replacement grace: %q", got)
+			}
+			now = now.Add(time.Minute)
+			graceElapsed = true
+		} else {
+			if got := output.String(); strings.Count(got, "Iris: notifications stopped:") != 1 {
+				t.Errorf("watch did not announce its unreplaced loss once: %q", got)
+			}
+			stop()
+		}
+		return backoffReady(now)
+	}
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(runCtx) }()
+	select {
+	case <-h.firstWatch:
+	case <-ctx.Done():
+		t.Fatal("watch never made its initial /v1/watch request")
+	}
+	h.startRecording()
+	lose()
+	select {
+	case err := <-done:
+		if !graceElapsed || err != ErrLost || strings.Count(output.String(), "Iris: notifications stopped:") != 1 {
+			t.Fatalf("watch output %q, err %v, requests %+v", output.String(), err, h.recorded())
+		}
+	case <-ctx.Done():
+		t.Fatalf("watch did not report permanent loss: %q requests %+v", output.String(), h.recorded())
+	}
+	assertWatchHeartbeatBeforeBind(t, h.recorded(), ex)
+}
+
 func TestWatchHeartbeatsImmediatelyOnReconnectWithoutMaintain(t *testing.T) {
 	h := newObservedWatchHub(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -399,34 +447,12 @@ func TestWatchHeartbeatsImmediatelyOnResetAndNeverRevivesTerminal(t *testing.T) 
 			Getenv:          func(k string) string { return map[string]string{"IRIS_EXECUTION": ex}[k] },
 			Ancestor:        func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		}
-		runCtx, stop := context.WithCancel(ctx)
-		defer stop()
-		output := &lines{}
-		done := make(chan error, 1)
-		go func() {
-			done <- (&Runner{Resolver: resolver, Output: output, Backoff: 10 * time.Millisecond}).Run(runCtx)
-		}()
-		select {
-		case <-h.firstWatch:
-		case <-time.After(5 * time.Second):
-			t.Fatal("watch never accepted initial /v1/watch connection")
-		}
-		h.startRecording()
-		// End the Execution (terminal) without starting Maintain; watch reconnect heartbeat sees lost.
-		if _, err := h.store.Call(ctx, "end", store.Request{ExecutionID: ex, Generation: 1}); err != nil {
-			t.Fatal(err)
-		}
-		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), "Iris: notifications stopped:"); {
-			if time.Now().After(deadline) {
-				t.Fatalf("watch never announced stopped for ended execution: %q reqs=%+v", output.String(), h.recorded())
+		assertWatchRefusesTerminalReconnect(t, h, resolver, ex, func() {
+			// End without Maintain; only the immediate reconnect heartbeat can confirm loss.
+			if _, err := h.store.Call(ctx, "end", store.Request{ExecutionID: ex, Generation: 1}); err != nil {
+				t.Fatal(err)
 			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		assertWatchHeartbeatBeforeBind(t, h.recorded(), ex)
-		stop()
-		if err := <-done; err != ErrLost {
-			t.Fatalf("expected ErrLost, got %v", err)
-		}
+		})
 	})
 
 	t.Run("post-120s refusal on watch reconnect", func(t *testing.T) {
@@ -447,31 +473,7 @@ func TestWatchHeartbeatsImmediatelyOnResetAndNeverRevivesTerminal(t *testing.T) 
 			Getenv:          func(k string) string { return map[string]string{"IRIS_EXECUTION": ex}[k] },
 			Ancestor:        func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		}
-		runCtx, stop := context.WithCancel(ctx)
-		defer stop()
-		output := &lines{}
-		done := make(chan error, 1)
-		go func() {
-			done <- (&Runner{Resolver: resolver, Output: output, Backoff: 10 * time.Millisecond}).Run(runCtx)
-		}()
-		select {
-		case <-h.firstWatch:
-		case <-time.After(5 * time.Second):
-			t.Fatal("watch never accepted initial /v1/watch connection")
-		}
-		h.startRecording()
-		h.restart(121 * time.Second)
-		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), "Iris: notifications stopped:"); {
-			if time.Now().After(deadline) {
-				t.Fatalf("watch never announced stopped past 120s: %q reqs=%+v", output.String(), h.recorded())
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		assertWatchHeartbeatBeforeBind(t, h.recorded(), ex)
-		stop()
-		if err := <-done; err != ErrLost {
-			t.Fatalf("expected ErrLost, got %v", err)
-		}
+		assertWatchRefusesTerminalReconnect(t, h, resolver, ex, func() { h.restart(121 * time.Second) })
 		status, err := h.store.Call(ctx, "status", store.Request{})
 		if err != nil || status["counts"].(map[string]int)["Execution"] != 1 {
 			t.Fatalf("watch reconnect past 120s spawned replacement: %+v %v", status, err)
@@ -507,55 +509,6 @@ func TestWatchHeartbeatsImmediatelyOnResetAndNeverRevivesTerminal(t *testing.T) 
 			Getenv:          func(k string) string { return map[string]string{"IRIS_EXECUTION": ex2ID}[k] },
 			Ancestor:        func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		}
-		// The Runner gets its own context: on a slow runner the setup, backup and restore above
-		// can use most of ctx's 15 s, and a Runner cancelled with it would never reconnect (#460).
-		runCtx, stop := context.WithCancel(context.Background())
-		defer stop()
-		output := &lines{}
-		done := make(chan error, 1)
-		go func() {
-			done <- (&Runner{Resolver: resolver, Output: output, Backoff: 10 * time.Millisecond}).Run(runCtx)
-		}()
-		select {
-		case <-h.firstWatch:
-		case <-time.After(5 * time.Second):
-			t.Fatal("watch never accepted initial /v1/watch connection")
-		}
-		h.startRecording()
-		h.restore(backupPath)
-		const stopped = "Iris: notifications stopped:"
-		var runErr error
-		exited := false
-		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(output.String(), stopped); {
-			if !exited {
-				select {
-				case runErr = <-done:
-					exited = true
-					// A Runner that returned without the announcement names its own cause.
-					if !strings.Contains(output.String(), stopped) {
-						t.Fatalf("watch returned %v before announcing stopped on restored older generation: %q reqs=%+v", runErr, output.String(), h.recorded())
-					}
-					continue
-				default:
-				}
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("watch never announced stopped on restored older generation: %q reqs=%+v", output.String(), h.recorded())
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		assertWatchHeartbeatBeforeBind(t, h.recorded(), ex2ID)
-		stop()
-		if !exited {
-			// runCtx has no deadline of its own, so a Runner that ignores stop fails here by name.
-			select {
-			case runErr = <-done:
-			case <-time.After(30 * time.Second):
-				t.Fatal("watch did not return within 30s of stop")
-			}
-		}
-		if runErr != ErrLost {
-			t.Fatalf("expected ErrLost, got %v", runErr)
-		}
+		assertWatchRefusesTerminalReconnect(t, h, resolver, ex2ID, func() { h.restore(backupPath) })
 	})
 }

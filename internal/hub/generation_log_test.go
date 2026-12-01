@@ -2,28 +2,191 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
+// generationClock is a hand-advanced store clock. The hub's stream wakes read it from their own
+// goroutine while a test advances it, so every access is locked.
 type generationClock struct {
+	mu   sync.Mutex
 	now  time.Time
 	tick int64
 }
 
-func (c *generationClock) Now() time.Time { return c.now }
-func (c *generationClock) Tick() int64    { return c.tick }
+func (c *generationClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *generationClock) Tick() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tick
+}
+
 func (c *generationClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
 	c.tick += d.Milliseconds()
+}
+
+func TestLeaseExpiryLogsEveryLostLeaseWithoutWaitingForAReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := &generationClock{now: time.Unix(1800000000, 0)}
+		h, server := idleMemoryHubClock(t, clock)
+		var logs bytes.Buffer
+		h.Log = log.New(&logs, "", 0)
+		hookOnly := register(t, server, 1)
+		clock.advance(840 * time.Second)
+		heartbeating := register(t, server, 2)
+		request(t, server, "POST", "/v1/executions/"+heartbeating["execution_id"].(string)+"/heartbeat", map[string]any{"generation": 1, "source": "watch"}, http.StatusOK)
+		if strings.Contains(logs.String(), "heartbeat slow") {
+			t.Fatalf("an immediate heartbeat logged as slow: %s", logs.String())
+		}
+		_, release := h.subscribeStreams()
+		defer release()
+		clock.advance(59 * time.Second)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		clock.advance(2 * time.Second)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		got := logs.String()
+		for _, line := range []string{
+			"session lease expired: execution=" + heartbeating["execution_id"].(string) + " heartbeat_mode=true renewal_age_ms=61000 overdue_ms=1000 expire_gap_ms=2000\n",
+			"session lease expired: execution=" + hookOnly["execution_id"].(string) + " heartbeat_mode=false renewal_age_ms=901000 overdue_ms=1000 expire_gap_ms=2000\n",
+		} {
+			if !strings.Contains(got, line) {
+				t.Fatalf("missing %q in %s", line, got)
+			}
+		}
+		if strings.Count(got, "session lease expired:") != 2 || strings.Contains(got, "session generation advanced") {
+			t.Fatalf("expiry diagnostics not independent of replacements: %s", got)
+		}
+	})
+}
+
+type gatedHeartbeatClock struct {
+	generationClock
+	beforeTick func()
+}
+
+func (c *gatedHeartbeatClock) Tick() int64 {
+	c.beforeTick()
+	return c.generationClock.Tick()
+}
+
+func TestHeartbeatOutlivesClientCancelButNotItsOwnWriterBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, op, timing string
+		queue            bool
+		held             time.Duration
+		status           int
+	}{
+		{"queued heartbeat", "heartbeat", "lock_wait_ms=3000 total_ms=3000", true, 3 * time.Second, http.StatusOK},
+		{"slow under the lock", "heartbeat", "lock_wait_ms=0 total_ms=3000", false, 3 * time.Second, http.StatusOK},
+		{"writer outlasts budget", "heartbeat", "lock_wait_ms=30000 total_ms=30000", true, 31 * time.Second, http.StatusBadRequest},
+		{"ordinary write stays canceled", "end", "", true, 3 * time.Second, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := &gatedHeartbeatClock{generationClock: generationClock{now: time.Unix(1800000000, 0)}, beforeTick: func() {}}
+				h, server := idleMemoryHubClock(t, clock)
+				var logs bytes.Buffer
+				h.Log = log.New(&logs, "", 0)
+				bound := register(t, server, 1)
+				ex := bound["execution_id"].(string)
+				path := "/v1/executions/" + ex
+				request(t, server, "POST", path+"/heartbeat", map[string]any{"generation": 1, "source": "shim"}, http.StatusOK)
+				clock.advance(40 * time.Second)
+
+				locked, release := make(chan struct{}), make(chan struct{})
+				clock.beforeTick = sync.OnceFunc(func() { close(locked); <-release })
+				unlock := sync.OnceFunc(func() { close(release) })
+				defer unlock()
+				writerDone := make(chan error, 1)
+				if tc.queue {
+					go func() {
+						_, err := h.store.Call(context.Background(), "status", store.Request{})
+						writerDone <- err
+					}()
+					<-locked
+				}
+				arrived := make(chan struct{})
+				h.call = func(ctx context.Context, op string, req store.Request) (map[string]any, error) {
+					close(arrived)
+					return h.store.Call(ctx, op, req)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1"+path+"/"+tc.op, strings.NewReader(`{"generation":1,"source":"shim"}`))
+				req.Header.Set("Authorization", "Bearer test-secret")
+				w := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() { h.ServeHTTP(w, req); close(done) }()
+				<-arrived
+				if !tc.queue {
+					<-locked
+				}
+				synctest.Wait()
+				cancel()
+				time.Sleep(tc.held)
+				if tc.status != http.StatusOK {
+					synctest.Wait()
+					select {
+					case <-done:
+					default:
+						t.Error("canceled write did not leave the writer queue")
+					}
+				}
+				unlock()
+				<-done
+				if tc.queue {
+					if err := <-writerDone; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if w.Code != tc.status {
+					t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body)
+				}
+				got := logs.String()
+				if tc.timing != "" {
+					if strings.Count(got, "heartbeat slow:") != 1 || !strings.Contains(got, tc.timing) || !strings.Contains(got, `execution="`+ex+`"`) {
+						t.Fatalf("wrong slow-heartbeat evidence: %s", got)
+					}
+				} else if strings.Contains(got, "heartbeat slow:") {
+					t.Fatalf("ordinary write logged as a heartbeat: %s", got)
+				}
+				authority := store.Request{ExecutionID: ex, Generation: 1}
+				if _, err := h.store.Call(t.Context(), "validate", authority); err != nil {
+					t.Fatalf("the generation was ended before its lease: %v", err)
+				}
+				clock.advance(21 * time.Second)
+				_, err := h.store.Call(t.Context(), "validate", authority)
+				if tc.status == http.StatusOK {
+					if err != nil {
+						t.Fatalf("canceled client failed to renew its lease: %v", err)
+					}
+				} else if obsolete, ok := err.(*store.Error); !ok || obsolete.Code != "lost" {
+					t.Fatalf("uncommitted heartbeat renewed the lease: %v", err)
+				}
+			})
+		})
+	}
 }
 
 func TestGenerationBumpLogsItsCauseWithoutSessionContent(t *testing.T) {
