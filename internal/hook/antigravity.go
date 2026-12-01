@@ -44,8 +44,11 @@ func (antigravityAdapter) Decode(eventName string, payload []byte) (Event, error
 		TranscriptPath:    p.TranscriptPath,
 	}
 	// The hook process runs in .agents/. The repository is workspacePaths.
-	if len(p.WorkspacePaths) > 0 {
-		ev.CWD = p.WorkspacePaths[0]
+	for _, ws := range p.WorkspacePaths {
+		if ws != "" {
+			ev.CWD = ws
+			break
+		}
 	}
 	if p.StepIdx != nil {
 		ev.ToolCallID = strconv.Itoa(*p.StepIdx)

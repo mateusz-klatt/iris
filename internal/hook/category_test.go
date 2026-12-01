@@ -46,6 +46,7 @@ func TestFailureCategoryKnowsWhatFailureTextWrites(t *testing.T) {
 		failNoHub:                        string(failNoHub),
 		failNoPaths:                      string(failNoPaths),
 		failBadTouch:                     string(failBadTouch),
+		failBadProcessDir:                string(failBadProcessDir),
 		hookFailure(shellOverBudget):     shellOverBudget,
 		syntax:                           "invalid JSON",
 		mismatch:                         "invalid JSON field type",
