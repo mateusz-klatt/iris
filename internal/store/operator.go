@@ -36,7 +36,7 @@ func (t *transaction) operatorRepository(r Request) (string, error) {
 		}
 	}
 	if repo == "" && len(r.To) > 0 {
-		if err := t.row("SELECT repository_id FROM Agent WHERE name=? OR id=?", r.To[0], r.To[0]).Scan(&repo); err != nil {
+		if err := t.row("SELECT repository_id FROM Agent WHERE (name=? OR id=?) AND retired_ms IS NULL", r.To[0], r.To[0]).Scan(&repo); err != nil {
 			return "", missing(err, "unknown recipient")
 		}
 	}

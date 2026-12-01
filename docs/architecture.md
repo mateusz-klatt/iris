@@ -1850,9 +1850,12 @@ report was checked (gap review C4). A silent client must show its cause, not an 
 
 Records outlive the sessions that made them, and measurement runs leave repositories and
 agents nobody wants. `iris admin forget` removes one repository, or one agent whose sessions
-have ended, with everything that refers to it, in one transaction. It is the only deletion
-besides event pruning, so it is narrow: owner token only, a dry run first, and a refusal while
-anything it would remove is in use.
+have ended, with everything that refers to it, in one transaction. Alongside the automatic
+retention sweep of [ADR 006](adr/006-retention-and-restore.md) (which prunes aged coordination
+records, retires qualifying ended agents as tombstones, and removes long-empty repositories while
+preserving mail), it is the only operation that deletes mail and arbitrary non-empty records, so it
+is narrow: owner token only, a dry run first, and a refusal while anything it would remove is in
+use.
 
 R4 still holds. A delivery is never lost by accident; this removes it because the owner asked,
 and reports how many. The event log stays consistent: events of the removed agent go, and other

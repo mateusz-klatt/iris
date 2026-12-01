@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -168,5 +169,63 @@ func TestRetirementPreservesAnOutstandingConsoleRetry(t *testing.T) {
 	}
 	if rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE actor_account_id=? AND target_account_id=? AND action='profile'", account.ID, account.ID) != 1 {
 		t.Fatal("retirement changed the account's audit history")
+	}
+}
+
+func TestOperatorRepositoryLookupSkipsRetiredTombstones(t *testing.T) {
+	s, clock, _ := testStore(t)
+	recipient, mailbox := session(t, s, 1)
+	repo := mailbox["repository_id"].(string)
+	agentID := mailbox["agent"].(map[string]any)["id"].(string)
+	agentOriginalName := agentName(mailbox)
+
+	operator := createTestConsoleAccount(t, s, "RetiredLookupOperator", "operator")
+	principal := consoleTestPrincipal(t, s, operator)
+	// Accept one operator send with no explicit repository_id before retirement so we
+	// also verify its cached replay still succeeds after the recipient becomes a tombstone.
+	priorReq := Request{To: []string{agentID}, Key: "operator-pre-retire", Body: "sent before retirement"}
+	accepted := consoleCall(t, s, principal, "ui_messages", priorReq)
+	fetched := call(t, s, "inbox", recipient)["deliveries"].([]map[string]any)[0]
+	ack := recipient
+	ack.Key, ack.Attempt = fetched["id"].(string), number(fetched["attempt"])
+	call(t, s, "ack", ack)
+
+	now := clock.wall
+	clock.wall = now.Add(-finishedHorizon)
+	call(t, s, "end", recipient)
+	clock.wall = now
+	if removed := sweep(t, s); removed["agents"] != 1 {
+		t.Fatalf("recipient did not retire: %+v", removed)
+	}
+
+	// Both legacy and named-operator sends without repository_id must fail at
+	// operatorRepository lookup ("unknown recipient") instead of resolving the tombstone.
+	before := databaseState(t, s)
+	for _, target := range []string{agentID, agentOriginalName} {
+		_, err := s.Call(t.Context(), "ui_messages", Request{To: []string{target}, Key: "legacy-" + target, Body: "blocked"})
+		var storeErr *Error
+		if !errors.As(err, &storeErr) || storeErr.Code != "not_found" || storeErr.Message != "unknown recipient" {
+			t.Fatalf("legacy ui_messages(%s) = %v, want not_found unknown recipient", target, err)
+		}
+		_, err = s.CallConsole(t.Context(), principal, "ui_messages", Request{To: []string{target}, Key: "console-" + target, Body: "blocked"})
+		if !errors.As(err, &storeErr) || storeErr.Code != "not_found" || storeErr.Message != "unknown recipient" {
+			t.Fatalf("console ui_messages(%s) = %v, want not_found unknown recipient", target, err)
+		}
+	}
+	if databaseState(t, s) != before {
+		t.Fatal("refused operator lookup against retired tombstone mutated the database")
+	}
+
+	// The pre-retirement named-operator retry still replays cleanly before operatorRepository runs.
+	replayed := consoleCall(t, s, principal, "ui_messages", priorReq)
+	if replayed["message_id"] != accepted["message_id"] || firstDelivery(replayed)["recipient"] != agentOriginalName+" (retired)" {
+		t.Fatalf("pre-retirement operator retry changed: %+v", replayed)
+	}
+
+	// A new live agent in the same repository still resolves cleanly via operatorRepository.
+	_, live := session(t, s, 2)
+	sent := consoleCall(t, s, principal, "ui_messages", Request{To: []string{agentName(live)}, Key: "operator-to-live", Body: "live recipient"})
+	if sent["reply_address"] != "human:"+repo || firstDelivery(sent)["repository_id"] != repo || firstDelivery(sent)["recipient"] != agentName(live) {
+		t.Fatalf("operator send without repository_id did not infer repository from live agent: %+v", sent)
 	}
 }
