@@ -1,6 +1,7 @@
 package integrate
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -363,10 +364,9 @@ func readFiles(t *testing.T, files []string) []string {
 }
 
 // Codex filters the environment of MCP servers but not of hooks. The iris table must name the
-// hub variables, or an IRIS_HUB_URL override splits one session across two hubs, and CODEX_HOME
-// for its wake command. It must approve Iris's own tools, or a headless run with approval_policy
-// "never" refuses all of them.
-func TestCodexMCPServerKeepsTheHubOverrideAndCodexHomeAndNeedsNoApproval(t *testing.T) {
+// hub variables, IRIS_EPHEMERAL for fallback registration, and CODEX_HOME for its wake command.
+// It must approve Iris's own tools, or a headless run with approval_policy "never" refuses them.
+func TestCodexMCPServerForwardsIrisEnvironmentAndNeedsNoApproval(t *testing.T) {
 	l := testLayout(t)
 	codex, _ := ByName(Codex)
 	files, _ := codex.Files(l)
@@ -387,7 +387,7 @@ func TestCodexMCPServerKeepsTheHubOverrideAndCodexHomeAndNeedsNoApproval(t *test
 	}
 	table := text[start:]
 	for _, line := range []string{
-		`env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CODEX_HOME"]`,
+		`env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "IRIS_EPHEMERAL", "CODEX_HOME"]`,
 		`default_tools_approval_mode = "approve"`,
 	} {
 		if !strings.Contains(table, line+"\n") {
@@ -402,6 +402,35 @@ func TestCodexMCPServerKeepsTheHubOverrideAndCodexHomeAndNeedsNoApproval(t *test
 	}
 	if got := string(mustRead(t, files[1])); got != mine {
 		t.Fatalf("remove changed the user's file\n got: %q\nwant: %q", got, mine)
+	}
+}
+
+func TestCursorAndCopilotReintegrationForwardTheLaunchersEphemeralValue(t *testing.T) {
+	for client, reference := range map[string]string{
+		Cursor:  "${env:IRIS_EPHEMERAL}",
+		Copilot: "${IRIS_EPHEMERAL:-0}",
+	} {
+		t.Run(client, func(t *testing.T) {
+			l := testLayout(t)
+			c, _ := ByName(client)
+			files, _ := c.Files(l)
+			seedFile(t, files[1], `{"mcpServers":{"iris":{"command":"iris","args":["mcp","--client","`+client+`"]},"mine":{"command":"mine"}}}`)
+			if err := c.Install(l, nil); err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Servers map[string]struct {
+					Command string
+					Env     map[string]string
+				} `json:"mcpServers"`
+			}
+			if err := json.Unmarshal(mustRead(t, files[1]), &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.Servers["iris"].Env["IRIS_EPHEMERAL"] != reference || config.Servers["mine"].Command != "mine" || len(config.Servers["mine"].Env) != 0 {
+				t.Fatalf("unexpected MCP config: %+v", config.Servers)
+			}
+		})
 	}
 }
 

@@ -145,13 +145,7 @@ func StartHubAt(t *testing.T, bin, hubDir string) *LiveHub {
 	dbPath := filepath.Join(hubDir, "iris.db")
 	tokenPath := filepath.Join(hubDir, "hub.token")
 	cmd := exec.Command(bin, "serve", "--listen", "127.0.0.1:0", "--allowed-hosts", HubHost, "--db", dbPath, "--token-file", tokenPath)
-	env := make([]string, 0, len(os.Environ()))
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "IRIS_") {
-			env = append(env, kv)
-		}
-	}
-	cmd.Env = env
+	cmd.Env = ScrubEnv(os.Environ())
 	cmd.Stdout = io.Discard
 	stderr, err := cmd.StderrPipe()
 	if err != nil {

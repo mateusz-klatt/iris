@@ -117,15 +117,17 @@ func TestCodexWakeUpgradesLegacyBareArgumentsWithoutChangingUserConfigOrHooks(t 
 	}
 	hooks := string(mustRead(t, files[0]))
 	const userConfig = "model = 'user-model'\n\n[projects.'/trusted/repo']\ntrust_level = 'trusted'\n\n[mcp_servers.foreign]\ncommand = 'foreign'\n"
-	legacy := userConfig + wrapBlock("[mcp_servers.iris]\ncommand = "+tomlString(l.Iris())+"\nargs = ['mcp', '--client', 'codex']\n"+codexMCPPolicy)
+	const legacyPolicy = `env_vars = ["IRIS_HUB_URL", "IRIS_TOKEN_FILE", "IRIS_EXECUTION", "CODEX_HOME"]` + "\n" +
+		`default_tools_approval_mode = "approve"` + "\n"
+	legacy := userConfig + wrapBlock("[mcp_servers.iris]\ncommand = "+tomlString(l.Iris())+"\nargs = ['mcp', '--client', 'codex']\n"+legacyPolicy)
 	seedFile(t, files[1], legacy)
 	assertCodexWake(t, l, true, true)
 	if err := c.Install(l, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertCodexWake(t, l, true, true)
-	if got := string(mustRead(t, files[1])); !strings.HasPrefix(got, userConfig) || !strings.Contains(got, `args = ["mcp", "--client", "codex", "--wake"]`) {
-		t.Fatalf("legacy upgrade lost foreign config, trust or the enabled preference: %s", got)
+	if got := string(mustRead(t, files[1])); !strings.HasPrefix(got, userConfig) || !strings.Contains(got, `args = ["mcp", "--client", "codex", "--wake"]`) || !strings.Contains(got, `"IRIS_EPHEMERAL"`) {
+		t.Fatalf("legacy upgrade lost foreign config, trust, the enabled preference or ephemeral forwarding: %s", got)
 	}
 	if got := string(mustRead(t, files[0])); got != hooks {
 		t.Fatal("changing MCP wake arguments changed the reviewed hook definitions")

@@ -91,7 +91,8 @@ func (c copilotClient) Install(l Layout, _ Plugins) error {
 	}
 	if err := l.update(Copilot, files[1], func(existing []byte) ([]byte, error) {
 		return writeObject(existing, func(doc map[string]any) error {
-			mcpServers(doc, iris, Copilot)
+			server := mcpServers(doc, iris, Copilot)
+			server["env"] = map[string]string{"IRIS_EPHEMERAL": "${IRIS_EPHEMERAL:-0}"}
 			return nil
 		})
 	}); err != nil {

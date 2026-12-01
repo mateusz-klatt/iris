@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/compattest"
 )
 
 // The overlay puts only the test driver in the historical package. All worker
@@ -35,9 +37,15 @@ func compatBuildPackageDriver(t *testing.T, root string, ref compatHistoricalRef
 	if ref.Commit != "" {
 		wt, remove := compatHistoricalWorktree(t, root, ref)
 		defer remove()
-		buildDir = wt
+		// Go discovers the package under the physical working directory.
+		// Match that path even when TMPDIR uses an alias such as macOS /var.
+		var err error
+		buildDir, err = filepath.EvalSymlinks(wt)
+		if err != nil {
+			t.Fatalf("resolve historical worktree: %v", err)
+		}
 		overlay, err := json.Marshal(map[string]map[string]string{
-			"Replace": {filepath.Join(wt, source): filepath.Join(root, source)},
+			"Replace": {filepath.Join(buildDir, source): filepath.Join(root, source)},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +97,7 @@ func compatStartWakeDriver(t *testing.T, bin, dir, cwd, client, session string) 
 	d := &compatWakeDriver{done: make(chan struct{})}
 	cmd := exec.Command(bin, "-test.run=^TestCompatM2dWakeDriver$", "-test.v")
 	cmd.Dir = cwd
-	cmd.Env = append(cmd.Environ(), "IRIS_COMPAT_WAKE_DIR="+dir,
+	cmd.Env = append(compattest.ScrubEnv(cmd.Environ()), "IRIS_COMPAT_WAKE_DIR="+dir,
 		"IRIS_COMPAT_WAKE_CLIENT="+client, "IRIS_COMPAT_WAKE_SESSION="+session)
 	cmd.Stdout, cmd.Stderr = &d.output, &d.output
 	stdin, err := cmd.StdinPipe()

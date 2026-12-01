@@ -6,84 +6,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The parent is an actual OS process with the client's executable name so Iris
-// uses its normal process lookup. It forwards stdio to the selected Iris CLI.
-func TestCompatM2dShimParent(t *testing.T) {
-	bin := os.Getenv("IRIS_COMPAT_M2D_SHIM")
-	if bin == "" {
-		t.Skip("invoked as the parent of an Iris shim")
-	}
-	cmd := exec.Command(bin, "mcp", "--client", os.Getenv("IRIS_COMPAT_M2D_CLIENT"))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = append(cmd.Environ(), "IRIS_HUB_URL="+os.Getenv("IRIS_COMPAT_M2D_URL"),
-		"IRIS_TOKEN_FILE="+os.Getenv("IRIS_COMPAT_M2D_TOKEN"))
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(0)
-}
-
-func compatNamedParentBinary(t *testing.T, name string) string {
+func compatConnectCursor(t *testing.T, bin, cwd, proxyURL, tokenFile string) *mcp.ClientSession {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	from, err := os.Open(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer from.Close()
-	path := filepath.Join(t.TempDir(), name)
-	if runtime.GOOS == "windows" {
-		path += ".exe"
-	}
-	to, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, copyErr := io.Copy(to, from)
-	closeErr := to.Close()
-	if copyErr != nil || closeErr != nil {
-		t.Fatalf("copy %s parent executable: %v, close: %v", name, copyErr, closeErr)
-	}
-	return path
-}
-
-func compatConnectCursor(t *testing.T, parent, bin, cwd, proxyURL, tokenFile string) (*mcp.ClientSession, proc.Snapshot) {
-	t.Helper()
-	cmd := exec.Command(parent, "-test.run=^TestCompatM2dShimParent$")
+	cmd := exec.Command(bin, "mcp", "--client", "cursor")
 	cmd.Dir, cmd.Stderr = cwd, os.Stderr
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "IRIS_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	cmd.Env = append(cmd.Env,
-		"IRIS_COMPAT_M2D_SHIM="+bin,
-		"IRIS_COMPAT_M2D_CLIENT=cursor",
-		"IRIS_COMPAT_M2D_URL="+proxyURL,
-		"IRIS_COMPAT_M2D_TOKEN="+tokenFile,
-	)
-	cmd.Env = append(cmd.Env, compatTempEnv(t)...)
+	cmd.Env = append(compattest.ScrubEnv(cmd.Environ()), "IRIS_HUB_URL="+proxyURL, "IRIS_TOKEN_FILE="+tokenFile)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "cursor", Version: "compat"}, nil)
@@ -96,18 +39,7 @@ func compatConnectCursor(t *testing.T, parent, bin, cwd, proxyURL, tokenFile str
 			t.Errorf("stop Cursor shim: %v", err)
 		}
 	})
-	ancestor, ok := proc.Lookup(cmd.Process.Pid)
-	if !ok || ancestor.StartMS <= 0 {
-		t.Fatalf("lookup the Cursor parent process %d: %+v", cmd.Process.Pid, ancestor)
-	}
-	return session, ancestor
-}
-
-// TestMain in the named shim parent cannot clean up after its MCP stdio exit.
-func compatTempEnv(t *testing.T) []string {
-	t.Helper()
-	dir := t.TempDir()
-	return []string{"TMPDIR=" + dir, "TMP=" + dir, "TEMP=" + dir}
+	return session
 }
 
 func compatAssertWhoami(t *testing.T, session *mcp.ClientSession, expected hubclient.SessionResponse, rung int) {
@@ -159,9 +91,12 @@ func compatRequireHubBinding(t *testing.T, live *liveCompatHub, host, client str
 }
 
 func TestCompatM2dOFFCursorRefreshAndTickAcrossRestart(t *testing.T) {
+	ancestor, runHere := compattest.RunUnderParent(t, "cursor-agent", compatGoEnv())
+	if !runHere {
+		return
+	}
 	old := compatBuildBinary(t, compatRepoRoot(t), compatHistoricalRefs["v0.1.15"])
 	current := compatBuildCurrentBinary(t)
-	parent := compatNamedParentBinary(t, "cursor-agent")
 	dir, cwd := t.TempDir(), gitRepo(t)
 	live := startLiveCompatHubAt(t, current, dir)
 	trace := newCompatTrace(t, live)
@@ -179,7 +114,7 @@ func TestCompatM2dOFFCursorRefreshAndTickAcrossRestart(t *testing.T) {
 	var historical []compatExchange
 	for _, variant := range []struct{ name, bin string }{{"v0.1.15", old}, {"M2 OFF", current}} {
 		t.Run(variant.name, func(t *testing.T) {
-			shim, ancestor := compatConnectCursor(t, parent, variant.bin, cwd, trace.url, clientConfig("IRIS_TOKEN_FILE"))
+			shim := compatConnectCursor(t, variant.bin, cwd, trace.url, clientConfig("IRIS_TOKEN_FILE"))
 			seed := compatSeedProcess(t, live, "cursor", host, cwd, "cursor-historical-restart", ancestor)
 			if registered.ExecutionID != "" && seed.ExecutionID != registered.ExecutionID {
 				t.Fatalf("same session moved from %s to %s", registered.ExecutionID, seed.ExecutionID)
@@ -217,14 +152,15 @@ func TestCompatM2dOFFCursorRefreshAndTickAcrossRestart(t *testing.T) {
 }
 
 func TestCompatM2dOFFWakeAcrossRestart(t *testing.T) {
+	// Each wake driver supplies its client name and reads the shared parent tuple.
+	ancestor, runHere := compattest.RunUnderParent(t, "claude", compatGoEnv())
+	if !runHere {
+		return
+	}
 	root := compatRepoRoot(t)
 	old := compatBuildWakeDriver(t, root, compatHistoricalRefs["v0.1.15"])
 	current := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	hubBin := compatBuildCurrentBinary(t)
-	ancestor, ok := proc.Lookup(os.Getpid())
-	if !ok || ancestor.StartMS <= 0 {
-		t.Fatalf("lookup the wake parent fixture: %+v", ancestor)
-	}
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)

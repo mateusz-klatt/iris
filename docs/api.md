@@ -109,6 +109,24 @@ bind and heartbeat answer of its Execution, carries `"outside_git":true`. An act
 its record whichever route reattaches it. A hub from before this route answers `not_found` with
 "unknown API route" (ADR 034).
 
+Set `IRIS_EPHEMERAL=1` in a client's environment before starting a throwaway checkout session.
+Only the exact value `1` enables the option. With it, `iris hook` and MCP fallback registration
+skip checkout discovery and register the new session as `outside git on <host>` on
+`POST /v1/sessions/outside`. With any other value or when unset, both use their usual checkout
+discovery. The hook leaves edits and shell changes unclaimed. This is advisory coordination.
+It cannot move an active Execution or prevent other tools from registering a checkout. A hub
+without the outside route leaves the opted-in session unregistered.
+Bridges such as claude-delegator and proxenos are expected to set the option for throwaway checkouts.
+
+If you already integrated Codex, Cursor or Copilot, re-run `iris integrate <client>` before
+starting a new session so the MCP server receives the variable. Claude Code, Grok, Antigravity
+and local Kimi stdio servers use the environment they inherit from the client.
+[MCP environment forwarding](architecture.md#d14-install-experience)
+
+`iris doctor --live` drops any inherited `IRIS_EPHEMERAL` because the check needs a hook
+registration, a granted claim and the MCP response for the same scratch repository. The test
+uses a temporary loopback hub that is discarded after each run.
+
 For recovery after a hub restart, reattach with the same `session_id` and the last returned
 `generation`. A recovering session without that generation returns `lost`; an expired
 generation cannot be reattached. `generation:0` starts or resumes a non-recovering session.

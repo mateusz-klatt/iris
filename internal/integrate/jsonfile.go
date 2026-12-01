@@ -18,16 +18,18 @@ func writeObject(existing []byte, edit func(map[string]any) error) ([]byte, erro
 	return marshalJSON(doc)
 }
 
-func mcpServers(doc map[string]any, iris, client string) {
+func mcpServers(doc map[string]any, iris, client string) map[string]any {
 	servers, _ := doc["mcpServers"].(map[string]any)
 	if servers == nil {
 		servers = map[string]any{}
 		doc["mcpServers"] = servers
 	}
-	servers["iris"] = map[string]any{
+	server := map[string]any{
 		"command": iris,
 		"args":    []any{"mcp", "--client", client},
 	}
+	servers["iris"] = server
+	return server
 }
 
 // putNestedHook adds a Claude, Codex or Grok command group under hooks[event].

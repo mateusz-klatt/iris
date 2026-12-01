@@ -14,17 +14,20 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
-	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCompatM2dOffParityOnV0115Hub(t *testing.T) {
+	ancestor, runHere := compattest.RunUnderParent(t, "claude", compatGoEnv())
+	if !runHere {
+		return
+	}
 	root := compatRepoRoot(t)
 	ref := compatHistoricalRefs["v0.1.15"]
 	old := compatBuildBinary(t, root, ref)
 	current := compatBuildCurrentBinary(t)
-	claude := compatNamedParentBinary(t, "claude")
 	oldWake := compatBuildWakeDriver(t, root, ref)
 	currentWake := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	hub := startLiveCompatHub(t, old)
@@ -33,10 +36,6 @@ func TestCompatM2dOffParityOnV0115Hub(t *testing.T) {
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
-	}
-	ancestor, ok := proc.Lookup(os.Getpid())
-	if !ok || ancestor.StartMS <= 0 {
-		t.Fatal("could not identify the vendor process fixture")
 	}
 	for _, tc := range []struct {
 		name, client, session string
@@ -77,7 +76,7 @@ func TestCompatM2dOffParityOnV0115Hub(t *testing.T) {
 						t.Fatalf("OFF wake refused the damaged exact record: %s", out)
 					}
 				case tc.name == "resolver":
-					compatClaudeWhoami(t, claude, bin, cwd, dir, trace.url, tc.session, registered)
+					compatClaudeWhoami(t, bin, cwd, dir, trace.url, tc.session, registered)
 				case tc.name == "watch":
 					compatWatch(t, bin, cwd, dir, tc.session, trace)
 				}
@@ -156,23 +155,17 @@ func compatSawRequest(trace []compatExchange, method, uri string, status int) bo
 func compatClaudeCommand(ctx context.Context, bin, cwd, dir, session string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = cwd
-	for _, env := range cmd.Environ() {
-		if !strings.HasPrefix(env, "IRIS_") && !strings.HasPrefix(env, "CLAUDE_") {
-			cmd.Env = append(cmd.Env, env)
-		}
-	}
-	cmd.Env = append(cmd.Env, "IRIS_TOKEN_FILE="+filepath.Join(dir, "hub.token"), "CLAUDE_CODE_SESSION_ID="+session)
+	cmd.Env = append(compattest.ScrubEnv(cmd.Environ()),
+		"IRIS_TOKEN_FILE="+filepath.Join(dir, "hub.token"), "CLAUDE_CODE_SESSION_ID="+session)
 	return cmd
 }
 
-func compatClaudeWhoami(t *testing.T, parent, bin, cwd, dir, url, session string, registered hubclient.SessionResponse) {
+func compatClaudeWhoami(t *testing.T, bin, cwd, dir, url, session string, registered hubclient.SessionResponse) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cmd := compatClaudeCommand(ctx, parent, cwd, dir, session, "-test.run=^TestCompatM2dShimParent$")
-	cmd.Env = append(cmd.Env, "IRIS_COMPAT_M2D_SHIM="+bin, "IRIS_COMPAT_M2D_CLIENT=claude", "IRIS_COMPAT_M2D_URL="+url,
-		"IRIS_COMPAT_M2D_TOKEN="+filepath.Join(dir, "hub.token"))
-	cmd.Env = append(cmd.Env, compatTempEnv(t)...)
+	cmd := compatClaudeCommand(ctx, bin, cwd, dir, session, "mcp", "--client", "claude")
+	cmd.Env = append(cmd.Env, "IRIS_HUB_URL="+url)
 	client := mcp.NewClient(&mcp.Implementation{Name: "iris-compat", Version: "1"}, nil)
 	peer, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
 	if err != nil {
@@ -209,8 +202,12 @@ func TestCompatM2dV0115DecodesLiveStage1bReplies(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "-test.run=^TestCompatM2dDecoderDriver$", "-test.v")
 	cmd.Dir = gitRepo(t)
-	cmd.Env = append(cmd.Environ(), "IRIS_COMPAT_DECODER_TOKEN="+filepath.Join(dir, "hub.token"))
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: TestCompatM2dDecoderDriver") {
+	cmd.Env = append(compattest.ScrubEnv(cmd.Environ()), "IRIS_COMPAT_DECODER_TOKEN="+filepath.Join(dir, "hub.token"))
+	out, err := cmd.CombinedOutput()
+	if strings.Contains(string(out), "no tests to run") {
+		t.Fatalf("v0.1.15 decoder binary did not include TestCompatM2dDecoderDriver. Check the historical driver overlay.\n%s", out)
+	}
+	if err != nil || !strings.Contains(string(out), "--- PASS: TestCompatM2dDecoderDriver") {
 		t.Fatalf("v0.1.15 decoder driver: %v\n%s", err, out)
 	}
 	got := trace.snapshot()

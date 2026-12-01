@@ -235,6 +235,9 @@ func argvEvent(client, file string) string {
 			return "UserPromptSubmit"
 		}
 	case "cursor":
+		if event, ok := strings.CutPrefix(name, "claude-settings-"); ok {
+			return strings.TrimSuffix(event, "-windows")
+		}
 		// claude-plugin-SessionStart.json is the --event the cross-loaded command
 		// was given. The payload's own hook_event_name is Cursor's sessionStart.
 		return strings.TrimPrefix(name, "claude-plugin-")
@@ -264,12 +267,16 @@ const (
 	agyWakeSession      = "ed1e2ecb-6339-4f6c-8851-9d2aad1bbb08"
 	agyWakeProj         = "/tmp/agy-fixture-capture/project"
 	// Captured from Antigravity 1.5.16 on Linux/WSL on 2026-11-25 for built-in tool classification.
-	agyBuiltinsSession   = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
-	agyManageTaskSession = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
-	cursorSession        = "<SESSION_OR_TOOL_ID>"
-	cursorPluginSession  = "00000000-0000-4000-8000-000000000001"
-	cursorPluginRoot     = "/home/user/tmp/cursor-cap/proj"
-	proj                 = "/workspace/project"
+	agyBuiltinsSession    = "0d71505d-f318-4bd4-bfc9-192d96c2df0c"
+	agyManageTaskSession  = "27398647-5f0f-454c-aee3-6a95c55d2f1a"
+	cursorSession         = "<SESSION_OR_TOOL_ID>"
+	cursorPluginSession   = "00000000-0000-4000-8000-000000000001"
+	cursorPluginRoot      = "/home/user/tmp/cursor-cap/proj"
+	cursorSettingsRoot    = `D:\iris-502-scratch\baseline-settings-matcher\repo`
+	cursorSettingsPath    = cursorSettingsRoot + `\iris-502-probe.txt`
+	cursorSettingsSession = "f7e262f6-19b1-464f-8266-598c22dbce78"
+	cursorSettingsCall    = "call-2f0ec5a2-4e81-4170-ac04-8535052d7c45-0\nfc_4820d71b-5f7d-489c-8312-ae5a6a5cbbfd_0"
+	proj                  = "/workspace/project"
 	// Captured from Claude Code 2.1.319 on Windows 11, where the PowerShell tool exists.
 	claudeWindowsSession = "a2a33065-7989-4987-bb5f-8f6866658a25"
 	projWindows          = `C:\workspace\project`
@@ -395,9 +402,13 @@ var fixtureWant = map[string]decoded{
 	"cursor/sessionEnd.json":           {kind: KindSessionEnd, session: cursorSession, cwd: proj},
 	"cursor/sessionStart.json":         {kind: KindSessionStart, session: cursorSession, cwd: proj},
 	// cursor-agent 2026.11.22-e9042b2, Iris Claude plugin hook. See claude-plugin-README.md.
-	"cursor/claude-plugin-SessionEnd.json":   {kind: KindSessionEnd, session: cursorPluginSession, cwd: cursorPluginRoot},
-	"cursor/claude-plugin-SessionStart.json": {kind: KindSessionStart, session: cursorPluginSession, cwd: cursorPluginRoot},
-	"cursor/stop.json":                       {kind: KindStop, session: "c07cffe8-203b-4517-8ece-6dd9f9c8f162", cwd: proj},
+	"cursor/claude-plugin-SessionEnd.json":             {kind: KindSessionEnd, session: cursorPluginSession, cwd: cursorPluginRoot},
+	"cursor/claude-plugin-SessionStart.json":           {kind: KindSessionStart, session: cursorPluginSession, cwd: cursorPluginRoot},
+	"cursor/claude-settings-SessionStart-windows.json": {kind: KindSessionStart, session: cursorSettingsSession, cwd: cursorSettingsRoot},
+	"cursor/claude-settings-PreToolUse-windows.json":   {kind: KindPreTool, session: cursorSettingsSession, cwd: cursorSettingsRoot, tool: "Write", class: ClassEdit, paths: []string{cursorSettingsPath}, call: cursorSettingsCall},
+	"cursor/claude-settings-PostToolUse-windows.json":  {kind: KindPostTool, session: cursorSettingsSession, cwd: cursorSettingsRoot, tool: "Write", class: ClassEdit, paths: []string{cursorSettingsPath}, call: cursorSettingsCall},
+	"cursor/claude-settings-SessionEnd-windows.json":   {kind: KindSessionEnd, session: cursorSettingsSession, cwd: cursorSettingsRoot},
+	"cursor/stop.json": {kind: KindStop, session: "c07cffe8-203b-4517-8ece-6dd9f9c8f162", cwd: proj},
 
 	"grok/PostToolUse-iris__send.json":    {kind: KindPostTool, session: grokToolsSession, cwd: proj, tool: "iris__send", class: ClassMCP, call: "call-270eacc8-a682-4451-9795-1eab4250b5d2-3"},
 	"grok/PostToolUse-list_dir.json":      {kind: KindPostTool, session: grokToolsSession, cwd: proj, tool: "list_dir", class: ClassRead, paths: []string{"/workspace/project/docs/adr"}, call: "call-e7aebd4c-045a-42e7-aa20-cec6afea3f49-1"},

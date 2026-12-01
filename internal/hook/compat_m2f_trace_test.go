@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
@@ -100,7 +101,7 @@ func replayUnderHookParent(t *testing.T, client string) (proc.Snapshot, bool) {
 		}
 		return parent, true
 	}
-	parent := compatNamedParentBinary(t, client)
+	parent := compattest.NamedParentBinary(t, client)
 	cmd := exec.CommandContext(t.Context(), parent, "-test.run=^"+t.Name()+"$")
 	// TestMain sets a temporary home. Carry the original Go workspace into
 	// the copy so its historical builds use the caller's module cache.

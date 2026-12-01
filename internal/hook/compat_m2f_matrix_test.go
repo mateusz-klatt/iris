@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -32,20 +33,21 @@ type compatM2fMode struct {
 // against that database. The same M2 resolver is used before and after the
 // owner disables succession.
 func TestCompatM2fLiveMatrix(t *testing.T) {
+	// Run under a controlled claude parent so the inherited ancestry and client
+	// environment of whoever runs the test cannot change any cell (#508).
+	ancestor, runHere := compattest.RunUnderParent(t, "claude", compatGoEnv())
+	if !runHere {
+		return
+	}
 	root := compatRepoRoot(t)
 	ref := compatHistoricalRefs["v0.1.15"]
 	old := compatBuildBinary(t, root, ref)
 	current := compatBuildCurrentBinary(t)
-	claude := compatNamedParentBinary(t, "claude")
 	oldWake := compatBuildWakeDriver(t, root, ref)
 	currentWake := compatBuildWakeDriver(t, root, compatHistoricalRef{Name: "current"})
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
-	}
-	ancestor, ok := proc.Lookup(os.Getpid())
-	if !ok || ancestor.StartMS <= 0 {
-		t.Fatalf("cannot identify wake parent: %+v", ancestor)
 	}
 	for _, name := range []string{"v0.1.15", "stage1a", "m1", "stage1b"} {
 		t.Run(name, func(t *testing.T) {
@@ -123,7 +125,7 @@ func TestCompatM2fLiveMatrix(t *testing.T) {
 						if mode.old {
 							shimBin = old
 						}
-						compatClaudeWhoami(t, claude, shimBin, repo, cfgDir, trace.url, mode.session, reg)
+						compatClaudeWhoami(t, shimBin, repo, cfgDir, trace.url, mode.session, reg)
 						shim := trace.snapshot()[start:]
 						assertCompatNoSucceed(t, shim)
 						if mode.old {
