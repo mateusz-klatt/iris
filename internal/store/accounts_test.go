@@ -28,12 +28,13 @@ const removeSuccessionProvenanceSchema = removeProcessHookIndexSchema + "DROP IN
 // and replay without duplicate-column errors.
 const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER TABLE Execution DROP COLUMN lease_renewed_tick_ms;\n"
 
-// dropHistoricalWorktreeColumns removes the columns and table historicalStore adds so
+// dropHistoricalWorktreeColumns removes the columns, triggers and tables historicalStore adds so
 // today's statements can name them. A fixture that then opens below version 31 must
-// drop them first: migration 031 adds them again. These fixtures still have the
-// version-18 claim trigger, which does not name the columns, so this is not
+// drop them first: migrations 031-033 add them again. Removing mailbox retention first restores
+// the bare Repository update trigger before dropping auto_claim_scope. These fixtures still have
+// the version-18 claim trigger, which does not name the columns, so this is not
 // removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
-const dropHistoricalWorktreeColumns = `
+var dropHistoricalWorktreeColumns = removeMailboxRetentionSchema + `
 DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
@@ -46,10 +47,10 @@ ALTER TABLE Execution DROP COLUMN worktree_key;
 ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 `
 
-// removeWorktreeScopeSchema undoes the claim-related migrations before version 31. The claim trigger names the new columns, so it
-// is restored to its version-27 shape before those columns are dropped. A fixture that never
-// applied 031 does not have the columns and must not run this.
-const removeWorktreeScopeSchema = `
+// removeWorktreeScopeSchema undoes migrations 033, 032 and 031 before version 31. The claim trigger
+// names the new columns, so it is restored to its version-27 shape before those columns are dropped.
+// A fixture that never applied 031 does not have the columns and must not run this.
+var removeWorktreeScopeSchema = `
 DROP TRIGGER console_revision_claim_update;
 CREATE TRIGGER console_revision_claim_update AFTER UPDATE OF execution_id,repository_id,kind,path,origin,revoked_ms ON Claim
 WHEN OLD.execution_id IS NOT NEW.execution_id OR OLD.repository_id IS NOT NEW.repository_id OR OLD.kind IS NOT NEW.kind OR OLD.path IS NOT NEW.path OR OLD.origin IS NOT NEW.origin OR OLD.revoked_ms IS NOT NEW.revoked_ms BEGIN

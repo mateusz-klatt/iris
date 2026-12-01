@@ -47,7 +47,7 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 			return nil, fail("not_found", "unknown thread")
 		}
 	}
-	q := `SELECT m.id,m.thread_id,CASE WHEN a.client='human' THEN 'human' ELSE a.name END,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')` + historyFrom
+	q := `SELECT m.id,m.thread_id,` + mailAgentLabel + `,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')` + historyFrom
 	args := []any{e.AgentID, e.AgentID, e.AgentID}
 	if r.Key != "" {
 		q += ` AND m.thread_id=?`
@@ -103,7 +103,7 @@ func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	var sender, body, repo, account, username, display string
-	err = t.row(`SELECT CASE WHEN a.client='human' THEN 'human' ELSE a.name END,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')`+historyFrom+` AND m.id=?`, e.AgentID, e.AgentID, r.Key).Scan(&sender, &body, &repo, &account, &username, &display)
+	err = t.row(`SELECT `+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')`+historyFrom+` AND m.id=?`, e.AgentID, e.AgentID, r.Key).Scan(&sender, &body, &repo, &account, &username, &display)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail("not_found", "unknown message")
 	}

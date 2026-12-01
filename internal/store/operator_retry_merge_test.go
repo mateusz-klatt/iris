@@ -141,7 +141,7 @@ func TestOperatorRetryIgnoresOtherHumanClientMailboxes(t *testing.T) {
 		{"fake-worktree", "operator", "human", "/agent"},
 		{"fake-client", "operator", "codex", ""},
 	} {
-		if _, err := s.db.Exec("INSERT INTO Agent VALUES(?,?,?,?,?,?,1)", tuple.id, tuple.id, into, tuple.host, tuple.client, tuple.worktree); err != nil {
+		if _, err := s.db.Exec("INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES(?,?,?,?,?,?,1)", tuple.id, tuple.id, into, tuple.host, tuple.client, tuple.worktree); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.db.Exec(`INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms)

@@ -16,7 +16,7 @@ func (t *transaction) consoleReceipts(r Request) (map[string]any, error) {
 		return nil, missing(err, "unknown message")
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
-	rows, err := t.rows(`SELECT d.id,CASE WHEN a.client='human' THEN 'human' ELSE a.name END,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms)
+	rows, err := t.rows(`SELECT d.id,`+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms)
  FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name,d.id`, append([]any{r.Key}, recipientArgs...)...)
 	if err != nil {
 		return nil, err

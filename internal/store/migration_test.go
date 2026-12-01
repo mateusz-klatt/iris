@@ -49,12 +49,8 @@ func TestUpgradeBackfillsNamesAndPreservesTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "latest.db")
-	db, err := sql.Open("sqlite", file)
-	if err != nil {
-		t.Fatal(err)
-	}
+func schemaThrough32(t *testing.T, db *sql.DB) {
+	t.Helper()
 	migrations := []string{
 		schema, threadsSchema, namesSchema, shellSchema, tokensSchema, pathKeySchema,
 		waiterSchema, attentionSchema, contactSchema, watchSeenSchema, receiptsSchema,
@@ -67,9 +63,21 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		processHookIndexSchema, worktreeScopeSchema, claimDelegationSchema,
 	}
 	for i, migration := range migrations {
-		if _, err = db.Exec(migration); err != nil {
+		if _, err := db.Exec(migration); err != nil {
 			t.Fatalf("schema migration %d: %v", i+1, err)
 		}
+	}
+}
+
+func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "latest.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaThrough32(t, db)
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + "COMMIT;"); err != nil {
+		t.Fatal(err)
 	}
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != latestVersion {

@@ -118,10 +118,17 @@ func (t *transaction) succeed(r Request) (map[string]any, error) {
 	if busy > 0 {
 		return nil, fail("lost", "the session mailbox already has an active Execution")
 	}
+	agent := latest.AgentID
+	if latest.RetiredMailbox {
+		agent, err = t.slotAgent(latest.Repo, latest.Host, latest.Client, latest.Worktree, true)
+		if err != nil {
+			return nil, err
+		}
+	}
 	ex := id("ex_")
 	tick := t.s.clock.Tick()
 	_, err = t.exec(`INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,boot_epoch,deadline_tick_ms,lease_renewed_tick_ms,state,parent_id,client_pid,client_pid_start_ms,single_session,heartbeat_mode,prior_execution_id,creation_source,creation_proof) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?)`,
-		ex, latest.AgentID, latest.Repo, latest.Host, latest.Client, latest.Session, latest.Generation+1, latest.Worktree, latest.Branch, t.s.epoch, tick+60000, tick, latest.Parent, latest.PID, latest.PIDStart, latest.Single, true, latest.ID, "shim", "shim_succession")
+		ex, agent, latest.Repo, latest.Host, latest.Client, latest.Session, latest.Generation+1, latest.Worktree, latest.Branch, t.s.epoch, tick+60000, tick, latest.Parent, latest.PID, latest.PIDStart, latest.Single, true, latest.ID, "shim", "shim_succession")
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +164,10 @@ func (t *transaction) replaySuccession(latest execution, r Request) (map[string]
 	if !shimChild && !hookChild {
 		return nil, fail("lost", "child Execution was not created by eligible succession or hook registration")
 	}
-	if latest.AgentID != prev.AgentID || latest.Repo != prev.Repo {
+	// The exact predecessor id and shim-succession provenance above identify the replacement.
+	// An ordinary hook child may still win a race only when it shares the predecessor's mailbox.
+	replaced := prev.RetiredMailbox && !latest.RetiredMailbox && shimChild
+	if latest.Repo != prev.Repo || (latest.AgentID != prev.AgentID && !replaced) {
 		return nil, fail("lost", "child Execution changed mailbox or repository")
 	}
 	if err := t.checkSuccessionProcess(prev, r); err != nil {

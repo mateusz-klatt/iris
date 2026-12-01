@@ -63,7 +63,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	for _, address := range r.To {
 		var a recipient
 		if t.console.Role == "member" {
-			err = t.row("SELECT id,name,repository_id FROM Agent WHERE id=? AND client<>'human'", address).Scan(&a.id, &a.name, &a.repo)
+			err = t.row("SELECT id,name,repository_id FROM Agent WHERE id=? AND client<>'human' AND retired_ms IS NULL", address).Scan(&a.id, &a.name, &a.repo)
 			err = missing(err, "unknown recipient")
 		} else {
 			a, err = t.resolve(execution{Repo: repo}, address)
@@ -169,7 +169,7 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 	for i := range saved.Result.Deliveries {
 		d := &saved.Result.Deliveries[i]
 		var client string
-		if err := t.row(`SELECT CASE WHEN a.client='human' THEN 'human' ELSE a.name END,a.repository_id,a.client FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.id=? AND d.message_id=?`, d.ID, saved.MessageID).Scan(&d.Recipient, &d.RepositoryID, &client); err != nil {
+		if err := t.row(`SELECT `+mailAgentLabel+`,a.repository_id,a.client FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.id=? AND d.message_id=?`, d.ID, saved.MessageID).Scan(&d.Recipient, &d.RepositoryID, &client); err != nil {
 			return nil, missing(err, "unknown accepted delivery")
 		}
 		if t.console.Role == "member" && client == "human" {

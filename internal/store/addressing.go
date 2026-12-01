@@ -35,16 +35,16 @@ func (t *transaction) resolve(e execution, address string) (recipient, error) {
 			return recipient{}, err
 		}
 		var a recipient
-		err = t.row("SELECT a.id,a.name,a.repository_id FROM Repository r JOIN Agent a ON a.id=r.contact_agent_id WHERE r.id=?", repo).Scan(&a.id, &a.name, &a.repo)
+		err = t.row("SELECT a.id,a.name,a.repository_id FROM Repository r JOIN Agent a ON a.id=r.contact_agent_id WHERE r.id=? AND a.retired_ms IS NULL", repo).Scan(&a.id, &a.name, &a.repo)
 		if errors.Is(err, sql.ErrNoRows) {
-			// No contact, or the contact's agent is gone: a person reads it in the console.
+			// Only a current contact receives repository mail. Otherwise it goes to the human inbox.
 			id, herr := t.human(repo)
 			return recipient{id: id, name: "human", repo: repo}, herr
 		}
 		return a, err
 	}
 	var a recipient
-	if err := t.row("SELECT id,name,repository_id FROM Agent WHERE (name=? OR id=?) AND client<>'human'", address, address).Scan(&a.id, &a.name, &a.repo); err != nil {
+	if err := t.row("SELECT id,name,repository_id FROM Agent WHERE (name=? OR id=?) AND client<>'human' AND retired_ms IS NULL", address, address).Scan(&a.id, &a.name, &a.repo); err != nil {
 		return recipient{}, missing(err, "no agent on this hub is called "+address)
 	}
 	return a, nil
@@ -103,7 +103,7 @@ func (t *transaction) contact(r Request) (map[string]any, error) {
 	var agent any
 	if r.Agent != "" {
 		var id string
-		if err := t.row("SELECT id FROM Agent WHERE (name=? OR id=?) AND repository_id=? AND client<>'human'", r.Agent, r.Agent, repo).Scan(&id); err != nil {
+		if err := t.row("SELECT id FROM Agent WHERE (name=? OR id=?) AND repository_id=? AND client<>'human' AND retired_ms IS NULL", r.Agent, r.Agent, repo).Scan(&id); err != nil {
 			return nil, absent(err, "bad_request", "the contact must be an agent of this repository")
 		}
 		agent = id
@@ -118,7 +118,7 @@ func (t *transaction) contact(r Request) (map[string]any, error) {
 // that needs a name to write to (ADR 004). It shows no more of an agent than peers
 // does within a repository, plus the repository it belongs to.
 func (t *transaction) everyAgent() ([]map[string]any, error) {
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline') FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' ORDER BY r.name,a.name`)
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline') FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' AND a.retired_ms IS NULL ORDER BY r.name,a.name`)
 	if err != nil {
 		return nil, err
 	}

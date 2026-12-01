@@ -120,6 +120,9 @@ var worktreeScopeSchema string
 //go:embed migrations/032.sql
 var claimDelegationSchema string
 
+//go:embed migrations/033.sql
+var mailboxRetentionSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -470,6 +473,18 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		}
 		if version < 32 {
 			if _, err := t.exec(claimDelegationSchema); err != nil {
+				return err
+			}
+		}
+		if version < 33 {
+			if _, err := t.exec(mailboxRetentionSchema); err != nil {
+				return err
+			}
+			now := clock.Now().UnixMilli()
+			if _, err := t.execQuiet(migrationAgentEndEvidenceSQL, now); err != nil {
+				return err
+			}
+			if err := t.recordEmptyRepositories(now); err != nil {
 				return err
 			}
 		}
@@ -950,6 +965,9 @@ func (t *transaction) expire() error {
 	// Requeue only the Executions that changed state in this transaction. A scan
 	// of every ended Execution would grow with history on every maintenance wake.
 	for _, ex := range lost {
+		if err := t.recordAgentTerminalState(ex, now); err != nil {
+			return err
+		}
 		if err = t.requeue(ex); err != nil {
 			return err
 		}
@@ -1036,7 +1054,7 @@ func (t *transaction) eventAt(agent, ex, kind, object, worktreeKey, repo string)
 	return err
 }
 func (t *transaction) repoEvent(repo, kind, object string) error {
-	_, err := t.exec(`INSERT INTO Event(kind,agent_id,object_id,created_ms) SELECT ?,id,?,? FROM Agent WHERE repository_id=?`, kind, object, t.s.clock.Now().UnixMilli(), repo)
+	_, err := t.exec(`INSERT INTO Event(kind,agent_id,object_id,created_ms) SELECT ?,id,?,? FROM Agent WHERE repository_id=? AND retired_ms IS NULL`, kind, object, t.s.clock.Now().UnixMilli(), repo)
 	if err == nil {
 		t.notify = true
 	}

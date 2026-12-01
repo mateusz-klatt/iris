@@ -16,11 +16,37 @@ const (
 	finishedHorizon  = 30 * 24 * time.Hour
 )
 
-// Sweep deletes what ADR 006 no longer keeps, in one transaction: events older than 7 days, or
-// over an hour old and passed by every live monitor's saved cursor; idempotency records over a
-// day old; claims finished more than 30 days ago; and Executions not active and last seen more
-// than 30 days ago that no message, delivery, acknowledgement, live claim or other Execution
-// refers to, with their cursors, waiters and shell snapshots. Mail is never deleted.
+const retireAgents = `UPDATE Agent SET retired_ms=?1
+ WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
+ AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=Agent.id AND x.state='active')
+ AND NOT EXISTS (SELECT 1 FROM Delivery d WHERE d.recipient_agent_id=Agent.id
+  AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id))
+ AND NOT EXISTS (SELECT 1 FROM Execution x JOIN Claim c ON c.execution_id=x.id WHERE x.agent_id=Agent.id
+  AND c.revoked_ms IS NULL AND (c.expires_ms IS NULL OR c.expires_ms>?1))`
+
+const purgeRetiredAgents = `DELETE FROM Agent WHERE retired_ms IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM Execution WHERE agent_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM Delivery WHERE recipient_agent_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM Event WHERE agent_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM Operation WHERE principal_agent_id=Agent.id)
+ AND NOT EXISTS (SELECT 1 FROM ConsoleOperation o, json_each(o.recipient_ids_json) j
+  WHERE o.tombstone=0 AND o.message_id IS NOT NULL AND o.result_json IS NOT NULL AND j.value=Agent.id)`
+
+const removableRepositories = `SELECT r.id FROM Repository r
+ WHERE r.empty_since_ms<=? AND r.id IN (SELECT id FROM RetentionEmptyRepository)
+ AND NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Execution WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Claim WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM Waiter WHERE repository_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM ConsoleOperation WHERE origin_repository_id=r.id)
+ AND r.id NOT IN (SELECT j.value
+  FROM (SELECT result_json FROM Operation UNION ALL SELECT result_json FROM ConsoleOperation) o,
+  json_tree(CASE WHEN json_valid(o.result_json) THEN o.result_json END) j
+  WHERE j.key='repository_id' AND j.type='text')`
+
+// Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
+// repositories that have been empty long enough (ADR 006). It preserves mail and the records
+// it still names. A failed sweep leaves the database and stream notifications untouched.
 func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	removed := map[string]int64{}
 	err := s.transact(ctx, func(t *transaction) error {
@@ -61,9 +87,48 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 			return err
 		}
 		removed["executions"], _ = res.RowsAffected()
+
+		res, err = t.exec(retireAgents, now.UnixMilli(), cutoff)
+		if err != nil {
+			return err
+		}
+		removed["agents"], _ = res.RowsAffected()
+		if _, err = t.exec(`UPDATE Repository SET contact_agent_id=NULL WHERE contact_agent_id IN
+ (SELECT id FROM Agent WHERE retired_ms IS NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err = t.exec(purgeRetiredAgents); err != nil {
+			return err
+		}
+		if err = t.recordEmptyRepositories(now.UnixMilli()); err != nil {
+			return err
+		}
+
+		// Grant and alias removal does not change eligibility. The same set is
+		// therefore safe to use until the final repository delete.
+		repos := set{removableRepositories, []any{cutoff}}
+		if err = t.revokeRepositoryConsoleAccess(repos); err != nil {
+			return err
+		}
+		if _, err = t.exec("DELETE FROM RepositoryAlias WHERE repository_id IN ("+repos.q+")", repos.args...); err != nil {
+			return err
+		}
+		res, err = t.exec("DELETE FROM Repository WHERE id IN ("+repos.q+")", repos.args...)
+		if err != nil {
+			return err
+		}
+		removed["repositories"], _ = res.RowsAffected()
+		// Account readers use scoped revisions. The legacy console reads the Event
+		// cursor, so give it one change to observe for the committed cleanup.
+		if removed["agents"]+removed["repositories"] > 0 {
+			return t.event("", "", "changed", "")
+		}
 		return nil
 	})
-	return removed, err
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // RunSweeps sweeps at once and then every interval until ctx ends. The first sweep after a
@@ -77,8 +142,8 @@ func (s *Store) RunSweeps(ctx context.Context, every time.Duration, log io.Write
 			// The hub is stopping; a sweep it cut short is not a failure to report.
 		case err != nil:
 			_, _ = fmt.Fprintf(log, "iris: retention sweep failed: %v\n", err)
-		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["executions"] > 0:
-			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d Executions\n", removed["events"], removed["operations"], removed["claims"], removed["executions"])
+		case first || removed["events"]+removed["operations"]+removed["claims"]+removed["executions"]+removed["agents"]+removed["repositories"] > 0:
+			_, _ = fmt.Fprintf(log, "iris: retention sweep removed %d events, %d idempotency records, %d finished claims, %d Executions, retired %d Agents and removed %d repositories\n", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
 		}
 	}
 	report(true)

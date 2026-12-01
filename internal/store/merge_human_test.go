@@ -14,7 +14,7 @@ func TestMergePreservesHumanMailboxesAndOperatorReplies(t *testing.T) {
 			from, into := br["repository_id"].(string), ar["repository_id"].(string)
 			// A session can name its client human, but that does not make its
 			// mailbox the repository's operator inbox.
-			if _, err := s.db.Exec("INSERT INTO Agent VALUES('ag_named_human','named-human',?,'agent-host','human','/agent',1)", into); err != nil {
+			if _, err := s.db.Exec("INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES('ag_named_human','named-human',?,'agent-host','human','/agent',1)", into); err != nil {
 				t.Fatal(err)
 			}
 			sourceHuman := "human_" + from

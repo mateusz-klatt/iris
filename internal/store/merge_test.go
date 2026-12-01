@@ -179,6 +179,31 @@ func TestMergePreservesNamesAndAllocatesFreeSlots(t *testing.T) {
 	}
 }
 
+func TestMergePreservesRetiredMailboxesWithoutReservingTheirSlots(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, ar, _, br := mergeSplit(t, s)
+	from, into := br["repository_id"].(string), ar["repository_id"].(string)
+	moving := br["agent"].(map[string]any)["id"]
+	if _, err := s.db.Exec("UPDATE Agent SET host='host',worktree='/repo/w1',slot=2 WHERE id=?", moving); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot,retired_ms,latest_terminal_state,latest_terminal_ms)
+ VALUES('retired-from','retired-from',?,'host','codex','/repo/w1',2,100,'ended',1),
+ ('retired-into','retired-into',?,'host','codex','/repo/w1',2,100,'ended',1)`, from, into); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		result := call(t, s, "merge", mergeRequest(from, into, dryRun))
+		if len(result["slot_changes"].([]map[string]any)) != 0 {
+			t.Fatalf("retired mailboxes occupied a live slot: %+v", result)
+		}
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE repository_id=? AND slot=2 AND retired_ms=100 AND id=name AND id IN ('retired-from','retired-into')", into) != 2 ||
+		rowCount(t, s, "SELECT COUNT(*) FROM Agent WHERE repository_id=? AND slot=2 AND retired_ms IS NULL AND id=?", into, moving) != 1 {
+		t.Fatal("the merge dropped a tombstone, changed its history, or moved a live slot unnecessarily")
+	}
+}
+
 func TestMergeRefusesDifferentPoliciesAndContacts(t *testing.T) {
 	s, _, _ := testStore(t)
 	_, ar, _, br := mergeSplit(t, s)

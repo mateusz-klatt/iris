@@ -4,7 +4,7 @@ import "fmt"
 
 // forget removes one repository, or one agent whose sessions have all ended, with
 // every record that refers to it. It exists for records nobody should keep, such as
-// those a measurement run leaves behind; the hub has no other way to delete them.
+// those a measurement run leaves behind. The automatic sweep preserves mail.
 //
 // It refuses while anything it would remove is in use: an active Execution, or a
 // claim not yet revoked. Expiry revokes a lost session's claims, so in practice that
@@ -89,17 +89,7 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 	if r.DryRun {
 		return out, nil
 	}
-	// Removing a repository invalidates every account that could read it. Session
-	// revocation, version changes and grant deletion share the removal transaction.
-	if _, err := t.exec(`DELETE FROM ConsoleSession WHERE account_id IN
- (SELECT account_id FROM ConsoleRepositoryAccess WHERE repository_id=?)`, repo); err != nil {
-		return nil, err
-	}
-	if _, err := t.exec(`UPDATE ConsoleAccount SET auth_version=auth_version+1,edit_revision=edit_revision+1
- WHERE id IN (SELECT account_id FROM ConsoleRepositoryAccess WHERE repository_id=?)`, repo); err != nil {
-		return nil, err
-	}
-	if _, err := t.exec("DELETE FROM ConsoleRepositoryAccess WHERE repository_id=?", repo); err != nil {
+	if err := t.revokeRepositoryConsoleAccess(set{"SELECT id FROM Repository WHERE id=?", []any{repo}}); err != nil {
 		return nil, err
 	}
 	// The search index holds its own copy of each message, which only an explicit
@@ -122,7 +112,26 @@ func (t *transaction) forget(r Request) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	if err := t.recordEmptyRepositories(t.s.clock.Now().UnixMilli()); err != nil {
+		return nil, err
+	}
 	return out, t.event("", "", "changed", "")
+}
+
+// Session revocation, account version changes and grant deletion share the repository
+// removal transaction. Advance each affected account once even if several grants go away.
+func (t *transaction) revokeRepositoryConsoleAccess(repositories set) error {
+	grants := "SELECT account_id FROM ConsoleRepositoryAccess WHERE repository_id IN (" + repositories.q + ")"
+	for _, query := range []string{
+		"DELETE FROM ConsoleSession WHERE account_id IN (" + grants + ")",
+		"UPDATE ConsoleAccount SET auth_version=auth_version+1,edit_revision=edit_revision+1 WHERE id IN (" + grants + ")",
+		"DELETE FROM ConsoleRepositoryAccess WHERE repository_id IN (" + repositories.q + ")",
+	} {
+		if _, err := t.exec(query, repositories.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // set is a SQL fragment and the arguments its placeholders take, in order.

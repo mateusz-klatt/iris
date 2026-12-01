@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -306,8 +307,14 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removeRetention, err := os.ReadFile("../store/testdata/remove-mailbox-retention.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		for _, stmt := range []string{
-			// Keep this fixture at schema 28 as later migrations add claim metadata.
+			// Keep this fixture at schema 28 as later migrations add claim metadata and retention.
+			string(removeRetention),
 			`DROP TABLE IF EXISTS ClaimDelegation`,
 			`DROP TRIGGER console_revision_claim_update`,
 			`ALTER TABLE Repository DROP COLUMN auto_claim_scope`,

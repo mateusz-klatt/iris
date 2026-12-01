@@ -2017,8 +2017,12 @@ On `modernc.org/sqlite`, with real concurrency:
   required by `single_session`. Like all session routes, `succeed` uses bearer authentication
   without cross-host `HostToken.name`-to-`host` scoping (a valid host token can invoke `succeed` for
   any host whose proof it presents; named tokens provide attribution only). Created children preserve
-  mailbox and repository context with zero
-  claims and `hook_seen_ms = 0`; replays arbitrate before `expire()`, skip expiry sweeps and stall
+  repository context and start with zero claims and `hook_seen_ms = 0`. They keep the predecessor's
+  mailbox when it is nonretired. From an eligible retired predecessor they get a fresh Agent in
+  the same repository. Replay permits that mailbox difference only for the live exact-succession
+  child identified by its recorded predecessor id and `shim` / `shim_succession` creation
+  provenance (ADR 006). Other mailbox differences are refused. Replays arbitrate before
+  `expire()`, skip expiry sweeps and stall
   credit, enforce a strictly positive remaining lease, restrict replay to shim-succession (`shim` /
   `shim_succession`) or eligible hook-registered (`hook` with `hook_seen_ms > 0`) children, and
   return eligible live children without

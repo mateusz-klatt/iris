@@ -139,6 +139,9 @@ func (l *syncLog) String() string              { l.mu.Lock(); defer l.mu.Unlock(
 // lot. Later sweeps that remove nothing stay quiet, and it stops with its context.
 func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 	s, c, _ := testStore(t)
+	ended(t, s, "retention-log")
+	retentionWrite(t, s, "INSERT INTO Repository(id,root_commit,empty_since_ms) VALUES('empty-log','',?)", c.Now().UnixMilli())
+	c.advance(finishedHorizon - 25*time.Hour)
 	a, _ := session(t, s, 1)
 	call(t, s, "claim", claimRequest(a, "c", "f", "exact"))
 	c.advance(25 * time.Hour) // the clock is still before the sweeps start, so nothing races it
@@ -152,6 +155,9 @@ func TestRunSweepsLogsTheFirstSweepAndStops(t *testing.T) {
 			t.Fatalf("the first sweep said %q", log.String())
 		}
 		time.Sleep(time.Millisecond)
+	}
+	if !strings.Contains(log.String(), "retired 1 Agents and removed 1 repositories") {
+		t.Fatalf("the first sweep omitted retention counts: %q", log.String())
 	}
 	time.Sleep(50 * time.Millisecond) // several more ticks, with nothing left to remove
 	cancel()

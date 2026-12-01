@@ -51,7 +51,7 @@ func (t *transaction) outsideContext(host string) (string, error) {
 		return found[0], nil
 	}
 	repo := id("rp_")
-	if _, err = t.exec("INSERT INTO Repository(id,case_policy,root_commit,name) VALUES(?,'folded','',?)", repo, "outside git on "+host); err != nil {
+	if _, err = t.exec("INSERT INTO Repository(id,case_policy,root_commit,name,empty_since_ms) VALUES(?,'folded','',?,?)", repo, "outside git on "+host, t.s.clock.Now().UnixMilli()); err != nil {
 		return "", err
 	}
 	_, err = t.exec("INSERT INTO RepositoryAlias VALUES(?,?)", outsideAlias(host), repo)
