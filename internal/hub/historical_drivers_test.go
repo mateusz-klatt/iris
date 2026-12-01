@@ -24,7 +24,8 @@ func TestCompatM2fHubWireVersions(t *testing.T) {
 		{"v0.1.15", 28, "not_found", "not_found", false},
 		{"stage1a", 29, "not_found", "lost", false},
 		{"m1", 29, "lost", "not_found", true},
-		{"stage1b", 30, "lost", "not_found", true},
+		// stage1b is this tree: its schema is the latest migration (031 and 032 came with #480).
+		{"stage1b", 32, "lost", "not_found", true},
 	} {
 		t.Run(tc.hub, func(t *testing.T) {
 			client, dbPath := compatWireHub(t, tc.hub)
