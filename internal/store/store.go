@@ -123,6 +123,9 @@ var claimDelegationSchema string
 //go:embed migrations/033.sql
 var mailboxRetentionSchema string
 
+//go:embed migrations/034.sql
+var hostTokenBindingSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -485,6 +488,11 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 				return err
 			}
 			if err := t.recordEmptyRepositories(now); err != nil {
+				return err
+			}
+		}
+		if version < 34 {
+			if _, err := t.exec(hostTokenBindingSchema); err != nil {
 				return err
 			}
 		}
