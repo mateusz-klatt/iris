@@ -569,6 +569,76 @@ func TestStartupRefusalPreservesDatabaseAndWALBytes(t *testing.T) {
 		}
 	})
 
+	t.Run("cleanly closed unversioned schema", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unversioned.db")
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("CREATE VIEW legacy_view AS SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before := hashFile(file)
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened an unversioned schema")
+		} else if !strings.Contains(err.Error(), "unversioned database with existing schema objects") {
+			t.Fatal(err)
+		}
+		if hashFile(file) != before {
+			t.Fatal("refusal changed the database")
+		}
+		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+			if _, err := os.Lstat(file + suffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("refusal created %s: %v", suffix, err)
+			}
+		}
+	})
+
+	t.Run("ambiguous rollback journal", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unverified.db")
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("PRAGMA user_version=1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		journal := file + "-journal"
+		if err := os.WriteFile(journal, []byte("unverified rollback journal"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before, beforeJournal := hashFile(file), hashFile(journal)
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened a database with a nonempty rollback journal")
+		} else if !strings.Contains(err.Error(), "nonempty rollback journal") {
+			t.Fatal(err)
+		}
+		if hashFile(file) != before || hashFile(journal) != beforeJournal {
+			t.Fatal("refusal changed the database or rollback journal")
+		}
+	})
+
+	t.Run("nonregular WAL sidecar", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unverified.db")
+		if err := os.Mkdir(file+"-wal", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened a database with a nonregular WAL sidecar")
+		} else if !strings.Contains(err.Error(), "sidecar is not a regular file") {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("probe VFS failure returns error", func(t *testing.T) {
 		wantErr := errors.New("vfs registration unavailable")
 		file := filepath.Join(t.TempDir(), "probe.db")

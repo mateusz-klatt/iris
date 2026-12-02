@@ -585,8 +585,21 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 }
 
 func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
+	journal, err := startupSidecar(abs + "-journal")
+	if err != nil {
+		return err
+	}
+	// The immutable probe cannot recover a rollback journal. Even a cold
+	// nonempty journal is ambiguous here; require offline recovery of the copy.
+	if journal != nil && journal.Size() != 0 {
+		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
+	}
+	wal, err := startupSidecar(abs + "-wal")
+	if err != nil {
+		return err
+	}
 	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
-	if _, err := os.Stat(abs + "-wal"); err == nil {
+	if wal != nil {
 		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
 		if err != nil {
 			return err
@@ -601,6 +614,20 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
+}
+
+func startupSidecar(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect database sidecar: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("database sidecar is not a regular file: %q", path)
+	}
+	return info, nil
 }
 
 // checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
