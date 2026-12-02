@@ -14,11 +14,16 @@ import (
 
 func TestRestoreCheckStartsLegacyRetentionOnTheCopy(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "pre-migration.db")
-	schema, err := os.ReadFile("../store/migrations/001.sql")
+	initial, err := os.ReadFile("../store/migrations/001.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedRetentionBackup(t, src, string(schema)+`
+	versioned, err := os.ReadFile("../store/migrations/002.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Migration 002 records the historical schema version used by this backup.
+	seedRetentionBackup(t, src, string(initial)+string(versioned)+`
 INSERT INTO Repository(id,root_commit) VALUES('repo','root');
 INSERT INTO Agent VALUES('legacy','legacy','repo','host','codex','/w',1);
 INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,
