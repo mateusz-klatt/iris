@@ -294,9 +294,9 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		unlockDatabase(lock)
 		return nil, err
 	}
-	// Probe reverted ADR 037 databases through a read-only VFS before opening a writable
-	// handle, so pending -wal frames are read without touching db, -wal, or -shm on refusal.
-	if err = probeRevertedADR037Schema(context.Background(), abs, driverName, newReadOnlyVFS); err != nil {
+	// Check the schema before opening a writable handle. Read pending WAL frames
+	// through a read-only VFS so a refusal leaves the database and sidecars intact.
+	if err = probeStartupSchema(context.Background(), abs, driverName, newReadOnlyVFS); err != nil {
 		unlockDatabase(lock)
 		return nil, err
 	}
@@ -584,7 +584,7 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 	return vfs.New(fsys)
 }
 
-func probeRevertedADR037Schema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
+func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
 	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if _, err := os.Stat(abs + "-wal"); err == nil {
 		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
@@ -598,16 +598,26 @@ func probeRevertedADR037Schema(ctx context.Context, abs, driverName string, newV
 	if err != nil {
 		return err
 	}
-	err = rejectRevertedADR037Schema(ctx, db)
+	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
 }
 
-// rejectRevertedADR037Schema refuses databases from the reverted ADR 037 branch before any writes.
-func rejectRevertedADR037Schema(ctx context.Context, db *sql.DB) error {
+// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
+func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
+	}
+	if version == 0 {
+		var hasObjects bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*')").Scan(&hasObjects); err != nil {
+			return err
+		}
+		if hasObjects {
+			return errors.New("cannot open an unversioned database with existing schema objects")
+		}
+		return nil
 	}
 	var worktreeIdentity, autoClaimScope, priorExecutionID int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='WorktreeIdentity'").Scan(&worktreeIdentity); err != nil {
