@@ -162,7 +162,7 @@ func TestOpenRejectsInvalidFilesystemAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("CREATE TABLE Repository(wrong TEXT)"); err != nil {
+	if _, err = db.Exec("CREATE TABLE Repository(wrong TEXT); PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
@@ -425,12 +425,12 @@ func TestRefusesRevertedADR037DatabaseWithoutWritesAndUpgrades028(t *testing.T) 
 }
 
 const (
-	envADR037WALCrashDB   = "IRIS_TEST_ADR037_WAL_CRASH_DB"
-	envADR037WALCrashMode = "IRIS_TEST_ADR037_WAL_CRASH_MODE"
+	envStartupWALCrashDB   = "IRIS_TEST_STARTUP_WAL_CRASH_DB"
+	envStartupWALCrashMode = "IRIS_TEST_STARTUP_WAL_CRASH_MODE"
 )
 
-func TestADR037WALCrashHelper(t *testing.T) {
-	file := os.Getenv(envADR037WALCrashDB)
+func TestStartupWALCrashHelper(t *testing.T) {
+	file := os.Getenv(envStartupWALCrashDB)
 	if file == "" {
 		return
 	}
@@ -441,6 +441,14 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		t.Fatal(err)
 	}
+	mode := os.Getenv(envStartupWALCrashMode)
+	if mode == "unversioned_view" {
+		if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE); CREATE VIEW unversioned_view AS SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		// The user-defined view exists only in committed WAL frames.
+		os.Exit(0)
+	}
 	for i, q := range v28Schemas {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("v28 migration %d: %v", i+1, err)
@@ -449,7 +457,6 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO Repository(id,name,root_commit) VALUES('rp_crash','repo','root')`); err != nil {
 		t.Fatal(err)
 	}
-	mode := os.Getenv(envADR037WALCrashMode)
 	if mode != "wal_only_029" {
 		if _, err := db.Exec(adr037Migration029SQL); err != nil {
 			t.Fatal(err)
@@ -476,7 +483,7 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
+func TestStartupRefusalPreservesDatabaseAndWALBytes(t *testing.T) {
 	hashFile := func(path string) [sha256.Size]byte {
 		t.Helper()
 		raw, err := os.ReadFile(path)
@@ -489,11 +496,11 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 		return sha256.Sum256(raw)
 	}
 
-	for _, mode := range []string{"wal_only_029", "migrated_029", "migrated_030"} {
+	for _, mode := range []string{"wal_only_029", "migrated_029", "migrated_030", "unversioned_view"} {
 		t.Run(mode, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), mode+".db")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestADR037WALCrashHelper$")
-			cmd.Env = append(os.Environ(), envADR037WALCrashDB+"="+file, envADR037WALCrashMode+"="+mode)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestStartupWALCrashHelper$")
+			cmd.Env = append(os.Environ(), envStartupWALCrashDB+"="+file, envStartupWALCrashMode+"="+mode)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("wal crash helper %s: %v\n%s", mode, err, out)
 			}
@@ -507,9 +514,13 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 			opened, err := Open(file, nil)
 			if err == nil {
 				_ = opened.Close()
-				t.Fatalf("opened reverted ADR 037 WAL database in mode %s", mode)
+				t.Fatalf("opened unsupported WAL database in mode %s", mode)
 			}
-			if !strings.Contains(err.Error(), "reverted ADR 037") || !strings.Contains(err.Error(), "pre-ADR-037 backup") {
+			want := "restore the pre-ADR-037 backup"
+			if mode == "unversioned_view" {
+				want = "unversioned database with existing schema objects"
+			}
+			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("unexpected refusal error: %v", err)
 			}
 
@@ -567,7 +578,7 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 		if err := os.WriteFile(file+"-wal", nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		err := probeRevertedADR037Schema(context.Background(), file, "sqlite", func(fs.FS) (string, io.Closer, error) {
+		err := probeStartupSchema(context.Background(), file, "sqlite", func(fs.FS) (string, io.Closer, error) {
 			return "", nil, wantErr
 		})
 		if !errors.Is(err, wantErr) {

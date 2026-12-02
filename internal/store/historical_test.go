@@ -494,9 +494,8 @@ func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token strin
 		"cwd": "/rollback", "worktree": "/rollback", "source": "hook",
 	}
 	// The pinned m1 binary (schema 29) predates #480's version<31 guard in
-	// rejectRevertedADR037Schema, so starting it directly on the migrated database
-	// database (which carries 031's WorktreeIdentity and auto_claim_scope) fails at
-	// Store.Open before serving.
+	// its startup schema check, so starting it on the migrated database (which
+	// carries 031's WorktreeIdentity and auto_claim_scope) fails before serving.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "serve", "--listen", "127.0.0.1:0", "--allowed-hosts", "historical.iris.test", "--db", migratedDB, "--token-file", token)
