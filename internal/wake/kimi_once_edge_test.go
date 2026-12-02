@@ -145,8 +145,9 @@ func TestKimiOnceChecksAgainRightBeforeTheLine(t *testing.T) {
 			}
 		})
 		c.frames <- frame("s1", 11, "inbox_changed")
-		if got := <-done; got != Disabled || ot.out.String() != outcomeLines[Disabled]+"\n" || len(ot.hub.saved) != 0 {
-			t.Fatalf("%v %q %v", got, ot.out, ot.hub.saved)
+		got := <-done
+		if saved := ot.hub.checkpoints(); got != Disabled || ot.out.String() != outcomeLines[Disabled]+"\n" || len(saved) != 0 {
+			t.Fatalf("%v %q %v", got, ot.out, saved)
 		}
 	})
 }

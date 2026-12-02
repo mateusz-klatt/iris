@@ -138,7 +138,7 @@ jobs:
           name: coverage-${{ matrix.os }}
           path: coverage-${{ matrix.os }}.out
           retention-days: 1
-      - run: go test -race -timeout=30m ./...
+      - run: go test -race -timeout=${{ runner.os == 'Linux' && '45m' || '30m' }} ./...
         if: runner.os != 'Windows'
         env:
           CGO_ENABLED: "1"

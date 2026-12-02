@@ -85,8 +85,9 @@ func TestKimiOnceHoldsItsCursorWhileAResetIsUnresolved(t *testing.T) {
 		c.frames <- frame("s1", 0, "reset")
 		c.frames <- frame("s1", 31, "claim_released")
 		synctest.Wait()
-		if len(ot.hub.saved) != 0 || ot.record().Checkpoint.Cursor != 10 {
-			t.Fatalf("moved past an unresolved reset: %v %+v", ot.hub.saved, ot.record())
+		saved, record := ot.hub.checkpoints(), ot.record()
+		if len(saved) != 0 || record.Checkpoint.Cursor != 10 {
+			t.Fatalf("moved past an unresolved reset: %v %+v", saved, record)
 		}
 		ot.reads(claim("s1", 25, 31))
 		ot.announced(<-done, "s1", 31, map[string]int64{"claim_available": 25})
@@ -138,8 +139,9 @@ func TestKimiOnceEndedDuringTheLastMapReadPrintsNoLine(t *testing.T) {
 				c := ot.stream()
 				done := ot.start(ctx)
 				c.frames <- frame("s1", 11, "inbox_changed")
-				if got := <-done; got != want || ot.out.String() != outcomeLines[want]+"\n" || len(ot.hub.saved) != 0 {
-					t.Fatalf("%v %q %v", got, ot.out, ot.hub.saved)
+				got := <-done
+				if saved := ot.hub.checkpoints(); got != want || ot.out.String() != outcomeLines[want]+"\n" || len(saved) != 0 {
+					t.Fatalf("%v %q %v", got, ot.out, saved)
 				}
 				if r := ot.record(); r.Latch == nil || r.Latch.State != latchFor[want] {
 					t.Fatalf("%+v", r)
@@ -246,8 +248,9 @@ func TestKimiOnceEndedWhileDecidingPrintsNoLine(t *testing.T) {
 				c := ot.stream()
 				done := ot.start(ctx)
 				c.frames <- frame("s1", 11, "inbox_changed")
-				if got := <-done; got != want || ot.out.String() != outcomeLines[want]+"\n" || len(ot.hub.saved) != 0 {
-					t.Fatalf("%v %q %v", got, ot.out, ot.hub.saved)
+				got := <-done
+				if saved := ot.hub.checkpoints(); got != want || ot.out.String() != outcomeLines[want]+"\n" || len(saved) != 0 {
+					t.Fatalf("%v %q %v", got, ot.out, saved)
 				}
 				if r := ot.record(); r.Latch == nil || r.Latch.State != latchFor[want] {
 					t.Fatalf("%+v", r)

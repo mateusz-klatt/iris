@@ -85,6 +85,12 @@ func (h *onceFake) log() []string {
 	return slices.Clone(h.calls)
 }
 
+func (h *onceFake) checkpoints() []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.saved)
+}
+
 func (h *onceFake) kimiBind(ctx context.Context, host, cwd, session string, pid int, startMS int64, _ ...bool) (binding.Bound, error) {
 	h.record("bind")
 	if h.onBind != nil {

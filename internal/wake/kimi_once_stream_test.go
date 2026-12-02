@@ -21,7 +21,7 @@ func (ot *onceTest) announced(got Outcome, stream string, cursor int64, emitted 
 	if got != Attention || ot.out.String() != attentionLine+"\n" {
 		ot.t.Fatalf("%v %q", got, ot.out)
 	}
-	if saved := ot.hub.saved; len(saved) == 0 || saved[len(saved)-1] != cursor {
+	if saved := ot.hub.checkpoints(); len(saved) == 0 || saved[len(saved)-1] != cursor {
 		ot.t.Fatalf("hub checkpoints %v, want the last at %d", saved, cursor)
 	}
 	r := ot.record()
@@ -46,8 +46,8 @@ func TestKimiOnceAnnouncesNoHistory(t *testing.T) {
 		c.frames <- frame("s1", 30, "inbox_changed")
 		c.frames <- frame("s1", 40, "inbox_changed")
 		synctest.Wait()
-		if ot.out.String() != "" || len(ot.hub.saved) != 0 {
-			t.Fatalf("history was announced: %q %v", ot.out, ot.hub.saved)
+		if saved := ot.hub.checkpoints(); ot.out.String() != "" || len(saved) != 0 {
+			t.Fatalf("history was announced: %q %v", ot.out, saved)
 		}
 		if r := ot.record(); r.Checkpoint != (kimiwake.Checkpoint{Stream: "s1", Cursor: 40, Initialized: true}) {
 			t.Fatalf("baseline %+v", r)
@@ -92,8 +92,9 @@ func TestKimiOnceCheckpointsFetchedAndToldMailSilently(t *testing.T) {
 		ot.reads(mail("s1", 1, 13, 13))
 		c.frames <- frame("s1", 13, "inbox_changed")
 		synctest.Wait()
-		if ot.out.String() != "" || !slices.Equal(ot.hub.saved, []int64{11, 12, 13}) || ot.record().Checkpoint.Cursor != 13 {
-			t.Fatalf("%q %v %+v", ot.out, ot.hub.saved, ot.record())
+		saved, record := ot.hub.checkpoints(), ot.record()
+		if ot.out.String() != "" || !slices.Equal(saved, []int64{11, 12, 13}) || record.Checkpoint.Cursor != 13 {
+			t.Fatalf("%q %v %+v", ot.out, saved, record)
 		}
 		ot.told("s1", 99)
 		ot.reads(mail("s1", 1, 14, 14))
@@ -169,8 +170,9 @@ func TestKimiOnceNeverCheckpointsPastHeldAttention(t *testing.T) {
 		c.frames <- frame("s1", 12, "inbox_changed")
 		c.frames <- frame("s1", 13, "claim_released")
 		synctest.Wait()
-		if len(ot.hub.saved) != 0 || ot.record().Checkpoint.Cursor != 10 {
-			t.Fatalf("checkpointed past held attention: %v %+v", ot.hub.saved, ot.record())
+		saved, record := ot.hub.checkpoints(), ot.record()
+		if len(saved) != 0 || record.Checkpoint.Cursor != 10 {
+			t.Fatalf("checkpointed past held attention: %v %+v", saved, record)
 		}
 		ot.announced(<-done, "s1", 13, map[string]int64{"claim_available": 11})
 	})
