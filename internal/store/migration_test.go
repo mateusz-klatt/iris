@@ -639,6 +639,15 @@ func TestStartupRefusalPreservesDatabaseAndWALBytes(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid sidecar path is not a missing file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "invalid\x00database")
+		err := probeStartupSchema(t.Context(), file, "sqlite", newReadOnlyVFS)
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) || pathErr.Path != file+"-journal" || errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("sidecar inspection lost the invalid-path error: %v", err)
+		}
+	})
+
 	t.Run("probe VFS failure returns error", func(t *testing.T) {
 		wantErr := errors.New("vfs registration unavailable")
 		file := filepath.Join(t.TempDir(), "probe.db")
