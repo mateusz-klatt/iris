@@ -47,10 +47,10 @@ ALTER TABLE Execution DROP COLUMN worktree_key;
 ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 `
 
-// removeWorktreeScopeSchema undoes migrations 033, 032 and 031 before version 31. The claim trigger
+// removeWorktreeScopeSchema undoes migrations 034 through 031 before version 31. The claim trigger
 // names the new columns, so it is restored to its version-27 shape before those columns are dropped.
 // A fixture that never applied 031 does not have the columns and must not run this.
-var removeWorktreeScopeSchema = `
+var removeWorktreeScopeSchema = removeHostTokenBindingSchema + `
 DROP TRIGGER console_revision_claim_update;
 CREATE TRIGGER console_revision_claim_update AFTER UPDATE OF execution_id,repository_id,kind,path,origin,revoked_ms ON Claim
 WHEN OLD.execution_id IS NOT NEW.execution_id OR OLD.repository_id IS NOT NEW.repository_id OR OLD.kind IS NOT NEW.kind OR OLD.path IS NOT NEW.path OR OLD.origin IS NOT NEW.origin OR OLD.revoked_ms IS NOT NEW.revoked_ms BEGIN

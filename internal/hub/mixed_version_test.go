@@ -312,8 +312,14 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 			_ = raw.Close()
 			t.Fatal(err)
 		}
+		removeTokenBinding, err := os.ReadFile("../store/testdata/remove-host-token-binding.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		for _, stmt := range []string{
-			// Keep this fixture at schema 28 as later migrations add claim metadata and retention.
+			// Remove newer schema before exercising the migration from 28.
+			string(removeTokenBinding),
 			string(removeRetention),
 			`DROP TABLE IF EXISTS ClaimDelegation`,
 			`DROP TRIGGER console_revision_claim_update`,

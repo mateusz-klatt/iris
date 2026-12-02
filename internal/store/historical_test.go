@@ -494,7 +494,7 @@ func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token strin
 		"cwd": "/rollback", "worktree": "/rollback", "source": "hook",
 	}
 	// The pinned m1 binary (schema 29) predates #480's version<31 guard in
-	// rejectRevertedADR037Schema, so starting it directly on the migrated schema-33
+	// rejectRevertedADR037Schema, so starting it directly on the migrated database
 	// database (which carries 031's WorktreeIdentity and auto_claim_scope) fails at
 	// Store.Open before serving.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -509,10 +509,10 @@ func rehearseMailboxRetentionRollback(t *testing.T, bin, migratedDB, token strin
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("pinned m1 hub unexpectedly started on schema 33:\n%s", out)
+		t.Fatalf("pinned m1 hub unexpectedly started on schema %d:\n%s", latestVersion, out)
 	}
-	if !strings.Contains(string(out), "cannot open database with reverted ADR 037 schema (user_version=33)") {
-		t.Fatalf("expected reverted-ADR-037 startup refusal on schema 33, got %v:\n%s", err, out)
+	if want := fmt.Sprintf("cannot open database with reverted ADR 037 schema (user_version=%d)", latestVersion); !strings.Contains(string(out), want) {
+		t.Fatalf("expected reverted-ADR-037 startup refusal on schema %d, got %v:\n%s", latestVersion, err, out)
 	}
 
 	// Decision 7 restores a compatible backup while stopped and marks the copy.
