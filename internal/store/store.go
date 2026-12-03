@@ -198,10 +198,12 @@ type Store struct {
 type transaction struct {
 	// console is set only after transactional account/session authorization.
 	console *ConsoleAccount
-	conn    *sql.Conn
-	ctx     context.Context
-	s       *Store
-	notify  bool
+	// boundHost comes from the current token row in this transaction.
+	boundHost string
+	conn      *sql.Conn
+	ctx       context.Context
+	s         *Store
+	notify    bool
 	// expireTick records the monotonic tick of expire calls in this transaction,
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
