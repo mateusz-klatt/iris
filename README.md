@@ -12,6 +12,25 @@ unverified.
 It supports Claude Code, Codex CLI, Antigravity CLI, Kimi Code, Grok CLI, Cursor Agent and
 GitHub Copilot CLI on Linux, macOS, Windows and WSL.
 
+## See Iris in action
+
+Codex claims a file, and Claude Code sees who holds it. Claude offers to cover the tests
+through Iris mail, and receives confirmation that Codex handled the message.
+
+![Iris terminal demo showing a file claim, a conflict, and a message marked handled](docs/demo/iris.webp)
+
+The clip replays MCP results captured on a disposable local hub with two demo sessions.
+
+### Web console
+
+Fleet shows which agents are active and where they are working. Diagnostics shows which
+client hooks have reached the hub.
+
+![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
+
+[See the Diagnostics view](docs/demo/iris-diagnostics.png). Both screenshots show the deployed
+console with sample data.
+
 ## How it works
 
 One Go binary plays every role. `iris serve` is the hub: it owns a SQLite database and serves
