@@ -62,8 +62,8 @@ interface MailboxPage<Item> {
 }
 
 type MailboxList =
-  | ({ kind: "threads" } & MailboxPage<ThreadSummary>)
-  | ({ kind: "messages" } & MailboxPage<MessageSearchHit>);
+  | ({ kind: "threads"; searchFilters?: string } & MailboxPage<ThreadSummary>)
+  | ({ kind: "messages"; searchFilters: string } & MailboxPage<MessageSearchHit>);
 
 const emptyMailbox: MailboxList = { kind: "threads", items: [] };
 
@@ -450,7 +450,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [query, setQuery] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
   const filters = threadFilters(repositoryId, participant, query);
-  const [mailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
+  const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
+  const mailbox = loadedMailbox.searchFilters !== undefined && loadedMailbox.searchFilters !== filters ? emptyMailbox : loadedMailbox;
   const showingMatches = mailbox.kind === "messages";
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
@@ -950,7 +951,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return { items, next: before };
     };
     const loadMailbox = async (): Promise<MailboxList | null> => {
-      if (query.trim() !== "") {
+      const searchFilters = query.trim() === "" ? undefined : filters;
+      if (searchFilters !== undefined) {
         let legacy = false;
         const hits = await walk(async (params) => {
           const page = await searchMessages(params);
@@ -961,14 +963,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           return { items: page.results, next: page.next };
         }, (item) => item.message_id);
         if (!legacy || ignore) {
-          return hits === null ? null : { kind: "messages", ...hits };
+          return hits === null ? null : { kind: "messages", searchFilters, ...hits };
         }
       }
       const threads = await walk(async (params) => {
         const page = await listThreads(params);
         return { items: page.threads, next: page.next };
       }, (item) => item.id);
-      return threads === null ? null : { kind: "threads", ...threads };
+      return threads === null ? null : { kind: "threads", searchFilters, ...threads };
     };
     void loadMailbox()
       .then((result) => {
@@ -980,6 +982,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       .catch((error: unknown) => {
         if (ignore || isAbort(error)) {
           return;
+        }
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          setMailbox(emptyMailbox);
         }
         setThreadsError(true);
       });
@@ -1251,11 +1256,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setLoadedThread(null);
     setThreadIssue(null);
   };
-  const openSearchMessage = (hit: MessageSearchHit, trigger: HTMLButtonElement) => {
-    const target = { threadId: hit.thread_id, messageId: hit.message_id };
+  const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => {
     const targetHash = messageTargetToHash(target, mailScope);
     if (window.location.hash === targetHash) {
-      linkedMessage.current?.focus();
+      (linkedMessage.current ?? readerTitle.current)?.focus();
     } else {
       window.history.pushState({
         irisThread: { accountId: session.account.id, repositoryId, fromList: selectedId === null },
@@ -1392,11 +1396,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(showingMatches ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     <div className="thread-list">
-                      {showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId} onOpenMessage={openSearchMessage} />
+                      {showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
+                        onOpenMessage={(hit, trigger) => openSearchTarget({ threadId: hit.thread_id, messageId: hit.message_id }, trigger)} />
                         : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
                         <ul className="message-list">
                           {mailbox.items.map((item) => <li key={item.id}>
-                            <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 ? "yes" : "no"} onClick={(event) => openThread(item.id, event.currentTarget)}>
+                            <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 ? "yes" : "no"} onClick={(event) => {
+                              if (mailbox.searchFilters === undefined) {
+                                openThread(item.id, event.currentTarget);
+                              } else {
+                                openSearchTarget({ threadId: item.id }, event.currentTarget);
+                              }
+                            }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
                               <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
                               <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>

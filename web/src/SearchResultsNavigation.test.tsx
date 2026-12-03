@@ -5,8 +5,8 @@ import { expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import * as api from "./api";
-import type { MessageSearchHit } from "./api";
-import { server, threadDetail } from "./test/server";
+import type { MessageSearchHit, WatchFrame } from "./api";
+import { server, threadDetail, threadsPage } from "./test/server";
 
 it("pages matching messages and opens the exact result without acknowledging the thread", async () => {
   const user = userEvent.setup();
@@ -118,4 +118,76 @@ it("ignores an older-hub fallback that arrives after the search was replaced", a
   } finally {
     threads.mockRestore();
   }
+});
+
+it("removes old snippets and their cursor when a new repository scope is refused", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("*/v1/ui/message-search", ({ request }) => {
+    if (new URL(request.url).searchParams.has("repository_id")) {
+      return HttpResponse.json({ error: { code: "not_found", message: "unknown repository" } }, { status: 404 });
+    }
+    return HttpResponse.json({
+      results: [{
+        thread_id: "ms_root", message_id: "ms_root", subject: "Previous scope result",
+        snippet: "Earlier result excerpt.", created_at: "2026-11-06T10:05:00Z",
+      }],
+      next: "previous-scope-cursor",
+    });
+  }));
+  render(<App connect={() => () => {}} />);
+  await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "result");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("Earlier result excerpt.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Older matches" })).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+  expect(screen.queryByText("Earlier result excerpt.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
+});
+
+it("clears snippets when the hub refuses a refresh of the same search", async () => {
+  const user = userEvent.setup();
+  let forbidden = false;
+  let refresh!: (frame: WatchFrame) => void;
+  server.use(http.get("*/v1/ui/message-search", () => forbidden
+    ? new HttpResponse(null, { status: 403 })
+    : HttpResponse.json({
+      results: [{
+        thread_id: "ms_root", message_id: "ms_root", subject: "Matching message",
+        snippet: "A previously permitted excerpt.", created_at: "2026-11-06T10:05:00Z",
+      }],
+    })));
+  render(<App refreshGap={0} connect={(onFrame) => { refresh = onFrame; return () => {}; }} />);
+  await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "excerpt");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("A previously permitted excerpt.")).toBeVisible();
+  forbidden = true;
+  act(() => refresh({ cursor: 2, kind: "changed" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+  expect(screen.queryByText("A previously permitted excerpt.")).toBeNull();
+});
+
+it("opens a legacy thread search result without acknowledging unread messages", async () => {
+  const user = userEvent.setup();
+  const reads = vi.fn();
+  server.use(
+    http.get("*/v1/ui/threads", ({ request }) => new URL(request.url).searchParams.has("q")
+      ? HttpResponse.json({ threads: threadsPage.threads.map((thread) => ({ ...thread, subject: "Legacy search result" })) })
+      : HttpResponse.json(threadsPage)),
+    http.post("*/v1/ui/threads/:id/read/:message", () => {
+      reads();
+      return HttpResponse.json({ read: 1 });
+    }),
+  );
+  render(<App connect={() => () => {}} />);
+  await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "release");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  const result = await screen.findByRole("button", { name: /Open thread: Legacy search result/ });
+  await user.click(result);
+  const title = await screen.findByRole("heading", { name: "Rollout check" });
+  expect(title).toHaveFocus();
+  await user.click(result);
+  expect(title).toHaveFocus();
+  expect(window.location.hash).toBe("#/messages/thread/ms_root");
+  expect(reads).not.toHaveBeenCalled();
 });
