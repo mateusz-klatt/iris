@@ -30,6 +30,15 @@ jobs:
           pattern: coverage-*
           path: profiles
           merge-multiple: true
+      - name: Cover the unsupported service host with the Go WASM runner
+        env:
+          GOOS: js
+          GOARCH: wasm
+          CGO_ENABLED: "0"
+        run: >-
+          go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          -run '^TestUnsupportedHost$'
+          -coverprofile=profiles/coverage-service-fallback.out ./internal/service
       - name: Merge Go coverage from every OS
         run: |
           go test ./.github/covermerge
@@ -65,7 +74,7 @@ jobs:
           fi
       - name: SonarCloud Scan
         if: ${{ steps.sonar_token.outputs.present == 'true' }}
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: SonarCloud Quality Gate

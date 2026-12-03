@@ -10,7 +10,7 @@ import (
 
 func TestConsoleJSONPreservesValidUnicodeAndEscapedBytes(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{
-		{`{"password":"literal replacement � stays"}`, "literal replacement � stays"},
+		{"{\"password\":\"literal replacement \uFFFD stays\"}", "literal replacement \uFFFD stays"},
 		{`{"password":"raw non-BMP 🚀 stays"}`, "raw non-BMP 🚀 stays"},
 		{`{"password":"paired \uD83d\uDE80 stays"}`, "paired 🚀 stays"},
 		{`{"password":"\uD800\uDC00\uDBFF\uDFFF"}`, "\U00010000\U0010ffff"},
