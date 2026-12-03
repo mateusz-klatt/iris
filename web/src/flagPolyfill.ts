@@ -49,18 +49,11 @@ interface FlagPolyfillEnvironment {
 
 export const initFlagPolyfill = (
   supportsEmoji: EmojiSupportProbe = browserSupportsEmoji,
-  environment: FlagPolyfillEnvironment = {
-    document: globalThis.document,
-    window: globalThis.window,
-  },
+  { document: browserDocument, window: browserWindow }: FlagPolyfillEnvironment = globalThis,
 ): boolean => {
-  if (environment.window === undefined) {
+  if (browserWindow === undefined || browserDocument === undefined) {
     return false;
   }
-  if (environment.document === undefined) {
-    return false;
-  }
-  const browserDocument = environment.document;
   delete browserDocument.documentElement.dataset.flagPolyfill;
   let needsPolyfill: boolean;
   try {
