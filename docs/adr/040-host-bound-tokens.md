@@ -339,8 +339,19 @@ also requires all copied named credentials to have been revoked before
 startup. Check these conditions before consuming the ADR 006 restore marker
 or committing stream, epoch or recovery changes. If a cutover is interrupted
 after writing the external marker, the next start still requires enforcement.
-[internal/store/store.go:474–505](../../internal/store/store.go#L474-L505),
-[internal/store/store.go:547–563](../../internal/store/store.go#L547-L563).
+[internal/store/store.go:301–358](../../internal/store/store.go#L301-L358).
+
+Publication flushes the private file and refuses to replace an existing marker.
+Unix also syncs the containing directory before SQLite commits. A sync error
+stops startup. Iris leaves the published marker in place and retries the sync
+on the next Unix startup. Windows requests a
+same-volume write-through move and flushes the existing file on a marker-only
+retry. Directory persistence after power loss depends on the filesystem and
+storage device. Keep the enforced service setting across restarts and
+replacements.
+[Linux fsync](https://www.man7.org/linux/man-pages/man2/fsync.2.html),
+[Apple fsync](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html),
+[Windows MoveFileEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw).
 
 Keep the service policy and deployment marker when replacing SQLite. On
 replacement hardware, recreate the enforced startup setting before restoring.
@@ -350,10 +361,16 @@ operation migrates the copy if necessary, revokes all copied named tokens
 including previously bound credentials, records enforced mode, and sets the
 ADR 006 restore marker in one database transaction. As with mark-restored,
 checkpoint the changes into the main file under the lock before reporting
-success. Start the prepared copy with the destination's policy and current
-owner file, then enroll fresh credentials. An older or compatibility backup
-cannot reopen fleet authority on that deployment. A raw database replacement
-with no restore marker can
+success. If preparation was interrupted and inspection reports a nonempty
+rollback journal or another ambiguous state, keep the affected copy and its
+sidecars together. Retry the same command on a fresh stopped copy of the
+retained archive. If only the checkpoint was blocked, close the process
+holding the copy and retry with its WAL in place.
+
+Start the prepared copy with the destination's policy and current owner file,
+then enroll fresh credentials. An older or
+compatibility backup cannot reopen fleet authority on that deployment.
+A raw database replacement with no restore marker can
 conceal that it is a restore and revive a bound credential. Follow the marked
 restore procedure. Recovering without either policy record or service settings
 requires recreating the enforcement requirement explicitly.

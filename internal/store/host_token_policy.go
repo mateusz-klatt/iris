@@ -80,7 +80,6 @@ func readHostTokenMarker(path string) (bool, error) {
 
 // writeHostTokenMarker publishes a synced, owner-only file without replacing an
 // existing policy. The database path lock covers cooperating Iris processes.
-// Directory-entry durability after power loss depends on the filesystem.
 func writeHostTokenMarker(path string) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".host-tokens-*")
 	if err != nil {
@@ -99,5 +98,5 @@ func writeHostTokenMarker(path string) error {
 	if err := errors.Join(syncHostTokenMarkerFile(file), file.Close()); err != nil {
 		return err
 	}
-	return os.Link(file.Name(), path)
+	return publishHostTokenMarkerFile(file.Name(), path)
 }

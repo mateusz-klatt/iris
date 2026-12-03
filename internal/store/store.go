@@ -353,6 +353,8 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 				if err := writeHostTokenMarker(markerPath); err != nil {
 					return fmt.Errorf("publish host token enforcement marker: %w", err)
 				}
+			} else if err := syncPublishedHostTokenMarker(markerPath, mode); err != nil {
+				return fmt.Errorf("sync host token enforcement marker: %w", err)
 			}
 		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep
