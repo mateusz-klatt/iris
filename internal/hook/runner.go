@@ -138,6 +138,7 @@ func (r Runner) Run() Output {
 		deadline = DefaultDeadline
 	}
 	after := r.after
+	parent := context.Background()
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -148,9 +149,9 @@ func (r Runner) Run() Output {
 		if r.Now == nil {
 			entryDeadline = r.now().Add(deadline)
 		}
-		ctx, cancel = context.WithDeadline(context.Background(), entryDeadline)
+		ctx, cancel = context.WithDeadline(parent, entryDeadline)
 	} else {
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx, cancel = context.WithCancel(parent)
 	}
 	defer cancel()
 	ch := make(chan Output, 1)
