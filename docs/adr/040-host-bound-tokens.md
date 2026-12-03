@@ -337,7 +337,7 @@ At every enforced open, refuse before accepting traffic if any active
 `HostToken` has a NULL host ID. A marked restore onto an enforced deployment
 also requires all copied named credentials to have been revoked before
 startup. Check these conditions before consuming the ADR 006 restore marker
-or committing stream, epoch or recovery changes. If a cutover is interrupted
+or committing stream, epoch or recovery changes. If the process is interrupted
 after writing the external marker, the next start still requires enforcement.
 [internal/store/store.go:301–358](../../internal/store/store.go#L301-L358).
 

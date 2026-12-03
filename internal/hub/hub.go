@@ -193,6 +193,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // refusal says why a request has no principal. A revoked or unknown token is told apart
 // from a missing one, so the log shows a host still sending a token it should not.
 func (h *Hub) refusal(r *http.Request) string {
+	if tokenScopeRequest(r) {
+		return "invalid or revoked bearer token"
+	}
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
 		return "bearer token required"
@@ -205,6 +208,24 @@ func (h *Hub) refusal(r *http.Request) string {
 func (h *Hub) authorized(r *http.Request) bool {
 	return requestPrincipal(r).name != ""
 }
+
+type jsonHostSelector struct {
+	value             string
+	malformedEncoding bool
+}
+
+func (h *jsonHostSelector) UnmarshalJSON(raw []byte) error {
+	// Null leaves a string field unchanged, matching encoding/json.
+	if bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	if err := json.Unmarshal(raw, &h.value); err != nil {
+		return err
+	}
+	h.malformedEncoding = !validJSONUnicode(raw)
+	return nil
+}
+
 func decode(w http.ResponseWriter, r *http.Request) (store.Request, error) {
 	var req store.Request
 	if r.Method == http.MethodGet {
@@ -244,7 +265,11 @@ func decode(w http.ResponseWriter, r *http.Request) (store.Request, error) {
 		return req, nil
 	}
 	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(&req); err != nil {
+	payload := struct {
+		*store.Request
+		Host jsonHostSelector `json:"host"`
+	}{Request: &req}
+	if err := dec.Decode(&payload); err != nil {
 		var large *http.MaxBytesError
 		if errors.As(err, &large) {
 			return req, requestBodyTooLarge("invalid or oversized JSON request")
@@ -255,6 +280,8 @@ func decode(w http.ResponseWriter, r *http.Request) (store.Request, error) {
 	if err := dec.Decode(&extra); err != io.EOF {
 		return req, &store.Error{Code: "bad_request", Message: "one JSON object is required"}
 	}
+	req.Host = payload.Host.value
+	req.MalformedHostEncoding = payload.Host.malformedEncoding
 	return req, nil
 }
 func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {

@@ -58,6 +58,11 @@ type Request struct {
 	HandOver    string `json:"hand_over"`
 	ExecutionID string `json:"execution_id"`
 	Generation  int64  `json:"generation"`
+
+	// MalformedHostEncoding records a body host encoding that JSON decoding would replace.
+	// Bound authorization rejects it only on routes that consume that selector.
+	MalformedHostEncoding bool `json:"-"`
+
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.
 	ProcessBound bool     `json:"-"`

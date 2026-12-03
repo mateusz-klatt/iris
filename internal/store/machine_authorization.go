@@ -32,7 +32,16 @@ func bindingRefusal(reason, message string) error {
 }
 
 const invalidMachineToken = "invalid or revoked bearer token"
+const invalidHostID = "A valid host ID is required."
 const humanMachineActor = "A machine credential cannot act for a human session."
+
+func hostBindingRequired() error {
+	return bindingRefusal("host_binding_required", "A host-bound token is required. Run iris doctor and use the host's owner-issued token.")
+}
+
+func hostMismatch() error {
+	return bindingRefusal("host_mismatch", "This credential cannot act for this host. Run iris doctor and use the host's owner-issued token.")
+}
 
 func (t *transaction) authorizeMachine(p Principal, operation string, r Request) error {
 	if len(p.SessionDigest) != 0 {
@@ -71,15 +80,15 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		}
 		t.boundHost = host
 	} else if t.s.hostTokensEnforced && operation != "status" {
-		return bindingRefusal("host_binding_required", "A host-bound token is required. Run iris doctor and use the host's owner-issued token.")
+		return hostBindingRequired()
 	}
 
 	if t.boundHost != "" && needsHost {
-		if !validHostID(r.Host) {
-			return fail("bad_request", "A valid host ID is required.")
+		if r.MalformedHostEncoding || !validHostID(r.Host) {
+			return fail("bad_request", invalidHostID)
 		}
 		if r.Host != t.boundHost {
-			return bindingRefusal("host_mismatch", "This credential cannot act for this host. Run iris doctor and use the host's owner-issued token.")
+			return hostMismatch()
 		}
 	}
 	if selectsClient && r.Client == "human" {

@@ -19,19 +19,24 @@ type principal struct{ name, digest string }
 // ownerName is the principal for the hub's own token file, the owner credential. Logs
 // have always called it this, so the name stays.
 const ownerName = "(legacy)"
+const tokenScopePath = "/v1/token-scope"
 
 func (p principal) machineContext(ctx context.Context) context.Context {
+	return store.WithAuthorization(ctx, p.machinePrincipal())
+}
+
+func (p principal) machinePrincipal() store.Principal {
 	switch p.name {
 	case ownerName:
-		return store.WithAuthorization(ctx, store.Principal{Kind: store.OwnerPrincipal})
+		return store.Principal{Kind: store.OwnerPrincipal}
 	case "":
-		return store.WithAuthorization(ctx, store.Principal{})
+		return store.Principal{}
 	default:
 		digest, err := base64.RawURLEncoding.DecodeString(p.digest)
 		if err != nil {
 			digest = nil
 		}
-		return store.WithAuthorization(ctx, store.Principal{Kind: store.HostPrincipal, CredentialDigest: digest})
+		return store.Principal{Kind: store.HostPrincipal, CredentialDigest: digest}
 	}
 }
 
@@ -52,6 +57,11 @@ func tokenDigest(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
+
+func tokenScopeRequest(r *http.Request) bool {
+	return r.URL.Path == tokenScopePath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+}
+
 func (h *Hub) authenticate(r *http.Request) principal {
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
@@ -62,7 +72,11 @@ func (h *Hub) authenticate(r *http.Request) principal {
 	if h.token != "" && subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
 		return principal{ownerName, tokenDigest(token)}
 	}
-	name, err := h.store.AuthenticateToken(r.Context(), token)
+	lookup := h.store.AuthenticateToken
+	if tokenScopeRequest(r) {
+		lookup = h.store.LookupToken
+	}
+	name, err := lookup(r.Context(), token)
 	if err != nil {
 		return principal{}
 	}
@@ -118,6 +132,7 @@ func (h *Hub) tokenRoutes() {
 		writeJSON(w, map[string]any{"name": req.Host, "token": token})
 	})
 	h.mux.HandleFunc("POST /v1/tokens/host", h.issueHostToken)
+	h.mux.HandleFunc("GET "+tokenScopePath, h.tokenScope)
 	h.mux.HandleFunc("DELETE /v1/tokens/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
 			return
@@ -141,6 +156,16 @@ func (h *Hub) tokenRoutes() {
 		}
 		writeJSON(w, map[string]any{"revoked": r.PathValue("name")})
 	})
+}
+
+func (h *Hub) tokenScope(w http.ResponseWriter, r *http.Request) {
+	p := requestPrincipal(r).machinePrincipal()
+	out, err := h.store.TokenScope(r.Context(), p, r.URL.Query().Get("host"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, out)
 }
 
 func (h *Hub) issueHostToken(w http.ResponseWriter, r *http.Request) {
