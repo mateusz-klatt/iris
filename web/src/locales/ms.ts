@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Cari penerima",
     noRecipientResults: "Tiada ejen aktif sepadan dengan carian ini.",
     clearRecipients: "Kosongkan pilihan",
+    selectedCount: "{{count}} daripada {{maximum}} penerima dipilih",
   },
   markdown: {
     codeBlock: "Blok kod",

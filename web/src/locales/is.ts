@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Finna viðtakendur",
     noRecipientResults: "Enginn virkur fulltrúi passar við þessa leit.",
     clearRecipients: "Hreinsa val",
+    selectedCount: "{{count}} af {{maximum}} viðtakendum valdir",
   },
   markdown: {
     codeBlock: "Kóðabálkur",

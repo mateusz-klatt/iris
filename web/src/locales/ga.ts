@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Aimsigh faighteoirí",
     noRecipientResults: "Ní mheaitseálann aon ghníomhaire gníomhach an cuardach seo.",
     clearRecipients: "Glan an roghnú",
+    selectedCount: "{{count}} as {{maximum}} faighteoir roghnaithe",
   },
   markdown: {
     codeBlock: "Bloc cóid",

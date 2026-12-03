@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Tìm người nhận",
     noRecipientResults: "Không có tác nhân đang hoạt động nào khớp với tìm kiếm này.",
     clearRecipients: "Xóa lựa chọn",
+    selectedCount: "Đã chọn {{count}} trong số {{maximum}} người nhận",
   },
   markdown: {
     codeBlock: "Khối mã",

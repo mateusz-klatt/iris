@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "搜尋收件者",
     noRecipientResults: "沒有使用中的代理程式符合此搜尋。",
     clearRecipients: "清除選取項目",
+    selectedCount: "已選取 {{count}} 位收件者，共 {{maximum}} 位",
   },
   markdown: {
     codeBlock: "程式碼區塊",

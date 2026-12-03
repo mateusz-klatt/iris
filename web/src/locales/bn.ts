@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "প্রাপক খুঁজুন",
     noRecipientResults: "এই অনুসন্ধানের সঙ্গে কোনো সক্রিয় এজেন্ট মেলেনি।",
     clearRecipients: "নির্বাচন মুছুন",
+    selectedCount: "{{count}} জন প্রাপক নির্বাচিত (সর্বোচ্চ {{maximum}} জন)",
   },
   markdown: {
     codeBlock: "কোড ব্লক",

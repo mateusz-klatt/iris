@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Najít příjemce",
     noRecipientResults: "Tomuto hledání neodpovídá žádný aktivní agent.",
     clearRecipients: "Zrušit výběr",
+    selectedCount: "Vybráno {{count}} z {{maximum}} příjemců",
   },
   markdown: {
     codeBlock: "Blok kódu",

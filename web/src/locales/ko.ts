@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "받는 사람 찾기",
     noRecipientResults: "이 검색과 일치하는 활성 에이전트가 없습니다.",
     clearRecipients: "선택 지우기",
+    selectedCount: "받는 사람 {{maximum}}명 중 {{count}}명 선택됨",
   },
   markdown: {
     codeBlock: "코드 블록",

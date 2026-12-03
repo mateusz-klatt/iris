@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Գտնել ստացողներ",
     noRecipientResults: "Ակտիվ գործակալներից ոչ մեկը չի համապատասխանում այս որոնմանը։",
     clearRecipients: "Մաքրել ընտրությունը",
+    selectedCount: "Ընտրված է {{count}} ստացող՝ {{maximum}}-ից",
   },
   markdown: {
     codeBlock: "Կոդի բլոկ",

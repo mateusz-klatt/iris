@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Atrast saņēmējus",
     noRecipientResults: "Neviens aktīvais aģents neatbilst šim meklējumam.",
     clearRecipients: "Notīrīt atlasi",
+    selectedCount: "Atlasīti {{count}} no {{maximum}} saņēmējiem",
   },
   markdown: {
     codeBlock: "Koda bloks",

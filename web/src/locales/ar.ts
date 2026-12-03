@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "العثور على مستلمين",
     noRecipientResults: "لا يوجد وكيل نشط يطابق هذا البحث.",
     clearRecipients: "مسح التحديد",
+    selectedCount: "تم تحديد {{count}} من {{maximum}} مستلمين",
   },
   markdown: {
     codeBlock: "كتلة تعليمات برمجية",

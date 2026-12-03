@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Alıcı ara",
     noRecipientResults: "Bu aramayla eşleşen etkin temsilci yok.",
     clearRecipients: "Seçimi temizle",
+    selectedCount: "{{maximum}} alıcıdan {{count}} tanesi seçildi",
   },
   markdown: {
     codeBlock: "Kod bloğu",

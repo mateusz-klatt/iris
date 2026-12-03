@@ -60,6 +60,7 @@ function openingKey(opening: ThreadOpening): string {
 // characters outside ASCII can be several times that (gap review A11).
 const maximumBodyBytes = 16 * 1024;
 const maximumSubjectBytes = 1024;
+const maximumRecipients = 100;
 const encoder = new TextEncoder();
 
 function byteLength(text: string): number {
@@ -1055,7 +1056,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   };
 
   const composeRecipients = recipientsOf(compose.to);
-  const composeSendable = canSend && sendable(compose) && validRecipients(compose);
+  const composeOverLimit = composeRecipients.length > maximumRecipients;
+  const composeSendable = canSend && composeRecipients.length > 0 && !composeOverLimit
+    && sendable(compose) && validRecipients(compose);
   const activeAgents = sessions.filter((item) => item.state === "active");
   const activeRepositoryIds = new Set(activeAgents.map((item) => item.repository_id));
   // A host's context of sessions outside git is no project; its agents and mail stay (ADR 034).
@@ -1437,6 +1440,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   </select>
                 </label>
                 <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} onChange={(ids) => setCompose(edited(compose, { to: ids.join(", ") }))} />
+                <p role={composeOverLimit ? "alert" : undefined}>
+                  {t("compose.selectedCount", { count: composeRecipients.length, maximum: maximumRecipients })}
+                </p>
                 <label>
                   {t("operator.subject")}
                   <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => setCompose(edited(compose, { subject: event.target.value }))} />

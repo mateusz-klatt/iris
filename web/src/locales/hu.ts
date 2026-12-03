@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Címzettek keresése",
     noRecipientResults: "Egyetlen aktív ügynök sem felel meg a keresésnek.",
     clearRecipients: "Kijelölés törlése",
+    selectedCount: "{{count}} / {{maximum}} címzett kiválasztva",
   },
   markdown: {
     codeBlock: "Kódblokk",

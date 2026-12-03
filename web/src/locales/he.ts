@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "חיפוש נמענים",
     noRecipientResults: "אין סוכנים פעילים שתואמים לחיפוש הזה.",
     clearRecipients: "ניקוי הבחירה",
+    selectedCount: "נבחרו {{count}} מתוך {{maximum}} נמענים",
   },
   markdown: {
     codeBlock: "בלוק קוד",

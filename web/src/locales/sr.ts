@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Претражи примаоце",
     noRecipientResults: "Ниједан активни агент не одговара овој претрази.",
     clearRecipients: "Обриши избор",
+    selectedCount: "Изабрано је {{count}} од {{maximum}} прималаца",
   },
   markdown: {
     codeBlock: "Блок кода",
