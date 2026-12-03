@@ -80,18 +80,26 @@ func TestMachineHTTPAuthorization(t *testing.T) {
 	t.Run("compatibility honors host binding", func(t *testing.T) {
 		h, path := machineHTTPTestHub(t)
 		const name, host = "workstation-client", "workstation"
-		token, err := h.store.AddToken(t.Context(), name)
-		if err != nil {
-			t.Fatal(err)
+		mint := map[string]string{"name": name, "host_id": host}
+		credential := machineHTTPTestRequest(t, h, "local-owner", http.MethodPost, "/v1/tokens/host", mint, http.StatusOK)
+		token, _ := credential["token"].(string)
+		if token == "" || credential["name"] != name || credential["host_id"] != host {
+			t.Fatal("issuance did not confirm the requested host")
+		}
+		machineHTTPTestRequest(t, h, token, http.MethodPost, "/v1/tokens/host", mint, http.StatusForbidden)
+		machineHTTPTestRequest(t, h, "local-owner", http.MethodPost, "/v1/tokens/host", mint, http.StatusConflict)
+		malformed := httptest.NewRequest(http.MethodPost, "http://iris.test/v1/tokens/host", bytes.NewBufferString(`{"name":"bad-encoding","host_id":"host\ud800"}`))
+		malformed.Header.Set("Authorization", "Bearer local-owner")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, malformed)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid host encoding returned %d", w.Code)
 		}
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = db.Close() }()
-		if _, err = db.ExecContext(t.Context(), "UPDATE HostToken SET host_id=? WHERE name=?", host, name); err != nil {
-			t.Fatal(err)
-		}
 
 		registration := store.Request{
 			Host: host, Client: "codex", SessionID: "local-session", Source: "hook",
