@@ -36,7 +36,8 @@ before and after the upgrade, and which of these procedures to use.
 
 - **Image-only rollback.** Start the specified previous image, pinned by digest, with the live
   database. Use this procedure when the release notes confirm that the previous hub can safely
-  use the state left by that upgrade. Writes committed since the upgrade remain in the database.
+  use the state left by the upgrade and the two releases have the same migrations. Writes
+  committed since the upgrade remain in the database.
 - **Rollback with a backup restore.** Stop the hub and restore a copy of the compatible pre-deploy
   backup before starting the specified previous image. The restored hub applies its recovery
   rules to the data in the backup. Writes committed after that backup are lost from the restored
@@ -46,6 +47,11 @@ Before deploying, record the running image and version and take the pre-deploy b
 the [deployment runbook](deploy.md#deploying-the-public-hub-from-a-release-image). Follow the
 runbook to check the migration files in the two exact release trees. If the deployed pair differs
 from the one stated in the release notes, check the exact pair before starting an older hub.
+
+If the hub enforces host-bound tokens, both procedures must preserve the enforced service setting
+and deployment marker. Use an enforcement-aware image and prepare the copy for enforced restore
+before starting a hub on it. A pre-enforcement image requires a separate deployment with its
+matching pre-migration backup. See [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore).
 
 For a restore, rehearse on a copy and follow the runbook for marking the copy, recovering sessions
 and protecting named browser authentication. Apply the
