@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -16,6 +17,21 @@ type principal struct{ name, digest string }
 // ownerName is the principal for the hub's own token file, the owner credential. Logs
 // have always called it this, so the name stays.
 const ownerName = "(legacy)"
+
+func (p principal) machineContext(ctx context.Context) context.Context {
+	switch p.name {
+	case ownerName:
+		return store.WithAuthorization(ctx, store.Principal{Kind: store.OwnerPrincipal})
+	case "":
+		return store.WithAuthorization(ctx, store.Principal{})
+	default:
+		digest, err := base64.RawURLEncoding.DecodeString(p.digest)
+		if err != nil {
+			digest = nil
+		}
+		return store.WithAuthorization(ctx, store.Principal{Kind: store.HostPrincipal, CredentialDigest: digest})
+	}
+}
 
 // ownerOnly refuses every principal but the owner. A host token that could manage
 // tokens could mint itself more or lock other hosts out, which is what per-host
@@ -63,7 +79,8 @@ func (h *Hub) tokenRoutes() {
 				writeError(w, err)
 				return
 			}
-			out, err := h.call(r.Context(), op, req)
+			ctx := requestPrincipal(r).machineContext(r.Context())
+			out, err := h.call(ctx, op, req)
 			if err != nil {
 				writeError(w, err)
 				return

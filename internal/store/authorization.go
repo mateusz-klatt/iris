@@ -23,9 +23,14 @@ const (
 
 type authorizationKey struct{}
 
+// WithAuthorization attaches a trusted principal for Call to check in its transaction.
+func WithAuthorization(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, authorizationKey{}, p)
+}
+
 // CallAuthorized applies the operation matrix in Call's object transaction.
 func (s *Store) CallAuthorized(ctx context.Context, p Principal, operation string, r Request) (map[string]any, error) {
-	return s.Call(context.WithValue(ctx, authorizationKey{}, p), operation, r)
+	return s.Call(WithAuthorization(ctx, p), operation, r)
 }
 
 // CallConsole cannot use a bearer to assert a named person, including an owner.

@@ -100,6 +100,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		"GET /v1/agents":             "agents", "GET /v1/status": "status", "GET /v1/events": "events",
 		"GET /v1/hooks/seen":           "hooks_seen",
 		"GET /v1/deliveries/{id}/body": "read_body",
+		"PUT /v1/ui/doctor":            "ui_doctor_put",
 	} {
 		h.mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) { h.api(w, r, operation) })
 	}
@@ -110,7 +111,6 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		}
 		writeError(w, &store.Error{Code: "not_found", Message: "unknown API route"})
 	})
-	h.operatorRoutes()
 	h.tokenRoutes()
 	h.ownerAccountsRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
@@ -258,7 +258,8 @@ func decode(w http.ResponseWriter, r *http.Request) (store.Request, error) {
 	return req, nil
 }
 func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
-	if operation == "status" && !h.authorized(r) {
+	p := requestPrincipal(r)
+	if operation == "status" && p.name == "" {
 		if r.Header.Get("Authorization") != "" {
 			h.logger().Printf("authentication failed: peer=%q reason=invalid status token", r.RemoteAddr)
 		}
@@ -279,12 +280,12 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 	if operation == "ack" || operation == "receipts" || operation == "read_body" || operation == "read_message_body" || operation == "thread" {
 		req.Key = r.PathValue("id")
 	}
-	ctx := store.WithGenerationObserver(r.Context(), func(change store.GenerationChange) {
+	ctx := store.WithGenerationObserver(p.machineContext(r.Context()), func(change store.GenerationChange) {
 		h.logger().Printf("session generation advanced: operation=%s reason=%s proof=%s source=%s previous_execution=%s previous_generation=%d execution=%s generation=%d retry_generation=%d", operation, change.Reason, change.Proof, change.Source, change.PreviousExecutionID, change.PreviousGeneration, change.ExecutionID, change.Generation, change.RetryGeneration)
 	})
 	if operation == "messages" {
 		// Sends to other repositories are counted per credential (ADR 004).
-		ctx = store.WithPrincipal(ctx, requestPrincipal(r).digest)
+		ctx = store.WithPrincipal(ctx, p.digest)
 	}
 	var out map[string]any
 	if operation == "heartbeat" {
@@ -293,6 +294,11 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		out, err = h.call(ctx, operation, req)
 	}
 	if err != nil {
+		var domain *store.Error
+		if operation == "status" && errors.As(err, &domain) && domain.Code == "unauthorized" {
+			writeJSON(w, map[string]string{"status": "ok"})
+			return
+		}
 		writeError(w, err)
 		return
 	}
@@ -368,25 +374,29 @@ func (h *Hub) wakeTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &store.Error{Code: "bad_request", Message: "generation required"})
 		return
 	}
-	if _, err = h.call(r.Context(), "validate", req); err != nil {
-		writeError(w, err)
-		return
-	}
+	p := requestPrincipal(r)
 	var raw [32]byte
 	_, _ = rand.Read(raw[:]) // crypto/rand.Read never returns an error
 	key := base64.RawURLEncoding.EncodeToString(raw[:])
-	expires := h.now().Add(2 * time.Minute)
 	h.mu.Lock()
+	// Order validation and ticket changes with revocation of the issuer.
+	if _, err = h.call(p.machineContext(r.Context()), "validate", req); err != nil {
+		h.mu.Unlock()
+		writeError(w, err)
+		return
+	}
+	now := h.now()
+	expires := now.Add(2 * time.Minute)
 	rotated := false
 	for k, t := range h.tickets {
 		// A used ticket tracks its socket until disconnect or rotation. Its expiry
 		// limits the handshake only, so another Execution's arming must retain it.
-		if t.execution == req.ExecutionID || (!t.used && !t.expires.After(h.now())) {
+		if t.execution == req.ExecutionID || (!t.used && !t.expires.After(now)) {
 			delete(h.tickets, k)
 			rotated = true
 		}
 	}
-	h.tickets[key] = ticket{principal: requestPrincipal(r), execution: req.ExecutionID, generation: req.Generation, expires: expires}
+	h.tickets[key] = ticket{principal: p, execution: req.ExecutionID, generation: req.Generation, expires: expires}
 	if rotated {
 		close(h.ticketChanged)
 		h.ticketChanged = make(chan struct{})
@@ -414,6 +424,59 @@ func offered(protocols []string, p string) bool {
 	}
 	return false
 }
+
+type watchAdmission struct {
+	principal           principal
+	protocol, ticketKey string
+}
+
+var errWakeCredential = errors.New("valid single-use wake ticket required")
+
+func (h *Hub) admitWatch(r *http.Request, req *store.Request, protocols []string) (watchAdmission, error) {
+	a := watchAdmission{principal: requestPrincipal(r), protocol: "iris.v1"}
+	var selected ticket
+	if a.principal.name != "" && !offered(protocols, a.protocol) {
+		return a, &store.Error{Code: "bad_request", Message: "iris.v1 subprotocol required"}
+	}
+	if a.principal.name == "" && len(r.Header.Values("Authorization")) != 0 {
+		return a, errWakeCredential
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a.principal.name == "" {
+		a.protocol = "iris.wake"
+		if offered(protocols, a.protocol) {
+			now := h.now()
+			for _, key := range protocols {
+				if candidate, ok := h.tickets[key]; ok && !candidate.used && candidate.execution == req.ExecutionID && candidate.expires.After(now) {
+					a.principal, a.ticketKey, selected = candidate.principal, key, candidate
+					break
+				}
+			}
+		}
+		if a.ticketKey == "" {
+			return a, errWakeCredential
+		}
+		req.Generation = selected.generation
+	}
+	if _, err := h.call(a.principal.machineContext(r.Context()), "validate", *req); err != nil {
+		return a, err
+	}
+	// Only an authorized actor can consume a ticket or reserve a monitor slot.
+	if req.ConsumerID == "iris-watch" && h.monitors[req.ExecutionID] {
+		return a, &store.Error{Code: "conflict", Message: "Execution already has a monitor"}
+	}
+	if a.ticketKey != "" {
+		selected.used = true
+		h.tickets[a.ticketKey] = selected
+	}
+	if req.ConsumerID == "iris-watch" {
+		h.monitors[req.ExecutionID] = true
+	}
+	return a, nil
+}
+
 func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 	req, err := decode(w, r)
 	req.Limit = boundedPageSize // paging is internal to the socket; never skip a partial page
@@ -425,57 +488,25 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 	for i := range protocols {
 		protocols[i] = strings.TrimSpace(protocols[i])
 	}
-	protocol := "iris.v1"
-	ticketKey := ""
-	p := requestPrincipal(r)
-	if h.authorized(r) {
-		if !offered(protocols, "iris.v1") {
-			writeError(w, &store.Error{Code: "bad_request", Message: "iris.v1 subprotocol required"})
-			return
+	admission, err := h.admitWatch(r, &req, protocols)
+	if err != nil {
+		if err == errWakeCredential {
+			h.reject(w, r, err.Error())
+		} else {
+			writeError(w, err)
 		}
-	} else {
-		protocol = "iris.wake"
-		valid := false
-		h.mu.Lock()
-		if offered(protocols, "iris.wake") {
-			for _, offeredTicket := range protocols {
-				if t, ok := h.tickets[offeredTicket]; ok && !t.used && t.execution == req.ExecutionID && t.expires.After(h.now()) {
-					p = t.principal
-					h.logPrincipal(r, p)
-					req.Generation = t.generation
-					t.used = true
-					h.tickets[offeredTicket] = t
-					ticketKey = offeredTicket
-					valid = true
-					break
-				}
-			}
-		}
-		h.mu.Unlock()
-		if !valid {
-			h.reject(w, r, "valid single-use wake ticket required")
-			return
-		}
-		defer func() { h.mu.Lock(); delete(h.tickets, ticketKey); h.mu.Unlock() }()
-	}
-	if _, err = h.call(r.Context(), "validate", req); err != nil {
-		writeError(w, err)
 		return
 	}
+	p, ticketKey := admission.principal, admission.ticketKey
+	if ticketKey != "" {
+		h.logPrincipal(r, p)
+		defer func() { h.mu.Lock(); delete(h.tickets, ticketKey); h.mu.Unlock() }()
+	}
+	ctx := p.machineContext(r.Context())
 	waiting := false
 	if req.ConsumerID == "iris-watch" {
-		h.mu.Lock()
-		busy := h.monitors[req.ExecutionID]
-		if !busy {
-			h.monitors[req.ExecutionID] = true
-		}
-		h.mu.Unlock()
-		if busy {
-			writeError(w, &store.Error{Code: "conflict", Message: "Execution already has a monitor"})
-			return
-		}
 		defer func() { h.mu.Lock(); delete(h.monitors, req.ExecutionID); h.mu.Unlock() }()
-		saved, err := h.call(r.Context(), "monitor_cursor", req)
+		saved, err := h.call(ctx, "monitor_cursor", req)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -492,7 +523,7 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.releaseSocket(p)
-	conn, err := h.acceptSocket(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	conn, err := h.acceptSocket(w, r, &websocket.AcceptOptions{Subprotocols: []string{admission.protocol}})
 	if err != nil {
 		return
 	}
@@ -501,7 +532,7 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.untrackSocket(conn, p)
-	ctx := conn.CloseRead(r.Context())
+	ctx = conn.CloseRead(ctx)
 	wakes, release := h.subscribeStreams()
 	defer release()
 	pings := time.NewTicker(h.pingInterval())

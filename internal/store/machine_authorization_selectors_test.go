@@ -173,3 +173,19 @@ func TestBoundMachineDiscoveryValidatesOptionalActor(t *testing.T) {
 		machineTestError(t, err, "lost", "")
 	}
 }
+
+func TestBoundMonitorCursorHonorsTheSelectedGeneration(t *testing.T) {
+	s, _, _ := testStore(t)
+	actor, _ := session(t, s, 1)
+	principal := machineTestPrincipal(t, s, "workstation", "host")
+	exact := machineTestCall(t, s, principal, "monitor_cursor", actor)
+	stale := actor
+	stale.Generation++
+	_, err := s.CallAuthorized(context.Background(), principal, "monitor_cursor", stale)
+	machineTestError(t, err, "lost", "")
+	actor.Generation = 0
+	legacy := machineTestCall(t, s, principal, "monitor_cursor", actor)
+	if legacy["cursor"] != exact["cursor"] || legacy["pending"] != exact["pending"] {
+		t.Fatalf("unqualified cursor %v differs from current generation %v", legacy, exact)
+	}
+}
