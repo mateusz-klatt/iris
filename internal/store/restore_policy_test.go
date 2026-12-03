@@ -3,11 +3,23 @@ package store
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestRestoreRehearsalRefusesCurrentSchemaWithoutMeta(t *testing.T) {
+	path := liveHub(t)
+	execStoppedHostTokenDB(t, path, "DELETE FROM Meta")
+	if _, err := InspectRestorePolicy(t.Context(), path, false); !errors.Is(err, errNotAHub) {
+		t.Fatalf("inspection accepted a current schema with no Meta row: %v", err)
+	}
+	if err := PrepareRestoreRehearsal(t.Context(), path, time.Now()); !errors.Is(err, errNotAHub) {
+		t.Fatalf("preparation accepted a current schema with no Meta row: %v", err)
+	}
+}
 
 func TestInspectRestorePolicyCountsPreBindingCredentials(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "backup #1.db")

@@ -2,9 +2,17 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"net/url"
 	"path/filepath"
 )
+
+const hostTokenPolicySchemaVersion = 34
+
+// A versioned legacy schema can precede initialization of its stream.
+func legacyRestoreWithoutMeta(version int) bool {
+	return version > 0 && version < hostTokenPolicySchemaVersion
+}
 
 // RestorePolicy describes a standalone snapshot before rehearsal preparation.
 type RestorePolicy struct {
@@ -38,14 +46,18 @@ func InspectRestorePolicy(ctx context.Context, filename string, requireHostToken
 	}
 	defer func() { _ = conn.Close() }()
 	tx := &transaction{conn: conn, ctx: ctx}
-	if err := tx.row("SELECT stream_id FROM Meta WHERE id=1").Scan(&policy.Stream); err != nil {
-		return policy, err
-	}
 	var version int
 	var markerTable bool
-	if err := tx.row("SELECT user_version, EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='RestoreMarker') FROM pragma_user_version").Scan(&version, &markerTable); err != nil {
+	var stream sql.NullString
+	if err := tx.row(`SELECT user_version,
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='RestoreMarker'),
+		(SELECT stream_id FROM Meta WHERE id=1) FROM pragma_user_version`).Scan(&version, &markerTable, &stream); err != nil {
 		return policy, err
 	}
+	if !stream.Valid && !legacyRestoreWithoutMeta(version) {
+		return policy, errNotAHub
+	}
+	policy.Stream = stream.String
 	if markerTable {
 		if err := tx.row("SELECT EXISTS(SELECT 1 FROM RestoreMarker)").Scan(&policy.Marked); err != nil {
 			return policy, err
@@ -53,7 +65,7 @@ func InspectRestorePolicy(ctx context.Context, filename string, requireHostToken
 	}
 	policy.Enforced = requireHostTokens
 	// Migration 034 backfills every existing named credential as unbound.
-	if version >= 34 {
+	if version >= hostTokenPolicySchemaVersion {
 		mode, err := tx.hostTokenMode()
 		if err != nil {
 			return policy, err
@@ -64,7 +76,7 @@ func InspectRestorePolicy(ctx context.Context, filename string, requireHostToken
 	if !policy.Enforced || version < 5 {
 		return policy, nil
 	}
-	if version < 34 {
+	if version < hostTokenPolicySchemaVersion {
 		err = tx.row("SELECT COUNT(*) FROM HostToken WHERE revoked_ms IS NULL").Scan(&policy.BlockingCredentials)
 	} else {
 		err = tx.row("SELECT COUNT(*) FROM HostToken WHERE revoked_ms IS NULL AND (host_id IS NULL OR ?)", policy.Marked).Scan(&policy.BlockingCredentials)

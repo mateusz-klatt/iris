@@ -31,6 +31,9 @@ INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,genera
  VALUES('end','legacy','repo','host','codex','s',1,'/w','main',1,0,'ended',0,0,0);
 `)
 	copy := rehearseRetentionBackup(t, src, "retire 0 Agents and remove 0 repositories")
+	if n, err := scalar(copy, "SELECT COUNT(*) FROM Meta WHERE id=1 AND stream_id<>'' AND EXISTS(SELECT 1 FROM HostTokenPolicy WHERE mode='enforced')"); err != nil || n != 1 {
+		t.Fatalf("scratch did not initialize an enforced stream: %d, %v", n, err)
+	}
 	if n, err := scalar(copy, "SELECT COUNT(*) FROM Agent WHERE id='legacy' AND latest_terminal_state='ended' AND latest_terminal_ms>=? AND retired_ms IS NULL", time.Now().Add(-time.Minute).UnixMilli()); err != nil || n != 1 {
 		t.Fatalf("scratch did not start a fresh clock for the legacy Agent: %d, %v", n, err)
 	}

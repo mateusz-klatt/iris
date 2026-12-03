@@ -140,7 +140,16 @@ func prepareRestoreCopy(ctx context.Context, filename string, made time.Time, op
 		return fmt.Errorf("%w, or it cannot be read: %w", errNotAHub, err)
 	}
 	if hubs != 1 {
-		return errNotAHub
+		if hubs != 0 || options.mark {
+			return errNotAHub
+		}
+		var version int
+		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		if !legacyRestoreWithoutMeta(version) {
+			return errNotAHub
+		}
 	}
 	if options.requireHostTokens {
 		tx := &transaction{conn: conn, ctx: ctx}
