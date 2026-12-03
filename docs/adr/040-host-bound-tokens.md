@@ -300,9 +300,22 @@ and verify its owner access there before replacing the shared client file
 with the enrolled host token. Rotate the service's owner secret at cutover.
 A service restart or reinstall preserves its owner path and enforcement
 setting.
-[cmd/iris/setup.go:158–193](../../cmd/iris/setup.go#L158-L193),
-[cmd/iris/service.go:104–109](../../cmd/iris/service.go#L104-L109),
-[cmd/iris/service.go:208–237](../../cmd/iris/service.go#L208-L237),
+`iris service install` reuses the saved listen address, token path, database
+and startup mode for omitted flags. The explicit `--require-host-tokens`
+option chooses whether the managed command passes the serve flag. The saved
+database mode and the deployment marker still take effect at hub startup.
+Loopback setup previews the same owner path, database and mode it installs.
+The client profile keeps its configured token path. Setup reads the saved
+settings again under the same lock as the service writers. If they changed
+after the preview, interactive setup shows the new proposal and requires a
+fresh confirmation on the next run. Lifecycle commands accept an explicit
+startup mode only when it matches the saved mode. To recover malformed
+settings, supply `--listen`, `--token-file`, `--db` and an explicit
+`--require-host-tokens=true` or `--require-host-tokens=false` to
+`iris service install`. A failed install or publication prints the complete
+reinstall command for recovery from a partially applied service change.
+[cmd/iris/setup.go](../../cmd/iris/setup.go),
+[cmd/iris/service.go](../../cmd/iris/service.go),
 [internal/hook/antigravity_wake.go:617–642](../../internal/hook/antigravity_wake.go#L617-L642).
 
 ### Owner commands
