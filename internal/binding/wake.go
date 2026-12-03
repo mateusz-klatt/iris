@@ -54,8 +54,9 @@ func RegisterProcessWake(ctx context.Context, h *hubclient.Client, req hubclient
 // NewAntigravityWake constructs a lookup-only Resolver for a detached Antigravity wake
 // helper. It never reads IRIS_EXECUTION or registers a fallback Execution, and binds only
 // to the hook-registered Execution of ancestor whose session_id equals session.
-func NewAntigravityWake(h *hubclient.Client, session string, ancestor proc.Ancestor) *Resolver {
-	host, _ := os.Hostname()
+// The hostname provider is only used when the client has no configured host ID.
+func NewAntigravityWake(h *hubclient.Client, session string, ancestor proc.Ancestor, hostname func() (string, error)) *Resolver {
+	host, hostErr := h.EffectiveHost(hostname)
 	cwd, _ := os.Getwd()
 	r := &Resolver{
 		Hub:         h,
@@ -65,6 +66,7 @@ func NewAntigravityWake(h *hubclient.Client, session string, ancestor proc.Ances
 		Getenv:      func(string) string { return "" },
 		Ancestor:    func() (proc.Ancestor, error) { return ancestor, nil },
 		wakeSession: session,
+		hostError:   hostErr,
 	}
 	r.decided.Store(decide("", ""))
 	return r
@@ -82,6 +84,9 @@ func (r *Resolver) LookupWake(ctx context.Context) (WakeTarget, bool) {
 }
 
 func (r *Resolver) lookupAntigravityWakeHeld(ctx context.Context) (Bound, error) {
+	if err := r.localBindingError(); err != nil {
+		return Bound{}, err
+	}
 	a := r.ancestor()
 	if a.PID <= 0 || a.StartMS <= 0 || !proc.SingleSession(a, "antigravity") {
 		return Bound{}, errUnusable

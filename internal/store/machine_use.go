@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/config"
 )
 
 // MachineUse captures a verified credential and mismatch decision inside an
@@ -30,7 +32,7 @@ func machineUseFrom(ctx context.Context) *MachineUse {
 
 func (u *MachineUse) observeHost(host string) {
 	if u != nil && u.binding.host == "" && u.binding.observationHost != "" &&
-		host != u.binding.observationHost && validHostID(host) {
+		host != u.binding.observationHost && config.ValidHostID(host) {
 		u.mismatch = true
 	}
 }

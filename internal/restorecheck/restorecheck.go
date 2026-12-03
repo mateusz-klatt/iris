@@ -15,12 +15,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -31,35 +34,60 @@ import (
 // It writes one line per check to out and fails if any check fails. Nothing outside scratch is
 // changed: the backup is only read.
 func Run(ctx context.Context, backup, scratch string, out io.Writer) error {
-	return run(ctx, backup, scratch, "127.0.0.1:0", out)
+	return RunWithHostTokens(ctx, backup, scratch, false, out)
 }
 
-func run(ctx context.Context, backup, scratch, listen string, out io.Writer) error {
+// RunWithHostTokens checks the snapshot for a destination that can require
+// host-bound tokens. It rehearses recovery even when the snapshot has blockers.
+func RunWithHostTokens(ctx context.Context, backup, scratch string, requireHostTokens bool, out io.Writer) error {
+	return run(ctx, backup, scratch, "127.0.0.1:0", requireHostTokens, out)
+}
+
+func run(ctx context.Context, backup, scratch, listen string, requireHostTokens bool, out io.Writer) error {
 	db, err := prepare(backup, scratch)
 	if err != nil {
 		return err
 	}
-	active, sample, err := activeSessions(db)
+	policy, err := store.InspectRestorePolicy(ctx, db, requireHostTokens)
+	if err != nil {
+		return fmt.Errorf("open the copy: %w", err)
+	}
+	c := &checker{out: out}
+	productionErr := c.reportProductionPolicy(policy)
+	active, sample, err := activeSessions(ctx, db)
 	if err != nil {
 		return err
 	}
-	backedUp, marked := restoreState(db)
-	s, err := store.Open(db, nil)
+	if err := store.PrepareRestoreRehearsal(ctx, db, time.Now()); err != nil {
+		return fmt.Errorf("prepare the copy for enforced rehearsal: %w", err)
+	}
+	s, err := store.OpenWithHostTokens(db, nil, true)
 	if err != nil {
 		return fmt.Errorf("open the copy: %w", err)
 	}
 	defer func() { _ = s.Close() }()
-	c := &checker{out: out}
 
-	recovering, _ := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
-	c.check(recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
+	recovering, err := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
+	c.check(err == nil && recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
 
-	token := randomToken()
+	const rehearsalHost = "restore-check"
+	token, err := s.AddHostToken(ctx, "restore-check-"+randomToken()[:16], rehearsalHost)
+	if err != nil {
+		return fmt.Errorf("enroll the rehearsal host: %w", err)
+	}
+	sampleToken := token
+	if sample != nil && sample.host != rehearsalHost {
+		sampleToken, err = s.AddHostToken(ctx, "restore-sample-"+randomToken()[:16], sample.host)
+		if err != nil {
+			return fmt.Errorf("enroll the sampled host: %w", err)
+		}
+	}
+	owner := randomToken()
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: hub.New(s, token, []string{listener.Addr().String()}), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: hub.New(s, owner, []string{listener.Addr().String()}), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 	// Plain HTTP on purpose: this is a throwaway hub on a loopback port, for this run only,
@@ -70,26 +98,37 @@ func run(ctx context.Context, backup, scratch, listen string, out io.Writer) err
 		DatabaseBytes int64  `json:"database_bytes"`
 		Stream        string `json:"stream"`
 	}
-	c.check(call(ctx, base, token, "GET", "/v1/status", http.StatusOK, nil, &status) == nil, "the restored hub answers status (database %d bytes)", status.DatabaseBytes)
+	err = call(ctx, base, owner, "GET", "/v1/status", http.StatusOK, nil, &status)
+	c.check(err == nil && status.Stream != "", "the restored hub answers status (database %d bytes)", status.DatabaseBytes)
 	// A backup made by `iris admin backup` carries a restore marker, and a hub restored from it
 	// runs on a new stream (ADR 006). A copy made any other way, or by an older binary, keeps
 	// the stream; that is not a failed check, but the operator should know.
-	if marked {
-		c.check(s.Restored() && status.Stream != "" && status.Stream != backedUp, "the backup carries a restore marker, and the restored hub runs on a new stream")
+	if policy.Marked {
+		c.check(s.Restored() && status.Stream != "" && status.Stream != policy.Stream, "the backup carries a restore marker, and the restored hub runs on a new stream")
 	} else {
-		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `iris admin mark-restored` on the copy you restore, before its first start.")
+		command := "iris admin mark-restored"
+		if policy.Enforced {
+			command += " --require-host-tokens"
+		}
+		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `%s` on the copy you restore, before its first start.", command)
 	}
 
 	if sample != nil {
 		// A host that moved on since the backup presents a newer generation, which the copy has
 		// never seen. It must not get the old Execution back.
-		reg := hubclient.SessionRequest{Client: sample.client, Host: sample.host, SessionID: sample.session, CWD: sample.worktree, Worktree: sample.worktree, Generation: sample.highest + 1, Source: "hook"}
-		c.check(lostWithHighest(ctx, base, token, reg, sample.highest), "a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=%d)", sample.highest)
-	} else {
+		cwd := sample.worktree
+		if cwd == "" {
+			cwd = "/restore-check"
+		}
+		reg := hubclient.SessionRequest{Client: sample.client, Host: sample.host, SessionID: sample.session, CWD: cwd, Worktree: sample.worktree, Generation: sample.highest + 1, Source: "hook"}
+		c.check(lostWithHighest(ctx, base, sampleToken, reg, sample.highest), "a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=%d)", sample.highest)
+	} else if active == 0 {
 		c.line("no session was active at backup time, so there is no restored authority to test")
+	} else {
+		c.line("no active session in the backup is eligible for machine enrollment, so there is no restored authority to sample")
 	}
 
-	floor := hubclient.SessionRequest{Client: "codex", Host: "restore-check", SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
+	floor := hubclient.SessionRequest{Client: "codex", Host: rehearsalHost, SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
 	c.check(terminalFloor(ctx, base, token, db, floor), "a terminal generation 1 refuses a generation-zero retry with floor 3 (409 lost, highest_generation=1) and leaves no generation 2")
 
 	var fresh hubclient.SessionResponse
@@ -101,15 +140,15 @@ func run(ctx context.Context, backup, scratch, listen string, out io.Writer) err
 	if err := call(ctx, base, token, "POST", "/v1/sessions", http.StatusOK, monitor, &fresh); err != nil {
 		c.check(false, "a new session registers on the restored hub (%v), so its monitor cannot be tested", err)
 	} else {
-		c.check(resets(ctx, base, token, fresh.ExecutionID), "a monitor whose cursor is ahead of the restored history gets a reset")
+		c.check(resets(ctx, base, token, fresh), "a monitor whose cursor is ahead of the restored history gets a reset")
 	}
 
 	removed, err := s.Sweep(ctx)
 	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
 	if c.failed > 0 {
-		return fmt.Errorf("%d of the restore checks failed", c.failed)
+		return errors.Join(productionErr, fmt.Errorf("%d of the restore checks failed", c.failed))
 	}
-	return nil
+	return productionErr
 }
 
 type checker struct {
@@ -126,6 +165,29 @@ func (c *checker) check(ok bool, format string, args ...any) {
 		c.failed++
 	}
 	c.line(mark+" "+format, args...)
+}
+
+func (c *checker) reportProductionPolicy(policy store.RestorePolicy) error {
+	mode := func(enforced bool) string {
+		if enforced {
+			return "enforced"
+		}
+		return "compatibility"
+	}
+	c.line("production host-token policy: snapshot %s, destination %s", mode(policy.SavedEnforced), mode(policy.Enforced))
+	if policy.BlockingCredentials == 0 {
+		return nil
+	}
+	kind := "active unbound named credential"
+	if policy.Marked {
+		kind = "active copied named credential"
+	}
+	if policy.BlockingCredentials != 1 {
+		kind += "s"
+	}
+	err := fmt.Errorf("production startup would refuse the snapshot (%d %s)", policy.BlockingCredentials, kind)
+	c.line("FAIL %s", err)
+	return err
 }
 
 // prepare refuses a scratch directory that holds anything, copies the backup into it, and
@@ -157,34 +219,39 @@ type session struct {
 	highest                         int
 }
 
-// activeSessions counts the Executions active at backup time and returns one of them.
-func activeSessions(path string) (int, *session, error) {
-	n, err := scalar(path, "SELECT COUNT(*) FROM Execution WHERE state='active'")
+// activeSessions counts every active Execution and samples one eligible for enrollment.
+func activeSessions(ctx context.Context, path string) (int, *session, error) {
+	abs, err := filepath.Abs(path)
 	if err != nil {
+		return 0, nil, fmt.Errorf("read the copy: %w", err)
+	}
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?mode=ro&immutable=1"
+	db, _ := sql.Open("sqlite", dsn) // the driver only records the name; the query reports errors
+	defer func() { _ = db.Close() }()
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM Execution WHERE state='active'").Scan(&n); err != nil {
 		return 0, nil, fmt.Errorf("read the copy: %w", err)
 	}
 	if n == 0 {
 		return 0, nil, nil
 	}
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
-	defer func() { _ = db.Close() }()
-	var s session
-	err = db.QueryRow(`SELECT e.host_id,e.client,e.session_id,e.worktree,
+	rows, err := db.QueryContext(ctx, `SELECT e.host_id,e.client,e.session_id,e.worktree,
 		(SELECT MAX(h.generation) FROM Execution h WHERE h.host_id=e.host_id AND h.client=e.client AND h.session_id=e.session_id)
-		FROM Execution e WHERE e.state='active' LIMIT 1`).Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest)
-	return n, &s, err
-}
-
-// restoreState reads, before the copy is opened, the stream it was backed up on and whether it
-// carries a restore marker. A copy from before migration 025, without the marker's table,
-// carries none.
-func restoreState(path string) (stream string, marked bool) {
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; a failed read leaves the zero value
-	defer func() { _ = db.Close() }()
-	_ = db.QueryRow("SELECT stream_id FROM Meta WHERE id=1").Scan(&stream)
-	var n int
-	_ = db.QueryRow("SELECT COUNT(*) FROM RestoreMarker").Scan(&n)
-	return stream, n > 0
+		FROM Execution e WHERE e.state='active' AND e.client<>'' AND e.client<>'human' AND e.session_id<>'' ORDER BY e.id`)
+	if err != nil {
+		return n, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var s session
+		if err := rows.Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest); err != nil {
+			return n, nil, err
+		}
+		if config.ValidHostID(s.host) {
+			return n, &s, nil
+		}
+	}
+	return n, nil, rows.Err()
 }
 
 // scalar reads one number from the copy, on a connection of its own.
@@ -259,11 +326,17 @@ func terminalFloor(ctx context.Context, base, token, db string, reg hubclient.Se
 
 // resets opens a monitor with a cursor far beyond the restored history, as a monitor that
 // lived on after the backup has, and reports whether its first frame is a reset.
-func resets(ctx context.Context, base, token, execution string) bool {
-	url := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?execution_id=" + execution + "&after=1000000000&stream=from-before-the-restore"
+func resets(ctx context.Context, base, token string, fresh hubclient.SessionResponse) bool {
+	query := url.Values{
+		"execution_id": {fresh.ExecutionID},
+		"generation":   {strconv.Itoa(fresh.Generation)},
+		"after":        {"1000000000"},
+		"stream":       {"from-before-the-restore"},
+	}
+	target := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?" + query.Encode()
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
+	conn, _, err := dialWatch(dial, target, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
 	if err != nil {
 		return false
 	}

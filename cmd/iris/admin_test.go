@@ -252,3 +252,29 @@ func TestAdminRestoreCheckRunsOnACopy(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
+
+func TestAdminRestoreCheckRequiresHostTokensAtTheDestination(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "backup.db")
+	s, err := store.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := s.AddToken(ctx, "copied-legacy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = adminCommand(ctx, nil, []string{"restore-check", "--require-host-tokens", path, filepath.Join(t.TempDir(), "scratch")}, &out)
+	if err == nil || !strings.Contains(err.Error(), "production startup would refuse the snapshot") {
+		t.Fatalf("production preflight: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"snapshot compatibility, destination enforced", "ok   a monitor whose cursor is ahead of the restored history gets a reset"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q:\n%s", want, out.String())
+		}
+	}
+}

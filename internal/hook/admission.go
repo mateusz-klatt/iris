@@ -287,6 +287,10 @@ func (a *registrationAttempt) recheckEndedOnHubError(ctx context.Context, proofl
 // and monotonic invocation floors without writing any local evidence files.
 func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.SessionResponse, err error, proofless, allowRetry bool) (retry bool, outErr error) {
 	if err != nil {
+		// A credential refusal is final for this request. Local proof cannot repair it.
+		if hubclient.IsCode(err, "unauthorized") {
+			return false, err
+		}
 		checkedErr := a.recheckEndedOnHubError(ctx, proofless, err)
 		if allowRetry && !a.vetoed && !a.retryUsed && hubclient.IsCode(checkedErr, "lost") && a.sentGen > 0 && a.ev.Kind != KindSessionEnd {
 			return true, checkedErr

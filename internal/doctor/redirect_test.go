@@ -21,7 +21,7 @@ func TestDoctorNeverSendsTheTokenThroughARedirect(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer hub.Close()
-	probe := probeHub(context.Background(), hub.URL, "secret", nil, hub.Client())
+	probe := probeHub(context.Background(), hub.URL, "secret", "host", nil, hub.Client())
 	if !probe.up || probe.tokenOK || !probe.unchecked {
 		t.Fatalf("%+v", probe)
 	}

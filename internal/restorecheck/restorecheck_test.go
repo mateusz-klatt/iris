@@ -237,7 +237,7 @@ func TestAFailedCheckFailsTheRun(t *testing.T) {
 // A copy that opens as SQLite but not as a hub, and a hub that cannot listen, are errors.
 func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", &out); err == nil {
+	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", false, &out); err == nil {
 		t.Fatal("a hub with no port to listen on passed")
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")

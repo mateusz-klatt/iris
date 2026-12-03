@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -53,7 +54,6 @@ func TestLostBindingPreservesSpecificHubResults(t *testing.T) {
 	}{
 		{"session without process evidence", "unbound", map[string]string{"CLAUDE_CODE_SESSION_ID": "s"}, proc.Ancestor{}},
 		{"ambiguous ancestry", "ambiguous", nil, proc.Ancestor{PID: 42, StartMS: 100}},
-		{"explicit handle refusal", "unauthorized", map[string]string{"IRIS_EXECUTION": "ex_retry"}, proc.Ancestor{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := &scriptedHub{binds: []string{tc.code, ""}}
@@ -73,6 +73,65 @@ func TestLostBindingPreservesSpecificHubResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLostBindingReturnsTheCredentialRefusalDirectly(t *testing.T) {
+	hub := &scriptedHub{binds: []string{"unauthorized", ""}}
+	r := resolverFor(t, hub, "claude", map[string]string{"IRIS_EXECUTION": "ex_retry"}, proc.Ancestor{})
+	r.lost, r.gone = true, map[string]bool{"ex_old": true}
+	b, err := r.Resolve(t.Context(), "")
+	var typed *hubclient.Error
+	if !errors.As(err, &typed) || typed.Code != "unauthorized" || b.ExecutionID != "" || !r.Lost() || len(hub.bound) != 1 || hub.session != nil {
+		t.Fatalf("credential refusal changed authority: bound %+v, error %v, binds %d", b, err, len(hub.bound))
+	}
+	if b, err = r.Resolve(t.Context(), ""); err != nil || b.ExecutionID != "ex_bound" || r.Lost() || hub.session != nil {
+		t.Fatalf("positive binding did not resume: %+v %v", b, err)
+	}
+}
+
+func TestCredentialRefusalDoesNotChangeBindingOrRetry(t *testing.T) {
+	t.Run("id-mode lookup", func(t *testing.T) {
+		hub := &scriptedHub{binds: []string{"unauthorized", ""}}
+		r := resolverFor(t, hub, "codex", nil, proc.Ancestor{})
+		_, _, err := r.ResolveCall(t.Context(), "", "session", "")
+		if !IsCode(err, "unauthorized") || len(hub.bound) != 1 || r.Lost() || hub.session != nil {
+			t.Fatalf("credential refusal changed binding or retried: %v", err)
+		}
+	})
+	t.Run("heartbeat", func(t *testing.T) {
+		var mu sync.Mutex
+		var paths []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			mu.Lock()
+			paths = append(paths, req.URL.Path)
+			mu.Unlock()
+			if req.URL.Path == "/v1/bind" {
+				_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"credential refused","details":{"reason":"execution_unavailable"}}}`))
+		}))
+		defer srv.Close()
+		r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
+		r.Getenv = func(key string) string {
+			if key == "IRIS_EXECUTION" {
+				return "ex_bound"
+			}
+			return ""
+		}
+		bound, err := r.Resolve(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.RenewPrimary(t.Context(), bound)
+		mu.Lock()
+		seen := append([]string(nil), paths...)
+		mu.Unlock()
+		if !IsCode(err, "unauthorized") || r.Lost() || r.bound != bound || len(seen) != 2 || seen[1] != "/v1/executions/ex_bound/heartbeat" {
+			t.Fatalf("credential refusal changed binding or retried: %v, paths=%v", err, seen)
+		}
+	})
 }
 
 func TestLostBindingExplainsARejectedStaleResult(t *testing.T) {

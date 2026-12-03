@@ -175,10 +175,6 @@ func (r Runner) getenv(key string) string {
 	return r.Getenv(key)
 }
 
-func (r Runner) hubURL() string {
-	return hubclient.EnvConfig{Getenv: r.getenv}.HubURL()
-}
-
 func (r Runner) scopeMemory() (scopeMemory, bool) {
 	m, ok := r.memory().(scopeMemory)
 	return m, ok
@@ -399,12 +395,19 @@ func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *ru
 	if attempt == nil {
 		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	}
-	req := hubclient.ScopedSessionRequest{ShellSessionRequest: hubclient.ShellSessionRequest{SessionRequest: r.sessionReq(ev, repo), Kind: phase, Status: snapshot}, Scope: scope}
-	req.SuccessionProof = attempt.successionEnabled
+	sessionReq, hostErr := r.sessionReq(ev, repo)
 	generation, endedThrough, err := attempt.preInspect(ctx, 0)
 	if err != nil {
 		return hubclient.CheckResponse{}, err
 	}
+	if hostErr != nil {
+		return hubclient.CheckResponse{}, hostErr
+	}
+	req := hubclient.ScopedSessionRequest{
+		ShellSessionRequest: hubclient.ShellSessionRequest{SessionRequest: sessionReq, Kind: phase, Status: snapshot},
+		Scope:               scope,
+	}
+	req.SuccessionProof = attempt.successionEnabled
 	attempt.sentGen = generation
 	req.Generation = generation
 	req.EndedThrough = endedThrough
