@@ -105,6 +105,8 @@ func run(ctx context.Context, backup, scratch, listen string, requireHostTokens 
 	// the stream; that is not a failed check, but the operator should know.
 	if policy.Marked {
 		c.check(s.Restored() && status.Stream != "" && status.Stream != policy.Stream, "the backup carries a restore marker, and the restored hub runs on a new stream")
+	} else if policy.Stream == "" {
+		c.line("warn the backup has no restore marker or saved stream. The restored hub initializes a new stream (ADR 006).")
 	} else {
 		command := "iris admin mark-restored"
 		if policy.Enforced {
