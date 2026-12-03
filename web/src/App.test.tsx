@@ -1348,7 +1348,7 @@ describe("Iris operator console", () => {
     expect(screen.getByText("No conversations with you yet")).toBeVisible();
   });
 
-  it("keeps threads, cursor and error state when a replaced query succeeds late", async () => {
+  it("keeps the active error when a replaced search succeeds late", async () => {
     const user = userEvent.setup({ delay: null });
     const first = deferred<api.ThreadsPage>();
     let staleStarted = false;
@@ -1360,14 +1360,17 @@ describe("Iris operator console", () => {
       if (q === "fresh") {
         throw new Error("The current query failed.");
       }
-      return threadsPage;
+      return { ...threadsPage, next: "older-mailbox" };
     });
     await showSession();
     expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Older threads" })).toBeVisible();
     const search = screen.getByRole("searchbox", { name: "Search mail" });
     await user.type(search, "stale");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(staleStarted).toBe(true));
+    expect(screen.queryByRole("button", { name: /Rollout check/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Older threads" })).toBeNull();
     await user.clear(search);
     await user.type(search, "fresh");
     await user.click(screen.getByRole("button", { name: "Search" }));
@@ -1380,7 +1383,7 @@ describe("Iris operator console", () => {
       });
       await first.promise;
     });
-    expect(screen.getByRole("button", { name: /Rollout check/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Rollout check/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Stale thread/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Older threads" })).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Iris could not load this view.");

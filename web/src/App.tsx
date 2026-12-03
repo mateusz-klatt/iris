@@ -450,8 +450,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [query, setQuery] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
   const filters = threadFilters(repositoryId, participant, query);
+  const searchFilters = query.trim() === "" ? undefined : filters;
   const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
-  const mailbox = loadedMailbox.searchFilters !== undefined && loadedMailbox.searchFilters !== filters ? emptyMailbox : loadedMailbox;
+  const mailbox = loadedMailbox.searchFilters === searchFilters ? loadedMailbox : emptyMailbox;
+  const waitingForSearch = searchFilters !== undefined && loadedMailbox.searchFilters !== searchFilters;
   const showingMatches = mailbox.kind === "messages";
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
@@ -951,7 +953,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return { items, next: before };
     };
     const loadMailbox = async (): Promise<MailboxList | null> => {
-      const searchFilters = query.trim() === "" ? undefined : filters;
       if (searchFilters !== undefined) {
         let legacy = false;
         const hits = await walk(async (params) => {
@@ -991,7 +992,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [filters, participant, openedPages, phase, query, repositoryId, threadRevision]);
+  }, [filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision]);
 
   // Language changes affect the suggestion, not the in-flight detail request's
   // read authorization. Read the latest translator without restarting that request.
@@ -1393,10 +1394,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
                   <div className="mailbox-list">
-                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(showingMatches ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
+                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(searchFilters !== undefined ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
-                    <div className="thread-list">
-                      {showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
+                    <div className="thread-list" aria-busy={waitingForSearch && !threadsError}>
+                      {waitingForSearch ? null : showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
                         onOpenMessage={(hit, trigger) => openSearchTarget({ threadId: hit.thread_id, messageId: hit.message_id }, trigger)} />
                         : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
                         <ul className="message-list">
