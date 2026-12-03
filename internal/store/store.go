@@ -181,6 +181,8 @@ type Store struct {
 	changed     chan struct{}
 	// restored says this start consumed a restore marker and so runs on a new stream (ADR 006).
 	restored bool
+	// hostTokensEnforced is fixed by startup before the store is returned (ADR 040).
+	hostTokensEnforced bool
 	// transactions is process-local diagnostic state, never part of a durable cursor.
 	transactions atomic.Uint64
 	// cross counts cross-repository recipient attempts per credential, per minute. It is
@@ -279,6 +281,10 @@ func Open(filename string, clock Clock) (*Store, error) {
 
 // openDatabase permits tests to wrap the real driver at its I/O boundary.
 func openDatabase(filename string, clock Clock, driverName string) (*Store, error) {
+	return openDatabaseWithHostTokens(filename, clock, driverName, false)
+}
+
+func openDatabaseWithHostTokens(filename string, clock Clock, driverName string, requireHostTokens bool) (*Store, error) {
 	if clock == nil {
 		clock = systemClock{time.Now()}
 	}
@@ -288,6 +294,12 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 	}
 	lock, err := lockDatabase(abs + ".lock")
 	if err != nil {
+		return nil, err
+	}
+	markerPath := abs + hostTokenMarkerSuffix
+	marker, err := readHostTokenMarker(markerPath)
+	if err != nil {
+		unlockDatabase(lock)
 		return nil, err
 	}
 	if err = createDatabaseFile(abs); err != nil {
@@ -312,188 +324,33 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		return nil, err
 	}
 	err = s.transact(context.Background(), func(t *transaction) error {
-		if _, err := t.exec(schema); err != nil {
+		if err := t.migrateSchema(clock.Now); err != nil {
 			return err
 		}
-		var version int
-		if err := t.row("PRAGMA user_version").Scan(&version); err != nil {
+		var marked int
+		if err := t.row("SELECT COUNT(*) FROM RestoreMarker").Scan(&marked); err != nil {
 			return err
 		}
-		if version < 2 {
-			if _, err := t.exec(threadsSchema); err != nil {
-				return err
-			}
+		s.restored = marked > 0
+		mode, err := t.hostTokenMode()
+		if err != nil {
+			return err
 		}
-		if version < 3 {
-			if _, err := t.exec(namesSchema); err != nil {
+		s.hostTokensEnforced = requireHostTokens || mode || marker
+		if s.hostTokensEnforced {
+			if err := t.validateHostTokenStartup(s.restored); err != nil {
 				return err
 			}
-			if err := t.backfillRepositoryNames(); err != nil {
-				return err
-			}
-		}
-		if version < 4 {
-			if _, err := t.exec(shellSchema); err != nil {
-				return err
-			}
-		}
-		if version < 5 {
-			if _, err := t.exec(tokensSchema); err != nil {
-				return err
-			}
-		}
-		if version < 6 {
-			if _, err := t.exec(pathKeySchema); err != nil {
-				return err
-			}
-		}
-		if version < 7 {
-			if _, err := t.exec(waiterSchema); err != nil {
-				return err
-			}
-		}
-		if version < 8 {
-			if _, err := t.exec(attentionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 9 {
-			if _, err := t.exec(contactSchema); err != nil {
-				return err
-			}
-		}
-		if version < 10 {
-			if _, err := t.exec(watchSeenSchema); err != nil {
-				return err
-			}
-		}
-		if version < 11 {
-			if _, err := t.exec(receiptsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 12 {
-			if _, err := t.exec(hookSeenSchema); err != nil {
-				return err
-			}
-		}
-		if version < 13 {
-			if _, err := t.exec(retentionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 14 {
-			if _, err := t.exec(hostReportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 15 {
-			if _, err := t.exec(worktreeAliasSchema); err != nil {
-				return err
-			}
-		}
-		if version < 16 {
-			if _, err := t.exec(receiptDueSchema); err != nil {
-				return err
-			}
-		}
-		if version < 17 {
-			if _, err := t.exec(consoleAccountsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 18 {
-			if _, err := t.exec(consoleRevisionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 19 {
-			if _, err := t.exec(consoleOwnerActionsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 20 {
-			if _, err := t.exec(consoleAssignmentImportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 21 {
-			if _, err := t.exec(idleExpirySchema); err != nil {
-				return err
-			}
-		}
-		if version < 22 {
-			if _, err := t.exec(reducedShellSchema); err != nil {
-				return err
-			}
-		}
-		if version < 23 {
-			for _, q := range []string{attentionIdentitySchema, attentionHighWaterSQL, attentionNewestEventSQL} {
-				if _, err := t.exec(q); err != nil {
+			if !mode {
+				if err := t.setHostTokensEnforced(); err != nil {
 					return err
 				}
 			}
-		}
-		if version < 24 {
-			if _, err := t.exec(removeConsoleImportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 25 {
-			if _, err := t.exec(restoreMarkerSchema); err != nil {
-				return err
-			}
-		}
-		if version < 26 {
-			if _, err := t.exec(presenceCursorSchema); err != nil {
-				return err
-			}
-		}
-		if version < 27 {
-			if _, err := t.exec(coordinationCursorSchema); err != nil {
-				return err
-			}
-		}
-		if version < 28 {
-			if _, err := t.exec(leaseRenewedTickSchema); err != nil {
-				return err
-			}
-		}
-		if version < 29 {
-			if _, err := t.exec(successionProvenanceSchema); err != nil {
-				return err
-			}
-		}
-		if version < 30 {
-			if _, err := t.exec(processHookIndexSchema); err != nil {
-				return err
-			}
-		}
-		if version < 31 {
-			if _, err := t.exec(worktreeScopeSchema); err != nil {
-				return err
-			}
-		}
-		if version < 32 {
-			if _, err := t.exec(claimDelegationSchema); err != nil {
-				return err
-			}
-		}
-		if version < 33 {
-			if _, err := t.exec(mailboxRetentionSchema); err != nil {
-				return err
-			}
-			now := clock.Now().UnixMilli()
-			if _, err := t.execQuiet(migrationAgentEndEvidenceSQL, now); err != nil {
-				return err
-			}
-			if err := t.recordEmptyRepositories(now); err != nil {
-				return err
-			}
-		}
-		if version < 34 {
-			if _, err := t.exec(hostTokenBindingSchema); err != nil {
-				return err
+			// Publish before COMMIT so an interrupted cutover keeps the floor.
+			if !marker {
+				if err := writeHostTokenMarker(markerPath); err != nil {
+					return fmt.Errorf("publish host token enforcement marker: %w", err)
+				}
 			}
 		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep
@@ -516,11 +373,6 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		// otherwise take attention committed after the restore, at or below that cursor, for
 		// attention it was already told. The marker goes in the same transaction, so a start
 		// that fails keeps it for the next one.
-		var marked int
-		if err := t.row("SELECT COUNT(*) FROM RestoreMarker").Scan(&marked); err != nil {
-			return err
-		}
-		s.restored = marked > 0
 		if s.restored {
 			if _, err := t.exec("UPDATE Meta SET stream_id=? WHERE id=1", newStreamID()); err != nil {
 				return err
@@ -721,6 +573,9 @@ func (s *Store) SetStreamSweep(armed bool) {
 // Restored reports whether this start consumed a restore marker, and so runs on a new stream
 // (ADR 006). It never changes after Open.
 func (s *Store) Restored() bool { return s.restored }
+
+// HostTokensEnforced reports the durable policy applied when this store opened.
+func (s *Store) HostTokensEnforced() bool { return s.hostTokensEnforced }
 
 // TransactionCount reports how many transactions successfully began in this Store.
 // It includes transactions that later rolled back and resets when the Store is reopened.

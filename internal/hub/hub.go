@@ -124,6 +124,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, "Host is not allowed")
 		return
 	}
+	// The draft storage stage must not serve an enforced database with legacy
+	// route authorization. Replace this gate when all ingresses are scoped.
+	if h.store.HostTokensEnforced() {
+		writeError(w, &store.Error{Code: "forbidden", Message: "host token enforcement is not available on this hub build"})
+		return
+	}
 	p := h.authenticate(r)
 	h.logPrincipal(r, p)
 	if p.name == "" {

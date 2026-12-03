@@ -56,8 +56,19 @@ func MarkRestored(ctx context.Context, filename string, made time.Time) error {
 	return markRestored(ctx, filename, made, "sqlite", filepath.Abs, filepath.EvalSymlinks)
 }
 
+// MarkRestoredWithHostTokens prepares a stopped copy for an enforced deployment.
+// It migrates the copy, revokes its named credentials and marks the restore in
+// one transaction. The deployment's external enforcement marker stays separate.
+func MarkRestoredWithHostTokens(ctx context.Context, filename string, made time.Time) error {
+	return markRestoredCopy(ctx, filename, made, true, "sqlite", filepath.Abs, filepath.EvalSymlinks)
+}
+
 // markRestored lets tests give the driver and the path functions that Open uses.
 func markRestored(ctx context.Context, filename string, made time.Time, driverName string, absolute, evalLinks func(string) (string, error)) error {
+	return markRestoredCopy(ctx, filename, made, false, driverName, absolute, evalLinks)
+}
+
+func markRestoredCopy(ctx context.Context, filename string, made time.Time, requireHostTokens bool, driverName string, absolute, evalLinks func(string) (string, error)) error {
 	// The file must exist first, so that a mistyped path creates no directory and no lock file.
 	info, err := os.Stat(filename)
 	if err != nil {
@@ -75,6 +86,11 @@ func markRestored(ctx context.Context, filename string, made time.Time, driverNa
 		return err
 	}
 	defer unlockDatabase(lock)
+	if requireHostTokens {
+		if err := probeStartupSchema(ctx, abs, driverName, newReadOnlyVFS); err != nil {
+			return err
+		}
+	}
 	db, _ := sql.Open(driverName, abs) // sql.Open only records the name of a registered driver
 	defer func() { _ = db.Close() }()
 	conn, err := db.Conn(ctx)
@@ -82,6 +98,15 @@ func markRestored(ctx context.Context, filename string, made time.Time, driverNa
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	if requireHostTokens {
+		// Use the migration connection for these settings, before SQLite starts
+		// the transaction and fixes its foreign-key enforcement mode.
+		for _, pragma := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA temp_store=MEMORY"} {
+			if _, err := conn.ExecContext(ctx, pragma); err != nil {
+				return err
+			}
+		}
+	}
 	// IMMEDIATE takes SQLite's write lock at once, so a process outside Iris that is writing the
 	// file makes this fail instead of waiting.
 	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
@@ -99,6 +124,21 @@ func markRestored(ctx context.Context, filename string, made time.Time, driverNa
 	}
 	if hubs != 1 {
 		return errNotAHub
+	}
+	if requireHostTokens {
+		tx := &transaction{conn: conn, ctx: ctx}
+		if err := tx.migrateSchema(func() time.Time { return made }); err != nil {
+			return err
+		}
+		if _, err := tx.hostTokenMode(); err != nil {
+			return err
+		}
+		if _, err := tx.execQuiet("UPDATE HostToken SET revoked_ms=? WHERE revoked_ms IS NULL", made.UnixMilli()); err != nil {
+			return err
+		}
+		if err := tx.setHostTokensEnforced(); err != nil {
+			return err
+		}
 	}
 	if err = markRestore(ctx, conn, made); err != nil {
 		return err
