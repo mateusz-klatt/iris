@@ -2,8 +2,9 @@
 
 ## Release and hub
 
-- **The latest release is [v0.1.19](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.19).**
-  It was published on 2026-12-02 at `ab609a3e8d3302b656d73a9a3920e889eb6b134f`.
+- Get the current binary and image details from the [latest Iris release](https://github.com/mateusz-klatt/iris/releases/latest).
+- **Verified v0.1.19 release.** [v0.1.19](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.19)
+  was published on 2026-12-02 at `ab609a3e8d3302b656d73a9a3920e889eb6b134f`.
   [Release workflow 46933915685](https://github.com/mateusz-klatt/iris/actions/runs/46933915685)
   passed, including Windows signature verification and signed image publication.
 - **Earlier release evidence.** [v0.1.8](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.8)
