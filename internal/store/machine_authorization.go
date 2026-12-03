@@ -4,29 +4,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"strings"
-	"unicode"
-	"unicode/utf8"
-)
 
-func validHostID(host string) bool {
-	if len(host) == 0 || len(host) > 255 || !utf8.ValidString(host) {
-		return false
-	}
-	for _, r := range host {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' || r == ':' {
-			return false
-		}
-	}
-	// Reserved names use ASCII case matching. Other valid UTF-8 is exact.
-	if len(host) == utf8.RuneCountInString(host) {
-		switch strings.ToLower(host) {
-		case "operator", "unknown":
-			return false
-		}
-	}
-	return true
-}
+	"github.com/mateusz-klatt/iris/internal/config"
+)
 
 func bindingRefusal(reason, message string) error {
 	return &Error{Code: "unauthorized", Message: message, Details: map[string]any{"reason": reason}}
@@ -91,7 +71,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 	}
 
 	if needsHost {
-		if r.MalformedHostEncoding || !validHostID(r.Host) {
+		if r.MalformedHostEncoding || !config.ValidHostID(r.Host) {
 			if t.boundHost != "" {
 				return fail("bad_request", invalidHostID)
 			}
@@ -136,7 +116,7 @@ func (t *transaction) activeTokenBinding(digest []byte) (hostTokenBinding, error
 	if err := t.row("SELECT name,host_id,observation_host_id FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&name, &host, &observation); err != nil {
 		return hostTokenBinding{}, absent(err, "unauthorized", invalidMachineToken)
 	}
-	if (host.Valid && !validHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
+	if (host.Valid && !config.ValidHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
 		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
 	return hostTokenBinding{name: name, host: host.String, observationHost: observation.String}, nil

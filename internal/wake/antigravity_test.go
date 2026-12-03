@@ -305,7 +305,7 @@ func (h *agyTestHarness) baseOptions(convID, csrf string) antigravityOptions {
 		return &proc.ProcessExecutable{Path: h.selfExe}, nil
 	}
 	opts.irisExecutable = func() (string, error) { return h.selfExe, nil }
-	opts.host = "test-host"
+	opts.hostname = func() (string, error) { return "test-host", nil }
 	opts.cwd = "/repo"
 	opts.handshakeTimeout = 100 * time.Millisecond
 	opts.handshakePoll = 5 * time.Millisecond
@@ -458,6 +458,15 @@ func TestAntigravityParentPreflightOwnershipScrubbingAndFailureLatch(t *testing.
 
 	checkPreflightFail("bad config", func(o *antigravityOptions) {
 		o.pinned = hubclient.PinnedConfig{ConfigDir: func() (string, error) { return "", errors.New("no dir") }}
+	})
+	checkPreflightFail("invalid configured host", func(o *antigravityOptions) {
+		o.pinned.ReadFile = func(string) ([]byte, error) {
+			return []byte(`{"hub_url":"http://127.0.0.1:9","host_id":null}`), nil
+		}
+		o.dialLS = func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("invalid host reached parent language server dial")
+			return nil, nil
+		}
 	})
 	checkPreflightFail("runtimeEnv error", func(o *antigravityOptions) {
 		o.runtimeEnv = func() ([]string, error) { return nil, errors.New("no runtime env") }
@@ -703,6 +712,15 @@ func TestAntigravityChildHandshakeValidationSpoofRejectionAndEndToEndWakeAndCont
 	childReject("bad config", validHS, func(o *antigravityOptions) {
 		o.pinned = hubclient.PinnedConfig{ConfigDir: func() (string, error) { return "", errors.New("cfg err") }}
 	})
+	childReject("invalid configured host", validHS, func(o *antigravityOptions) {
+		o.pinned.ReadFile = func(string) ([]byte, error) {
+			return []byte(`{"hub_url":"http://127.0.0.1:9","host_id":null}`), nil
+		}
+		o.dialLS = func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("invalid host reached child language server dial")
+			return nil, nil
+		}
+	})
 	childReject("runtimeEnv err", validHS, func(o *antigravityOptions) {
 		o.runtimeEnv = func() ([]string, error) { return nil, errors.New("env err") }
 	})
@@ -735,6 +753,12 @@ func TestAntigravityChildHandshakeValidationSpoofRejectionAndEndToEndWakeAndCont
 	})
 	// Spoofed IRIS_AGY_HELPER without parent PublishAntigravityHelper fails closed within handshakeTimeout!
 	childReject("spoofed unpublished handshake", validHS, func(*antigravityOptions) {})
+
+	if err := hubclient.WriteConfig(filepath.Join(h.configDir, "client.json"), hubclient.FileConfig{
+		Hub: h.hubURL, HostID: "test-host",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Now prepare a real transcript file, emit Stop (fullyIdle: true) so convState is Idle with (transcript_path, file_id, idle_offset),
 	// publish genuine helper ownership, start the detached child loop, and send real Iris mail!
@@ -771,6 +795,11 @@ func TestAntigravityChildHandshakeValidationSpoofRejectionAndEndToEndWakeAndCont
 	fakeNow.Store(1_700_000_000_000)
 
 	opts := h.baseOptions(convID, secret)
+	var usedHostname atomic.Bool
+	opts.hostname = func() (string, error) {
+		usedHostname.Store(true)
+		return "different-os-host", nil
+	}
 	opts.handshakeTimeout = 5 * time.Second
 	opts.now = func() time.Time { return time.UnixMilli(fakeNow.Load()) }
 	baseEnv := opts.getenv
@@ -837,6 +866,9 @@ func TestAntigravityChildHandshakeValidationSpoofRejectionAndEndToEndWakeAndCont
 		t.Fatalf("antigravity child exited before stream ready: %v", err)
 	case <-time.After(15 * time.Second):
 		t.Fatal("timed out waiting for antigravity child stream handshake")
+	}
+	if usedHostname.Load() {
+		t.Fatal("child consulted the OS hostname despite the pinned override")
 	}
 
 	// Register a peer agent in the same repository and send a message to the Antigravity agent!
@@ -1151,7 +1183,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 
 	// Final admission when StartIfPrimary rejects binding change (or alive=false via antigravityTargetResolver).
 	var canceled bool
-	baseRes := binding.NewAntigravityWake(nil, convID, proc.Ancestor{PID: h.agyPID, StartMS: h.agyStartMS, Name: "agy"})
+	baseRes := binding.NewAntigravityWake(nil, convID, proc.Ancestor{PID: h.agyPID, StartMS: h.agyStartMS, Name: "agy"}, nil)
 	tr := &antigravityTargetResolver{base: baseRes, alive: func() bool { return false }, cancel: func() { canceled = true }}
 	if _, ok := tr.Primary(); ok || !canceled {
 		t.Fatal("Primary with alive=false did not cancel")
@@ -1174,7 +1206,7 @@ func TestAntigravityClassificationFinalAdmissionDeferralsAndStateEdges(t *testin
 			return h.tokenPath
 		}
 		return ""
-	}}}, convID, proc.Ancestor{PID: h.agyPID, StartMS: h.agyStartMS, Name: "agy"})
+	}}}, convID, proc.Ancestor{PID: h.agyPID, StartMS: h.agyStartMS, Name: "agy"}, nil)
 	boundRes.Host = "test-host"
 	boundRes.CWD = "/repo"
 	target, ok := boundRes.LookupWake(context.Background())

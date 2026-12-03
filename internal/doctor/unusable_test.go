@@ -76,6 +76,8 @@ func TestDoctorExplainsAnUnusableSessionFromTheHub(t *testing.T) {
 	var stored string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case tokenScopePath:
+			writeBoundScope(w)
 		case "/v1/hooks/seen":
 			_, _ = fmt.Fprintf(w, `{"clients":{"codex":%q}}`, hookAt)
 		case "/v1/ui/doctor":

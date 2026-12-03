@@ -140,6 +140,7 @@ type Resolver struct {
 	// unidentified is an agent boundary that did not resolve to a client. It refuses every
 	// rung without naming a client. Set once, with mismatch, before workers start.
 	unidentified bool
+	hostError    error
 }
 
 type handover struct {
@@ -147,9 +148,9 @@ type handover struct {
 }
 
 func New(h *hubclient.Client, client string) *Resolver {
-	host, _ := os.Hostname()
+	host, hostErr := h.EffectiveHost(nil)
 	cwd, _ := os.Getwd()
-	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second}
+	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second, hostError: hostErr}
 }
 
 // AncestorFor is the shim's ancestor walk for client. Cursor cross-loads Claude plugins only
@@ -224,6 +225,16 @@ func (r *Resolver) clientMismatchError() error {
 	return &hubclient.Error{Code: "client_mismatch", Message: "This Iris MCP server is for " + r.Client + ", but " + r.mismatch + " is running it. Use the running client's native Iris MCP server (`iris mcp --client " + r.mismatch + "`) instead; this cross-loaded server cannot bind, register, or heartbeat a session."}
 }
 
+func (r *Resolver) localBindingError() error {
+	if err := r.clientMismatchError(); err != nil {
+		return err
+	}
+	if r.hostError != nil {
+		return &hubclient.Error{Code: "bad_request", Message: "The Iris host ID is unavailable or invalid. Run iris doctor."}
+	}
+	return nil
+}
+
 func Key() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read always fills b or crashes the program.
@@ -269,7 +280,7 @@ func (e *LostError) Unwrap() []error { return []error{errLost, e.Cause} }
 // through the usual rungs, but never to an Execution found lost, however that comes back:
 // IRIS_EXECUTION, a handle argument, or the hub's answer.
 func (r *Resolver) Resolve(ctx context.Context, handle string) (Bound, error) {
-	if err := r.clientMismatchError(); err != nil {
+	if err := r.localBindingError(); err != nil {
 		return Bound{}, err
 	}
 	r.mu.Lock()
@@ -296,7 +307,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if r.bound.ExecutionID != "" && (handle == "" || handle == r.bound.ExecutionID || r.wasLostHeld(handle)) {
 		original := r.bound
 		b, err := r.refreshFor(ctx, handle == "", replay)
-		if err == nil || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] || errors.Is(err, errEvidenceTimeout) {
+		if err == nil || IsCode(err, "unauthorized") || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] || errors.Is(err, errEvidenceTimeout) {
 			return b, err
 		}
 	}
@@ -312,7 +323,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if err == nil && r.wasLostHeld(b.ExecutionID) {
 		b, err = Bound{}, &hubclient.Error{Code: "lost", Message: "the binding retry returned an Execution already found lost"}
 	}
-	if err != nil && r.lost && !errors.Is(err, errEvidenceTimeout) {
+	if err != nil && r.lost && !IsCode(err, "unauthorized") && !errors.Is(err, errEvidenceTimeout) {
 		return Bound{}, &LostError{Cause: err}
 	}
 	if err == nil {
@@ -1050,7 +1061,7 @@ const ObservedRebound = "rebound on heartbeat after a loss"
 // It updates the cached binding on success, marks it lost on a lost answer, returns nil when
 // nothing is bound, and never revives a terminal Execution.
 func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
-	if err := r.clientMismatchError(); err != nil {
+	if err := r.localBindingError(); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -1117,6 +1128,9 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, e
 	r.mu.Unlock()
 
 	candidate, err := r.sendHeartbeat(call, b, source, opted)
+	if IsCode(err, "unauthorized") {
+		return Bound{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current := r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation

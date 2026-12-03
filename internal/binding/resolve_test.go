@@ -90,6 +90,45 @@ func TestNewDescribesThisProcess(t *testing.T) {
 	}
 }
 
+func TestResolverUsesTheConfiguredHostBeforeTheFirstRequest(t *testing.T) {
+	for _, c := range []struct{ input, expected string }{
+		{`{"host_id":"Lab-α"}`, "Lab-α"},
+		{`{"host_id":"invalid host"}`, ""},
+	} {
+		hub := &scriptedHub{}
+		r := resolverFor(t, hub, "codex", map[string]string{"IRIS_EXECUTION": "ex_bound"}, proc.Ancestor{})
+		tokenPath := t.TempDir() + "/hub.token"
+		config := hubclient.EnvConfig{
+			DefaultTokenFile: tokenPath,
+			Getenv: func(key string) string {
+				if key == "IRIS_HUB_URL" {
+					return r.Hub.Config.HubURL()
+				}
+				return ""
+			},
+			ReadFile: func(path string) ([]byte, error) {
+				if path == tokenPath {
+					return []byte("test-secret"), nil
+				}
+				return []byte(c.input), nil
+			},
+		}
+		resolved := config.Load()
+		active := New(&hubclient.Client{Config: resolved}, "codex")
+		active.Getenv, active.Ancestor = r.Getenv, r.Ancestor
+		_, err := active.Resolve(t.Context(), "")
+		if c.expected == "" {
+			if !IsCode(err, "bad_request") || len(hub.bound) != 0 {
+				t.Fatalf("invalid host sent a bind: %v, %v", err, hub.bound)
+			}
+			continue
+		}
+		if err != nil || len(hub.bound) != 1 || hub.bound[0]["host"] != c.expected {
+			t.Fatalf("configured host did not reach bind: %v, %v", err, hub.bound)
+		}
+	}
+}
+
 func TestKeyIsRandomHex(t *testing.T) {
 	first, second := Key(), Key()
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(first) || first == second {

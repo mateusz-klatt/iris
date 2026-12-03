@@ -82,7 +82,7 @@ const liveTimeout = 3 * time.Minute
 // CURSOR_DATA_DIR does not move that file. Measured on cursor-agent 2026.11.22.
 const cursorConfigDirName = "cursor-config"
 
-// liveOwnerOnly protects the scratch directory before the token is written.
+// liveOwnerOnly protects the scratch directory and the client token file.
 // Mode bits are not owner-only on Windows. Tests replace it.
 var liveOwnerOnly = config.OwnerOnly
 
@@ -264,7 +264,7 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	}
 	id, nonce := randomHex(), randomHex()
 	res.Marker = "https://example.invalid/iris-doctor-live/" + id + ".git"
-	repo, h, err := setupScratch(dir, res.Marker)
+	repo, h, err := setupScratch(ctx, dir, res.Marker)
 	if err != nil {
 		res.Detail = "scratch setup: " + err.Error()
 		return res
@@ -540,13 +540,29 @@ func cursorApprovalID(projectRoot, serverName, command, hubURL, tokenFile string
 	return serverName + "-" + hex.EncodeToString(sum[:8])
 }
 
-// setupScratch makes the repository and the hub, both inside dir.
-func setupScratch(dir, marker string) (string, *scratchHub, error) {
+const scratchTokenName = "hub.token"
+
+// setupScratch makes the repository and the hub, both inside dir. The
+// child selects the same client profile through its scratch token path.
+func setupScratch(ctx context.Context, dir, marker string) (string, *scratchHub, error) {
 	repo := filepath.Join(dir, "repo")
 	if err := scratchRepo(repo, marker); err != nil {
 		return "", nil, err
 	}
-	h, err := startScratchHub(dir)
+	profile := (hubclient.EnvConfig{
+		Getenv:           func(string) string { return "" },
+		DefaultTokenFile: filepath.Join(dir, scratchTokenName),
+	}).Load()
+	if err := profile.ConfigErr(); err != nil {
+		return "", nil, err
+	}
+	host, err := profile.EffectiveHost(nil)
+	if err != nil {
+		return "", nil, err
+	}
+	var ownerBytes [32]byte
+	_, _ = rand.Read(ownerBytes[:])
+	h, err := startScratchHub(ctx, dir, host, hex.EncodeToString(ownerBytes[:]))
 	return repo, h, err
 }
 
@@ -582,14 +598,20 @@ type scratchHub struct {
 // listen is replaced by a test that needs the port to be refused.
 var listen = net.Listen
 
-func startScratchHub(dir string) (*scratchHub, error) {
-	token := randomHex()
-	tokenFile := filepath.Join(dir, "hub.token")
-	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
+func startScratchHub(ctx context.Context, dir, host, owner string) (*scratchHub, error) {
+	tokenFile := filepath.Join(dir, scratchTokenName)
+	s, err := store.OpenWithHostTokens(filepath.Join(dir, "hub.db"), nil, true)
+	if err != nil {
 		return nil, err
 	}
-	s, err := store.Open(filepath.Join(dir, "hub.db"), nil)
+	// The owner token stays with the hub handler. The client file holds
+	// only the separate bearer enrolled for this scratch profile.
+	clientToken, err := s.AddHostToken(ctx, "doctor-live", host)
+	if err == nil {
+		err = writeScratchToken(tokenFile, clientToken)
+	}
 	if err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	listener, err := listen("tcp", "127.0.0.1:0")
@@ -598,13 +620,27 @@ func startScratchHub(dir string) (*scratchHub, error) {
 		return nil, err
 	}
 	addr := listener.Addr().String()
-	handler := hub.New(s, token, []string{addr})
+	handler := hub.New(s, owner, []string{addr})
 	// The scratch hub's log lines are noise beside the report.
 	handler.Log = log.New(io.Discard, "", 0)
 	rec := &recorder{next: handler}
 	server := &http.Server{Handler: rec, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	return &scratchHub{url: (&url.URL{Scheme: "http", Host: addr}).String(), tokenFile: tokenFile, rec: rec, store: s, server: server}, nil
+}
+
+func writeScratchToken(path, token string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = liveOwnerOnly(path); err == nil {
+		_, err = f.WriteString(token + "\n")
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func (h *scratchHub) close() {

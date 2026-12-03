@@ -26,6 +26,8 @@ func TestCodexNeedsHumanAndIsStored(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/status":
 			w.WriteHeader(http.StatusOK)
+		case tokenScopePath:
+			writeLegacyScopeMiss(w)
 		case "/v1/agents":
 			auth = r.Header.Get("Authorization")
 			if auth != "Bearer secret" {
@@ -98,7 +100,7 @@ func TestRejectedTokenIsNotStored(t *testing.T) {
 		if r.URL.Path == "/v1/ui/doctor" {
 			t.Error("stored a report with a rejected token")
 		}
-		if r.URL.Path == "/v1/agents" {
+		if r.URL.Path == tokenScopePath {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -127,6 +129,10 @@ func TestRecentHookFailureIsSilent(t *testing.T) {
 	var put []byte
 	const lastHook = "2026-11-06T12:59:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenScopePath {
+			writeBoundScope(w)
+			return
+		}
 		if r.URL.Path == "/v1/hooks/seen" {
 			_, _ = fmt.Fprintf(w, `{"clients":{"codex":%q}}`, lastHook)
 			return
@@ -181,6 +187,10 @@ func TestRecentHookFailureIsSilent(t *testing.T) {
 
 func TestBrokenCanaryIsSilent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenScopePath {
+			writeBoundScope(w)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
