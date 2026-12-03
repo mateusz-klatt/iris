@@ -93,30 +93,36 @@ describe("console reply draft", () => {
 
     fireEvent.change(to, { target: { value: " , ,  " } });
     const review = detail.getByRole("button", { name: "Review" });
-    expect(to).toHaveAccessibleDescription("0 of 100 recipients selected");
+    expect(to).toHaveAccessibleDescription("Selected 0 (maximum 100)");
     expect(review).toBeDisabled();
     fireEvent.submit(review.closest("form")!);
     expect(detail.queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
 
     const addresses = ["repo:atlas", "human:rp_atlas", ...Array.from({ length: 98 }, (_, index) => `agent-${index + 1}`)];
     fireEvent.change(to, { target: { value: "  , repo:atlas , " } });
-    expect(to).toHaveAccessibleDescription("1 of 100 recipients selected");
+    expect(to).toHaveAccessibleDescription("Selected 1 (maximum 100)");
     await user.click(review);
     expect(detail.getByRole("button", { name: "Reply" })).toBeEnabled();
 
     const atLimit = ` , ${addresses.join(" , ")} , , `;
     fireEvent.change(to, { target: { value: atLimit } });
-    expect(to).toHaveAccessibleDescription("100 of 100 recipients selected");
+    expect(to).toHaveAccessibleDescription("Selected 100 (maximum 100)");
     await user.click(detail.getByRole("button", { name: "Review" }));
     expect(detail.getByRole("button", { name: "Reply" })).toBeEnabled();
 
     const overLimit = `${atLimit} repo:atlas`;
     fireEvent.change(to, { target: { value: overLimit } });
-    expect(detail.getByRole("alert")).toHaveTextContent("101 of 100 recipients selected");
+    const count = detail.getByText("Selected 101 (maximum 100)");
+    expect(count).toHaveAttribute("aria-live", "polite");
+    expect(count).toHaveAttribute("aria-atomic", "true");
+    const changedSelection = `${overLimit}, human:rp_atlas`;
+    fireEvent.change(to, { target: { value: changedSelection } });
+    expect(detail.getByText("Selected 102 (maximum 100)")).toBe(count);
+    expect(to).toHaveAccessibleDescription("Selected 102 (maximum 100)");
     expect(detail.getByRole("button", { name: "Review" })).toBeDisabled();
     fireEvent.submit(to.closest("form")!);
     expect(detail.queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
-    expect(to).toHaveValue(overLimit);
+    expect(to).toHaveValue(changedSelection);
     expect(subject).toHaveValue("Release handoff");
     expect(body).toHaveValue("The new build is ready.");
     expect(sent).toHaveLength(0);

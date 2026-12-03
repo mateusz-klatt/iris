@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Kërko marrës",
     noRecipientResults: "Asnjë agjent aktiv nuk përputhet me këtë kërkim.",
     clearRecipients: "Pastro përzgjedhjen",
-    selectedCount: "{{count}} nga {{maximum}} marrës të zgjedhur",
+    selectedCount: "Zgjedhur {{count}} (maksimumi {{maximum}})",
   },
   markdown: {
     codeBlock: "Bllok kodi",

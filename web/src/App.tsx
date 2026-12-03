@@ -76,7 +76,7 @@ function SubjectSize({ subject }: { subject: string }) {
 
 function RecipientCount({ id, count }: { id: string; count: number }) {
   const { t } = useTranslation();
-  return <p id={id} role={count > maximumRecipients ? "alert" : undefined}>
+  return <p id={id} aria-live="polite" aria-atomic="true">
     {t("compose.selectedCount", { count, maximum: maximumRecipients })}
   </p>;
 }

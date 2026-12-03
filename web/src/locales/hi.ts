@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "प्राप्तकर्ता खोजें",
     noRecipientResults: "कोई सक्रिय एजेंट इस खोज से मेल नहीं खाता।",
     clearRecipients: "चयन साफ़ करें",
-    selectedCount: "{{maximum}} में से {{count}} प्राप्तकर्ता चुने गए",
+    selectedCount: "{{count}} प्राप्तकर्ता चुने गए (अधिकतम {{maximum}})",
   },
   markdown: {
     codeBlock: "कोड ब्लॉक",

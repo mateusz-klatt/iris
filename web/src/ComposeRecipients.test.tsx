@@ -63,25 +63,26 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   const message = compose.getByRole("textbox", { name: "Message" });
   await user.type(subject, "Release notes");
   await user.type(message, "Ready for review.");
-  expect(compose.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription("0 of 100 recipients selected");
+  expect(compose.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription("Selected 0 (maximum 100)");
   expect(compose.getByRole("button", { name: "Review" })).toBeDisabled();
 
   const options = compose.getAllByRole("checkbox", { name: /demo-agent-/ });
   await user.click(options[0]!);
-  expect(compose.getByText("1 of 100 recipients selected")).toBeVisible();
+  expect(compose.getByText("Selected 1 (maximum 100)")).toBeVisible();
   await user.click(compose.getByRole("button", { name: "Review" }));
   expect(compose.getByRole("heading", { name: "Check before sending" })).toBeVisible();
 
   for (const option of options.slice(1, 100)) {
     fireEvent.click(option);
   }
-  expect(compose.getByText("100 of 100 recipients selected")).toBeVisible();
+  const count = compose.getByText("Selected 100 (maximum 100)");
+  expect(count).toBeVisible();
   await user.click(compose.getByRole("button", { name: "Review" }));
   expect(compose.getByRole("button", { name: "Send" })).toBeEnabled();
 
   const extra = options[100]!;
   await user.click(extra);
-  expect(compose.getByRole("alert")).toHaveTextContent("101 of 100 recipients selected");
+  expect(compose.getByText("Selected 101 (maximum 100)")).toBe(count);
   const review = compose.getByRole("button", { name: "Review" });
   expect(review).toBeDisabled();
   fireEvent.submit(review.closest("form")!);
@@ -91,7 +92,7 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   expect(sent).toHaveLength(0);
 
   await user.click(extra);
-  expect(compose.queryByRole("alert")).not.toBeInTheDocument();
+  expect(compose.getByText("Selected 100 (maximum 100)")).toBe(count);
   await user.click(compose.getByRole("button", { name: "Review" }));
   await user.click(compose.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(sent).toHaveLength(1));

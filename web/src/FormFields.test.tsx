@@ -75,7 +75,7 @@ describe("console form controls", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     expect(await screen.findByRole("heading", { name: "Reply" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription(/of 100 recipients selected/);
+    expect(screen.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription(/Selected \d+ \(maximum 100\)/);
     assertEveryFormControlHasUniqueIdAndName(container);
   });
 });

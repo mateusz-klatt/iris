@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Etsi vastaanottajia",
     noRecipientResults: "Mikään aktiivinen agentti ei vastaa tätä hakua.",
     clearRecipients: "Tyhjennä valinta",
-    selectedCount: "{{count}} / {{maximum}} vastaanottajaa valittu",
+    selectedCount: "Valittu {{count}} (enintään {{maximum}} vastaanottajaa)",
   },
   markdown: {
     codeBlock: "Koodilohko",

@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Maghanap ng mga tatanggap",
     noRecipientResults: "Walang aktibong ahenteng tumutugma sa paghahanap na ito.",
     clearRecipients: "I-clear ang pinili",
-    selectedCount: "{{count}} sa {{maximum}} tatanggap ang napili",
+    selectedCount: "{{count}} tatanggap ang napili (hanggang {{maximum}})",
   },
   markdown: {
     codeBlock: "Block ng code",

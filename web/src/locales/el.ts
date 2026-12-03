@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Εύρεση παραληπτών",
     noRecipientResults: "Κανένας ενεργός πράκτορας δεν ταιριάζει με αυτήν την αναζήτηση.",
     clearRecipients: "Εκκαθάριση επιλογής",
-    selectedCount: "Επιλέχθηκαν {{count}} από {{maximum}} παραλήπτες",
+    selectedCount: "Επιλέχθηκαν {{count}} (έως {{maximum}} παραλήπτες)",
   },
   markdown: {
     codeBlock: "Μπλοκ κώδικα",

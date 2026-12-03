@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Шукати одержувачів",
     noRecipientResults: "Жоден активний агент не відповідає цьому пошуку.",
     clearRecipients: "Очистити вибір",
-    selectedCount: "Вибрано {{count}} з {{maximum}} одержувачів",
+    selectedCount: "Вибрано {{count}} (максимум {{maximum}})",
   },
   markdown: {
     codeBlock: "Блок коду",

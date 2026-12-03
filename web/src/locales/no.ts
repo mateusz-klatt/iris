@@ -130,7 +130,7 @@ const translation = {
     recipientSearch: "Finn mottakere",
     noRecipientResults: "Ingen aktive agenter samsvarer med dette søket.",
     clearRecipients: "Tøm utvalget",
-    selectedCount: "{{count}} av {{maximum}} mottakere valgt",
+    selectedCount: "{{count}} valgt (maksimalt {{maximum}} mottakere)",
   },
   markdown: {
     codeBlock: "Kodeblokk",
