@@ -1029,6 +1029,25 @@ the top. Mail can repeat a thread across pages in this way, but it never leaves 
 that names no thread is read as a millisecond timestamp and returns the threads whose last message
 is older.
 
+`GET /v1/ui/message-search?repository_id=...&agent=...&q=...&before=...&limit=50` returns one
+hit per visible matching message. It uses the same literal FTS5 terms and repository and thread
+participant filters as thread search. An empty or whitespace-only query returns an empty page.
+The signed-in account must be able to read each matching envelope when the hub handles the
+request. A grant to read one message in a conversation does not grant access to other messages.
+The page size defaults to 50 and is capped at 100.
+
+```json
+{"results":[{"message_id":"ms_...","thread_id":"ms_...","subject":"Review",
+             "snippet":"The release decision is recorded.","created_at":"..."}],
+ "next":"..."}
+```
+
+Hits sort by creation time descending, then by message ID descending. Pass the opaque `next`
+cursor as `before` with the same account, repository, participant and query. The hub checks the
+account's current grants on every page. The cursor does not require the last message to remain
+in the index. The snippet contains at most 512 UTF-8 bytes from the subject or body and is
+untrusted text. Search and following a message link do not acknowledge deliveries.
+
 `GET /v1/ui/threads/{id}` returns the thread's messages and `high_water_message_id`, the
 visible message with the greatest Message `rowid`:
 
