@@ -1240,6 +1240,13 @@ duplicate returns `conflict`.
 A revoked name can be added again with a fresh secret. The legacy file token is
 rotated through its file rather than this API.
 
+`GET /v1/token-scope?host=<id>` checks the credential and a valid host ID without refreshing
+token usage, recording observations or expiring leases. It returns `{"scope":"bound"}` for a
+matching bound credential or `{"scope":"legacy"}` for a credential admitted under compatibility.
+If the named credential has a recorded mismatch, `last_mismatch_ms` reports its latest denied
+mismatch for a bound token or observed mismatch for a legacy token. The result carries no host ID,
+label or secret. An invalid or revoked credential gets the generic `401 unauthorized` response.
+
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).

@@ -127,3 +127,78 @@ func TestMachineHTTPAuthorization(t *testing.T) {
 		}
 	})
 }
+
+func TestMachineTokenScopeThroughHTTP(t *testing.T) {
+	h, path := machineHTTPTestHub(t)
+	const owner, name, host = "local-owner", "scope-client", "workstation"
+	bound := machineHTTPTestRequest(t, h, owner, http.MethodPost, "/v1/tokens/host", map[string]string{"name": name, "host_id": host}, http.StatusOK)["token"].(string)
+	legacy := machineHTTPTestRequest(t, h, owner, http.MethodPost, "/v1/tokens", map[string]string{"host": "legacy-client"}, http.StatusOK)["token"].(string)
+	r := store.Request{Host: host, Client: "codex", SessionID: "scope-session", Source: "hook", Cwd: "/repo", Worktree: "/repo", RemoteURL: "https://example.com/team/project.git", RootCommit: "root"}
+	session := machineHTTPTestRequest(t, h, bound, http.MethodPost, "/v1/sessions", r, http.StatusOK)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err = db.ExecContext(t.Context(), "UPDATE Execution SET deadline_tick_ms=-1 WHERE id=?", session["execution_id"]); err != nil {
+		t.Fatal(err)
+	}
+	const probe = "/v1/token-scope?host="
+	for _, c := range []struct{ token, scope string }{{bound, "bound"}, {legacy, "legacy"}, {owner, "legacy"}} {
+		out := machineHTTPTestRequest(t, h, c.token, http.MethodGet, probe+host, nil, http.StatusOK)
+		if len(out) != 1 || out["scope"] != c.scope {
+			t.Fatalf("expected %s scope without credential details, got %v", c.scope, out)
+		}
+	}
+	machineHTTPTestRequest(t, h, bound, http.MethodHead, probe+host, nil, http.StatusOK)
+	machineHTTPTestRequest(t, h, bound, http.MethodGet, probe, nil, http.StatusBadRequest)
+	wrongHost := machineHTTPTestRequest(t, h, bound, http.MethodGet, probe+"another-workstation", nil, http.StatusUnauthorized)
+	domain := wrongHost["error"].(map[string]any)
+	if details, ok := domain["details"].(map[string]any); !ok || details["reason"] != "host_mismatch" {
+		t.Fatalf("unexpected scope refusal %v", wrongHost)
+	}
+	if _, err = h.store.RevokeToken(t.Context(), "legacy-client"); err != nil {
+		t.Fatal(err)
+	}
+	for _, credential := range []string{legacy, "unknown-token"} {
+		out := machineHTTPTestRequest(t, h, credential, http.MethodGet, probe, nil, http.StatusUnauthorized)
+		domain := out["error"].(map[string]any)
+		if domain["message"] != "invalid or revoked bearer token" {
+			t.Fatalf("unexpected generic credential refusal %v", out)
+		}
+	}
+	var requests int
+	if err = db.QueryRowContext(t.Context(), "SELECT requests FROM HostToken WHERE name=?", name).Scan(&requests); err != nil || requests != 1 {
+		t.Fatalf("probe changed the request counter after registration: requests=%d error=%v", requests, err)
+	}
+	var state string
+	if err = db.QueryRowContext(t.Context(), "SELECT state FROM Execution WHERE id=?", session["execution_id"]).Scan(&state); err != nil || state != "active" {
+		t.Fatalf("probe expired a session: state=%q error=%v", state, err)
+	}
+}
+
+func TestBoundBodyHostRequiresValidJSONEncoding(t *testing.T) {
+	h, _ := machineHTTPTestHub(t)
+	const owner = "local-owner"
+	bound := machineHTTPTestRequest(t, h, owner, http.MethodPost, "/v1/tokens/host", map[string]string{
+		"name": "unicode-client", "host_id": "workstation\ufffd",
+	}, http.StatusOK)["token"].(string)
+	for _, c := range []struct {
+		credential, hostField string
+		status                int
+	}{
+		{bound, `"workstation\ufffd","host":null`, http.StatusOK},
+		{bound, `"workstation\ud800"`, http.StatusBadRequest},
+		{owner, `"workstation\ud800"`, http.StatusOK},
+		{bound, `{}`, http.StatusBadRequest},
+	} {
+		body := bytes.NewBufferString(`{"host":` + c.hostField + `,"clients":[{"client":"codex","status":"ok"}]}`)
+		r := httptest.NewRequest(http.MethodPut, "http://iris.test/v1/ui/doctor", body)
+		r.Header.Set("Authorization", "Bearer "+c.credential)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.status {
+			t.Fatalf("host encoding %s returned %d, want %d: %s", c.hostField, w.Code, c.status, w.Body)
+		}
+	}
+}
