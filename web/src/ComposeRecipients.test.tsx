@@ -63,7 +63,7 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   const message = compose.getByRole("textbox", { name: "Message" });
   await user.type(subject, "Release notes");
   await user.type(message, "Ready for review.");
-  expect(compose.getByText("0 of 100 recipients selected")).toBeVisible();
+  expect(compose.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription("0 of 100 recipients selected");
   expect(compose.getByRole("button", { name: "Review" })).toBeDisabled();
 
   const options = compose.getAllByRole("checkbox", { name: /demo-agent-/ });

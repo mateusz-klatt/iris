@@ -74,10 +74,18 @@ function SubjectSize({ subject }: { subject: string }) {
   return size > maximumSubjectBytes ? <p role="alert">{t("markdown.byteCount", { count: size, maximum: maximumSubjectBytes })}</p> : null;
 }
 
+function RecipientCount({ id, count }: { id: string; count: number }) {
+  const { t } = useTranslation();
+  return <p id={id} role={count > maximumRecipients ? "alert" : undefined}>
+    {t("compose.selectedCount", { count, maximum: maximumRecipients })}
+  </p>;
+}
+
 // sendable is whether the hub can take the draft as it is.
-function sendable(draft: Draft): boolean {
+function sendable(draft: Draft, recipients: readonly string[]): boolean {
   const body = byteLength(draft.body);
-  return draft.to.length > 0 && draft.subject.length > 0 && body > 0 && body <= maximumBodyBytes && byteLength(draft.subject) <= maximumSubjectBytes;
+  return recipients.length > 0 && recipients.length <= maximumRecipients
+    && draft.subject.length > 0 && body > 0 && body <= maximumBodyBytes && byteLength(draft.subject) <= maximumSubjectBytes;
 }
 
 // A draft carries the retry key of its send. The key is made with the draft and kept until the
@@ -458,10 +466,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
   const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
-  const validRecipients = (draft: Draft) => recipientsOf(draft.to).every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
+  const composeRecipients = recipientsOf(compose.to);
+  const replyRecipients = recipientsOf(reply.to);
+  const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
+  const composeSendable = canSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients);
   const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
-  const replySendable = loadedThread?.opening === openedThread && sendable(reply) && (!member || validRecipients(reply));
+  const replySendable = loadedThread?.opening === openedThread && sendable(reply, replyRecipients)
+    && (!member || validRecipients(replyRecipients));
   const permissions = overview?.repositories.map((repository) => `${repository.id}:${repository.console_access}`).join(",");
   const previousPermissions = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -1055,10 +1067,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const composeRecipients = recipientsOf(compose.to);
-  const composeOverLimit = composeRecipients.length > maximumRecipients;
-  const composeSendable = canSend && composeRecipients.length > 0 && !composeOverLimit
-    && sendable(compose) && validRecipients(compose);
   const activeAgents = sessions.filter((item) => item.state === "active");
   const activeRepositoryIds = new Set(activeAgents.map((item) => item.repository_id));
   // A host's context of sessions outside git is no project; its agents and mail stay (ADR 034).
@@ -1278,10 +1286,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     }}
                   >
                     <h3>{t("operator.reply")}</h3>
-                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={recipientsOf(reply.to)} allowHuman={false} onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} /> : <label>
+                    {member ? <RecipientPicker agents={recipientAgents} scopes={outsideScopes} selected={replyRecipients} allowHuman={false} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { to: ids.join(", ") }))} /> : <label>
                       {t("operator.recipients")}
-                      <input id="iris-reply-to" name="reply_to" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
+                      <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
+                    <RecipientCount id="iris-reply-recipient-count" count={replyRecipients.length} />
                     <label>
                       {t("operator.subject")}
                       <input id="iris-reply-subject" name="reply_subject" value={reply.subject} onChange={(event) => setReply(edited(reply, { subject: event.target.value }))} />
@@ -1291,7 +1300,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <p>{t("markdown.byteCount", { count: byteLength(reply.body), maximum: maximumBodyBytes })}</p>
                     <DraftReview
                       review={replyReview}
-                      recipients={recipientsOf(reply.to)}
+                      recipients={replyRecipients}
                       subject={reply.subject}
                       body={reply.body}
                       sendable={replySendable}
@@ -1439,10 +1448,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} onChange={(ids) => setCompose(edited(compose, { to: ids.join(", ") }))} />
-                <p role={composeOverLimit ? "alert" : undefined}>
-                  {t("compose.selectedCount", { count: composeRecipients.length, maximum: maximumRecipients })}
-                </p>
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => setCompose(edited(compose, { to: ids.join(", ") }))} />
+                <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length} />
                 <label>
                   {t("operator.subject")}
                   <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => setCompose(edited(compose, { subject: event.target.value }))} />
