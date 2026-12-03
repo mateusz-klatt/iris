@@ -1486,12 +1486,14 @@ describe("Iris operator console", () => {
     expect(screen.queryByRole("article", { name: "Rollout check" })).toBeNull();
     failed.unmount();
 
+    window.history.replaceState(null, "", "#/messages");
     server.use(http.get("*/v1/ui/threads/:id", () => new HttpResponse(null, { status: 401 })));
     const expired = render(<App connect={() => () => {}} />);
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     expect(await screen.findByLabelText("Username")).toBeVisible();
     expired.unmount();
 
+    window.history.replaceState(null, "", "#/messages");
     rejectFetch((url) => url.includes("/v1/ui/threads/"), abortError());
     render(<App connect={() => () => {}} />);
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));

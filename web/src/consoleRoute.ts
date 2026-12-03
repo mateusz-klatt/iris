@@ -1,9 +1,15 @@
 export type ConsoleView = "messages" | "fleet" | "claims" | "diagnostics" | "compose" | "account" | "access";
 export type MailScope = "mine" | "all";
 
+export interface MessageTarget {
+  threadId: string;
+  messageId?: string;
+}
+
 export interface ConsoleRoute {
   view: ConsoleView;
   mailScope: MailScope;
+  messageTarget?: MessageTarget;
 }
 
 export interface RoutePermissions {
@@ -27,6 +33,35 @@ export const fallbackRoute: ConsoleRoute = { view: "messages", mailScope: "mine"
 
 export function routeToHash(view: ConsoleView, mailScope: MailScope): string {
   return view === "messages" && mailScope === "all" ? "#/activity" : `#/${view}`;
+}
+
+export function messageTargetToHash({ threadId, messageId }: MessageTarget, mailScope: MailScope = "mine"): string {
+  const threadHash = `${routeToHash("messages", mailScope)}/thread/${encodeURIComponent(threadId)}`;
+  return messageId === undefined ? threadHash : `${threadHash}/message/${encodeURIComponent(messageId)}`;
+}
+
+const messageRoute = /^(messages|activity)\/thread\/([^/]+)(?:\/message\/([^/]+))?$/;
+const messageIdFormat = /^ms_[A-Za-z0-9_-]+$/;
+
+function parseMessageRoute(path: string): ConsoleRoute | undefined {
+  const [, section, threadSegment, messageSegment] = messageRoute.exec(path) ?? [];
+  if (threadSegment === undefined) {
+    return undefined;
+  }
+  try {
+    const threadId = decodeURIComponent(threadSegment);
+    const messageId = messageSegment === undefined ? undefined : decodeURIComponent(messageSegment);
+    if (!messageIdFormat.test(threadId) || (messageId !== undefined && !messageIdFormat.test(messageId))) {
+      return undefined;
+    }
+    return {
+      view: "messages",
+      mailScope: section === "activity" ? "all" : "mine",
+      messageTarget: messageId === undefined ? { threadId } : { threadId, messageId },
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): boolean {
@@ -55,7 +90,7 @@ export function resolveConsoleHash(hash: string, permissions: RoutePermissions):
   if (key === "") {
     return { kind: "none" };
   }
-  const route = routes.get(key);
+  const route = routes.get(key) ?? parseMessageRoute(key);
   if (route === undefined) {
     return { kind: "fallback", route: fallbackRoute };
   }
