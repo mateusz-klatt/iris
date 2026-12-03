@@ -300,6 +300,10 @@ and verify its owner access there before replacing the shared client file
 with the enrolled host token. Rotate the service's owner secret at cutover.
 A service restart or reinstall preserves its owner path and enforcement
 setting.
+`iris service install` reuses the saved listen address, token path, database
+and startup mode for omitted flags. The explicit `--require-host-tokens`
+option chooses whether the managed command passes the serve flag. The saved
+database mode and the deployment marker still take effect at hub startup.
 [cmd/iris/setup.go:158–193](../../cmd/iris/setup.go#L158-L193),
 [cmd/iris/service.go:104–109](../../cmd/iris/service.go#L104-L109),
 [cmd/iris/service.go:208–237](../../cmd/iris/service.go#L208-L237),
