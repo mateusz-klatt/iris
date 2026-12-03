@@ -45,11 +45,11 @@ session. A print-mode, exec or protocol-server run gets no request.
 
 The Codex default rests on [ADR 023](adr/023-default-codex-wake-after-idle-check.md). On
 2026-12-02 the fleet observed real Iris deliveries wake already-idle threads on signed Iris
-v0.1.19. Windows and WSL used Codex 0.173.0. Their logs recorded the prior turn's completion, queue
-submission, a new turn in the same thread, and the matching Iris input and consumed marker.
-The new turn started 200 ms after queue submission began on Windows and 337 ms after it began
-on WSL. The WSL record also confirms inbox acknowledgement. The macOS operator reported the
-same-thread native wake after reloading the signed release.
+v0.1.19 with Codex 0.173.0 on native Windows, WSL and Intel macOS. Their logs recorded the
+prior turn's completion, the start of queue submission, a new turn in the same thread, and
+consumption of the matching marker. The new turn started 200 ms after queue submission began
+on Windows, 337 ms on WSL, and 158 ms on macOS. The WSL and macOS records also confirm an inbox
+fetch in the new turn. The WSL record confirms acknowledgement.
 
 These are individual live observations for those installations. The earlier
 [acceptance record](research/clients/codex-iris-idle-wake-2026-11-12.md) measured the original
