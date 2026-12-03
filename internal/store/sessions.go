@@ -867,6 +867,11 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 // An MCP that had to register its own does this when it moves to the session's hook's, so mail
 // sent to the stray mailbox in the meantime is not stranded (D6).
 func (t *transaction) handOver(from execution, to string) error {
+	if t.boundHost != "" {
+		if err := t.authorizeMachineActor(to); err != nil {
+			return err
+		}
+	}
 	dst, err := t.live(to, 0)
 	if err != nil {
 		var domain *Error
