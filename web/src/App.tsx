@@ -419,7 +419,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const readerTitle = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const linkedMessage = useRef<HTMLElement>(null);
-  const focusedOpening = useRef<ThreadOpening | null>(null);
+  const focusedReader = useRef<{ opening: ThreadOpening; element: HTMLElement | null } | null>(null);
   const returnToList = useRef(false);
   const lastThreadButton = useRef<HTMLButtonElement | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
@@ -1034,11 +1034,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
 
   useLayoutEffect(() => {
     if (activeView !== "messages") {
-      focusedOpening.current = null;
-    } else if (openedThread?.link !== undefined && focusedOpening.current !== openedThread
-      && (loadedThread?.opening === openedThread || threadIssue !== null)) {
-      focusedOpening.current = openedThread;
-      (linkedMessage.current ?? readerTitle.current)?.focus();
+      focusedReader.current = null;
+    } else if (openedThread?.link !== undefined && (loadedThread?.opening === openedThread || threadIssue !== null)) {
+      const element = linkedMessage.current ?? readerTitle.current;
+      if (focusedReader.current?.opening !== openedThread || focusedReader.current.element !== element) {
+        focusedReader.current = { opening: openedThread, element };
+        element?.focus();
+      }
     }
   }, [activeView, loadedThread, openedThread, threadIssue]);
 

@@ -1001,6 +1001,27 @@ describe("console view URL routing", () => {
     expect(reads()).toHaveLength(0);
   });
 
+  it("focuses the exact linked message after a failed first read is retried", async () => {
+    const user = userEvent.setup();
+    const reads = observeThreadReads();
+    let first = true;
+    server.use(http.get("*/v1/ui/threads/:id", () => {
+      if (first) {
+        first = false;
+        return new HttpResponse(null, { status: 500 });
+      }
+      return HttpResponse.json(threadDetail);
+    }));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_root");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Iris could not load this view." })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const exact = (await screen.findByText("All checks passed.")).closest("article");
+    expect(exact).toHaveAttribute("data-linked-message", "yes");
+    expect(exact).toHaveFocus();
+    expect(reads()).toHaveLength(0);
+  });
+
   it("copies canonical links without the activity scope or page query and reports clipboard failure", async () => {
     const user = userEvent.setup();
     const clipboard = vi.spyOn(navigator.clipboard, "writeText")
