@@ -228,7 +228,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 			getenv:         func(string) string { return "" },
 			tokenFile:      filepath.Join(t.TempDir(), "hub.token"),
 			detect:         func(func(string) (string, error)) []string { return nil },
-			installService: func(string, string) error { return nil },
+			installService: func(serviceSettings) error { return nil },
 			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
 				return doctor.Result{HubUp: true, TokenOK: true}, nil
 			},
@@ -325,8 +325,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 }
 
 func TestSetupUsesTheRealServiceBuilderWhenNoneIsInjected(t *testing.T) {
-	orig := hostService
-	t.Cleanup(func() { hostService = orig })
+	serviceSandbox(t)
 	bin := t.TempDir()
 	if _, err := integrate.PlaceFake(bin, "iris"); err != nil {
 		t.Fatal(err)

@@ -20,6 +20,13 @@ var hostService = service.Host
 // absPath is the process boundary for making the service binary absolute.
 var absPath = filepath.Abs
 
+var (
+	errMalformedServiceSettings   = errors.New("invalid service settings")
+	errServiceSettingsUnpublished = errors.New("service installed but its settings could not be published")
+	createServiceSettingsTemp     = os.CreateTemp
+	publishServiceSettings        = os.Rename
+)
+
 func runService(args []string) int {
 	if len(args) == 0 || (args[0] != "install" && args[0] != "uninstall" && args[0] != "status" && args[0] != "start" && args[0] != "stop") {
 		fmt.Fprintln(os.Stderr, "usage: iris service install|uninstall|status|start|stop")
@@ -33,9 +40,21 @@ func runService(args []string) int {
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
+	modeSpecified := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "require-host-tokens" {
+			modeSpecified = true
+		}
+	})
+	install := args[0] == "install"
+	completeInstall := install && modeSpecified && *listen != "" && *token != "" && *db != ""
 	saved, err := loadServiceSettings()
-	if err != nil {
+	if err != nil && !(completeInstall && errors.Is(err, errMalformedServiceSettings)) {
 		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if !install && modeSpecified && *requireHostTokens != saved.RequireHostTokens {
+		fmt.Fprintln(os.Stderr, "host-token startup setting differs from the installed service. Use iris service install with the desired --require-host-tokens value.")
 		return 1
 	}
 	settings := serviceSettings{
@@ -44,13 +63,16 @@ func runService(args []string) int {
 		Database:          first(*db, saved.Database),
 		RequireHostTokens: saved.RequireHostTokens,
 	}
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "require-host-tokens" {
-			settings.RequireHostTokens = *requireHostTokens
-		}
-	})
+	if modeSpecified {
+		settings.RequireHostTokens = *requireHostTokens
+	}
+	settings, err = effectiveServiceSettings(settings)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	ctx := context.Background()
-	if args[0] == "install" {
+	if install {
 		if err := installUserServiceSettings(ctx, settings); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -129,34 +151,53 @@ func serviceSettingsPath() (string, error) {
 }
 
 func loadServiceSettings() (serviceSettings, error) {
-	var saved serviceSettings
+	saved, _, err := readServiceSettings()
+	return saved, err
+}
+
+func readServiceSettings() (serviceSettings, bool, error) {
 	path, err := serviceSettingsPath()
 	if err != nil {
-		return saved, err
+		return serviceSettings{}, false, err
 	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return saved, nil
+		return serviceSettings{}, false, nil
 	}
 	if err != nil {
-		return saved, err
+		return serviceSettings{}, false, err
 	}
-	if err = json.Unmarshal(raw, &saved); err != nil {
-		return saved, fmt.Errorf("read %s: %w", path, err)
+	var saved *serviceSettings
+	if err = json.Unmarshal(raw, &saved); err != nil || saved == nil {
+		return serviceSettings{}, false, fmt.Errorf("read %s: %w", path, errMalformedServiceSettings)
 	}
-	return saved, nil
+	return *saved, true, nil
 }
 
-func saveServiceSettings(saved serviceSettings) error {
+func stageServiceSettings(saved serviceSettings) (string, string, error) {
 	path, err := serviceSettingsPath()
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return "", "", err
+	}
+	temp, err := createServiceSettingsTemp(filepath.Dir(path), ".service-*.json")
+	if err != nil {
+		return "", "", err
 	}
 	raw, _ := json.Marshal(saved) // strings and booleans always encode
-	return os.WriteFile(path, raw, 0o600)
+	if err = config.OwnerOnly(temp.Name()); err == nil {
+		_, err = temp.Write(raw)
+	}
+	if err == nil {
+		err = temp.Sync()
+	}
+	if err = errors.Join(err, temp.Close()); err != nil {
+		_ = os.Remove(temp.Name())
+		return "", "", err
+	}
+	return path, temp.Name(), nil
 }
 
 func removeServiceSettings() error {
@@ -170,22 +211,29 @@ func removeServiceSettings() error {
 	return err
 }
 
-// installUserService is setup's compatibility entry point. Its token path
-// comes from the client profile, so an installed owner's path takes precedence.
-func installUserService(ctx context.Context, listen, tokenFile, database string) error {
-	saved, err := loadServiceSettings()
+// setupServiceSettings uses the client credential path for a first compatibility
+// install. A saved empty token_file names the legacy service's default owner file.
+func setupServiceSettings(listen, clientTokenFile, database string) (serviceSettings, error) {
+	saved, installed, err := readServiceSettings()
+	if err != nil {
+		return serviceSettings{}, err
+	}
+	if !installed {
+		saved.TokenFile = clientTokenFile
+	}
+	saved.Listen = first(listen, saved.Listen)
+	saved.Database = first(database, saved.Database)
+	return effectiveServiceSettings(saved)
+}
+
+// installUserServiceSettings installs the resolved command and publishes its
+// settings only after the manager succeeds.
+func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
+	path, staged, err := stageServiceSettings(settings)
 	if err != nil {
 		return err
 	}
-	saved.Listen = first(listen, saved.Listen)
-	saved.TokenFile = first(saved.TokenFile, tokenFile)
-	saved.Database = first(database, saved.Database)
-	return installUserServiceSettings(ctx, saved)
-}
-
-// installUserServiceSettings installs the requested service command and records
-// its settings for later lifecycle commands.
-func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
+	defer func() { _ = os.Remove(staged) }()
 	mgr, err := userServiceWithSettings(settings)
 	if err != nil {
 		return err
@@ -193,19 +241,12 @@ func installUserServiceSettings(ctx context.Context, settings serviceSettings) e
 	if err = mgr.Install(ctx); err != nil {
 		return err
 	}
-	settings.TokenFile = absolute(settings.TokenFile)
-	settings.Database = absolute(settings.Database)
-	return saveServiceSettings(settings)
-}
-
-// absolute keeps an empty setting empty, which means the default. userServiceWithSettings has
-// already resolved these paths, so this cannot fail where that did not.
-func absolute(path string) string {
-	if path == "" {
-		return ""
+	if err := publishServiceSettings(staged, path); err != nil {
+		return fmt.Errorf("%w: %w\n"+
+			"Retry iris service install with --listen %q, --token-file %q, --db %q and --require-host-tokens=%t",
+			errServiceSettingsUnpublished, err, settings.Listen, settings.TokenFile, settings.Database, settings.RequireHostTokens)
 	}
-	path, _ = absPath(path)
-	return path
+	return nil
 }
 
 func first(a, b string) string {
@@ -232,7 +273,35 @@ func serviceBinary(look func(string) (string, error), self func() (string, error
 }
 
 func userServiceDB(listen, tokenFile, database string) (service.Manager, error) {
-	return userServiceWithSettings(serviceSettings{Listen: listen, TokenFile: tokenFile, Database: database})
+	settings, err := effectiveServiceSettings(serviceSettings{Listen: listen, TokenFile: tokenFile, Database: database})
+	if err != nil {
+		return nil, err
+	}
+	return userServiceWithSettings(settings)
+}
+
+func effectiveServiceSettings(settings serviceSettings) (serviceSettings, error) {
+	cfg, err := config.Default()
+	if err != nil {
+		return serviceSettings{}, err
+	}
+	settings.Listen = first(settings.Listen, cfg.Listen)
+	// The autostart command runs from another directory.
+	if settings.TokenFile, err = absPath(first(settings.TokenFile, cfg.TokenFile)); err != nil {
+		return serviceSettings{}, err
+	}
+	if settings.Database, err = absPath(first(settings.Database, cfg.Database)); err != nil {
+		return serviceSettings{}, err
+	}
+	return settings, nil
+}
+
+func serviceServeArgs(settings serviceSettings) []string {
+	argv := []string{"serve", "--listen", settings.Listen, "--token-file", settings.TokenFile, "--db", settings.Database}
+	if settings.RequireHostTokens {
+		argv = append(argv, "--require-host-tokens")
+	}
+	return argv
 }
 
 func userServiceWithSettings(settings serviceSettings) (service.Manager, error) {
@@ -240,26 +309,9 @@ func userServiceWithSettings(settings serviceSettings) (service.Manager, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Both come from the environment. Which of them a missing home fails depends on the system:
-	// macOS has no other source for either, while Linux and Windows can still name a config folder.
-	cfg, err := config.Default()
-	home, homeErr := os.UserHomeDir()
-	if err = errors.Join(err, homeErr); err != nil {
-		return nil, err
-	}
-	listen := first(settings.Listen, cfg.Listen)
-	// The autostart command runs from another directory.
-	tokenFile, err := absPath(first(settings.TokenFile, cfg.TokenFile))
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	database, err := absPath(first(settings.Database, cfg.Database))
-	if err != nil {
-		return nil, err
-	}
-	argv := []string{bin, "serve", "--listen", listen, "--token-file", tokenFile, "--db", database}
-	if settings.RequireHostTokens {
-		argv = append(argv, "--require-host-tokens")
-	}
-	return hostService(home, os.Getenv("XDG_CONFIG_HOME"), argv), nil
+	return hostService(home, os.Getenv("XDG_CONFIG_HOME"), append([]string{bin}, serviceServeArgs(settings)...)), nil
 }
