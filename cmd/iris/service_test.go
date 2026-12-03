@@ -1,14 +1,17 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/service"
 )
 
@@ -56,13 +59,26 @@ func serviceSandbox(t *testing.T) *[]string {
 	t.Setenv("AppData", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	orig, origAbs := hostService, absPath
-	t.Cleanup(func() { hostService, absPath = orig, origAbs })
+	origCreate, origPublish := createServiceSettingsTemp, publishServiceSettings
+	t.Cleanup(func() {
+		hostService, absPath = orig, origAbs
+		createServiceSettingsTemp, publishServiceSettings = origCreate, origPublish
+	})
 	var argv []string
 	hostService = func(_, _ string, got []string) service.Manager {
 		argv = got
 		return scriptedService{status: service.Status{Installed: true, Active: true}}
 	}
 	return &argv
+}
+
+func saveServiceSettings(settings serviceSettings) error {
+	path, staged, err := stageServiceSettings(settings)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(staged) }()
+	return publishServiceSettings(staged, path)
 }
 
 func flagValue(argv []string, name string) string {
@@ -153,18 +169,6 @@ func TestServiceInstallExplicitlyOverridesPathAndServeFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	capture(t, func() {
-		if code := runService([]string{"status", "--require-host-tokens=false"}); code != 0 {
-			t.Fatal(code)
-		}
-	})
-	if slices.Contains(*argv, "--require-host-tokens") {
-		t.Fatalf("status ignored the explicit flag: %v", *argv)
-	}
-	if got, err := loadServiceSettings(); err != nil || got != saved {
-		t.Fatalf("status changed saved settings: %+v, %v", got, err)
-	}
-
 	updated := saved
 	updated.TokenFile = filepath.Join(dir, "next owner.token")
 	updated.RequireHostTokens = false
@@ -193,7 +197,11 @@ func TestServiceSetupKeepsTheInstalledOwnerCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	clientToken := filepath.Join(dir, "hub.token")
-	if err := installUserService(t.Context(), "", clientToken, ""); err != nil {
+	resolved, err := setupServiceSettings("", clientToken, "")
+	if err != nil || resolved != saved {
+		t.Fatalf("setup resolved %+v, %v, want %+v", resolved, err, saved)
+	}
+	if err := installUserServiceSettings(t.Context(), resolved); err != nil {
 		t.Fatal(err)
 	}
 	if flagValue(*argv, "--token-file") != saved.TokenFile || !slices.Contains(*argv, "--require-host-tokens") {
@@ -211,8 +219,216 @@ func TestServiceSetupKeepsTheInstalledOwnerCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	*argv = nil
-	if err := installUserService(t.Context(), "", clientToken, ""); err == nil || *argv != nil {
+	if _, err := setupServiceSettings("", clientToken, ""); err == nil || *argv != nil {
 		t.Fatalf("setup proceeded with unreadable owner settings: %v, %v", *argv, err)
+	}
+}
+
+func TestServiceSetupKeepsTheLegacyDefaultOwner(t *testing.T) {
+	argv := serviceSandbox(t)
+	clientToken := filepath.Join(t.TempDir(), "client.token")
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstSetup, err := setupServiceSettings("", clientToken, "")
+	if err != nil || firstSetup.TokenFile != clientToken {
+		t.Fatalf("first setup resolved %+v, %v", firstSetup, err)
+	}
+	if err := saveServiceSettings(serviceSettings{}); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, err := setupServiceSettings("", clientToken, "")
+	want := serviceSettings{Listen: cfg.Listen, TokenFile: cfg.TokenFile, Database: cfg.Database}
+	if err != nil || settings != want {
+		t.Fatalf("legacy service resolved %+v, %v, want %+v", settings, err, want)
+	}
+	if err := installUserServiceSettings(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal((*argv)[1:], serviceServeArgs(want)) {
+		t.Fatalf("setup built a different service command: %v", *argv)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != want {
+		t.Fatalf("legacy defaults were not saved explicitly: %+v, %v", got, err)
+	}
+}
+
+func TestServiceInstallRecoversMalformedSettingsOnlyWithAllFlags(t *testing.T) {
+	argv := serviceSandbox(t)
+	path, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	invalid := []byte(`{"listen":"legacy","require_host_tokens":"invalid"}`)
+	if err := os.WriteFile(path, invalid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owner, database := filepath.Join(t.TempDir(), "owner.token"), filepath.Join(t.TempDir(), "restored.db")
+	flags := [][]string{
+		{"--listen", "127.0.0.1:9998"}, {"--token-file", owner},
+		{"--db", database}, {"--require-host-tokens=false"},
+	}
+	for omitted := range flags {
+		args := []string{"install"}
+		for i, value := range flags {
+			if i != omitted {
+				args = append(args, value...)
+			}
+		}
+		capture(t, func() {
+			if code := runService(args); code != 1 {
+				t.Fatal(args, code)
+			}
+		})
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, invalid) || *argv != nil {
+			t.Fatalf("partial recovery changed existing service settings: %q, %v, %v", got, err, *argv)
+		}
+	}
+
+	args := []string{"install"}
+	for _, value := range flags {
+		args = append(args, value...)
+	}
+	capture(t, func() {
+		if code := runService(args); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	want := serviceSettings{Listen: "127.0.0.1:9998", TokenFile: owner, Database: database}
+	if got, err := loadServiceSettings(); err != nil || got != want {
+		t.Fatalf("recovered settings = %+v, %v", got, err)
+	}
+	if !slices.Equal((*argv)[1:], serviceServeArgs(want)) {
+		t.Fatalf("recovered service command = %v", *argv)
+	}
+}
+
+func TestServiceLifecycleRequiresTheSavedEnforcementMode(t *testing.T) {
+	argv := serviceSandbox(t)
+	settings := serviceSettings{RequireHostTokens: true}
+	if err := saveServiceSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"start", "status", "stop", "uninstall"} {
+		_, stderr := capture(t, func() {
+			if code := runService([]string{verb, "--require-host-tokens=false"}); code != 1 {
+				t.Fatal(verb, code)
+			}
+		})
+		if *argv != nil || !strings.Contains(stderr, "iris service install") {
+			t.Fatalf("%s used a mismatched startup mode: %v, %s", verb, *argv, stderr)
+		}
+	}
+	if got, err := loadServiceSettings(); err != nil || got != settings {
+		t.Fatalf("lifecycle commands changed saved settings: %+v, %v", got, err)
+	}
+	capture(t, func() {
+		if code := runService([]string{"start", "--require-host-tokens"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if !slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("matching autostart flag was lost: %v", *argv)
+	}
+}
+
+func TestServiceSettingsStageFailurePreservesExistingFile(t *testing.T) {
+	for _, failure := range []string{"create", "write"} {
+		t.Run(failure, func(t *testing.T) {
+			argv := serviceSandbox(t)
+			path, err := serviceSettingsPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := saveServiceSettings(serviceSettings{RequireHostTokens: true}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			createServiceSettingsTemp = func(dir, pattern string) (*os.File, error) {
+				if failure == "create" {
+					return nil, os.ErrPermission
+				}
+				staged, err := os.CreateTemp(dir, pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := staged.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return staged, nil
+			}
+			capture(t, func() {
+				if code := runService([]string{"install", "--listen", "127.0.0.1:9997"}); code != 1 {
+					t.Fatal(code)
+				}
+			})
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) || *argv != nil {
+				t.Fatalf("failed staging changed the service or saved settings: %q, %v, %v", after, err, *argv)
+			}
+			if staged, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".service-*.json")); err != nil || len(staged) != 0 {
+				t.Fatalf("failed staging left temporary files: %v, %v", staged, err)
+			}
+		})
+	}
+}
+
+func TestServiceSettingsPublishFailureProvidesExactRecovery(t *testing.T) {
+	argv := serviceSandbox(t)
+	dir := t.TempDir()
+	settings := serviceSettings{
+		Listen: "127.0.0.1:9996", TokenFile: filepath.Join(dir, "owner.token"),
+		Database: filepath.Join(dir, "managed.db"), RequireHostTokens: true,
+	}
+	if err := saveServiceSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	path, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stagedPath string
+	publishServiceSettings = func(staged, destination string) error {
+		stagedPath = staged
+		if destination != path || filepath.Dir(staged) != filepath.Dir(path) {
+			t.Fatalf("staging and destination are not in the settings directory: %q, %q", staged, destination)
+		}
+		info, err := os.Stat(staged)
+		if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Fatalf("settings were not staged privately: %v, %v", info, err)
+		}
+		return os.ErrPermission
+	}
+	next := settings
+	next.TokenFile = filepath.Join(dir, "new owner.token")
+	installErr := installUserServiceSettings(t.Context(), next)
+	if !errors.Is(installErr, errServiceSettingsUnpublished) || !errors.Is(installErr, os.ErrPermission) {
+		t.Fatalf("publication failure lost its category or cause: %v", installErr)
+	}
+	if flagValue(*argv, "--token-file") != next.TokenFile || stagedPath == "" {
+		t.Fatalf("the manager did not reach publication with the requested owner: %v", *argv)
+	}
+	for _, expected := range []string{"iris service install", strconv.Quote(next.Listen), strconv.Quote(next.TokenFile), strconv.Quote(next.Database), "--require-host-tokens=true"} {
+		if !strings.Contains(installErr.Error(), expected) {
+			t.Fatalf("publication failure did not name %q for the retry: %s", expected, installErr)
+		}
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("failed publication changed preserved bytes: %q, %v", after, err)
+	}
+	if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed publication left its staging file: %v", err)
 	}
 }
 
@@ -255,11 +471,17 @@ func TestRelativePathsBecomeAbsolute(t *testing.T) {
 
 func TestADefaultInstallStaysOnTheDefaults(t *testing.T) {
 	serviceSandbox(t)
-	if err := installUserService(context.Background(), "", "", ""); err != nil {
+	cfg, err := config.Default()
+	if err != nil {
 		t.Fatal(err)
 	}
+	capture(t, func() {
+		if code := runService([]string{"install"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
 	saved, err := loadServiceSettings()
-	if err != nil || saved != (serviceSettings{}) {
+	if err != nil || saved != (serviceSettings{Listen: cfg.Listen, TokenFile: cfg.TokenFile, Database: cfg.Database}) {
 		t.Fatalf("%+v %v", saved, err)
 	}
 }
@@ -417,17 +639,8 @@ func TestPathsThatCannotBeResolved(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	if err := installUserService(context.Background(), "", "", ""); err == nil {
+	if _, err := setupServiceSettings("", "", ""); err == nil {
 		t.Fatal("install built a manager it could not")
-	}
-}
-
-func TestAbsoluteKeepsAnEmptyPath(t *testing.T) {
-	if got := absolute(""); got != "" {
-		t.Fatal(got)
-	}
-	if first("", "b") != "b" || first("a", "b") != "a" {
-		t.Fatal("first")
 	}
 }
 

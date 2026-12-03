@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,7 +28,7 @@ type setupEnv struct {
 	layout         integrate.Layout
 	detect         func(func(string) (string, error)) []string
 	plugins        integrate.Plugins
-	installService func(listen, tokenFile string) error
+	installService func(serviceSettings) error
 	runDoctor      func(context.Context, doctor.Options) (doctor.Result, error)
 	tokenFile      string
 }
@@ -122,9 +124,18 @@ func setup(args []string, env setupEnv) int {
 		files = append(files, list...)
 	}
 	listen, local := loopbackListen(hubURL)
+	var localService serviceSettings
+	var serviceCommand string
 	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubURL)
 	if local {
-		_, _ = fmt.Fprintf(env.out, "Service: %s\n", serveCommand(listen, tokenFile))
+		settings, err := setupServiceSettings(listen, tokenFile, "")
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
+			return 1
+		}
+		localService = settings
+		serviceCommand = serveCommand(localService, layout.OS())
+		_, _ = fmt.Fprintf(env.out, "Service: %s\n", serviceCommand)
 	} else {
 		_, _ = fmt.Fprintln(env.out, "Service: remote hub, local service skipped")
 	}
@@ -164,9 +175,9 @@ func setup(args []string, env setupEnv) int {
 	if local {
 		var err error
 		if env.installService != nil {
-			err = env.installService(listen, tokenFile)
+			err = env.installService(localService)
 		} else {
-			err = installUserService(context.Background(), listen, tokenFile, "")
+			err = installUserServiceSettings(context.Background(), localService)
 		}
 		if err != nil {
 			serviceErr = err
@@ -214,7 +225,11 @@ func setup(args []string, env setupEnv) int {
 		}
 	}
 	if serviceErr != nil {
-		_, _ = fmt.Fprintf(env.out, "Service could not start: %v\nNext step: %s\n", serviceErr, serveCommand(listen, tokenFile))
+		if errors.Is(serviceErr, errServiceSettingsUnpublished) {
+			_, _ = fmt.Fprintln(env.out, serviceErr)
+		} else {
+			_, _ = fmt.Fprintf(env.out, "Service could not start: %v\nNext step: %s\n", serviceErr, serviceCommand)
+		}
 	}
 	return code
 }
@@ -223,12 +238,22 @@ func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
-// serveCommand is the command text shown to a person. It is never executed.
-func serveCommand(listen, tokenFile string) string {
-	if strings.ContainsAny(tokenFile, " \t") {
-		tokenFile = `"` + tokenFile + `"`
+var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
+
+// serveCommand shows the managed arguments in PowerShell or POSIX shell syntax.
+func serveCommand(settings serviceSettings, goos string) string {
+	args := append([]string{"iris"}, serviceServeArgs(settings)...)
+	for i, arg := range args {
+		if unquotedServiceArg.MatchString(arg) {
+			continue
+		}
+		escape := `'"'"'`
+		if goos == "windows" {
+			escape = "''"
+		}
+		args[i] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
 	}
-	return "iris serve --listen " + listen + " --token-file " + tokenFile
+	return strings.Join(args, " ")
 }
 
 func loopbackListen(raw string) (string, bool) {
