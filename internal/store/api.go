@@ -226,6 +226,9 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		}
 		refused = t.refused
 		change = t.generationChange
+		if use := machineUseFrom(ctx); err == nil && refused == nil && use != nil && operation != "validate" {
+			t.recordLegacyUse(*use)
+		}
 		return err
 	})
 	if observe, ok := ctx.Value(generationObserverKey{}).(func(GenerationChange)); ok && err == nil && change != nil {

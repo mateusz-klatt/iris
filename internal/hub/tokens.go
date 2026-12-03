@@ -108,12 +108,12 @@ func (h *Hub) tokenRoutes() {
 		if !h.ownerOnly(w, r) {
 			return
 		}
-		tokens, err := h.store.ListTokens(r.Context())
+		inventory, err := h.store.TokenInventory(r.Context())
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"tokens": tokens})
+		writeJSON(w, inventory)
 	})
 	h.mux.HandleFunc("POST /v1/tokens", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
@@ -132,6 +132,7 @@ func (h *Hub) tokenRoutes() {
 		writeJSON(w, map[string]any{"name": req.Host, "token": token})
 	})
 	h.mux.HandleFunc("POST /v1/tokens/host", h.issueHostToken)
+	h.mux.HandleFunc("PUT /v1/tokens/{name}/observation-host", h.setObservationHost)
 	h.mux.HandleFunc("GET "+tokenScopePath, h.tokenScope)
 	h.mux.HandleFunc("DELETE /v1/tokens/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
@@ -176,8 +177,7 @@ func (h *Hub) issueHostToken(w http.ResponseWriter, r *http.Request) {
 		Name   string `json:"name"`
 		HostID string `json:"host_id"`
 	}
-	raw, err := io.ReadAll(r.Body)
-	if err != nil || !validJSONUnicode(raw) || json.Unmarshal(raw, &input) != nil {
+	if !decodeTokenInput(r, &input) {
 		writeError(w, &store.Error{Code: "bad_request", Message: "invalid JSON request"})
 		return
 	}
@@ -187,6 +187,31 @@ func (h *Hub) issueHostToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"name": input.Name, "host_id": input.HostID, "token": token})
+}
+
+func (h *Hub) setObservationHost(w http.ResponseWriter, r *http.Request) {
+	if !h.ownerOnly(w, r) {
+		return
+	}
+	var input struct {
+		HostID json.RawMessage `json:"host_id"`
+	}
+	var host *string
+	if !decodeTokenInput(r, &input) || json.Unmarshal(input.HostID, &host) != nil {
+		writeError(w, &store.Error{Code: "bad_request", Message: "host_id must be a host ID or null"})
+		return
+	}
+	name := r.PathValue("name")
+	if err := h.store.SetObservationHost(r.Context(), name, host); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"name": name, "observation_host_id": host})
+}
+
+func decodeTokenInput(r *http.Request, input any) bool {
+	raw, err := io.ReadAll(r.Body)
+	return err == nil && validJSONUnicode(raw) && json.Unmarshal(raw, input) == nil
 }
 
 // Registration and revocation share a lock; checking the original digest also
