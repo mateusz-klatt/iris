@@ -305,14 +305,17 @@ and startup mode for omitted flags. The explicit `--require-host-tokens`
 option chooses whether the managed command passes the serve flag. The saved
 database mode and the deployment marker still take effect at hub startup.
 Loopback setup previews the same owner path, database and mode it installs.
-The client profile keeps its configured token path. Lifecycle commands accept
-an explicit startup mode only when it matches the saved mode. To recover
-malformed settings or retry a failed settings publication, supply `--listen`,
-`--token-file`, `--db` and an explicit `--require-host-tokens=true` or
-`--require-host-tokens=false` to `iris service install`.
-[cmd/iris/setup.go:125–182](../../cmd/iris/setup.go#L125-L182),
-[cmd/iris/service.go:47–71](../../cmd/iris/service.go#L47-L71),
-[cmd/iris/service.go:215–251](../../cmd/iris/service.go#L215-L251),
+The client profile keeps its configured token path. Setup reads the saved
+settings again under the same lock as the service writers. If they changed
+after the preview, interactive setup shows the new proposal and requires a
+fresh confirmation on the next run. Lifecycle commands accept an explicit
+startup mode only when it matches the saved mode. To recover malformed
+settings, supply `--listen`, `--token-file`, `--db` and an explicit
+`--require-host-tokens=true` or `--require-host-tokens=false` to
+`iris service install`. A failed install or publication prints the complete
+reinstall command for recovery from a partially applied service change.
+[cmd/iris/setup.go](../../cmd/iris/setup.go),
+[cmd/iris/service.go](../../cmd/iris/service.go),
 [internal/hook/antigravity_wake.go:617–642](../../internal/hook/antigravity_wake.go#L617-L642).
 
 ### Owner commands

@@ -124,7 +124,7 @@ func setup(args []string, env setupEnv) int {
 		files = append(files, list...)
 	}
 	listen, local := loopbackListen(hubURL)
-	var localService serviceSettings
+	var localService setupServicePlan
 	var serviceCommand string
 	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubURL)
 	if local {
@@ -134,7 +134,7 @@ func setup(args []string, env setupEnv) int {
 			return 1
 		}
 		localService = settings
-		serviceCommand = serveCommand(localService, layout.OS())
+		serviceCommand = serveCommand(localService.settings, layout.OS())
 		_, _ = fmt.Fprintf(env.out, "Service: %s\n", serviceCommand)
 	} else {
 		_, _ = fmt.Fprintln(env.out, "Service: remote hub, local service skipped")
@@ -166,6 +166,30 @@ func setup(args []string, env setupEnv) int {
 			return 0
 		}
 	}
+	var unlockService func()
+	if local {
+		var err error
+		unlockService, err = lockServiceSettings()
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
+			return 1
+		}
+		defer unlockService()
+		current, err := setupServiceSettings(listen, tokenFile, "")
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
+			return 1
+		}
+		if current != localService {
+			localService = current
+			serviceCommand = serveCommand(current.settings, layout.OS())
+			_, _ = fmt.Fprintf(env.out, "Service settings changed. Proposed service: %s\n", serviceCommand)
+			if !*yes {
+				_, _ = fmt.Fprintln(env.out, "Run iris setup again to review the current settings.")
+				return 1
+			}
+		}
+	}
 	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile}); err != nil {
 		_, _ = fmt.Fprintln(env.errw, err)
 		return 1
@@ -175,10 +199,11 @@ func setup(args []string, env setupEnv) int {
 	if local {
 		var err error
 		if env.installService != nil {
-			err = env.installService(localService)
+			err = env.installService(localService.settings)
 		} else {
-			err = installUserServiceSettings(context.Background(), localService)
+			err = installUserServiceSettings(context.Background(), localService.settings)
 		}
+		unlockService()
 		if err != nil {
 			serviceErr = err
 			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
@@ -224,12 +249,8 @@ func setup(args []string, env setupEnv) int {
 			_, _ = fmt.Fprintf(env.out, "%s: %s\n", name, step)
 		}
 	}
-	if serviceErr != nil {
-		if errors.Is(serviceErr, errServiceSettingsUnpublished) {
-			_, _ = fmt.Fprintln(env.out, serviceErr)
-		} else {
-			_, _ = fmt.Fprintf(env.out, "Service could not start: %v\nNext step: %s\n", serviceErr, serviceCommand)
-		}
+	if serviceErr != nil && !errors.Is(serviceErr, errServiceInstallRecovery) {
+		_, _ = fmt.Fprintf(env.out, "Service could not start: %v\nNext step: %s\n", serviceErr, serviceCommand)
 	}
 	return code
 }
@@ -242,18 +263,23 @@ var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
 
 // serveCommand shows the managed arguments in PowerShell or POSIX shell syntax.
 func serveCommand(settings serviceSettings, goos string) string {
-	args := append([]string{"iris"}, serviceServeArgs(settings)...)
+	return shellCommand(append([]string{"iris"}, serviceServeArgs(settings)...), goos)
+}
+
+func shellCommand(args []string, goos string) string {
+	quoted := make([]string, len(args))
 	for i, arg := range args {
 		if unquotedServiceArg.MatchString(arg) {
+			quoted[i] = arg
 			continue
 		}
 		escape := `'"'"'`
 		if goos == "windows" {
 			escape = "''"
 		}
-		args[i] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
 	}
-	return strings.Join(args, " ")
+	return strings.Join(quoted, " ")
 }
 
 func loopbackListen(raw string) (string, bool) {
