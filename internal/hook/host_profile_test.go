@@ -1,15 +1,20 @@
 package hook
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
@@ -87,6 +92,132 @@ func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestHookKeepsSessionProofInItsResolvedProfile(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("APPDATA", root)
+	env := func(string) string { return "" } // client.json decides the token path
+	cfg := hubclient.EnvConfig{Getenv: env}
+	defaultToken, _, err := cfg.BaseTokenPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(filepath.Dir(defaultToken), "client.json")
+	replacement := filepath.Join(filepath.Dir(configFile), "replacement.json")
+
+	type profile struct {
+		host, url, token string
+		generation       int
+	}
+	original := profile{"original-host", "https://original.example", "original-token", 3}
+	changed := profile{"changed-host", "https://changed.example", "changed-token", 1}
+	writeProfile := func(path string, p profile) fileMemory {
+		t.Helper()
+		dir := filepath.Join(root, p.host)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		token := filepath.Join(dir, "hub.token")
+		if err := os.WriteFile(token, []byte(p.token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: p.url, TokenFile: token, HostID: p.host}); err != nil {
+			t.Fatal(err)
+		}
+		mem := fileMemory{dir: filepath.Join(dir, "sessions"), now: time.Now, restrict: config.OwnerOnly}
+		mem.Remember("claude", "shell", p.generation)
+		return mem
+	}
+	oldMem, newMem := writeProfile(configFile, original), writeProfile(replacement, changed)
+
+	var configReads, requests int
+	cfg.ReadFile = func(path string) ([]byte, error) {
+		raw, err := os.ReadFile(path)
+		if path == configFile && err == nil {
+			configReads++
+			if configReads == 1 {
+				// Swap the file after the first snapshot has read its bytes and
+				// before the shell checks its generation or sends a request.
+				if err := os.Rename(replacement, configFile); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return raw, err
+	}
+	profiles := []profile{original, changed}
+	transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+		if requests >= len(profiles) {
+			t.Errorf("unexpected request %s", req.URL.Path)
+			return nil, context.Canceled
+		}
+		want := profiles[requests]
+		requests++
+		var session hubclient.SessionRequest
+		if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
+			return nil, err
+		}
+		if session.Host != want.host || session.Generation != want.generation || req.URL.String() != want.url+"/v1/shell/reconcile" || req.Header.Get("Authorization") != "Bearer "+want.token {
+			t.Errorf("request %d selected host %q, generation %d, URL %s or the wrong bearer", requests, session.Host, session.Generation, req.URL)
+		}
+		body := fmt.Sprintf(`{"session":{"execution_id":"ex_profile","generation":%d}}`, want.generation+1)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	repo := gitinfo.Repo{Worktree: t.TempDir()}
+	r := Runner{
+		ClientName: "claude", EventName: "PostToolUse", Getenv: env,
+		Hub:  &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
+		Find: func(string) (gitinfo.Repo, error) { return repo, nil },
+		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+			return map[string]string{}, nil
+		},
+		after: never, logAfter: never, shellTimeout: handTimeout,
+	}
+	runShell := func() {
+		t.Helper()
+		r.Stdin = strings.NewReader(`{"session_id":"shell","cwd":` + quote(repo.Worktree) + `,"tool_name":"Bash","tool_input":{"command":"true"}}`)
+		assertAllow(t, ClientClaude, r.Run())
+	}
+	runShell()
+	if old, new := oldMem.Recall("claude", "shell"), newMem.Recall("claude", "shell"); old != 4 || new != 1 {
+		t.Fatalf("first hook published generation %d in its original profile and %d in the replacement, want 4 and 1", old, new)
+	}
+	runShell()
+	if old, new := oldMem.Recall("claude", "shell"), newMem.Recall("claude", "shell"); old != 4 || new != 2 {
+		t.Fatalf("next hook published generation %d in the original profile and %d in the replacement, want 4 and 2", old, new)
+	}
+	if configReads != 2 || requests != 2 {
+		t.Fatalf("config reads %d, requests %d, want one of each per hook", configReads, requests)
+	}
+}
+
+func TestHookCanConsumeAnExplicitPathWakeWithoutLoadingTheProfile(t *testing.T) {
+	payload, session, prompt := queued(t)
+	env := failureEnv(t)
+	t.Setenv("IRIS_TOKEN_FILE", env("IRIS_TOKEN_FILE"))
+	mem := sessionsFor(env)
+	writeWake(t, mem, "codex", session, wakeFile(prompt, 0))
+	cfg := hubclient.EnvConfig{ReadFile: func(path string) ([]byte, error) {
+		t.Errorf("wake consumption tried to read %s", filepath.Base(path))
+		return nil, os.ErrNotExist
+	}}
+	transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+		t.Errorf("hook attempted %s after failed repo discovery", req.URL.Path)
+		return nil, context.Canceled
+	})
+	r := Runner{
+		ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(payload), Getenv: env,
+		Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
+		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, errors.New("repo discovery failed") },
+		after: never, logAfter: never,
+	}
+	assertAllow(t, ClientCodex, r.Run())
+	if got := newestAttempt(wakeOf(t, mem, session))["consumed_ms"]; got == nil {
+		t.Fatal("the wake was left unconsumed after the hook ran")
 	}
 }
 
