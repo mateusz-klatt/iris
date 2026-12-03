@@ -12,18 +12,40 @@ import (
 
 var tokenName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-// AddToken returns a fresh secret once. Only its SHA-256 digest is persisted.
-// Replacing a revoked name creates an independent credential.
+// AddToken issues an unbound credential in compatibility mode.
 func (s *Store) AddToken(ctx context.Context, name string) (string, error) {
-	if !tokenName.MatchString(name) {
-		return "", fail("bad_request", "token name must be 1-64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+	return s.addToken(ctx, name, "")
+}
+
+// AddHostToken issues a credential bound to the exact host ID.
+func (s *Store) AddHostToken(ctx context.Context, name, host string) (string, error) {
+	if !validHostID(host) {
+		return "", fail("bad_request", "A valid host ID is required.")
 	}
-	raw := make([]byte, 32)
-	_, _ = rand.Read(raw) // crypto/rand.Read never returns an error
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	digest := sha256.Sum256([]byte(token))
+	return s.addToken(ctx, name, host)
+}
+
+// addToken returns the secret only after commit. Reusing a revoked name creates
+// an independent credential with fresh usage and observation metadata.
+func (s *Store) addToken(ctx context.Context, name, host string) (string, error) {
+	var token string
 	err := s.transact(ctx, func(t *transaction) error {
-		result, err := t.exec(`INSERT INTO HostToken(name,digest,created_ms) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest,created_ms=excluded.created_ms,revoked_ms=NULL,last_used_ms=NULL,requests=0 WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMilli())
+		if host == "" && t.s.hostTokensEnforced {
+			return fail("bad_request", "A host ID is required. Use iris token add --host-id ID NAME.")
+		}
+		if !tokenName.MatchString(name) {
+			return fail("bad_request", "token name must be 1-64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+		}
+		var raw [32]byte
+		_, _ = rand.Read(raw[:]) // crypto/rand.Read never returns an error
+		token = base64.RawURLEncoding.EncodeToString(raw[:])
+		digest := sha256.Sum256([]byte(token))
+		result, err := t.exec(`INSERT INTO HostToken(name,digest,created_ms,host_id) VALUES(?,?,?,NULLIF(?,''))
+ON CONFLICT(name) DO UPDATE SET
+ digest=excluded.digest,created_ms=excluded.created_ms,host_id=excluded.host_id,
+ revoked_ms=NULL,last_used_ms=NULL,requests=0,observation_host_id=NULL,legacy_use_ms=NULL,
+ observed_mismatch_ms=NULL,denied_mismatch_ms=NULL
+WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMilli(), host)
 		if err != nil {
 			return err
 		}

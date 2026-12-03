@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -115,6 +117,7 @@ func (h *Hub) tokenRoutes() {
 		}
 		writeJSON(w, map[string]any{"name": req.Host, "token": token})
 	})
+	h.mux.HandleFunc("POST /v1/tokens/host", h.issueHostToken)
 	h.mux.HandleFunc("DELETE /v1/tokens/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
 			return
@@ -138,6 +141,27 @@ func (h *Hub) tokenRoutes() {
 		}
 		writeJSON(w, map[string]any{"revoked": r.PathValue("name")})
 	})
+}
+
+func (h *Hub) issueHostToken(w http.ResponseWriter, r *http.Request) {
+	if !h.ownerOnly(w, r) {
+		return
+	}
+	var input struct {
+		Name   string `json:"name"`
+		HostID string `json:"host_id"`
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil || !validJSONUnicode(raw) || json.Unmarshal(raw, &input) != nil {
+		writeError(w, &store.Error{Code: "bad_request", Message: "invalid JSON request"})
+		return
+	}
+	token, err := h.store.AddHostToken(r.Context(), input.Name, input.HostID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"name": input.Name, "host_id": input.HostID, "token": token})
 }
 
 // Registration and revocation share a lock; checking the original digest also
