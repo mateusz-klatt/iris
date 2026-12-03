@@ -1,0 +1,121 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { expect, it, vi } from "vitest";
+
+import { App } from "./App";
+import * as api from "./api";
+import type { MessageSearchHit } from "./api";
+import { server, threadDetail } from "./test/server";
+
+it("pages matching messages and opens the exact result without acknowledging the thread", async () => {
+  const user = userEvent.setup();
+  const reads = vi.fn();
+  const searchRequests: Array<{ q: string | null; agent: string | null; before: string | null }> = [];
+  const first: MessageSearchHit = {
+    thread_id: "ms_root",
+    message_id: "ms_root",
+    subject: "Decision first discussed",
+    snippet: "Pencilled in for Tuesday.",
+    created_at: "2026-11-06T10:05:00Z",
+  };
+  const second: MessageSearchHit = {
+    ...first,
+    message_id: "ms_approved",
+    subject: "Decision approved",
+    snippet: "Friday is final.",
+  };
+  server.use(
+    http.get("*/v1/ui/message-search", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const q = params.get("q");
+      const before = params.get("before");
+      searchRequests.push({ q, agent: params.get("agent"), before });
+      if (q === "nothing") {
+        return HttpResponse.json({ results: [] });
+      }
+      return HttpResponse.json(before === null ? { results: [first], next: "older-match" } : { results: [second] });
+    }),
+    http.get("*/v1/ui/threads/:id", () => HttpResponse.json({
+      ...threadDetail,
+      high_water_message_id: second.message_id,
+      messages: [
+        ...threadDetail.messages,
+        { ...threadDetail.messages[0], id: second.message_id, subject: second.subject, body: "Friday is final. Deploy after lunch." },
+      ],
+    })),
+    http.post("*/v1/ui/threads/:id/read/:message", () => {
+      reads();
+      return HttpResponse.json({ read: 1 });
+    }),
+  );
+  render(<App connect={() => () => {}} />);
+  const field = await screen.findByRole("searchbox", { name: "Search mail" });
+  await user.type(field, "decision");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+
+  expect(await screen.findByRole("heading", { name: "Search results" })).toBeVisible();
+  expect(screen.getByText(first.snippet)).toBeVisible();
+  expect(searchRequests).toEqual([{ q: "decision", agent: "human", before: null }]);
+  await user.click(screen.getByRole("button", { name: "Older matches" }));
+  const result = await screen.findByRole("button", { name: /Open message: Decision approved/ });
+  expect(searchRequests.at(-1)).toEqual({ q: "decision", agent: "human", before: "older-match" });
+  expect(screen.getByText(first.snippet)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
+
+  await user.click(result);
+  const exact = (await screen.findByText("Friday is final. Deploy after lunch.")).closest("article");
+  expect(exact).toHaveFocus();
+  expect(result).toHaveAttribute("aria-current", "true");
+  expect(window.location.hash).toBe("#/messages/thread/ms_root/message/ms_approved");
+  expect(reads).not.toHaveBeenCalled();
+
+  await user.click(result);
+  expect(exact).toHaveFocus();
+  expect(reads).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Back to threads" }));
+  await waitFor(() => expect(result).toHaveFocus());
+  expect(window.location.hash).toBe("#/messages");
+
+  await user.clear(field);
+  await user.type(field, "nothing");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("No matching messages.")).toBeVisible();
+  expect(screen.queryByText(first.snippet)).toBeNull();
+  expect(reads).not.toHaveBeenCalled();
+});
+
+it("ignores an older-hub fallback that arrives after the search was replaced", async () => {
+  const user = userEvent.setup();
+  const threads = vi.spyOn(api, "listThreads");
+  let resolveFirst!: (result: Response) => void;
+  const first = new Promise<Response>((resolve) => { resolveFirst = resolve; });
+  let started = false;
+  server.use(http.get("*/v1/ui/message-search", ({ request }) => {
+    if (new URL(request.url).searchParams.get("q") === "stale") {
+      started = true;
+      return first;
+    }
+    return HttpResponse.json({ results: [] });
+  }));
+  try {
+    render(<App connect={() => () => {}} />);
+    const field = await screen.findByRole("searchbox", { name: "Search mail" });
+    await user.type(field, "stale");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(started).toBe(true));
+    await user.clear(field);
+    await user.type(field, "current");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("No matching messages.")).toBeVisible();
+
+    await act(async () => {
+      resolveFirst(HttpResponse.json({ error: { code: "not_found", message: "unknown console route" } }, { status: 404 }));
+      await first;
+    });
+    expect(screen.getByText("No matching messages.")).toBeVisible();
+    expect(threads.mock.calls.some(([query]) => query.q === "stale")).toBe(false);
+  } finally {
+    threads.mockRestore();
+  }
+});

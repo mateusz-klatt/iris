@@ -10,6 +10,7 @@ import {
   readThread,
   listThreads,
   revokeClaim,
+  searchMessages,
   sendMessage,
   watchUi,
   type Agent,
@@ -18,9 +19,11 @@ import {
   type DoctorReport,
   type DoctorReports,
   type DoctorStatus,
+  type MessageSearchHit,
   type Overview,
   type ThreadDetail,
   type ThreadMessage,
+  type ThreadQuery,
   type ThreadSummary,
   type WatchFrame,
   type WatchStatus,
@@ -34,6 +37,7 @@ import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
 import { messageTargetToHash, resolveConsoleHash, routeToHash, type ConsoleRoute, type ConsoleView, type MailScope, type MessageTarget } from "./consoleRoute";
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
+import { MessageSearchResults } from "./MessageSearchResults";
 import {
   playNotificationTone,
   setSoundEnabled,
@@ -51,6 +55,17 @@ import "./console.css";
 
 // Each visit gets its own generation, shared by all of its refresh requests.
 type ThreadOpening = { id: string; generation: number; link?: MessageTarget };
+
+interface MailboxPage<Item> {
+  items: Item[];
+  next?: string;
+}
+
+type MailboxList =
+  | ({ kind: "threads" } & MailboxPage<ThreadSummary>)
+  | ({ kind: "messages" } & MailboxPage<MessageSearchHit>);
+
+const emptyMailbox: MailboxList = { kind: "threads", items: [] };
 
 interface ThreadHistory {
   accountId: string;
@@ -434,11 +449,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const participant = mailScope === "mine" && !member ? "human" : agent;
   const [query, setQuery] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
-  const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  // How many pages of threads the operator has opened under which filters, and the cursor of
-  // the page after them. Other filters show other threads, so their older pages are not open.
+  const filters = threadFilters(repositoryId, participant, query);
+  const [mailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
+  const showingMatches = mailbox.kind === "messages";
+  // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
-  const [olderCursor, setOlderCursor] = useState<string | undefined>(undefined);
   const [threadsError, setThreadsError] = useState(false);
   const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(() => {
     const link = initialRoute.kind === "allowed" ? initialRoute.route.messageTarget : undefined;
@@ -903,31 +918,62 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Every refresh walks all the pages the operator has opened, from the newest. Reloading the
     // first page alone would let a new thread push one off it into a gap that no page shows,
     // and holding the old cursors would keep stale ones (gap review A15).
-    const walk = async () => {
-      const filters = threadFilters(repositoryId, participant, query);
-      const threadPages = openedPages.filters === filters ? openedPages.pages : 1;
-      const all: ThreadSummary[] = [];
+    const walk = async <Item,>(
+      load: (params: ThreadQuery) => Promise<MailboxPage<Item> | null>,
+      keyOf: (item: Item) => string,
+    ): Promise<MailboxPage<Item> | null> => {
+      const pages = openedPages.filters === filters ? openedPages.pages : 1;
+      const items: Item[] = [];
+      const seen = new Set<string>();
       let before: string | undefined;
-      for (let page = 0; page < threadPages; page++) {
+      for (let page = 0; page < pages; page++) {
         // Background startup may finish page 0; defer further paginated requests until visible.
         if (page > 0 && document.visibilityState === "hidden") {
           return null;
         }
-        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, before, limit: 50 });
-        // A thread that got mail between two pages moves up and is listed again; keep it once.
-        all.push(...next.threads.filter((item) => !all.some((seen) => seen.id === item.id)));
+        const next = await load({ repository_id: repositoryId, agent: participant, q: query, before, limit: 50 });
+        if (next === null) {
+          return null;
+        }
+        for (const item of next.items) {
+          const key = keyOf(item);
+          if (!seen.has(key)) {
+            items.push(item);
+            seen.add(key);
+          }
+        }
         before = next.next;
         if (before === undefined || ignore) {
           break;
         }
       }
-      return { all, before };
+      return { items, next: before };
     };
-    void walk()
+    const loadMailbox = async (): Promise<MailboxList | null> => {
+      if (query.trim() !== "") {
+        let legacy = false;
+        const hits = await walk(async (params) => {
+          const page = await searchMessages(params);
+          if (page === null) {
+            legacy = true;
+            return null;
+          }
+          return { items: page.results, next: page.next };
+        }, (item) => item.message_id);
+        if (!legacy || ignore) {
+          return hits === null ? null : { kind: "messages", ...hits };
+        }
+      }
+      const threads = await walk(async (params) => {
+        const page = await listThreads(params);
+        return { items: page.threads, next: page.next };
+      }, (item) => item.id);
+      return threads === null ? null : { kind: "threads", ...threads };
+    };
+    void loadMailbox()
       .then((result) => {
         if (!ignore && result !== null) {
-          setThreads(result.all);
-          setOlderCursor(result.before);
+          setMailbox(result);
           setThreadsError(false);
         }
       })
@@ -940,7 +986,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [participant, openedPages, phase, query, repositoryId, threadRevision]);
+  }, [filters, participant, openedPages, phase, query, repositoryId, threadRevision]);
 
   // Language changes affect the suggestion, not the in-flight detail request's
   // read authorization. Read the latest translator without restarting that request.
@@ -1205,6 +1251,19 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setLoadedThread(null);
     setThreadIssue(null);
   };
+  const openSearchMessage = (hit: MessageSearchHit, trigger: HTMLButtonElement) => {
+    const target = { threadId: hit.thread_id, messageId: hit.message_id };
+    const targetHash = messageTargetToHash(target, mailScope);
+    if (window.location.hash === targetHash) {
+      linkedMessage.current?.focus();
+    } else {
+      window.history.pushState({
+        irisThread: { accountId: session.account.id, repositoryId, fromList: selectedId === null },
+      }, "", targetHash);
+    }
+    restoreLinkedThread(target, repositoryId);
+    lastThreadButton.current = trigger;
+  };
   const openMailbox = (scope: "mine" | "all") => {
     setView("messages");
     setMailScope(scope);
@@ -1330,12 +1389,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
                   <div className="mailbox-list">
-                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t("operator.threads")}</h2></div>
+                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(showingMatches ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     <div className="thread-list">
-                      {threads.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
+                      {showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId} onOpenMessage={openSearchMessage} />
+                        : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
                         <ul className="message-list">
-                          {threads.map((item) => <li key={item.id}>
+                          {mailbox.items.map((item) => <li key={item.id}>
                             <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 ? "yes" : "no"} onClick={(event) => openThread(item.id, event.currentTarget)}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
                               <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
@@ -1345,10 +1405,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           </li>)}
                         </ul>
                       )}
-                      {olderCursor !== undefined ? <button type="button" className="back-link" onClick={() => {
-                        const filters = threadFilters(repositoryId, participant, query);
+                      {mailbox.next !== undefined ? <button type="button" className="back-link" onClick={() => {
                         setOpenedPages((opened) => ({ filters, pages: opened.filters === filters ? opened.pages + 1 : 2 }));
-                      }}>{t("operator.olderThreads")}</button> : null}
+                      }}>{t(showingMatches ? "operator.olderMessageResults" : "operator.olderThreads")}</button> : null}
                     </div>
                   </div>
                   {selectedId === null ? <div className="thread-empty"><h2>{t("console.selectThread")}</h2><p>{t("console.selectHint")}</p></div> : (

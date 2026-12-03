@@ -94,7 +94,7 @@ it("keeps the same conversation's drafts separate in each repository view and th
   first = await open(user, "Rollout check");
   expect(first.getByRole("textbox", { name: "Message" })).toHaveValue("");
   await user.type(first.getByRole("textbox", { name: "Message" }), "Other repository reply");
-  await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "Rollout");
+  await user.type(screen.getByRole("searchbox", { name: "Search mail" }), "Rollout");
   await user.click(screen.getByRole("button", { name: "Search" }));
   first = await open(user, "Rollout check");
   expect(first.getByRole("textbox", { name: "Message" })).toHaveValue("Other repository reply");

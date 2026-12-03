@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, getDeliveryProblems, getDoctor, listThreads, readThread, revokeClaim, setConsoleCsrf, watchUi, type WatchFrame } from "./api";
+import { ApiError, getDeliveryProblems, getDoctor, listThreads, readThread, revokeClaim, searchMessages, setConsoleCsrf, watchUi, type WatchFrame } from "./api";
 import { server } from "./test/server";
 import { http, HttpResponse } from "msw";
 
@@ -49,6 +49,67 @@ describe("thread acknowledgement", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(readThread("ms_first", "", "")).rejects.toMatchObject({ status: 400 });
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("message search", () => {
+  it("requests one page with the current account and the exact search filters", async () => {
+    setConsoleCsrf("search-account-csrf");
+    const query = { repository_id: "rp_iris", agent: "ag_claude", q: "retry & rollback?", before: "long+cursor=", limit: 50 };
+    const page = {
+      results: [{ message_id: "ms_hit", thread_id: "ms_root", subject: "Rollout check", snippet: "Retry only after rollback.", created_at: "2026-11-06T10:05:00Z" }],
+      next: "older-results",
+    };
+    server.use(http.get("*/v1/ui/message-search", ({ request }) => {
+      expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ ...query, limit: "50" });
+      expect(request.headers.get("X-Iris-CSRF")).toBe("search-account-csrf");
+      return HttpResponse.json(page);
+    }));
+
+    await expect(searchMessages(query)).resolves.toEqual(page);
+  });
+
+  it("returns null for the older console's structured route miss", async () => {
+    await expect(searchMessages({ q: "rollout" })).resolves.toBeNull();
+  });
+
+  it.each([
+    JSON.stringify({ error: { code: "not_found", message: "unknown repository" } }),
+    JSON.stringify({ error: { code: "forbidden", message: "unknown console route" } }),
+    "unknown console route",
+  ])("returns an error when the 404 is not a console route miss (%s)", async (body) => {
+    server.use(http.get("*/v1/ui/message-search", () => new HttpResponse(body, { status: 404 })));
+    await expect(searchMessages({ q: "rollout" })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("requests sign-out when the matching account is refused", async () => {
+    setConsoleCsrf("search-account-csrf");
+    const unauthorized = vi.fn();
+    window.addEventListener("iris:unauthorized", unauthorized);
+    server.use(http.get("*/v1/ui/message-search", () => new HttpResponse(null, { status: 401 })));
+    try {
+      await expect(searchMessages({ q: "rollout" })).rejects.toMatchObject({ status: 401 });
+      expect(unauthorized).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("iris:unauthorized", unauthorized);
+    }
+  });
+
+  it.each([
+    { status: 200, body: { results: [] } },
+    { status: 404, body: { error: { code: "not_found", message: "unknown console route" } } },
+  ])("discards search results or compatibility status from a previous account ($status)", async ({ status, body }) => {
+    setConsoleCsrf("search-first-account");
+    let finish!: () => void;
+    const response = new Response(null, { status });
+    response.json = vi.fn(() => new Promise((resolve) => { finish = () => resolve(body); }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    const pending = searchMessages({ q: "rollout" }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(response.json).toHaveBeenCalledOnce());
+    setConsoleCsrf("search-next-account");
+    finish();
+    expect(await pending).toMatchObject({ name: "AbortError" });
   });
 });
 

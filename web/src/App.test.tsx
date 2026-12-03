@@ -404,7 +404,7 @@ describe("Iris operator console", () => {
 
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
     await screen.findByText("Choose a conversation");
-    await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "missing");
+    await user.type(screen.getByRole("searchbox", { name: "Search mail" }), "missing");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("No threads in this view.")).toBeVisible();
   }, 20000);
@@ -1364,7 +1364,7 @@ describe("Iris operator console", () => {
     });
     await showSession();
     expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
-    const search = screen.getByRole("searchbox", { name: "Search threads" });
+    const search = screen.getByRole("searchbox", { name: "Search mail" });
     await user.type(search, "stale");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(staleStarted).toBe(true));
@@ -1402,7 +1402,7 @@ describe("Iris operator console", () => {
       return threadsPage;
     });
     await showSession();
-    const search = screen.getByRole("searchbox", { name: "Search threads" });
+    const search = screen.getByRole("searchbox", { name: "Search mail" });
     await user.type(search, "stale");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(staleStarted).toBe(true));
