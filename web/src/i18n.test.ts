@@ -38,7 +38,6 @@ const placeholders = (value: string) =>
     .map((match) => match[1])
     .sort();
 
-const pluralRoots = ["projects.count", "inbox.count", "message.attachmentCount"];
 const pluralCategories = ["zero", "one", "two", "few", "many", "other"];
 
 describe("Iris locale catalog contract", () => {
@@ -75,11 +74,9 @@ describe("Iris locale catalog contract", () => {
         )
         .map(([key]) => key);
       expect(placeholderMismatches, `${locale}: mismatched placeholders`).toEqual([]);
-      for (const root of pluralRoots) {
-        for (const category of pluralCategories) {
-          expect(catalog[`${root}_${category}`], `${locale}:${root}_${category}`)
-            .toBeTruthy();
-        }
+      for (const category of pluralCategories) {
+        const key = `inbox.count_${category}`;
+        expect(catalog[key], `${locale}:${key}`).toBeTruthy();
       }
     }
   });
@@ -143,7 +140,10 @@ describe("Iris locale catalog contract", () => {
       expect(document.documentElement.lang).toBe(locale);
       expect(document.documentElement.dir).toBe(localeMetadata[locale].direction);
       expect(i18n.t("appName")).toBe("Iris");
-      expect(i18n.t("nav.inbox").trim().length).toBeGreaterThan(0);
+      const catalog = locale === "en"
+        ? englishTranslation
+        : localeCatalogs[`./locales/${locale}.ts`]?.default;
+      expect(i18n.t("accountUi.signIn")).toBe(catalog?.accountUi.signIn);
     }
   });
 

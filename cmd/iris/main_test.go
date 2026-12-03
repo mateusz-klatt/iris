@@ -32,6 +32,13 @@ func TestMain(m *testing.M) {
 		restore()
 		os.Exit(code)
 	}
+	// Client-specific paths bypass the temporary home. Subprocess fixtures
+	// above still inherit any explicit overrides set by the parent test.
+	for _, key := range []string{"CODEX_HOME", "COPILOT_HOME", "GROK_HOME", "KIMI_CODE_HOME", "IRIS_STATE_DIR"} {
+		if err := os.Unsetenv(key); err != nil {
+			panic(err)
+		}
+	}
 	dir, err := os.MkdirTemp("", "iris-test-home")
 	if err != nil {
 		panic(err)

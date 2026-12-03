@@ -2,7 +2,12 @@
 
 ## Release and hub
 
-- **The latest release is [v0.1.8](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.8).** It
+- Get the current binary and image details from the [latest Iris release](https://github.com/mateusz-klatt/iris/releases/latest).
+- **Verified v0.1.19 release.** [v0.1.19](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.19)
+  was published on 2026-12-02 at `ab609a3e8d3302b656d73a9a3920e889eb6b134f`.
+  [Release workflow 46933915685](https://github.com/mateusz-klatt/iris/actions/runs/46933915685)
+  passed, including Windows signature verification and signed image publication.
+- **Earlier release evidence.** [v0.1.8](https://github.com/mateusz-klatt/iris/releases/tag/v0.1.8)
   was tagged at `bf399cad53386c421b1a071abf8909df0f449a9b` and published on 2026-11-21 from release
   workflow [44917636147](https://github.com/mateusz-klatt/iris/actions/runs/44917636147). Its
   assets, checksums, signatures, provenance and image were verified on the draft before it was
@@ -31,17 +36,26 @@ session. A print-mode, exec or protocol-server run gets no request.
 | Client | Wake | Where it is described |
 |---|---|---|
 | Claude Code | On by default | the plugin's `iris watch` monitor |
-| Codex | On by default, after a positive native idle check | [codex-wake.md](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
-| Grok | On by default. Idle wake through the monitor was measured on 2026-11-27 in a live interactive session with Grok 1.0.92 and Iris 0.1.17 on macOS (Intel). Linux and Windows remain unmeasured. | [Batch B](#measured-behaviour), [grok-wake.md](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
+| Codex | On by default, after a positive native idle check. A real Iris delivery woke the same idle thread on Windows, WSL and macOS with Iris v0.1.19. | [codex-wake.md](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
+| Grok (standalone) | On by default. Idle wake through the monitor was measured on 2026-11-27 in a live interactive session with Grok 1.0.92 and Iris 0.1.17 on macOS (Intel). Linux and Windows remain unmeasured. | [Batch B](#measured-behaviour), [grok-wake.md](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
+| Grok Build (unified) | Doctor recognizes the unified launcher. Hook, MCP and wake support remain open in [#512](https://github.com/mateusz-klatt/iris/issues/512). | [ADR 042](adr/042-unified-grok-build-cursor-cli.md) |
 | Antigravity | On by default; whether agy asks before each arming depends on its permission mode | [antigravity-wake.md](antigravity-wake.md), [ADR 028](adr/028-antigravity-idle-wake.md) |
 | Copilot | On only when Copilot CLI's experimental mode is enabled | [copilot-wake.md](copilot-wake.md), [ADR 024](adr/024-copilot-extension-wake.md) |
 | Kimi | On by default on Linux, where its native acceptance passed with Kimi 2.6.1; off on macOS and Windows until theirs. In Kimi's default Ask mode every arming and every Iris call in a woken turn waits for approval, unless the user approves them for the session. | [kimi-wake.md](kimi-wake.md), [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
-| Cursor | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux under WSL with Cursor `2026.11.13-eacade1`. The `2026.11.22` launcher still needs a Linux rerun. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
+| Cursor (legacy) | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux under WSL with Cursor `2026.11.13-eacade1`. The `2026.11.22` launcher still needs a Linux rerun. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
 
-The Codex default rests on ADR 023's gate. The earlier
+The Codex default rests on [ADR 023](adr/023-default-codex-wake-after-idle-check.md). On
+2026-12-02 the fleet observed real Iris deliveries wake already-idle threads on signed Iris
+v0.1.19 with Codex 0.173.0 on native Windows, WSL and Intel macOS. Their logs recorded the
+prior turn's completion, the start of queue submission, a new turn in the same thread, and
+consumption of the matching marker. The new turn started 200 ms after queue submission began
+on Windows, 337 ms on WSL, and 158 ms on macOS. The WSL and macOS records also confirm an inbox
+fetch in the new turn. The WSL record confirms acknowledgement.
+
+These are individual live observations for those installations. The earlier
 [acceptance record](research/clients/codex-iris-idle-wake-2026-11-12.md) measured the original
-opt-in runner, so it does not validate the new gate or defaults on every platform. Further native
-and cost claims must name their own evidence; implementing a policy is not a new measurement.
+opt-in runner. Overall wake cost and the other clients' platform coverage still need their own
+measurements.
 
 [#511](https://github.com/mateusz-klatt/iris/issues/511) reported fleet-wide lease losses and
 stop/resume wakes under hub load. The fix bounds accepted renewals independently of client
