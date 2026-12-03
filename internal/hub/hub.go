@@ -463,6 +463,9 @@ func (h *Hub) admitWatch(r *http.Request, req *store.Request, protocols []string
 	if _, err := h.call(a.principal.machineContext(r.Context()), "validate", *req); err != nil {
 		return a, err
 	}
+	if a.ticketKey != "" && !selected.expires.After(h.now()) {
+		return a, errWakeCredential
+	}
 	// Only an authorized actor can consume a ticket or reserve a monitor slot.
 	if req.ConsumerID == "iris-watch" && h.monitors[req.ExecutionID] {
 		return a, &store.Error{Code: "conflict", Message: "Execution already has a monitor"}
