@@ -98,9 +98,9 @@ func TestHostTokenMarkerWindowsFlushFailureRollsBackStartup(t *testing.T) {
 	syncHostTokenMarkerFile = func(*os.File) error { return want }
 	s, err = Open(path, nil)
 	if err != nil {
-		t.Fatalf("startup reopened the marker for writing after SQLite committed enforcement: %v", err)
+		t.Fatalf("startup repeated the marker flush after SQLite committed enforcement: %v", err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	if !s.HostTokensEnforced() {
 		t.Fatal("startup lost committed enforcement")
 	}
