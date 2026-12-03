@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -80,6 +80,13 @@ func saveServiceSettings(settings serviceSettings) error {
 	defer func() { _ = os.Remove(staged) }()
 	return publishServiceSettings(staged, path)
 }
+
+type testServiceInstaller struct {
+	scriptedService
+	install func() error
+}
+
+func (s testServiceInstaller) Install(context.Context) error { return s.install() }
 
 func flagValue(argv []string, name string) string {
 	for i, arg := range argv {
@@ -198,10 +205,10 @@ func TestServiceSetupKeepsTheInstalledOwnerCredential(t *testing.T) {
 	}
 	clientToken := filepath.Join(dir, "hub.token")
 	resolved, err := setupServiceSettings("", clientToken, "")
-	if err != nil || resolved != saved {
+	if err != nil || resolved.settings != saved || resolved.saved != saved || !resolved.installed {
 		t.Fatalf("setup resolved %+v, %v, want %+v", resolved, err, saved)
 	}
-	if err := installUserServiceSettings(t.Context(), resolved); err != nil {
+	if err := installUserServiceSettings(t.Context(), resolved.settings); err != nil {
 		t.Fatal(err)
 	}
 	if flagValue(*argv, "--token-file") != saved.TokenFile || !slices.Contains(*argv, "--require-host-tokens") {
@@ -232,7 +239,7 @@ func TestServiceSetupKeepsTheLegacyDefaultOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstSetup, err := setupServiceSettings("", clientToken, "")
-	if err != nil || firstSetup.TokenFile != clientToken {
+	if err != nil || firstSetup.settings.TokenFile != clientToken || firstSetup.installed {
 		t.Fatalf("first setup resolved %+v, %v", firstSetup, err)
 	}
 	if err := saveServiceSettings(serviceSettings{}); err != nil {
@@ -241,10 +248,10 @@ func TestServiceSetupKeepsTheLegacyDefaultOwner(t *testing.T) {
 
 	settings, err := setupServiceSettings("", clientToken, "")
 	want := serviceSettings{Listen: cfg.Listen, TokenFile: cfg.TokenFile, Database: cfg.Database}
-	if err != nil || settings != want {
+	if err != nil || settings.settings != want || !settings.installed {
 		t.Fatalf("legacy service resolved %+v, %v, want %+v", settings, err, want)
 	}
-	if err := installUserServiceSettings(t.Context(), settings); err != nil {
+	if err := installUserServiceSettings(t.Context(), settings.settings); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal((*argv)[1:], serviceServeArgs(want)) {
@@ -252,6 +259,30 @@ func TestServiceSetupKeepsTheLegacyDefaultOwner(t *testing.T) {
 	}
 	if got, err := loadServiceSettings(); err != nil || got != want {
 		t.Fatalf("legacy defaults were not saved explicitly: %+v, %v", got, err)
+	}
+}
+
+func TestServiceSetupPlanTracksSavedListenBehindAnOverride(t *testing.T) {
+	serviceSandbox(t)
+	const plannedListen = "127.0.0.1:9993"
+	saved := serviceSettings{Listen: "127.0.0.1:9992", RequireHostTokens: true}
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+	before, err := setupServiceSettings(plannedListen, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Listen = "127.0.0.1:9991"
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+	after, err := setupServiceSettings(plannedListen, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.settings != after.settings || before == after || after.saved != saved {
+		t.Fatalf("the setup plan hid a saved listen change: %+v -> %+v", before, after)
 	}
 }
 
@@ -337,6 +368,58 @@ func TestServiceLifecycleRequiresTheSavedEnforcementMode(t *testing.T) {
 	}
 }
 
+func TestServiceMutationsDoNotReachTheManagerWhenSettingsLockFails(t *testing.T) {
+	argv := serviceSandbox(t)
+	path, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := serviceSettings{RequireHostTokens: true}
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"install", "start", "stop", "uninstall"} {
+		_, stderr := capture(t, func() {
+			if code := runService([]string{verb}); code != 1 {
+				t.Fatal(verb, code)
+			}
+		})
+		if *argv != nil || !strings.Contains(stderr, "lock service settings") {
+			t.Fatalf("%s reached the manager or lost the lock error: %v, %s", verb, *argv, stderr)
+		}
+	}
+	if got, err := loadServiceSettings(); err != nil || got != saved {
+		t.Fatalf("lock refusal changed settings: %+v, %v", got, err)
+	}
+	capture(t, func() {
+		if code := runService([]string{"status"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if !slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("read-only status did not use the saved mode: %v", *argv)
+	}
+}
+
+func TestServiceStatusDoesNotCreateConfiguration(t *testing.T) {
+	serviceSandbox(t)
+	path, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() {
+		if code := runService([]string{"status"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("status created a configuration directory: %v", err)
+	}
+}
+
 func TestServiceSettingsStageFailurePreservesExistingFile(t *testing.T) {
 	for _, failure := range []string{"create", "write"} {
 		t.Run(failure, func(t *testing.T) {
@@ -413,22 +496,80 @@ func TestServiceSettingsPublishFailureProvidesExactRecovery(t *testing.T) {
 	next := settings
 	next.TokenFile = filepath.Join(dir, "new owner.token")
 	installErr := installUserServiceSettings(t.Context(), next)
-	if !errors.Is(installErr, errServiceSettingsUnpublished) || !errors.Is(installErr, os.ErrPermission) {
+	if !errors.Is(installErr, errServiceInstallRecovery) || !errors.Is(installErr, errServiceSettingsUnpublished) ||
+		!errors.Is(installErr, os.ErrPermission) {
 		t.Fatalf("publication failure lost its category or cause: %v", installErr)
 	}
 	if flagValue(*argv, "--token-file") != next.TokenFile || stagedPath == "" {
 		t.Fatalf("the manager did not reach publication with the requested owner: %v", *argv)
 	}
-	for _, expected := range []string{"iris service install", strconv.Quote(next.Listen), strconv.Quote(next.TokenFile), strconv.Quote(next.Database), "--require-host-tokens=true"} {
-		if !strings.Contains(installErr.Error(), expected) {
-			t.Fatalf("publication failure did not name %q for the retry: %s", expected, installErr)
-		}
+	retry := []string{"iris", "service", "install", "--listen", next.Listen, "--token-file", next.TokenFile,
+		"--db", next.Database, "--require-host-tokens=true"}
+	if !strings.HasSuffix(installErr.Error(), "\nRetry with "+shellCommand(retry, runtime.GOOS)) {
+		t.Fatalf("publication failure omitted the exact retry: %s", installErr)
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
 		t.Fatalf("failed publication changed preserved bytes: %q, %v", after, err)
 	}
 	if _, err := os.Stat(stagedPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed publication left its staging file: %v", err)
+	}
+}
+
+func TestServiceManagerPartialFailureQuotesCompleteRetry(t *testing.T) {
+	serviceSandbox(t)
+	dir := t.TempDir()
+	saved := serviceSettings{
+		Listen: "127.0.0.1:9995", TokenFile: filepath.Join(dir, "owner.token"),
+		Database: filepath.Join(dir, "managed.db"), RequireHostTokens: true,
+	}
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+	next := serviceSettings{
+		Listen: "127.0.0.1:9994", TokenFile: filepath.Join(dir, "owner's $HOME & next.token"),
+		Database: filepath.Join(dir, "my db.sqlite"),
+	}
+	mgrErr := errors.New("registered the service but readiness failed")
+	var attempted [][]string
+	hostService = func(_, _ string, argv []string) service.Manager {
+		return testServiceInstaller{install: func() error {
+			attempted = append(attempted, slices.Clone(argv[1:]))
+			if len(attempted) == 1 {
+				return mgrErr
+			}
+			return nil
+		}}
+	}
+
+	installErr := installUserServiceSettings(t.Context(), next)
+	if !errors.Is(installErr, errServiceInstallRecovery) || !errors.Is(installErr, mgrErr) ||
+		errors.Is(installErr, errServiceSettingsUnpublished) {
+		t.Fatalf("partial manager failure lost its category or cause: %v", installErr)
+	}
+	retry := []string{"iris", "service", "install", "--listen", next.Listen, "--token-file", next.TokenFile,
+		"--db", next.Database, "--require-host-tokens=false"}
+	quotedBase := `owner'"'"'s $HOME & next.token`
+	if runtime.GOOS == "windows" {
+		quotedBase = "owner''s $HOME & next.token"
+	}
+	message := installErr.Error()
+	if !strings.HasSuffix(message, "\nRetry with "+shellCommand(retry, runtime.GOOS)) || !strings.Contains(message, quotedBase) {
+		t.Fatalf("partial manager failure returned an unsafe or incomplete retry: %s", message)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != saved {
+		t.Fatalf("partial manager failure changed previous settings: %+v, %v", got, err)
+	}
+	capture(t, func() {
+		if code := runService(retry[2:]); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if len(attempted) != 2 || !slices.Equal(attempted[0], attempted[1]) || !slices.Equal(attempted[1], serviceServeArgs(next)) {
+		t.Fatalf("explicit retry did not reconstruct the attempted command: %v", attempted)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != next {
+		t.Fatalf("retry saved %+v, %v, want %+v", got, err, next)
 	}
 }
 

@@ -443,16 +443,137 @@ func TestSetupReportsTheManagedRecoveryWhenServiceSettingsPublicationFails(t *te
 		tokenFile: filepath.Join(t.TempDir(), "client.token"),
 		detect:    func(func(string) (string, error)) []string { return nil },
 		installService: func(serviceSettings) error {
-			return fmt.Errorf("%w\nRetry iris service install with these settings", errServiceSettingsUnpublished)
+			return fmt.Errorf("%w\nRetry with iris service install using these settings", errServiceInstallRecovery)
 		},
 		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
 			return doctor.Result{HubUp: true, TokenOK: true}, nil
 		},
 	})
 	printed := out.String()
-	if code != 1 || !strings.Contains(printed, "Retry iris service install") ||
+	if code != 1 || !strings.Contains(printed, "Retry with iris service install") ||
 		strings.Contains(printed, "Next step: iris serve") || strings.Contains(printed, "Service could not start") {
 		t.Fatalf("setup reported the wrong recovery: %d %s", code, printed)
+	}
+}
+
+type setupPreviewWriter struct {
+	io.Writer
+	onPreview func()
+}
+
+func (w setupPreviewWriter) Write(data []byte) (int, error) {
+	if bytes.HasPrefix(data, []byte("Service: iris serve ")) {
+		w.onPreview()
+	}
+	return w.Writer.Write(data)
+}
+
+func TestSetupRechecksTheServiceSettingsAfterPreview(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		yes        bool
+		listenOnly bool
+		corrupt    bool
+	}{
+		{name: "interactive"},
+		{name: "unattended", yes: true},
+		{name: "saved listen changed", listenOnly: true},
+		{name: "invalidated during review", corrupt: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			serviceSandbox(t)
+			dir := t.TempDir()
+			current := serviceSettings{
+				Listen: "127.0.0.1:9983", TokenFile: filepath.Join(dir, "new-owner.token"),
+				Database: filepath.Join(dir, "new.db"), RequireHostTokens: true,
+			}
+			next := current
+			if test.listenOnly {
+				if err := saveServiceSettings(current); err != nil {
+					t.Fatal(err)
+				}
+				next.Listen = "127.0.0.1:9984"
+			}
+			tokenPath := filepath.Join(dir, "client.token")
+			getenv := func(string) string { return "" }
+			clientEnv := hubclient.EnvConfig{Getenv: getenv, DefaultTokenFile: tokenPath}
+			configFile := clientEnv.Load().ConfigFile
+			var out bytes.Buffer
+			args := []string{"--hub", "http://" + current.Listen}
+			if test.yes {
+				args = append(args, "--yes")
+			}
+			var installed serviceSettings
+			code := setup(args, setupEnv{
+				in: strings.NewReader("y\n"), errw: &out, getenv: getenv, tokenFile: tokenPath,
+				out: setupPreviewWriter{Writer: &out, onPreview: func() {
+					if err := saveServiceSettings(next); err != nil {
+						t.Fatal(err)
+					}
+					if test.corrupt {
+						filename, err := serviceSettingsPath()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(filename, []byte(`{"broken"`), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}},
+				detect: func(func(string) (string, error)) []string { return nil },
+				installService: func(settings serviceSettings) error {
+					installed = settings
+					return nil
+				},
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+			})
+			want := "Proposed service: " + serveCommand(current, runtime.GOOS)
+			if test.corrupt {
+				want = errMalformedServiceSettings.Error()
+			}
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("setup did not explain changed settings: %s", out.String())
+			}
+			if test.yes {
+				if code != 0 || installed != current {
+					t.Fatalf("setup installed %+v (%d): %s", installed, code, out.String())
+				}
+				return
+			}
+			if code != 1 || installed != (serviceSettings{}) ||
+				(!test.corrupt && !strings.Contains(out.String(), "Run iris setup again")) {
+				t.Fatalf("setup reused a stale confirmation: %d %s", code, out.String())
+			}
+			if _, err := os.Stat(configFile); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("setup wrote its client profile: %v", err)
+			}
+		})
+	}
+}
+
+func TestSetupRefusesAnUnavailableServiceLock(t *testing.T) {
+	serviceSandbox(t)
+	filename, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filename+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := setup([]string{"--yes", "--hub", "http://127.0.0.1:7878"}, setupEnv{
+		out: &out, errw: &out, getenv: func(string) string { return "" },
+		tokenFile: filepath.Join(t.TempDir(), "client.token"),
+		detect:    func(func(string) (string, error)) []string { return nil },
+		installService: func(serviceSettings) error {
+			t.Fatal("setup tried to install without the settings lock")
+			return nil
+		},
+	})
+	if code != 1 || !strings.Contains(out.String(), "service.json.lock") {
+		t.Fatalf("setup failed to report the service lock: %d %s", code, out.String())
 	}
 }
 

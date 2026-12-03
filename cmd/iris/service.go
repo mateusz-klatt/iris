@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/service"
@@ -22,6 +24,7 @@ var absPath = filepath.Abs
 
 var (
 	errMalformedServiceSettings   = errors.New("invalid service settings")
+	errServiceInstallRecovery     = errors.New("managed service install needs a retry")
 	errServiceSettingsUnpublished = errors.New("service installed but its settings could not be published")
 	createServiceSettingsTemp     = os.CreateTemp
 	publishServiceSettings        = os.Rename
@@ -48,6 +51,14 @@ func runService(args []string) int {
 	})
 	install := args[0] == "install"
 	completeInstall := install && modeSpecified && *listen != "" && *token != "" && *db != ""
+	if args[0] != "status" {
+		unlock, err := lockServiceSettings()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer unlock()
+	}
 	saved, err := loadServiceSettings()
 	if err != nil && !(completeInstall && errors.Is(err, errMalformedServiceSettings)) {
 		fmt.Fprintln(os.Stderr, err)
@@ -150,6 +161,18 @@ func serviceSettingsPath() (string, error) {
 	return filepath.Join(filepath.Dir(cfg.TokenFile), "service.json"), nil
 }
 
+func lockServiceSettings() (func(), error) {
+	path, err := serviceSettingsPath()
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := service.LockConfiguration(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock service settings: %w", err)
+	}
+	return unlock, nil
+}
+
 func loadServiceSettings() (serviceSettings, error) {
 	saved, _, err := readServiceSettings()
 	return saved, err
@@ -211,23 +234,34 @@ func removeServiceSettings() error {
 	return err
 }
 
-// setupServiceSettings uses the client credential path for a first compatibility
-// install. A saved empty token_file names the legacy service's default owner file.
-func setupServiceSettings(listen, clientTokenFile, database string) (serviceSettings, error) {
-	saved, installed, err := readServiceSettings()
-	if err != nil {
-		return serviceSettings{}, err
-	}
-	if !installed {
-		saved.TokenFile = clientTokenFile
-	}
-	saved.Listen = first(listen, saved.Listen)
-	saved.Database = first(database, saved.Database)
-	return effectiveServiceSettings(saved)
+type setupServicePlan struct {
+	settings  serviceSettings
+	saved     serviceSettings
+	installed bool
 }
 
-// installUserServiceSettings installs the resolved command and publishes its
-// settings only after the manager succeeds.
+// setupServiceSettings retains the saved snapshot for confirmation-time
+// comparison. A saved empty token_file names the legacy service's default owner file.
+func setupServiceSettings(listen, clientTokenFile, database string) (setupServicePlan, error) {
+	saved, installed, err := readServiceSettings()
+	if err != nil {
+		return setupServicePlan{}, err
+	}
+	settings := saved
+	if !installed {
+		settings.TokenFile = clientTokenFile
+	}
+	settings.Listen = first(listen, saved.Listen)
+	settings.Database = first(database, saved.Database)
+	settings, err = effectiveServiceSettings(settings)
+	if err != nil {
+		return setupServicePlan{}, err
+	}
+	return setupServicePlan{settings: settings, saved: saved, installed: installed}, nil
+}
+
+// installUserServiceSettings takes a resolved command while the caller holds
+// the settings lock. Publication follows a successful manager install.
 func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
 	path, staged, err := stageServiceSettings(settings)
 	if err != nil {
@@ -239,14 +273,18 @@ func installUserServiceSettings(ctx context.Context, settings serviceSettings) e
 		return err
 	}
 	if err = mgr.Install(ctx); err != nil {
-		return err
+		return serviceInstallRecovery(settings, err)
 	}
 	if err := publishServiceSettings(staged, path); err != nil {
-		return fmt.Errorf("%w: %w\n"+
-			"Retry iris service install with --listen %q, --token-file %q, --db %q and --require-host-tokens=%t",
-			errServiceSettingsUnpublished, err, settings.Listen, settings.TokenFile, settings.Database, settings.RequireHostTokens)
+		return serviceInstallRecovery(settings, fmt.Errorf("%w: %w", errServiceSettingsUnpublished, err))
 	}
 	return nil
+}
+
+func serviceInstallRecovery(settings serviceSettings, err error) error {
+	args := []string{"iris", "service", "install", "--listen", settings.Listen, "--token-file", settings.TokenFile,
+		"--db", settings.Database, "--require-host-tokens=" + strconv.FormatBool(settings.RequireHostTokens)}
+	return fmt.Errorf("%w: %w\nRetry with %s", errServiceInstallRecovery, err, shellCommand(args, runtime.GOOS))
 }
 
 func first(a, b string) string {
