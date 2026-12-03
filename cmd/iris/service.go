@@ -60,7 +60,7 @@ func runService(args []string) int {
 		defer unlock()
 	}
 	saved, err := loadServiceSettings()
-	if err != nil && !(completeInstall && errors.Is(err, errMalformedServiceSettings)) {
+	if err != nil && (!completeInstall || !errors.Is(err, errMalformedServiceSettings)) {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
