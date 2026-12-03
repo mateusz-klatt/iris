@@ -156,6 +156,7 @@ it("retries a failed conversation and returns keyboard focus to its list row", a
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/messages"));
   expect(row).toHaveFocus();
   expect(screen.getByText("Choose a conversation")).toBeVisible();
 });
@@ -442,7 +443,7 @@ it("defers a hidden open under StrictMode until visible and cancels it on Back",
   expect(reads()).toHaveLength(0);
 
   await user.click(screen.getByRole("button", { name: "Back to threads" }));
-  expect(screen.getByText("Choose a conversation")).toBeVisible();
+  expect(await screen.findByText("Choose a conversation")).toBeVisible();
   changeVisibility("visible");
   expect(reads()).toHaveLength(0);
 
@@ -891,13 +892,14 @@ describe("console view URL routing", () => {
     readCalls = 0;
     render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("heading", { name: "All activity" })).toBeVisible();
-    expect(await screen.findByRole("article", { name: "Rollout check" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
     expect(detailCalls).toBe(1);
     expect(readCalls).toBe(0);
 
     window.history.back();
     await hashIs("#/activity");
     expect(await screen.findByText("Choose a conversation")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
     expect(readCalls).toBe(0);
   });
 
@@ -938,6 +940,49 @@ describe("console view URL routing", () => {
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
     await hashIs("#/messages");
     expect(screen.getByText("Choose a conversation")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+  });
+
+  it("restores a member's repository and reply draft when Back returns to a thread opened from the list", async () => {
+    const user = userEvent.setup();
+    const scopes: Array<string | null> = [];
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        ...operatorSession,
+        account: { ...operatorSession.account, id: "ca_member", role: "member" },
+      })),
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [
+          { ...sessionOverview.repositories[0]!, console_access: "rw" },
+          { id: "rp_other", name: "other", aliases: [], console_access: "rw" },
+        ],
+      })),
+      http.get("*/v1/ui/threads/:id", ({ request }) => {
+        scopes.push(new URL(request.url).searchParams.get("repository_id"));
+        return HttpResponse.json(threadDetail);
+      }),
+    );
+    render(<App connect={() => () => {}} />);
+    const repository = await screen.findByRole("combobox", { name: "Repository" });
+    await user.selectOptions(repository, "rp_iris");
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Draft from Iris");
+    expect(scopes).toEqual(["rp_iris"]);
+    await user.click(screen.getByRole("button", { name: /^Fleet/ }));
+    await hashIs("#/fleet");
+
+    window.history.back();
+    await hashIs("#/messages/thread/ms_root");
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Draft from Iris");
+    expect(repository).toHaveValue("rp_iris");
+    expect(scopes).toEqual(["rp_iris", "rp_iris"]);
+
+    await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await hashIs("#/messages");
+    expect(screen.getByText("Choose a conversation")).toBeVisible();
+    expect(repository).toHaveValue("rp_iris");
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
   });
 
   it.each([404, 200])("uses the same unavailable state for a missing thread or hidden reply (status %d)", async (status) => {
@@ -951,7 +996,7 @@ describe("console view URL routing", () => {
     );
     window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByRole("heading", { name: "This link is unavailable." })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "This link is unavailable." })).toHaveFocus();
     expect(screen.queryByText("All checks passed.")).toBeNull();
     expect(reads()).toHaveLength(0);
   });

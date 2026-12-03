@@ -76,6 +76,7 @@ it.each(["conversation", "fleet", "list"])("returns to the conversation heading 
     await user.click(screen.getByRole("button", { name: /^My messages/ }));
   } else {
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
   }
   first = await open(user, "Rollout check");
   expect(first.getByRole("heading", { name: "Rollout check" })).toHaveFocus();
