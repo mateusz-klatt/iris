@@ -76,7 +76,7 @@ type Runner struct {
 	PinnedConfigDir   func() (string, error)
 	Deadline          time.Duration
 	SuccessionEnabled func(context.Context) bool
-	profile           hookProfile
+	profile           *hookProfile
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory
@@ -115,14 +115,27 @@ type Runner struct {
 	shellFinished chan struct{}
 }
 
-// hookProfile takes one lazy snapshot of the profile used for hub requests. The
-// token contents can still change while the token path, hub URL and host agree.
-type hookProfile func() hubclient.Resolved
+// hookProfile takes one lazy snapshot of the profile used for hub requests and
+// the session files beside its token. The token contents can still change.
+type hookProfile struct {
+	load         func() hubclient.Resolved
+	tokenFromEnv func() string
+}
 
-func (p hookProfile) HubURL() string         { return p().HubURL() }
-func (p hookProfile) Token() (string, error) { return p().Token() }
-func (p hookProfile) EffectiveHost(hostname func() (string, error)) (string, error) {
-	return p().EffectiveHost(hostname)
+func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
+func (p *hookProfile) Token() (string, error) { return p.load().Token() }
+func (p *hookProfile) EffectiveHost(hostname func() (string, error)) (string, error) {
+	return p.load().EffectiveHost(hostname)
+}
+
+func (p *hookProfile) TokenPath() (string, error) {
+	// An explicit path takes precedence and can be used without opening
+	// client.json. In particular, a prompt can consume its wake before it
+	// contacts the hub, even when reading that file would stall.
+	if path := p.tokenFromEnv(); path != "" {
+		return path, nil
+	}
+	return p.load().TokenPath()
 }
 
 func (r Runner) withHubProfile() Runner {
@@ -134,7 +147,18 @@ func (r Runner) withHubProfile() Runner {
 	if !ok {
 		return r
 	}
-	r.profile = sync.OnceValue(config.Load)
+	getenv := config.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	tokenFromEnv := sync.OnceValue(func() string { return strings.TrimSpace(getenv("IRIS_TOKEN_FILE")) })
+	config.Getenv = func(key string) string {
+		if key == "IRIS_TOKEN_FILE" {
+			return tokenFromEnv()
+		}
+		return getenv(key)
+	}
+	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
 	client := *hub
 	client.Config = r.profile
 	r.Hub = &client
