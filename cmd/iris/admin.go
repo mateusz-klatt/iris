@@ -17,7 +17,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-const adminUsage = "usage: iris admin forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin contact --repository <id> (<agent> | --clear)\n       iris admin policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin console (create | reset | activate) <username> < password-file"
+const adminUsage = "usage: iris admin forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin contact --repository <id> (<agent> | --clear)\n       iris admin policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check [--require-host-tokens] <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin console (create | reset | activate) <username> < password-file"
 
 // adminStdin is what "iris admin unalias --repository <id> -" reads its aliases from.
 var adminStdin io.Reader = os.Stdin
@@ -94,10 +94,13 @@ func adminCommand(ctx context.Context, client *hubclient.Client, args []string, 
 	case "restore-check":
 		// Local: it runs a throwaway hub on a copy of a backup and never calls the live hub
 		// (ADR 006).
-		if len(args) != 3 {
+		fs := flag.NewFlagSet("admin restore-check", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		requireHostTokens := fs.Bool("require-host-tokens", false, "check readiness for an enforced destination")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 2 {
 			return errors.New(adminUsage)
 		}
-		return restorecheck.Run(ctx, args[1], args[2], stdout)
+		return restorecheck.RunWithHostTokens(ctx, fs.Arg(0), fs.Arg(1), *requireHostTokens, stdout)
 	case "mark-restored":
 		// Local and offline: it sets the restore marker in a database that no hub has open, so
 		// that the next start on it runs on a new stream, as a backup's copy does (ADR 006).

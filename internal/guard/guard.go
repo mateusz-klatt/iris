@@ -214,7 +214,7 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 	if len(paths) == 0 {
 		return Report{}, nil
 	}
-	host, err := hostname()
+	host, err := hub.EffectiveHost(hostname)
 	if err != nil {
 		return Report{}, err
 	}

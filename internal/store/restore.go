@@ -45,6 +45,8 @@ var errNotAHub = errors.New("not an Iris hub database")
 // only in the -wal file beside it, which a copy of the database file alone would lose.
 var errNotInFile = errors.New("the restore marker is set, but it may not be in the database file itself yet, only in the -wal file beside it; close any other process that has the database open, then run mark-restored again before copying the file")
 
+var errRehearsalNotInFile = errors.New("rehearsal changes may still be in the -wal file; close any other process that has the scratch copy open and retry with a fresh copy")
+
 // MarkRestored sets the restore marker in the hub database at filename, as `iris admin backup`
 // sets it in its copy, so that the next hub start on the file runs on a new stream (ADR 006). It
 // is for a copy made some other way, which otherwise keeps its stream. The file must exist and be
@@ -63,12 +65,27 @@ func MarkRestoredWithHostTokens(ctx context.Context, filename string, made time.
 	return markRestoredCopy(ctx, filename, made, true, "sqlite", filepath.Abs, filepath.EvalSymlinks)
 }
 
+// PrepareRestoreRehearsal revokes the named credentials in a stopped scratch
+// copy and sets its enforced policy. It preserves any existing restore marker.
+func PrepareRestoreRehearsal(ctx context.Context, filename string, made time.Time) error {
+	return prepareRestoreCopy(ctx, filename, made, restorePreparation{requireHostTokens: true}, "sqlite", filepath.Abs, filepath.EvalSymlinks)
+}
+
 // markRestored lets tests give the driver and the path functions that Open uses.
 func markRestored(ctx context.Context, filename string, made time.Time, driverName string, absolute, evalLinks func(string) (string, error)) error {
 	return markRestoredCopy(ctx, filename, made, false, driverName, absolute, evalLinks)
 }
 
 func markRestoredCopy(ctx context.Context, filename string, made time.Time, requireHostTokens bool, driverName string, absolute, evalLinks func(string) (string, error)) error {
+	return prepareRestoreCopy(ctx, filename, made, restorePreparation{requireHostTokens: requireHostTokens, mark: true}, driverName, absolute, evalLinks)
+}
+
+type restorePreparation struct {
+	requireHostTokens bool
+	mark              bool
+}
+
+func prepareRestoreCopy(ctx context.Context, filename string, made time.Time, options restorePreparation, driverName string, absolute, evalLinks func(string) (string, error)) error {
 	// The file must exist first, so that a mistyped path creates no directory and no lock file.
 	info, err := os.Stat(filename)
 	if err != nil {
@@ -86,7 +103,7 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 		return err
 	}
 	defer unlockDatabase(lock)
-	if requireHostTokens {
+	if options.requireHostTokens {
 		if err := probeStartupSchema(ctx, abs, driverName, newReadOnlyVFS); err != nil {
 			return err
 		}
@@ -98,7 +115,7 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if requireHostTokens {
+	if options.requireHostTokens {
 		// Use the migration connection for these settings, before SQLite starts
 		// the transaction and fixes its foreign-key enforcement mode.
 		for _, pragma := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA temp_store=MEMORY"} {
@@ -125,7 +142,7 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 	if hubs != 1 {
 		return errNotAHub
 	}
-	if requireHostTokens {
+	if options.requireHostTokens {
 		tx := &transaction{conn: conn, ctx: ctx}
 		if err := tx.migrateSchema(func() time.Time { return made }); err != nil {
 			return err
@@ -140,23 +157,28 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 			return err
 		}
 	}
-	if err = markRestore(ctx, conn, made); err != nil {
-		return err
+	if options.mark {
+		if err = markRestore(ctx, conn, made); err != nil {
+			return err
+		}
 	}
 	if _, err = conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return err
 	}
 	committed = true
-	// A copy of the database file alone must carry the marker, so it is checkpointed into the file
-	// now, under the lock. Closing the last connection would checkpoint too, but a reader outside
-	// Iris that keeps the file open stops that, and the close reports nothing. A file not in WAL
-	// mode answers 0, -1, -1.
+	// Checkpoint the changes under the lock. Closing the last connection would checkpoint too,
+	// but a reader outside Iris can stop that without a close error. A file outside WAL mode
+	// answers 0, -1, -1.
+	checkpointErr := errNotInFile
+	if !options.mark {
+		checkpointErr = errRehearsalNotInFile
+	}
 	var busy, logged, moved int
 	if err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved); err != nil {
-		return fmt.Errorf("%w: %w", errNotInFile, err)
+		return fmt.Errorf("%w: %w", checkpointErr, err)
 	}
 	if busy != 0 || logged != moved {
-		return errNotInFile
+		return checkpointErr
 	}
 	return errors.Join(conn.Close(), db.Close())
 }

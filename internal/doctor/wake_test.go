@@ -304,6 +304,10 @@ func TestDoctorWakeDiagnosticsNeverEnterTheHubReport(t *testing.T) {
 	}
 	var stored []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == tokenScopePath {
+			writeBoundScope(w)
+			return
+		}
 		if r.URL.Path == "/v1/ui/doctor" {
 			stored, _ = io.ReadAll(r.Body)
 		}

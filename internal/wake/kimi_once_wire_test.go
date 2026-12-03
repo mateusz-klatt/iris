@@ -64,6 +64,9 @@ func TestKimiOnceIsWiredFromThePinnedConfiguration(t *testing.T) {
 	if !ok || w.store.Root != kimiwake.Root(dir) || w.self.PID != 77 || w.self.StartMS != 5 || w.self.ID == "" || w.now == nil {
 		t.Fatalf("%+v", w)
 	}
+	if host, err := os.Hostname(); err != nil || w.host != host {
+		t.Fatalf("unconfigured Kimi host = %q, want OS hostname %q (%v)", w.host, host, err)
+	}
 	if _, ok := w.hub.(hubSource); !ok {
 		t.Fatalf("hub %T", w.hub)
 	}
@@ -93,6 +96,31 @@ func TestKimiOnceIsWiredFromThePinnedConfiguration(t *testing.T) {
 			t.Fatal("read the told state past a held lock")
 		}
 	})
+}
+
+func TestKimiOnceUsesPinnedHostID(t *testing.T) {
+	const hubURL, host = "http://127.0.0.1:9", "Desk-İ"
+	load, dir := pinnedKimiConfig(t, hubURL)
+	path := filepath.Join(dir, "client.json")
+	if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: hubURL, HostID: host}); err != nil {
+		t.Fatal(err)
+	}
+	getpid := func() int { return 77 }
+	nearest := func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }
+	w, ok := newKimiOnce(io.Discard, load, nearest, lookupOnly(map[int]int64{77: 5}), getpid)
+	if !ok || w.host != host {
+		t.Fatalf("configured Kimi watcher = %+v, want host %q", w, host)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"hub_url":"http://127.0.0.1:9","host_id":null}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w, ok := newKimiOnce(io.Discard, load, nearest, func(int) (proc.Snapshot, bool) {
+		t.Fatal("invalid host reached the watcher process lookup")
+		return proc.Snapshot{}, false
+	}, getpid); w != nil || ok {
+		t.Fatalf("invalid pinned host created Kimi watcher: %+v", w)
+	}
 }
 
 // RunKimiOnce fails, saying so, without a pinned configuration, and otherwise runs a watcher. Under a

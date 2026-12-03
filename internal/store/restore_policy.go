@@ -1,0 +1,73 @@
+package store
+
+import (
+	"context"
+	"net/url"
+	"path/filepath"
+)
+
+// RestorePolicy describes a standalone snapshot before rehearsal preparation.
+type RestorePolicy struct {
+	Stream              string
+	Marked              bool
+	SavedEnforced       bool
+	Enforced            bool
+	BlockingCredentials int
+}
+
+// InspectRestorePolicy reads the standalone snapshot and applies the supplied
+// destination requirement. Deployment sidecars belong to the destination.
+func InspectRestorePolicy(ctx context.Context, filename string, requireHostTokens bool) (RestorePolicy, error) {
+	var policy RestorePolicy
+	abs, err := filepath.Abs(filename)
+	if err != nil {
+		return policy, err
+	}
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?mode=ro&immutable=1&_pragma=query_only(ON)"
+	db, err := openSQLite("sqlite", dsn, 1)
+	if err != nil {
+		return policy, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := checkStartupSchema(ctx, db); err != nil {
+		return policy, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return policy, err
+	}
+	defer func() { _ = conn.Close() }()
+	tx := &transaction{conn: conn, ctx: ctx}
+	if err := tx.row("SELECT stream_id FROM Meta WHERE id=1").Scan(&policy.Stream); err != nil {
+		return policy, err
+	}
+	var version int
+	var markerTable bool
+	if err := tx.row("SELECT user_version, EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='RestoreMarker') FROM pragma_user_version").Scan(&version, &markerTable); err != nil {
+		return policy, err
+	}
+	if markerTable {
+		if err := tx.row("SELECT EXISTS(SELECT 1 FROM RestoreMarker)").Scan(&policy.Marked); err != nil {
+			return policy, err
+		}
+	}
+	policy.Enforced = requireHostTokens
+	// Migration 034 backfills every existing named credential as unbound.
+	if version >= 34 {
+		mode, err := tx.hostTokenMode()
+		if err != nil {
+			return policy, err
+		}
+		policy.SavedEnforced = mode
+		policy.Enforced = policy.Enforced || mode
+	}
+	if !policy.Enforced || version < 5 {
+		return policy, nil
+	}
+	if version < 34 {
+		err = tx.row("SELECT COUNT(*) FROM HostToken WHERE revoked_ms IS NULL").Scan(&policy.BlockingCredentials)
+	} else {
+		err = tx.row("SELECT COUNT(*) FROM HostToken WHERE revoked_ms IS NULL AND (host_id IS NULL OR ?)", policy.Marked).Scan(&policy.BlockingCredentials)
+	}
+	return policy, err
+}

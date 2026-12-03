@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"github.com/mateusz-klatt/iris/internal/config"
 )
 
 // SetObservationHost assigns an owner-verified comparison value to an active
@@ -10,7 +12,7 @@ import (
 func (s *Store) SetObservationHost(ctx context.Context, name string, host *string) error {
 	var value any
 	if host != nil {
-		if !validHostID(*host) {
+		if !config.ValidHostID(*host) {
 			return fail("bad_request", invalidHostID)
 		}
 		value = *host
