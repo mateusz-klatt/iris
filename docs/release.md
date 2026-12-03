@@ -20,6 +20,8 @@ can be public before the draft is published. Homebrew, Scoop and winget remain
 [ADR 022](adr/022-release-container-image.md) records this extension of D15.
 A final release tag is the owner's call ([release candidate runbook](#release-candidate-runbook));
 this configuration neither creates one nor authorizes anyone to create it.
+For a 1.x release, include the rollback instructions specified by the
+[1.x compatibility policy](compatibility.md#rollback-in-release-notes) in its release notes.
 
 ## Notes for the next operator release
 
