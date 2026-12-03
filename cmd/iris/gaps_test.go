@@ -258,6 +258,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 		t.Fatalf("token path %d %s", code, out.String())
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	env = base()
@@ -277,6 +278,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 		t.Fatalf("files %d %s", code, out.String())
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
 
 	parent := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(parent, []byte("x"), 0600); err != nil {
