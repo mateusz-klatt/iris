@@ -9,8 +9,6 @@ import (
 
 type unsupported struct{}
 
-func newManager(_, _ string, _ []string, _ Runner) Manager { return unsupported{} }
-
 // Host reports that this OS has no Iris service integration.
 func Host(_, _ string, _ []string) Manager { return unsupported{} }
 
