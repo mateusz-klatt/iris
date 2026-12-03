@@ -62,21 +62,11 @@ WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMill
 }
 
 func (s *Store) ListTokens(ctx context.Context) ([]map[string]any, error) {
-	out := []map[string]any{}
+	var out []map[string]any
 	err := s.transact(ctx, func(t *transaction) error {
-		rows, err := t.rows("SELECT name,created_ms,revoked_ms,last_used_ms,requests FROM HostToken ORDER BY name")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var name string
-			var created, count int64
-			var revoked, used sql.NullInt64
-			rows.Scan(&name, &created, &revoked, &used, &count)
-			out = append(out, map[string]any{"name": name, "created_ms": created, "revoked_ms": nullableMillis(revoked), "last_used_ms": nullableMillis(used), "requests": count})
-		}
-		return rows.Err()
+		var err error
+		out, err = t.listTokens()
+		return err
 	})
 	return out, err
 }
@@ -88,9 +78,8 @@ func nullableMillis(n sql.NullInt64) any {
 }
 
 func (t *transaction) activeTokenName(digest []byte) (string, error) {
-	var name string
-	err := t.row("SELECT name FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&name)
-	return name, absent(err, "unauthorized", invalidMachineToken)
+	binding, err := t.activeTokenBinding(digest)
+	return binding.name, err
 }
 
 // LookupToken authenticates a named credential without recording a use.
@@ -203,9 +192,9 @@ func (s *Store) TokenActive(ctx context.Context, encoded string) bool {
 	if err != nil {
 		return false
 	}
-	var n int
-	err = s.transact(ctx, func(t *transaction) error {
-		return t.row("SELECT COUNT(*) FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&n)
+	err = s.readTransact(ctx, func(t *transaction) error {
+		_, err := t.activeTokenBinding(digest)
+		return err
 	})
-	return err == nil && n == 1
+	return err == nil
 }

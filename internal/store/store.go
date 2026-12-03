@@ -281,12 +281,19 @@ func Open(filename string, clock Clock) (*Store, error) {
 	return openDatabase(filename, clock, "sqlite")
 }
 
+// OpenWithHostTokens opens a store with an explicit startup requirement for
+// host-bound credentials. A persisted enforcement policy applies in either case.
+func OpenWithHostTokens(filename string, clock Clock, requireHostTokens bool) (*Store, error) {
+	return openDatabaseWithHostTokens(filename, clock, "sqlite", requireHostTokens)
+}
+
 // openDatabase permits tests to wrap the real driver at its I/O boundary.
 func openDatabase(filename string, clock Clock, driverName string) (*Store, error) {
 	return openDatabaseWithHostTokens(filename, clock, driverName, false)
 }
 
 func openDatabaseWithHostTokens(filename string, clock Clock, driverName string, requireHostTokens bool) (*Store, error) {
+	startup := context.Background()
 	if clock == nil {
 		clock = systemClock{time.Now()}
 	}
@@ -310,7 +317,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 	}
 	// Check the schema before opening a writable handle. Read pending WAL frames
 	// through a read-only VFS so a refusal leaves the database and sidecars intact.
-	if err = probeStartupSchema(context.Background(), abs, driverName, newReadOnlyVFS); err != nil {
+	if err = probeStartupSchema(startup, abs, driverName, newReadOnlyVFS); err != nil {
 		unlockDatabase(lock)
 		return nil, err
 	}
@@ -319,13 +326,13 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 		unlockDatabase(lock)
 		return nil, err
 	}
-	reads, stopReads := context.WithCancel(context.Background())
+	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
-	err = s.transact(context.Background(), func(t *transaction) error {
+	err = s.transact(startup, func(t *transaction) error {
 		if err := t.migrateSchema(clock.Now); err != nil {
 			return err
 		}

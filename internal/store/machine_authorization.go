@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -73,22 +74,34 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		return fail("forbidden", "machine credentials do not authorize this operation")
 	}
 
+	var credential hostTokenBinding
 	if p.Kind == HostPrincipal {
-		host, err := t.activeTokenHost(p.CredentialDigest)
+		var err error
+		credential, err = t.activeTokenBinding(p.CredentialDigest)
 		if err != nil {
 			return err
 		}
-		t.boundHost = host
+		t.boundHost = credential.host
 	} else if t.s.hostTokensEnforced && operation != "status" {
 		return hostBindingRequired()
 	}
+	use := machineUseFrom(t.ctx)
+	if use != nil && operation != "status" {
+		*use = MachineUse{kind: p.Kind, digest: p.CredentialDigest, binding: credential, at: t.s.clock.Now().UnixMilli()}
+	}
 
-	if t.boundHost != "" && needsHost {
+	if needsHost {
 		if r.MalformedHostEncoding || !validHostID(r.Host) {
-			return fail("bad_request", invalidHostID)
-		}
-		if r.Host != t.boundHost {
+			if t.boundHost != "" {
+				return fail("bad_request", invalidHostID)
+			}
+		} else if t.boundHost != "" && r.Host != t.boundHost {
+			if use != nil {
+				use.mismatch = true
+			}
 			return hostMismatch()
+		} else {
+			use.observeHost(r.Host)
 		}
 	}
 	if selectsClient && r.Client == "human" {
@@ -106,17 +119,27 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 // activeTokenHost looks up the current binding by digest. An empty host is a
 // legacy credential admitted in compatibility mode.
 func (t *transaction) activeTokenHost(digest []byte) (string, error) {
+	binding, err := t.activeTokenBinding(digest)
+	return binding.host, err
+}
+
+type hostTokenBinding struct {
+	name, host, observationHost string
+}
+
+func (t *transaction) activeTokenBinding(digest []byte) (hostTokenBinding, error) {
 	if len(digest) != sha256.Size {
-		return "", fail("unauthorized", invalidMachineToken)
+		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
-	var host sql.NullString
-	if err := t.row("SELECT host_id FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&host); err != nil {
-		return "", absent(err, "unauthorized", invalidMachineToken)
+	var host, observation sql.NullString
+	var name string
+	if err := t.row("SELECT name,host_id,observation_host_id FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&name, &host, &observation); err != nil {
+		return hostTokenBinding{}, absent(err, "unauthorized", invalidMachineToken)
 	}
 	if (host.Valid && !validHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
-		return "", fail("unauthorized", invalidMachineToken)
+		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
-	return host.String, nil
+	return hostTokenBinding{name: name, host: host.String, observationHost: observation.String}, nil
 }
 
 func (t *transaction) authorizeMachineActor(id string) error {
@@ -130,11 +153,15 @@ func (t *transaction) authorizeMachineActor(id string) error {
 		}
 		return nil
 	}
-	if err := t.row("SELECT EXISTS(SELECT 1 FROM Execution WHERE id=? AND client='human')", id).Scan(&exists); err != nil {
+	var host, client string
+	if err := t.row("SELECT host_id,client FROM Execution WHERE id=?", id).Scan(&host, &client); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	if exists {
+	if client == "human" {
 		return fail("forbidden", humanMachineActor)
 	}
+	machineUseFrom(t.ctx).observeHost(host)
 	return nil
 }

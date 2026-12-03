@@ -124,12 +124,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, "Host is not allowed")
 		return
 	}
-	// The draft storage stage must not serve an enforced database with legacy
-	// route authorization. Replace this gate when all ingresses are scoped.
-	if h.store.HostTokensEnforced() {
-		writeError(w, &store.Error{Code: "forbidden", Message: "host token enforcement is not available on this hub build"})
-		return
-	}
 	p := h.authenticate(r)
 	h.logPrincipal(r, p)
 	if p.name == "" {
@@ -314,12 +308,15 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		// Sends to other repositories are counted per credential (ADR 004).
 		ctx = store.WithPrincipal(ctx, p.digest)
 	}
+	var use store.MachineUse
+	ctx = store.WithMachineUse(ctx, &use)
 	var out map[string]any
 	if operation == "heartbeat" {
 		out, err = h.heartbeat(ctx, req)
 	} else {
 		out, err = h.call(ctx, operation, req)
 	}
+	h.store.RecordMachineUse(ctx, use, false)
 	if err != nil {
 		var domain *store.Error
 		if operation == "status" && errors.As(err, &domain) && domain.Code == "unauthorized" {
@@ -405,10 +402,13 @@ func (h *Hub) wakeTicket(w http.ResponseWriter, r *http.Request) {
 	var raw [32]byte
 	_, _ = rand.Read(raw[:]) // crypto/rand.Read never returns an error
 	key := base64.RawURLEncoding.EncodeToString(raw[:])
+	var use store.MachineUse
+	ctx := store.WithMachineUse(p.machineContext(r.Context()), &use)
 	h.mu.Lock()
 	// Order validation and ticket changes with revocation of the issuer.
-	if _, err = h.call(p.machineContext(r.Context()), "validate", req); err != nil {
+	if _, err = h.call(ctx, "validate", req); err != nil {
 		h.mu.Unlock()
+		h.store.RecordMachineUse(ctx, use, false)
 		writeError(w, err)
 		return
 	}
@@ -429,6 +429,7 @@ func (h *Hub) wakeTicket(w http.ResponseWriter, r *http.Request) {
 		h.ticketChanged = make(chan struct{})
 	}
 	h.mu.Unlock()
+	h.store.RecordMachineUse(ctx, use, true)
 	scheme := "ws"
 	if r.TLS != nil {
 		scheme = "wss"
@@ -455,6 +456,7 @@ func offered(protocols []string, p string) bool {
 type watchAdmission struct {
 	principal           principal
 	protocol, ticketKey string
+	use                 store.MachineUse
 }
 
 var errWakeCredential = errors.New("valid single-use wake ticket required")
@@ -487,7 +489,8 @@ func (h *Hub) admitWatch(r *http.Request, req *store.Request, protocols []string
 		}
 		req.Generation = selected.generation
 	}
-	if _, err := h.call(a.principal.machineContext(r.Context()), "validate", *req); err != nil {
+	ctx := store.WithMachineUse(a.principal.machineContext(r.Context()), &a.use)
+	if _, err := h.call(ctx, "validate", *req); err != nil {
 		return a, err
 	}
 	if a.ticketKey != "" && !selected.expires.After(h.now()) {
@@ -519,6 +522,12 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 		protocols[i] = strings.TrimSpace(protocols[i])
 	}
 	admission, err := h.admitWatch(r, &req, protocols)
+	recorded := false
+	defer func() {
+		if !recorded {
+			h.store.RecordMachineUse(r.Context(), admission.use, false)
+		}
+	}()
 	if err != nil {
 		if err == errWakeCredential {
 			h.reject(w, r, err.Error())
@@ -562,6 +571,8 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.untrackSocket(conn, p)
+	h.store.RecordMachineUse(ctx, admission.use, true)
+	recorded = true
 	ctx = conn.CloseRead(ctx)
 	wakes, release := h.subscribeStreams()
 	defer release()

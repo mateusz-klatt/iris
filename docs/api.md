@@ -1234,11 +1234,20 @@ During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and retur
 is returned only on creation. The database stores a SHA-256 digest. Names contain 1–64 ASCII
 letters, digits, dots, underscores or hyphens, starting with a letter or digit. An active
 duplicate returns `conflict`.
-`GET /v1/tokens` returns `tokens`, each with `name`, `created_ms`, `revoked_ms`,
-`last_used_ms`, and `requests`; no secret or digest is returned.
+`GET /v1/tokens` returns the effective `host_token_mode`, `legacy_owner_last_machine_use_ms`,
+and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used_ms`, `requests`,
+`host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
+`denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
+The token itself is available only in the creation response.
 `DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name.
 A revoked name can be added again with a fresh secret. The legacy file token is
 rotated through its file rather than this API.
+
+`PUT /v1/tokens/{name}/observation-host` assigns an owner-verified comparison host to an active
+legacy label in compatibility mode. Send `{"host_id":"workstation"}` to set it or
+`{"host_id":null}` to clear it. An explicit assignment records differences as observations.
+The credential retains its compatibility authority. The operator's doctor response includes
+aggregate `host_tokens` diagnostics with the mode, active legacy count and latest timestamps.
 
 `GET /v1/token-scope?host=<id>` checks the credential and a valid host ID without refreshing
 token usage, recording observations or expiring leases. It returns `{"scope":"bound"}` for a

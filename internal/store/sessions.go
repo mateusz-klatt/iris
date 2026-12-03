@@ -884,6 +884,9 @@ func (t *transaction) handOver(from execution, to string) error {
 			return err
 		}
 	}
+	if err == nil && dst.Client != "human" {
+		machineUseFrom(t.ctx).observeHost(dst.Host)
+	}
 	if err != nil || !from.Heartbeat || from.PID <= 0 || dst.Host != from.Host || dst.Client != from.Client ||
 		dst.PID != from.PID || dst.PIDStart != from.PIDStart || dst.Parent.Valid {
 		return fail("bad_request", "mail can be handed only from an MCP's own Execution to its client process's session")
