@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +101,121 @@ func TestLifecycleCommandsFindTheInstalledHub(t *testing.T) {
 	}
 }
 
+func TestServiceReinstallKeepsEnforcedOwnerSettings(t *testing.T) {
+	argv := serviceSandbox(t)
+	dir := t.TempDir()
+	saved := serviceSettings{
+		Listen: "127.0.0.1:9999", TokenFile: filepath.Join(dir, "owner credentials", "owner.token"),
+		Database: filepath.Join(dir, "managed.db"), RequireHostTokens: true,
+	}
+	for _, args := range [][]string{
+		{"install", "--listen", saved.Listen, "--token-file", saved.TokenFile, "--db", saved.Database, "--require-host-tokens"},
+		{"install"},
+		{"start"},
+		{"status"},
+		{"stop"},
+		{"uninstall"},
+	} {
+		*argv = nil
+		capture(t, func() {
+			if code := runService(args); code != 0 {
+				t.Fatal(args[0], code)
+			}
+		})
+		if flagValue(*argv, "--listen") != saved.Listen || flagValue(*argv, "--token-file") != saved.TokenFile ||
+			flagValue(*argv, "--db") != saved.Database || !slices.Contains(*argv, "--require-host-tokens") {
+			t.Fatalf("%s changed the managed service command: %v", args[0], *argv)
+		}
+		if args[0] == "install" {
+			if got, err := loadServiceSettings(); err != nil || got != saved {
+				t.Fatalf("installed settings = %+v, %v", got, err)
+			}
+			path, err := serviceSettingsPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), `"require_host_tokens":true`) {
+				t.Fatalf("enforcement setting was not persisted: %s (%v)", raw, err)
+			}
+		}
+	}
+}
+
+func TestServiceInstallExplicitlyOverridesPathAndServeFlag(t *testing.T) {
+	argv := serviceSandbox(t)
+	dir := t.TempDir()
+	saved := serviceSettings{
+		Listen: "127.0.0.1:9999", TokenFile: filepath.Join(dir, "owner.token"),
+		Database: filepath.Join(dir, "managed.db"), RequireHostTokens: true,
+	}
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, func() {
+		if code := runService([]string{"status", "--require-host-tokens=false"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("status ignored the explicit flag: %v", *argv)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != saved {
+		t.Fatalf("status changed saved settings: %+v, %v", got, err)
+	}
+
+	updated := saved
+	updated.TokenFile = filepath.Join(dir, "next owner.token")
+	updated.RequireHostTokens = false
+	capture(t, func() {
+		if code := runService([]string{"install", "--token-file", updated.TokenFile, "--require-host-tokens=false"}); code != 0 {
+			t.Fatal(code)
+		}
+	})
+	if flagValue(*argv, "--token-file") != updated.TokenFile || flagValue(*argv, "--db") != saved.Database ||
+		flagValue(*argv, "--listen") != saved.Listen || slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("install did not apply only the requested overrides: %v", *argv)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != updated {
+		t.Fatalf("overridden settings = %+v, %v", got, err)
+	}
+}
+
+func TestServiceSetupKeepsTheInstalledOwnerCredential(t *testing.T) {
+	argv := serviceSandbox(t)
+	dir := t.TempDir()
+	saved := serviceSettings{
+		Listen: "127.0.0.1:9999", TokenFile: filepath.Join(dir, "owner.token"),
+		Database: filepath.Join(dir, "managed.db"), RequireHostTokens: true,
+	}
+	if err := saveServiceSettings(saved); err != nil {
+		t.Fatal(err)
+	}
+	clientToken := filepath.Join(dir, "hub.token")
+	if err := installUserService(t.Context(), "", clientToken, ""); err != nil {
+		t.Fatal(err)
+	}
+	if flagValue(*argv, "--token-file") != saved.TokenFile || !slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("setup changed the service credential or enforcement: %v", *argv)
+	}
+	if got, err := loadServiceSettings(); err != nil || got != saved {
+		t.Fatalf("setup changed saved settings: %+v, %v", got, err)
+	}
+
+	path, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("unreadable service settings"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	*argv = nil
+	if err := installUserService(t.Context(), "", clientToken, ""); err == nil || *argv != nil {
+		t.Fatalf("setup proceeded with unreadable owner settings: %v, %v", *argv, err)
+	}
+}
+
 func TestAFlagOverridesTheInstalledSettings(t *testing.T) {
 	argv := serviceSandbox(t)
 	if err := saveServiceSettings(serviceSettings{Listen: "127.0.0.1:1"}); err != nil {
@@ -112,6 +228,9 @@ func TestAFlagOverridesTheInstalledSettings(t *testing.T) {
 	})
 	if got := flagValue(*argv, "--listen"); got != "127.0.0.1:2" {
 		t.Fatal(got)
+	}
+	if slices.Contains(*argv, "--require-host-tokens") {
+		t.Fatalf("legacy settings added the enforcement startup flag: %v", *argv)
 	}
 }
 
@@ -208,8 +327,12 @@ func TestAnInstallThatCannotRecordItsSettingsFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(filepath.Join(path, "kept"), 0o700); err != nil {
-		t.Fatal(err)
+	orig := hostService
+	hostService = func(home, xdg string, argv []string) service.Manager {
+		if err := os.MkdirAll(filepath.Join(path, "kept"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return orig(home, xdg, argv)
 	}
 	capture(t, func() {
 		if code := runService([]string{"install"}); code != 1 {

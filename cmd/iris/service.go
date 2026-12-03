@@ -27,27 +27,38 @@ func runService(args []string) int {
 	}
 	fs := flag.NewFlagSet("service", flag.ContinueOnError)
 	listen := fs.String("listen", "", "hub listen address")
-	token := fs.String("token-file", "", "token file")
+	token := fs.String("token-file", "", "owner-only bearer token file")
 	db := fs.String("db", "", "database file")
+	requireHostTokens := fs.Bool("require-host-tokens", false, "start the hub with host-bound token enforcement")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
+	saved, err := loadServiceSettings()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	settings := serviceSettings{
+		Listen:            first(*listen, saved.Listen),
+		TokenFile:         first(*token, saved.TokenFile),
+		Database:          first(*db, saved.Database),
+		RequireHostTokens: saved.RequireHostTokens,
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "require-host-tokens" {
+			settings.RequireHostTokens = *requireHostTokens
+		}
+	})
 	ctx := context.Background()
 	if args[0] == "install" {
-		if err := installUserService(ctx, *listen, *token, *db); err != nil {
+		if err := installUserServiceSettings(ctx, settings); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		fmt.Println("installed")
 		return 0
 	}
-	// Every other command acts on the service as installed, not on today's defaults.
-	saved, err := loadServiceSettings()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	mgr, err := userServiceDB(first(*listen, saved.Listen), first(*token, saved.TokenFile), first(*db, saved.Database))
+	mgr, err := userServiceWithSettings(settings)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -101,12 +112,12 @@ func statusExit(st service.Status) int {
 	return 0
 }
 
-// serviceSettings are what `iris service install` was given. Lifecycle commands need
-// them because the manager finds a hub through its command line.
+// serviceSettings persist the managed service command line for reinstalls and lifecycle commands.
 type serviceSettings struct {
-	Listen    string `json:"listen,omitempty"`
-	TokenFile string `json:"token_file,omitempty"`
-	Database  string `json:"database,omitempty"`
+	Listen            string `json:"listen,omitempty"`
+	TokenFile         string `json:"token_file,omitempty"`
+	Database          string `json:"database,omitempty"`
+	RequireHostTokens bool   `json:"require_host_tokens,omitempty"`
 }
 
 func serviceSettingsPath() (string, error) {
@@ -144,7 +155,7 @@ func saveServiceSettings(saved serviceSettings) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(saved) // strings always encode
+	raw, _ := json.Marshal(saved) // strings and booleans always encode
 	return os.WriteFile(path, raw, 0o600)
 }
 
@@ -159,20 +170,35 @@ func removeServiceSettings() error {
 	return err
 }
 
-// installUserService installs the service and records its settings, for the
-// commands that have to find this same hub later.
+// installUserService is setup's compatibility entry point. Its token path
+// comes from the client profile, so an installed owner's path takes precedence.
 func installUserService(ctx context.Context, listen, tokenFile, database string) error {
-	mgr, err := userServiceDB(listen, tokenFile, database)
+	saved, err := loadServiceSettings()
+	if err != nil {
+		return err
+	}
+	saved.Listen = first(listen, saved.Listen)
+	saved.TokenFile = first(saved.TokenFile, tokenFile)
+	saved.Database = first(database, saved.Database)
+	return installUserServiceSettings(ctx, saved)
+}
+
+// installUserServiceSettings installs the requested service command and records
+// its settings for later lifecycle commands.
+func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
+	mgr, err := userServiceWithSettings(settings)
 	if err != nil {
 		return err
 	}
 	if err = mgr.Install(ctx); err != nil {
 		return err
 	}
-	return saveServiceSettings(serviceSettings{Listen: listen, TokenFile: absolute(tokenFile), Database: absolute(database)})
+	settings.TokenFile = absolute(settings.TokenFile)
+	settings.Database = absolute(settings.Database)
+	return saveServiceSettings(settings)
 }
 
-// absolute keeps an empty setting empty, which means the default. userServiceDB has
+// absolute keeps an empty setting empty, which means the default. userServiceWithSettings has
 // already resolved these paths, so this cannot fail where that did not.
 func absolute(path string) string {
 	if path == "" {
@@ -206,6 +232,10 @@ func serviceBinary(look func(string) (string, error), self func() (string, error
 }
 
 func userServiceDB(listen, tokenFile, database string) (service.Manager, error) {
+	return userServiceWithSettings(serviceSettings{Listen: listen, TokenFile: tokenFile, Database: database})
+}
+
+func userServiceWithSettings(settings serviceSettings) (service.Manager, error) {
 	bin, err := serviceBinary(exec.LookPath, os.Executable)
 	if err != nil {
 		return nil, err
@@ -217,22 +247,19 @@ func userServiceDB(listen, tokenFile, database string) (service.Manager, error) 
 	if err = errors.Join(err, homeErr); err != nil {
 		return nil, err
 	}
-	if listen == "" {
-		listen = cfg.Listen
-	}
-	if tokenFile == "" {
-		tokenFile = cfg.TokenFile
-	}
-	if database == "" {
-		database = cfg.Database
-	}
+	listen := first(settings.Listen, cfg.Listen)
 	// The autostart command runs from another directory.
-	if tokenFile, err = absPath(tokenFile); err != nil {
+	tokenFile, err := absPath(first(settings.TokenFile, cfg.TokenFile))
+	if err != nil {
 		return nil, err
 	}
-	if database, err = absPath(database); err != nil {
+	database, err := absPath(first(settings.Database, cfg.Database))
+	if err != nil {
 		return nil, err
 	}
 	argv := []string{bin, "serve", "--listen", listen, "--token-file", tokenFile, "--db", database}
+	if settings.RequireHostTokens {
+		argv = append(argv, "--require-host-tokens")
+	}
 	return hostService(home, os.Getenv("XDG_CONFIG_HOME"), argv), nil
 }
