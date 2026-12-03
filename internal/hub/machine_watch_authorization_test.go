@@ -77,6 +77,28 @@ func TestWakeIssuerIsRecheckedBeforeTicketAdmission(t *testing.T) {
 	}
 }
 
+func TestWakeTicketThatExpiresDuringValidationStaysUnused(t *testing.T) {
+	h, server := setup(t)
+	ex := register(t, server, 1)
+	actor := store.Request{ExecutionID: ex["execution_id"].(string), ConsumerID: "iris-watch"}
+	const key = "expiring-ticket"
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Second)
+	h.now = func() time.Time { return now }
+	h.tickets[key] = ticket{principal: principal{name: ownerName}, execution: actor.ExecutionID, generation: 1, expires: expires}
+	call := h.call
+	h.call = func(ctx context.Context, operation string, r store.Request) (map[string]any, error) {
+		out, err := call(ctx, operation, r)
+		now = expires
+		return out, err
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/watch", nil)
+	_, err := h.admitWatch(r, &actor, []string{"iris.wake", key})
+	if err != errWakeCredential || h.tickets[key].used || h.monitors[actor.ExecutionID] {
+		t.Fatalf("expiry at admission consumed a ticket or reserved a monitor: %v", err)
+	}
+}
+
 func TestWakeIssuanceRefusalKeepsTheCurrentTicket(t *testing.T) {
 	h, server := setup(t)
 	ex := register(t, server, 1)
