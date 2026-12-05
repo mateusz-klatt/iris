@@ -66,10 +66,8 @@ type antigravityOptions struct {
 	waitDelay        time.Duration
 	now              func() time.Time
 	newSessions      func(string) *hook.Sessions
-	// evidence is what the binding reads session proof through; tests observe its reads.
-	evidence func(*hook.Sessions) binding.EvidenceStore
-	host     string
-	cwd      string
+	host             string
+	cwd              string
 }
 
 func defaultAntigravityOptions() antigravityOptions {
@@ -101,7 +99,6 @@ func defaultAntigravityOptions() antigravityOptions {
 		waitDelay:        time.Second,
 		now:              time.Now,
 		newSessions:      hook.NewSessions,
-		evidence:         func(s *hook.Sessions) binding.EvidenceStore { return s },
 		host:             host,
 		cwd:              cwd,
 	}
@@ -377,7 +374,7 @@ func runAntigravityChild(parentCtx context.Context, opts antigravityOptions, raw
 	resolver := binding.NewAntigravityWake(hubClient, convID, proc.Ancestor{PID: agyPID, StartMS: agyStartMS, Name: "agy"})
 	resolver.Host, resolver.CWD = opts.host, opts.cwd
 	resolver.Recall = sessions.RecallBindingGeneration
-	resolver.Evidence = opts.evidence(sessions)
+	resolver.Evidence = sessions
 	resolver.SuccessionEnabled = resolved.SuccessionEnabledContext
 	resolver.ParentAlive = alive
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal

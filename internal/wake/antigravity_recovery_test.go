@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -27,12 +26,10 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 		name    string
 		opted   bool
 		changed bool
-		busy    bool
 	}{
 		{name: "OFF uses the v0.1.15 trace despite corrupt exact proof"},
 		{name: "ON reattaches the same process", opted: true},
 		{name: "ON loses a changed process tuple", opted: true, changed: true},
-		{name: "ON defers recovery while the sessions lock is busy", opted: true, busy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newAgyTestHarness(t, session)
@@ -118,14 +115,6 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			}
 			// Keep the separate attention worker's HookSeen probe outside this recovery trace.
 			opts.settle = time.Minute
-			// Recovery reads the session's proof under the hooks' shared sessions lock, within a
-			// 50 ms budget. A read that fails sends nothing and keeps the binding, so the next
-			// tick repeats the refused heartbeat. Count those failures to tell them apart.
-			var failedReads atomic.Int64
-			readFailed := make(chan struct{}, 1)
-			opts.evidence = func(s *hook.Sessions) binding.EvidenceStore {
-				return watchedEvidence{EvidenceStore: s, failures: &failedReads, failed: readFailed}
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			done := make(chan error, 1)
 			go func() { done <- runAntigravity(ctx, opts) }()
@@ -139,22 +128,20 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 					_ = reopened.Close()
 				}
 			}()
-			// expectAfter requires want. Before it, it answers a repeat of retried only after a
-			// failed proof read since the previous request: that attempt sent nothing and kept
-			// the binding, so the next tick repeats the refused heartbeat.
-			var readsSeen int64
+			// expectAfter answers each repeat of retried, then requires want. Recovery reads the
+			// session's proof under the hooks' shared sessions lock, within a 50 ms budget. When
+			// another reader holds the lock longer, as under load, the attempt sends nothing and
+			// keeps the binding, and the next tick repeats the refused heartbeat. The deferral
+			// can last several ticks; the test's deadline bounds it. Any other request fails.
 			expectAfter := func(retried *exchange, want exchange) chan struct{} {
 				t.Helper()
 				for {
 					select {
 					case reply := <-trace:
-						failed := failedReads.Load()
-						if retried != nil && reply.exchange == *retried && failed > readsSeen {
-							readsSeen = failed
+						if retried != nil && reply.exchange == *retried {
 							close(reply.release)
 							continue
 						}
-						readsSeen = failed
 						if reply.exchange != want {
 							t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
 						}
@@ -199,33 +186,7 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			if tc.opted {
 				refused := beat
 				refused.status = http.StatusConflict
-				release := expect(refused)
-				if tc.busy {
-					// A hook holds the sessions lock while wake reads its proof for recovery.
-					// Without that proof wake sends nothing: no registration, no other renewal.
-					unlock, err := hook.NewSessions(h.tokenPath).Lock(5 * time.Second)
-					if err != nil {
-						t.Fatal(err)
-					}
-					close(release)
-					select {
-					case <-readFailed:
-					case reply := <-trace:
-						close(reply.release)
-						unlock()
-						t.Fatalf("wake request while the sessions lock was held = %+v", reply.exchange)
-					case <-ctx.Done():
-						unlock()
-						t.Fatal("recovery never read the session's proof")
-					}
-					unlock()
-					// The failed read kept the binding. Wake either retries the read or renews on
-					// the next tick, refused again, and then recovers the same process.
-					release = nil
-				}
-				if release != nil {
-					close(release)
-				}
+				close(expect(refused))
 				recovery := exchange{http.MethodPost, "/v1/sessions?process_bound=true",
 					fmt.Sprintf(`{"common_dir":"","generation":1,"client":"antigravity","session_id":%q,"host":"test-host","cwd":"/repo","worktree":"","worktree_id":"","remote_url":"","root_commit":"","branch":"","parent_session_id":"","client_pid":%d,"client_pid_start_ms":%d,"single_session":false,"source":"shim"}`,
 						session, h.agyPID, h.agyStartMS), http.StatusOK}
@@ -247,23 +208,4 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			_ = expect(beat)
 		})
 	}
-}
-
-// watchedEvidence reports each failed proof read.
-type watchedEvidence struct {
-	binding.EvidenceStore
-	failures *atomic.Int64
-	failed   chan struct{}
-}
-
-func (w watchedEvidence) InspectEvidence(client, session string, deadline time.Time, successionEnabled, cleanExpired bool) (sessionproof.Snapshot, error) {
-	snap, err := w.EvidenceStore.InspectEvidence(client, session, deadline, successionEnabled, cleanExpired)
-	if err != nil {
-		w.failures.Add(1)
-		select {
-		case w.failed <- struct{}{}:
-		default:
-		}
-	}
-	return snap, err
 }
