@@ -524,3 +524,28 @@ default.
   generation advancement, consent, forged credentials, a different caller, an expired
   invitation, restart recovery, policy changes, mixed versions, and preservation of explicit
   claims and claims in default repositories.
+
+## Amendment: the guard compares the checkout a claim was made in (#570)
+
+Decision 6 kept the guard's comparison with the holder Execution's host and worktree under
+`repository`. That breaks when one session edits and commits in a second checkout, either a
+linked worktree or another repository's checkout (ADR 033). Its automatic claims record that
+checkout, but the guard compared the session's root, so the session's own commit was refused there.
+A commit from the session's root, where the edit was not made, was let through.
+
+Under `repository`, the guard now compares each claim's own recorded checkout, as decision 7
+stores it. When both the claim and the committing checkout have worktree keys, the keys are
+compared. Otherwise the claim's display path is compared, on the holder Execution's host. A legacy
+row with no display path, or an ambiguous one, keeps the holder Execution's host and worktree.
+This changes only which checkout counts as the claim's own. A claim from any other checkout still
+refuses the commit, and the skip still cannot tell who ran git: anyone committing in the checkout
+where a claim was made passes it, as anyone committing in the holder's root did before. Keys still
+do not affect conflict, reuse, renewal, release, waiter or replay decisions under `repository`.
+The shell reconcile keeps the holder Execution's comparison. This also lifts decision 6's
+remaining `repository` refusal of ADR 033's own-session submodule commit: a claim placed in a
+submodule records that submodule's checkout, so a commit there passes under both policies.
+
+A refusal names the claim's own checkout and branch where recorded. When several fences block one
+commit, it names every one of them. A session's `claims` read with its `execution_id` also lists
+its live claims in other repositories, each with `repository_id`, so the claims blocking a commit
+in another repository's checkout are visible.

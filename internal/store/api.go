@@ -121,6 +121,9 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		case "claims":
 			var v []map[string]any
 			v, err = t.claims(r.RepositoryID)
+			if err == nil && r.ExecutionID != "" {
+				v, err = t.ownClaimsElsewhere(v, r.ExecutionID, r.RepositoryID)
+			}
 			out = map[string]any{"claims": v}
 		case "messages":
 			r.Source = ""

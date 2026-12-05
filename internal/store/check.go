@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/display"
 )
@@ -44,8 +45,13 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if conflicts := out["conflicts"].([]map[string]any); len(conflicts) > 0 {
 		c := conflicts[0]
 		// Checkout identity cannot establish who started git commit. Keep the refusal even
-		// when the holder might be the same session working from another checkout.
-		out["message"] = claimConflictText(c, " "+where(c)) + fmt.Sprintf(" The guard cannot identify the committing session. If this is your session in another worktree, call the release tool with {\"fence\":%v} from that session, then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim.", c["fence"])
+		// when the holder might be the same session working from another checkout. Every
+		// blocking fence is named, so one refusal is enough to release them all (#570).
+		release := fmt.Sprintf("call the release tool with {\"fence\":%v} from that session", c["fence"])
+		if fences := distinctFences(conflicts); len(fences) > 1 {
+			release = "call the release tool from that session once for each fence, " + strings.Join(fences, ", ")
+		}
+		out["message"] = claimConflictText(c, " "+where(c)) + " The guard cannot identify the committing session. If this is your session in another worktree, " + release + ", then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim."
 	}
 	return out, nil
 }
@@ -95,7 +101,7 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 				// key, then the explicit display path, then a legacy row's Execution
 				// path (ADR 037). An empty incoming key never takes the cross-worktree
 				// exemption. The worktree-scope shell does not use this skip.
-				if sameGuardWorktree(scope, c, incomingKey, host, worktree, ch, cw) {
+				if sameGuardWorktree(scope, shell == "", c, incomingKey, host, worktree, ch, cw) {
 					continue
 				}
 				if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", incomingKey) {
@@ -119,6 +125,11 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 				return nil, err
 			}
 			conflict["path"] = p
+			// The checkout the claim was made in, where it recorded one, so the
+			// refused person looks where the edit is, not at the holder's root.
+			if c.WorktreePath != "" && c.WorktreePath != ambiguousWorktree {
+				cb, cw = c.Branch, c.WorktreePath
+			}
 			conflict["branch"], conflict["worktree"], conflict["host"] = cb, cw, ch
 			conflicts = append(conflicts, conflict)
 		}
@@ -176,4 +187,18 @@ func where(c map[string]any) string {
 		place = "branch " + display.Inline(b) + ", " + place
 	}
 	return "(" + place + ")"
+}
+
+// distinctFences is each conflict's fence, once, as a release call names it.
+func distinctFences(conflicts []map[string]any) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, c := range conflicts {
+		f := fmt.Sprintf("{\"fence\":%v}", c["fence"])
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
 }

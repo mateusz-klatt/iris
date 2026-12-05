@@ -210,3 +210,62 @@ func TestCheckNamesTheHoldersBranchAndWorktree(t *testing.T) {
 		t.Fatalf("detached message %q", msg)
 	}
 }
+
+// One session edits and commits in a checkout of another repository than the one it started
+// in. Its automatic claims there record that checkout, so the guard lets the commit made where
+// the claims were made and still refuses one from another worktree, naming the claims' own
+// checkout and every fence to release. Its claims list shows them too (#570).
+func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
+	s, _, _ := testStore(t)
+	const androidRemote, androidRoot = "https://github.com/example/android.git", "android-root"
+	parent, parentRepo := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
+	_, androidRepo := register(t, s, "android", "/src/android", androidRemote, androidRoot)
+	held := call(t, s, "claim", claimRequest(parent, "own", "docs", "prefix"))
+	wt := ClaimGroup{Worktree: "/src/android-wt", CommonDir: "/src/android/.git/worktrees/android-wt", RemoteURL: androidRemote, RootCommit: androidRoot, Branch: "feat/app", Paths: []string{"app/a.kt", "app/b.kt"}}
+	out := call(t, s, "touch_files", filesTouch(parent, "edit", wt))
+	if got := grantedIn(out); out["action"] != "allow" || got["app/a.kt"] != androidRepo || got["app/b.kt"] != androidRepo {
+		t.Fatalf("touch in the second checkout: %v", out)
+	}
+	commit := Request{Host: "host", Worktree: wt.Worktree, RemoteURL: androidRemote, RootCommit: androidRoot, Paths: wt.Paths}
+	if out := call(t, s, "check", commit); out["message"] != "" || len(out["conflicts"].([]map[string]any)) != 0 {
+		t.Fatalf("the commit where the claims were made was refused: %v", out)
+	}
+	commit.Worktree = "/src/android"
+	out = call(t, s, "check", commit)
+	conflicts := out["conflicts"].([]map[string]any)
+	if len(conflicts) != 2 || conflicts[0]["worktree"] != wt.Worktree || conflicts[0]["branch"] != "feat/app" {
+		t.Fatalf("another worktree's commit: %v", out)
+	}
+	message := out["message"].(string)
+	want := fmt.Sprintf("(branch feat/app, worktree %s on host)", wt.Worktree)
+	fences := fmt.Sprintf("once for each fence, {\"fence\":%v}, {\"fence\":%v}, then retry the commit.", conflicts[0]["fence"], conflicts[1]["fence"])
+	if !strings.Contains(message, want) || !strings.Contains(message, fences) {
+		t.Fatalf("refusal %q, want %q and %q", message, want, fences)
+	}
+	listed := call(t, s, "claims", Request{ExecutionID: parent.ExecutionID, Generation: parent.Generation, RepositoryID: parentRepo})["claims"].([]map[string]any)
+	if len(listed) != 3 || listed[0]["fence"] != held["fence"] || listed[0]["repository_id"] != nil {
+		t.Fatalf("claims list: %v", listed)
+	}
+	for _, c := range listed[1:] {
+		if c["repository_id"] != androidRepo || c["worktree_path"] != wt.Worktree || c["origin"] != "auto" {
+			t.Fatalf("claim elsewhere: %v", c)
+		}
+	}
+	// With filesystem identities on both sides, the keys decide: a commit with the claim's own
+	// identity is the same checkout, and another identity at the same path is not.
+	keyed := wt
+	keyed.WorktreeID, keyed.Paths = "dev:android-wt", []string{"app/c.kt"}
+	call(t, s, "touch_files", filesTouch(parent, "keyed", keyed))
+	commit = Request{Host: "host", Worktree: wt.Worktree, WorktreeID: keyed.WorktreeID, RemoteURL: androidRemote, RootCommit: androidRoot, Paths: keyed.Paths}
+	if out := call(t, s, "check", commit); out["message"] != "" {
+		t.Fatalf("the commit with the claim's own identity was refused: %v", out)
+	}
+	commit.WorktreeID = "dev:recreated"
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("another identity at the claim's path was let through: %v", out)
+	}
+	// Without the session, a repository's list is only that repository's claims.
+	if bare := call(t, s, "claims", Request{RepositoryID: parentRepo})["claims"].([]map[string]any); len(bare) != 1 {
+		t.Fatalf("unscoped list: %v", bare)
+	}
+}
