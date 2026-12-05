@@ -107,14 +107,19 @@ describe("console reply draft", () => {
     const atLimit = ` , ${addresses.join(" , ")} , , `;
     fireEvent.change(to, { target: { value: atLimit } });
     expect(to).toHaveAccessibleDescription("Selected 100 (maximum 100)");
+    expect(detail.queryByRole("alert")).not.toBeInTheDocument();
+    expect(detail.getByRole("button", { name: "Review" })).not.toHaveAttribute("aria-describedby");
     await user.click(detail.getByRole("button", { name: "Review" }));
     expect(detail.getByRole("button", { name: "Reply" })).toBeEnabled();
 
     const overLimit = `${atLimit} repo:atlas`;
     fireEvent.change(to, { target: { value: overLimit } });
     const count = detail.getByText("Selected 101 (maximum 100)");
-    expect(count).toHaveAttribute("aria-live", "polite");
+    expect(count).not.toHaveAttribute("aria-live");
     expect(count).toHaveAttribute("aria-atomic", "true");
+    expect(detail.getByRole("alert")).toBe(count);
+    expect(count).toHaveClass("recipient-count-over");
+    expect(detail.getByRole("button", { name: "Review" })).toHaveAccessibleDescription("Selected 101 (maximum 100)");
     const changedSelection = `${overLimit}, human:rp_atlas`;
     fireEvent.change(to, { target: { value: changedSelection } });
     expect(detail.getByText("Selected 102 (maximum 100)")).toBe(count);

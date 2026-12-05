@@ -100,9 +100,12 @@ function SubjectSize({ subject }: { subject: string }) {
   return size > maximumSubjectBytes ? <p role="alert">{t("markdown.byteCount", { count: size, maximum: maximumSubjectBytes })}</p> : null;
 }
 
+// RecipientCount turns into an alert past the limit; the disabled Review button points at it.
+// The alert role is already assertive, so it carries no aria-live of its own.
 function RecipientCount({ id, count }: { id: string; count: number }) {
   const { t } = useTranslation();
-  return <p id={id} aria-live="polite" aria-atomic="true">
+  const over = count > maximumRecipients;
+  return <p id={id} className={over ? "recipient-count-over" : undefined} role={over ? "alert" : undefined} aria-live={over ? undefined : "polite"} aria-atomic="true">
     {t("compose.selectedCount", { count, maximum: maximumRecipients })}
   </p>;
 }
@@ -453,7 +456,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const searchFilters = query.trim() === "" ? undefined : filters;
   const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
   const mailbox = loadedMailbox.searchFilters === searchFilters ? loadedMailbox : emptyMailbox;
-  const waitingForSearch = searchFilters !== undefined && loadedMailbox.searchFilters !== searchFilters;
+  // Wait whenever the loaded list belongs to other filters, including just after a search is
+  // cleared: its matches are not the inbox, and an empty panel would flash until threads load.
+  const waitingForMailbox = loadedMailbox.searchFilters !== searchFilters;
   const showingMatches = mailbox.kind === "messages";
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
@@ -1396,8 +1401,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   <div className="mailbox-list">
                     <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(searchFilters !== undefined ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
-                    <div className="thread-list" aria-busy={waitingForSearch && !threadsError}>
-                      {waitingForSearch ? null : showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
+                    {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
+                    <div className="thread-list" aria-busy={waitingForMailbox && !threadsError} aria-live={searchFilters !== undefined ? "polite" : undefined}>
+                      {waitingForMailbox ? null : showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
                         onOpenMessage={(hit, trigger) => openSearchTarget({ threadId: hit.thread_id, messageId: hit.message_id }, trigger)} />
                         : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
                         <ul className="message-list">
@@ -1439,15 +1445,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
                         <small>
                           {t("message.to")}: {message.recipients.map((recipient) => `${recipient.name} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
                         </small>
-                        <time dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
-                        <button type="button" className="back-link" onClick={() => void copyMessageLink({ threadId: thread.id, messageId: message.id })}>{t("operator.copyMessageLink")}</button>
+                        <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
+                        {/* Each copy button is named after its message's sender and time, not only "Copy message link". */}
+                        <button type="button" className="back-link" id={`message-${message.id}-copy`}
+                          aria-labelledby={`message-${message.id}-copy message-${message.id}-sender message-${message.id}-time`}
+                          onClick={() => void copyMessageLink({ threadId: thread.id, messageId: message.id })}>{t("operator.copyMessageLink")}</button>
                       </header>
                       <MessageBody body={message.body} />
                     </article>
@@ -1480,6 +1489,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       subject={reply.subject}
                       body={reply.body}
                       sendable={replySendable}
+                      blockedBy={replyRecipients.length > maximumRecipients ? "iris-reply-recipient-count" : undefined}
                       sending={sending}
                       sendLabel={t("operator.reply")}
                       onSend={() =>
@@ -1642,6 +1652,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   subject={compose.subject}
                   body={compose.body}
                   sendable={composeSendable}
+                  blockedBy={composeRecipients.length > maximumRecipients ? "iris-compose-recipient-count" : undefined}
                   sending={sending}
                   sendLabel={t("operator.send")}
                   onSend={() => void submit(compose, setCompose, (sent) => {
