@@ -463,14 +463,16 @@ hub bearer. The parent and delegate must share a repository with `claim_auto_sco
 
 The parent keeps the release credential and shares only the invitation through trusted runner
 input. A pending invitation expires after five minutes. Invite reads only the caller's own
-Execution and stores nothing: the invitation is sealed by the hub and names the parent, the
+Execution and stores no invitation state: the invitation is sealed by the hub and names the parent, the
 delegate, the expiry and the release credential's digest. It is the same for every distinct
 `delegate_execution_id`, so it does not say whether that Execution exists, is live or shares the
 repository. The hub checks those when the delegate accepts from its own live Execution, and
 stores the accepted link then. The sealing key is held in memory, so a pending invitation ends
 at a hub restart and must be issued again. Acceptance returns `conflict` when the delegate has
-already accepted a parent, including this one through an earlier invitation. Retrying the
-acceptance of the same invitation returns the same parent. Only the accepted direct parent with that pair's release credential may release. The
+already accepted a parent, including this one through another invitation. A new invitation
+does not revoke an earlier one, so the parent keeps each release credential until one is
+accepted or all have expired. Retrying the acceptance of the accepted invitation returns the
+same parent while both Executions are live. Only the accepted direct parent with that pair's release credential may release. The
 hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
 policy. At release, the hub requires the delegate's Execution to be active and the exact parent
 Execution and generation to be live. A successor generation needs a new invitation. An accepted

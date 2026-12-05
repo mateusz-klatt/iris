@@ -54,6 +54,10 @@ func TestDelegateReleaseRequiresAnAcceptedExactParentAndCredential(t *testing.T)
 	forged = accept
 	forged.Token = release.Token
 	expectError(t, s, "delegate_accept", forged, "forbidden")
+	// A changed seal is refused even though the invitation's content is intact.
+	forged = accept
+	forged.Token = accept.Token[:len(accept.Token)-1] + map[bool]string{true: "A", false: "B"}[accept.Token[len(accept.Token)-1] != 'A']
+	expectError(t, s, "delegate_accept", forged, "forbidden")
 	clock.advance(claimInvitationLifetime)
 	expectError(t, s, "delegate_accept", accept, "forbidden")
 	release, accept = delegateClaimInvitation(t, s, parent, delegate)
@@ -111,6 +115,7 @@ func TestParentReleaseSurvivesRestartAndPreservesOtherClaims(t *testing.T) {
 	call(t, s, "touch", touchRequest(parent, "edit-other", "other-owner"))
 	call(t, s, "claim", claimRequest(delegate, "explicit", "explicit", "exact"))
 	call(t, s, "touch_files", filesTouch(delegate, "file-owning-default", submodule("default-repo")))
+	_, pending := delegateClaimInvitation(t, s, parent, waiter)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +128,9 @@ func TestParentReleaseSurvivesRestartAndPreservesOtherClaims(t *testing.T) {
 	parent.Source, delegate.Source, waiter.Source = "shim", "shim", "shim"
 	call(t, s, "heartbeat", parent)
 	call(t, s, "heartbeat", waiter)
+	// The sealing key ended with the process, so a pending invitation must be issued again.
+	pending.Source = "shim"
+	expectError(t, s, "delegate_accept", pending, "forbidden")
 	if got := call(t, s, "touch", touchRequest(waiter, "blocked", "released")); got["action"] != "deny" {
 		t.Fatalf("recovering delegate did not block before release: %v", got)
 	}
@@ -144,6 +152,11 @@ func TestParentReleaseSurvivesRestartAndPreservesOtherClaims(t *testing.T) {
 		}
 	}
 	call(t, s, "heartbeat", delegate)
+	// An accepted link is stored, so retrying its acceptance still finds the same parent.
+	accept.Source = "shim"
+	if got := call(t, s, "delegate_accept", accept); got["parent_execution_id"] != parent.ExecutionID {
+		t.Fatalf("retried acceptance after restart = %v", got)
+	}
 	call(t, s, "end", delegate)
 	expectError(t, s, "delegate_release", release, "forbidden")
 }

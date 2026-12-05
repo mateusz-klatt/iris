@@ -367,8 +367,9 @@ of an opted-in repository, not only to a coordinator's delegates.
     An invitation alone cannot authorize release, and cannot be accepted by any other
     Execution. D13's OS-user and bearer-token trust boundary still applies. A client on any host
     that can reach the hub can present a valid owner or named host bearer, the exact parent
-    Execution ID and generation, the delegate Execution ID and the release credential. The hub
-    does not bind a named bearer to the presenting host or the parent's host. The runner must
+    Execution ID and generation, the delegate Execution ID and the release credential. In
+    compatibility mode the hub does not bind a named bearer to the presenting host or the
+    parent's host. A host-bound token (ADR 040) can act only for Executions on its own host. The runner must
     keep these secrets out of agent messages and logs.
 
     The existing routes and fields carry all inputs to the lifetime checks. A client that already
@@ -566,7 +567,9 @@ consented. With host-bound tokens (ADR 040) that crosses the host boundary, so i
 enforcement. Storing a row only for a stored target would still differ in effect: the database
 grows, or a full database refuses, only for a real target.
 
-The hub now stores nothing at invitation and reads only the parent's own Execution. The
+The hub now stores no invitation state and reads only the parent's own Execution. Like any
+request, an invitation can still commit routine lease expiry, which does not depend on the
+target. The
 invitation is a token the hub seals with HMAC-SHA-256 under a key held only in memory. It names
 the parent, the delegate ID as given, the expiry and the digest of the separate release
 credential. Every distinct delegate ID therefore gets the same kind of answer, with the same
@@ -580,8 +583,10 @@ This changes three things decision 13 said:
 - A pending invitation ends at a hub restart, because the sealing key does. The parent issues
   a new one. An accepted link still survives the restart.
 - A new invitation does not replace an earlier one to the same delegate; each stays valid until
-  it expires. Acceptance of the first one stores the link, and any later acceptance by that
-  delegate returns `conflict`, so the parent keeps the release credential of the accepted one.
+  it expires. Whichever the delegate accepts first is stored, and acceptance of any other
+  invitation by that delegate returns `conflict`. The parent must therefore keep every release
+  credential it issued until one invitation is accepted or all have expired. Retrying the
+  accepted invitation itself returns its parent, once both Executions are live again.
 - The `conflict` for a delegate that already accepted moves from invitation to acceptance.
 
 A pending row stored by an earlier hub is replaced when that pair accepts a new invitation,
