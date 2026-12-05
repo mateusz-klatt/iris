@@ -1182,6 +1182,7 @@ describe("console refresh scheduling", () => {
     const newAgent = { ...sessionOverview.agents[0]!, id: "ag_codex", name: "codex-new" };
     const sent: unknown[] = [];
     for (const editedBeforeUpdate of [false, true]) {
+      window.history.replaceState(null, "", "#/messages");
       let onFrame: ((frame: WatchFrame) => void) | undefined;
       let overviewCalls = 0;
       let threadCalls = 0;

@@ -403,6 +403,7 @@ describe("Iris operator console", () => {
     expect(within(detail).getAllByText(/<script>alert\(1\)<\/script>/).length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "missing");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("No threads in this view.")).toBeVisible();
@@ -493,6 +494,7 @@ describe("Iris operator console", () => {
     expect(reads[0]?.url).toContain("/v1/ui/threads/ms_root/read/ms_root");
     expect(reads[0]?.body).toEqual({ repository_id: "", last_message_id: "ms_root" });
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     await waitFor(() => expect(reads).toHaveLength(2));
     expect(await screen.findByRole("article", { name: "Rollout check" })).toBeVisible();
@@ -656,6 +658,7 @@ describe("Iris operator console", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Reload the console to mark this thread read.");
     expect(reads).toBe(readsAfterOpen);
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Other thread/ }));
     expect(await screen.findByRole("article", { name: "Other thread" })).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -709,12 +712,14 @@ describe("Iris operator console", () => {
     await user.click(await screen.findByRole("button", { name: /Other thread/ }));
     await waitFor(() => expect(reads).toEqual([otherRead]));
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
     readGates[0]!.resolve();
     await waitFor(() => expect(overviews).toBe(settled + 1));
     await user.click(await screen.findByRole("button", { name: /Other thread/ }));
     await waitFor(() => expect(reads).toEqual([otherRead, otherRead]));
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Reload the console to mark this thread read.");
     expect(reads).toEqual([otherRead, otherRead]);
@@ -812,6 +817,7 @@ describe("Iris operator console", () => {
     await reloaded(before);
     before = overviews;
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await reviewAndSend(user, await fillCompose(user, "Status?"), "Send");
     expect(await screen.findByText("Sent.")).toBeVisible();
     await reloaded(before);
@@ -904,6 +910,7 @@ describe("Iris operator console", () => {
 
     // An explicit open whose hub read changes nothing does not reload the overview.
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     await waitFor(() => expect(reads).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -912,6 +919,7 @@ describe("Iris operator console", () => {
     // A read that read reloads the overview once.
     read = 1;
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     await waitFor(() => expect(reads).toBe(2));
     await waitFor(() => expect(overviews).toBe(settled + 3));
@@ -1486,12 +1494,14 @@ describe("Iris operator console", () => {
     expect(screen.queryByRole("article", { name: "Rollout check" })).toBeNull();
     failed.unmount();
 
+    window.history.replaceState(null, "", "#/messages");
     server.use(http.get("*/v1/ui/threads/:id", () => new HttpResponse(null, { status: 401 })));
     const expired = render(<App connect={() => () => {}} />);
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
     expect(await screen.findByLabelText("Username")).toBeVisible();
     expired.unmount();
 
+    window.history.replaceState(null, "", "#/messages");
     rejectFetch((url) => url.includes("/v1/ui/threads/"), abortError());
     render(<App connect={() => () => {}} />);
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));

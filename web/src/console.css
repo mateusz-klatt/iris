@@ -459,6 +459,15 @@
   border-radius: 10px;
 }
 
+.operator-console .thread-reader .thread-message[data-linked-message="yes"] {
+  outline: 2px solid var(--console-accent);
+  scroll-margin-block-start: var(--console-header-height);
+}
+
+.operator-console .thread-reader .thread-message > header .back-link {
+  margin-inline-start: auto;
+}
+
 .operator-console .thread-reader .thread-message > header {
   display: flex;
   min-width: 0;

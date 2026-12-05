@@ -31,7 +31,7 @@ import { DraftBody, DraftReview } from "./DraftReview";
 import { RecipientPicker } from "./RecipientPicker";
 import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
-import { resolveConsoleHash, routeToHash, type ConsoleView, type MailScope } from "./consoleRoute";
+import { messageTargetToHash, resolveConsoleHash, routeToHash, type ConsoleRoute, type ConsoleView, type MailScope, type MessageTarget } from "./consoleRoute";
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
 import {
@@ -49,8 +49,19 @@ import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
 import "./console.css";
 
-// Each explicit open gets its own generation, shared by all of its refresh requests.
-type ThreadOpening = { id: string; generation: number };
+// Each visit gets its own generation, shared by all of its refresh requests.
+type ThreadOpening = { id: string; generation: number; link?: MessageTarget };
+
+interface ThreadHistory {
+  accountId: string;
+  repositoryId: string;
+  fromList: boolean;
+}
+
+function threadHistory(accountId: string): ThreadHistory | undefined {
+  const state = window.history.state as { irisThread?: ThreadHistory } | null;
+  return state?.irisThread?.accountId === accountId ? state.irisThread : undefined;
+}
 
 function openingKey(opening: ThreadOpening): string {
   return `${opening.id}:${opening.generation}`;
@@ -388,7 +399,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [threadRevision, setThreadRevision] = useState(0);
   const onUnauthorized = useCallback(() => onSignedOut(), [onSignedOut]);
   const [stream, setStream] = useState<WatchStatus>("connecting");
-  const [repositoryId, setRepositoryId] = useState("");
+  const [repositoryId, setRepositoryId] = useState(() => threadHistory(session.account.id)?.repositoryId ?? "");
   const [agent, setAgent] = useState("");
   const [initialRoute] = useState(() =>
     resolveConsoleHash(window.location.hash, { member, isOperator, canSend: member ? null : true }),
@@ -402,10 +413,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const latchedViewRef = useRef<ConsoleView>("messages");
   const [showInactive, setShowInactive] = useState(false);
   const [agentSearch, setAgentSearch] = useState("");
-  const [threadError, setThreadError] = useState(false);
+  const [threadIssue, setThreadIssue] = useState<"load" | "unavailable" | null>(null);
   const [readReloadKey, setReadReloadKey] = useState<string | null>(null);
   const openingGeneration = useRef(0);
   const readerTitle = useRef<HTMLHeadingElement>(null);
+  const listTitle = useRef<HTMLHeadingElement>(null);
+  const linkedMessage = useRef<HTMLElement>(null);
+  const focusedReader = useRef<{ opening: ThreadOpening; element: HTMLElement | null } | null>(null);
+  const returnToList = useRef(false);
   const lastThreadButton = useRef<HTMLButtonElement | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
   const replyAgents = member ? sessions : noAgents;
@@ -425,12 +440,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
   const [olderCursor, setOlderCursor] = useState<string | undefined>(undefined);
   const [threadsError, setThreadsError] = useState(false);
-  const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(null);
+  const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(() => {
+    const link = initialRoute.kind === "allowed" ? initialRoute.route.messageTarget : undefined;
+    return link === undefined ? null : { id: link.threadId, generation: 0, link };
+  });
   const openedThreadRef = useRef<ThreadOpening | null>(null);
   openedThreadRef.current = openedThread;
   const selectedId = openedThread?.id ?? null;
   const showReadReload = openedThread !== null && readReloadKey === openingKey(openedThread);
-  const activeOpening = useRef<ThreadOpening | null>(null);
+  const activeOpening = useRef(openedThread);
   const readRequestedFor = useRef<ThreadOpening | null>(null);
   const renderedThread = useRef<{ opening: ThreadOpening; repositoryId: string; detail: ThreadDetail } | null>(null);
   const [loadedThread, setLoadedThread] = useState<{ opening: ThreadOpening; detail: ThreadDetail } | null>(null);
@@ -557,10 +575,40 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     readRequestedFor.current = null;
   }, [flushRead]);
 
+  const resetThread = () => {
+    replyReview.stop();
+    composeReview.stop();
+    cancelThreadRead();
+    returnToList.current = activeOpening.current !== null;
+    activeOpening.current = null;
+    setOpenedThread(null);
+    setLoadedThread(null);
+    setThreadIssue(null);
+  };
+  const restoreLinkedThread = (link: MessageTarget | undefined, repository: string) => {
+    if (link === undefined) {
+      if (activeOpening.current !== null) {
+        resetThread();
+      }
+      return;
+    }
+    const current = activeOpening.current?.link;
+    if (current?.threadId === link.threadId && current.messageId === link.messageId && repositoryIdRef.current === repository) {
+      return;
+    }
+    resetThread();
+    lastThreadButton.current = null;
+    repositoryIdRef.current = repository;
+    setRepositoryId(repository);
+    const opening = { id: link.threadId, generation: ++openingGeneration.current, link };
+    activeOpening.current = opening;
+    setOpenedThread(opening);
+  };
   const transientState = {
     activeView,
     mailScope,
     canCompose,
+    restoreLinkedThread,
     leave: () => {
       replyReview.stop();
       composeReview.stop();
@@ -597,20 +645,23 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
 
   useEffect(() => {
     const onLocationChange = () => {
-      const { activeView: currentView, mailScope: currentScope, canCompose: currentCanCompose, leave } = transientStateRef.current;
+      const { activeView: currentView, mailScope: currentScope, canCompose: currentCanCompose, leave, restoreLinkedThread } = transientStateRef.current;
       const resolved = resolveConsoleHash(window.location.hash, {
         member,
         isOperator,
         canSend: currentCanCompose,
       });
-      const target = resolved.kind === "none"
-        ? { view: latchedViewRef.current, mailScope: "mine" as const }
+      const target: ConsoleRoute = resolved.kind === "none"
+        ? { view: latchedViewRef.current, mailScope: "mine" }
         : resolved.route;
       if (target.view !== currentView || target.mailScope !== currentScope) {
         leave();
       }
       setView(target.view);
       setMailScope(target.mailScope);
+      if (target.view === "messages") {
+        restoreLinkedThread(target.messageTarget, threadHistory(session.account.id)?.repositoryId ?? "");
+      }
       if (resolved.kind === "none" || resolved.kind === "fallback") {
         window.history.replaceState(null, "", routeToHash(target.view, target.mailScope));
       }
@@ -621,7 +672,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.removeEventListener("popstate", onLocationChange);
       window.removeEventListener("hashchange", onLocationChange);
     };
-  }, [isOperator, member]);
+  }, [isOperator, member, session.account.id]);
 
   // Reloads the overview on the watch's current connection. What the operator does reloads it
   // this way: reconnecting instead would make every action open a new socket and refresh again.
@@ -921,19 +972,30 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         if (ignore && !acceptsRead) {
           return;
         }
+        const messageId = openedThread.link?.messageId;
+        if (messageId !== undefined && !detail.messages.some((message) => message.id === messageId)) {
+          setLoadedThread(null);
+          setThreadIssue("unavailable");
+          return;
+        }
         setLoadedThread({ opening: openedThread, detail });
-        setThreadError(false);
+        setThreadIssue(null);
         // A passive refresh cannot authorize another read or clear this opening's
         // reload hint. An old hub omits the snapshot watermark; never acknowledge it.
-        if (!member && unreadForOperator(detail) && highWater === "") {
+        if (openedThread.link === undefined && !member && unreadForOperator(detail) && highWater === "") {
           setReadReloadKey(openingKey(openedThread));
         }
         // Refresh an untouched suggestion together with loaded detail, retaining edited drafts (A14).
         applyReplySuggestion(detail.messages, JSON.stringify([repositoryId, id]), replyAgentsRef.current);
       })
       .catch((error: unknown) => {
-        if (!ignore && !isAbort(error)) {
-          setThreadError(true);
+        if (!ignore && activeOpening.current === openedThread && !isAbort(error)) {
+          if (openedThread.link !== undefined && error instanceof ApiError && error.status === 404) {
+            setLoadedThread(null);
+            setThreadIssue("unavailable");
+          } else {
+            setThreadIssue("load");
+          }
         }
       });
     return () => {
@@ -959,12 +1021,28 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     // On phones the list is hidden while reading. Restore focus only after React
     // has made it visible again, otherwise the browser drops the focus request.
-    if (selectedId === null) {
-      lastThreadButton.current?.focus();
-    } else {
+    if (openedThread === null) {
+      if (returnToList.current) {
+        returnToList.current = false;
+        const trigger = lastThreadButton.current;
+        (trigger?.isConnected ? trigger : listTitle.current)?.focus();
+      }
+    } else if (openedThread.link === undefined) {
       readerTitle.current?.focus();
     }
-  }, [activeView, selectedId]);
+  }, [activeView, openedThread]);
+
+  useLayoutEffect(() => {
+    if (activeView !== "messages") {
+      focusedReader.current = null;
+    } else if (openedThread?.link !== undefined && (loadedThread?.opening === openedThread || threadIssue !== null)) {
+      const element = linkedMessage.current ?? readerTitle.current;
+      if (focusedReader.current?.opening !== openedThread || focusedReader.current.element !== element) {
+        focusedReader.current = { opening: openedThread, element };
+        element?.focus();
+      }
+    }
+  }, [activeView, loadedThread, openedThread, threadIssue]);
 
   const chooseLocale = (next: SupportedLocale) => {
     setLocaleSaving(true);
@@ -1079,13 +1157,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const visibleAgents = sessions.filter((item) => (showInactive || item.state === "active") &&
     `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(agentSearch.toLowerCase().trim()));
   const clearThread = () => {
-    replyReview.stop();
-    composeReview.stop();
-    cancelThreadRead();
-    activeOpening.current = null;
-    setOpenedThread(null);
-    setLoadedThread(null);
-    setThreadError(false);
+    resetThread();
+    window.history.replaceState(null, "", routeToHash("messages", mailScope));
+  };
+  const backToThreads = () => {
+    if (threadHistory(session.account.id)?.fromList) {
+      cancelThreadRead();
+      window.history.back();
+    } else {
+      clearThread();
+    }
   };
   const chooseView = (next: ConsoleView) => {
     if (next !== activeView) {
@@ -1101,14 +1182,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   };
   const openThread = (id: string, trigger: HTMLButtonElement) => {
     lastThreadButton.current = trigger;
-    chooseView("messages");
+    setView("messages");
+    const targetHash = messageTargetToHash({ threadId: id }, mailScope);
+    if (window.location.hash !== targetHash) {
+      window.history.pushState({
+        irisThread: { accountId: session.account.id, repositoryId, fromList: selectedId === null },
+      }, "", targetHash);
+    }
     cancelThreadRead();
     // Each click requests fresh detail, even when the selected ID stays the same.
     const opened = { id, generation: ++openingGeneration.current };
     activeOpening.current = opened;
     readRequestedFor.current = opened;
     setOpenedThread(opened);
-    if (id === selectedId) {
+    if (id === selectedId && openedThread?.link?.messageId === undefined) {
       readerTitle.current?.focus();
       return;
     }
@@ -1116,17 +1203,29 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // not reopen the send control and pull focus away from the conversation heading.
     replyReview.stop();
     setLoadedThread(null);
-    setThreadError(false);
+    setThreadIssue(null);
   };
   const openMailbox = (scope: "mine" | "all") => {
     setView("messages");
     setMailScope(scope);
-    clearThread();
+    resetThread();
     const targetHash = routeToHash("messages", scope);
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
   };
+  const copyMessageLink = async (target: MessageTarget) => {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.hash = messageTargetToHash(target);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setNotice(t("operator.linkCopied"));
+    } catch {
+      setNotice(t("operator.linkCopyFailed"));
+    }
+  };
+  const readerStatus = threadIssue === "unavailable" ? t("operator.linkUnavailable")
+    : threadIssue === "load" ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
     : activeView === "claims" ? t("console.reservations")
@@ -1231,7 +1330,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
                   <div className="mailbox-list">
-                    <div className="panel-heading"><h2>{t("operator.threads")}</h2></div>
+                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t("operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     <div className="thread-list">
                       {threads.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
@@ -1253,16 +1352,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     </div>
                   </div>
                   {selectedId === null ? <div className="thread-empty"><h2>{t("console.selectThread")}</h2><p>{t("console.selectHint")}</p></div> : (
-                    <article className="message-detail thread-reader" aria-labelledby="thread-title" aria-busy={thread === null && !threadError}>
-                      <button type="button" className="back-link reader-back" onClick={clearThread}>{t("operator.back")}</button>
+                    <article className="message-detail thread-reader" aria-labelledby="thread-title" aria-busy={thread === null && threadIssue === null}>
+                      <button type="button" className="back-link reader-back" onClick={backToThreads}>{t("operator.back")}</button>
                       <header className="page-heading">
-                        <h2 id="thread-title" tabIndex={-1} ref={readerTitle}>{thread === null ? t(threadError ? "operator.loadError" : "message.loading") : thread.messages[0]?.subject ?? thread.id}</h2>
+                        <h2 id="thread-title" tabIndex={-1} ref={readerTitle} aria-live="polite">{thread === null ? readerStatus : thread.messages[0]?.subject ?? thread.id}</h2>
+                        {thread !== null ? <button type="button" className="back-link" onClick={() => void copyMessageLink({ threadId: thread.id })}>{t("operator.copyThreadLink")}</button> : null}
                       </header>
-                      {threadError ? <div className="state-panel"><p role="alert">{t("operator.loadError")}</p><button type="button" onClick={() => { readerTitle.current?.focus(); setThreadError(false); setThreadRevision((value) => value + 1); }}>{t("operator.retry")}</button></div> : null}
+                      {threadIssue === "load" ? <div className="state-panel"><p role="alert">{readerStatus}</p><button type="button" onClick={() => { readerTitle.current?.focus(); setThreadIssue(null); setThreadRevision((value) => value + 1); }}>{t("operator.retry")}</button></div> : null}
                       {showReadReload ? <p role="alert">{t("operator.readReload")}</p> : null}
                       {thread !== null ? <>
                   {thread.messages.map((message) => (
-                    <article key={message.id} className="thread-message">
+                    <article key={message.id} className="thread-message"
+                      data-linked-message={openedThread?.link?.messageId === message.id ? "yes" : undefined}
+                      tabIndex={-1}
+                      ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
+                    >
                       <header>
                         <strong>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
@@ -1272,6 +1376,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           {t("message.to")}: {message.recipients.map((recipient) => `${recipient.name} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
                         </small>
                         <time dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
+                        <button type="button" className="back-link" onClick={() => void copyMessageLink({ threadId: thread.id, messageId: message.id })}>{t("operator.copyMessageLink")}</button>
                       </header>
                       <MessageBody body={message.body} />
                     </article>
@@ -1443,7 +1548,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 }}
               >
                 <label>{t("console.composeRepository")}
-                  <select id="iris-compose-repository" name="compose_repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); clearThread(); }}>
+                  <select id="iris-compose-repository" name="compose_repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); resetThread(); }}>
                     {!member ? <option value="">{t("console.automaticRepository")}</option> : null}
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>

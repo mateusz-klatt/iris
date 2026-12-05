@@ -65,6 +65,7 @@ describe("delivery problems", () => {
     await user.click(row);
     expect(await screen.findByRole("heading", { name: "Rollout check" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await screen.findByText("Choose a conversation");
     expect(row).toHaveFocus();
     expect(seen[0]).toBe("");
   }, 20000);

@@ -156,6 +156,7 @@ it("retries a failed conversation and returns keyboard focus to its list row", a
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/messages"));
   expect(row).toHaveFocus();
   expect(screen.getByText("Choose a conversation")).toBeVisible();
 });
@@ -442,7 +443,7 @@ it("defers a hidden open under StrictMode until visible and cancels it on Back",
   expect(reads()).toHaveLength(0);
 
   await user.click(screen.getByRole("button", { name: "Back to threads" }));
-  expect(screen.getByText("Choose a conversation")).toBeVisible();
+  expect(await screen.findByText("Choose a conversation")).toBeVisible();
   changeVisibility("visible");
   expect(reads()).toHaveLength(0);
 
@@ -862,7 +863,7 @@ describe("console view URL routing", () => {
     expect(document.getElementById("compose")).toBeNull();
   });
 
-  it("never puts an open thread in the URL and never opens or reads a thread on reload", async () => {
+  it("restores the open activity thread on reload without reading it again", async () => {
     const user = userEvent.setup();
     let detailCalls = 0;
     let readCalls = 0;
@@ -882,19 +883,163 @@ describe("console view URL routing", () => {
     await hashIs("#/activity");
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
     expect(await screen.findByRole("heading", { name: "Rollout check" })).toBeVisible();
-    await hashIs("#/activity");
+    await hashIs("#/activity/thread/ms_root");
     expect(detailCalls).toBe(1);
-    expect(readCalls).toBe(1);
+    await waitFor(() => expect(readCalls).toBe(1));
     first.unmount();
 
     detailCalls = 0;
     readCalls = 0;
     render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("heading", { name: "All activity" })).toBeVisible();
-    expect(screen.getByText("Choose a conversation")).toBeVisible();
-    expect(screen.queryByRole("article", { name: "Rollout check" })).toBeNull();
-    expect(detailCalls).toBe(0);
+    expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
+    expect(detailCalls).toBe(1);
     expect(readCalls).toBe(0);
+
+    window.history.back();
+    await hashIs("#/activity");
+    expect(await screen.findByText("Choose a conversation")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+    expect(readCalls).toBe(0);
+  });
+
+  it("focuses a linked message outside the list without acknowledging it and restores it on Back", async () => {
+    const user = userEvent.setup();
+    const reads = observeThreadReads();
+    const details = vi.fn();
+    server.use(
+      http.get("*/v1/ui/threads", () => HttpResponse.json({ threads: [] })),
+      http.get("*/v1/ui/threads/:id", ({ params, request }) => {
+        details(params.id, new URL(request.url).search);
+        return HttpResponse.json({
+          ...threadDetail,
+          high_water_message_id: "",
+          messages: [...threadDetail.messages, {
+            ...threadDetail.messages[0],
+            id: "ms_decision",
+            body: "The decision is here.",
+          }],
+        });
+      }),
+    );
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_decision");
+    render(<App connect={() => () => {}} />);
+    const first = await screen.findByText("The decision is here.");
+    expect(first.closest("article")).toHaveFocus();
+    expect(first.closest("article")).toHaveAttribute("data-linked-message", "yes");
+    expect(details).toHaveBeenCalledExactlyOnceWith("ms_root", "");
+    expect(reads()).toHaveLength(0);
+    expect(screen.queryByText(englishTranslation.operator.readReload)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Fleet/ }));
+    await hashIs("#/fleet");
+    window.history.back();
+    await hashIs("#/messages/thread/ms_root/message/ms_decision");
+    expect((await screen.findByText("The decision is here.")).closest("article")).toHaveFocus();
+    expect(reads()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await hashIs("#/messages");
+    expect(screen.getByText("Choose a conversation")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+  });
+
+  it("restores a member's repository and reply draft when Back returns to a thread opened from the list", async () => {
+    const user = userEvent.setup();
+    const scopes: Array<string | null> = [];
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        ...operatorSession,
+        account: { ...operatorSession.account, id: "ca_member", role: "member" },
+      })),
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [
+          { ...sessionOverview.repositories[0]!, console_access: "rw" },
+          { id: "rp_other", name: "other", aliases: [], console_access: "rw" },
+        ],
+      })),
+      http.get("*/v1/ui/threads/:id", ({ request }) => {
+        scopes.push(new URL(request.url).searchParams.get("repository_id"));
+        return HttpResponse.json(threadDetail);
+      }),
+    );
+    render(<App connect={() => () => {}} />);
+    const repository = await screen.findByRole("combobox", { name: "Repository" });
+    await user.selectOptions(repository, "rp_iris");
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Draft from Iris");
+    expect(scopes).toEqual(["rp_iris"]);
+    await user.click(screen.getByRole("button", { name: /^Fleet/ }));
+    await hashIs("#/fleet");
+
+    window.history.back();
+    await hashIs("#/messages/thread/ms_root");
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Draft from Iris");
+    expect(repository).toHaveValue("rp_iris");
+    expect(scopes).toEqual(["rp_iris", "rp_iris"]);
+
+    await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await hashIs("#/messages");
+    expect(screen.getByText("Choose a conversation")).toBeVisible();
+    expect(repository).toHaveValue("rp_iris");
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+  });
+
+  it.each([404, 200])("uses the same unavailable state for a missing thread or hidden reply (status %d)", async (status) => {
+    const reads = observeThreadReads();
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        ...operatorSession,
+        account: { ...operatorSession.account, id: "ca_member", role: "member" },
+      })),
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json(threadDetail, { status })),
+    );
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "This link is unavailable." })).toHaveFocus();
+    expect(screen.queryByText("All checks passed.")).toBeNull();
+    expect(reads()).toHaveLength(0);
+  });
+
+  it("focuses the exact linked message after a failed first read is retried", async () => {
+    const user = userEvent.setup();
+    const reads = observeThreadReads();
+    let first = true;
+    server.use(http.get("*/v1/ui/threads/:id", () => {
+      if (first) {
+        first = false;
+        return new HttpResponse(null, { status: 500 });
+      }
+      return HttpResponse.json(threadDetail);
+    }));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_root");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Iris could not load this view." })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const exact = (await screen.findByText("All checks passed.")).closest("article");
+    expect(exact).toHaveAttribute("data-linked-message", "yes");
+    expect(exact).toHaveFocus();
+    expect(reads()).toHaveLength(0);
+  });
+
+  it("copies canonical links without the activity scope or page query and reports clipboard failure", async () => {
+    const user = userEvent.setup();
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("blocked"));
+    window.history.replaceState(null, "", "?example=omitted#/activity/thread/ms_root");
+    render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Copy thread link" }));
+    expect(clipboard).toHaveBeenNthCalledWith(1, `${window.location.origin}/#/messages/thread/ms_root`);
+    expect(await screen.findByRole("status")).toHaveTextContent("Link copied.");
+
+    const copy = screen.getByRole("button", { name: "Copy message link" });
+    await user.click(copy);
+    expect(clipboard).toHaveBeenNthCalledWith(2, `${window.location.origin}/#/messages/thread/ms_root/message/ms_root`);
+    await user.click(copy);
+    expect(await screen.findByRole("status")).toHaveTextContent("Could not copy the link.");
+    window.history.replaceState(null, "", "/");
   });
 
   it("supports browser back and forward, runtime hashchange fallbacks, and skip-to-content without losing the view", async () => {
@@ -952,7 +1097,7 @@ describe("console view URL routing", () => {
     render(<App connect={() => () => {}} />);
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
     expect(await screen.findByText("All checks passed.")).toBeVisible();
-    await hashIs("#/messages");
+    await hashIs("#/messages/thread/ms_root");
 
     await user.click(screen.getByRole("button", { name: /^Fleet/ }));
     await hashIs("#/fleet");
