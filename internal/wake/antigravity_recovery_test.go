@@ -26,10 +26,12 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 		name    string
 		opted   bool
 		changed bool
+		busy    bool
 	}{
 		{name: "OFF uses the v0.1.15 trace despite corrupt exact proof"},
 		{name: "ON reattaches the same process", opted: true},
 		{name: "ON loses a changed process tuple", opted: true, changed: true},
+		{name: "ON defers recovery while the sessions lock is busy", opted: true, busy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newAgyTestHarness(t, session)
@@ -128,18 +130,32 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 					_ = reopened.Close()
 				}
 			}()
+			// expectAfter answers each repeat of retried, then requires want. Recovery reads the
+			// session's proof under the shared sessions lock, within a 50 ms budget. When a hook
+			// holds the lock longer, recovery waits for the next tick, which repeats the refused
+			// heartbeat; it never sends anything else first.
+			expectAfter := func(retried *exchange, want exchange) chan struct{} {
+				t.Helper()
+				for {
+					select {
+					case reply := <-trace:
+						if retried != nil && reply.exchange == *retried {
+							close(reply.release)
+							continue
+						}
+						if reply.exchange != want {
+							t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
+						}
+						return reply.release
+					case <-ctx.Done():
+						t.Fatalf("timed out waiting for %+v", want)
+						return nil
+					}
+				}
+			}
 			expect := func(want exchange) chan struct{} {
 				t.Helper()
-				select {
-				case reply := <-trace:
-					if reply.exchange != want {
-						t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
-					}
-					return reply.release
-				case <-ctx.Done():
-					t.Fatalf("timed out waiting for %+v", want)
-					return nil
-				}
+				return expectAfter(nil, want)
 			}
 
 			// The OFF lookup and heartbeat bytes are the v0.1.15 wire contract.
@@ -171,14 +187,30 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			if tc.opted {
 				refused := beat
 				refused.status = http.StatusConflict
-				close(expect(refused))
+				release := expect(refused)
+				if tc.busy {
+					// A hook holds the sessions lock while wake reads its proof for recovery.
+					// Without that proof wake sends nothing: no registration, no other renewal.
+					unlock := holdSessionsLock(t, filepath.Join(filepath.Dir(h.tokenPath), "sessions"))
+					close(release)
+					select {
+					case reply := <-trace:
+						close(reply.release)
+						unlock()
+						t.Fatalf("wake request while the sessions lock was held = %+v", reply.exchange)
+					case <-time.After(200 * time.Millisecond):
+					}
+					unlock()
+				} else {
+					close(release)
+				}
 				recovery := exchange{http.MethodPost, "/v1/sessions?process_bound=true",
 					fmt.Sprintf(`{"common_dir":"","generation":1,"client":"antigravity","session_id":%q,"host":"test-host","cwd":"/repo","worktree":"","worktree_id":"","remote_url":"","root_commit":"","branch":"","parent_session_id":"","client_pid":%d,"client_pid_start_ms":%d,"single_session":false,"source":"shim"}`,
 						session, h.agyPID, h.agyStartMS), http.StatusOK}
 				if tc.changed {
 					recovery.status = http.StatusConflict
 				}
-				close(expect(recovery))
+				close(expectAfter(&refused, recovery))
 			} else {
 				close(expect(beat))
 			}
@@ -192,5 +224,23 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			// An additional tick renews the same exact pair once recovery has completed.
 			_ = expect(beat)
 		})
+	}
+}
+
+// holdSessionsLock takes the sessions directory's shared lock, as a concurrent hook does,
+// and returns its release.
+func holdSessionsLock(t *testing.T, dir string) func() {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockSessionsFile(f); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	return func() {
+		unlockSessionsFile(f)
+		_ = f.Close()
 	}
 }
