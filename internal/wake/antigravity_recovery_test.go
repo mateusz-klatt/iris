@@ -128,18 +128,33 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 					_ = reopened.Close()
 				}
 			}()
+			// expectAfter answers each repeat of retried, then requires want. Recovery reads the
+			// session's proof under the hooks' shared sessions lock, within a 50 ms budget. When
+			// another reader holds the lock longer, as under load, the attempt sends nothing and
+			// keeps the binding, and the next tick repeats the refused heartbeat. The deferral
+			// can last several ticks; the test's deadline bounds it. Any other request fails.
+			expectAfter := func(retried *exchange, want exchange) chan struct{} {
+				t.Helper()
+				for {
+					select {
+					case reply := <-trace:
+						if retried != nil && reply.exchange == *retried {
+							close(reply.release)
+							continue
+						}
+						if reply.exchange != want {
+							t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
+						}
+						return reply.release
+					case <-ctx.Done():
+						t.Fatalf("timed out waiting for %+v", want)
+						return nil
+					}
+				}
+			}
 			expect := func(want exchange) chan struct{} {
 				t.Helper()
-				select {
-				case reply := <-trace:
-					if reply.exchange != want {
-						t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
-					}
-					return reply.release
-				case <-ctx.Done():
-					t.Fatalf("timed out waiting for %+v", want)
-					return nil
-				}
+				return expectAfter(nil, want)
 			}
 
 			// The OFF lookup and heartbeat bytes are the v0.1.15 wire contract.
@@ -178,7 +193,7 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 				if tc.changed {
 					recovery.status = http.StatusConflict
 				}
-				close(expect(recovery))
+				close(expectAfter(&refused, recovery))
 			} else {
 				close(expect(beat))
 			}
