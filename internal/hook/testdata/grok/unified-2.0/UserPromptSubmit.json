@@ -1,0 +1,13 @@
+{
+  "cwd": "/workspace/project",
+  "hookEventName": "user_prompt_submit",
+  "hook_event_name": "UserPromptSubmit",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Do exactly these steps, one tool call each: 1) list the files in the current directory; 2) read README.md; 3) run the shell command: echo hi; 4) call the iris MCP tool whoami; 5) create a file note.txt containing the single letter x. Then reply with the word done.",
+  "promptId": "aceceb67-01d5-431a-bf4b-e1ff0a3be4bc",
+  "sessionId": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "session_id": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "timestamp": "2026-12-05T17:28:07.771684+00:00",
+  "workspaceRoot": "/workspace/project"
+}
