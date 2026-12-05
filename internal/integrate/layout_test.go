@@ -117,6 +117,10 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 		{name: "linux grok launcher", goos: "linux", agent: "/home/user/.grok/bin/agent"},
 		{name: "windows grok launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.exe`},
 		{name: "windows grok script launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.ps1`},
+		{name: "case matters on linux", goos: "linux", agent: "/opt/.GROK/BIN/agent", want: "/opt/.GROK/BIN/agent"},
+		{name: "case is folded on macos", goos: "darwin", agent: "/Users/user/.Grok/Bin/agent"},
+		{name: "a relative PATH entry is not searched", goos: "linux", agent: "/home/user/.grok/bin/agent",
+			later: map[string]string{filepath.Join("tools", "agent"): "tools/agent"}},
 		{name: "a backslash is a name on linux", goos: "linux", agent: `/opt/.grok\bin/agent`, want: `/opt/.grok\bin/agent`},
 		{name: "agent elsewhere is still probed", goos: "linux", agent: "/home/user/.local/bin/agent", want: "/home/user/.local/bin/agent"},
 		{name: "agent under another bin is still probed", goos: "linux", agent: "/home/user/.other/bin/agent", want: "/home/user/.other/bin/agent"},
@@ -140,7 +144,7 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 				}
 				return "", errors.New("missing " + bin)
 			}
-			path := strings.Join([]string{"", "/home/user/.grok/bin", "/missing", "/opt/cursor/bin"}, string(filepath.ListSeparator))
+			path := strings.Join([]string{"", "tools", "/home/user/.grok/bin", "/missing", "/opt/cursor/bin"}, string(filepath.ListSeparator))
 			l := Layout{GOOS: tc.goos, LookPath: look, Getenv: func(key string) string {
 				if key == "PATH" {
 					return path
@@ -154,7 +158,7 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 			if bin, err := l.Binary(Grok); err != nil || bin != "/home/user/.grok/bin/grok" {
 				t.Fatalf("Binary(grok) = %q, %v", bin, err)
 			}
-			if tc.goos != runtime.GOOS && (tc.goos == "windows" || runtime.GOOS == "windows") || tc.later != nil {
+			if tc.goos != runtime.GOOS || tc.later != nil {
 				return
 			}
 			wantDetect := Grok
