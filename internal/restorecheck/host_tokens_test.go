@@ -38,7 +38,7 @@ func TestRestoreCheckSeparatesProductionPolicyFromEnforcedRehearsal(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			source := backup(t, true)
-			sourceStore, err := store.OpenWithHostTokens(source, nil, tc.saved)
+			sourceStore, err := store.OpenWithHostTokens(source, nil, "", tc.saved)
 			if err != nil {
 				t.Fatal(err)
 			}

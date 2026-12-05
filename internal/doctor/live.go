@@ -598,7 +598,7 @@ var listen = net.Listen
 
 func startScratchHub(ctx context.Context, dir, host, owner string) (*scratchHub, error) {
 	tokenFile := filepath.Join(dir, scratchTokenName)
-	s, err := store.OpenWithHostTokens(filepath.Join(dir, "hub.db"), nil, true)
+	s, err := store.OpenWithHostTokens(filepath.Join(dir, "hub.db"), nil, "", true)
 	if err != nil {
 		return nil, err
 	}
