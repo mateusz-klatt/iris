@@ -49,7 +49,8 @@ They are new files and change none of the existing captures.
 
 The shapes match the macOS captures:
 
-- **Field names:** camelCase and snake_case keys come in pairs.
+- **Field names:** most camelCase and snake_case keys come in pairs. Some keys, such as
+  `workspaceRoot`, have no snake_case twin.
 - **Tool names:** shell calls are `run_terminal_command`, and MCP tools are `<server>__<tool>`.
 - **`GetDynamicTools`:** it appears before the first MCP call.
 - **Stop:** it fires twice, first with `reason: end_turn` and then with `reason: shutdown`.
