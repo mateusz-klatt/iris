@@ -225,7 +225,12 @@ func TestDoctorCursorIgnoresGroksOwnAgent(t *testing.T) {
 		t.Fatal(res.Format())
 	}
 	row := res.Report.Clients[i]
-	if row.Status != StatusNotConfigured || row.Version != "" || row.Detail != "client binary not found" {
+	want := "client binary not found"
+	if layout.OS() == "windows" {
+		// Doctor's Windows executor observation follows any Cursor row it did not mark replaced.
+		want = joinDetail(want, cursorBashNotObserved)
+	}
+	if row.Status != StatusNotConfigured || row.Version != "" || row.Detail != want {
 		t.Fatalf("cursor row = %+v\n%s", row, res.Format())
 	}
 }
