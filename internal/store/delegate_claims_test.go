@@ -64,8 +64,9 @@ func TestDelegateReleaseRequiresAnAcceptedExactParentAndCredential(t *testing.T)
 		t.Fatalf("accepted link = %v", got)
 	}
 	call(t, s, "delegate_accept", accept)
-	request = release
-	expectError(t, s, "delegate_invite", request, "conflict")
+	// Another invitation to the same pair is issued like any other, and acceptance refuses it.
+	_, again := delegateClaimInvitation(t, s, parent, delegate)
+	expectError(t, s, "delegate_accept", again, "conflict")
 	_, rivalAccept := delegateClaimInvitation(t, s, other, delegate)
 	expectError(t, s, "delegate_accept", rivalAccept, "conflict")
 
@@ -202,6 +203,32 @@ func countDelegateLinks(t *testing.T, s *Store, delegateID string) int {
 	return n
 }
 
+// storeLegacyInvitation writes the pending row a hub stored per invitation before #567, which a
+// database can still hold after an upgrade.
+func storeLegacyInvitation(t *testing.T, s *Store, parent, delegate Request) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO ClaimDelegation
+		(parent_execution_id,delegate_execution_id,invitation_hash,release_hash,expires_ms)
+		VALUES(?,?,?,?,?)`, parent.ExecutionID, delegate.ExecutionID, id("legacy_"), id("legacy_"), int64(1)<<62); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pending row left by an older hub neither blocks nor survives a new invitation to that pair.
+func TestDelegateAcceptanceReplacesALegacyPendingRow(t *testing.T) {
+	s, _, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	storeLegacyInvitation(t, s, parent, delegate)
+	release, accept := delegateClaimInvitation(t, s, parent, delegate)
+	call(t, s, "delegate_accept", accept)
+	if got := countDelegateLinks(t, s, delegate.ExecutionID); got != 1 {
+		t.Fatalf("links after accepting over a legacy row = %d", got)
+	}
+	call(t, s, "delegate_release", release)
+}
+
 func TestSessionEndRevokesOnlyTheExactDelegatesCredentials(t *testing.T) {
 	s, _, _ := testStore(t)
 	parent, info := session(t, s, 1)
@@ -211,7 +238,7 @@ func TestSessionEndRevokesOnlyTheExactDelegatesCredentials(t *testing.T) {
 	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
 	release, accept := delegateClaimInvitation(t, s, parent, delegate)
 	call(t, s, "delegate_accept", accept)
-	delegateClaimInvitation(t, s, otherParent, delegate)
+	storeLegacyInvitation(t, s, otherParent, delegate)
 	otherRelease, otherAccept := delegateClaimInvitation(t, s, parent, otherDelegate)
 	call(t, s, "delegate_accept", otherAccept)
 
@@ -309,8 +336,9 @@ func TestDelegateClaimTransactionRollsBackOnStorageFailure(t *testing.T) {
 				}
 			}
 			call(t, s, op, request)
-			if snapshot() == before {
-				t.Fatal("retry never committed")
+			// An invitation stores nothing before the delegate consents (#567).
+			if (snapshot() == before) != (op == "delegate_invite") {
+				t.Fatal("retry never committed, or the invitation was stored")
 			}
 		})
 	}
@@ -387,7 +415,11 @@ func TestDelegateInvitationAnswersAlikeForEveryTarget(t *testing.T) {
 		accepts[name] = target
 	}
 
-	// The unknown target's invitation was never stored, so no live session can use it.
+	var stored int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM ClaimDelegation").Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("invitations stored %d links before consent: %v", stored, err)
+	}
+	// An invitation names its delegate, so no other live session can use it.
 	missing := delegate
 	missing.Token = accepts["missing"].Token
 	expectError(t, s, "delegate_accept", missing, "forbidden")

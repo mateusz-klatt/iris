@@ -558,21 +558,35 @@ in another repository's checkout are visible.
 
 ## Amendment: an invitation reveals nothing about its target (#567)
 
-Decision 13 had the hub check the delegate when the parent asked for an invitation. The parent
-therefore got a different answer for an unknown Execution, an inactive one, one in another
-repository and a live one in its own repository. A parent on one host could learn which
-Executions existed and which were live on other hosts before any of them consented. With
-host-bound tokens (ADR 040) that crosses the host boundary, so it blocks enforcement.
+Decision 13 had the hub check the delegate when the parent asked for an invitation, and store a
+pending row for it. The parent therefore got a different answer for an unknown Execution, an
+inactive one, one in another repository and a live one in its own repository. A parent on one
+host could learn which Executions existed and which were live on other hosts before any of them
+consented. With host-bound tokens (ADR 040) that crosses the host boundary, so it blocks
+enforcement. Storing a row only for a stored target would still differ in effect: the database
+grows, or a full database refuses, only for a real target.
 
-The hub now answers every invitation to a distinct Execution ID the same way: an invitation, a
-release credential and an expiry five minutes ahead. The target's existence, state and
-repository are checked only when it accepts, through its own exact Execution binding. That is
-the first point where its answer depends on the target, and the target has then consented. A
-link row must name a stored Execution, so an invitation to an unknown ID is issued but never
-stored, and it fails at acceptance like any invalid invitation. The one remaining difference is
-the conflict a parent gets when the same delegate has already accepted that same parent. Only
-the parent's own earlier invitation can cause it, so it reveals nothing the parent did not
-already arrange.
+The hub now stores nothing at invitation and reads only the parent's own Execution. The
+invitation is a token the hub seals with HMAC-SHA-256 under a key held only in memory. It names
+the parent, the delegate ID as given, the expiry and the digest of the separate release
+credential. Every distinct delegate ID therefore gets the same kind of answer, with the same
+work and no write. The delegate's existence, state and repository are checked when it accepts
+through its own exact Execution binding, the first point where any answer depends on the
+target, which has then consented. Acceptance stores the link as decision 13 describes, with the
+invitation's digest, so a retried acceptance finds it even after expiry or a restart.
 
-This removes the oracle from the answer, not from timing: an invitation to a stored Execution
-writes a row and one to an unknown ID does not. Consented delegation across hosts is unchanged.
+This changes three things decision 13 said:
+
+- A pending invitation ends at a hub restart, because the sealing key does. The parent issues
+  a new one. An accepted link still survives the restart.
+- A new invitation does not replace an earlier one to the same delegate; each stays valid until
+  it expires. Acceptance of the first one stores the link, and any later acceptance by that
+  delegate returns `conflict`, so the parent keeps the release credential of the accepted one.
+- The `conflict` for a delegate that already accepted moves from invitation to acceptance.
+
+A pending row stored by an earlier hub is replaced when that pair accepts a new invitation,
+and SessionEnd and retention remove it as before. An invitation from an earlier hub is not
+sealed, so acceptance refuses it, and the parent issues a new one.
+
+The sealed token protects the invitation's content, not its secrecy: anyone holding it can
+present it, and only the named live delegate can accept it.
