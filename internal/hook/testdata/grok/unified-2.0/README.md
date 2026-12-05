@@ -9,6 +9,11 @@ These are live captures for [ADR 042](../../../../../docs/adr/042-unified-grok-b
   `~/.grok/bin/agent-host` links to `../downloads/agent-host-2.0.13-macos-x86_64`, and
   `~/.local/bin/cursor-agent`, `~/.local/bin/agent`, `~/.grok/bin/agent` and `~/.grok/bin/grok`
   all lead to it.
+- **`cursor-agent` is gone from the fleet:** later on 2026-12-05 the owner removed the Cursor CLI,
+  including `~/.local/bin/cursor-agent`, from every fleet host. The `cursor-agent` captures here
+  are historical evidence, and that launch name can no longer be captured on fleet hosts.
+  Captures from other operating systems cover `grok` and `agent` only. Iris still recognises
+  `cursor-agent` for hosts outside the fleet.
 - **Payload files:** the files without a prefix come from the headless run
   `cursor-agent --trust --always-approve -p "…"`, which made one shell call, one file read, one
   `iris__whoami` MCP call and one file write. `Stop-interactive.json` comes from the interactive TUI
