@@ -98,15 +98,34 @@ func shown(v string) string {
 	return v
 }
 
-// sameGuardWorktree is the guard's same-checkout skip (ADR 037 decision 6).
-// Under repository it is the holder Execution's host and worktree string, and a
-// key never changes that. Under worktree a claim key matches the committing
-// key. A null-key explicit claim matches the holder's host and its display
-// path; the same path on another host does not. A legacy row with no display
-// path keeps the Execution host and path. Any other null key is not this
-// checkout, and it is not an advisory.
-func sameGuardWorktree(scope string, c claim, incomingKey, host, worktree, holderHost, holderWorktree string) bool {
+// sameGuardWorktree is the same-checkout skip (ADR 037 decision 6). guard is
+// whether the commit guard asks; a shell reconcile under repository does not.
+// Under repository the guard compares the checkout the claim was made in, not
+// the holder's session root: one session edits and commits in a second
+// worktree or another repository's checkout (#570). Both keys known compare as
+// keys; otherwise the claim's own display path, in one spelling but without case
+// folding, on the holder's host. An
+// ambiguous row was seen in several checkouts, so no commit is its own. A legacy
+// row records no checkout and keeps the holder Execution's host and worktree, as
+// the shell always does under repository. Under worktree
+// a claim key matches the committing key. A null-key explicit claim matches
+// the holder's host and its display path; the same path on another host does
+// not. A legacy row with no display path keeps the Execution host and path.
+// Any other null key is not this checkout, and it is not an advisory.
+func sameGuardWorktree(scope string, guard bool, c claim, incomingKey, host, worktree, holderHost, holderWorktree string) bool {
 	if scope != "worktree" {
+		if guard && c.WorktreeKey != "" && incomingKey != "" {
+			return c.WorktreeKey == incomingKey
+		}
+		if guard && c.WorktreePath == ambiguousWorktree {
+			return false
+		}
+		if guard && c.WorktreePath != "" {
+			// One spelling for both, as the claim stores it, but no case folding: like
+			// the Execution comparison it replaces, two Windows checkouts that differ
+			// only in case stay two under repository.
+			return holderHost == host && canonicalDisplayPath(c.WorktreePath) == canonicalDisplayPath(worktree)
+		}
 		return holderHost == host && holderWorktree == worktree
 	}
 	if c.WorktreeKey != "" {

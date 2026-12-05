@@ -210,3 +210,127 @@ func TestCheckNamesTheHoldersBranchAndWorktree(t *testing.T) {
 		t.Fatalf("detached message %q", msg)
 	}
 }
+
+// One session edits and commits in a checkout of another repository than the one it started
+// in. Its automatic claims there record that checkout, so the guard lets the commit made where
+// the claims were made and still refuses one from another worktree, naming the claims' own
+// checkout and every fence to release. Its claims list shows them too (#570).
+func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
+	s, _, _ := testStore(t)
+	const androidRemote, androidRoot = "https://github.com/example/android.git", "android-root"
+	parent, parentRepo := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
+	android, androidRepo := register(t, s, "android", "/src/android", androidRemote, androidRoot)
+	theirs := call(t, s, "claim", claimRequest(android, "theirs", "app/z.kt", "exact"))
+	held := call(t, s, "claim", claimRequest(parent, "own", "docs", "prefix"))
+	wt := ClaimGroup{Worktree: "/src/android-wt", CommonDir: "/src/android/.git/worktrees/android-wt", RemoteURL: androidRemote, RootCommit: androidRoot, Branch: "feat/app", Paths: []string{"app/a.kt", "app/b.kt"}}
+	out := call(t, s, "touch_files", filesTouch(parent, "edit", wt))
+	if got := grantedIn(out); out["action"] != "allow" || got["app/a.kt"] != androidRepo || got["app/b.kt"] != androidRepo {
+		t.Fatalf("touch in the second checkout: %v", out)
+	}
+	commit := Request{Host: "host", Worktree: wt.Worktree, RemoteURL: androidRemote, RootCommit: androidRoot, Paths: wt.Paths}
+	if out := call(t, s, "check", commit); out["message"] != "" || len(out["conflicts"].([]map[string]any)) != 0 {
+		t.Fatalf("the commit where the claims were made was refused: %v", out)
+	}
+	// A path differing only in case is another checkout under repository, as the holder's
+	// root was compared before: no case folding is added.
+	commit.Worktree = "/src/Android-wt"
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("a checkout differing in case passed as the claim's own: %v", out)
+	}
+	// From another worktree, with another session's claim staged too, the refusal names the
+	// claims' own checkout and only the fences the named holder can release.
+	commit.Worktree, commit.Paths = "/src/android-wt2", append(append([]string{}, wt.Paths...), "app/z.kt")
+	out = call(t, s, "check", commit)
+	conflicts := out["conflicts"].([]map[string]any)
+	if len(conflicts) != 3 || conflicts[0]["worktree"] != wt.Worktree || conflicts[0]["branch"] != "feat/app" || conflicts[2]["fence"] != theirs["fence"] {
+		t.Fatalf("another worktree's commit: %v", out)
+	}
+	message := out["message"].(string)
+	want := fmt.Sprintf("(branch feat/app, worktree %s on host)", wt.Worktree)
+	fences := fmt.Sprintf("once for each of its fences, {\"fence\":%v}, {\"fence\":%v}, then retry the commit.", conflicts[0]["fence"], conflicts[1]["fence"])
+	if !strings.Contains(message, want) || !strings.Contains(message, fences) {
+		t.Fatalf("refusal %q, want %q and %q", message, want, fences)
+	}
+	// A claim seen in several checkouts has no single one, so even the holder's root is refused.
+	if _, err := s.db.Exec("UPDATE Claim SET worktree_path=? WHERE fence=?", ambiguousWorktree, conflicts[0]["fence"]); err != nil {
+		t.Fatal(err)
+	}
+	root := Request{Host: "host", Worktree: "/src/android", RemoteURL: androidRemote, RootCommit: androidRoot, Paths: []string{"app/a.kt"}}
+	if _, err := s.db.Exec("UPDATE Execution SET worktree='/src/android' WHERE id=?", parent.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if out := call(t, s, "check", root); out["message"] == "" {
+		t.Fatalf("an ambiguous claim let the holder's root commit: %v", out)
+	}
+	if _, err := s.db.Exec("UPDATE Execution SET worktree='/src/snapper' WHERE id=?", parent.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	listed := call(t, s, "claims", Request{ExecutionID: parent.ExecutionID, Generation: parent.Generation, RepositoryID: parentRepo})["claims"].([]map[string]any)
+	if len(listed) != 3 || listed[0]["fence"] != held["fence"] || listed[0]["repository_id"] != nil {
+		t.Fatalf("claims list: %v", listed)
+	}
+	// Only the session's own: the other session's app/z.kt in that repository is not listed. The
+	// ambiguous row shows an unknown location.
+	for i, c := range listed[1:] {
+		if c["repository_id"] != androidRepo || c["path"] != wt.Paths[i] || c["origin"] != "auto" || c["worktree_path"] != map[int]string{0: "", 1: wt.Worktree}[i] {
+			t.Fatalf("claim elsewhere: %v", c)
+		}
+	}
+	// With filesystem identities on both sides, the keys decide: a commit with the claim's own
+	// identity is the same checkout, and another identity at the same path is not.
+	keyed := wt
+	keyed.WorktreeID, keyed.Paths = "dev:android-wt", []string{"app/c.kt"}
+	call(t, s, "touch_files", filesTouch(parent, "keyed", keyed))
+	commit = Request{Host: "host", Worktree: wt.Worktree, WorktreeID: keyed.WorktreeID, RemoteURL: androidRemote, RootCommit: androidRoot, Paths: keyed.Paths}
+	if out := call(t, s, "check", commit); out["message"] != "" {
+		t.Fatalf("the commit with the claim's own identity was refused: %v", out)
+	}
+	commit.WorktreeID = "dev:recreated"
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("another identity at the claim's path was let through: %v", out)
+	}
+	// Without the session, a repository's list is only that repository's claims.
+	if bare := call(t, s, "claims", Request{RepositoryID: parentRepo})["claims"].([]map[string]any); len(bare) != 1 {
+		t.Fatalf("unscoped list: %v", bare)
+	}
+}
+
+// A refusal names at most maxNamedFences of the holder's fences and counts the rest; the
+// conflicts still carry every one.
+func TestTheGuardBoundsTheFencesItNames(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, _ := session(t, s, 1)
+	paths := []string{}
+	for i := range maxNamedFences + 2 {
+		path := fmt.Sprintf("f%02d.go", i)
+		call(t, s, "touch", touchRequest(holder, path, path))
+		paths = append(paths, path)
+	}
+	out := call(t, s, "check", Request{Host: "host", Worktree: "/repo/w2", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Paths: paths})
+	message := out["message"].(string)
+	if len(out["conflicts"].([]map[string]any)) != maxNamedFences+2 || !strings.Contains(message, ", and 2 more listed in the conflicts, then retry the commit.") || strings.Count(message, "{\"fence\":") != maxNamedFences {
+		t.Fatalf("bounded refusal: %v", out)
+	}
+}
+
+// A Windows claim stores its checkout as C:/... while the guard sends the native spelling. Both
+// are compared in one spelling, so the claim's own checkout passes, but case is not folded: a
+// path differing only in case is another checkout under repository (#570).
+func TestTheGuardComparesAWindowsCheckoutInOneSpellingWithoutFoldingCase(t *testing.T) {
+	s, _, _ := testStore(t)
+	const remote, root = "https://github.com/example/win.git", "win-root"
+	parent, _ := register(t, s, "parent", `D:\projects\snapper`, superRemote, "snapper-root")
+	register(t, s, "win", `D:\projects\win`, remote, root)
+	wt := ClaimGroup{Worktree: `d:\projects\win-wt\`, CommonDir: `D:\projects\win\.git\worktrees\win-wt`, RemoteURL: remote, RootCommit: root, Paths: []string{"app.go"}}
+	if out := call(t, s, "touch_files", filesTouch(parent, "edit", wt)); out["action"] != "allow" {
+		t.Fatalf("touch: %v", out)
+	}
+	commit := Request{Host: "host", Worktree: `D:\projects\win-wt`, RemoteURL: remote, RootCommit: root, Paths: []string{"app.go"}}
+	if out := call(t, s, "check", commit); out["message"] != "" {
+		t.Fatalf("the claim's own checkout in its native spelling was refused: %v", out)
+	}
+	commit.Worktree = `D:\projects\Win-wt`
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("a checkout differing only in case passed: %v", out)
+	}
+}

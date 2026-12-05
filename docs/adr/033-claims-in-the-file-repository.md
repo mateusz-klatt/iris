@@ -4,9 +4,9 @@ Status: accepted, 2026-11-21. Amends D10, D11 and D12. Decision 5 replaces ADR 0
 shell attribution. Decision 6, for explicit claims, shipped in the change after the first.
 
 Later amendment: [ADR 037](037-worktree-scoped-auto-claims.md) lifts the own-session submodule
-guard refusal described in Consequences only when the owning repository has
-`claim.auto_scope = worktree` and the claim and commit are in the same submodule checkout. The
-default `repository` behaviour is unchanged.
+guard refusal described in Consequences when the claim and commit are in the same submodule
+checkout: first under `claim.auto_scope = worktree`, and with its amendment for #570 under the
+default `repository` too, because the guard compares the checkout a claim was made in.
 
 ## Context
 

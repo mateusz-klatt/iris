@@ -445,7 +445,9 @@ an unknown location; the hub does not copy the holder's current checkout into it
 is `worktree` only when the repository's `claim.auto_scope` is `worktree`, the origin is `auto`
 and the claim's worktree key is set. Otherwise it is `repository`: an explicit claim stays
 repository-wide even with a display path, and so does a null-key claim. The key itself is not
-returned. The same fields are on each claim in `GET /v1/ui/overview`.
+returned. The same fields are on each claim in `GET /v1/ui/overview`. When the read names the
+caller's `execution_id`, the list also has that session's own live claims in other repositories,
+such as a submodule or another project's checkout it edits, each with its `repository_id` (#570).
 
 
 ### Delegate claim release
@@ -1135,7 +1137,10 @@ the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy
 (`repository` or `worktree`, ADR 037). `claim_auto_scope` is always present. A hub from
 before that field omits it, and `iris doctor` then says the scope is unknown. A nonempty
 message means a live claim overlaps a path in another host/worktree. Repository case policy and
-prefix boundaries apply. Same-worktree claims are excluded. Git's staged rename
+prefix boundaries apply. Same-worktree claims are excluded: a claim's worktree is the checkout it
+was made in where the hub recorded one, not its holder's session root (ADR 037 amendment). Each
+conflict's `worktree` and `branch` name that checkout. A refusal names each blocking fence of the
+holder it names, up to 20, and counts the rest; `conflicts` lists every one. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null

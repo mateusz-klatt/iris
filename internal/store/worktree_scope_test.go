@@ -1034,9 +1034,15 @@ func TestSubmoduleGuardRefusalFollowsTheOwningCheckout(t *testing.T) {
 	}
 	subRepo := granted["granted"].([]map[string]any)[0]["repository_id"].(string)
 	ask := Request{Host: "host", Cwd: "/src/snapper/frontend", Worktree: "/src/snapper/frontend", WorktreeID: "dev:fe", RemoteURL: frontendRemote, RootCommit: "frontend-root", Paths: []string{"src/a.ts"}}
-	refused := call(t, s, "check", ask)
-	if messageOf(refused) == "" || refused["advisories"] != nil {
-		t.Fatal("repository policy allowed the submodule commit", refused)
+	// Under repository, the claim's own checkout is the submodule it was made in, not the
+	// parent's root (ADR 037 amendment, #570): that commit passes and another checkout's does not.
+	if same := call(t, s, "check", ask); messageOf(same) != "" || len(same["conflicts"].([]map[string]any)) != 0 {
+		t.Fatal("repository policy refused the submodule checkout the claim was made in", same)
+	}
+	elsewhere := ask
+	elsewhere.WorktreeID, elsewhere.Worktree, elsewhere.Cwd = "dev:other", "/src/frontend-wt", "/src/frontend-wt"
+	if refused := call(t, s, "check", elsewhere); messageOf(refused) == "" || refused["advisories"] != nil {
+		t.Fatal("repository policy allowed another checkout's commit", refused)
 	}
 	setScope(t, s, subRepo, "worktree")
 	if got := call(t, s, "check", ask); messageOf(got) != "" || got["advisories"] != nil || len(got["conflicts"].([]map[string]any)) != 0 {
