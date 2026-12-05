@@ -61,7 +61,7 @@ func run(ctx context.Context, backup, scratch, listen string, requireHostTokens 
 	if err := store.PrepareRestoreRehearsal(ctx, db, time.Now()); err != nil {
 		return fmt.Errorf("prepare the copy for enforced rehearsal: %w", err)
 	}
-	s, err := store.OpenWithHostTokens(db, nil, true)
+	s, err := store.OpenWithHostTokens(db, nil, "", true)
 	if err != nil {
 		return fmt.Errorf("open the copy: %w", err)
 	}
