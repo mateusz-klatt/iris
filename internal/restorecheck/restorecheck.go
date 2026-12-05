@@ -202,10 +202,14 @@ func prepare(backup, scratch string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("the backup is not a regular file")
 	}
+	// One absolute path names the copy for every reader and writer below; a relative one could
+	// resolve one way through the operating system and another way through filepath.Abs. Abs
+	// fails only without a working directory, and then MkdirAll of the empty path fails too.
+	scratch, absErr := filepath.Abs(scratch)
 	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
 	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return "", err
 	}
 	raw, err := os.ReadFile(backup)
@@ -223,7 +227,7 @@ type session struct {
 
 // activeSessions counts every active Execution and samples one eligible for enrollment.
 func activeSessions(ctx context.Context, path string) (int, *session, error) {
-	// A relative path stays relative in the URI, which SQLite resolves as the operating system would.
+	// prepare made path absolute.
 	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() + "?mode=ro&immutable=1"
 	db, _ := sql.Open("sqlite", dsn) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()

@@ -7,19 +7,77 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestRestoreRehearsalRefusesCurrentSchemaWithoutMeta(t *testing.T) {
-	path := liveHub(t)
-	execStoppedHostTokenDB(t, path, "DELETE FROM Meta")
-	if _, err := InspectRestorePolicy(t.Context(), path, false); !errors.Is(err, errNotAHub) {
-		t.Fatalf("inspection accepted a current schema with no Meta row: %v", err)
+	for name, extra := range map[string]string{
+		"plain": "",
+		// A table named after the pragma function shadows it in a FROM clause; the version read
+		// must still be the file's own.
+		"shadowed version": "; CREATE TABLE pragma_user_version(user_version INTEGER); INSERT INTO pragma_user_version VALUES(20)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := liveHub(t)
+			execStoppedHostTokenDB(t, path, "DELETE FROM Meta"+extra)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := InspectRestorePolicy(t.Context(), path, false); !errors.Is(err, errNotAHub) {
+				t.Fatalf("inspection accepted a current schema with no Meta row: %v", err)
+			}
+			if err := PrepareRestoreRehearsal(t.Context(), path, time.Now()); !errors.Is(err, errNotAHub) {
+				t.Fatalf("preparation accepted a current schema with no Meta row: %v", err)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("a refused preparation changed the copy: %v", err)
+			}
+		})
 	}
-	if err := PrepareRestoreRehearsal(t.Context(), path, time.Now()); !errors.Is(err, errNotAHub) {
-		t.Fatalf("preparation accepted a current schema with no Meta row: %v", err)
+}
+
+// A legacy copy without a stream whose version cannot be read is refused with that failure, and
+// the copy keeps its credentials and policy.
+func TestRestoreRehearsalReportsAnUnreadableLegacyVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaThrough32(t, db)
+	if _, err := db.Exec("INSERT INTO HostToken(name,digest,created_ms) VALUES('legacy',X'12',10)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := &storageFault{}
+	probe := filepath.Join(t.TempDir(), "probe.db")
+	if err := os.WriteFile(probe, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := restorePreparation{requireHostTokens: true}
+	if err := prepareRestoreCopy(t.Context(), probe, time.Now(), options, registerFaultDriver(trace), filepath.Abs, filepath.EvalSymlinks); err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(trace.trace, "PRAGMA main.user_version") + 1
+	if at == 0 {
+		t.Fatalf("the legacy preparation no longer reads the version: %v", trace.trace)
+	}
+	err = prepareRestoreCopy(t.Context(), path, time.Now(), options, registerFaultDriver(&storageFault{at: at}), filepath.Abs, filepath.EvalSymlinks)
+	if !errors.Is(err, errStorageFault) {
+		t.Fatalf("an unreadable version: %v", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("a refused preparation changed the copy: %v", err)
 	}
 }
 
@@ -98,14 +156,23 @@ func TestInspectRestorePolicyRefusesWhatItCannotRead(t *testing.T) {
 		t.Fatalf("a cancelled inspection: %v", err)
 	}
 	for name, setup := range map[string]string{
-		"unversioned schema objects":  "CREATE TABLE Execution(id TEXT)",
+		// The unversioned file has a saved stream, so only the startup-schema check refuses it.
+		"unversioned schema objects":  "CREATE TABLE Meta(id INTEGER PRIMARY KEY, stream_id TEXT); INSERT INTO Meta VALUES(1,'stream')",
 		"versioned file with no Meta": "PRAGMA user_version=20",
 	} {
 		path := filepath.Join(t.TempDir(), "snapshot.db")
 		execStoppedHostTokenDB(t, path, setup)
-		if policy, err := InspectRestorePolicy(t.Context(), path, true); err == nil {
-			t.Fatalf("%s inspected as %+v", name, policy)
+		policy, err := InspectRestorePolicy(t.Context(), path, true)
+		want := "no such table: Meta"
+		if name == "unversioned schema objects" {
+			want = "cannot open an unversioned database with existing schema objects"
 		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s inspected as %+v: %v", name, policy, err)
+		}
+	}
+	if _, err := InspectRestorePolicy(t.Context(), filepath.Join(t.TempDir(), "missing.db"), false); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing snapshot: %v", err)
 	}
 	// A marker table that cannot be read leaves the marker unknown, not absent.
 	marker := liveHub(t)

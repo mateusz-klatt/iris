@@ -308,7 +308,7 @@ func TestMarkRestoredReportsEveryFailureAndChangesNothing(t *testing.T) {
 	}
 	steps := strings.Join(count.trace, " | ")
 	commit := slices.Index(count.trace, "COMMIT") + 1
-	if count.count != 8 || commit != 6 || !strings.HasPrefix(steps, "BEGIN IMMEDIATE | SELECT (SELECT COUNT(*) FROM Meta") || !strings.HasSuffix(steps, "PRAGMA wal_checkpoint(TRUNCATE) | step result") {
+	if count.count != 8 || commit != 6 || !strings.HasPrefix(steps, "BEGIN IMMEDIATE | SELECT COUNT(*) FROM Meta") || !strings.HasSuffix(steps, "PRAGMA wal_checkpoint(TRUNCATE) | step result") {
 		t.Fatalf("the steps changed, so this test no longer fails each of them: %s", steps)
 	}
 	faulty := filepath.Join(t.TempDir(), "faulty.db")
