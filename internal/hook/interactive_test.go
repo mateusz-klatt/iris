@@ -129,6 +129,12 @@ func TestGrokModeReadsEveryFlagForm(t *testing.T) {
 		{[]string{"grok", "fix", "two"}, modeUnknown},
 		{[]string{"grok", "-"}, modeInput},
 		{[]string{"grok", "--", "-p"}, modeInput},
+		// Unified Grok Build 2.0.13, as launched for the captures in testdata/grok/unified-2.0.
+		{[]string{"grok", "--trust", "--always-approve", "--no-alt-screen"}, modeInput},
+		{[]string{"cursor-agent", "--trust", "--always-approve", "-p", "x"}, modePrint},
+		{[]string{"grok", "--no-memory", "--memory-flush", "--system-prompt-file", "p.md"}, modeInput},
+		{[]string{"grok", "ah", "status"}, modeCommand},
+		{[]string{"grok", "whoami"}, modeCommand},
 		// What Grok itself refuses, or Iris does not know.
 		{[]string{"grok", "-m"}, modeUnknown},
 		{[]string{"grok", "--model"}, modeUnknown},

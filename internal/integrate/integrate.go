@@ -161,6 +161,21 @@ var Binaries = map[string][]string{
 	Kimi:        {"kimi"},
 }
 
+// grokOwnAgent reports Grok's own agent launcher, .grok/bin/agent, which unified Grok Build
+// installs beside grok. Cursor's probe also tries the bare name agent, and finding Grok's launcher
+// there says nothing about Cursor: on a host without the Cursor CLI that launcher belongs to the
+// grok row. A cursor-agent or agent elsewhere that runs Grok is still reported as Cursor replaced.
+func grokOwnAgent(client, bin, p string) bool {
+	if client != Cursor || bin != "agent" {
+		return false
+	}
+	dir, file := filepath.Split(filepath.Clean(strings.ReplaceAll(p, "\\", "/")))
+	parent := filepath.Base(filepath.Clean(dir))
+	grandparent := filepath.Base(filepath.Dir(filepath.Clean(dir)))
+	return strings.EqualFold(grandparent, ".grok") && strings.EqualFold(parent, "bin") &&
+		strings.EqualFold(strings.TrimSuffix(file, filepath.Ext(file)), "agent")
+}
+
 // Detect returns clients whose binary LookPath can see.
 func Detect(look func(string) (string, error)) []string {
 	if look == nil {
@@ -169,7 +184,7 @@ func Detect(look func(string) (string, error)) []string {
 	var found []string
 	for _, name := range Names {
 		for _, bin := range Binaries[name] {
-			if p, err := look(bin); err == nil && p != "" {
+			if p, err := look(bin); err == nil && p != "" && !grokOwnAgent(name, bin, p) {
 				found = append(found, name)
 				break
 			}
@@ -187,7 +202,7 @@ func (l Layout) Binary(client string) (string, error) {
 	var last error
 	for _, bin := range Binaries[client] {
 		p, err := look(bin)
-		if err == nil && p != "" {
+		if err == nil && p != "" && !grokOwnAgent(client, bin, p) {
 			return p, nil
 		}
 		last = err

@@ -483,6 +483,7 @@ func checkClient(ctx context.Context, opt Options, c integrate.Client) (row Clie
 const failureWindow = 24 * time.Hour
 
 const cursorClaudeHookWarning = "warning: Cursor ran Claude Code hooks. Iris skipped their work and cannot prevent Cursor from launching them."
+const grokClaudeHookWarning = "warning: Grok ran Claude Code hooks. Iris skipped their work and cannot prevent Grok from launching them."
 const cursorClaudeMCPWarning = "warning: Cursor cross-loads the Claude Code plugin's MCP server. `agent mcp disable plugin-iris-iris` (~/.cursor/projects/<project>/mcp-disabled.json) disables that server for one project. Iris cannot prevent Cursor from launching plugin processes."
 
 // slowLimit is how many over-budget shell reconciliations in failureWindow a client can have
@@ -654,6 +655,9 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			if row.Client == integrate.Claude {
 				if seen["cross-load: ran in a session of cursor"] > 0 {
 					row.Detail = joinDetail(row.Detail, cursorClaudeHookWarning)
+				}
+				if seen["cross-load: ran in a session of grok"] > 0 {
+					row.Detail = joinDetail(row.Detail, grokClaudeHookWarning)
 				}
 				if seen[binding.ClientMismatchObservation(integrate.Claude, integrate.Cursor)] > 0 {
 					row.Detail = joinDetail(row.Detail, cursorClaudeMCPWarning)

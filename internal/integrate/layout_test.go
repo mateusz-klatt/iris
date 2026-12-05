@@ -105,6 +105,50 @@ func TestBinary(t *testing.T) {
 	}
 }
 
+// TestCursorProbeSkipsGroksOwnAgent covers a fleet host after the Cursor CLI was removed
+// (2026-12-05): the bare agent the Cursor probe falls back to is Grok's own launcher in
+// .grok/bin, which belongs to the grok row, so Cursor is not installed there.
+func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, cursorAgent, agent, want string
+	}{
+		{name: "linux grok launcher", agent: "/home/user/.grok/bin/agent"},
+		{name: "windows grok launcher", agent: `C:\Users\me\.grok\bin\agent.exe`},
+		{name: "windows grok script launcher", agent: `C:\Users\me\.grok\bin\agent.ps1`},
+		{name: "agent elsewhere is still probed", agent: "/home/user/.local/bin/agent", want: "/home/user/.local/bin/agent"},
+		{name: "agent under another bin is still probed", agent: "/home/user/.other/bin/agent", want: "/home/user/.other/bin/agent"},
+		{name: "cursor-agent still wins", cursorAgent: "/home/user/.local/bin/cursor-agent", agent: "/home/user/.grok/bin/agent", want: "/home/user/.local/bin/cursor-agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			look := func(bin string) (string, error) {
+				switch {
+				case bin == "cursor-agent" && tc.cursorAgent != "":
+					return tc.cursorAgent, nil
+				case bin == "agent":
+					return tc.agent, nil
+				case bin == "grok":
+					return "/home/user/.grok/bin/grok", nil
+				}
+				return "", errors.New("missing " + bin)
+			}
+			got, err := Layout{LookPath: look}.Binary(Cursor)
+			if got != tc.want || (tc.want == "") != (err != nil) {
+				t.Fatalf("Binary(cursor) = %q, %v; want %q", got, err, tc.want)
+			}
+			wantDetect := Grok
+			if tc.want != "" {
+				wantDetect = Cursor + "," + Grok
+			}
+			if detected := strings.Join(Detect(look), ","); detected != wantDetect {
+				t.Fatalf("Detect = %q, want %q", detected, wantDetect)
+			}
+			if bin, err := (Layout{LookPath: look}).Binary(Grok); err != nil || bin != "/home/user/.grok/bin/grok" {
+				t.Fatalf("Binary(grok) = %q, %v", bin, err)
+			}
+		})
+	}
+}
+
 func TestBinaryUsesThePathByDefault(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := (Layout{}).Binary(Grok); err == nil {

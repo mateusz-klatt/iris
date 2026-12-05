@@ -739,9 +739,9 @@ func (r Runner) foreignRunner(sessionID string, requested Client, state *runStat
 		return FallbackAllow(requested), true
 	}
 	state.observe(crossLoadText(runner))
-	// Cursor accepts Claude's empty response as a no-op for imported Claude hooks.
-	// Leave the permission decision to the native Cursor hook.
-	if requested == ClientClaude && runner == ClientCursor {
+	// Cursor and unified Grok Build accept Claude's empty response as a no-op for imported Claude
+	// hooks. Leave the permission decision to the client's native hook.
+	if requested == ClientClaude && (runner == ClientCursor || runner == ClientGrok) {
 		return FallbackAllow(requested), true
 	}
 	return FallbackAllow(runner), true

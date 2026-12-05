@@ -167,6 +167,36 @@ func TestNearestFromResolvesMeasuredAgentAliases(t *testing.T) {
 	})
 }
 
+// TestNearestThroughGrokAgentHost walks the tree captured from unified Grok Build 2.0.13 on macOS
+// (internal/hook/testdata/grok/unified-2.0/README.md): a hook or MCP server is the child of a
+// per-session Node daemon, under a /bin/sh supervisor, under the process the user launched.
+// The daemon is no client, so the walk reaches the launched process, which is Grok whatever its
+// launch name.
+func TestNearestThroughGrokAgentHost(t *testing.T) {
+	host := "/Users/user/.grok/downloads/agent-host-2.0.13-macos-x86_64"
+	for _, launch := range []string{"cursor-agent", "agent", "grok"} {
+		t.Run(launch, func(t *testing.T) {
+			tree := map[int]Snapshot{
+				40: {PID: 40, PPID: 30, Name: "iris"},
+				30: {PID: 30, PPID: 20, Name: "node", Exe: "/Users/user/.grok/runtime/6012f79b/node/bin/node"},
+				20: {PID: 20, PPID: 10, Name: "/bin/sh"},
+				10: {PID: 10, PPID: 5, Name: promotedProcessName("agent-host-2.0.", "/Users/user/.local/bin/"+launch, host, ""), Exe: host},
+				5:  {PID: 5, PPID: 1, Name: "zsh"},
+			}
+			got, ok := NearestFrom(40, func(pid int) (Snapshot, bool) {
+				s, ok := tree[pid]
+				return s, ok
+			}, nil)
+			if !ok || got.PID != 10 || got.Name != "grok" {
+				t.Fatalf("nearest = %+v ok=%v, want the launched process as grok", got, ok)
+			}
+			if client, known := ClientNameOf(got, nil); client != "grok" || !known {
+				t.Fatalf("ClientNameOf = %q %v", client, known)
+			}
+		})
+	}
+}
+
 func TestAgentAliasEvidence(t *testing.T) {
 	cursorNode := "/home/user/.local/share/cursor-agent/versions/2026.11.22-e9042b2/node"
 	macCursorNode := "/Users/user/.local/share/cursor-agent/versions/2026.11.22-e9042b2/node"
@@ -178,6 +208,9 @@ func TestAgentAliasEvidence(t *testing.T) {
 	windowsNode := `C:\Users\me\AppData\Local\cursor-agent\versions\2026.11.22-e9042b2\node.exe`
 	windowsGrok := `C:\Users\me\.grok\downloads\grok-1.0.92-windows-x86_64.exe`
 	windowsAgent := `C:\Tools\agent.exe`
+	hostExe := "/home/user/.grok/downloads/agent-host-2.0.13-linux-x86_64"
+	macHostExe := "/Users/user/.grok/downloads/agent-host-2.0.13-macos-x86_64"
+	windowsHost := `C:\Users\me\.grok\downloads\agent-host-2.0.13-windows-x86_64.exe`
 	cursorEnv := func(key string) string {
 		return map[string]string{"CURSOR_PROJECT_DIR": "/project", "CURSOR_VERSION": "2026.11.22"}[key]
 	}
@@ -327,6 +360,48 @@ func TestAgentAliasEvidence(t *testing.T) {
 		{
 			name: "cursor-agent is unchanged", snap: Snapshot{Name: "cursor-agent"},
 			client: "cursor", known: true, visible: "cursor-agent", promoted: "cursor-agent", comm: "cursor-agent",
+		},
+		// Unified Grok Build 2.0 answers to cursor-agent, agent and grok, and its executable is
+		// .grok/downloads/agent-host-<ver>-<os>-<arch>, as captured on macOS for ADR 042.
+		{
+			name: "cursor-agent running unified grok is grok", snap: Snapshot{Name: "/Users/user/.local/bin/cursor-agent", Exe: macHostExe},
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host-2.0.",
+		},
+		{
+			name: "markers do not relabel cursor-agent running unified grok", snap: Snapshot{Name: "cursor-agent", Exe: hostExe}, getenv: cursorEnv,
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host-2.0.",
+		},
+		{
+			name: "agent running unified grok is grok", snap: Snapshot{Name: "agent", Exe: hostExe},
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host-2.0.",
+		},
+		{
+			name: "agent under .grok/bin/agent-host is grok", snap: Snapshot{Name: "agent", Exe: "/Users/user/.grok/bin/agent-host"},
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host",
+		},
+		{
+			name: "windows unified grok image is grok", snap: Snapshot{Name: windowsHost, Exe: windowsHost},
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host-2.0.",
+		},
+		{
+			name: "windows .grok/bin/agent-host image is grok", snap: Snapshot{Name: `C:\Users\me\.grok\bin\agent-host.exe`, Exe: `C:\Users\me\.grok\bin\agent-host.exe`},
+			client: "grok", known: true, visible: "grok", promoted: "grok", comm: "agent-host.exe",
+		},
+		{
+			name: "agent-host outside .grok is not grok", snap: Snapshot{Name: "agent-host", Exe: "/opt/tools/agent-host"},
+			visible: "agent-host", promoted: "agent-host", comm: "agent-host",
+		},
+		{
+			name: "versioned agent-host outside .grok/downloads is not grok", snap: Snapshot{Name: "/opt/agent-host-2.0.13-linux-x86_64", Exe: "/opt/agent-host-2.0.13-linux-x86_64"},
+			visible: "/opt/agent-host-2.0.13-linux-x86_64", promoted: "agent-host-2.0.", comm: "agent-host-2.0.",
+		},
+		{
+			name: "genuine cursor-agent executable stays cursor", snap: Snapshot{Name: "cursor-agent", Exe: cursorScript},
+			client: "cursor", known: true, visible: "cursor-agent", promoted: "cursor-agent", comm: "cursor-agent",
+		},
+		{
+			name: "node daemon under grok runtime is no client", snap: Snapshot{Name: "node", Exe: "/Users/user/.grok/runtime/6012f79b/node/bin/node"},
+			visible: "node", promoted: "node", comm: "node",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

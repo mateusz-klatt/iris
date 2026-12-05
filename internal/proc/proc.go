@@ -247,7 +247,7 @@ func NearestFrom(self int, get func(int) (Snapshot, bool), getenv func(string) s
 				cp := p
 				fallback = &cp
 			}
-			if p.grok == grokUnchecked && AgentAlias(p.Name) {
+			if p.grok == grokUnchecked && grokAlias(p.Name) {
 				_, p.grok = evidenceClientResolved(p)
 			}
 			// A resolved alias is a client. An unresolved agent is still a boundary:
@@ -276,6 +276,18 @@ func isShell(name string) bool {
 	}
 }
 
+// grokAlias reports a launch name that unified Grok Build's agent-host answers to besides grok:
+// the generic agent, Cursor's former cursor-agent, and agent-host itself. Only executable
+// evidence makes such a process Grok.
+func grokAlias(name string) bool {
+	switch baseName(name) {
+	case "agent", "cursor-agent", "agent-host":
+		return true
+	default:
+		return false
+	}
+}
+
 // AgentAlias reports the generic alias Cursor's launcher and Grok's binary share,
 // which unrelated tools can also use. It is a process boundary even when the
 // executable does not identify a client.
@@ -296,6 +308,10 @@ func ClientNameWithEnv(name string, getenv func(string) string) (string, bool) {
 // Cursor's marker pair still applies when the executable does not, and never
 // relabels a process the executable already identified.
 func ClientNameOf(s Snapshot, getenv func(string) string) (string, bool) {
+	// Grok's executable comes first: unified Grok Build answers to cursor-agent too.
+	if client, _ := evidenceClientResolved(s); client == "grok" {
+		return client, true
+	}
 	if client, ok := ClientName(s.Name); ok {
 		return client, true
 	}
@@ -309,9 +325,13 @@ func ClientNameOf(s Snapshot, getenv func(string) string) (string, bool) {
 }
 
 // evidenceClient reads the executable and one launcher argument.
-// Positive executable evidence wins: an observed .grok/bin/agent, .grok/downloads/grok-<ver>-<os>-<arch>,
-// or symlink resolving there at the agent alias stays Grok regardless of argv, while Cursor's
-// index.js launcher counts only when the executable is node or unknown. A bare agent is not a client.
+// Positive executable evidence wins. Under a Grok alias, an observed .grok/bin/agent or
+// .grok/bin/agent-host, a .grok/downloads/grok-<ver>-<os>-<arch> or agent-host-<ver>-<os>-<arch>
+// binary, or a symlink resolving to one of those downloads, is Grok whatever argv says. Under any
+// other name, such as a Windows image name, only an unresolved agent-host path counts, so no other
+// process pays for a symlink lookup and Grok 1.0's download keeps needing its alias.
+// Cursor's index.js launcher counts only when the executable is node or unknown. A bare agent
+// is not a client.
 func evidenceClient(s Snapshot) (string, bool) {
 	client, _ := evidenceClientResolved(s)
 	return client, client != ""
@@ -320,7 +340,7 @@ func evidenceClient(s Snapshot) (string, bool) {
 func evidenceClientResolved(s Snapshot) (string, grokEvidence) {
 	exe := cleanExe(s.Exe)
 	ev := s.grok
-	if AgentAlias(s.Name) {
+	if grokAlias(s.Name) {
 		if ev == grokUnchecked {
 			ev = grokAbsent
 			if grokExecutable(exe) {
@@ -330,6 +350,8 @@ func evidenceClientResolved(s Snapshot) (string, grokEvidence) {
 		if ev == grokMatched {
 			return "grok", ev
 		}
+	} else if grokHostPath(exe) {
+		return "grok", grokMatched
 	}
 	if cursorExecutable(exe) {
 		return "cursor", ev
@@ -381,13 +403,15 @@ func cursorVersionParts(p string, index bool) bool {
 // evalSymlinks resolves symlinks in an executable path. Tests replace it.
 var evalSymlinks = filepath.EvalSymlinks
 
-var grokDownloadBinary = regexp.MustCompile(`^grok-[0-9][0-9a-z.-]*-[a-z]+-[a-z0-9_]+$`)
+// grokDownloadBinary names Grok 1.0's grok-<ver>-<os>-<arch> and unified Grok Build 2.0's
+// agent-host-<ver>-<os>-<arch>, as installed under .grok/downloads.
+var grokDownloadBinary = regexp.MustCompile(`^(grok|agent-host)-[0-9][0-9a-z.-]*-[a-z]+-[a-z0-9_]+$`)
 
 func grokExecutable(exe string) bool {
 	if exe == "" {
 		return false
 	}
-	if grokBinAgent(exe) || grokDownloadPath(exe) {
+	if grokPath(exe) {
 		return true
 	}
 	resolved, err := evalSymlinks(exe)
@@ -397,10 +421,32 @@ func grokExecutable(exe string) bool {
 	return grokDownloadPath(resolved)
 }
 
+// grokPath matches a Grok executable by its path alone, without resolving symlinks.
+func grokPath(exe string) bool {
+	return exe != "" && (grokBinAgent(exe) || grokDownloadPath(exe))
+}
+
+// grokHostPath matches unified Grok Build's own agent-host binary by its path alone.
+func grokHostPath(exe string) bool {
+	if !grokPath(exe) {
+		return false
+	}
+	base := baseName(exe)
+	return base == "agent-host" || strings.HasPrefix(base, "agent-host-")
+}
+
 func grokBinAgent(exe string) bool {
 	parts := pathParts(exe)
 	n := len(parts)
-	return n >= 3 && parts[n-3] == ".grok" && parts[n-2] == "bin" && strings.TrimSuffix(parts[n-1], ".exe") == "agent"
+	if n < 3 || parts[n-3] != ".grok" || parts[n-2] != "bin" {
+		return false
+	}
+	switch strings.TrimSuffix(parts[n-1], ".exe") {
+	case "agent", "agent-host":
+		return true
+	default:
+		return false
+	}
 }
 
 func grokDownloadPath(exe string) bool {
@@ -430,17 +476,17 @@ func resolveVisibleName(name, exe, launcher string) string {
 }
 
 func resolveVisible(name, exe, launcher string) (string, grokEvidence) {
+	client, ev := evidenceClientResolved(Snapshot{Name: name, Exe: exe, Launcher: launcher})
+	if client == "grok" {
+		return client, ev
+	}
 	if _, named := ClientName(name); named {
 		return name, grokAbsent
-	}
-	client, ev := evidenceClientResolved(Snapshot{Name: name, Exe: exe, Launcher: launcher})
-	if client == "" {
-		return name, ev
 	}
 	if client == "cursor" {
 		return "cursor-agent", ev
 	}
-	return client, ev
+	return name, ev
 }
 
 // commandIdentity is Linux's view of a process: argv[0] when it has one, otherwise
@@ -470,18 +516,22 @@ func promotedProcessName(comm, argv0, exe, launcher string) string {
 }
 
 func resolvePromotedProcessName(comm, argv0, exe, launcher string) (string, grokEvidence) {
+	subject := argv0
+	if subject == "" {
+		subject = comm
+	}
+	// Grok's executable comes first, since unified Grok Build is also launched as cursor-agent.
+	client, ev := evidenceClientResolved(Snapshot{Name: subject, Exe: exe, Launcher: launcher})
+	if client == "grok" {
+		return client, ev
+	}
 	// A title that is already a client stays that title. Evidence is applied
 	// afterwards, so a path that only looks like a client is not reduced to its basename.
 	if _, named := ClientName(argv0); named {
 		return baseName(argv0), grokAbsent
 	}
-	subject := argv0
-	if subject == "" {
-		subject = comm
-	}
-	resolved, ev := resolveVisible(subject, exe, launcher)
-	if resolved != subject {
-		return resolved, ev
+	if _, named := ClientName(subject); !named && client == "cursor" {
+		return "cursor-agent", ev
 	}
 	if AgentAlias(argv0) {
 		return "agent", ev

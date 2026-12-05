@@ -186,3 +186,46 @@ func TestTokenFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestDoctorCursorIgnoresGroksOwnAgent is a fleet host after the Cursor CLI was removed
+// (2026-12-05, reported from WSL): only Grok's own ~/.grok/bin/agent remains, and it reports
+// unified Grok Build. That launcher belongs to the grok row, so Cursor is simply not installed
+// rather than "replaced by Grok Build".
+func TestDoctorCursorIgnoresGroksOwnAgent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".grok", "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := integrate.PlaceFake(dir, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IRIS_FAKE_STDOUT", strings.TrimSpace(unifiedGrokCapture(t, "version")))
+	t.Setenv("IRIS_FAKE_EXIT", strconv.Itoa(unifiedGrokCaptureExit))
+	layout := emptyLayout(t)
+	layout.LookPath = func(name string) (string, error) {
+		if name == "agent" {
+			return agent, nil
+		}
+		return "", os.ErrNotExist
+	}
+	token := filepath.Join(layout.Home, "hub.token")
+	if err := os.WriteFile(token, []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), Options{
+		Layout: layout, Dir: layout.Home, HubURL: "https://hub.example", TokenFile: token,
+		HTTP: &http.Client{Transport: hubStub{}}, Now: time.Now, VersionTimeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(res.Report.Clients, func(row ClientReport) bool { return row.Client == integrate.Cursor })
+	if i < 0 {
+		t.Fatal(res.Format())
+	}
+	row := res.Report.Clients[i]
+	if row.Status != StatusNotConfigured || row.Version != "" || row.Detail != "client binary not found" {
+		t.Fatalf("cursor row = %+v\n%s", row, res.Format())
+	}
+}
