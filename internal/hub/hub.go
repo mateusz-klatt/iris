@@ -178,26 +178,30 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/watch" && !h.authorized(r) {
-		h.reject(w, r, h.refusal(r))
+		logged, answered := h.refusal(r)
+		h.logger().Printf("authentication failed: peer=%q reason=%q", r.RemoteAddr, logged)
+		writeError(w, &store.Error{Code: "unauthorized", Message: answered})
 		return
 	}
 	h.mux.ServeHTTP(w, r)
 }
 
-// refusal says why a request has no principal. A revoked or unknown token is told apart
-// from a missing one, so the log shows a host still sending a token it should not.
-func (h *Hub) refusal(r *http.Request) string {
+// refusal says why a request has no principal: once for the log and once for the caller. A
+// revoked or unknown token is told apart from a missing one, so the log shows a host still
+// sending a token it should not. Only the log names a revoked token: its label is often the
+// host's name, and the holder of a revoked credential must not learn it (ADR 040).
+func (h *Hub) refusal(r *http.Request) (logged, answered string) {
 	if tokenScopeRequest(r) {
-		return "invalid or revoked bearer token"
+		return "invalid or revoked bearer token", "invalid or revoked bearer token"
 	}
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
-		return "bearer token required"
+		return "bearer token required", "bearer token required"
 	}
 	if name, revoked := h.store.RevokedTokenName(r.Context(), strings.TrimPrefix(header, "Bearer ")); revoked {
-		return "revoked token " + strconv.Quote(name)
+		return "revoked token " + strconv.Quote(name), "revoked bearer token"
 	}
-	return "unknown bearer token"
+	return "unknown bearer token", "unknown bearer token"
 }
 func (h *Hub) authorized(r *http.Request) bool {
 	return requestPrincipal(r).name != ""

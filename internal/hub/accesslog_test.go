@@ -101,5 +101,9 @@ func TestRefusalsTellMissingUnknownAndRevokedApart(t *testing.T) {
 		if strings.Contains(got, laptop) {
 			t.Fatal("a secret reached the log")
 		}
+		// The caller learns the class of refusal, never the revoked token's label.
+		if body := w.Body.String(); strings.Contains(body, "laptop") || !strings.Contains(body, `"code":"unauthorized"`) {
+			t.Fatalf("%q: refusal body %s", header, body)
+		}
 	}
 }

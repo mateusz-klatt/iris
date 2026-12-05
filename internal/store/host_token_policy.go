@@ -57,6 +57,20 @@ func (t *transaction) validateHostTokenStartup(restored bool) error {
 	return errors.New("host token enforcement cannot start with active unbound host tokens")
 }
 
+// hostTokenMarkerPaths names the enforcement markers for a database opened as configured,
+// which resolves to resolved: one beside each, once when they are the same file.
+func hostTokenMarkerPaths(configured, resolved string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	for _, base := range []string{resolved, configured} {
+		if path := base + hostTokenMarkerSuffix; !seen[path] {
+			seen[path] = true
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
 func readHostTokenMarker(path string) (bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {

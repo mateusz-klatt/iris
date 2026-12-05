@@ -22,6 +22,18 @@ func execStoppedHostTokenDB(t *testing.T, path, sqlText string) {
 	}
 }
 
+// A database opened through a different configured path has a marker beside each; the same
+// path is marked once.
+func TestHostTokenMarkerPathsCoverConfiguredAndResolved(t *testing.T) {
+	if got := hostTokenMarkerPaths("/srv/hub.db", "/srv/hub.db"); len(got) != 1 || got[0] != "/srv/hub.db"+hostTokenMarkerSuffix {
+		t.Fatalf("same path: %v", got)
+	}
+	got := hostTokenMarkerPaths("/srv/hub.db", "/data/primary.db")
+	if len(got) != 2 || got[0] != "/data/primary.db"+hostTokenMarkerSuffix || got[1] != "/srv/hub.db"+hostTokenMarkerSuffix {
+		t.Fatalf("configured and resolved: %v", got)
+	}
+}
+
 func stoppedHostTokenMode(t *testing.T, path string) string {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)

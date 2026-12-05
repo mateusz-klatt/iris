@@ -305,11 +305,22 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 	if err != nil {
 		return nil, err
 	}
-	markerPath := abs + hostTokenMarkerSuffix
-	marker, err := readHostTokenMarker(markerPath)
-	if err != nil {
-		unlockDatabase(lock)
-		return nil, err
+	// The enforcement floor sits beside the configured path as well as beside the file it
+	// resolves to. A deployment that retargets a database symlink to a compatibility backup
+	// leaves the resolved file's marker behind; the configured path's marker still applies.
+	// resolveDatabasePath has already made filename absolute, so Abs cannot fail here.
+	configured, _ := filepath.Abs(filename)
+	markers := hostTokenMarkerPaths(configured, abs)
+	present := make(map[string]bool, len(markers))
+	marker := false
+	for _, path := range markers {
+		found, err := readHostTokenMarker(path)
+		if err != nil {
+			unlockDatabase(lock)
+			return nil, err
+		}
+		present[path] = found
+		marker = marker || found
 	}
 	if err = createDatabaseFile(abs); err != nil {
 		unlockDatabase(lock)
@@ -355,13 +366,16 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 					return err
 				}
 			}
-			// Publish before COMMIT so an interrupted cutover keeps the floor.
-			if !marker {
-				if err := writeHostTokenMarker(markerPath); err != nil {
-					return fmt.Errorf("publish host token enforcement marker: %w", err)
+			// Publish before COMMIT so an interrupted cutover keeps the floor. A marker found
+			// at only one of the paths is published at the other too.
+			for _, path := range markers {
+				if !present[path] {
+					if err := writeHostTokenMarker(path); err != nil {
+						return fmt.Errorf("publish host token enforcement marker: %w", err)
+					}
+				} else if err := syncPublishedHostTokenMarker(path, mode); err != nil {
+					return fmt.Errorf("sync host token enforcement marker: %w", err)
 				}
-			} else if err := syncPublishedHostTokenMarker(markerPath, mode); err != nil {
-				return fmt.Errorf("sync host token enforcement marker: %w", err)
 			}
 		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep

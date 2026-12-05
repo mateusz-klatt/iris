@@ -327,7 +327,11 @@ access and need no owner file.
 
 Enforce when the startup flag, the SQLite mode, or a private deployment
 enforcement marker requires it. The marker lives alongside the database as
-`<database>.host-tokens`, outside the SQLite backup. Either persisted record
+`<database>.host-tokens`, outside the SQLite backup: beside the configured path
+and, when that path is a symlink, also beside the file it resolves to. Any
+marker found requires enforcement, and an enforced start writes whichever is
+missing, so retargeting a database symlink to a compatibility backup does not
+drop enforcement. Either persisted record
 is sufficient even without the flag. Before serving in enforced mode, record
 the requirement in both places, with an atomic write of the external marker.
 A corrupt or unreadable policy record stops startup. There is no compatibility
