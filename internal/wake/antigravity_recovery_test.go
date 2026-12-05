@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,6 +119,26 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			}
 			// Keep the separate attention worker's HookSeen probe outside this recovery trace.
 			opts.settle = time.Minute
+			// Recovery reads the session's proof under the hooks' shared sessions lock, within a
+			// 50 ms budget. A pause between lock attempts means a reader found the lock held; one
+			// whose stack is recovery marks an attempt that may be deferred to the next tick.
+			var recoveryWaits atomic.Int64
+			recoveryWaiting := make(chan struct{}, 1)
+			opts.newSessions = func(token string) *hook.Sessions {
+				s := hook.NewSessions(token)
+				s.SetLockPause(func(d time.Duration) {
+					stack := make([]byte, 64<<10)
+					if strings.Contains(string(stack[:runtime.Stack(stack, false)]), "(*Resolver).reattachRung3Held") {
+						recoveryWaits.Add(1)
+						select {
+						case recoveryWaiting <- struct{}{}:
+						default:
+						}
+					}
+					time.Sleep(d)
+				})
+				return s
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			done := make(chan error, 1)
 			go func() { done <- runAntigravity(ctx, opts) }()
@@ -130,16 +152,16 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 					_ = reopened.Close()
 				}
 			}()
-			// expectAfter answers each repeat of retried, then requires want. Recovery reads the
-			// session's proof under the shared sessions lock, within a 50 ms budget. When a hook
-			// holds the lock longer, recovery waits for the next tick, which repeats the refused
-			// heartbeat; it never sends anything else first.
+			// expectAfter requires want. Before it, it answers a repeat of retried only for a
+			// recovery attempt that waited on the sessions lock: such an attempt sends nothing,
+			// keeps the binding, and the next tick repeats the refused heartbeat.
 			expectAfter := func(retried *exchange, want exchange) chan struct{} {
 				t.Helper()
-				for {
+				for repeats := int64(0); ; {
 					select {
 					case reply := <-trace:
-						if retried != nil && reply.exchange == *retried {
+						if retried != nil && reply.exchange == *retried && repeats < recoveryWaits.Load() {
+							repeats++
 							close(reply.release)
 							continue
 						}
@@ -191,19 +213,34 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 				if tc.busy {
 					// A hook holds the sessions lock while wake reads its proof for recovery.
 					// Without that proof wake sends nothing: no registration, no other renewal.
-					unlock := holdSessionsLock(t, filepath.Join(filepath.Dir(h.tokenPath), "sessions"))
+					unlock, err := hook.NewSessions(h.tokenPath).Lock(5 * time.Second)
+					if err != nil {
+						t.Fatal(err)
+					}
 					close(release)
+					select {
+					case <-recoveryWaiting:
+					case reply := <-trace:
+						close(reply.release)
+						unlock()
+						t.Fatalf("wake request while the sessions lock was held = %+v", reply.exchange)
+					case <-ctx.Done():
+						unlock()
+						t.Fatal("recovery never read the session's proof")
+					}
+					// Outlast the attempt's 50 ms budget, which began before it waited.
 					select {
 					case reply := <-trace:
 						close(reply.release)
 						unlock()
 						t.Fatalf("wake request while the sessions lock was held = %+v", reply.exchange)
-					case <-time.After(200 * time.Millisecond):
+					case <-time.After(100 * time.Millisecond):
 					}
 					unlock()
-				} else {
-					close(release)
+					// The deferred attempt kept the binding: the next tick renews it, refused again.
+					release = expect(refused)
 				}
+				close(release)
 				recovery := exchange{http.MethodPost, "/v1/sessions?process_bound=true",
 					fmt.Sprintf(`{"common_dir":"","generation":1,"client":"antigravity","session_id":%q,"host":"test-host","cwd":"/repo","worktree":"","worktree_id":"","remote_url":"","root_commit":"","branch":"","parent_session_id":"","client_pid":%d,"client_pid_start_ms":%d,"single_session":false,"source":"shim"}`,
 						session, h.agyPID, h.agyStartMS), http.StatusOK}
@@ -224,23 +261,5 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			// An additional tick renews the same exact pair once recovery has completed.
 			_ = expect(beat)
 		})
-	}
-}
-
-// holdSessionsLock takes the sessions directory's shared lock, as a concurrent hook does,
-// and returns its release.
-func holdSessionsLock(t *testing.T, dir string) func() {
-	t.Helper()
-	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := lockSessionsFile(f); err != nil {
-		_ = f.Close()
-		t.Fatal(err)
-	}
-	return func() {
-		unlockSessionsFile(f)
-		_ = f.Close()
 	}
 }
