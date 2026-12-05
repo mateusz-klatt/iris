@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -98,40 +99,81 @@ func TestCredentialRefusalDoesNotChangeBindingOrRetry(t *testing.T) {
 			t.Fatalf("credential refusal changed binding or retried: %v", err)
 		}
 	})
-	t.Run("heartbeat", func(t *testing.T) {
-		var mu sync.Mutex
-		var paths []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			mu.Lock()
-			paths = append(paths, req.URL.Path)
-			mu.Unlock()
-			if req.URL.Path == "/v1/bind" {
-				_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
-				return
+	for _, reason := range []string{"", "host_mismatch", "host_binding_required"} {
+		t.Run("heartbeat "+reason, func(t *testing.T) {
+			r, bound, paths := renewAgainstRefusal(t, reason)
+			_, err := r.RenewPrimary(t.Context(), bound)
+			seen := paths()
+			if !IsCode(err, "unauthorized") || r.Lost() || r.bound != bound || len(seen) != 2 || seen[1] != "/v1/executions/ex_bound/heartbeat" {
+				t.Fatalf("credential refusal changed binding or retried: %v, paths=%v", err, seen)
 			}
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"credential refused","details":{"reason":"execution_unavailable"}}}`))
-		}))
-		defer srv.Close()
-		r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
-		r.Getenv = func(key string) string {
-			if key == "IRIS_EXECUTION" {
-				return "ex_bound"
-			}
-			return ""
-		}
-		bound, err := r.Resolve(t.Context(), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = r.RenewPrimary(t.Context(), bound)
+		})
+	}
+}
+
+// renewAgainstRefusal binds ex_bound through IRIS_EXECUTION on a hub that then refuses every
+// heartbeat with unauthorized and this details.reason, which is left out when empty.
+func renewAgainstRefusal(t *testing.T, reason string) (*Resolver, Bound, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var paths []string
+	details := ""
+	if reason != "" {
+		details = `,"details":{"reason":"` + reason + `"}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
-		seen := append([]string(nil), paths...)
+		paths = append(paths, req.URL.Path)
 		mu.Unlock()
-		if !IsCode(err, "unauthorized") || r.Lost() || r.bound != bound || len(seen) != 2 || seen[1] != "/v1/executions/ex_bound/heartbeat" {
-			t.Fatalf("credential refusal changed binding or retried: %v, paths=%v", err, seen)
+		if req.URL.Path == "/v1/bind" {
+			_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+			return
 		}
-	})
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused"` + details + `}}`))
+	}))
+	t.Cleanup(srv.Close)
+	r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
+	r.Getenv = func(key string) string {
+		if key == "IRIS_EXECUTION" {
+			return "ex_bound"
+		}
+		return ""
+	}
+	bound, err := r.Resolve(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, bound, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), paths...)
+	}
+}
+
+// A host-bound credential is told execution_unavailable where a legacy one is told lost: the
+// Execution is missing at the hub, after a restore or retention, or belongs to another host.
+// The binding is lost as it would be under a legacy credential, so a later call binds afresh
+// and never binds that Execution again, rather than failing until the process restarts.
+func TestExecutionUnavailableLosesTheBinding(t *testing.T) {
+	r, bound, paths := renewAgainstRefusal(t, hubclient.ExecutionUnavailableReason)
+	_, err := r.RenewPrimary(t.Context(), bound)
+	if !IsCode(err, "lost") || IsCode(err, "unauthorized") || !r.Lost() || !r.wasLostHeld("ex_bound") || r.bound.ExecutionID != "" {
+		t.Fatalf("unavailable Execution was not lost: %v, lost %v, bound %+v, paths=%v", err, r.Lost(), r.bound, paths())
+	}
+	var hubErr *hubclient.Error
+	if !errors.As(err, &hubErr) || hubErr.Message != "refused" {
+		t.Fatalf("the hub's explanation was replaced: %v", err)
+	}
+}
+
+func TestUnavailableAsLostKeepsOtherAnswers(t *testing.T) {
+	other := errors.New("transport")
+	for _, err := range []error{nil, other, &hubclient.Error{Code: "unauthorized"}, &hubclient.Error{Code: "lost"}} {
+		if got := unavailableAsLost(err); got != err {
+			t.Fatalf("unavailableAsLost(%v) = %v", err, got)
+		}
+	}
 }
 
 func TestLostBindingExplainsARejectedStaleResult(t *testing.T) {
@@ -218,5 +260,55 @@ func TestLostBindingExplainsASkippedStaleHandle(t *testing.T) {
 				t.Fatalf("process retry reused a stale handle: %+v", processHub.bound)
 			}
 		})
+	}
+}
+
+// A host-bound credential's execution_unavailable must leave the shim exactly where a legacy
+// credential's lost does: the Execution lost and never bound again, and the next call taking the
+// same recovery path. Before, the bound shim kept answering unauthorized until it restarted.
+func TestExecutionUnavailableRecoversLikeLegacyLost(t *testing.T) {
+	run := func(refusal string) (error, bool, bool, error, []string) {
+		var mu sync.Mutex
+		var paths []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			mu.Lock()
+			paths = append(paths, req.URL.Path)
+			first := len(paths) == 1
+			mu.Unlock()
+			if first {
+				_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(refusal))
+		}))
+		defer srv.Close()
+		r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
+		r.CWD = t.TempDir()
+		r.Getenv = func(key string) string {
+			if key == "IRIS_EXECUTION" {
+				return "ex_bound"
+			}
+			return ""
+		}
+		r.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }
+		bound, err := r.Resolve(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, renewErr := r.RenewPrimary(t.Context(), bound)
+		_, nextErr := r.Resolve(t.Context(), "")
+		mu.Lock()
+		defer mu.Unlock()
+		return renewErr, r.Lost(), r.wasLostHeld("ex_bound"), nextErr, append([]string(nil), paths...)
+	}
+	legacyRenew, legacyLost, legacyGone, legacyNext, legacyPaths := run(`{"error":{"code":"lost","message":"refused"}}`)
+	renew, lost, gone, next, paths := run(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`)
+	if !IsCode(legacyRenew, "lost") || !legacyLost || !legacyGone {
+		t.Fatalf("legacy baseline changed: %v lost %v gone %v", legacyRenew, legacyLost, legacyGone)
+	}
+	if !IsCode(renew, "lost") || lost != legacyLost || gone != legacyGone || !IsCode(next, "lost") || next.Error() != legacyNext.Error() || strings.Join(paths, " ") != strings.Join(legacyPaths, " ") {
+		t.Fatalf("bound credential diverged from legacy lost: renew %v lost %v gone %v next %v paths %v; legacy next %v paths %v",
+			renew, lost, gone, next, paths, legacyNext, legacyPaths)
 	}
 }

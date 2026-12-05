@@ -292,12 +292,24 @@ func (e *Error) HighestGeneration() (generation int, valid, present bool) {
 // EndedThroughReason identifies a strict local-end floor refusal in error details.
 const EndedThroughReason = "ended_through"
 
-func (e *Error) HasEndedThroughReason() bool {
+// ExecutionUnavailableReason is a host-bound credential's refusal to act for an Execution that is
+// missing at the hub or belongs to another host. A legacy credential is told lost instead.
+const ExecutionUnavailableReason = "execution_unavailable"
+
+// Reason returns details.reason, or empty when it is absent or malformed.
+func (e *Error) Reason() string {
 	raw, _ := e.Details.(json.RawMessage)
 	var details struct {
 		Reason string `json:"reason"`
 	}
-	return json.Unmarshal(raw, &details) == nil && details.Reason == EndedThroughReason
+	if json.Unmarshal(raw, &details) != nil {
+		return ""
+	}
+	return details.Reason
+}
+
+func (e *Error) HasEndedThroughReason() bool {
+	return e.Reason() == EndedThroughReason
 }
 
 // IsEndedThroughRefusal also recognizes an older hub's inclusive refusal below the sent end floor.

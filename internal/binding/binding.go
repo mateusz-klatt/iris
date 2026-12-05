@@ -431,7 +431,7 @@ func (r *Resolver) requestCandidate(ctx context.Context, req map[string]any, ses
 	}
 	var candidate hubclient.Candidate
 	if err := r.Hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
-		return Bound{}, err
+		return Bound{}, unavailableAsLost(err)
 	}
 	b, err := boundFromCandidate(candidate, session, rung)
 	if ex, _ := req["execution"].(string); err == nil && ex != "" && (opted || b.Classified) && b.ExecutionID != ex {
@@ -1075,10 +1075,27 @@ func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
 
 func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, opted bool) (hubclient.Candidate, error) {
 	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
+	var candidate hubclient.Candidate
+	var err error
 	if processBoundRecovery(r.Client, b.Rung, opted) {
-		return SendProcessHeartbeat(ctx, r.Hub, b.ExecutionID, req)
+		candidate, err = SendProcessHeartbeat(ctx, r.Hub, b.ExecutionID, req)
+	} else {
+		candidate, err = r.Hub.Heartbeat(ctx, b.ExecutionID, req)
 	}
-	return r.Hub.Heartbeat(ctx, b.ExecutionID, req)
+	return candidate, unavailableAsLost(err)
+}
+
+// unavailableAsLost reads a host-bound credential's execution_unavailable as the lost a legacy
+// credential is told for the same Execution. Both mean that this host cannot act for it: it is
+// missing at the hub, after a restore or retention, or it belongs to another host. A lost
+// binding then drops the Execution, never binds it again, and binds afresh through the usual
+// rungs. Every other unauthorized answer stays a credential failure that never re-registers.
+func unavailableAsLost(err error) error {
+	var hubErr *hubclient.Error
+	if errors.As(err, &hubErr) && hubErr.Code == "unauthorized" && hubErr.Reason() == hubclient.ExecutionUnavailableReason {
+		return &hubclient.Error{Code: "lost", Message: hubErr.Message}
+	}
+	return err
 }
 
 // RenewPrimary renews the binding resolved for whoami. A concurrent selection

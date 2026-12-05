@@ -1254,7 +1254,10 @@ the name, host ID and new token. The host ID is case-sensitive and follows the
 [ADR 040 host ID rules](adr/040-host-bound-tokens.md#host-ids-and-reserved-identities). The bound
 bearer must match explicit host selectors. A mismatched host returns `401 unauthorized` with
 `details.reason:"host_mismatch"`. An unavailable acting Execution returns `401 unauthorized` with
-`details.reason:"execution_unavailable"`.
+`details.reason:"execution_unavailable"`. A legacy credential is told `lost` for a missing
+Execution instead, so Iris clients treat this reason as `lost` for the Execution they hold: they
+drop it, never bind it again, and bind afresh. Every other `unauthorized` reason is a credential
+failure that does not re-register.
 
 During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and returns
 `{"name":"workstation","token":"..."}` for a legacy named credential. The random 256-bit token

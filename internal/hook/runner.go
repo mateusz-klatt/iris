@@ -503,6 +503,11 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 // without this the session saw nothing at all when its token was revoked.
 const rejected = "Iris: the hub rejected this host's token, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 
+// unavailable tells the model that the token is fine but cannot act for this session's Execution.
+// The hub says execution_unavailable when the Execution is missing, after a restore or retention,
+// or belongs to another host, so the token is not what needs replacing.
+const unavailable = "Iris: the hub does not let this host act for this session's Iris registration, which is missing at the hub or belongs to another host. This session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
+
 const invalidHost = "Iris: the configured host ID is invalid, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 
 // failOpen is D3's allow. Credential and host configuration failures also
@@ -512,6 +517,10 @@ func (r Runner) failOpen(state *runState, ev Event, err error, allow Output) Out
 	case errors.Is(err, hubclient.ErrInvalidHostID):
 		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow, Context: invalidHost}))
 	case hubclient.IsCode(err, "unauthorized"):
+		var hubErr *hubclient.Error
+		if errors.As(err, &hubErr) && hubErr.Reason() == hubclient.ExecutionUnavailableReason {
+			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow, Context: unavailable}))
+		}
 		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow, Context: rejected}))
 	default:
 		return allow
