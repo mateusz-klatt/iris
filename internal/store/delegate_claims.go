@@ -39,24 +39,28 @@ func (t *transaction) inviteClaimDelegate(r Request) (map[string]any, error) {
 	if r.DelegateExecutionID == "" || r.DelegateExecutionID == parent.ID {
 		return nil, fail("bad_request", "a distinct delegate Execution is required")
 	}
-	delegate, err := t.live(r.DelegateExecutionID, 0)
-	if err != nil {
+	// The answer must not depend on the target before it consents (#567). Whether the target
+	// exists, is live, or shares the repository is checked when it accepts. An unknown target
+	// gets an invitation that is never stored, because a link row must name a real Execution,
+	// and that invitation fails at acceptance like any invalid one. Only the conflict below
+	// differs, and it reports an acceptance of this same parent's earlier invitation.
+	invitation, credential := id("ci_"), id("cr_")
+	expires := sql.NullInt64{Int64: t.s.clock.Now().Add(claimInvitationLifetime).UnixMilli(), Valid: true}
+	var known int
+	if err = t.row("SELECT COUNT(*) FROM Execution WHERE id=?", r.DelegateExecutionID).Scan(&known); err != nil {
 		return nil, err
 	}
-	if delegate.Repo != parent.Repo {
-		return nil, fail("forbidden", "the delegate must share the parent's repository")
-	}
-	invitation, credential := id("ci_"), id("cr_")
-	var expires sql.NullInt64
-	err = t.row(`INSERT INTO ClaimDelegation
-		(parent_execution_id,delegate_execution_id,invitation_hash,release_hash,expires_ms)
-		VALUES(?,?,?,?,?) ON CONFLICT(parent_execution_id,delegate_execution_id) DO UPDATE
-		SET invitation_hash=excluded.invitation_hash, release_hash=excluded.release_hash, expires_ms=excluded.expires_ms
-		WHERE ClaimDelegation.accepted=0 RETURNING expires_ms`,
-		parent.ID, delegate.ID, delegationDigest(invitation), delegationDigest(credential),
-		t.s.clock.Now().Add(claimInvitationLifetime).UnixMilli()).Scan(&expires)
-	if err != nil {
-		return nil, absent(err, "conflict", "the delegate already accepted this parent")
+	if known == 1 {
+		err = t.row(`INSERT INTO ClaimDelegation
+			(parent_execution_id,delegate_execution_id,invitation_hash,release_hash,expires_ms)
+			VALUES(?,?,?,?,?) ON CONFLICT(parent_execution_id,delegate_execution_id) DO UPDATE
+			SET invitation_hash=excluded.invitation_hash, release_hash=excluded.release_hash, expires_ms=excluded.expires_ms
+			WHERE ClaimDelegation.accepted=0 RETURNING expires_ms`,
+			parent.ID, r.DelegateExecutionID, delegationDigest(invitation), delegationDigest(credential),
+			expires.Int64).Scan(&expires)
+		if err != nil {
+			return nil, absent(err, "conflict", "the delegate already accepted this parent")
+		}
 	}
 	return map[string]any{"invitation": invitation, "release_credential": credential, "expires_at": timestamp(expires)}, nil
 }

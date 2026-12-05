@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -30,7 +31,6 @@ func TestDelegateReleaseRequiresAnAcceptedExactParentAndCredential(t *testing.T)
 	parent, info := session(t, s, 1)
 	delegate, _ := session(t, s, 2)
 	other, _ := session(t, s, 3)
-	foreign, _ := register(t, s, "foreign", "/foreign", frontendRemote, "foreign")
 	repo := info["repository_id"].(string)
 	request := parent
 	request.DelegateExecutionID = delegate.ExecutionID
@@ -40,14 +40,8 @@ func TestDelegateReleaseRequiresAnAcceptedExactParentAndCredential(t *testing.T)
 	wrongGen := request
 	wrongGen.Generation++
 	expectError(t, s, "delegate_invite", wrongGen, "lost")
-	for _, target := range []struct{ id, code string }{
-		{parent.ExecutionID, "bad_request"},
-		{"missing", "lost"},
-		{foreign.ExecutionID, "forbidden"},
-	} {
-		request.DelegateExecutionID = target.id
-		expectError(t, s, "delegate_invite", request, target.code)
-	}
+	request.DelegateExecutionID = parent.ExecutionID
+	expectError(t, s, "delegate_invite", request, "bad_request")
 	release, accept := delegateClaimInvitation(t, s, parent, delegate)
 	call(t, s, "touch", touchRequest(delegate, "edit", "owned"))
 	expectError(t, s, "delegate_release", release, "forbidden")
@@ -356,5 +350,50 @@ func TestClaimDelegationRetentionRemovesEndpointCredentials(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM ClaimDelegation").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("retained %d credentials, err = %v", n, err)
+	}
+}
+
+// An invitation is sent before its target consents, so the inviter learns nothing from it about
+// the target: whether it exists, is live, or works in the same repository (#567). Each answer has
+// the same shape and expiry, and only a live delegate in the parent's repository can accept.
+func TestDelegateInvitationAnswersAlikeForEveryTarget(t *testing.T) {
+	s, _, _ := testStore(t)
+	parent, info := session(t, s, 1)
+	delegate, _ := session(t, s, 2)
+	ended, _ := session(t, s, 3)
+	call(t, s, "end", ended)
+	foreign, foreignRepo := register(t, s, "foreign", "/foreign", frontendRemote, "foreign")
+	setDelegateClaimScope(t, s, info["repository_id"].(string), "worktree")
+	setDelegateClaimScope(t, s, foreignRepo, "worktree")
+
+	var first map[string]any
+	accepts := map[string]Request{}
+	for name, target := range map[string]Request{
+		"live": delegate, "missing": {ExecutionID: "ex_missing"}, "ended": ended, "foreign": foreign,
+	} {
+		request := parent
+		request.DelegateExecutionID = target.ExecutionID
+		got := call(t, s, "delegate_invite", request)
+		keys := slices.Sorted(maps.Keys(got))
+		if !slices.Equal(keys, []string{"expires_at", "invitation", "release_credential"}) {
+			t.Fatalf("%s: answer = %v", name, got)
+		}
+		if first == nil {
+			first = got
+		} else if got["expires_at"] != first["expires_at"] {
+			t.Fatalf("%s: expires_at %v differs from %v", name, got["expires_at"], first["expires_at"])
+		}
+		target.Token = got["invitation"].(string)
+		accepts[name] = target
+	}
+
+	// The unknown target's invitation was never stored, so no live session can use it.
+	missing := delegate
+	missing.Token = accepts["missing"].Token
+	expectError(t, s, "delegate_accept", missing, "forbidden")
+	expectError(t, s, "delegate_accept", accepts["ended"], "lost")
+	expectError(t, s, "delegate_accept", accepts["foreign"], "forbidden")
+	if got := call(t, s, "delegate_accept", accepts["live"]); got["parent_execution_id"] != parent.ExecutionID {
+		t.Fatalf("accepted link = %v", got)
 	}
 }

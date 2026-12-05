@@ -555,3 +555,24 @@ the refusal names each of them, up to 20, and counts the rest. Fences of other h
 `conflicts`, since that session could not release them. A session's `claims` read with its `execution_id` also lists
 its live claims in other repositories, each with `repository_id`, so the claims blocking a commit
 in another repository's checkout are visible.
+
+## Amendment: an invitation reveals nothing about its target (#567)
+
+Decision 13 had the hub check the delegate when the parent asked for an invitation. The parent
+therefore got a different answer for an unknown Execution, an inactive one, one in another
+repository and a live one in its own repository. A parent on one host could learn which
+Executions existed and which were live on other hosts before any of them consented. With
+host-bound tokens (ADR 040) that crosses the host boundary, so it blocks enforcement.
+
+The hub now answers every invitation to a distinct Execution ID the same way: an invitation, a
+release credential and an expiry five minutes ahead. The target's existence, state and
+repository are checked only when it accepts, through its own exact Execution binding. That is
+the first point where its answer depends on the target, and the target has then consented. A
+link row must name a stored Execution, so an invitation to an unknown ID is issued but never
+stored, and it fails at acceptance like any invalid invitation. The one remaining difference is
+the conflict a parent gets when the same delegate has already accepted that same parent. Only
+the parent's own earlier invitation can cause it, so it reveals nothing the parent did not
+already arrange.
+
+This removes the oracle from the answer, not from timing: an invitation to a stored Execution
+writes a row and one to an unknown ID does not. Consented delegation across hosts is unchanged.

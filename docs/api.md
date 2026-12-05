@@ -462,8 +462,11 @@ hub bearer. The parent and delegate must share a repository with `claim_auto_sco
 | `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
 
 The parent keeps the release credential and shares only the invitation through trusted runner
-input. A pending invitation expires after five minutes. The delegate accepts from its own live
-Execution. Only the accepted direct parent with that pair's release credential may release. The
+input. A pending invitation expires after five minutes. Invite answers alike for every distinct
+`delegate_execution_id`, so it does not say whether that Execution exists, is live or shares the
+repository; the hub checks those when the delegate accepts from its own live Execution. An
+invitation to an unknown or unsuitable target fails at acceptance. Invite returns `conflict`
+only when that delegate already accepted this parent. Only the accepted direct parent with that pair's release credential may release. The
 hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
 policy. At release, the hub requires the delegate's Execution to be active and the exact parent
 Execution and generation to be live. A successor generation needs a new invitation. An accepted
