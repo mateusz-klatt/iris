@@ -339,7 +339,7 @@ func TestMigration27FiltersClaimAndDeliveryConsoleCursors(t *testing.T) {
 	deliveryID := sent["deliveries"].([]map[string]any)[0]["id"].(string)
 	call(t, s, "inbox", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Receipt: true})
 
-	if _, err := s.db.Exec(schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
+	if _, err := s.db.Exec(removeHostTokenBindingSchema + schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
 		t.Fatal(err)
 	}
 
@@ -424,7 +424,7 @@ func TestMigration27RollsBackAtEveryStep(t *testing.T) {
 	call(t, s, "touch", touchRequest(a, "t1", "held.go"))
 	call(t, s, "messages", Request{ExecutionID: a.ExecutionID, Generation: a.Generation, Key: "m1", To: []string{bName}, Body: "hi"})
 	call(t, s, "inbox", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Receipt: true})
-	if _, err := s.db.Exec(schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
+	if _, err := s.db.Exec(removeHostTokenBindingSchema + schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(dropHistoricalWorktreeColumns + removeSuccessionProvenanceSchema); err != nil {
@@ -541,7 +541,7 @@ func TestConsoleRevisionBurstFrameRateBeforeAndAfterMigration27(t *testing.T) {
 		return totalMoves, renewalMoves, deliveryBookkeepingMoves, realChangeMoves
 	}
 
-	if _, err := s.db.Exec(schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
+	if _, err := s.db.Exec(removeHostTokenBindingSchema + schema26UnfilteredClaimAndDeliveryTriggers); err != nil {
 		t.Fatal(err)
 	}
 	beforeTotal, beforeClaim, beforeDelivery, beforeReal := runBurst(s, "before")

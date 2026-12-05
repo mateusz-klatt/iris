@@ -50,21 +50,3 @@ func (h *Hub) loginAllowed(r *http.Request) bool {
 	remote, _, err := net.SplitHostPort(r.RemoteAddr)
 	return err == nil && net.ParseIP(remote).IsLoopback() && r.Host == h.publicURL.Host && r.Header.Get("X-Forwarded-Proto") == "https"
 }
-
-// Host diagnostics remain a machine-authenticated upload. Browser reads use the
-// account namespace and its scoped principal, never an owner or host bearer.
-func (h *Hub) operatorRoutes() {
-	h.mux.HandleFunc("PUT /v1/ui/doctor", func(w http.ResponseWriter, r *http.Request) {
-		req, err := decode(w, r)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		out, err := h.call(r.Context(), "ui_doctor_put", req)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, out)
-	})
-}

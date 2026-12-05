@@ -165,7 +165,14 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 			report["host"] = host
 			hosts = append(hosts, report)
 		}
-		return map[string]any{"hosts": hosts}, rows.Err()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		diagnostics, err := t.hostTokenDiagnostics()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"hosts": hosts, "host_tokens": diagnostics}, nil
 	case "ui_doctor_put":
 		for _, c := range r.Clients {
 			switch c["status"] {

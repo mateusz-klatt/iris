@@ -76,7 +76,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + "COMMIT;"); err != nil {
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + "COMMIT;"); err != nil {
 		t.Fatal(err)
 	}
 	var version int
@@ -162,7 +162,7 @@ func TestOpenRejectsInvalidFilesystemAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("CREATE TABLE Repository(wrong TEXT)"); err != nil {
+	if _, err = db.Exec("CREATE TABLE Repository(wrong TEXT); PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
@@ -425,12 +425,12 @@ func TestRefusesRevertedADR037DatabaseWithoutWritesAndUpgrades028(t *testing.T) 
 }
 
 const (
-	envADR037WALCrashDB   = "IRIS_TEST_ADR037_WAL_CRASH_DB"
-	envADR037WALCrashMode = "IRIS_TEST_ADR037_WAL_CRASH_MODE"
+	envStartupWALCrashDB   = "IRIS_TEST_STARTUP_WAL_CRASH_DB"
+	envStartupWALCrashMode = "IRIS_TEST_STARTUP_WAL_CRASH_MODE"
 )
 
-func TestADR037WALCrashHelper(t *testing.T) {
-	file := os.Getenv(envADR037WALCrashDB)
+func TestStartupWALCrashHelper(t *testing.T) {
+	file := os.Getenv(envStartupWALCrashDB)
 	if file == "" {
 		return
 	}
@@ -441,6 +441,14 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		t.Fatal(err)
 	}
+	mode := os.Getenv(envStartupWALCrashMode)
+	if mode == "unversioned_view" {
+		if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE); CREATE VIEW unversioned_view AS SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		// The user-defined view exists only in committed WAL frames.
+		os.Exit(0)
+	}
 	for i, q := range v28Schemas {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("v28 migration %d: %v", i+1, err)
@@ -449,7 +457,6 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO Repository(id,name,root_commit) VALUES('rp_crash','repo','root')`); err != nil {
 		t.Fatal(err)
 	}
-	mode := os.Getenv(envADR037WALCrashMode)
 	if mode != "wal_only_029" {
 		if _, err := db.Exec(adr037Migration029SQL); err != nil {
 			t.Fatal(err)
@@ -476,7 +483,7 @@ func TestADR037WALCrashHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
+func TestStartupRefusalPreservesDatabaseAndWALBytes(t *testing.T) {
 	hashFile := func(path string) [sha256.Size]byte {
 		t.Helper()
 		raw, err := os.ReadFile(path)
@@ -489,11 +496,11 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 		return sha256.Sum256(raw)
 	}
 
-	for _, mode := range []string{"wal_only_029", "migrated_029", "migrated_030"} {
+	for _, mode := range []string{"wal_only_029", "migrated_029", "migrated_030", "unversioned_view"} {
 		t.Run(mode, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), mode+".db")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestADR037WALCrashHelper$")
-			cmd.Env = append(os.Environ(), envADR037WALCrashDB+"="+file, envADR037WALCrashMode+"="+mode)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestStartupWALCrashHelper$")
+			cmd.Env = append(os.Environ(), envStartupWALCrashDB+"="+file, envStartupWALCrashMode+"="+mode)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("wal crash helper %s: %v\n%s", mode, err, out)
 			}
@@ -507,9 +514,13 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 			opened, err := Open(file, nil)
 			if err == nil {
 				_ = opened.Close()
-				t.Fatalf("opened reverted ADR 037 WAL database in mode %s", mode)
+				t.Fatalf("opened unsupported WAL database in mode %s", mode)
 			}
-			if !strings.Contains(err.Error(), "reverted ADR 037") || !strings.Contains(err.Error(), "pre-ADR-037 backup") {
+			want := "restore the pre-ADR-037 backup"
+			if mode == "unversioned_view" {
+				want = "unversioned database with existing schema objects"
+			}
+			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("unexpected refusal error: %v", err)
 			}
 
@@ -558,6 +569,85 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 		}
 	})
 
+	t.Run("cleanly closed unversioned schema", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unversioned.db")
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("CREATE VIEW legacy_view AS SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before := hashFile(file)
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened an unversioned schema")
+		} else if !strings.Contains(err.Error(), "unversioned database with existing schema objects") {
+			t.Fatal(err)
+		}
+		if hashFile(file) != before {
+			t.Fatal("refusal changed the database")
+		}
+		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+			if _, err := os.Lstat(file + suffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("refusal created %s: %v", suffix, err)
+			}
+		}
+	})
+
+	t.Run("ambiguous rollback journal", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unverified.db")
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("PRAGMA user_version=1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		journal := file + "-journal"
+		if err := os.WriteFile(journal, []byte("unverified rollback journal"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before, beforeJournal := hashFile(file), hashFile(journal)
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened a database with a nonempty rollback journal")
+		} else if !strings.Contains(err.Error(), "nonempty rollback journal") {
+			t.Fatal(err)
+		}
+		if hashFile(file) != before || hashFile(journal) != beforeJournal {
+			t.Fatal("refusal changed the database or rollback journal")
+		}
+	})
+
+	t.Run("nonregular WAL sidecar", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "unverified.db")
+		if err := os.Mkdir(file+"-wal", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Open(file, nil); err == nil {
+			_ = s.Close()
+			t.Fatal("opened a database with a nonregular WAL sidecar")
+		} else if !strings.Contains(err.Error(), "sidecar is not a regular file") {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("invalid sidecar path is not a missing file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "invalid\x00database")
+		err := probeStartupSchema(t.Context(), file, "sqlite", newReadOnlyVFS)
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) || pathErr.Path != file+"-journal" || errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("sidecar inspection lost the invalid-path error: %v", err)
+		}
+	})
+
 	t.Run("probe VFS failure returns error", func(t *testing.T) {
 		wantErr := errors.New("vfs registration unavailable")
 		file := filepath.Join(t.TempDir(), "probe.db")
@@ -567,7 +657,7 @@ func TestRefusesRevertedADR037WALUncleanShutdownPreservesBytes(t *testing.T) {
 		if err := os.WriteFile(file+"-wal", nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		err := probeRevertedADR037Schema(context.Background(), file, "sqlite", func(fs.FS) (string, io.Closer, error) {
+		err := probeStartupSchema(context.Background(), file, "sqlite", func(fs.FS) (string, io.Closer, error) {
 			return "", nil, wantErr
 		})
 		if !errors.Is(err, wantErr) {

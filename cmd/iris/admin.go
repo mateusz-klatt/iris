@@ -17,7 +17,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-const adminUsage = "usage: iris admin forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin contact --repository <id> (<agent> | --clear)\n       iris admin policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check <backup file> <empty scratch directory>\n       iris admin mark-restored <restored hub database>\n       iris admin console (create | reset | activate) <username> < password-file"
+const adminUsage = "usage: iris admin forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin contact --repository <id> (<agent> | --clear)\n       iris admin policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin console (create | reset | activate) <username> < password-file"
 
 // adminStdin is what "iris admin unalias --repository <id> -" reads its aliases from.
 var adminStdin io.Reader = os.Stdin
@@ -101,13 +101,23 @@ func adminCommand(ctx context.Context, client *hubclient.Client, args []string, 
 	case "mark-restored":
 		// Local and offline: it sets the restore marker in a database that no hub has open, so
 		// that the next start on it runs on a new stream, as a backup's copy does (ADR 006).
-		if len(args) != 2 {
+		fs := flag.NewFlagSet("admin mark-restored", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		requireHostTokens := fs.Bool("require-host-tokens", false, "revoke copied named tokens and require host-bound credentials")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 			return errors.New(adminUsage)
 		}
-		if err := store.MarkRestored(ctx, args[1], time.Now()); err != nil {
+		path := fs.Arg(0)
+		mark := store.MarkRestored
+		report := "the next hub start on it runs on a new stream (ADR 006)"
+		if *requireHostTokens {
+			mark = store.MarkRestoredWithHostTokens
+			report = "copied named tokens revoked and host-bound tokens required (ADR 040). The next hub start runs on a new stream (ADR 006)"
+		}
+		if err := mark(ctx, path, time.Now()); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(stdout, "restore marker set in %s: the next hub start on it runs on a new stream (ADR 006)\n", args[1])
+		_, err := fmt.Fprintf(stdout, "restore marker set in %s: %s\n", path, report)
 		return err
 	case "forget":
 		fs := flag.NewFlagSet("admin forget", flag.ContinueOnError)

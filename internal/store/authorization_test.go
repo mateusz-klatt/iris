@@ -74,13 +74,15 @@ func TestConsoleOperationMatrixAndCredentialBoundaries(t *testing.T) {
 		_, err := s.CallConsole(context.Background(), p, op, Request{})
 		consoleError(t, err, "forbidden")
 	}
-	for _, kind := range []PrincipalKind{OwnerPrincipal, HostPrincipal} {
-		machine := Principal{Kind: kind}
+	legacy := machineTestPrincipal(t, s, "console-boundary", "")
+	for _, machine := range []Principal{{Kind: OwnerPrincipal}, legacy} {
 		_, err := s.CallConsole(context.Background(), machine, "ui_messages", Request{})
 		consoleError(t, err, "forbidden")
 		_, err = s.CallAuthorized(context.Background(), machine, "ui_messages", Request{})
 		consoleError(t, err, "forbidden")
-		_, err = s.CallAuthorized(context.Background(), Principal{Kind: kind, SessionDigest: p.SessionDigest}, "ui_overview", Request{})
+		mixed := machine
+		mixed.SessionDigest = p.SessionDigest
+		_, err = s.CallAuthorized(context.Background(), mixed, "ui_overview", Request{})
 		consoleError(t, err, "forbidden")
 		for _, op := range []string{"ui_profile", "ui_access", "ui_accounts"} {
 			_, err = s.CallAuthorized(context.Background(), machine, op, Request{})

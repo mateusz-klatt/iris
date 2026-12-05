@@ -5,11 +5,12 @@ import (
 )
 
 // Principal is supplied by trusted transport code, never decoded from a request.
-// SessionDigest is the stored opaque-session digest, not a cookie or password.
-// HTTP account routes remain gated until the account cutover.
+// Each digest identifies an authenticated credential and is rechecked in the
+// operation's transaction. The owner bearer is verified by the transport.
 type Principal struct {
-	Kind          PrincipalKind
-	SessionDigest []byte
+	Kind             PrincipalKind
+	SessionDigest    []byte
+	CredentialDigest []byte
 }
 
 type PrincipalKind string
@@ -22,10 +23,14 @@ const (
 
 type authorizationKey struct{}
 
-// CallAuthorized stages the operation matrix without changing legacy routes.
-// The account, session and repository predicates run in Call's object transaction.
+// WithAuthorization attaches a trusted principal for Call to check in its transaction.
+func WithAuthorization(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, authorizationKey{}, p)
+}
+
+// CallAuthorized applies the operation matrix in Call's object transaction.
 func (s *Store) CallAuthorized(ctx context.Context, p Principal, operation string, r Request) (map[string]any, error) {
-	return s.Call(context.WithValue(ctx, authorizationKey{}, p), operation, r)
+	return s.Call(WithAuthorization(ctx, p), operation, r)
 }
 
 // CallConsole cannot use a bearer to assert a named person, including an owner.
@@ -38,18 +43,9 @@ func (s *Store) CallConsole(ctx context.Context, p Principal, operation string, 
 
 func (t *transaction) authorize(p Principal, operation string, r Request) error {
 	if p.Kind == OwnerPrincipal || p.Kind == HostPrincipal {
-		if len(p.SessionDigest) != 0 {
-			return fail("forbidden", "mixed machine and console credentials")
-		}
-		if operation == "ui_messages" || operation == "ui_profile" || operation == "ui_access" || operation == "ui_accounts" {
-			return fail("forbidden", "a console account session is required")
-		}
-		if p.Kind == HostPrincipal && (operation == "forget" || operation == "merge" || operation == "merge_outside" || operation == "contact" || operation == "unalias" || operation == "policy") {
-			return fail("forbidden", "only the owner may manage repositories")
-		}
-		return nil
+		return t.authorizeMachine(p, operation, r)
 	}
-	if p.Kind != ConsolePrincipal || len(p.SessionDigest) != 32 {
+	if p.Kind != ConsolePrincipal || len(p.SessionDigest) != 32 || len(p.CredentialDigest) != 0 {
 		return fail("unauthorized", "console session required")
 	}
 	session, err := t.consoleSession(p.SessionDigest)

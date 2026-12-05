@@ -16,7 +16,7 @@ import (
 // password and username validation can see them. ServeHTTP bounds this body.
 func consoleDecode(w http.ResponseWriter, r *http.Request, out any) bool {
 	raw, err := io.ReadAll(r.Body)
-	if err != nil || !validConsoleJSONUnicode(raw) {
+	if err != nil || !validJSONUnicode(raw) {
 		writeError(w, &store.Error{Code: "bad_request", Message: "invalid console request"})
 		return false
 	}
@@ -35,7 +35,7 @@ func consoleDecode(w http.ResponseWriter, r *http.Request, out any) bool {
 
 // This scan only adds the Unicode strictness missing from encoding/json. The
 // decoder still owns JSON syntax, field types and unknown-field rejection.
-func validConsoleJSONUnicode(raw []byte) bool {
+func validJSONUnicode(raw []byte) bool {
 	if !utf8.Valid(raw) {
 		return false
 	}

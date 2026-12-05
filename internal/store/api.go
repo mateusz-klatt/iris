@@ -21,7 +21,8 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 	var refused *Error
 	var change *GenerationChange
 	err := s.transact(ctx, func(t *transaction) error {
-		if principal, ok := ctx.Value(authorizationKey{}).(Principal); ok {
+		principal, authorized := ctx.Value(authorizationKey{}).(Principal)
+		if authorized {
 			if err := t.authorize(principal, operation, r); err != nil {
 				return err
 			}
@@ -42,7 +43,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		}
 		// Long-lived clients may still carry a repository id retired by an
 		// operator merge. Their stable Execution determines local read scope.
-		if (operation == "claims" || (operation == "agents" && !r.All)) && r.ExecutionID != "" {
+		if (operation == "claims" || (operation == "agents" && (!r.All || authorized))) && r.ExecutionID != "" {
 			e, err := t.live(r.ExecutionID, r.Generation)
 			if err != nil {
 				return err
@@ -225,6 +226,9 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		}
 		refused = t.refused
 		change = t.generationChange
+		if use := machineUseFrom(ctx); err == nil && refused == nil && use != nil && operation != "validate" {
+			t.recordLegacyUse(*use)
+		}
 		return err
 	})
 	if observe, ok := ctx.Value(generationObserverKey{}).(func(GenerationChange)); ok && err == nil && change != nil {
@@ -261,7 +265,7 @@ func (t *transaction) pendingDeliveries(agent string) (int, error) {
 // the waiting mail behind it was announced. A first connection that fails before
 // its reset frame leaves no cursor, and the next one is told about the mail again.
 func (t *transaction) monitorCursor(r Request) (map[string]any, error) {
-	e, err := t.live(r.ExecutionID, 0)
+	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
 		return nil, err
 	}

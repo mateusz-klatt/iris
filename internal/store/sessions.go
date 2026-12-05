@@ -58,6 +58,11 @@ type Request struct {
 	HandOver    string `json:"hand_over"`
 	ExecutionID string `json:"execution_id"`
 	Generation  int64  `json:"generation"`
+
+	// MalformedHostEncoding records a body host encoding that JSON decoding would replace.
+	// Bound authorization rejects it only on routes that consume that selector.
+	MalformedHostEncoding bool `json:"-"`
+
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.
 	ProcessBound bool     `json:"-"`
@@ -867,12 +872,20 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 // An MCP that had to register its own does this when it moves to the session's hook's, so mail
 // sent to the stray mailbox in the meantime is not stranded (D6).
 func (t *transaction) handOver(from execution, to string) error {
+	if t.boundHost != "" {
+		if err := t.authorizeMachineActor(to); err != nil {
+			return err
+		}
+	}
 	dst, err := t.live(to, 0)
 	if err != nil {
 		var domain *Error
 		if !errors.As(err, &domain) {
 			return err
 		}
+	}
+	if err == nil && dst.Client != "human" {
+		machineUseFrom(t.ctx).observeHost(dst.Host)
 	}
 	if err != nil || !from.Heartbeat || from.PID <= 0 || dst.Host != from.Host || dst.Client != from.Client ||
 		dst.PID != from.PID || dst.PIDStart != from.PIDStart || dst.Parent.Valid {

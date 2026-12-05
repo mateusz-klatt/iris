@@ -123,6 +123,9 @@ var claimDelegationSchema string
 //go:embed migrations/033.sql
 var mailboxRetentionSchema string
 
+//go:embed migrations/034.sql
+var hostTokenBindingSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -178,6 +181,8 @@ type Store struct {
 	changed     chan struct{}
 	// restored says this start consumed a restore marker and so runs on a new stream (ADR 006).
 	restored bool
+	// hostTokensEnforced is fixed by startup before the store is returned (ADR 040).
+	hostTokensEnforced bool
 	// transactions is process-local diagnostic state, never part of a durable cursor.
 	transactions atomic.Uint64
 	// cross counts cross-repository recipient attempts per credential, per minute. It is
@@ -193,10 +198,12 @@ type Store struct {
 type transaction struct {
 	// console is set only after transactional account/session authorization.
 	console *ConsoleAccount
-	conn    *sql.Conn
-	ctx     context.Context
-	s       *Store
-	notify  bool
+	// boundHost comes from the current token row in this transaction.
+	boundHost string
+	conn      *sql.Conn
+	ctx       context.Context
+	s         *Store
+	notify    bool
 	// expireTick records the monotonic tick of expire calls in this transaction,
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
@@ -270,12 +277,30 @@ func newStreamID() string {
 	return raw[:8] + "-" + raw[8:12] + "-4" + raw[13:16] + "-a" + raw[17:20] + "-" + raw[20:]
 }
 
+// Open opens a store with no external enforcement marker. A persisted SQLite enforcement
+// policy still applies.
 func Open(filename string, clock Clock) (*Store, error) {
 	return openDatabase(filename, clock, "sqlite")
 }
 
+// OpenWithHostTokens opens a store with an explicit startup requirement for host-bound
+// credentials and the deployment's enforcement marker at marker. The marker belongs to the
+// service's state, not to the database path, so retargeting the database (or a directory
+// above it) to a compatibility backup does not move it. A persisted enforcement policy
+// applies in either case.
+func OpenWithHostTokens(filename string, clock Clock, marker string, requireHostTokens bool) (*Store, error) {
+	return openDatabaseWithHostTokens(filename, clock, "sqlite", marker, requireHostTokens)
+}
+
 // openDatabase permits tests to wrap the real driver at its I/O boundary.
 func openDatabase(filename string, clock Clock, driverName string) (*Store, error) {
+	return openDatabaseWithHostTokens(filename, clock, driverName, "", false)
+}
+
+// openDatabaseWithHostTokens opens the store; markerPath, when not empty, is the external
+// enforcement marker, read before the database and published before an enforced COMMIT.
+func openDatabaseWithHostTokens(filename string, clock Clock, driverName, markerPath string, requireHostTokens bool) (*Store, error) {
+	startup := context.Background()
 	if clock == nil {
 		clock = systemClock{time.Now()}
 	}
@@ -287,13 +312,27 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 	if err != nil {
 		return nil, err
 	}
+	marker := false
+	if markerPath != "" {
+		// The marker path is made absolute, because Windows publishes through \\?\. Its final
+		// component is not resolved: readHostTokenMarker must see a symlink in its place and
+		// refuse it. Its directory must already exist with the service's own permissions;
+		// iris serve sets up the token file, and with it the default directory, first.
+		if markerPath, err = filepath.Abs(markerPath); err == nil {
+			marker, err = readHostTokenMarker(markerPath)
+		}
+		if err != nil {
+			unlockDatabase(lock)
+			return nil, err
+		}
+	}
 	if err = createDatabaseFile(abs); err != nil {
 		unlockDatabase(lock)
 		return nil, err
 	}
-	// Probe reverted ADR 037 databases through a read-only VFS before opening a writable
-	// handle, so pending -wal frames are read without touching db, -wal, or -shm on refusal.
-	if err = probeRevertedADR037Schema(context.Background(), abs, driverName, newReadOnlyVFS); err != nil {
+	// Check the schema before opening a writable handle. Read pending WAL frames
+	// through a read-only VFS so a refusal leaves the database and sidecars intact.
+	if err = probeStartupSchema(startup, abs, driverName, newReadOnlyVFS); err != nil {
 		unlockDatabase(lock)
 		return nil, err
 	}
@@ -302,190 +341,45 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		unlockDatabase(lock)
 		return nil, err
 	}
-	reads, stopReads := context.WithCancel(context.Background())
+	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
-	err = s.transact(context.Background(), func(t *transaction) error {
-		if _, err := t.exec(schema); err != nil {
+	err = s.transact(startup, func(t *transaction) error {
+		if err := t.migrateSchema(clock.Now); err != nil {
 			return err
 		}
-		var version int
-		if err := t.row("PRAGMA user_version").Scan(&version); err != nil {
+		var marked int
+		if err := t.row("SELECT COUNT(*) FROM RestoreMarker").Scan(&marked); err != nil {
 			return err
 		}
-		if version < 2 {
-			if _, err := t.exec(threadsSchema); err != nil {
-				return err
-			}
+		s.restored = marked > 0
+		mode, err := t.hostTokenMode()
+		if err != nil {
+			return err
 		}
-		if version < 3 {
-			if _, err := t.exec(namesSchema); err != nil {
+		s.hostTokensEnforced = requireHostTokens || mode || marker
+		if s.hostTokensEnforced {
+			if err := t.validateHostTokenStartup(s.restored); err != nil {
 				return err
 			}
-			if err := t.backfillRepositoryNames(); err != nil {
-				return err
-			}
-		}
-		if version < 4 {
-			if _, err := t.exec(shellSchema); err != nil {
-				return err
-			}
-		}
-		if version < 5 {
-			if _, err := t.exec(tokensSchema); err != nil {
-				return err
-			}
-		}
-		if version < 6 {
-			if _, err := t.exec(pathKeySchema); err != nil {
-				return err
-			}
-		}
-		if version < 7 {
-			if _, err := t.exec(waiterSchema); err != nil {
-				return err
-			}
-		}
-		if version < 8 {
-			if _, err := t.exec(attentionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 9 {
-			if _, err := t.exec(contactSchema); err != nil {
-				return err
-			}
-		}
-		if version < 10 {
-			if _, err := t.exec(watchSeenSchema); err != nil {
-				return err
-			}
-		}
-		if version < 11 {
-			if _, err := t.exec(receiptsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 12 {
-			if _, err := t.exec(hookSeenSchema); err != nil {
-				return err
-			}
-		}
-		if version < 13 {
-			if _, err := t.exec(retentionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 14 {
-			if _, err := t.exec(hostReportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 15 {
-			if _, err := t.exec(worktreeAliasSchema); err != nil {
-				return err
-			}
-		}
-		if version < 16 {
-			if _, err := t.exec(receiptDueSchema); err != nil {
-				return err
-			}
-		}
-		if version < 17 {
-			if _, err := t.exec(consoleAccountsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 18 {
-			if _, err := t.exec(consoleRevisionSchema); err != nil {
-				return err
-			}
-		}
-		if version < 19 {
-			if _, err := t.exec(consoleOwnerActionsSchema); err != nil {
-				return err
-			}
-		}
-		if version < 20 {
-			if _, err := t.exec(consoleAssignmentImportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 21 {
-			if _, err := t.exec(idleExpirySchema); err != nil {
-				return err
-			}
-		}
-		if version < 22 {
-			if _, err := t.exec(reducedShellSchema); err != nil {
-				return err
-			}
-		}
-		if version < 23 {
-			for _, q := range []string{attentionIdentitySchema, attentionHighWaterSQL, attentionNewestEventSQL} {
-				if _, err := t.exec(q); err != nil {
+			if !mode {
+				if err := t.setHostTokensEnforced(); err != nil {
 					return err
 				}
 			}
-		}
-		if version < 24 {
-			if _, err := t.exec(removeConsoleImportSchema); err != nil {
-				return err
-			}
-		}
-		if version < 25 {
-			if _, err := t.exec(restoreMarkerSchema); err != nil {
-				return err
-			}
-		}
-		if version < 26 {
-			if _, err := t.exec(presenceCursorSchema); err != nil {
-				return err
-			}
-		}
-		if version < 27 {
-			if _, err := t.exec(coordinationCursorSchema); err != nil {
-				return err
-			}
-		}
-		if version < 28 {
-			if _, err := t.exec(leaseRenewedTickSchema); err != nil {
-				return err
-			}
-		}
-		if version < 29 {
-			if _, err := t.exec(successionProvenanceSchema); err != nil {
-				return err
-			}
-		}
-		if version < 30 {
-			if _, err := t.exec(processHookIndexSchema); err != nil {
-				return err
-			}
-		}
-		if version < 31 {
-			if _, err := t.exec(worktreeScopeSchema); err != nil {
-				return err
-			}
-		}
-		if version < 32 {
-			if _, err := t.exec(claimDelegationSchema); err != nil {
-				return err
-			}
-		}
-		if version < 33 {
-			if _, err := t.exec(mailboxRetentionSchema); err != nil {
-				return err
-			}
-			now := clock.Now().UnixMilli()
-			if _, err := t.execQuiet(migrationAgentEndEvidenceSQL, now); err != nil {
-				return err
-			}
-			if err := t.recordEmptyRepositories(now); err != nil {
-				return err
+			// Publish before COMMIT so an interrupted cutover keeps the floor. Without a
+			// deployment marker the SQLite policy is the only record.
+			if markerPath != "" && !marker {
+				if err := writeHostTokenMarker(markerPath); err != nil {
+					return fmt.Errorf("publish host token enforcement marker: %w", err)
+				}
+			} else if markerPath != "" {
+				if err := syncPublishedHostTokenMarker(markerPath, mode); err != nil {
+					return fmt.Errorf("sync host token enforcement marker: %w", err)
+				}
 			}
 		}
 		// No shell baseline crosses a hub start. An older hub that ran in between could not keep
@@ -508,11 +402,6 @@ func openDatabase(filename string, clock Clock, driverName string) (*Store, erro
 		// otherwise take attention committed after the restore, at or below that cursor, for
 		// attention it was already told. The marker goes in the same transaction, so a start
 		// that fails keeps it for the next one.
-		var marked int
-		if err := t.row("SELECT COUNT(*) FROM RestoreMarker").Scan(&marked); err != nil {
-			return err
-		}
-		s.restored = marked > 0
 		if s.restored {
 			if _, err := t.exec("UPDATE Meta SET stream_id=? WHERE id=1", newStreamID()); err != nil {
 				return err
@@ -576,9 +465,22 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 	return vfs.New(fsys)
 }
 
-func probeRevertedADR037Schema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
+func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
+	journal, err := startupSidecar(abs + "-journal")
+	if err != nil {
+		return err
+	}
+	// The immutable probe cannot recover a rollback journal. Even a cold
+	// nonempty journal is ambiguous here; require offline recovery of the copy.
+	if journal != nil && journal.Size() != 0 {
+		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
+	}
+	wal, err := startupSidecar(abs + "-wal")
+	if err != nil {
+		return err
+	}
 	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
-	if _, err := os.Stat(abs + "-wal"); err == nil {
+	if wal != nil {
 		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
 		if err != nil {
 			return err
@@ -590,16 +492,40 @@ func probeRevertedADR037Schema(ctx context.Context, abs, driverName string, newV
 	if err != nil {
 		return err
 	}
-	err = rejectRevertedADR037Schema(ctx, db)
+	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
 }
 
-// rejectRevertedADR037Schema refuses databases from the reverted ADR 037 branch before any writes.
-func rejectRevertedADR037Schema(ctx context.Context, db *sql.DB) error {
+func startupSidecar(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect database sidecar: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("database sidecar is not a regular file: %q", path)
+	}
+	return info, nil
+}
+
+// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
+func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
+	}
+	if version == 0 {
+		var hasObjects bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*')").Scan(&hasObjects); err != nil {
+			return err
+		}
+		if hasObjects {
+			return errors.New("cannot open an unversioned database with existing schema objects")
+		}
+		return nil
 	}
 	var worktreeIdentity, autoClaimScope, priorExecutionID int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='WorktreeIdentity'").Scan(&worktreeIdentity); err != nil {
@@ -676,6 +602,9 @@ func (s *Store) SetStreamSweep(armed bool) {
 // Restored reports whether this start consumed a restore marker, and so runs on a new stream
 // (ADR 006). It never changes after Open.
 func (s *Store) Restored() bool { return s.restored }
+
+// HostTokensEnforced reports the durable policy applied when this store opened.
+func (s *Store) HostTokensEnforced() bool { return s.hostTokensEnforced }
 
 // TransactionCount reports how many transactions successfully began in this Store.
 // It includes transactions that later rolled back and resets when the Store is reopened.

@@ -161,7 +161,12 @@ To deploy release `<tag>`, in one shell on the hub's machine:
 3. Back up the database, the token and the console key, and copy them off the volume. Back up the
    database as in [Retention and restore](#retention-and-restore-adr-006). The backup copies neither
    `hub.token` nor the console key, which by default sits beside the database as
-   `iris.db.console.key`. Copy both as well. The backup's name carries the time, because the backup
+   `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
+   keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
+   with the token file and restore them together. A compatibility backup that is restored without
+   its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
+   `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
+   `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
    refuses a destination that exists, and the same release can be deployed a second time.
    `<private-dir>` is an owner-only directory off the volume:
 

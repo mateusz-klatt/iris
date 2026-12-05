@@ -180,10 +180,10 @@ stage 1a returns `404 not_found` before any mutation):
 
 Both `prior_generation > 0` and non-empty `prior_execution_id` are required, `source` must be
 `"shim"`, and `ended_through` cannot be negative (`bad_request`). The route uses the same bearer
-token authentication as other session routes (named host tokens in `HostToken` are attribution
-labels and are not bound to `host` or `Execution.host_id`, so any valid owner or host token has
-equal session-route authority across hosts; see [Named host tokens](#named-host-tokens)), takes no
-checkout fields, and preserves the predecessor's Agent mailbox, repository (or outside-host context),
+authentication as other session routes. A bound credential must match `host` before proof selection
+or replay. Legacy credentials retain fleet access in compatibility mode. See
+[Named host tokens](#named-host-tokens). Succession takes no checkout fields and preserves the
+predecessor's Agent mailbox, repository (or outside-host context),
 worktree, branch, parent and repository-wide claim scope. Callers send any local end floor as
 `ended_through`; prior proof at or below it is refused with `409 lost` and
 `error.details.reason:"ended_through"`.
@@ -1233,23 +1233,47 @@ and the configured public authority.
 
 ## Named host tokens
 
-The hub's own `hub.token` is the owner token. It remains valid, and logs name it
-`(legacy)`; no client change is needed on upgrade. `iris token add <host>`,
-`iris token list`, and `iris token revoke <host>` need the owner token: a host token
-gets `forbidden` (403) on every `/v1/tokens` route, because a host that could manage
-tokens could mint itself more or lock other hosts out. Otherwise host tokens have the
-owner's authority, and names give attribution, not isolation between hosts. A UI
-cookie cannot administer bearer tokens.
+Only the bearer configured on the hub may issue, list or revoke named tokens. The hub logs this
+owner bearer as `(legacy)`. A named host bearer gets `403 forbidden` for token administration.
+Console session cookies carry browser authority only. In compatibility mode, legacy named
+tokens and the owner bearer retain fleet-wide
+machine access. A bound token uses the same API with host-local actor authority. Discovery without
+an acting Execution and ordinary cross-host recipient addressing remain available under the
+existing rules.
 
-`POST /v1/tokens` takes `{"host":"workstation"}` and returns `{"name":"workstation",
-"token":"..."}`. The random 256-bit token is returned only on creation; the database
-stores a SHA-256 digest. Names contain 1–64 ASCII letters, digits, dots, underscores
-or hyphens, starting with a letter or digit. An active duplicate returns `conflict`.
-`GET /v1/tokens` returns `tokens`, each with `name`, `created_ms`, `revoked_ms`,
-`last_used_ms`, and `requests`; no secret or digest is returned.
+`POST /v1/tokens/host` takes `{"name":"workstation-december","host_id":"workstation"}` and returns
+the name, host ID and new token. The host ID is case-sensitive and follows the
+[ADR 040 host ID rules](adr/040-host-bound-tokens.md#host-ids-and-reserved-identities). The bound
+bearer must match explicit host selectors. A mismatched host returns `401 unauthorized` with
+`details.reason:"host_mismatch"`. An unavailable acting Execution returns `401 unauthorized` with
+`details.reason:"execution_unavailable"`.
+
+During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and returns
+`{"name":"workstation","token":"..."}` for a legacy named credential. The random 256-bit token
+is returned only on creation. The database stores a SHA-256 digest. Names contain 1–64 ASCII
+letters, digits, dots, underscores or hyphens, starting with a letter or digit. An active
+duplicate returns `conflict`.
+`GET /v1/tokens` returns the effective `host_token_mode`, `legacy_owner_last_machine_use_ms`,
+and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used_ms`, `requests`,
+`host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
+`denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
+The token itself is available only in the creation response.
 `DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name.
 A revoked name can be added again with a fresh secret. The legacy file token is
 rotated through its file rather than this API.
+
+`PUT /v1/tokens/{name}/observation-host` assigns an owner-verified comparison host to an active
+legacy label in compatibility mode. Send `{"host_id":"workstation"}` to set it or
+`{"host_id":null}` to clear it. An explicit assignment records differences as observations.
+The credential retains its compatibility authority. The operator's doctor response includes
+aggregate `host_tokens` diagnostics with the mode, active legacy count and latest timestamps.
+
+`GET /v1/token-scope?host=<id>` checks the credential and a valid host ID without refreshing
+token usage, recording observations or expiring leases. It returns `{"scope":"bound"}` for a
+matching bound credential or `{"scope":"legacy"}` for a credential admitted under compatibility.
+If the named credential has a recorded mismatch, `last_mismatch_ms` reports its latest denied
+mismatch for a bound token or observed mismatch for a legacy token. The result carries no host ID,
+label or secret. An invalid or revoked credential gets the generic `401 unauthorized` response.
 
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer

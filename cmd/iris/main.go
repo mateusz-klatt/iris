@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -91,7 +92,7 @@ func run(args []string) error {
 		return nil
 	}
 	if len(args) == 0 || args[0] != "serve" {
-		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] | setup | doctor | status | service | token | admin | guard | hook | mcp | watch | integrate | version")
+		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] [--require-host-tokens] [--host-token-marker path] | setup | doctor | status | service | token | admin | guard | hook | mcp | watch | integrate | version")
 	}
 	cfg, err := config.Default()
 	if err != nil {
@@ -102,6 +103,8 @@ func run(args []string) error {
 	flags.StringVar(&cfg.Database, "db", cfg.Database, "hub-local SQLite file (not a network or drvfs mount)")
 	flags.StringVar(&cfg.TokenFile, "token-file", cfg.TokenFile, "owner-only bearer token file")
 	consoleKeyFile := flags.String("console-key-file", "", "existing independent console key file (default: database path plus .console.key)")
+	requireHostTokens := flags.Bool("require-host-tokens", false, "persist host-bound token enforcement and refuse active unbound credentials")
+	hostTokenMarker := flags.String("host-token-marker", "", "host-bound token enforcement marker in the service's state (default: host-tokens beside the token file)")
 	flags.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate file")
 	flags.StringVar(&cfg.TLSKey, "tls-key", "", "TLS private key file")
 	publicURL := flags.String("public-url", "", "public https origin behind a trusted loopback TLS proxy")
@@ -124,13 +127,21 @@ func run(args []string) error {
 	if *consoleKeyFile == "" {
 		*consoleKeyFile = cfg.Database + ".console.key"
 	}
+	// The marker belongs to the service, not to the database path, so retargeting the database
+	// to a compatibility backup cannot leave enforcement behind (ADR 040).
+	if *hostTokenMarker == "" {
+		*hostTokenMarker = filepath.Join(filepath.Dir(cfg.TokenFile), "host-tokens")
+	}
 	// Validate the public origin before creating any state.
 	if *publicURL != "" {
 		if err = hub.New(nil, "", nil).SetPublicURL(*publicURL); err != nil {
 			return err
 		}
 	}
-	s, err := store.Open(cfg.Database, nil)
+	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
+		return err
+	}
+	s, err := store.OpenWithHostTokens(cfg.Database, nil, *hostTokenMarker, *requireHostTokens)
 	if err != nil {
 		return err
 	}
@@ -191,6 +202,21 @@ func run(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// privateMarkerDirectory makes sure the host-token enforcement marker's directory exists before
+// the store may publish into it (ADR 040). One that already exists keeps its permissions: it
+// is the operator's, often the token's own directory. One created here is restricted to the
+// service account, so on Windows another principal with inherited rights on a shared parent
+// cannot delete the marker.
+func privateMarkerDirectory(dir string) error {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return config.OwnerOnly(dir)
 }
 
 // listenAllowedHosts returns the default Host allowlist entries for a bound

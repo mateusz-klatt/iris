@@ -1,9 +1,12 @@
 package hub
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -16,6 +19,26 @@ type principal struct{ name, digest string }
 // ownerName is the principal for the hub's own token file, the owner credential. Logs
 // have always called it this, so the name stays.
 const ownerName = "(legacy)"
+const tokenScopePath = "/v1/token-scope"
+
+func (p principal) machineContext(ctx context.Context) context.Context {
+	return store.WithAuthorization(ctx, p.machinePrincipal())
+}
+
+func (p principal) machinePrincipal() store.Principal {
+	switch p.name {
+	case ownerName:
+		return store.Principal{Kind: store.OwnerPrincipal}
+	case "":
+		return store.Principal{}
+	default:
+		digest, err := base64.RawURLEncoding.DecodeString(p.digest)
+		if err != nil {
+			digest = nil
+		}
+		return store.Principal{Kind: store.HostPrincipal, CredentialDigest: digest}
+	}
+}
 
 // ownerOnly refuses every principal but the owner. A host token that could manage
 // tokens could mint itself more or lock other hosts out, which is what per-host
@@ -34,6 +57,11 @@ func tokenDigest(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
+
+func tokenScopeRequest(r *http.Request) bool {
+	return r.URL.Path == tokenScopePath && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+}
+
 func (h *Hub) authenticate(r *http.Request) principal {
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
@@ -44,7 +72,11 @@ func (h *Hub) authenticate(r *http.Request) principal {
 	if h.token != "" && subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
 		return principal{ownerName, tokenDigest(token)}
 	}
-	name, err := h.store.AuthenticateToken(r.Context(), token)
+	lookup := h.store.AuthenticateToken
+	if tokenScopeRequest(r) {
+		lookup = h.store.LookupToken
+	}
+	name, err := lookup(r.Context(), token)
 	if err != nil {
 		return principal{}
 	}
@@ -63,7 +95,8 @@ func (h *Hub) tokenRoutes() {
 				writeError(w, err)
 				return
 			}
-			out, err := h.call(r.Context(), op, req)
+			ctx := requestPrincipal(r).machineContext(r.Context())
+			out, err := h.call(ctx, op, req)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -75,12 +108,12 @@ func (h *Hub) tokenRoutes() {
 		if !h.ownerOnly(w, r) {
 			return
 		}
-		tokens, err := h.store.ListTokens(r.Context())
+		inventory, err := h.store.TokenInventory(r.Context())
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"tokens": tokens})
+		writeJSON(w, inventory)
 	})
 	h.mux.HandleFunc("POST /v1/tokens", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
@@ -98,6 +131,9 @@ func (h *Hub) tokenRoutes() {
 		}
 		writeJSON(w, map[string]any{"name": req.Host, "token": token})
 	})
+	h.mux.HandleFunc("POST /v1/tokens/host", h.issueHostToken)
+	h.mux.HandleFunc("PUT /v1/tokens/{name}/observation-host", h.setObservationHost)
+	h.mux.HandleFunc("GET "+tokenScopePath, h.tokenScope)
 	h.mux.HandleFunc("DELETE /v1/tokens/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if !h.ownerOnly(w, r) {
 			return
@@ -121,6 +157,61 @@ func (h *Hub) tokenRoutes() {
 		}
 		writeJSON(w, map[string]any{"revoked": r.PathValue("name")})
 	})
+}
+
+func (h *Hub) tokenScope(w http.ResponseWriter, r *http.Request) {
+	p := requestPrincipal(r).machinePrincipal()
+	out, err := h.store.TokenScope(r.Context(), p, r.URL.Query().Get("host"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, out)
+}
+
+func (h *Hub) issueHostToken(w http.ResponseWriter, r *http.Request) {
+	if !h.ownerOnly(w, r) {
+		return
+	}
+	var input struct {
+		Name   string `json:"name"`
+		HostID string `json:"host_id"`
+	}
+	if !decodeTokenInput(r, &input) {
+		writeError(w, &store.Error{Code: "bad_request", Message: "invalid JSON request"})
+		return
+	}
+	token, err := h.store.AddHostToken(r.Context(), input.Name, input.HostID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"name": input.Name, "host_id": input.HostID, "token": token})
+}
+
+func (h *Hub) setObservationHost(w http.ResponseWriter, r *http.Request) {
+	if !h.ownerOnly(w, r) {
+		return
+	}
+	var input struct {
+		HostID json.RawMessage `json:"host_id"`
+	}
+	var host *string
+	if !decodeTokenInput(r, &input) || json.Unmarshal(input.HostID, &host) != nil {
+		writeError(w, &store.Error{Code: "bad_request", Message: "host_id must be a host ID or null"})
+		return
+	}
+	name := r.PathValue("name")
+	if err := h.store.SetObservationHost(r.Context(), name, host); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"name": name, "observation_host_id": host})
+}
+
+func decodeTokenInput(r *http.Request, input any) bool {
+	raw, err := io.ReadAll(r.Body)
+	return err == nil && validJSONUnicode(raw) && json.Unmarshal(raw, input) == nil
 }
 
 // Registration and revocation share a lock; checking the original digest also
