@@ -77,14 +77,21 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   }
   const count = compose.getByText("Selected 100 (maximum 100)");
   expect(count).toBeVisible();
+  expect(count).toHaveAttribute("aria-live", "polite");
+  expect(count).not.toHaveClass("recipient-count-over");
+  expect(compose.queryByRole("alert")).not.toBeInTheDocument();
   await user.click(compose.getByRole("button", { name: "Review" }));
   expect(compose.getByRole("button", { name: "Send" })).toBeEnabled();
 
   const extra = options[100]!;
   await user.click(extra);
   expect(compose.getByText("Selected 101 (maximum 100)")).toBe(count);
+  expect(compose.getByRole("alert")).toBe(count);
+  expect(count).toHaveAttribute("aria-live", "assertive");
+  expect(count).toHaveClass("recipient-count-over");
   const review = compose.getByRole("button", { name: "Review" });
   expect(review).toBeDisabled();
+  expect(review).toHaveAccessibleDescription("Selected 101 (maximum 100)");
   fireEvent.submit(review.closest("form")!);
   expect(compose.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   expect(subject).toHaveValue("Release notes");
@@ -93,6 +100,8 @@ it("reviews and sends only within the hub's recipient limit without losing the d
 
   await user.click(extra);
   expect(compose.getByText("Selected 100 (maximum 100)")).toBe(count);
+  expect(compose.queryByRole("alert")).not.toBeInTheDocument();
+  expect(compose.getByRole("button", { name: "Review" })).not.toHaveAttribute("aria-describedby");
   await user.click(compose.getByRole("button", { name: "Review" }));
   await user.click(compose.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(sent).toHaveLength(1));

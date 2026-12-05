@@ -53,6 +53,8 @@ interface DraftReviewProps {
   body: string;
   /** Whether the hub can take the draft as it is; the caller keeps the byte limits. */
   sendable: boolean;
+  /** The id of the alert that says why the draft cannot be reviewed, if one is shown. */
+  blockedBy?: string;
   sending: boolean;
   sendLabel: string;
   onSend: () => void;
@@ -62,7 +64,7 @@ interface DraftReviewProps {
  * DraftReview is the form's last step. Closed, it is the submit button that opens the review.
  * Open, it shows each recipient, the subject and the rendered body, and only then offers Send.
  */
-export function DraftReview({ review, recipients, subject, body, sendable, sending, sendLabel, onSend }: DraftReviewProps) {
+export function DraftReview({ review, recipients, subject, body, sendable, blockedBy, sending, sendLabel, onSend }: DraftReviewProps) {
   const { t } = useTranslation();
   const send = useRef<HTMLButtonElement>(null);
   const title = useId();
@@ -73,7 +75,7 @@ export function DraftReview({ review, recipients, subject, body, sendable, sendi
   }, [review.open]);
   if (!review.open) {
     return (
-      <button type="submit" className="primary-button" disabled={sending || !sendable}>
+      <button type="submit" className="primary-button" disabled={sending || !sendable} aria-describedby={blockedBy}>
         {t("operator.review")}
       </button>
     );

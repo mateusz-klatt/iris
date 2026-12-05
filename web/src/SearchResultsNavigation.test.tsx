@@ -191,3 +191,45 @@ it("opens a legacy thread search result without acknowledging unread messages", 
   expect(window.location.hash).toBe("#/messages/thread/ms_root");
   expect(reads).not.toHaveBeenCalled();
 });
+
+it("announces search results politely and waits for the inbox after the search is cleared", async () => {
+  const user = userEvent.setup();
+  let holdThreads = false;
+  let releaseThreads!: () => void;
+  const released = new Promise<void>((resolve) => { releaseThreads = resolve; });
+  server.use(
+    http.get("*/v1/ui/message-search", () => HttpResponse.json({ results: [] })),
+    http.get("*/v1/ui/threads", async () => {
+      if (holdThreads) {
+        await released;
+      }
+      return HttpResponse.json(threadsPage);
+    }),
+  );
+  render(<App connect={() => () => {}} />);
+  const field = await screen.findByRole("searchbox", { name: "Search mail" });
+  const list = document.querySelector(".thread-list")!;
+  expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+  expect(list).not.toHaveAttribute("aria-live");
+
+  await user.type(field, "nothing");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  const empty = await screen.findByText("No matching messages.");
+  expect(list).toHaveAttribute("aria-live", "polite");
+  expect(list).toContainElement(empty);
+
+  holdThreads = true;
+  await user.clear(field);
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(screen.queryByText("No matching messages.")).toBeNull());
+  expect(list).toHaveAttribute("aria-busy", "true");
+  expect(list).not.toHaveAttribute("aria-live");
+  expect(screen.queryByText("No conversations with you yet")).toBeNull();
+
+  await act(async () => {
+    releaseThreads();
+    await released;
+  });
+  expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+  expect(list).toHaveAttribute("aria-busy", "false");
+});
