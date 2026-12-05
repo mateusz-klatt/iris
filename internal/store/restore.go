@@ -135,12 +135,23 @@ func prepareRestoreCopy(ctx context.Context, filename string, made time.Time, op
 			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 		}
 	}()
-	var hubs, version int
-	if err = conn.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM Meta WHERE id=1), user_version FROM pragma_user_version").Scan(&hubs, &version); err != nil {
+	var hubs int
+	if err = conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM Meta WHERE id=1").Scan(&hubs); err != nil {
 		return fmt.Errorf("%w, or it cannot be read: %w", errNotAHub, err)
 	}
-	if hubs != 1 && (hubs != 0 || options.mark || !legacyRestoreWithoutMeta(version)) {
-		return errNotAHub
+	if hubs != 1 {
+		if hubs != 0 || options.mark {
+			return errNotAHub
+		}
+		// The PRAGMA statement, unlike the pragma_user_version table function, cannot be shadowed
+		// by a table of that name in the snapshot.
+		var version int
+		if err := conn.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil {
+			return err
+		}
+		if !legacyRestoreWithoutMeta(version) {
+			return errNotAHub
+		}
 	}
 	if options.requireHostTokens {
 		tx := &transaction{conn: conn, ctx: ctx}

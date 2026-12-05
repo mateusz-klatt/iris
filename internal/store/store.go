@@ -492,7 +492,7 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	err = checkStartupSchema(ctx, db)
+	_, err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
 }
@@ -511,38 +511,39 @@ func startupSidecar(path string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
+// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema, and
+// returns the schema version it read.
 func checkStartupSchema(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) error {
+}) (int, error) {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
+		return version, err
 	}
 	if version == 0 {
 		var hasObjects bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*')").Scan(&hasObjects); err != nil {
-			return err
+			return version, err
 		}
 		if hasObjects {
-			return errors.New("cannot open an unversioned database with existing schema objects")
+			return version, errors.New("cannot open an unversioned database with existing schema objects")
 		}
-		return nil
+		return version, nil
 	}
 	var worktreeIdentity, autoClaimScope, priorExecutionID int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='WorktreeIdentity'").Scan(&worktreeIdentity); err != nil {
-		return err
+		return version, err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Repository') WHERE name='auto_claim_scope'").Scan(&autoClaimScope); err != nil {
-		return err
+		return version, err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Execution') WHERE name='prior_execution_id'").Scan(&priorExecutionID); err != nil {
-		return err
+		return version, err
 	}
 	if version < 31 && (worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0)) {
-		return fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
+		return version, fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
 	}
-	return nil
+	return version, nil
 }
 
 // errStoreClosed is what a console read receives once Close has begun. The
