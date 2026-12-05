@@ -29,8 +29,14 @@ These are live captures for [ADR 042](../../../../../docs/adr/042-unified-grok-b
   - `claude-plugin-*` files were recorded by a hook in `<project>/.claude/settings.json`. That is
     Grok's Claude-compatibility path, which also loads the Iris Claude plugin's hooks.
   - Each recorder read stdin and answered `{}`.
-- **Scratch hub:** Iris's own hooks and MCP server ran against a scratch hub. Grok passed the
-  `IRIS_HUB_URL`, `IRIS_TOKEN_FILE` and `IRIS_STATE_DIR` values to every hook and MCP process.
+- **Scratch hub, hooks only:** Iris's own hooks ran against a scratch hub. Grok passed the
+  `IRIS_HUB_URL` and `IRIS_TOKEN_FILE` values to every hook, and the hooks' registrations are in
+  the scratch hub's database.
+- **The MCP server did not:** Grok 2.0.13 starts stdio MCP servers with a scrubbed environment, so
+  `iris mcp --client grok` never saw those variables. It used the default hub from `client.json`,
+  which is #579. The coordinator confirmed that nothing was written there. The MCP column below is
+  therefore what the default hub answered for a session registered elsewhere. `unbound` under
+  `grok` reflects that split, not a binding defect.
 - **Sanitized:**
   - The workspace path is `/workspace/project`, and the home folder is `/home/user`.
   - The transcript project slug is `workspace-project`.
@@ -81,7 +87,7 @@ Iris's hooks and MCP server behaved differently depending on the name Grok was l
 | Launch name | Native `--client grok` hooks | Cross-loaded `--client claude` hooks | `iris mcp --client grok` | Stop wake |
 |---|---|---|---|---|
 | `cursor-agent` | registered (client PID = TUI) | skipped: `cross-load: ran in a session of grok` | `client_mismatch`: "cursor is running it" | `wake not asked: no grok process` |
-| `grok` | registered | skipped, as above | `unbound`: still binding | `wake not asked: unknown argument` |
+| `grok` | registered | skipped, as above | `unbound` (default hub; see above) | `wake not asked: unknown argument` |
 | `grok` (TUI) | registered | skipped, as above | (not called) | `wake not asked: unknown argument` |
 | `agent` | not registered: `cross-load: stopped at an unidentified agent` | not registered: same | `client_mismatch`: "an unidentified agent process" | (no registration) |
 
