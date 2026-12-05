@@ -1,0 +1,16 @@
+{
+  "cwd": "/workspace/project",
+  "hookEventName": "stop",
+  "hook_event_name": "Stop",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "reason": "shutdown",
+  "sessionId": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "session_id": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "stopHookActive": false,
+  "stop_hook_active": false,
+  "timestamp": "2026-12-05T18:32:07.880796793+00:00",
+  "transcriptPath": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "transcript_path": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "workspaceRoot": "/workspace/project"
+}

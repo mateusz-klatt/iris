@@ -1,0 +1,26 @@
+{
+  "cwd": "/workspace/project",
+  "hookEventName": "pre_tool_use",
+  "hook_event_name": "PreToolUse",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "session_id": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "timestamp": "2026-12-05T18:31:34.820455291+00:00",
+  "toolInput": {
+    "namespace": "iris",
+    "toolName": "whoami"
+  },
+  "toolInputTruncated": false,
+  "toolName": "GetDynamicTools",
+  "toolUseId": "call-d9e833f0-f394-4aed-9d16-ad877171480d-2\nfc_3473dbf9-c87e-9d6a-af7e-b7f21227bf9d_2",
+  "tool_input": {
+    "namespace": "iris",
+    "toolName": "whoami"
+  },
+  "tool_name": "GetDynamicTools",
+  "tool_use_id": "call-d9e833f0-f394-4aed-9d16-ad877171480d-2\nfc_3473dbf9-c87e-9d6a-af7e-b7f21227bf9d_2",
+  "transcriptPath": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "transcript_path": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "workspaceRoot": "/workspace/project"
+}
