@@ -1,9 +1,9 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 )
@@ -15,55 +15,43 @@ import (
 // step is already applied. The template carries no Meta row, so each copy draws its own
 // stream and starts at boot epoch 1, as a fresh database does.
 //
+// The template is built in TestMain, before any test runs, so a test that changes the
+// process environment (TMPDIR, for one) cannot affect it.
+//
 // Tests of migration, restore, host-token startup and fault drivers keep opening real files
 // themselves and are unaffected.
 
-var template struct {
-	once sync.Once
-	dir  string
-	raw  []byte
-	err  error
-}
+var templateDB []byte
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if template.dir != "" {
-		_ = os.RemoveAll(template.dir)
+	dir, err := os.MkdirTemp("", "iris-store-template-")
+	if err == nil {
+		templateDB, err = buildTemplate(filepath.Join(dir, "template.db"))
+		_ = os.RemoveAll(dir)
 	}
-	os.Exit(code)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "migrated template:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
 }
 
-// migratedTemplate returns the bytes of a fully migrated database with no stream identity.
-func migratedTemplate(t *testing.T) []byte {
-	t.Helper()
-	template.once.Do(func() {
-		template.dir, template.err = os.MkdirTemp("", "iris-store-template-")
-		if template.err != nil {
-			return
-		}
-		file := filepath.Join(template.dir, "template.db")
-		s, err := Open(file, &fakeClock{wall: time.Unix(1800000000, 0)})
-		if err != nil {
-			template.err = err
-			return
-		}
-		// Drop the stream identity and fold the WAL into the main file, so the copy is the
-		// whole database and its first Open behaves as a fresh one.
-		for _, q := range []string{"DELETE FROM Meta", "PRAGMA wal_checkpoint(TRUNCATE)"} {
-			if _, err = s.db.Exec(q); err != nil {
-				_ = s.Close()
-				template.err = err
-				return
-			}
-		}
-		if err = s.Close(); err != nil {
-			template.err = err
-			return
-		}
-		template.raw, template.err = os.ReadFile(file)
-	})
-	if template.err != nil {
-		t.Fatal("migrated template:", template.err)
+// buildTemplate migrates a new database at file and returns its bytes with no stream identity.
+func buildTemplate(file string) ([]byte, error) {
+	s, err := Open(file, &fakeClock{wall: time.Unix(1800000000, 0)})
+	if err != nil {
+		return nil, err
 	}
-	return template.raw
+	// Drop the stream identity and fold the WAL into the main file, so the copy is the whole
+	// database and its first Open behaves as a fresh one.
+	for _, q := range []string{"DELETE FROM Meta", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err = s.db.Exec(q); err != nil {
+			_ = s.Close()
+			return nil, err
+		}
+	}
+	if err = s.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
 }
