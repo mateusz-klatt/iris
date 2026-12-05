@@ -204,11 +204,6 @@ func run(args []string) error {
 	return err
 }
 
-// listenAllowedHosts returns the default Host allowlist entries for a bound
-// listener: always the bound address (so ephemeral ports like :0 resolve to
-// their real port), plus the configured hostname with the bound port when
-// --listen named a non-empty host distinct from the bound IP (for example
-// --listen iris.lan:7878 or --listen iris.lan:0 with TLS).
 // privateMarkerDirectory makes sure the host-token enforcement marker's directory exists before
 // the store may publish into it (ADR 040). One that already exists keeps its permissions: it
 // is the operator's, often the token's own directory. One created here is restricted to the
@@ -224,6 +219,11 @@ func privateMarkerDirectory(dir string) error {
 	return config.OwnerOnly(dir)
 }
 
+// listenAllowedHosts returns the default Host allowlist entries for a bound
+// listener: always the bound address (so ephemeral ports like :0 resolve to
+// their real port), plus the configured hostname with the bound port when
+// --listen named a non-empty host distinct from the bound IP (for example
+// --listen iris.lan:7878 or --listen iris.lan:0 with TLS).
 func listenAllowedHosts(configured, bound string) []string {
 	allowed := []string{bound}
 	origHost, _, origErr := net.SplitHostPort(configured)
