@@ -125,12 +125,16 @@ func renewAgainstRefusal(t *testing.T, reason string) (*Resolver, Bound, func() 
 		mu.Lock()
 		paths = append(paths, req.URL.Path)
 		mu.Unlock()
-		if req.URL.Path == "/v1/bind" {
+		switch req.URL.Path {
+		case "/v1/bind":
 			_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
-			return
+		case "/v1/token-scope":
+			// The credential is still bound to this host.
+			_, _ = w.Write([]byte(`{"scope":"bound"}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused"` + details + `}}`))
 		}
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused"` + details + `}}`))
 	}))
 	t.Cleanup(srv.Close)
 	r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
@@ -169,8 +173,9 @@ func TestExecutionUnavailableLosesTheBinding(t *testing.T) {
 
 func TestUnavailableAsLostKeepsOtherAnswers(t *testing.T) {
 	other := errors.New("transport")
+	r := &Resolver{}
 	for _, err := range []error{nil, other, &hubclient.Error{Code: "unauthorized"}, &hubclient.Error{Code: "lost"}} {
-		if got := unavailableAsLost(err); got != err {
+		if got := r.unavailableAsLost(t.Context(), err); got != err {
 			t.Fatalf("unavailableAsLost(%v) = %v", err, got)
 		}
 	}
@@ -271,6 +276,11 @@ func TestExecutionUnavailableRecoversLikeLegacyLost(t *testing.T) {
 		var mu sync.Mutex
 		var paths []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/v1/token-scope" {
+				// Only the bound credential asks, and it is still bound to this host.
+				_, _ = w.Write([]byte(`{"scope":"bound"}`))
+				return
+			}
 			mu.Lock()
 			paths = append(paths, req.URL.Path)
 			first := len(paths) == 1
@@ -310,5 +320,56 @@ func TestExecutionUnavailableRecoversLikeLegacyLost(t *testing.T) {
 	if !IsCode(renew, "lost") || lost != legacyLost || gone != legacyGone || !IsCode(next, "lost") || next.Error() != legacyNext.Error() || strings.Join(paths, " ") != strings.Join(legacyPaths, " ") {
 		t.Fatalf("bound credential diverged from legacy lost: renew %v lost %v gone %v next %v paths %v; legacy next %v paths %v",
 			renew, lost, gone, next, paths, legacyNext, legacyPaths)
+	}
+}
+
+// The hub also says execution_unavailable when the credential is bound to another host, which
+// happens when the token file is replaced while the process runs. That is a credential failure:
+// the binding keeps its Execution and is not lost, so it works again once the right token is
+// back. A failed scope read is treated the same way.
+func TestExecutionUnavailableForAWrongHostTokenStaysACredentialFailure(t *testing.T) {
+	for _, scopeReply := range []string{
+		`{"error":{"code":"unauthorized","message":"mismatch","details":{"reason":"host_mismatch"}}}`,
+		`{"error":{"code":"unavailable","message":"down"}}`,
+	} {
+		var mu sync.Mutex
+		healed := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			mu.Lock()
+			ok := healed
+			mu.Unlock()
+			switch {
+			case req.URL.Path == "/v1/bind" || ok:
+				_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+			case req.URL.Path == "/v1/token-scope":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(scopeReply))
+			default:
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`))
+			}
+		}))
+		r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
+		r.Getenv = func(key string) string {
+			if key == "IRIS_EXECUTION" {
+				return "ex_bound"
+			}
+			return ""
+		}
+		bound, err := r.Resolve(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.RenewPrimary(t.Context(), bound)
+		if !IsCode(err, "unauthorized") || r.Lost() || r.wasLostHeld("ex_bound") || r.bound != bound {
+			t.Fatalf("a wrong-host token lost the binding: %v, lost %v, bound %+v", err, r.Lost(), r.bound)
+		}
+		mu.Lock()
+		healed = true
+		mu.Unlock()
+		if b, err := r.RenewPrimary(t.Context(), bound); err != nil || b.ExecutionID != "ex_bound" || r.Lost() {
+			t.Fatalf("the binding did not resume with the right token: %+v %v", b, err)
+		}
+		srv.Close()
 	}
 }

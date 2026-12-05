@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,25 +386,55 @@ func TestRung3ResolverRestartRequiresLocalProcessTuple(t *testing.T) {
 
 // The refresh path matches the heartbeat path above: when the hub refuses the cached Execution
 // on bind and recovery finds no process tuple, the binding is dropped for D9, so the next call
-// does not bind that Execution again from the cache.
+// does not bind that Execution again from the cache. A legacy credential is refused with 409
+// lost; a host-bound one with 401 execution_unavailable while its token is still bound to this
+// host, which the refresh confirms before it reads the refusal as a loss.
 func TestRung3RefreshWithoutLocalProcessTupleDropsBinding(t *testing.T) {
-	f := newRung3RecoveryFixture(t, true)
-	f.hub.restart(t)
-	start := f.ancestor.StartMS
-	f.ancestor.StartMS = 0
-	if _, err := f.resolver.Resolve(t.Context(), ""); !IsCode(err, "lost") || !f.resolver.Lost() || f.resolver.bound.ExecutionID != "" {
-		t.Fatalf("a refused refresh without a process tuple kept the cached binding: %v, binding=%+v", err, f.resolver.bound)
-	}
-	if len(f.requests) != 1 {
-		t.Fatalf("refresh without a process tuple = %+v, want the bind alone", f.requests)
-	}
-	f.requireBind(t, 0, http.StatusConflict)
+	for _, bound := range []bool{false, true} {
+		t.Run(fmt.Sprintf("host-bound %v", bound), func(t *testing.T) {
+			f := newRung3RecoveryFixture(t, true)
+			scopes := 0
+			if bound {
+				recorded := f.resolver.Hub.HTTP.Transport
+				f.resolver.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Path == "/v1/token-scope" {
+						scopes++
+						return jsonResponse(http.StatusOK, `{"scope":"bound"}`), nil
+					}
+					res, err := recorded.RoundTrip(req)
+					if err == nil && req.URL.Path == "/v1/bind" && res.StatusCode == http.StatusConflict {
+						raw, _ := io.ReadAll(res.Body)
+						_ = res.Body.Close()
+						if strings.Contains(string(raw), `"code":"lost"`) {
+							return jsonResponse(http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`), nil
+						}
+						return jsonResponse(res.StatusCode, string(raw)), nil
+					}
+					return res, err
+				})
+			}
+			f.hub.restart(t)
+			start := f.ancestor.StartMS
+			f.ancestor.StartMS = 0
+			if _, err := f.resolver.Resolve(t.Context(), ""); !IsCode(err, "lost") || !f.resolver.Lost() || f.resolver.bound.ExecutionID != "" {
+				t.Fatalf("a refused refresh without a process tuple kept the cached binding: %v, binding=%+v", err, f.resolver.bound)
+			}
+			if len(f.requests) != 1 || bound != (scopes == 1) {
+				t.Fatalf("refresh without a process tuple = %+v, scope reads %d, want the bind alone", f.requests, scopes)
+			}
+			f.requireBind(t, 0, http.StatusConflict)
 
-	f.ancestor.StartMS = start
-	f.requests = nil
-	if current, err := f.resolver.Resolve(t.Context(), ""); err != nil || current.ExecutionID != f.selection.ExecutionID || !current.HookSeen || f.resolver.Lost() {
-		t.Fatalf("D9 did not recover once the tuple returned: %v, binding=%+v", err, current)
+			f.ancestor.StartMS = start
+			f.requests = nil
+			if current, err := f.resolver.Resolve(t.Context(), ""); err != nil || current.ExecutionID != f.selection.ExecutionID || !current.HookSeen || f.resolver.Lost() {
+				t.Fatalf("D9 did not recover once the tuple returned: %v, binding=%+v", err, current)
+			}
+		})
 	}
+}
+
+func jsonResponse(status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
 func TestRung3HooklessLostRenewDropsBinding(t *testing.T) {

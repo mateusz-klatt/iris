@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -431,7 +432,7 @@ func (r *Resolver) requestCandidate(ctx context.Context, req map[string]any, ses
 	}
 	var candidate hubclient.Candidate
 	if err := r.Hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
-		return Bound{}, unavailableAsLost(err)
+		return Bound{}, r.unavailableAsLost(ctx, err)
 	}
 	b, err := boundFromCandidate(candidate, session, rung)
 	if ex, _ := req["execution"].(string); err == nil && ex != "" && (opted || b.Classified) && b.ExecutionID != ex {
@@ -1086,20 +1087,29 @@ func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, op
 	} else {
 		candidate, err = r.Hub.Heartbeat(ctx, b.ExecutionID, req)
 	}
-	return candidate, unavailableAsLost(err)
+	return candidate, r.unavailableAsLost(ctx, err)
 }
 
 // unavailableAsLost reads a host-bound credential's execution_unavailable as the lost a legacy
-// credential is told for the same Execution. Both mean that this host cannot act for it: it is
-// missing at the hub, after a restore or retention, or it belongs to another host. A lost
-// binding then drops the Execution, never binds it again, and binds afresh through the usual
-// rungs. Every other unauthorized answer stays a credential failure that never re-registers.
-func unavailableAsLost(err error) error {
+// credential is told for the same Execution, when it means this host cannot act for that
+// Execution: it is missing at the hub, after a restore or retention, or belongs to another host.
+// A lost binding then drops the Execution, never binds it again, and recovers as after any loss.
+// The hub gives the same reason when the credential itself is bound to another host, which is a
+// credential failure the binding must survive once the right token is back. So the token's scope
+// for this host is read first, and only a positive answer makes it a loss. Any other answer,
+// including a failed read, keeps the original refusal, which never re-registers.
+func (r *Resolver) unavailableAsLost(ctx context.Context, err error) error {
 	var hubErr *hubclient.Error
-	if errors.As(err, &hubErr) && hubErr.Code == "unauthorized" && hubErr.Reason() == hubclient.ExecutionUnavailableReason {
-		return &hubclient.Error{Code: "lost", Message: hubErr.Message}
+	if !errors.As(err, &hubErr) || hubErr.Code != "unauthorized" || hubErr.Reason() != hubclient.ExecutionUnavailableReason {
+		return err
 	}
-	return err
+	var scope struct {
+		Scope string `json:"scope"`
+	}
+	if r.Hub.Do(ctx, http.MethodGet, "/v1/token-scope?host="+url.QueryEscape(r.Host), nil, &scope) != nil {
+		return err
+	}
+	return &hubclient.Error{Code: "lost", Message: hubErr.Message}
 }
 
 // RenewPrimary renews the binding resolved for whoami. A concurrent selection
