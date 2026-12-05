@@ -189,7 +189,9 @@ func TestReadsTerminalOSAcceptsAConsoleChild(t *testing.T) {
 			}
 			break
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		// The child renames the report into place; a read during that rename sees a sharing
+		// violation on Windows, which means not ready yet, like a missing file.
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			t.Fatal(err)
 		}
 		if time.Now().After(deadline) {
