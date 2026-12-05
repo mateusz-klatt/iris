@@ -231,6 +231,12 @@ func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
 	if out := call(t, s, "check", commit); out["message"] != "" || len(out["conflicts"].([]map[string]any)) != 0 {
 		t.Fatalf("the commit where the claims were made was refused: %v", out)
 	}
+	// A path differing only in case is another checkout under repository, as the holder's
+	// root was compared before: no case folding is added.
+	commit.Worktree = "/src/Android-wt"
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("a checkout differing in case passed as the claim's own: %v", out)
+	}
 	// From another worktree, with another session's claim staged too, the refusal names the
 	// claims' own checkout and only the fences the named holder can release.
 	commit.Worktree, commit.Paths = "/src/android-wt2", append(append([]string{}, wt.Paths...), "app/z.kt")

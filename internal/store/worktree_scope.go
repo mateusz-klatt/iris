@@ -103,7 +103,7 @@ func shown(v string) string {
 // Under repository the guard compares the checkout the claim was made in, not
 // the holder's session root: one session edits and commits in a second
 // worktree or another repository's checkout (#570). Both keys known compare as
-// keys; otherwise the claim's own display path on the holder's host. An
+// keys; otherwise the claim's own display path, exactly, on the holder's host. An
 // ambiguous row was seen in several checkouts, so no commit is its own. A legacy
 // row records no checkout and keeps the holder Execution's host and worktree, as
 // the shell always does under repository. Under worktree
@@ -120,7 +120,9 @@ func sameGuardWorktree(scope string, guard bool, c claim, incomingKey, host, wor
 			return false
 		}
 		if guard && c.WorktreePath != "" {
-			return holderHost == host && worktreePathsEqual(c.WorktreePath, worktree)
+			// Exact, like the Execution comparison it replaces: no case folding is added
+			// under repository, so two Windows checkouts differing in case stay two.
+			return holderHost == host && c.WorktreePath == worktree
 		}
 		return holderHost == host && holderWorktree == worktree
 	}
