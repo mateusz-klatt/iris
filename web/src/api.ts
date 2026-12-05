@@ -83,6 +83,21 @@ export interface ThreadsPage {
   next?: string;
 }
 
+export interface MessageSearchHit {
+  message_id: string;
+  thread_id: string;
+  subject: string;
+  /** Plain, untrusted text from the matching subject or body. */
+  snippet: string;
+  created_at: string;
+}
+
+export interface MessageSearchPage {
+  results: MessageSearchHit[];
+  /** A cursor for the same account, repository, participant and query. */
+  next?: string;
+}
+
 export interface ThreadRecipient {
   name: string;
   state: string;
@@ -205,6 +220,7 @@ function requireConsoleSession(token: string): void {
 async function request(
   path: string,
   init: RequestInit = {},
+  acceptNotFound = false,
 ): Promise<Response> {
   const requestCsrf = consoleCsrf;
   const response = await fetch(new URL(path, window.location.origin), {
@@ -217,7 +233,7 @@ async function request(
       ...init.headers,
     },
   });
-  if (!response.ok) {
+  if (!response.ok && !(acceptNotFound && response.status === 404)) {
     if (response.status === 401 && requestCsrf !== "" && requestCsrf === consoleCsrf) {
       window.dispatchEvent(new Event("iris:unauthorized"));
     }
@@ -259,15 +275,35 @@ export async function getDoctor(signal?: AbortSignal): Promise<DoctorReports | n
   }
 }
 
-export function listThreads(query: ThreadQuery, signal?: AbortSignal): Promise<ThreadsPage> {
+function threadQuerySuffix(query: ThreadQuery): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") {
       params.set(key, String(value));
     }
   }
-  const suffix = params.size === 0 ? "" : `?${params.toString()}`;
-  return getJson(`/v1/ui/threads${suffix}`, signal);
+  return params.size === 0 ? "" : `?${params.toString()}`;
+}
+
+export function listThreads(query: ThreadQuery, signal?: AbortSignal): Promise<ThreadsPage> {
+  return getJson(`/v1/ui/threads${threadQuerySuffix(query)}`, signal);
+}
+
+/** Returns null when the signed-in hub predates this route. */
+export async function searchMessages(query: ThreadQuery, signal?: AbortSignal): Promise<MessageSearchPage | null> {
+  const token = consoleCsrf;
+  const response = await request(`/v1/ui/message-search${threadQuerySuffix(query)}`, { method: "GET", signal }, true);
+  if (response.status === 404) {
+    const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string } } | undefined | null;
+    requireConsoleSession(token);
+    if (body?.error?.code === "not_found" && body.error.message === "unknown console route") {
+      return null;
+    }
+    throw new ApiError(404);
+  }
+  const page = await response.json() as MessageSearchPage;
+  requireConsoleSession(token);
+  return page;
 }
 
 /** The human's mail in delivery trouble, sent from repositoryId's view or anywhere on the hub. */

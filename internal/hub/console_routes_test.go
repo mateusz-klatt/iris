@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -156,6 +157,49 @@ func TestConsoleRouteInputFailuresCannotFallThroughToLegacyAuthority(t *testing.
 		{"POST", "/v1/ui/links", `{}`, 404},
 	} {
 		consoleRoute(t, h, server, cookie, csrf, test.method, test.path, test.body, test.status)
+	}
+}
+
+func TestConsoleMessageSearchReturnsReadOnlyMessagePages(t *testing.T) {
+	h, server := setup(t)
+	h.console = newConsoleAuth(make([]byte, 32))
+	_, cookie, csrf := routeConsoleAccount(t, h, "Operator", "operator")
+	session := register(t, server, 1)
+	envelope := authority(session)
+	envelope["to"] = []string{"human"}
+	envelope["key"], envelope["subject"], envelope["body"] = "search-root", "Review", "The release decision is recorded."
+	root := request(t, server, "POST", "/v1/messages", envelope, 200)["message_id"]
+	envelope["key"], envelope["reply_to"], envelope["body"] = "search-reply", root, "The release decision is final."
+	reply := request(t, server, "POST", "/v1/messages", envelope, 200)["message_id"]
+
+	params := url.Values{
+		"repository_id": {session["repository_id"].(string)},
+		"agent":         {"human"},
+		"q":             {"release decision"},
+		"limit":         {"1"},
+	}
+	const path = "/v1/ui/message-search"
+	request(t, server, http.MethodGet, path+"?"+params.Encode(), nil, 403)
+	first := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, path+"?"+params.Encode(), "", 200)
+	params.Set("before", first["next"].(string))
+	second := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, path+"?"+params.Encode(), "", 200)
+	if len(first["results"].([]any)) != 1 || len(second["results"].([]any)) != 1 || second["next"] != nil {
+		t.Fatal("message results did not page independently of their shared thread", first, second)
+	}
+	ids := map[any]bool{}
+	for _, page := range []map[string]any{first, second} {
+		result := page["results"].([]any)[0].(map[string]any)
+		if result["thread_id"] != root || !strings.Contains(result["snippet"].(string), "release decision") {
+			t.Fatal("message hit lost its target or snippet", result)
+		}
+		ids[result["message_id"]] = true
+	}
+	if !ids[root] || !ids[reply] {
+		t.Fatal("the two pages should contain different messages", ids)
+	}
+	overview := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, "/v1/ui/overview", "", 200)
+	if overview["human_unread"] != float64(2) {
+		t.Fatal("reading search results changed unread mail", overview["human_unread"])
 	}
 }
 

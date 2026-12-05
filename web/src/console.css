@@ -890,3 +890,15 @@
     outline-offset: -2px;
   }
 }
+
+.operator-console .message-search-snippet {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--console-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

@@ -405,7 +405,14 @@ func (h *Hub) consoleProfile(w http.ResponseWriter, r *http.Request, p store.Pri
 }
 func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.Principal) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/ui/"), "/")
-	op := map[string]string{"GET overview": "ui_overview", "GET deliveries": "ui_deliveries", "GET threads": "ui_threads", "POST messages": "ui_messages", "GET doctor": "ui_doctor_get"}[r.Method+" "+strings.Join(parts, "/")]
+	op := map[string]string{
+		"GET overview":       "ui_overview",
+		"GET deliveries":     "ui_deliveries",
+		"GET threads":        "ui_threads",
+		"GET message-search": "ui_message_search",
+		"POST messages":      "ui_messages",
+		"GET doctor":         "ui_doctor_get",
+	}[r.Method+" "+strings.Join(parts, "/")]
 	key := ""
 	fence := int64(0)
 	// v0.1.13 acknowledges only POST /v1/ui/threads/{id}/read, and its decoder ignores unknown

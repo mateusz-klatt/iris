@@ -34,15 +34,8 @@ func (t *transaction) validateConsoleThreadFilters(r Request) error {
 	if t.console == nil {
 		return nil
 	}
-	if r.Agent != "" && r.Agent != "human" {
-		scope, args := t.repositoryVisibleSQL("a.repository_id")
-		var known int
-		if err := t.row(`SELECT COUNT(*) FROM Agent a WHERE (a.id=? OR a.name=?) AND `+scope, append([]any{r.Agent, r.Agent}, args...)...).Scan(&known); err != nil {
-			return err
-		}
-		if known == 0 {
-			return fail("not_found", "unknown participant")
-		}
+	if err := t.validateConsoleThreadParticipant(r.Agent); err != nil {
+		return err
 	}
 	if r.Before != "" {
 		if _, err := strconv.ParseInt(r.Before, 10, 64); err != nil {
@@ -57,6 +50,43 @@ func (t *transaction) validateConsoleThreadFilters(r Request) error {
 		}
 	}
 	return nil
+}
+
+func (t *transaction) validateConsoleThreadParticipant(agent string) error {
+	if agent == "" || agent == "human" {
+		return nil
+	}
+	scope, args := t.repositoryVisibleSQL("a.repository_id")
+	var known int
+	if err := t.row(`SELECT COUNT(*) FROM Agent a WHERE (a.id=? OR a.name=?) AND `+scope, append([]any{agent, agent}, args...)...).Scan(&known); err != nil {
+		return err
+	}
+	if known == 0 {
+		return fail("not_found", "unknown participant")
+	}
+	return nil
+}
+
+// consoleThreadParticipant matches a participant in an envelope visible in
+// this view. The whole thread remains eligible even if another envelope is
+// the search hit.
+func (t *transaction) consoleThreadParticipant(repo, agent string) (string, []any) {
+	participant := "a.name=? OR a.id=?"
+	participantArgs := []any{agent, agent}
+	if agent == "human" {
+		// The console presents each repository's human mailbox as one participant.
+		participant, participantArgs = "a.client='human'", nil
+	}
+	visible, visibleArgs := t.consoleMatchIn("mm", repo)
+	recipient, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
+	q := `m.thread_id IN (SELECT mm.thread_id FROM Message mm JOIN Execution e ON e.id=mm.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE (` + participant + `) AND ` + visible +
+		` UNION SELECT mm.thread_id FROM Message mm JOIN Delivery d ON d.message_id=mm.id JOIN Agent a ON a.id=d.recipient_agent_id WHERE (` + participant + `) AND ` + visible + ` AND ` + recipient + `)`
+	args := append([]any{}, participantArgs...)
+	args = append(args, visibleArgs...)
+	args = append(args, participantArgs...)
+	args = append(args, visibleArgs...)
+	args = append(args, recipientArgs...)
+	return q, args
 }
 
 // Authors are immutable message facts, not a directory of account profiles.

@@ -350,16 +350,9 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		args = append(append(args, match), searchArgs...)
 	}
 	if r.Agent != "" {
-		participant := "a.name=? OR a.id=?"
-		participantArgs := []any{r.Agent, r.Agent}
-		if r.Agent == "human" {
-			// Each repository has its own operator mailbox, but the console presents
-			// them as one human participant across sent and received conversations.
-			participant, participantArgs = "a.client='human'", nil
-		}
-		participantVisible, participantVisibleArgs := t.consoleMatchIn("mm", r.RepositoryID)
-		q += ` AND m.thread_id IN (SELECT mm.thread_id FROM Message mm JOIN Execution e ON e.id=mm.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE (` + participant + `) AND ` + participantVisible + ` UNION SELECT mm.thread_id FROM Message mm JOIN Delivery d ON d.message_id=mm.id JOIN Agent a ON a.id=d.recipient_agent_id WHERE (` + participant + `) AND ` + participantVisible + ` AND ` + humanScope + `)`
-		args = append(append(append(append(append(args, participantArgs...), participantVisibleArgs...), participantArgs...), participantVisibleArgs...), humanArgs...)
+		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
+		q += " AND " + participant
+		args = append(args, participantArgs...)
 	}
 	q += " GROUP BY m.thread_id"
 	if r.Before != "" {
