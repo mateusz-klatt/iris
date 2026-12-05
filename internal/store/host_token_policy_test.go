@@ -52,7 +52,8 @@ INSERT INTO HostToken(name,digest,created_ms,revoked_ms) VALUES('legacy-retired'
 					t.Fatal(err)
 				}
 			}
-			s, err := openDatabaseWithHostTokens(path, nil, "sqlite", source == "explicit requirement")
+			// The exported entry point is what iris serve uses for --require-host-tokens.
+			s, err := OpenWithHostTokens(path, nil, source == "explicit requirement")
 			if err != nil {
 				t.Fatal(err)
 			}

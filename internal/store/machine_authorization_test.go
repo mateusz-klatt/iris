@@ -152,6 +152,15 @@ func TestMachineMailboxAttributionAndHandover(t *testing.T) {
 	}
 }
 
+// An unbound credential naming an Execution the hub has never seen is not refused as a machine
+// actor: authorization has nothing to attribute, so the operation answers as it would for any
+// unknown Execution.
+func TestUnboundMachineActorUnknownExecutionFallsThroughToTheOperation(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, err := s.CallAuthorized(context.Background(), Principal{Kind: OwnerPrincipal}, "inbox", Request{ExecutionID: "ex_unknown", Generation: 1})
+	consoleError(t, err, "lost")
+}
+
 func TestMachineAuthorizationStorageFailuresPreserveLeases(t *testing.T) {
 	s, clock, file := testStore(t)
 	ctx := context.Background()
