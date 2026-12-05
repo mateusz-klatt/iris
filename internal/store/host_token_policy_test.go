@@ -22,6 +22,52 @@ func execStoppedHostTokenDB(t *testing.T, path, sqlText string) {
 	}
 }
 
+// The deployment marker may be given relative to the working directory, and its directory may
+// not exist yet: the first enforced start still publishes it, at the absolute path. A marker
+// whose directory cannot be created refuses startup and leaves the database untouched.
+func TestHostTokenMarkerPathIsMadeAbsoluteAndItsDirectoryCreated(t *testing.T) {
+	t.Run("relative", func(t *testing.T) {
+		path := liveHub(t)
+		work := t.TempDir()
+		t.Chdir(work)
+		s, err := OpenWithHostTokens(path, nil, "host-tokens", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Close()
+		if found, err := readHostTokenMarker(filepath.Join(work, "host-tokens")); err != nil || !found {
+			t.Fatalf("relative marker was not published: %v, %v", found, err)
+		}
+	})
+	t.Run("missing directory", func(t *testing.T) {
+		path := liveHub(t)
+		marker := filepath.Join(t.TempDir(), "state", "iris", "host-tokens")
+		s, err := OpenWithHostTokens(path, nil, marker, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Close()
+		if found, err := readHostTokenMarker(marker); err != nil || !found {
+			t.Fatalf("marker in a new directory was not published: %v, %v", found, err)
+		}
+	})
+	t.Run("uncreatable directory", func(t *testing.T) {
+		path := liveHub(t)
+		file := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := readFileState(t, path)
+		if s, err := OpenWithHostTokens(path, nil, filepath.Join(file, "host-tokens"), true); err == nil {
+			_ = s.Close()
+			t.Fatal("startup accepted a marker whose directory cannot exist")
+		}
+		if after := readFileState(t, path); after != before || stoppedHostTokenMode(t, path) != "compatibility" {
+			t.Fatalf("refused startup changed the database: before %+v after %+v", before, after)
+		}
+	})
+}
+
 func stoppedHostTokenMode(t *testing.T, path string) string {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)

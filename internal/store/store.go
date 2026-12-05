@@ -314,7 +314,14 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	marker := false
 	if markerPath != "" {
-		if marker, err = readHostTokenMarker(markerPath); err != nil {
+		// The marker path is made absolute (Windows publishes through \\?\) and its owner-only
+		// directory created, so a relative path or a token directory that does not exist yet
+		// cannot fail the first enforced start.
+		markerPath, err = resolveDatabasePath(markerPath, filepath.Abs, filepath.EvalSymlinks)
+		if err == nil {
+			marker, err = readHostTokenMarker(markerPath)
+		}
+		if err != nil {
 			unlockDatabase(lock)
 			return nil, err
 		}

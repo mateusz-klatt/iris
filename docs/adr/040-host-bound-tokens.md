@@ -331,7 +331,12 @@ to the database: `iris serve --host-token-marker <path>`, by default
 `host-tokens` beside the owner token file (`hub.token`), outside the SQLite
 backup. Because it does not follow the database path, retargeting the database
 file, or a directory symlink or junction above it, to a compatibility backup
-does not drop enforcement. Back it up and restore it with `hub.token`. Either
+does not drop enforcement. Back it up and restore it with `hub.token`. Operator
+limit: the marker defaults beside the token file, so if `--db` and
+`--token-file` share a directory symlink or junction that an operator retargets
+to a pre-enforcement backup, enforcement can drop. With enforcement on, place
+`--host-token-marker` outside any retargetable directory. A relative marker path
+is made absolute and its owner-only directory is created at startup. Either
 persisted record
 is sufficient even without the flag. Before serving in enforced mode, record
 the requirement in both places, with an atomic write of the external marker.
