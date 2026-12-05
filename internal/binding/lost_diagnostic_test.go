@@ -272,7 +272,12 @@ func TestLostBindingExplainsASkippedStaleHandle(t *testing.T) {
 // credential's lost does: the Execution lost and never bound again, and the next call taking the
 // same recovery path. Before, the bound shim kept answering unauthorized until it restarted.
 func TestExecutionUnavailableRecoversLikeLegacyLost(t *testing.T) {
-	run := func(refusal string) (error, bool, bool, error, []string) {
+	type outcome struct {
+		renew, next error
+		lost, gone  bool
+		paths       []string
+	}
+	run := func(refusal string) outcome {
 		var mu sync.Mutex
 		var paths []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -310,10 +315,12 @@ func TestExecutionUnavailableRecoversLikeLegacyLost(t *testing.T) {
 		_, nextErr := r.Resolve(t.Context(), "")
 		mu.Lock()
 		defer mu.Unlock()
-		return renewErr, r.Lost(), r.wasLostHeld("ex_bound"), nextErr, append([]string(nil), paths...)
+		return outcome{renew: renewErr, next: nextErr, lost: r.Lost(), gone: r.wasLostHeld("ex_bound"), paths: append([]string(nil), paths...)}
 	}
-	legacyRenew, legacyLost, legacyGone, legacyNext, legacyPaths := run(`{"error":{"code":"lost","message":"refused"}}`)
-	renew, lost, gone, next, paths := run(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`)
+	legacy := run(`{"error":{"code":"lost","message":"refused"}}`)
+	got := run(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`)
+	legacyRenew, legacyLost, legacyGone, legacyNext, legacyPaths := legacy.renew, legacy.lost, legacy.gone, legacy.next, legacy.paths
+	renew, lost, gone, next, paths := got.renew, got.lost, got.gone, got.next, got.paths
 	if !IsCode(legacyRenew, "lost") || !legacyLost || !legacyGone {
 		t.Fatalf("legacy baseline changed: %v lost %v gone %v", legacyRenew, legacyLost, legacyGone)
 	}
