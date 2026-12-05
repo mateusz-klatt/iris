@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
@@ -75,6 +76,7 @@ type Runner struct {
 	PinnedConfigDir   func() (string, error)
 	Deadline          time.Duration
 	SuccessionEnabled func(context.Context) bool
+	profile           *hookProfile
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory
@@ -111,6 +113,56 @@ type Runner struct {
 	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
 	// generation publish that follows a stalled breaker write.
 	shellFinished chan struct{}
+}
+
+// hookProfile takes one lazy snapshot of the profile used for hub requests and
+// the session files beside its token. The token contents can still change.
+type hookProfile struct {
+	load         func() hubclient.Resolved
+	tokenFromEnv func() string
+}
+
+func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
+func (p *hookProfile) Token() (string, error) { return p.load().Token() }
+func (p *hookProfile) EffectiveHost(hostname func() (string, error)) (string, error) {
+	return p.load().EffectiveHost(hostname)
+}
+
+func (p *hookProfile) TokenPath() (string, error) {
+	// An explicit path takes precedence and can be used without opening
+	// client.json. In particular, a prompt can consume its wake before it
+	// contacts the hub, even when reading that file would stall.
+	if path := p.tokenFromEnv(); path != "" {
+		return path, nil
+	}
+	return p.load().TokenPath()
+}
+
+func (r Runner) withHubProfile() Runner {
+	hub, ok := r.Hub.(*hubclient.Client)
+	if !ok || hub == nil {
+		return r
+	}
+	config, ok := hub.Config.(hubclient.EnvConfig)
+	if !ok {
+		return r
+	}
+	getenv := config.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	tokenFromEnv := sync.OnceValue(func() string { return strings.TrimSpace(getenv("IRIS_TOKEN_FILE")) })
+	config.Getenv = func(key string) string {
+		if key == "IRIS_TOKEN_FILE" {
+			return tokenFromEnv()
+		}
+		return getenv(key)
+	}
+	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
+	client := *hub
+	client.Config = r.profile
+	r.Hub = &client
+	return r
 }
 
 // Run catches every failure, including panics, and always returns valid output
@@ -162,7 +214,7 @@ func (r Runner) Run() Output {
 				ch <- allow
 			}
 		}()
-		ch <- r.execute(ctx, state)
+		ch <- r.withHubProfile().execute(ctx, state)
 	}()
 	select {
 	case out := <-ch:
@@ -451,13 +503,19 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 // without this the session saw nothing at all when its token was revoked.
 const rejected = "Iris: the hub rejected this host's token, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 
-// failOpen is D3's allow. A rejected token also tells the model, because a silent allow
-// looks exactly like protection.
+const invalidHost = "Iris: the configured host ID is invalid, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
+
+// failOpen is D3's allow. Credential and host configuration failures also
+// tell the model, because a silent allow looks exactly like protection.
 func (r Runner) failOpen(state *runState, ev Event, err error, allow Output) Output {
-	if hubclient.IsCode(err, "unauthorized") {
+	switch {
+	case errors.Is(err, hubclient.ErrInvalidHostID):
+		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow, Context: invalidHost}))
+	case hubclient.IsCode(err, "unauthorized"):
 		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow, Context: rejected}))
+	default:
+		return allow
 	}
-	return allow
 }
 
 // recovering is the refusal while a session cannot yet prove itself after a hub restart.
@@ -539,12 +597,15 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 	if attempt == nil {
 		attempt = r.newRegistrationAttempt(ctx, state, ev, stage)
 	}
-	req := r.sessionReq(ev, repo)
-	req.SuccessionProof = attempt.successionEnabled
+	req, hostErr := r.sessionReq(ev, repo)
 	generation, sentEndedThrough, err := attempt.preInspect(ctx, 0)
 	if err != nil {
 		return hubclient.SessionResponse{}, attempt, err
 	}
+	if hostErr != nil {
+		return hubclient.SessionResponse{}, attempt, hostErr
+	}
+	req.SuccessionProof = attempt.successionEnabled
 	attempt.sentGen = generation
 	req.Generation = generation
 	req.EndedThrough = sentEndedThrough
@@ -586,6 +647,9 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 			req.EndedThrough = max(attempt.endedFloor, endedThrough)
 			req.RetryGeneration = max(req.RetryGeneration, req.EndedThrough)
 			sess, err = send(ctx, req)
+			if hubclient.IsCode(err, "unauthorized") {
+				return hubclient.SessionResponse{}, attempt, err
+			}
 			floor, _, proofErr = attempt.preInspect(ctx, floor)
 			if proofErr != nil {
 				return hubclient.SessionResponse{}, attempt, proofErr
@@ -782,13 +846,24 @@ func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
 	return gitinfo.Repo{}, gitinfo.ErrNotRepo
 }
 
-func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) hubclient.SessionRequest {
+func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionRequest, error) {
 	anc := r.ancestor()
-	host := ""
-	if r.Host != nil {
-		host = r.Host()
-	} else {
-		host, _ = os.Hostname()
+	hostname := func() (string, error) {
+		if r.Host != nil {
+			return r.Host(), nil
+		}
+		host, _ := os.Hostname()
+		return host, nil
+	}
+	resolveHost := hostname
+	if hub, ok := r.Hub.(interface {
+		EffectiveHost(func() (string, error)) (string, error)
+	}); ok {
+		resolveHost = func() (string, error) { return hub.EffectiveHost(hostname) }
+	}
+	host, err := resolveHost()
+	if err != nil {
+		return hubclient.SessionRequest{}, err
 	}
 	return hubclient.SessionRequest{
 		CommonDir:        repo.CommonDir,
@@ -806,7 +881,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) hubclient.SessionRequest
 		ClientPIDStartMS: anc.StartMS,
 		SingleSession:    singleSession(ev.Client) || proc.SingleSession(anc, string(ev.Client)),
 		Source:           "hook",
-	}
+	}, nil
 }
 
 // outsideProcessDir returns a validated absolute directory for an Antigravity hook registering

@@ -47,10 +47,17 @@ func (r Runner) shellLimit() time.Duration {
 	if r.ShellDeadline > 0 {
 		return r.ShellDeadline
 	}
-	if r.Getenv == nil {
-		return ReconcileDeadline
+	return shellBudget(r.hubURL())
+}
+
+func (r Runner) hubURL() string {
+	if r.profile != nil {
+		return r.profile.HubURL()
 	}
-	return shellBudget(hubclient.EnvConfig{Getenv: r.Getenv}.HubURL())
+	if r.Getenv == nil {
+		return hubclient.DefaultHubURL
+	}
+	return (hubclient.EnvConfig{Getenv: r.Getenv}).HubURL()
 }
 
 type shellHub interface {
@@ -291,12 +298,16 @@ func (r Runner) reconcileSessionWithAttempt(ctx context.Context, state *runState
 	if attempt == nil {
 		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	}
-	req := hubclient.ShellSessionRequest{SessionRequest: r.sessionReq(ev, repo), Kind: phase, Status: snapshot}
-	req.SuccessionProof = attempt.successionEnabled
+	sessionReq, hostErr := r.sessionReq(ev, repo)
 	generation, endedThrough, err := attempt.preInspect(ctx, 0)
 	if err != nil {
 		return hubclient.CheckResponse{}, err
 	}
+	if hostErr != nil {
+		return hubclient.CheckResponse{}, hostErr
+	}
+	req := hubclient.ShellSessionRequest{SessionRequest: sessionReq, Kind: phase, Status: snapshot}
+	req.SuccessionProof = attempt.successionEnabled
 	attempt.sentGen = generation
 	req.Generation = generation
 	req.EndedThrough = endedThrough

@@ -10,8 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/mateusz-klatt/iris/internal/config"
 )
 
 const (
@@ -24,6 +28,11 @@ const (
 // ErrConfigChanged reports that client.json changed concurrently on every CAS attempt.
 var ErrConfigChanged = errors.New("client config changed concurrently")
 
+// ErrInvalidHostID reports a malformed explicit host_id without exposing its value.
+var ErrInvalidHostID = errors.New("invalid host_id in client configuration")
+
+var errConfigUnreadable = errors.New("client config could not be read safely")
+
 type Config interface {
 	HubURL() string
 	Token() (string, error)
@@ -34,12 +43,14 @@ type Config interface {
 type FileConfig struct {
 	Hub               string `json:"hub_url"`
 	TokenFile         string `json:"token_file"`
+	HostID            string `json:"host_id,omitempty"`
 	SessionSuccession *bool  `json:"session_succession,omitempty"`
 }
 
 type fileStrings struct {
-	Hub       string `json:"hub_url"`
-	TokenFile string `json:"token_file"`
+	Hub       string          `json:"hub_url"`
+	TokenFile string          `json:"token_file"`
+	HostID    json.RawMessage `json:"host_id"`
 }
 
 type EnvConfig struct {
@@ -75,6 +86,8 @@ func (e EnvConfig) defaultTokenPath() (string, error) {
 type Resolved struct {
 	URL, TokenFile, Source, ConfigFile string
 	err                                error
+	hostID                             string
+	hostErr                            error
 	readFile                           func(string) ([]byte, error)
 	configReadFile                     func(string) ([]byte, error)
 	explicitToken                      bool
@@ -104,6 +117,7 @@ func (e EnvConfig) Load() Resolved {
 			r.err = fmt.Errorf("read %s: %w", r.ConfigFile, err)
 			return r
 		}
+		r.hostID, r.hostErr = parseHostID(fs.HostID)
 		if v := strings.TrimSpace(fs.Hub); v != "" {
 			r.URL = v
 			r.Source = "file (" + r.ConfigFile + ")"
@@ -145,9 +159,73 @@ func (r Resolved) TokenPath() (string, error) {
 	return "", r.err
 }
 
-// ConfigErr reports what TokenPath deliberately tolerates: a setting that could
-// not be read. Commands that act on the configuration must check it.
-func (r Resolved) ConfigErr() error { return r.err }
+// ConfigErr reports the first unreadable or malformed client setting. URL and
+// token resolution are independent of host identity, so diagnostics and owner
+// operations can still locate the hub when an explicit host ID is invalid.
+func (r Resolved) ConfigErr() error {
+	if r.err != nil {
+		return r.err
+	}
+	return r.hostErr
+}
+
+// EffectiveHost returns the configured logical identity or the existing OS
+// hostname. Only an explicit override is validated here so an installation
+// with a legacy hostname keeps its identity during compatibility mode.
+func (r Resolved) EffectiveHost(hostname func() (string, error)) (string, error) {
+	if err := r.ConfigErr(); err != nil {
+		return "", err
+	}
+	if r.hostID != "" {
+		return r.hostID, nil
+	}
+	if hostname == nil {
+		hostname = os.Hostname
+	}
+	return hostname()
+}
+
+func parseHostID(raw json.RawMessage) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	var host string
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &host) != nil || !config.ValidHostID(host) || !pairedHostSurrogates(raw) {
+		return "", ErrInvalidHostID
+	}
+	return host, nil
+}
+
+// encoding/json accepts an unpaired surrogate and substitutes U+FFFD. After
+// successful syntax checking of a string, distinguish that case from an
+// intentional U+FFFD so the host selector is never silently rewritten.
+func pairedHostSurrogates(raw []byte) bool {
+	for i := 1; i < len(raw)-1; i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if raw[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		i += 4
+		switch {
+		case unit >= 0xd800 && unit <= 0xdbff:
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return false
+			}
+			low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+			if low < 0xdc00 || low > 0xdfff {
+				return false
+			}
+			i += 6
+		case unit >= 0xdc00 && unit <= 0xdfff:
+			return false
+		}
+	}
+	return true
+}
 
 func (r Resolved) Token() (string, error) {
 	if r.err != nil {
@@ -312,10 +390,11 @@ func parseSessionSuccession(raw []byte) (*bool, bool) {
 
 type configSnapshot struct {
 	absent bool
-	valid  bool
 	id     configFileID
 	raw    []byte
 	cur    *bool
+	hostID string
+	err    error
 }
 
 func readConfigSnapshot(path string) configSnapshot {
@@ -324,23 +403,29 @@ func readConfigSnapshot(path string) configSnapshot {
 		return configSnapshot{absent: true}
 	}
 	if err != nil {
-		return configSnapshot{}
+		return configSnapshot{err: errConfigUnreadable}
 	}
 	val, _ := parseSessionSuccession(raw)
-	return configSnapshot{valid: true, id: id, raw: raw, cur: val}
+	before := configSnapshot{id: id, raw: raw, cur: val}
+	var fields struct {
+		HostID json.RawMessage `json:"host_id"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		before.err = errConfigUnreadable
+	} else {
+		before.hostID, before.err = parseHostID(fields.HostID)
+	}
+	return before
 }
 
 func sameConfigSnapshot(a, b configSnapshot) bool {
-	if a.absent != b.absent {
+	if b.err != nil || a.absent != b.absent {
 		return false
 	}
 	if a.absent {
 		return true
 	}
-	if a.valid != b.valid || !bytes.Equal(a.raw, b.raw) {
-		return false
-	}
-	return !a.valid || sameConfigFileID(a.id, b.id)
+	return bytes.Equal(a.raw, b.raw) && sameConfigFileID(a.id, b.id)
 }
 
 func lockConfig(path string) (func(), error) {
@@ -422,33 +507,24 @@ func renameConfigTemp(name, path string) error {
 }
 
 // WriteConfig persists client settings without fetching or creating a credential.
+// An omitted HostID preserves a configured logical host.
 func WriteConfig(path string, f FileConfig) error {
-	if err := ValidateURL(f.Hub); err != nil {
-		return err
-	}
-	if err := privateDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	unlock, err := lockConfig(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	name, err := stageConfigTemp(path, f)
-	if err != nil {
-		return err
-	}
-	return renameConfigTemp(name, path)
+	return writeConfig(path, f, false)
 }
 
 // UpdateConfig performs a lock-serialized compare-and-swap update of Hub and TokenFile while
-// preserving whatever valid session_succession is on disk immediately before rename. When
-// SessionSuccession is nil, setup takes it from the on-disk re-read rather than setting it. If the
-// on-disk config changes before rename (e.g., an external atomic replacement with false), it
-// retries against the new disk state or aborts with ErrConfigChanged without writing stale true.
+// preserving omitted host and succession settings. It retries against a concurrent replacement
+// or aborts with ErrConfigChanged.
 func UpdateConfig(path string, f FileConfig) error {
+	return writeConfig(path, f, true)
+}
+
+func writeConfig(path string, f FileConfig, preserveSuccession bool) error {
 	if err := ValidateURL(f.Hub); err != nil {
 		return err
+	}
+	if f.HostID != "" && !config.ValidHostID(f.HostID) {
+		return ErrInvalidHostID
 	}
 	if err := privateDir(filepath.Dir(path)); err != nil {
 		return err
@@ -461,8 +537,14 @@ func UpdateConfig(path string, f FileConfig) error {
 	for range configCASAttempts {
 		before := readConfigSnapshot(path)
 		afterConfigRead(path)
+		if before.err != nil {
+			return before.err
+		}
 		out := f
-		if out.SessionSuccession == nil {
+		if out.HostID == "" {
+			out.HostID = before.hostID
+		}
+		if preserveSuccession && out.SessionSuccession == nil {
 			out.SessionSuccession = before.cur
 		}
 		name, err := stageConfigTemp(path, out)

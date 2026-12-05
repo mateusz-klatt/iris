@@ -419,6 +419,17 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	}
 }
 
+func atomicSwapFile(t *testing.T, target, body string) {
+	t.Helper()
+	tmp := target + ".owner.tmp"
+	if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "client.json")
@@ -486,16 +497,6 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	}
 
 	// Exact race: atomic replacement with disable swapped in after open/read (before staging/rename) via CAS retry.
-	atomicSwapFile := func(t *testing.T, target, body string) {
-		t.Helper()
-		tmp := target + ".owner.tmp"
-		if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(tmp, target); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, tc := range []struct {
 		name         string
 		ownerContent string
@@ -618,7 +619,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dirTarget, "keep"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateConfig(dirTarget, FileConfig{Hub: "https://fresh.example"}); err == nil {
-		t.Fatal("expected rename failure when target is a directory")
+	if err := UpdateConfig(dirTarget, FileConfig{Hub: "https://fresh.example"}); !errors.Is(err, errConfigUnreadable) {
+		t.Fatalf("update did not reject a config directory: %v", err)
 	}
 }

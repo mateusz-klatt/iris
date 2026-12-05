@@ -237,7 +237,7 @@ func TestAFailedCheckFailsTheRun(t *testing.T) {
 // A copy that opens as SQLite but not as a hub, and a hub that cannot listen, are errors.
 func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", &out); err == nil {
+	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", false, &out); err == nil {
 		t.Fatal("a hub with no port to listen on passed")
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")
@@ -289,6 +289,14 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
 	}
+	// An empty scratch argument is refused, not taken as the working directory.
+	t.Chdir(t.TempDir())
+	if err := Run(context.Background(), src, "", &out); err == nil || !strings.Contains(err.Error(), "not named") {
+		t.Fatalf("an empty scratch argument: %v", err)
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 {
+		t.Fatalf("an empty scratch argument wrote into the working directory: %v %v", entries, err)
+	}
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root reads any file, and Windows file modes do not stop reading")
 	}
@@ -298,5 +306,54 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(src, 0o600) })
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "s"), &out); err == nil {
 		t.Fatal("an unreadable backup was copied")
+	}
+}
+
+// A copy whose sessions cannot be read, which cannot be prepared or opened, or on which a
+// rehearsal host cannot be enrolled stops the check with that error, before any hub serves it.
+func TestACopyTheRehearsalCannotUseStopsTheCheck(t *testing.T) {
+	legacy := func(queries ...string) string {
+		path := filepath.Join(t.TempDir(), "legacy.db")
+		for _, q := range append([]string{"PRAGMA user_version=20", "CREATE TABLE Meta(id INTEGER PRIMARY KEY, stream_id TEXT)"}, queries...) {
+			seedRetentionBackup(t, path, q)
+		}
+		return path
+	}
+	// refused is an active hub backup whose own trigger refuses one kind of write.
+	refused := func(write string) string {
+		path := backup(t, true)
+		seedRetentionBackup(t, path, "CREATE TRIGGER refuse BEFORE "+write+" BEGIN SELECT RAISE(ABORT,'refused by the snapshot'); END")
+		return path
+	}
+	const columns = "CREATE TABLE Execution(id TEXT, host_id TEXT, client TEXT, session_id TEXT, worktree TEXT, generation INTEGER, state TEXT)"
+	for _, tc := range []struct {
+		name, backup, want string
+	}{
+		{"no Execution table", legacy(), "read the copy: SQL logic error: no such table: Execution"},
+		{"Execution without its columns", legacy("CREATE TABLE Execution(id TEXT, state TEXT)", "INSERT INTO Execution VALUES('ex','active')"), "no such column"},
+		{"a session without a host", legacy(columns, "INSERT INTO Execution VALUES('ex',NULL,'codex','s','/w',1,'active')"), "converting NULL to string"},
+		{"a legacy schema that cannot migrate", legacy(columns), "prepare the copy for enforced rehearsal: "},
+		{"recovery refused", refused("UPDATE ON Execution"), "open the copy: "},
+		{"rehearsal host refused", refused("INSERT ON HostToken WHEN NEW.host_id='restore-check'"), "enroll the rehearsal host: "},
+		{"sampled host refused", refused("INSERT ON HostToken WHEN NEW.host_id='laptop'"), "enroll the sampled host: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := Run(t.Context(), tc.backup, filepath.Join(t.TempDir(), "scratch"), &out)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(out.String(), "answers status") {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+		})
+	}
+}
+
+// A session recorded without a worktree is still sampled; its registration names a working
+// directory of the rehearsal's own, and gets no restored authority.
+func TestASampledSessionWithoutAWorktreeGetsNoRestoredAuthority(t *testing.T) {
+	path := backup(t, true)
+	seedRetentionBackup(t, path, "UPDATE Execution SET worktree='' WHERE state='active'")
+	var out bytes.Buffer
+	if err := Run(t.Context(), path, filepath.Join(t.TempDir(), "scratch"), &out); err != nil || !strings.Contains(out.String(), "ok   a session presenting a generation the backup does not have gets no restored authority") {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

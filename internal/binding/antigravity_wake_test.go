@@ -34,7 +34,7 @@ func TestAntigravityWakeBindsOnlyMatchingSingleSessionExecutionWithoutRegisterin
 		convB = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 	)
 
-	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convA, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"})
+	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convA, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}, nil)
 	r.Host = "host"
 	r.CWD = "/repo"
 
@@ -79,7 +79,7 @@ func TestAntigravityWakeBindsOnlyMatchingSingleSessionExecutionWithoutRegisterin
 	}
 
 	// Ending mcp-42-100 leaves a single Rung 3 match on PID 42, which a fresh helper binds directly.
-	rSingle := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convA, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"})
+	rSingle := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convA, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}, nil)
 	rSingle.Host = "host"
 	rSingle.CWD = "/repo"
 	// End the fallback so Rung 3 returns one match directly.
@@ -89,7 +89,7 @@ func TestAntigravityWakeBindsOnlyMatchingSingleSessionExecutionWithoutRegisterin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rDirect := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convB, proc.Ancestor{PID: 99, StartMS: 200, Name: "antigravity"})
+	rDirect := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, convB, proc.Ancestor{PID: 99, StartMS: 200, Name: "antigravity"}, nil)
 	rDirect.Host = "host"
 	rDirect.CWD = "/repo2"
 	directTarget, ok := rDirect.LookupWake(context.Background())
@@ -108,7 +108,7 @@ func TestAntigravityWakeRejectsInvalidAncestorsAndNonHelperBindings(t *testing.T
 		t.Fatal("ordinary MCP resolver returned a wake target")
 	}
 
-	invalidAnc := NewAntigravityWake(nil, "11111111-2222-3333-4444-555555555555", proc.Ancestor{PID: 42, StartMS: 100, Name: "bash"})
+	invalidAnc := NewAntigravityWake(nil, "11111111-2222-3333-4444-555555555555", proc.Ancestor{PID: 42, StartMS: 100, Name: "bash"}, nil)
 	invalidAnc.Host = "host"
 	if _, ok := invalidAnc.LookupWake(context.Background()); ok {
 		t.Fatal("non-antigravity ancestor satisfied LookupWake")
@@ -139,6 +139,57 @@ func TestAntigravityWakeRejectsInvalidAncestorsAndNonHelperBindings(t *testing.T
 	}
 }
 
+func TestAntigravityWakeUsesPinnedHostID(t *testing.T) {
+	const session = "11111111-2222-3333-4444-555555555555"
+	ancestor := proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}
+	for _, tc := range []struct {
+		name        string
+		profile     string
+		host        string
+		useFallback bool
+	}{
+		{"configured", `{"hub_url":"http://127.0.0.1","host_id":"Desk-İ"}`, "Desk-İ", false},
+		{"legacy", `{"hub_url":"http://127.0.0.1"}`, "local-host", true},
+		{"invalid", `{"hub_url":"http://127.0.0.1","host_id":null}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pinned := hubclient.PinnedConfig{
+				ConfigDir: func() (string, error) { return dir, nil },
+				ReadFile: func(path string) ([]byte, error) {
+					if filepath.Base(path) == "client.json" {
+						return []byte(tc.profile), nil
+					}
+					return []byte("synthetic-token\n"), nil
+				},
+			}
+			profile, _, _ := pinned.Load()
+			h := &tickHub{reply: func(_ *http.Request, body map[string]any) (int, any) {
+				if body["host"] != tc.host {
+					t.Errorf("bind host = %q, want %q", body["host"], tc.host)
+				}
+				return found("ex_pinned", 1, session)
+			}}
+			client := h.client()
+			client.Config = profile
+			calledFallback := false
+			resolver := NewAntigravityWake(client, session, ancestor, func() (string, error) {
+				calledFallback = true
+				return "local-host", nil
+			})
+			target, ok := resolver.LookupWake(t.Context())
+			if calledFallback != tc.useFallback || ok != (tc.host != "") || target.Host != tc.host {
+				t.Fatalf("lookup = %+v, %t, hostname fallback called = %t", target, ok, calledFallback)
+			}
+			if tc.host == "" {
+				h.expect(t)
+			} else {
+				h.expect(t, "bind client_pid=42 client_pid_start_ms=100")
+			}
+		})
+	}
+}
+
 func TestAntigravityWakeMaintainBindsRenewsAndStopsWithoutRenewingOnClear(t *testing.T) {
 	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
 	if err != nil {
@@ -158,7 +209,7 @@ func TestAntigravityWakeMaintainBindsRenewsAndStopsWithoutRenewingOnClear(t *tes
 		t.Fatal(err)
 	}
 
-	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, conv, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"})
+	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, conv, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}, nil)
 	r.Host = "host"
 	r.CWD = "/repo"
 
@@ -235,7 +286,7 @@ func TestAntigravityWakeMaintainDoesNotHeartbeatWhenStaleDuringLookup(t *testing
 		t.Fatal(err)
 	}
 
-	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, conv, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"})
+	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, conv, proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}, nil)
 	r.Host = "host"
 	r.CWD = "/repo"
 
@@ -266,7 +317,7 @@ func TestOptedAntigravityWakeDisambiguatesTheProcessAndRechecksProof(t *testing.
 	const session = "native"
 	ancestor := proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}
 	newWake := func() *Resolver {
-		r := NewAntigravityWake(live.client(), session, ancestor)
+		r := NewAntigravityWake(live.client(), session, ancestor, nil)
 		r.Host, r.CWD = "host", t.TempDir()
 		r.Evidence = sessions
 		r.SuccessionEnabled = func(context.Context) bool { return true }
@@ -319,7 +370,7 @@ func TestOptedAntigravityWakeRequiresProofOfCombinedMatch(t *testing.T) {
 		// An older hub can look up a session without applying the tuple.
 		return http.StatusOK, map[string]any{"execution_id": "ex_session", "generation": 1, "session_id": "native", "hook_seen": true}
 	}}
-	r := NewAntigravityWake(h.client(), "native", proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"})
+	r := NewAntigravityWake(h.client(), "native", proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}, nil)
 	r.SuccessionEnabled = func(context.Context) bool { return true }
 	if target, ok := r.LookupWake(t.Context()); ok {
 		t.Fatalf("unverified combined bind armed wake: %+v", target)

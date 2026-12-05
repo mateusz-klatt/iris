@@ -11,6 +11,7 @@ import (
 func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	t.Setenv("IRIS_HUB_URL", "https://evil.example")
 	t.Setenv("IRIS_TOKEN_FILE", "/tmp/evil.token")
+	t.Setenv("IRIS_HOST_ID", "evil-host")
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/evil-xdg")
 	t.Setenv("HOME", "/tmp/evil-home")
 	t.Setenv("USERPROFILE", `C:\evil-profile`)
@@ -21,7 +22,9 @@ func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	if err := os.WriteFile(tokenPath, []byte("real-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://pinned.example", TokenFile: "hub.token"}); err != nil {
+	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{
+		Hub: "https://pinned.example", TokenFile: "hub.token", HostID: "Pinned-İ",
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,6 +34,12 @@ func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	}
 	if r.HubURL() != "https://pinned.example" {
 		t.Fatalf("HubURL = %q", r.HubURL())
+	}
+	if host, err := r.EffectiveHost(func() (string, error) {
+		t.Fatal("configured pinned host ID called the OS fallback")
+		return "", nil
+	}); err != nil || host != "Pinned-İ" {
+		t.Fatalf("effective host = %q, %v", host, err)
 	}
 	tok, err := r.Token()
 	if err != nil || tok != "real-token" {
@@ -51,6 +60,25 @@ func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	r, gotDir, err = (PinnedConfig{ConfigDir: func() (string, error) { return "", wantErr }}).Load()
 	if !errors.Is(err, wantErr) || gotDir != "" || r.HubURL() != "" || !errors.Is(r.ConfigErr(), wantErr) {
 		t.Fatalf("ConfigDir error = %+v, %q, %v", r, gotDir, err)
+	}
+}
+
+func TestPinnedConfigRefusesInvalidHostID(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	if err := os.WriteFile(path, []byte(`{"host_id":null}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, gotDir, err := (PinnedConfig{ConfigDir: func() (string, error) { return dir, nil }}).Load()
+	if gotDir != dir || !errors.Is(err, ErrInvalidHostID) {
+		t.Fatalf("Load for invalid pinned ID = %q, %v", gotDir, err)
+	}
+	host, err := r.EffectiveHost(func() (string, error) {
+		t.Fatal("invalid pinned host ID fell back to the OS hostname")
+		return "", nil
+	})
+	if host != "" || !errors.Is(err, ErrInvalidHostID) {
+		t.Fatalf("effective pinned host = %q, %v", host, err)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -102,6 +104,53 @@ func (f *scopeFixture) reduced(cooldown time.Duration) {
 
 // warm is a hook that has already heard this hub say it takes reduced snapshots.
 func (f *scopeFixture) warm() { f.m.SetCapable(scopeHubURL, true) }
+
+func TestReducedShellUsesTheConfiguredHost(t *testing.T) {
+	for _, host := range []string{"logical-host", "private invalid host"} {
+		t.Run(host, func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.env["IRIS_TOKEN_FILE"] = tokenFile(t)
+			f.reduced(time.Minute)
+			f.warm()
+			var calls []string
+			cfg := hubclient.EnvConfig{Getenv: f.r.Getenv, ReadFile: func(path string) ([]byte, error) {
+				if filepath.Base(path) == "client.json" {
+					return []byte(`{"host_id":` + quote(host) + `}`), nil
+				}
+				return os.ReadFile(path)
+			}}
+			transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+				calls = append(calls, req.URL.Path)
+				var got hubclient.ScopedSessionRequest
+				if err := json.NewDecoder(req.Body).Decode(&got); err != nil {
+					t.Errorf("decode scoped request: %v", err)
+				}
+				if got.Host != host || got.Scope.Mode != "dirty" {
+					t.Errorf("unexpected host or scope: %+v", got)
+				}
+				const body = `{"error":{"code":"unauthorized","details":{"reason":"execution_unavailable"}}}`
+				return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			r := f.r
+			r.Hub = &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}}
+			r.ClientName, r.EventName = "claude", "PreToolUse"
+			r.Stdin = strings.NewReader(`{"session_id":"s","cwd":` + quote(f.repo.Worktree) + `,"tool_name":"Bash","tool_input":{"command":"true"}}`)
+			r.Status = f.quickGit(map[string]string{})
+			r.after, r.logAfter = never, never
+			out := r.Run()
+			wantCalls, wantFailure := []string{"/v1/shell/scoped"}, failExecutionUnavailable
+			if host == "private invalid host" {
+				wantCalls, wantFailure = nil, hubclient.ErrInvalidHostID.Error()
+			}
+			if out.Exit != 0 || !strings.Contains(string(out.Stdout), "iris doctor") || denied(ClientClaude, out) || !slices.Equal(calls, wantCalls) {
+				t.Fatalf("output %+v, requests %v, want %v", out, calls, wantCalls)
+			}
+			if got := waitForFailure(t, f.env["IRIS_TOKEN_FILE"]); got.Error != wantFailure {
+				t.Errorf("failure %q, want %q", got.Error, wantFailure)
+			}
+		})
+	}
+}
 
 func (f *scopeFixture) run(git gitStandIn, budget time.Duration) (Output, *runState) {
 	return f.runIn(context.Background(), git, budget)
@@ -1087,7 +1136,10 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 
 	// Another process registers a new generation and keeps a baseline. The hook still has its
 	// previous proof, so it learns the new generation and drops the rejected snapshot.
-	req := r.sessionReq(ev, repo)
+	req, err := r.sessionReq(ev, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old, err := client.RegisterSession(ctx, req)
 	if err != nil {
 		t.Fatal(err)

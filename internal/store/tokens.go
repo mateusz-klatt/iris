@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"regexp"
+
+	"github.com/mateusz-klatt/iris/internal/config"
 )
 
 var tokenName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
@@ -19,7 +21,7 @@ func (s *Store) AddToken(ctx context.Context, name string) (string, error) {
 
 // AddHostToken issues a credential bound to the exact host ID.
 func (s *Store) AddHostToken(ctx context.Context, name, host string) (string, error) {
-	if !validHostID(host) {
+	if !config.ValidHostID(host) {
 		return "", fail("bad_request", invalidHostID)
 	}
 	return s.addToken(ctx, name, host)
@@ -127,7 +129,7 @@ func (s *Store) TokenScope(ctx context.Context, p Principal, host string) (map[s
 				return err
 			}
 		}
-		if !validHostID(host) {
+		if !config.ValidHostID(host) {
 			return fail("bad_request", invalidHostID)
 		}
 		if p.Kind == OwnerPrincipal && t.s.hostTokensEnforced {

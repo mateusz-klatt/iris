@@ -4,23 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
-
-func TestHostIDValidation(t *testing.T) {
-	for _, host := range []string{"WSL-01", "ą.example", "unKnown", strings.Repeat("é", 127) + "x"} {
-		if !validHostID(host) {
-			t.Errorf("valid host %q refused", host)
-		}
-	}
-	for _, host := range []string{"", strings.Repeat("é", 128), "\xff", "host\x00", "host\u2003id", "host/id", `host\id`, "host:id", "Operator", "UNKNOWN"} {
-		if validHostID(host) {
-			t.Errorf("invalid host %q accepted", host)
-		}
-	}
-}
 
 func TestMachineCurrentCredentialAndMode(t *testing.T) {
 	s, _, _ := testStore(t)
