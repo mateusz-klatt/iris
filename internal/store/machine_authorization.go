@@ -9,6 +9,9 @@ import (
 	"unicode/utf8"
 )
 
+// ValidHostID reports whether host can be enrolled for a host-bound credential.
+func ValidHostID(host string) bool { return validHostID(host) }
+
 func validHostID(host string) bool {
 	if len(host) == 0 || len(host) > 255 || !utf8.ValidString(host) {
 		return false

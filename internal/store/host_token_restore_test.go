@@ -78,7 +78,7 @@ func TestMarkRestoredWithHostTokensReportsStorageFailures(t *testing.T) {
 	probe := filepath.Join(t.TempDir(), "probe.db")
 	copyFile(t, source, probe)
 	trace := &storageFault{}
-	if err := markRestoredCopy(t.Context(), probe, made, true, registerFaultDriver(trace), filepath.Abs, filepath.EvalSymlinks); err != nil {
+	if err := markRestoredCopy(t.Context(), probe, made, true, true, registerFaultDriver(trace), filepath.Abs, filepath.EvalSymlinks); err != nil {
 		t.Fatal(err)
 	}
 	commit := slices.Index(trace.trace, "COMMIT")
@@ -89,7 +89,7 @@ func TestMarkRestoredWithHostTokensReportsStorageFailures(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "faulty.db")
 		copyFile(t, source, path)
 		driver := registerFaultDriver(&storageFault{at: at + 1})
-		err := markRestoredCopy(t.Context(), path, made, true, driver, filepath.Abs, filepath.EvalSymlinks)
+		err := markRestoredCopy(t.Context(), path, made, true, true, driver, filepath.Abs, filepath.EvalSymlinks)
 		if !errors.Is(err, errStorageFault) {
 			t.Fatalf("failure at %d (%s) lost: %v", at, sqlText, err)
 		}
@@ -188,5 +188,78 @@ END;
 		markedMS != made.UnixMilli() || retiredClock != made.UnixMilli() || revokedMS != made.UnixMilli() {
 		t.Fatalf("prepared state: schema %d stream %q epoch %d mode %q marker %d retention %d revocation %d",
 			version, stream, epoch, mode, markedMS, retiredClock, revokedMS)
+	}
+}
+
+// A restore-check rehearsal copy is prepared as mark-restored --require-host-tokens prepares
+// one, but its restore marker stays as the snapshot had it: unset here, so the rehearsal can
+// still report a backup without one (ADR 040).
+func TestPrepareRehearsalCopyRevokesCredentialsButKeepsTheMarkerState(t *testing.T) {
+	file := liveHub(t)
+	bound := sha256.Sum256([]byte("copied-bound"))
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO HostToken(name,digest,created_ms,host_id) VALUES('bound',?,11,'east')`, bound[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := readFileState(t, file)
+	if err := PrepareRehearsalCopy(t.Context(), file, time.UnixMilli(1800000000123)); err != nil {
+		t.Fatal(err)
+	}
+	if after := readFileState(t, file); after != before || after.markers != 0 {
+		t.Fatalf("the rehearsal copy changed its running state or gained a restore marker:\nwant %+v\ngot  %+v", before, after)
+	}
+	db, err = sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var mode string
+	var active int
+	if err := db.QueryRow("SELECT (SELECT mode FROM HostTokenPolicy WHERE id=1),(SELECT COUNT(*) FROM HostToken WHERE revoked_ms IS NULL)").Scan(&mode, &active); err != nil || mode != "enforced" || active != 0 {
+		t.Fatalf("mode %q, %d active credentials, %v", mode, active, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWithHostTokens(file, nil, "", true)
+	if err != nil {
+		t.Fatalf("an enforced hub refused the prepared rehearsal copy: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if s.Restored() || !s.HostTokensEnforced() {
+		t.Fatalf("restored %v, enforced %v", s.Restored(), s.HostTokensEnforced())
+	}
+}
+
+// HostTokenMarkerEnforced reads a deployment marker as startup does: missing is not enforced,
+// the exact marker is, and anything else refuses rather than relaxing the floor.
+func TestHostTokenMarkerEnforcedReadsTheDeploymentMarker(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "host-tokens")
+	if on, err := HostTokenMarkerEnforced(missing); on || err != nil {
+		t.Fatalf("missing marker: %v %v", on, err)
+	}
+	if err := writeHostTokenMarker(missing); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if on, err := HostTokenMarkerEnforced("host-tokens"); !on || err != nil {
+		t.Fatalf("relative path to a published marker: %v %v", on, err)
+	}
+	bad := filepath.Join(dir, "bad")
+	if err := os.WriteFile(bad, []byte("enforced\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := HostTokenMarkerEnforced(bad); on || err == nil {
+		t.Fatalf("a wrong marker relaxed or passed: %v %v", on, err)
+	}
+	if !ValidHostID("east") || ValidHostID("operator") || ValidHostID("a/b") {
+		t.Fatal("ValidHostID does not follow the enrollment rule")
 	}
 }

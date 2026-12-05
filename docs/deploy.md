@@ -473,7 +473,24 @@ throwaway hub on a loopback port with a token of its own. It then checks:
   and leaves no generation 2;
 - that a monitor whose cursor is ahead of the restored history gets a reset;
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
-  one gets a warning instead of this check, which names `iris admin mark-restored` (below).
+  one gets a warning instead of this check, which names `iris admin mark-restored` (below);
+- that the backup is unchanged.
+
+Before that rehearsal, it reports whether the destination would start this copy under its host-token
+policy (ADR 040). Name the destination's policy with `--require-host-tokens`, or with
+`--host-token-marker PATH` for the deployment marker that `iris serve` reads. Otherwise the
+snapshot's saved policy applies.
+- For an enforced destination, any active copied credential is a `FAIL`:
+  - an unbound one, or any one in a marked copy, would stop startup;
+  - a bound one in an unmarked copy would come back to life.
+- On an enforced restore, run the check on the copy you prepared with
+  `iris admin mark-restored --require-host-tokens`, and pass the destination's flag or marker. A
+  clean run is the gate for the cutover.
+
+An enforced rehearsal revokes the copied credentials in scratch, then starts an enforced hub. Its
+own owner bearer only reads status, and the check confirms that the hub refuses that bearer for a
+session. The probes use scratch bearers bound to the exact host each one presents: `restore-check`,
+and the host of a sampled session, which must be a host ID that can be enrolled.
 
 It also runs the regular retention sweep on scratch and prints how many Agents it retires and
 repositories it removes, including zero. The check changes only scratch. A pre-migration backup
