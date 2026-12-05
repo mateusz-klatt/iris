@@ -118,7 +118,7 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 		{name: "windows grok launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.exe`},
 		{name: "windows grok script launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.ps1`},
 		{name: "case matters on linux", goos: "linux", agent: "/opt/.GROK/BIN/agent", want: "/opt/.GROK/BIN/agent"},
-		{name: "case is folded on macos", goos: "darwin", agent: "/Users/user/.Grok/Bin/agent"},
+		{name: "case matters on macos too", goos: "darwin", agent: "/Volumes/Dev/.GROK/BIN/agent", want: "/Volumes/Dev/.GROK/BIN/agent"},
 		{name: "a relative PATH entry is not searched", goos: "linux", agent: "/home/user/.grok/bin/agent",
 			later: map[string]string{filepath.Join("tools", "agent"): "tools/agent"}},
 		{name: "a backslash is a name on linux", goos: "linux", agent: `/opt/.grok\bin/agent`, want: `/opt/.grok\bin/agent`},
@@ -126,7 +126,7 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 		{name: "agent under another bin is still probed", goos: "linux", agent: "/home/user/.other/bin/agent", want: "/home/user/.other/bin/agent"},
 		{name: "cursor-agent still wins", goos: "linux", cursorAgent: "/home/user/.local/bin/cursor-agent", agent: "/home/user/.grok/bin/agent", want: "/home/user/.local/bin/cursor-agent"},
 		{name: "a later agent on PATH is found", goos: "linux", agent: "/home/user/.grok/bin/agent",
-			later: map[string]string{filepath.Join("/home/user/.grok/bin", "agent"): "/home/user/.grok/bin/agent", filepath.Join("/opt/cursor/bin", "agent"): "/opt/cursor/bin/agent"},
+			later: map[string]string{filepath.Join(absDir("/home/user/.grok/bin"), "agent"): "/home/user/.grok/bin/agent", filepath.Join(absDir("/opt/cursor/bin"), "agent"): "/opt/cursor/bin/agent"},
 			want:  "/opt/cursor/bin/agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 				}
 				return "", errors.New("missing " + bin)
 			}
-			path := strings.Join([]string{"", "tools", "/home/user/.grok/bin", "/missing", "/opt/cursor/bin"}, string(filepath.ListSeparator))
+			path := strings.Join([]string{"", "tools", absDir("/home/user/.grok/bin"), absDir("/missing"), absDir("/opt/cursor/bin")}, string(filepath.ListSeparator))
 			l := Layout{GOOS: tc.goos, LookPath: look, Getenv: func(key string) string {
 				if key == "PATH" {
 					return path
@@ -170,6 +170,14 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// absDir makes a Unix-style fixture folder absolute on the running OS, which on Windows needs a volume.
+func absDir(dir string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.FromSlash("C:" + dir)
+	}
+	return dir
 }
 
 // TestDetectSearchesPastGroksOwnAgent is Detect on the real PATH: Grok's launcher comes first

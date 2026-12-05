@@ -167,7 +167,8 @@ var Binaries = map[string][]string{
 // there says nothing about Cursor: on a host without the Cursor CLI that launcher belongs to the
 // grok row. A cursor-agent or agent elsewhere that runs Grok is still reported as Cursor replaced.
 // A backslash separates folders only on Windows; elsewhere it is part of a name. Names compare
-// without case only where the default file system ignores case, Windows and macOS.
+// exactly, as Grok installs them: case sensitivity belongs to each volume, not to the OS, so
+// folding case could hide a genuine launcher on a case-sensitive one.
 func grokOwnAgent(goos, client, bin, p string) bool {
 	if client != Cursor || bin != "agent" {
 		return false
@@ -175,16 +176,13 @@ func grokOwnAgent(goos, client, bin, p string) bool {
 	if goos == "windows" {
 		p = strings.ReplaceAll(p, "\\", "/")
 	}
-	same := func(a, b string) bool { return a == b }
-	if goos == "windows" || goos == "darwin" {
-		same = strings.EqualFold
-	}
 	dir, file := path.Split(path.Clean(p))
 	dir = path.Clean(dir)
 	if goos == "windows" {
+		// Windows finds agent through PATHEXT, so the launcher is agent.exe or another extension.
 		file = strings.TrimSuffix(file, path.Ext(file))
 	}
-	return same(path.Base(path.Dir(dir)), ".grok") && same(path.Base(dir), "bin") && same(file, "agent")
+	return path.Base(path.Dir(dir)) == ".grok" && path.Base(dir) == "bin" && file == "agent"
 }
 
 // lookBin finds bin for client. When the first match is Grok's own agent launcher, the rest of
