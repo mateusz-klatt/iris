@@ -174,7 +174,7 @@ UPDATE HostToken SET denied_mismatch_ms=40 WHERE name='bound'`); err != nil {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := openDatabaseWithHostTokens(path, clock, "sqlite", true)
+	s, err := openDatabaseWithHostTokens(path, clock, "sqlite", path+hostTokenMarkerSuffix, true)
 	if err != nil {
 		t.Fatal(err)
 	}

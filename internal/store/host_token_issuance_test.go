@@ -116,7 +116,7 @@ func TestLegacyTokenIssuanceRequiresCompatibility(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	enforced, err := openDatabaseWithHostTokens(path, clock, "sqlite", true)
+	enforced, err := openDatabaseWithHostTokens(path, clock, "sqlite", path+hostTokenMarkerSuffix, true)
 	if err != nil {
 		t.Fatal(err)
 	}

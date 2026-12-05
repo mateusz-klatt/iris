@@ -22,18 +22,6 @@ func execStoppedHostTokenDB(t *testing.T, path, sqlText string) {
 	}
 }
 
-// A database opened through a different configured path has a marker beside each; the same
-// path is marked once.
-func TestHostTokenMarkerPathsCoverConfiguredAndResolved(t *testing.T) {
-	if got := hostTokenMarkerPaths("/srv/hub.db", "/srv/hub.db"); len(got) != 1 || got[0] != "/srv/hub.db"+hostTokenMarkerSuffix {
-		t.Fatalf("same path: %v", got)
-	}
-	got := hostTokenMarkerPaths("/srv/hub.db", "/data/primary.db")
-	if len(got) != 2 || got[0] != "/data/primary.db"+hostTokenMarkerSuffix || got[1] != "/srv/hub.db"+hostTokenMarkerSuffix {
-		t.Fatalf("configured and resolved: %v", got)
-	}
-}
-
 func stoppedHostTokenMode(t *testing.T, path string) string {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
@@ -65,7 +53,7 @@ INSERT INTO HostToken(name,digest,created_ms,revoked_ms) VALUES('legacy-retired'
 				}
 			}
 			// The exported entry point is what iris serve uses for --require-host-tokens.
-			s, err := OpenWithHostTokens(path, nil, source == "explicit requirement")
+			s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, source == "explicit requirement")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +90,7 @@ func TestHostTokenStartupRefusesBeforeRecovery(t *testing.T) {
 				}
 			}
 			before := readFileState(t, path)
-			if s, err := openDatabaseWithHostTokens(path, nil, "sqlite", true); err == nil {
+			if s, err := openDatabaseWithHostTokens(path, nil, "sqlite", path+hostTokenMarkerSuffix, true); err == nil {
 				_ = s.Close()
 				t.Fatal("enforcement accepted a forbidden credential")
 			} else if !strings.Contains(err.Error(), scenario.refusal) {
@@ -127,7 +115,7 @@ func TestHostTokenMarkerKeepsTheFloorAfterInterruptedCommitAndReplacement(t *tes
 	copyFile(t, path, backup)
 	before := readFileState(t, path)
 	driver := registerFaultDriver(&storageFault{discover: true})
-	if s, err := openDatabaseWithHostTokens(path, nil, driver, true); !errors.Is(err, errStorageFault) {
+	if s, err := openDatabaseWithHostTokens(path, nil, driver, path+hostTokenMarkerSuffix, true); !errors.Is(err, errStorageFault) {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -140,7 +128,7 @@ func TestHostTokenMarkerKeepsTheFloorAfterInterruptedCommitAndReplacement(t *tes
 		t.Fatalf("interrupted commit did not leave the enforcement floor: %v, %v", found, err)
 	}
 	copyFile(t, backup, path)
-	s, err := Open(path, nil)
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +179,7 @@ func TestCorruptHostTokenPolicyRefusesStartup(t *testing.T) {
 			path := liveHub(t)
 			scenario.seed(t, path)
 			before := readFileState(t, path)
-			if s, err := Open(path, nil); err == nil {
+			if s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false); err == nil {
 				_ = s.Close()
 				t.Fatal("opened with an invalid policy")
 			} else if !strings.Contains(err.Error(), scenario.want) {
@@ -219,7 +207,7 @@ func TestHostTokenMarkerReadFailureCannotRelaxTheFloor(t *testing.T) {
 	original := readHostTokenMarkerFile
 	t.Cleanup(func() { readHostTokenMarkerFile = original })
 	readHostTokenMarkerFile = func(string) ([]byte, error) { return nil, want }
-	if s, err := Open(path, nil); !errors.Is(err, want) {
+	if s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false); !errors.Is(err, want) {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -248,7 +236,7 @@ func TestHostTokenMarkerWriteFailureRollsBackStartup(t *testing.T) {
 			case "sync":
 				syncHostTokenMarkerFile = func(*os.File) error { return want }
 			}
-			if s, err := openDatabaseWithHostTokens(path, nil, "sqlite", true); !errors.Is(err, want) {
+			if s, err := openDatabaseWithHostTokens(path, nil, "sqlite", path+hostTokenMarkerSuffix, true); !errors.Is(err, want) {
 				if s != nil {
 					_ = s.Close()
 				}
@@ -291,7 +279,7 @@ func TestHostTokenStartupRollsBackOnPolicySQLFailure(t *testing.T) {
 	probe := filepath.Join(t.TempDir(), "probe.db")
 	copyFile(t, source, probe)
 	trace := &storageFault{discover: true}
-	if s, err := openDatabaseWithHostTokens(probe, nil, registerFaultDriver(trace), true); !errors.Is(err, errStorageFault) {
+	if s, err := openDatabaseWithHostTokens(probe, nil, registerFaultDriver(trace), probe+hostTokenMarkerSuffix, true); !errors.Is(err, errStorageFault) {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -306,7 +294,7 @@ func TestHostTokenStartupRollsBackOnPolicySQLFailure(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "faulty.db")
 		copyFile(t, source, path)
 		fault := registerFaultDriver(&storageFault{at: at + 1})
-		if s, err := openDatabaseWithHostTokens(path, nil, fault, true); !errors.Is(err, errStorageFault) {
+		if s, err := openDatabaseWithHostTokens(path, nil, fault, path+hostTokenMarkerSuffix, true); !errors.Is(err, errStorageFault) {
 			if s != nil {
 				_ = s.Close()
 			}

@@ -326,12 +326,13 @@ access and need no owner file.
 ### Enforcement and restore
 
 Enforce when the startup flag, the SQLite mode, or a private deployment
-enforcement marker requires it. The marker lives alongside the database as
-`<database>.host-tokens`, outside the SQLite backup: beside the configured path
-and, when that path is a symlink, also beside the file it resolves to. Any
-marker found requires enforcement, and an enforced start writes whichever is
-missing, so retargeting a database symlink to a compatibility backup does not
-drop enforcement. Either persisted record
+enforcement marker requires it. The marker belongs to the service's state, not
+to the database: `iris serve --host-token-marker <path>`, by default
+`host-tokens` beside the owner token file (`hub.token`), outside the SQLite
+backup. Because it does not follow the database path, retargeting the database
+file, or a directory symlink or junction above it, to a compatibility backup
+does not drop enforcement. Back it up and restore it with `hub.token`. Either
+persisted record
 is sufficient even without the flag. Before serving in enforced mode, record
 the requirement in both places, with an atomic write of the external marker.
 A corrupt or unreadable policy record stops startup. There is no compatibility

@@ -277,22 +277,29 @@ func newStreamID() string {
 	return raw[:8] + "-" + raw[8:12] + "-4" + raw[13:16] + "-a" + raw[17:20] + "-" + raw[20:]
 }
 
+// Open opens a store with no external enforcement marker. A persisted SQLite enforcement
+// policy still applies.
 func Open(filename string, clock Clock) (*Store, error) {
 	return openDatabase(filename, clock, "sqlite")
 }
 
-// OpenWithHostTokens opens a store with an explicit startup requirement for
-// host-bound credentials. A persisted enforcement policy applies in either case.
-func OpenWithHostTokens(filename string, clock Clock, requireHostTokens bool) (*Store, error) {
-	return openDatabaseWithHostTokens(filename, clock, "sqlite", requireHostTokens)
+// OpenWithHostTokens opens a store with an explicit startup requirement for host-bound
+// credentials and the deployment's enforcement marker at marker. The marker belongs to the
+// service's state, not to the database path, so retargeting the database (or a directory
+// above it) to a compatibility backup does not move it. A persisted enforcement policy
+// applies in either case.
+func OpenWithHostTokens(filename string, clock Clock, marker string, requireHostTokens bool) (*Store, error) {
+	return openDatabaseWithHostTokens(filename, clock, "sqlite", marker, requireHostTokens)
 }
 
 // openDatabase permits tests to wrap the real driver at its I/O boundary.
 func openDatabase(filename string, clock Clock, driverName string) (*Store, error) {
-	return openDatabaseWithHostTokens(filename, clock, driverName, false)
+	return openDatabaseWithHostTokens(filename, clock, driverName, "", false)
 }
 
-func openDatabaseWithHostTokens(filename string, clock Clock, driverName string, requireHostTokens bool) (*Store, error) {
+// openDatabaseWithHostTokens opens the store; markerPath, when not empty, is the external
+// enforcement marker, read before the database and published before an enforced COMMIT.
+func openDatabaseWithHostTokens(filename string, clock Clock, driverName, markerPath string, requireHostTokens bool) (*Store, error) {
 	startup := context.Background()
 	if clock == nil {
 		clock = systemClock{time.Now()}
@@ -305,22 +312,12 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 	if err != nil {
 		return nil, err
 	}
-	// The enforcement floor sits beside the configured path as well as beside the file it
-	// resolves to. A deployment that retargets a database symlink to a compatibility backup
-	// leaves the resolved file's marker behind; the configured path's marker still applies.
-	// resolveDatabasePath has already made filename absolute, so Abs cannot fail here.
-	configured, _ := filepath.Abs(filename)
-	markers := hostTokenMarkerPaths(configured, abs)
-	present := make(map[string]bool, len(markers))
 	marker := false
-	for _, path := range markers {
-		found, err := readHostTokenMarker(path)
-		if err != nil {
+	if markerPath != "" {
+		if marker, err = readHostTokenMarker(markerPath); err != nil {
 			unlockDatabase(lock)
 			return nil, err
 		}
-		present[path] = found
-		marker = marker || found
 	}
 	if err = createDatabaseFile(abs); err != nil {
 		unlockDatabase(lock)
@@ -366,14 +363,14 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName string,
 					return err
 				}
 			}
-			// Publish before COMMIT so an interrupted cutover keeps the floor. A marker found
-			// at only one of the paths is published at the other too.
-			for _, path := range markers {
-				if !present[path] {
-					if err := writeHostTokenMarker(path); err != nil {
-						return fmt.Errorf("publish host token enforcement marker: %w", err)
-					}
-				} else if err := syncPublishedHostTokenMarker(path, mode); err != nil {
+			// Publish before COMMIT so an interrupted cutover keeps the floor. Without a
+			// deployment marker the SQLite policy is the only record.
+			if markerPath != "" && !marker {
+				if err := writeHostTokenMarker(markerPath); err != nil {
+					return fmt.Errorf("publish host token enforcement marker: %w", err)
+				}
+			} else if markerPath != "" {
+				if err := syncPublishedHostTokenMarker(markerPath, mode); err != nil {
 					return fmt.Errorf("sync host token enforcement marker: %w", err)
 				}
 			}

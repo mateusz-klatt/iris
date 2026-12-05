@@ -66,7 +66,7 @@ func TestHostTokenMarkerWindowsFlushFailureRollsBackStartup(t *testing.T) {
 	original := syncHostTokenMarkerFile
 	t.Cleanup(func() { syncHostTokenMarkerFile = original })
 	syncHostTokenMarkerFile = func(*os.File) error { return want }
-	s, err := Open(path, nil)
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if s != nil {
 		_ = s.Close()
 	}
@@ -81,7 +81,7 @@ func TestHostTokenMarkerWindowsFlushFailureRollsBackStartup(t *testing.T) {
 	}
 
 	syncHostTokenMarkerFile = original
-	s, err = Open(path, nil)
+	s, err = OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestHostTokenMarkerWindowsFlushFailureRollsBackStartup(t *testing.T) {
 	}
 
 	syncHostTokenMarkerFile = func(*os.File) error { return want }
-	s, err = Open(path, nil)
+	s, err = OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if err != nil {
 		t.Fatalf("startup repeated the marker flush after SQLite committed enforcement: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestHostTokenMarkerWindowsRemovedBeforeFlushRollsBackStartup(t *testing.T) 
 		return data, nil
 	}
 
-	s, err := Open(path, nil)
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if s != nil {
 		_ = s.Close()
 	}

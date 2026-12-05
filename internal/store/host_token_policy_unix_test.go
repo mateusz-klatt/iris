@@ -10,58 +10,70 @@ import (
 	"time"
 )
 
-// A deployment that keeps its database behind a symlink and retargets it to a compatibility
-// backup must not lose enforcement: the marker beside the configured path still applies, and
-// the backup is enforced and marked on its first start.
-func TestHostTokenEnforcementSurvivesASymlinkRetargetedToACompatibilityBackup(t *testing.T) {
-	primary := liveHub(t)
-	dir := t.TempDir()
-	backup := filepath.Join(dir, "compatibility.db")
-	copyFile(t, primary, backup)
-	link := filepath.Join(dir, "hub.db")
-	if err := os.Symlink(primary, link); err != nil {
-		t.Fatal(err)
-	}
-	s, err := OpenWithHostTokens(link, nil, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, marker := range []string{link + hostTokenMarkerSuffix, primary + hostTokenMarkerSuffix} {
-		if found, err := readHostTokenMarker(marker); err != nil || !found {
-			t.Fatalf("enforced start left no marker at %s: %v, %v", marker, found, err)
-		}
-	}
+// The enforcement marker lives in the service's state, not beside the database. Retargeting a
+// database file symlink, or a directory symlink above it, to a compatibility backup therefore
+// keeps enforcement, and the backup is enforced on its first start.
+func TestHostTokenEnforcementSurvivesRetargetingTheDatabaseToACompatibilityBackup(t *testing.T) {
+	for _, link := range []string{"file", "directory"} {
+		t.Run(link, func(t *testing.T) {
+			state := t.TempDir()
+			marker := filepath.Join(state, "host-tokens")
+			primaryDir, backupDir := t.TempDir(), t.TempDir()
+			primary := filepath.Join(primaryDir, "hub.db")
+			copyFile(t, liveHub(t), primary)
+			backup := filepath.Join(backupDir, "hub.db")
+			copyFile(t, primary, backup)
 
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(backup, link); err != nil {
-		t.Fatal(err)
-	}
-	if mode := stoppedHostTokenMode(t, backup); mode != "compatibility" {
-		t.Fatalf("backup policy before the retarget: %s", mode)
-	}
-	s, err = OpenWithHostTokens(link, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !s.HostTokensEnforced() {
-		t.Fatal("retargeting the database symlink to a compatibility backup dropped enforcement")
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if mode := stoppedHostTokenMode(t, backup); mode != "enforced" {
-		t.Fatalf("backup policy after its first start: %s", mode)
-	}
-	if found, err := readHostTokenMarker(backup + hostTokenMarkerSuffix); err != nil || !found {
-		t.Fatalf("backup was not marked: %v, %v", found, err)
+			served := filepath.Join(t.TempDir(), "served")
+			target := func(file, dir string) string {
+				if link == "file" {
+					return file
+				}
+				return dir
+			}
+			database := served
+			if link == "directory" {
+				database = filepath.Join(served, "hub.db")
+			}
+			if err := os.Symlink(target(primary, primaryDir), served); err != nil {
+				t.Fatal(err)
+			}
+			s, err := OpenWithHostTokens(database, nil, marker, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if found, err := readHostTokenMarker(marker); err != nil || !found {
+				t.Fatalf("enforced start left no service marker: %v, %v", found, err)
+			}
+
+			if err := os.Remove(served); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target(backup, backupDir), served); err != nil {
+				t.Fatal(err)
+			}
+			if mode := stoppedHostTokenMode(t, backup); mode != "compatibility" {
+				t.Fatalf("backup policy before the retarget: %s", mode)
+			}
+			s, err = OpenWithHostTokens(database, nil, marker, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.HostTokensEnforced() {
+				t.Fatal("retargeting the database to a compatibility backup dropped enforcement")
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if mode := stoppedHostTokenMode(t, backup); mode != "enforced" {
+				t.Fatalf("backup policy after its first start: %s", mode)
+			}
+		})
 	}
 }
-
 func TestHostTokenMarkerDirectorySyncReportsMissingDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	if err := syncHostTokenMarkerDirectory(dir); !errors.Is(err, os.ErrNotExist) {
@@ -108,7 +120,7 @@ func testHostTokenMarkerDirectorySyncFailureRetainsFloorAndRetries(t *testing.T,
 	}
 
 	for _, require := range []bool{true, false} {
-		s, err := openDatabaseWithHostTokens(path, nil, "sqlite", require)
+		s, err := openDatabaseWithHostTokens(path, nil, "sqlite", path+hostTokenMarkerSuffix, require)
 		if s != nil {
 			_ = s.Close()
 		}
@@ -124,7 +136,7 @@ func testHostTokenMarkerDirectorySyncFailureRetainsFloorAndRetries(t *testing.T,
 	}
 
 	syncHostTokenMarkerDirectory = original
-	s, err := Open(path, nil)
+	s, err := OpenWithHostTokens(path, nil, path+hostTokenMarkerSuffix, false)
 	if err != nil {
 		t.Fatal(err)
 	}
