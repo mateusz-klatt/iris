@@ -271,7 +271,9 @@ func TestHostTokenMarkerEnforcedReadsTheDeploymentMarker(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	if on, err := HostTokenMarkerEnforced(filepath.Join("link", "..", "host-tokens")); !on || err != nil {
+	// Not filepath.Join, which would clean the ".." away before the call.
+	sep := string(filepath.Separator)
+	if on, err := HostTokenMarkerEnforced("link" + sep + ".." + sep + "host-tokens"); !on || err != nil {
 		t.Fatalf("a dot-dot after a linked directory read another file than startup reads: %v %v", on, err)
 	}
 }
