@@ -94,18 +94,24 @@ func agyMode(args []string) clientMode {
 	return mode
 }
 
-// Grok's options (Grok 1.0.77, its --help). Its parser is clap: long options with two dashes,
-// short ones with one that may be grouped, a value attached or as the next argument, and an
-// optional value taken only from a next argument that is not an option.
+// Grok's options: Grok 1.0.77's --help, joined by unified Grok Build 2.0.13's --help and the
+// --trust option that Grok 2.0.13's own hooks guide documents for granting folder trust at launch.
+// Its parser is clap: long options with two dashes, short ones with one that may be grouped, a
+// value attached or as the next argument, and an optional value taken only from a next argument
+// that is not an option.
 var (
-	grokBools    = set("always-approve", "continue", "debug", "disable-web-search", "fork-session", "fullscreen", "help", "include-partial-messages", "minimal", "no-alt-screen", "no-plan", "no-subagents", "oauth", "restore-code", "verbatim", "version")
-	grokValues   = set("add-dir", "agent", "agents", "allow", "allowed-tools", "allowedTools", "cwd", "debug-file", "deny", "disallowed-tools", "disallowedTools", "effort", "json-schema", "leader-socket", "max-turns", "model", "output-format", "permission-mode", "prompt-file", "prompt-json", "reasoning-effort", "ref", "rules", "sandbox", "session-id", "single", "system-prompt", "system-prompt-override", "tools", "worktree-ref")
+	grokBools    = set("always-approve", "continue", "debug", "disable-web-search", "fork-session", "fullscreen", "help", "include-partial-messages", "memory-flush", "minimal", "no-alt-screen", "no-memory", "no-plan", "no-subagents", "oauth", "restore-code", "trust", "verbatim", "version")
+	grokValues   = set("add-dir", "agent", "agents", "allow", "allowed-tools", "allowedTools", "cwd", "debug-file", "deny", "disallowed-tools", "disallowedTools", "effort", "json-schema", "leader-socket", "max-turns", "model", "output-format", "permission-mode", "prompt-file", "prompt-json", "reasoning-effort", "ref", "rules", "sandbox", "session-id", "single", "system-prompt", "system-prompt-file", "system-prompt-override", "tools", "worktree-ref")
 	grokOptional = set("resume", "worktree")
 	grokPrint    = set("single", "prompt-file", "prompt-json")
 	// grokCommands are Grok's subcommands. Usage is `[PROMPT] [COMMAND]`: a first positional
 	// argument that is none of them is the interactive session's prompt, and one after it is a
 	// subcommand.
 	grokCommands = set("agent", "clone", "completions", "dashboard", "disk-usage", "doctor", "du", "export", "help", "inspect", "leader", "login", "logout", "mcp", "memory", "models", "plugin", "sessions", "setup", "trace", "update", "usage", "v", "version", "worker", "worktree", "wrap")
+	// The subcommands only unified Grok Build 2.0.13 has (about, agent-host or ah, automations,
+	// bedrock, cloud, env, generate-rule or rule, persist, team, whoami) are left out on purpose.
+	// They start no agent session, so no hook reads their arguments, while Grok 1.0 reads the
+	// same word as an interactive session's prompt.
 )
 
 // grokMode reads Grok's arguments.

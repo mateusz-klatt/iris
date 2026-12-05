@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -161,6 +162,49 @@ var Binaries = map[string][]string{
 	Kimi:        {"kimi"},
 }
 
+// grokOwnAgent reports Grok's own agent launcher, .grok/bin/agent, which unified Grok Build
+// installs beside grok. Cursor's probe also tries the bare name agent, and finding Grok's launcher
+// there says nothing about Cursor: on a host without the Cursor CLI that launcher belongs to the
+// grok row. A cursor-agent or agent elsewhere that runs Grok is still reported as Cursor replaced.
+// A backslash separates folders only on Windows; elsewhere it is part of a name. Names compare
+// exactly, as Grok installs them: case sensitivity belongs to each volume, not to the OS, so
+// folding case could hide a genuine launcher on a case-sensitive one.
+func grokOwnAgent(goos, client, bin, p string) bool {
+	if client != Cursor || bin != "agent" {
+		return false
+	}
+	if goos == "windows" {
+		p = strings.ReplaceAll(p, "\\", "/")
+	}
+	dir, file := path.Split(path.Clean(p))
+	dir = path.Clean(dir)
+	if goos == "windows" {
+		// Windows finds agent through PATHEXT, so the launcher is agent.exe or another extension.
+		file = strings.TrimSuffix(file, path.Ext(file))
+	}
+	return path.Base(path.Dir(dir)) == ".grok" && path.Base(dir) == "bin" && file == "agent"
+}
+
+// lookBin finds bin for client. When the first match is Grok's own agent launcher, the rest of
+// PATH is searched for another agent, as a genuine Cursor launcher may sit later on PATH.
+func lookBin(goos, client, bin string, look func(string) (string, error), getenv func(string) string) (string, error) {
+	p, err := look(bin)
+	if err != nil || p == "" || !grokOwnAgent(goos, client, bin, p) {
+		return p, err
+	}
+	for _, dir := range filepath.SplitList(getenv("PATH")) {
+		// A relative PATH entry names a folder under whatever the current directory is, which
+		// exec.LookPath refuses for a bare name too.
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if q, err := look(filepath.Join(dir, bin)); err == nil && q != "" && !grokOwnAgent(goos, client, bin, q) {
+			return q, nil
+		}
+	}
+	return "", errors.New("only Grok's own agent launcher")
+}
+
 // Detect returns clients whose binary LookPath can see.
 func Detect(look func(string) (string, error)) []string {
 	if look == nil {
@@ -169,7 +213,7 @@ func Detect(look func(string) (string, error)) []string {
 	var found []string
 	for _, name := range Names {
 		for _, bin := range Binaries[name] {
-			if p, err := look(bin); err == nil && p != "" {
+			if p, err := lookBin(runtime.GOOS, name, bin, look, os.Getenv); err == nil && p != "" {
 				found = append(found, name)
 				break
 			}
@@ -186,7 +230,7 @@ func (l Layout) Binary(client string) (string, error) {
 	}
 	var last error
 	for _, bin := range Binaries[client] {
-		p, err := look(bin)
+		p, err := lookBin(l.goos(), client, bin, look, l.getenv)
 		if err == nil && p != "" {
 			return p, nil
 		}

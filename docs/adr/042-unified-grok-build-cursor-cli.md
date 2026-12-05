@@ -496,3 +496,53 @@ Run against a scratch hub (`iris serve --listen 127.0.0.1:0`; bound-port handlin
     capability matrix, Known gaps), `docs/research/clients/cursor.md`,
     `docs/research/clients/grok.md` and `docs/status.md` ([ADR 041](041-criteria-for-1.0.md)
     criterion 6).
+
+## Amendment (2026-12-05): what the macOS captures showed
+
+These captures were taken on macOS against a scratch hub with Grok 2.0.13 [unified]. They are in
+`internal/hook/testdata/grok/unified-2.0/`, whose README records the details. Implementation PR 1
+follows them. The Linux and Windows captures come later, and they add fixtures without changing
+these decisions unless they contradict them.
+
+- **Process tree.** No shared or long-lived daemon serves hooks and MCP servers. Each one is a
+  child of a per-session Node agent-host daemon,
+  `~/.grok/runtime/<hash>/node/bin/node … xai-grok-agent-host.cjs`. That daemon runs under a
+  `/bin/sh` supervisor, which the launched TUI or headless process starts. The launched process
+  runs `.grok/downloads/agent-host-<ver>-<os>-<arch>`, whatever its `argv[0]`. Item 3 therefore
+  becomes:
+  - `internal/proc` recognises `.grok/bin/agent-host` and `.grok/downloads/agent-host-*` as Grok.
+  - Under the launch names `agent`, `cursor-agent` and `agent-host`, the executable is checked
+    before the name, so `cursor-agent` running agent-host is `grok`. Under any other name, such
+    as a Windows image name, only an unresolved agent-host path counts. Grok 1.0's
+    `grok-<ver>` download still needs its alias, as before.
+  - The Node daemon and its supervisor are not clients. The walk passes through them to the
+    launched process, which is what the hooks already register as the client process, so hooks
+    and the MCP server agree on one process.
+  - `isGrokProcess` needs no change, because the walk now titles that process `grok`.
+- **MCP environment.** Grok 2.0.13 starts stdio MCP servers with a scrubbed environment: no
+  `GROK_SESSION_ID` and no `IRIS_*`. Hooks still receive both. Consequences:
+  - Under Grok 2.0, `iris mcp --client grok` binds from process evidence, not from the session
+    variable.
+  - An `IRIS_HUB_URL` override reaches hooks but not the MCP server. That sent a capture
+    session's MCP server to the default hub. Issue #579 tracks it, and captures must not rely
+    on environment overrides for the MCP server.
+- **Launch modes.** `grokMode` takes the 2.0.13 options and subcommands, plus the `--trust` option
+  that Grok's hooks guide documents. Before this, Iris 0.9.9 read `--trust` as an unknown argument
+  and never asked to wake the session.
+- **Payloads.**
+  - Unchanged: the camelCase and snake_case pairing. Shell calls are `run_terminal_command`, and
+    MCP tools are `<server>__<tool>`.
+  - New: `GetDynamicTools`, which fetches an MCP tool's schema, is a non-writing tool.
+  - Stop fires twice per session, with `reason` `end_turn` then `shutdown`, and then
+    `SessionEnd` follows.
+- **Cross-loaded Claude hooks.**
+  - Claude hooks that Grok loads already stop at `cross-load: ran in a session of grok`.
+    `foreignRunner` now names Grok next to Cursor, and doctor explains the observation.
+  - The deny-precedence check in item 3 of the paid-turn list is still unmeasured.
+- **The Cursor CLI left the fleet.**
+  - On 2026-12-05 the owner removed the Cursor CLI, including `~/.local/bin/cursor-agent`, from
+    every fleet host. Fleet hosts now launch Grok only as `grok` or `agent`.
+  - Iris still recognises `cursor-agent` for hosts outside the fleet, which is consistent with
+    decision 5.
+  - Doctor's Cursor probe no longer counts Grok's own `.grok/bin/agent` launcher. On such a
+    host Cursor is not installed, and that launcher belongs to the grok row.

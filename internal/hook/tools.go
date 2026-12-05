@@ -51,6 +51,11 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 			return ClassRead, false
 		case "search_tool":
 			return ClassOther, false
+		// Unified Grok Build 2.0.13 calls GetDynamicTools before an MCP tool's first use. Its input
+		// names the server and tool, and its response is that tool's schema
+		// (testdata/grok/unified-2.0/PreToolUse-GetDynamicTools.json), so it writes nothing.
+		case "getdynamictools":
+			return ClassOther, false
 		}
 		// Grok uses server__tool for MCP dispatch, as shown by iris__send in
 		// testdata/grok/PostToolUse-iris__send.json and the catalog in PostToolUse-search_tool.json.

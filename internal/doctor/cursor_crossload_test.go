@@ -74,3 +74,36 @@ func TestBundleClassifiesClientMismatchWithoutItsDetails(t *testing.T) {
 		t.Fatalf("%q became %q", text, got)
 	}
 }
+
+func TestDoctorWarnsWhenGrokCrossLoadsClaude(t *testing.T) {
+	for _, tc := range []struct {
+		observation string
+		warning     bool
+	}{
+		{observation: "cross-load: ran in a session of grok", warning: true},
+		{observation: "cross-load: ran in a session of cursor"},
+	} {
+		t.Run(tc.observation, func(t *testing.T) {
+			now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+			token := filepath.Join(t.TempDir(), "hub.token")
+			line := fmt.Sprintf(`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n", now.Add(-time.Hour).Format(time.RFC3339), tc.observation)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(token), "hook-observed.log"), []byte(line), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			res := Result{HubUp: true, TokenOK: true, Report: Report{Clients: []ClientReport{{Client: integrate.Claude, Status: StatusOK}}}}
+			if err := applyFailures(&res, token, now); err != nil {
+				t.Fatal(err)
+			}
+			row := res.Report.Clients[0]
+			if row.Status != StatusOK || !strings.Contains(row.Detail, tc.observation+" (1)") {
+				t.Fatalf("%+v", row)
+			}
+			text := res.Format()
+			for _, message := range []string{"Grok ran Claude Code hooks", "cannot prevent Grok from launching them"} {
+				if strings.Contains(text, message) != tc.warning {
+					t.Errorf("warning %q present = %v, want %v:\n%s", message, !tc.warning, tc.warning, text)
+				}
+			}
+		})
+	}
+}
