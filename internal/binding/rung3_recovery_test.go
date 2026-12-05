@@ -383,6 +383,29 @@ func TestRung3ResolverRestartRequiresLocalProcessTuple(t *testing.T) {
 	f.requireReattach(t, 1, http.StatusOK)
 }
 
+// The refresh path matches the heartbeat path above: when the hub refuses the cached Execution
+// on bind and recovery finds no process tuple, the binding is dropped for D9, so the next call
+// does not bind that Execution again from the cache.
+func TestRung3RefreshWithoutLocalProcessTupleDropsBinding(t *testing.T) {
+	f := newRung3RecoveryFixture(t, true)
+	f.hub.restart(t)
+	start := f.ancestor.StartMS
+	f.ancestor.StartMS = 0
+	if _, err := f.resolver.Resolve(t.Context(), ""); !IsCode(err, "lost") || !f.resolver.Lost() || f.resolver.bound.ExecutionID != "" {
+		t.Fatalf("a refused refresh without a process tuple kept the cached binding: %v, binding=%+v", err, f.resolver.bound)
+	}
+	if len(f.requests) != 1 {
+		t.Fatalf("refresh without a process tuple = %+v, want the bind alone", f.requests)
+	}
+	f.requireBind(t, 0, http.StatusConflict)
+
+	f.ancestor.StartMS = start
+	f.requests = nil
+	if current, err := f.resolver.Resolve(t.Context(), ""); err != nil || current.ExecutionID != f.selection.ExecutionID || !current.HookSeen || f.resolver.Lost() {
+		t.Fatalf("D9 did not recover once the tuple returned: %v, binding=%+v", err, current)
+	}
+}
+
 func TestRung3HooklessLostRenewDropsBinding(t *testing.T) {
 	h := newLiveHub(t)
 	client := h.client()

@@ -1255,9 +1255,10 @@ the name, host ID and new token. The host ID is case-sensitive and follows the
 bearer must match explicit host selectors. A mismatched host returns `401 unauthorized` with
 `details.reason:"host_mismatch"`. An unavailable acting Execution returns `401 unauthorized` with
 `details.reason:"execution_unavailable"`. A legacy credential is told `lost` for a missing
-Execution instead, so Iris clients treat this reason as `lost` for the Execution they hold: they
-drop it, never bind it again, and bind afresh. Every other `unauthorized` reason is a credential
-failure that does not re-register.
+Execution instead. So when the MCP server's binding refreshes (`POST /v1/bind` naming its
+Execution) or heartbeats the Execution it holds, it reads this reason as `lost`: it drops that
+Execution, never binds it again, and recovers as after any loss. Hooks only fail open on it.
+Every other `unauthorized` reason is a credential failure that does not re-register.
 
 During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and returns
 `{"name":"workstation","token":"..."}` for a legacy named credential. The random 256-bit token

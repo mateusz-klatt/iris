@@ -504,6 +504,10 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 			b, err := r.reattachRung3Held(ctx, original, before)
 			if err == nil {
 				r.keepHeld(b)
+			} else if IsCode(err, "lost") {
+				// As renew does: the hub refused the cached Execution and recovery found no
+				// successor, so the next call must not bind that Execution again from the cache.
+				r.dropHeld(original)
 			}
 			return b, err
 		}
