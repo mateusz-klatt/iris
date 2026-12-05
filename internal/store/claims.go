@@ -109,6 +109,46 @@ func (t *transaction) claims(repo string) ([]map[string]any, error) {
 	return out, nil
 }
 
+// ownClaimsElsewhere appends the calling session's live claims in other repositories, such as a
+// submodule or another project's checkout it edits (ADR 033). Its claims tool otherwise showed
+// only its own repository, and missed the claims a commit there is refused for (#570). Each one
+// names its repository_id.
+func (t *transaction) ownClaimsElsewhere(out []map[string]any, execution, repo string) ([]map[string]any, error) {
+	rows, err := t.rows("SELECT DISTINCT repository_id FROM Claim WHERE execution_id=? AND repository_id<>? AND revoked_ms IS NULL ORDER BY repository_id", execution, repo)
+	if err != nil {
+		return nil, err
+	}
+	var others []string
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		others = append(others, id)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range others {
+		scope, err := t.claimScope(other)
+		if err != nil {
+			return nil, err
+		}
+		cs, err := t.claimRows(other)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cs {
+			if c.Execution == execution {
+				listed := c.listed(scope)
+				listed["repository_id"] = other
+				out = append(out, listed)
+			}
+		}
+	}
+	return out, nil
+}
+
 // refuseControl keeps control characters out of claims, the paths an agent names.
 // A claim path reaches other models in context, and a newline in it could start a
 // line that reads as Iris's own. Paths that git reports are not refused here, so a

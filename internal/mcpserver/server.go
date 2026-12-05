@@ -129,7 +129,7 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"invite_claim_delegate", "Invite a live delegate Execution in this opted-in repository. Keep the release credential private and pass only the invitation to the intended delegate through trusted runner input.", map[string]string{"delegate_execution_id": "string"}, nil, []string{"delegate_execution_id"}, writes(false, false)},
 		{"accept_claim_parent", "Accept a hub-issued invitation for this Execution. The direct parent may then release your automatic claims in repositories with worktree scope.", map[string]string{"token": "string"}, nil, []string{"token"}, writes(false, true)},
 		{"release_delegate_claims", "Release an accepted delegate's automatic claims in opted-in repositories. Use the release credential returned by invite_claim_delegate.", map[string]string{"delegate_execution_id": "string", "token": "string"}, nil, []string{"delegate_execution_id", "token"}, writes(true, true)},
-		{"claims", "List live claims in this repository.", nil, nil, nil, reads},
+		{"claims", "List live claims in this repository, and your own in other repositories with their repository_id.", nil, nil, nil, reads},
 		{"watch_ticket", "Get a short-lived single-use attention socket ticket.", nil, nil, nil, writes(false, false)},
 	}
 	for _, spec := range specs {
