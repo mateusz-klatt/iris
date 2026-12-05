@@ -314,11 +314,11 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	marker := false
 	if markerPath != "" {
-		// The marker path is made absolute (Windows publishes through \\?\) and its owner-only
-		// directory created, so a relative path or a token directory that does not exist yet
-		// cannot fail the first enforced start.
-		markerPath, err = resolveDatabasePath(markerPath, filepath.Abs, filepath.EvalSymlinks)
-		if err == nil {
+		// The marker path is made absolute, because Windows publishes through \\?\. Its final
+		// component is not resolved: readHostTokenMarker must see a symlink in its place and
+		// refuse it. Its directory must already exist with the service's own permissions;
+		// iris serve sets up the token file, and with it the default directory, first.
+		if markerPath, err = filepath.Abs(markerPath); err == nil {
 			marker, err = readHostTokenMarker(markerPath)
 		}
 		if err != nil {

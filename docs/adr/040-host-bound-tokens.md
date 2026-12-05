@@ -336,7 +336,10 @@ limit: the marker defaults beside the token file, so if `--db` and
 `--token-file` share a directory symlink or junction that an operator retargets
 to a pre-enforcement backup, enforcement can drop. With enforcement on, place
 `--host-token-marker` outside any retargetable directory. A relative marker path
-is made absolute and its owner-only directory is created at startup. Either
+is made absolute; its final component is not resolved, so a symlink in the
+marker's place is refused. `iris serve` creates a missing marker directory and
+restricts it to the service account; an existing directory keeps its own
+permissions. Either
 persisted record
 is sufficient even without the flag. Before serving in enforced mode, record
 the requirement in both places, with an atomic write of the external marker.

@@ -138,6 +138,9 @@ func run(args []string) error {
 			return err
 		}
 	}
+	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
+		return err
+	}
 	s, err := store.OpenWithHostTokens(cfg.Database, nil, *hostTokenMarker, *requireHostTokens)
 	if err != nil {
 		return err
@@ -206,6 +209,21 @@ func run(args []string) error {
 // their real port), plus the configured hostname with the bound port when
 // --listen named a non-empty host distinct from the bound IP (for example
 // --listen iris.lan:7878 or --listen iris.lan:0 with TLS).
+// privateMarkerDirectory makes sure the host-token enforcement marker's directory exists before
+// the store may publish into it (ADR 040). One that already exists keeps its permissions: it
+// is the operator's, often the token's own directory. One created here is restricted to the
+// service account, so on Windows another principal with inherited rights on a shared parent
+// cannot delete the marker.
+func privateMarkerDirectory(dir string) error {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return config.OwnerOnly(dir)
+}
+
 func listenAllowedHosts(configured, bound string) []string {
 	allowed := []string{bound}
 	origHost, _, origErr := net.SplitHostPort(configured)

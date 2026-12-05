@@ -74,6 +74,25 @@ func TestHostTokenEnforcementSurvivesRetargetingTheDatabaseToACompatibilityBacku
 		})
 	}
 }
+
+// A symlink in the marker's place is not a marker, even when it points at a valid one: the
+// path is made absolute without resolving its final component, so startup refuses it.
+func TestHostTokenMarkerLeafSymlinkIsRefused(t *testing.T) {
+	path := liveHub(t)
+	state := t.TempDir()
+	real := filepath.Join(state, "real")
+	if err := writeHostTokenMarker(real); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(state, "host-tokens")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := OpenWithHostTokens(path, nil, link, false); err == nil {
+		_ = s.Close()
+		t.Fatal("a symlinked marker was accepted")
+	}
+}
 func TestHostTokenMarkerDirectorySyncReportsMissingDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	if err := syncHostTokenMarkerDirectory(dir); !errors.Is(err, os.ErrNotExist) {
