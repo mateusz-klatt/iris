@@ -2,10 +2,12 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,5 +86,45 @@ func TestPrepareRestoreRehearsalPreservesTheExistingMarkerState(t *testing.T) {
 				t.Fatalf("prepared scratch policy: %+v, %v", policy, err)
 			}
 		})
+	}
+}
+
+// Inspection reads the snapshot or refuses it; a snapshot it cannot read is never taken for an
+// unmarked or compatibility one.
+func TestInspectRestorePolicyRefusesWhatItCannotRead(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := InspectRestorePolicy(cancelled, liveHub(t), false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled inspection: %v", err)
+	}
+	for name, setup := range map[string]string{
+		"unversioned schema objects":  "CREATE TABLE Execution(id TEXT)",
+		"versioned file with no Meta": "PRAGMA user_version=20",
+	} {
+		path := filepath.Join(t.TempDir(), "snapshot.db")
+		execStoppedHostTokenDB(t, path, setup)
+		if policy, err := InspectRestorePolicy(t.Context(), path, true); err == nil {
+			t.Fatalf("%s inspected as %+v", name, policy)
+		}
+	}
+	// A marker table that cannot be read leaves the marker unknown, not absent.
+	marker := liveHub(t)
+	execStoppedHostTokenDB(t, marker, "DROP TABLE RestoreMarker; PRAGMA writable_schema=ON; INSERT INTO sqlite_schema VALUES('table','RestoreMarker','RestoreMarker',0,'CREATE VIRTUAL TABLE RestoreMarker USING unknown_module()')")
+	if _, err := InspectRestorePolicy(t.Context(), marker, false); err == nil || !strings.Contains(err.Error(), "unknown_module") {
+		t.Fatalf("an unreadable marker: %v", err)
+	}
+	policy := liveHub(t)
+	execStoppedHostTokenDB(t, policy, "DELETE FROM HostTokenPolicy")
+	if _, err := InspectRestorePolicy(t.Context(), policy, false); err == nil || !strings.Contains(err.Error(), "host token policy") {
+		t.Fatalf("a snapshot without its host-token policy: %v", err)
+	}
+}
+
+func TestInspectRestorePolicyReadsARelativePath(t *testing.T) {
+	path := liveHub(t)
+	t.Chdir(filepath.Dir(path))
+	policy, err := InspectRestorePolicy(t.Context(), filepath.Base(path), false)
+	if err != nil || policy.Stream == "" || policy.Marked {
+		t.Fatalf("relative snapshot: %+v, %v", policy, err)
 	}
 }

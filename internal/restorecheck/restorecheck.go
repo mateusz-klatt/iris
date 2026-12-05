@@ -223,11 +223,8 @@ type session struct {
 
 // activeSessions counts every active Execution and samples one eligible for enrollment.
 func activeSessions(ctx context.Context, path string) (int, *session, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return 0, nil, fmt.Errorf("read the copy: %w", err)
-	}
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?mode=ro&immutable=1"
+	// A relative path stays relative in the URI, which SQLite resolves as the operating system would.
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() + "?mode=ro&immutable=1"
 	db, _ := sql.Open("sqlite", dsn) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
 	var n int

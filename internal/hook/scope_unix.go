@@ -168,13 +168,6 @@ func worktreeKey(repo gitinfo.Repo) string {
 	return repo.Worktree
 }
 
-func (r Runner) getenv(key string) string {
-	if r.Getenv == nil {
-		return ""
-	}
-	return r.Getenv(key)
-}
-
 func (r Runner) scopeMemory() (scopeMemory, bool) {
 	m, ok := r.memory().(scopeMemory)
 	return m, ok
@@ -189,10 +182,11 @@ func (r Runner) learnScope(capabilities []string) {
 
 // gitOverride is whether the hook's environment points git at another repository or index than
 // the one gitinfo found. Then the reads of a reduced snapshot would not be of that index, so the
-// reconcile stays full.
+// reconcile stays full. Only reducedDue asks, after scopeMemory found a memory, and the hook's
+// memory comes from its environment, so Getenv is set here.
 func (r Runner) gitOverride() bool {
 	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
-		if r.getenv(key) != "" {
+		if r.Getenv(key) != "" {
 			return true
 		}
 	}

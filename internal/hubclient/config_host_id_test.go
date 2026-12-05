@@ -191,3 +191,37 @@ func TestConfigUpdatePreservesExistingSettingsWhenRenameFails(t *testing.T) {
 		t.Fatalf("failed update changed existing settings: %q, %v", host, err)
 	}
 }
+
+func TestClientEffectiveHostFollowsItsProfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"host_id":"enrolled-desk"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	enrolled := (EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}).Load()
+	host, err := (&Client{Config: enrolled}).EffectiveHost(func() (string, error) {
+		t.Fatal("an enrolled profile asked the OS for a hostname")
+		return "", nil
+	})
+	if err != nil || host != "enrolled-desk" {
+		t.Fatalf("enrolled client host = %q, %v", host, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"host_id":"bad host"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invalid := (EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}).Load()
+	if host, err := (&Client{Config: invalid}).EffectiveHost(func() (string, error) { return "os-host", nil }); host != "" || !errors.Is(err, ErrInvalidHostID) {
+		t.Fatalf("invalid profile host = %q, %v; it must refuse, not fall back", host, err)
+	}
+
+	// A transport configuration without a profile, or no client at all, keeps the OS hostname.
+	for name, c := range map[string]*Client{"plain": {Config: EnvConfig{}}, "nil": nil} {
+		if host, err := c.EffectiveHost(func() (string, error) { return "os-host", nil }); err != nil || host != "os-host" {
+			t.Fatalf("%s client host = %q, %v", name, host, err)
+		}
+	}
+	want, wantErr := os.Hostname()
+	if got, err := (*Client)(nil).EffectiveHost(nil); got != want || (err == nil) != (wantErr == nil) {
+		t.Fatalf("default host = %q, %v, want %q, %v", got, err, want, wantErr)
+	}
+}

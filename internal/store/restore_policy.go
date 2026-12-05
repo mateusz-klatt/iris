@@ -27,24 +27,19 @@ type RestorePolicy struct {
 // destination requirement. Deployment sidecars belong to the destination.
 func InspectRestorePolicy(ctx context.Context, filename string, requireHostTokens bool) (RestorePolicy, error) {
 	var policy RestorePolicy
-	abs, err := filepath.Abs(filename)
-	if err != nil {
-		return policy, err
-	}
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?mode=ro&immutable=1&_pragma=query_only(ON)"
-	db, err := openSQLite("sqlite", dsn, 1)
-	if err != nil {
-		return policy, err
-	}
+	// A relative name stays relative in the URI, which SQLite resolves as the operating system
+	// would.
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(filename)}).EscapedPath() + "?mode=ro&immutable=1&_pragma=query_only(ON)"
+	db, _ := sql.Open("sqlite", dsn) // sql.Open only records the name of a registered driver
 	defer func() { _ = db.Close() }()
-	if err := checkStartupSchema(ctx, db); err != nil {
-		return policy, err
-	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return policy, err
 	}
 	defer func() { _ = conn.Close() }()
+	if err := checkStartupSchema(ctx, conn); err != nil {
+		return policy, err
+	}
 	tx := &transaction{conn: conn, ctx: ctx}
 	var version int
 	var markerTable bool
