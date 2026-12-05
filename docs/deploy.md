@@ -486,6 +486,11 @@ snapshot's saved policy applies.
 - On an enforced restore, run the check on the copy you prepared with
   `iris admin mark-restored --require-host-tokens`, and pass the destination's flag or marker. A
   clean run is the gate for the cutover.
+- The check knows only the policy you name and the snapshot's own. Pass the destination's real
+  setting. The check does not inspect the destination's service, or whether its marker is
+  published there.
+- Like the restore itself, it checks the database file alone. A `-wal` or `-journal` file beside a
+  copy is not part of what goes into place.
 
 An enforced rehearsal revokes the copied credentials in scratch, then starts an enforced hub. Its
 own owner bearer only reads status, and the check confirms that the hub refuses that bearer for a

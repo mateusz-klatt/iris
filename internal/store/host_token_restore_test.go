@@ -262,4 +262,16 @@ func TestHostTokenMarkerEnforcedReadsTheDeploymentMarker(t *testing.T) {
 	if !ValidHostID("east") || ValidHostID("operator") || ValidHostID("a/b") {
 		t.Fatal("ValidHostID does not follow the enrollment rule")
 	}
+	// Startup makes the path absolute before reading it, so ".." is lexical there: a path through
+	// a linked directory names the marker beside it, not the one beside the link's target.
+	target := filepath.Join(dir, "target", "inner")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if on, err := HostTokenMarkerEnforced(filepath.Join("link", "..", "host-tokens")); !on || err != nil {
+		t.Fatalf("a dot-dot after a linked directory read another file than startup reads: %v %v", on, err)
+	}
 }
