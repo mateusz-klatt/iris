@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "ค้นหาผู้รับ",
     noRecipientResults: "ไม่มีเอเจนต์ที่ใช้งานอยู่ตรงกับการค้นหานี้",
     clearRecipients: "ล้างการเลือก",
+    selectedCount: "เลือกผู้รับ {{count}} ราย (สูงสุด {{maximum}} ราย)",
   },
   markdown: {
     codeBlock: "บล็อกโค้ด",

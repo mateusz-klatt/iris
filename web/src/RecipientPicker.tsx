@@ -2,11 +2,12 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Agent } from "./api";
 
-export function RecipientPicker({ agents, selected, onChange, allowHuman = true, scopes = {} }: {
+export function RecipientPicker({ agents, selected, onChange, allowHuman = true, scopes = {}, describedBy }: {
   agents: Agent[];
   selected: string[];
   onChange: (ids: string[]) => void;
   allowHuman?: boolean;
+  describedBy?: string;
   /** Labels by repository id for agents whose record is not a project, such as a host's context
    * of sessions outside git (ADR 034). */
   scopes?: Record<string, string>;
@@ -21,7 +22,7 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
   const choices = [...(allowHuman ? [{ id: "human", name: "human", client: "human", host: "", repository_id: "" }] : []), ...listed];
   const matches = choices.filter((agent) => `${agent.name} ${agent.client} ${agent.host}`.toLowerCase().includes(query.toLowerCase().trim()));
   const missing = selected.filter((id) => !choices.some((agent) => agent.id === id));
-  return <fieldset className="recipient-picker">
+  return <fieldset className="recipient-picker" aria-describedby={describedBy}>
     <legend>{t("operator.recipients")}</legend>
     <label htmlFor={search}>{t("compose.recipientSearch")}</label>
     <input id={search} name="recipient_search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} />

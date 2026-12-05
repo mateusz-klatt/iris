@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Găsește destinatari",
     noRecipientResults: "Niciun agent activ nu corespunde acestei căutări.",
     clearRecipients: "Șterge selecția",
+    selectedCount: "S-au selectat {{count}} (maximum {{maximum}})",
   },
   markdown: {
     codeBlock: "Bloc de cod",

@@ -242,6 +242,7 @@ const resources = {
         recipientSearch: "Find recipients",
         noRecipientResults: "No active agents match this search.",
         clearRecipients: "Clear selection",
+        selectedCount: "Selected {{count}} (maximum {{maximum}})",
       },
       markdown: {
         codeBlock: "Code block",

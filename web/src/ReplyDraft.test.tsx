@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { StrictMode } from "react";
@@ -74,6 +74,70 @@ async function openThread(
 
 // Gap review A14: a live refresh must not take the reply from under the operator.
 describe("console reply draft", () => {
+  it("counts parsed addresses before review and preserves the reply while correcting the limit", async () => {
+    const user = userEvent.setup({ delay: null });
+    const sent: unknown[] = [];
+    server.use(
+      http.post("*/v1/ui/messages", async ({ request }) => {
+        sent.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    serveThread(threadDetail.messages);
+    const detail = await openThread(watched().connect);
+    const to = detail.getByRole("textbox", { name: "Recipients" });
+    const subject = detail.getByRole("textbox", { name: "Subject" });
+    const body = detail.getByRole("textbox", { name: "Message" });
+    fireEvent.change(subject, { target: { value: "Release handoff" } });
+    await user.type(body, "The new build is ready.");
+
+    fireEvent.change(to, { target: { value: " , ,  " } });
+    const review = detail.getByRole("button", { name: "Review" });
+    expect(to).toHaveAccessibleDescription("Selected 0 (maximum 100)");
+    expect(review).toBeDisabled();
+    fireEvent.submit(review.closest("form")!);
+    expect(detail.queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+
+    const addresses = ["repo:atlas", "human:rp_atlas", ...Array.from({ length: 98 }, (_, index) => `agent-${index + 1}`)];
+    fireEvent.change(to, { target: { value: "  , repo:atlas , " } });
+    expect(to).toHaveAccessibleDescription("Selected 1 (maximum 100)");
+    await user.click(review);
+    expect(detail.getByRole("button", { name: "Reply" })).toBeEnabled();
+
+    const atLimit = ` , ${addresses.join(" , ")} , , `;
+    fireEvent.change(to, { target: { value: atLimit } });
+    expect(to).toHaveAccessibleDescription("Selected 100 (maximum 100)");
+    await user.click(detail.getByRole("button", { name: "Review" }));
+    expect(detail.getByRole("button", { name: "Reply" })).toBeEnabled();
+
+    const overLimit = `${atLimit} repo:atlas`;
+    fireEvent.change(to, { target: { value: overLimit } });
+    const count = detail.getByText("Selected 101 (maximum 100)");
+    expect(count).toHaveAttribute("aria-live", "polite");
+    expect(count).toHaveAttribute("aria-atomic", "true");
+    const changedSelection = `${overLimit}, human:rp_atlas`;
+    fireEvent.change(to, { target: { value: changedSelection } });
+    expect(detail.getByText("Selected 102 (maximum 100)")).toBe(count);
+    expect(to).toHaveAccessibleDescription("Selected 102 (maximum 100)");
+    expect(detail.getByRole("button", { name: "Review" })).toBeDisabled();
+    fireEvent.submit(to.closest("form")!);
+    expect(detail.queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+    expect(to).toHaveValue(changedSelection);
+    expect(subject).toHaveValue("Release handoff");
+    expect(body).toHaveValue("The new build is ready.");
+    expect(sent).toHaveLength(0);
+
+    fireEvent.change(to, { target: { value: atLimit } });
+    await reviewAndSend(user, detail, "Reply");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      to: addresses,
+      reply_to: "ms_root",
+      subject: "Release handoff",
+      body: "The new build is ready.",
+    });
+  });
+
   it("keeps what the operator typed when an unrelated event refreshes the thread", async () => {
     const user = userEvent.setup({ delay: null });
     const thread = serveThread(threadDetail.messages);

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Tafuta wapokeaji",
     noRecipientResults: "Hakuna wakala anayetumika anayelingana na utafutaji huu.",
     clearRecipients: "Futa chaguo",
+    selectedCount: "Umechagua {{count}} (kiwango cha juu ni {{maximum}})",
   },
   markdown: {
     codeBlock: "Kizuizi cha msimbo",

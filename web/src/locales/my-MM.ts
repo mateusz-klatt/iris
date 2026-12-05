@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "လက်ခံသူများ ရှာရန်",
     noRecipientResults: "ဤရှာဖွေမှုနှင့် ကိုက်ညီသော အသုံးပြုနေသည့် အေးဂျင့် မရှိပါ။",
     clearRecipients: "ရွေးချယ်မှု ရှင်းရန်",
+    selectedCount: "လက်ခံသူ {{count}} ဦး ရွေးထားသည် (အများဆုံး {{maximum}} ဦး)",
   },
   markdown: {
     codeBlock: "ကုဒ်ဘလော့ခ်",

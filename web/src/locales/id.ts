@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Temukan penerima",
     noRecipientResults: "Tidak ada agen aktif yang cocok dengan pencarian ini.",
     clearRecipients: "Hapus pilihan",
+    selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
   },
   markdown: {
     codeBlock: "Blok kode",

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "یافتن گیرندگان",
     noRecipientResults: "هیچ عامل فعالی با این جست‌وجو مطابقت ندارد.",
     clearRecipients: "پاک کردن انتخاب",
+    selectedCount: "{{count}} گیرنده انتخاب شد (حداکثر {{maximum}})",
   },
   markdown: {
     codeBlock: "بلوک کد",
