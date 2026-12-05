@@ -191,22 +191,39 @@ func TestBoundMonitorCursorHonorsTheSelectedGeneration(t *testing.T) {
 }
 
 // In compatibility mode an owner or legacy token keeps the earlier fleet directory: agents with
-// all never checks the named Execution, so a stale or missing one still gets the directory, as
+// all ignores the named Execution, so a stale, missing or human one still gets the directory, as
 // docs/api.md says. Only a host-bound credential has its actor checked there.
 func TestUnboundFleetDirectoryIgnoresTheNamedExecution(t *testing.T) {
 	s, _, _ := testStore(t)
 	actor, _ := session(t, s, 1)
 	outsideSession(t, s, "another-host", "peer", "/tmp/outside")
+	human, _ := session(t, s, 2)
+	if _, err := s.db.Exec("UPDATE Execution SET client='human' WHERE id=?", human.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
 	legacy := machineTestPrincipal(t, s, "legacy", "")
 	for _, principal := range []Principal{{Kind: OwnerPrincipal}, legacy} {
-		stale, missing := actor, actor
-		stale.All, missing.All = true, true
+		stale, missing, person := actor, actor, human
+		stale.All, missing.All, person.All = true, true, true
 		stale.Generation++
 		missing.ExecutionID = "ex_missing"
-		for _, r := range []Request{stale, missing} {
-			if agents := machineTestCall(t, s, principal, "agents", r)["agents"].([]map[string]any); len(agents) != 2 {
-				t.Fatalf("%s fleet directory = %v, want both agents", principal.Kind, agents)
+		for _, r := range []Request{stale, missing, person} {
+			if agents := machineTestCall(t, s, principal, "agents", r)["agents"].([]map[string]any); len(agents) != 3 {
+				t.Fatalf("%s fleet directory = %v, want every agent", principal.Kind, agents)
 			}
 		}
 	}
+	// A host-bound credential still may not name a human Execution there.
+	bound := machineTestPrincipal(t, s, "bound", "host")
+	human.All = true
+	_, err := s.CallAuthorized(context.Background(), bound, "agents", human)
+	machineTestError(t, err, "unauthorized", "execution_unavailable")
+	// Nor one on another host, and enforcement refuses an unbound token outright.
+	foreign, _ := outsideSession(t, s, "another-host", "foreign", "/tmp/foreign")
+	foreign.All = true
+	_, err = s.CallAuthorized(context.Background(), bound, "agents", foreign)
+	machineTestError(t, err, "unauthorized", "execution_unavailable")
+	s.hostTokensEnforced = true
+	_, err = s.CallAuthorized(context.Background(), legacy, "agents", Request{All: true})
+	consoleError(t, err, "unauthorized")
 }

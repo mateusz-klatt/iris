@@ -645,7 +645,9 @@ The following reads check Execution liveness but ignore a valid `generation`:
 `GET /v1/inbox`, `GET /v1/messages/history`, `GET /v1/threads/{id}`,
 `GET /v1/messages/{id}/body` and `GET /v1/deliveries/{id}/body`.
 `GET /v1/status`, `GET /v1/hooks/seen`, `GET /v1/agents?all=1` with an owner or legacy token,
-and claims or agents reads without `execution_id` also ignore a valid `generation`. Without `generation`, or with
+and claims or agents reads without `execution_id` also ignore a valid `generation`. In
+compatibility mode an owner or legacy token's `all=1` read ignores its `execution_id` entirely, as
+before ADR 040; a host-bound token's must name a live, non-human Execution on its own host. Without `generation`, or with
 `generation=0`, these bearer-authenticated reads remain unqualified, as before; `iris watch`
 and older shims rely on this.
 
