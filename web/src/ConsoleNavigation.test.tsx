@@ -1034,11 +1034,23 @@ describe("console view URL routing", () => {
     expect(clipboard).toHaveBeenNthCalledWith(1, `${window.location.origin}/#/messages/thread/ms_root`);
     expect(await screen.findByRole("status")).toHaveTextContent("Link copied.");
 
-    const copy = screen.getByRole("button", { name: "Copy message link" });
+    const copy = screen.getByRole("button", { name: /^Copy message link claude-host / });
     await user.click(copy);
     expect(clipboard).toHaveBeenNthCalledWith(2, `${window.location.origin}/#/messages/thread/ms_root/message/ms_root`);
     await user.click(copy);
     expect(await screen.findByRole("status")).toHaveTextContent("Could not copy the link.");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("names each message's copy-link button after its sender and time", async () => {
+    const reply = { ...threadDetail.messages[0]!, id: "ms_reply", sender: "codex-host", created_at: "2026-05-02T09:30:00Z" };
+    server.use(http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: [...threadDetail.messages, reply] })));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root");
+    render(<App connect={() => () => {}} />);
+    const first = await screen.findByRole("button", { name: /^Copy message link claude-host / });
+    const second = screen.getByRole("button", { name: /^Copy message link codex-host / });
+    expect(first).not.toBe(second);
+    expect(second).toHaveAccessibleName(`Copy message link codex-host ${screen.getAllByRole("time").find((time) => time.getAttribute("datetime") === reply.created_at)!.textContent}`);
     window.history.replaceState(null, "", "/");
   });
 

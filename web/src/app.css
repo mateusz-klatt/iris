@@ -1656,6 +1656,11 @@ html[data-flag-polyfill="true"] select {
   line-height: 1.5;
 }
 
+.recipient-count-over {
+  color: #803727;
+  font-weight: 700;
+}
+
 .recipient-picker-controls {
   display: grid;
   min-width: 0;
