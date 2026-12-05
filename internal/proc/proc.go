@@ -309,14 +309,16 @@ func ClientNameWithEnv(name string, getenv func(string) string) (string, bool) {
 // relabels a process the executable already identified.
 func ClientNameOf(s Snapshot, getenv func(string) string) (string, bool) {
 	// Grok's executable comes first: unified Grok Build answers to cursor-agent too.
-	if client, _ := evidenceClientResolved(s); client == "grok" {
-		return client, true
+	// The evidence is read once, so an unresolved alias pays for one symlink lookup.
+	evidence, _ := evidenceClientResolved(s)
+	if evidence == "grok" {
+		return evidence, true
 	}
 	if client, ok := ClientName(s.Name); ok {
 		return client, true
 	}
-	if client, ok := evidenceClient(s); ok {
-		return client, true
+	if evidence != "" {
+		return evidence, true
 	}
 	if AgentAlias(s.Name) && CursorEnvironment(getenv) {
 		return "cursor", true
@@ -324,19 +326,14 @@ func ClientNameOf(s Snapshot, getenv func(string) string) (string, bool) {
 	return "", false
 }
 
-// evidenceClient reads the executable and one launcher argument.
+// evidenceClientResolved reads the executable and one launcher argument.
 // Positive executable evidence wins. Under a Grok alias, an observed .grok/bin/agent or
 // .grok/bin/agent-host, a .grok/downloads/grok-<ver>-<os>-<arch> or agent-host-<ver>-<os>-<arch>
-// binary, or a symlink resolving to one of those downloads, is Grok whatever argv says. Under any
+// binary, or a symlink resolving to any of those, is Grok whatever argv says. Under any
 // other name, such as a Windows image name, only an unresolved agent-host path counts, so no other
 // process pays for a symlink lookup and Grok 1.0's download keeps needing its alias.
 // Cursor's index.js launcher counts only when the executable is node or unknown. A bare agent
 // is not a client.
-func evidenceClient(s Snapshot) (string, bool) {
-	client, _ := evidenceClientResolved(s)
-	return client, client != ""
-}
-
 func evidenceClientResolved(s Snapshot) (string, grokEvidence) {
 	exe := cleanExe(s.Exe)
 	ev := s.grok
@@ -418,7 +415,9 @@ func grokExecutable(exe string) bool {
 	if err != nil {
 		return false
 	}
-	return grokDownloadPath(resolved)
+	// Grok 2.0 installs .grok/bin/agent-host as a copy on some hosts, so a launcher that links
+	// to it is Grok as much as one that links to the versioned download.
+	return grokPath(resolved)
 }
 
 // grokPath matches a Grok executable by its path alone, without resolving symlinks.

@@ -714,3 +714,35 @@ func TestExecutableAndTerminateValidation(t *testing.T) {
 		t.Fatalf("Terminate mismatched startMS: %v", err)
 	}
 }
+
+// TestGrokLauncherLinkedToBinAgentHost covers a launcher that links to a regular
+// .grok/bin/agent-host, as on a host where Grok 2.0 installed that file as a copy.
+func TestGrokLauncherLinkedToBinAgentHost(t *testing.T) {
+	orig := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = orig })
+	calls := 0
+	evalSymlinks = func(p string) (string, error) {
+		calls++
+		if p == "/usr/local/bin/cursor-agent" {
+			return "/home/user/.grok/bin/agent-host", nil
+		}
+		return p, nil
+	}
+	if client, known := ClientNameOf(Snapshot{Name: "cursor-agent", Exe: "/usr/local/bin/cursor-agent"}, nil); client != "grok" || !known {
+		t.Fatalf("linked to .grok/bin/agent-host = %q %v", client, known)
+	}
+	if calls != 1 {
+		t.Fatalf("evalSymlinks called %d times, want 1", calls)
+	}
+	// A miss is also resolved once, and a genuine cursor-agent stays Cursor.
+	calls = 0
+	if client, known := ClientNameOf(Snapshot{Name: "cursor-agent", Exe: "/opt/cursor/bin/cursor-agent"}, nil); client != "cursor" || !known {
+		t.Fatalf("genuine cursor-agent = %q %v", client, known)
+	}
+	if client, known := ClientNameOf(Snapshot{Name: "agent", Exe: "/opt/tools/agent"}, nil); client != "" || known {
+		t.Fatalf("unrelated agent = %q %v", client, known)
+	}
+	if calls != 2 {
+		t.Fatalf("evalSymlinks called %d times for two misses, want 2", calls)
+	}
+}

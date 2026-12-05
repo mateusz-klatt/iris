@@ -107,7 +107,11 @@ var (
 	// grokCommands are Grok's subcommands. Usage is `[PROMPT] [COMMAND]`: a first positional
 	// argument that is none of them is the interactive session's prompt, and one after it is a
 	// subcommand.
-	grokCommands = set("about", "agent", "agent-host", "ah", "automations", "bedrock", "clone", "cloud", "completions", "dashboard", "disk-usage", "doctor", "du", "env", "export", "generate-rule", "help", "inspect", "leader", "login", "logout", "mcp", "memory", "models", "persist", "plugin", "rule", "sessions", "setup", "team", "trace", "update", "usage", "v", "version", "whoami", "worker", "worktree", "wrap")
+	grokCommands = set("agent", "clone", "completions", "dashboard", "disk-usage", "doctor", "du", "export", "help", "inspect", "leader", "login", "logout", "mcp", "memory", "models", "plugin", "sessions", "setup", "trace", "update", "usage", "v", "version", "worker", "worktree", "wrap")
+	// grok2Commands are subcommands only unified Grok Build 2.0.13 has. Grok 1.0 reads the same
+	// word as an interactive session's prompt, and the arguments do not say which Grok runs, so
+	// either reading stays unknown and Iris does not ask to wake that session.
+	grok2Commands = set("about", "agent-host", "ah", "automations", "bedrock", "cloud", "env", "generate-rule", "persist", "rule", "team", "whoami")
 )
 
 // grokMode reads Grok's arguments.
@@ -145,6 +149,8 @@ func grokMode(args []string) clientMode {
 			i = next
 		case grokCommands[a]:
 			return modeCommand
+		case grok2Commands[a]:
+			return modeUnknown
 		case prompt:
 			// After the prompt, clap reads a positional argument as the subcommand.
 			return modeUnknown

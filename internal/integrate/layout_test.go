@@ -107,20 +107,29 @@ func TestBinary(t *testing.T) {
 
 // TestCursorProbeSkipsGroksOwnAgent covers a fleet host after the Cursor CLI was removed
 // (2026-12-05): the bare agent the Cursor probe falls back to is Grok's own launcher in
-// .grok/bin, which belongs to the grok row, so Cursor is not installed there.
+// .grok/bin, which belongs to the grok row, so Cursor is not installed there unless another
+// agent sits later on PATH.
 func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 	for _, tc := range []struct {
-		name, cursorAgent, agent, want string
+		name, goos, cursorAgent, agent, want string
+		later                                map[string]string
 	}{
-		{name: "linux grok launcher", agent: "/home/user/.grok/bin/agent"},
-		{name: "windows grok launcher", agent: `C:\Users\me\.grok\bin\agent.exe`},
-		{name: "windows grok script launcher", agent: `C:\Users\me\.grok\bin\agent.ps1`},
-		{name: "agent elsewhere is still probed", agent: "/home/user/.local/bin/agent", want: "/home/user/.local/bin/agent"},
-		{name: "agent under another bin is still probed", agent: "/home/user/.other/bin/agent", want: "/home/user/.other/bin/agent"},
-		{name: "cursor-agent still wins", cursorAgent: "/home/user/.local/bin/cursor-agent", agent: "/home/user/.grok/bin/agent", want: "/home/user/.local/bin/cursor-agent"},
+		{name: "linux grok launcher", goos: "linux", agent: "/home/user/.grok/bin/agent"},
+		{name: "windows grok launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.exe`},
+		{name: "windows grok script launcher", goos: "windows", agent: `C:\Users\me\.grok\bin\agent.ps1`},
+		{name: "a backslash is a name on linux", goos: "linux", agent: `/opt/.grok\bin/agent`, want: `/opt/.grok\bin/agent`},
+		{name: "agent elsewhere is still probed", goos: "linux", agent: "/home/user/.local/bin/agent", want: "/home/user/.local/bin/agent"},
+		{name: "agent under another bin is still probed", goos: "linux", agent: "/home/user/.other/bin/agent", want: "/home/user/.other/bin/agent"},
+		{name: "cursor-agent still wins", goos: "linux", cursorAgent: "/home/user/.local/bin/cursor-agent", agent: "/home/user/.grok/bin/agent", want: "/home/user/.local/bin/cursor-agent"},
+		{name: "a later agent on PATH is found", goos: "linux", agent: "/home/user/.grok/bin/agent",
+			later: map[string]string{filepath.Join("/home/user/.grok/bin", "agent"): "/home/user/.grok/bin/agent", filepath.Join("/opt/cursor/bin", "agent"): "/opt/cursor/bin/agent"},
+			want:  "/opt/cursor/bin/agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			look := func(bin string) (string, error) {
+				if p, ok := tc.later[bin]; ok {
+					return p, nil
+				}
 				switch {
 				case bin == "cursor-agent" && tc.cursorAgent != "":
 					return tc.cursorAgent, nil
@@ -131,9 +140,22 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 				}
 				return "", errors.New("missing " + bin)
 			}
-			got, err := Layout{LookPath: look}.Binary(Cursor)
+			path := strings.Join([]string{"", "/home/user/.grok/bin", "/missing", "/opt/cursor/bin"}, string(filepath.ListSeparator))
+			l := Layout{GOOS: tc.goos, LookPath: look, Getenv: func(key string) string {
+				if key == "PATH" {
+					return path
+				}
+				return ""
+			}}
+			got, err := l.Binary(Cursor)
 			if got != tc.want || (tc.want == "") != (err != nil) {
 				t.Fatalf("Binary(cursor) = %q, %v; want %q", got, err, tc.want)
+			}
+			if bin, err := l.Binary(Grok); err != nil || bin != "/home/user/.grok/bin/grok" {
+				t.Fatalf("Binary(grok) = %q, %v", bin, err)
+			}
+			if tc.goos != runtime.GOOS && (tc.goos == "windows" || runtime.GOOS == "windows") || tc.later != nil {
+				return
 			}
 			wantDetect := Grok
 			if tc.want != "" {
@@ -142,10 +164,29 @@ func TestCursorProbeSkipsGroksOwnAgent(t *testing.T) {
 			if detected := strings.Join(Detect(look), ","); detected != wantDetect {
 				t.Fatalf("Detect = %q, want %q", detected, wantDetect)
 			}
-			if bin, err := (Layout{LookPath: look}).Binary(Grok); err != nil || bin != "/home/user/.grok/bin/grok" {
-				t.Fatalf("Binary(grok) = %q, %v", bin, err)
-			}
 		})
+	}
+}
+
+// TestDetectSearchesPastGroksOwnAgent is Detect on the real PATH: Grok's launcher comes first
+// and a genuine agent later.
+func TestDetectSearchesPastGroksOwnAgent(t *testing.T) {
+	root := t.TempDir()
+	grokBin := filepath.Join(root, ".grok", "bin")
+	if _, err := PlaceFake(grokBin, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", grokBin)
+	if got := Detect(nil); len(got) != 0 {
+		t.Fatalf("Grok's launcher alone = %v", got)
+	}
+	other := filepath.Join(root, "opt")
+	if _, err := PlaceFake(other, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", grokBin+string(filepath.ListSeparator)+other)
+	if got := Detect(nil); strings.Join(got, ",") != Cursor {
+		t.Fatalf("with a later agent = %v", got)
 	}
 }
 
