@@ -101,10 +101,11 @@ function SubjectSize({ subject }: { subject: string }) {
 }
 
 // RecipientCount turns into an alert past the limit; the disabled Review button points at it.
+// The alert role is already assertive, so it carries no aria-live of its own.
 function RecipientCount({ id, count }: { id: string; count: number }) {
   const { t } = useTranslation();
   const over = count > maximumRecipients;
-  return <p id={id} className={over ? "recipient-count-over" : undefined} role={over ? "alert" : undefined} aria-live={over ? "assertive" : "polite"} aria-atomic="true">
+  return <p id={id} className={over ? "recipient-count-over" : undefined} role={over ? "alert" : undefined} aria-live={over ? undefined : "polite"} aria-atomic="true">
     {t("compose.selectedCount", { count, maximum: maximumRecipients })}
   </p>;
 }

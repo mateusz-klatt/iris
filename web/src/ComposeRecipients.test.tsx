@@ -87,7 +87,7 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   await user.click(extra);
   expect(compose.getByText("Selected 101 (maximum 100)")).toBe(count);
   expect(compose.getByRole("alert")).toBe(count);
-  expect(count).toHaveAttribute("aria-live", "assertive");
+  expect(count).not.toHaveAttribute("aria-live");
   expect(count).toHaveClass("recipient-count-over");
   const review = compose.getByRole("button", { name: "Review" });
   expect(review).toBeDisabled();

@@ -115,7 +115,7 @@ describe("console reply draft", () => {
     const overLimit = `${atLimit} repo:atlas`;
     fireEvent.change(to, { target: { value: overLimit } });
     const count = detail.getByText("Selected 101 (maximum 100)");
-    expect(count).toHaveAttribute("aria-live", "assertive");
+    expect(count).not.toHaveAttribute("aria-live");
     expect(count).toHaveAttribute("aria-atomic", "true");
     expect(detail.getByRole("alert")).toBe(count);
     expect(count).toHaveClass("recipient-count-over");
