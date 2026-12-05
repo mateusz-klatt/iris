@@ -386,6 +386,32 @@ func TestACallThatEndsDuringALookupOfItsFirstBindIsStillBinding(t *testing.T) {
 	}
 }
 
+// A credential refusal stays typed even when the call ended while the hub answered it: the
+// caller must learn the credential was refused, not that Iris was still binding.
+func TestACredentialRefusalOutranksACallThatEndedDuringItsFirstBind(t *testing.T) {
+	r, seen := callResolver(t, &callHub{}, nil)
+	r.Grace = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var lookups atomic.Int32
+	r.Hub = &hubclient.Client{Config: config{"http://127.0.0.1:1"}, HTTP: &http.Client{Transport: adoptionTransport(func(*http.Request) (*http.Response, error) {
+		lookups.Add(1)
+		cancel()
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"unauthorized","message":"credential refused"}}`)),
+		}, nil
+	})}}
+	b, primary, err := r.ResolveCall(ctx, "", "s", "s")
+	if !IsCode(err, "unauthorized") || b.ExecutionID != "" || !primary || lookups.Load() != 1 || ctx.Err() == nil {
+		t.Fatalf("bound %+v primary %v err %v after %d lookups", b, primary, err, lookups.Load())
+	}
+	if len(seen.list()) != 0 || r.Lost() {
+		t.Fatalf("a refusal was observed %v or lost the binding", seen.list())
+	}
+}
+
 // A call that ends while the first bind still waits says so, as today, and is not observed: only
 // the binding step's own end without an Execution is.
 func TestACallThatEndsDuringTheGracePeriodIsStillBinding(t *testing.T) {

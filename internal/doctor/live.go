@@ -553,9 +553,7 @@ func setupScratch(ctx context.Context, dir, marker string) (string, *scratchHub,
 		Getenv:           func(string) string { return "" },
 		DefaultTokenFile: filepath.Join(dir, scratchTokenName),
 	}).Load()
-	if err := profile.ConfigErr(); err != nil {
-		return "", nil, err
-	}
+	// EffectiveHost reports the profile's configuration error before it looks at a host.
 	host, err := profile.EffectiveHost(nil)
 	if err != nil {
 		return "", nil, err

@@ -512,7 +512,9 @@ func startupSidecar(path string) (fs.FileInfo, error) {
 }
 
 // checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
-func checkStartupSchema(ctx context.Context, db *sql.DB) error {
+func checkStartupSchema(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
