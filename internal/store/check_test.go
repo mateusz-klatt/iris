@@ -312,3 +312,25 @@ func TestTheGuardBoundsTheFencesItNames(t *testing.T) {
 		t.Fatalf("bounded refusal: %v", out)
 	}
 }
+
+// A Windows claim stores its checkout as C:/... while the guard sends the native spelling. Both
+// are compared in one spelling, so the claim's own checkout passes, but case is not folded: a
+// path differing only in case is another checkout under repository (#570).
+func TestTheGuardComparesAWindowsCheckoutInOneSpellingWithoutFoldingCase(t *testing.T) {
+	s, _, _ := testStore(t)
+	const remote, root = "https://github.com/example/win.git", "win-root"
+	parent, _ := register(t, s, "parent", `D:\projects\snapper`, superRemote, "snapper-root")
+	register(t, s, "win", `D:\projects\win`, remote, root)
+	wt := ClaimGroup{Worktree: `d:\projects\win-wt\`, CommonDir: `D:\projects\win\.git\worktrees\win-wt`, RemoteURL: remote, RootCommit: root, Paths: []string{"app.go"}}
+	if out := call(t, s, "touch_files", filesTouch(parent, "edit", wt)); out["action"] != "allow" {
+		t.Fatalf("touch: %v", out)
+	}
+	commit := Request{Host: "host", Worktree: `D:\projects\win-wt`, RemoteURL: remote, RootCommit: root, Paths: []string{"app.go"}}
+	if out := call(t, s, "check", commit); out["message"] != "" {
+		t.Fatalf("the claim's own checkout in its native spelling was refused: %v", out)
+	}
+	commit.Worktree = `D:\projects\Win-wt`
+	if out := call(t, s, "check", commit); out["message"] == "" {
+		t.Fatalf("a checkout differing only in case passed: %v", out)
+	}
+}

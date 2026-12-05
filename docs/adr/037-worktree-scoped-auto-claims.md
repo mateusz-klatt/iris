@@ -535,10 +535,10 @@ A commit from the session's root, where the edit was not made, was let through.
 
 Under `repository`, the guard now compares each claim's own recorded checkout, as decision 7
 stores it. When both the claim and the committing checkout have worktree keys, the keys are
-compared. Otherwise the claim's display path is compared exactly, on the holder Execution's host, as the
-holder's worktree was before. No case folding is added under `repository`: two Windows checkouts
-whose paths differ only in case stay two checkouts, and the hub's canonical spelling of one
-checkout is what both sides carry. An ambiguous row was observed in several checkouts, so no commit is in its own checkout
+compared. Otherwise the claim's display path is compared on the holder Execution's host, after both sides
+are put in decision 7's display spelling: separators, drive letter, cleaning and trailing
+separators agree, but case is not folded. As with the holder's worktree before, two Windows
+checkouts whose paths differ only in case stay two checkouts under `repository`. An ambiguous row was observed in several checkouts, so no commit is in its own checkout
 and it always refuses. A legacy row with no display path keeps the holder Execution's host and
 worktree. This changes only which checkout counts as the claim's own. A claim from any other
 checkout still refuses the commit, and the skip still cannot tell who ran git: anyone committing in
