@@ -1139,8 +1139,8 @@ before that field omits it, and `iris doctor` then says the scope is unknown. A 
 message means a live claim overlaps a path in another host/worktree. Repository case policy and
 prefix boundaries apply. Same-worktree claims are excluded: a claim's worktree is the checkout it
 was made in where the hub recorded one, not its holder's session root (ADR 037 amendment). Each
-conflict's `worktree` and `branch` name that checkout, and a refusal with several blocking fences
-names every one of them. Git's staged rename
+conflict's `worktree` and `branch` name that checkout. A refusal names each blocking fence of the
+holder it names, up to 20, and counts the rest; `conflicts` lists every one. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null

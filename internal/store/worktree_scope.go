@@ -103,9 +103,10 @@ func shown(v string) string {
 // Under repository the guard compares the checkout the claim was made in, not
 // the holder's session root: one session edits and commits in a second
 // worktree or another repository's checkout (#570). Both keys known compare as
-// keys; otherwise the claim's own display path on the holder's host. A legacy
-// or ambiguous row records no single checkout and keeps the holder Execution's
-// host and worktree, as the shell always does under repository. Under worktree
+// keys; otherwise the claim's own display path on the holder's host. An
+// ambiguous row was seen in several checkouts, so no commit is its own. A legacy
+// row records no checkout and keeps the holder Execution's host and worktree, as
+// the shell always does under repository. Under worktree
 // a claim key matches the committing key. A null-key explicit claim matches
 // the holder's host and its display path; the same path on another host does
 // not. A legacy row with no display path keeps the Execution host and path.
@@ -115,7 +116,10 @@ func sameGuardWorktree(scope string, guard bool, c claim, incomingKey, host, wor
 		if guard && c.WorktreeKey != "" && incomingKey != "" {
 			return c.WorktreeKey == incomingKey
 		}
-		if guard && c.WorktreePath != "" && c.WorktreePath != ambiguousWorktree {
+		if guard && c.WorktreePath == ambiguousWorktree {
+			return false
+		}
+		if guard && c.WorktreePath != "" {
 			return holderHost == host && worktreePathsEqual(c.WorktreePath, worktree)
 		}
 		return holderHost == host && holderWorktree == worktree

@@ -500,8 +500,8 @@ default.
   a missing committing key or any other real conflict makes `message` non-empty and refuses. Test
   both policies' same-worktree behaviour, the legacy host/path fallback, equal paths on two hosts
   not skipping a null-key explicit claim, staged renames, mixed advisory plus real-conflict
-  responses, and ADR 033's submodule refusal remaining under
-  `repository` but lifting for the same submodule checkout under `worktree`.
+  responses, and ADR 033's submodule refusal lifting for the same submodule checkout under
+  `worktree` and, after the amendment below, under `repository` too.
 - Identity: linked worktrees are distinct; branch and display-path changes do not change a key;
   remote or root alias replacement does not rekey WorktreeIdentity; symlink and bind root aliases
   share one; Windows drive-letter and UNC separators, root handling, case and Win32 component
@@ -535,17 +535,23 @@ A commit from the session's root, where the edit was not made, was let through.
 
 Under `repository`, the guard now compares each claim's own recorded checkout, as decision 7
 stores it. When both the claim and the committing checkout have worktree keys, the keys are
-compared. Otherwise the claim's display path is compared, on the holder Execution's host. A legacy
-row with no display path, or an ambiguous one, keeps the holder Execution's host and worktree.
-This changes only which checkout counts as the claim's own. A claim from any other checkout still
-refuses the commit, and the skip still cannot tell who ran git: anyone committing in the checkout
-where a claim was made passes it, as anyone committing in the holder's root did before. Keys still
+compared. Otherwise the claim's display path is compared, on the holder Execution's host, with decision
+7's comparison rule. On Windows that rule is caseless, so a case-sensitive directory whose name
+differs only in case from the claim's checkout, with no key on either side, counts as the same
+checkout. An ambiguous row was observed in several checkouts, so no commit is in its own checkout
+and it always refuses. A legacy row with no display path keeps the holder Execution's host and
+worktree. This changes only which checkout counts as the claim's own. A claim from any other
+checkout still refuses the commit, and the skip still cannot tell who ran git: anyone committing in
+the checkout where a claim was made passes it, as anyone committing in the holder's root did
+before. Keys still
 do not affect conflict, reuse, renewal, release, waiter or replay decisions under `repository`.
 The shell reconcile keeps the holder Execution's comparison. This also lifts decision 6's
 remaining `repository` refusal of ADR 033's own-session submodule commit: a claim placed in a
 submodule records that submodule's checkout, so a commit there passes under both policies.
 
-A refusal names the claim's own checkout and branch where recorded. When several fences block one
-commit, it names every one of them. A session's `claims` read with its `execution_id` also lists
+A guard refusal names the claim's own checkout and branch where recorded; a shell warning keeps
+the holder's, as decision 5 requires. When the named holder has several fences blocking one commit,
+the refusal names each of them, up to 20, and counts the rest. Fences of other holders are only in
+`conflicts`, since that session could not release them. A session's `claims` read with its `execution_id` also lists
 its live claims in other repositories, each with `repository_id`, so the claims blocking a commit
 in another repository's checkout are visible.

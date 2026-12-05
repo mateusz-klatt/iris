@@ -219,7 +219,8 @@ func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
 	s, _, _ := testStore(t)
 	const androidRemote, androidRoot = "https://github.com/example/android.git", "android-root"
 	parent, parentRepo := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
-	_, androidRepo := register(t, s, "android", "/src/android", androidRemote, androidRoot)
+	android, androidRepo := register(t, s, "android", "/src/android", androidRemote, androidRoot)
+	theirs := call(t, s, "claim", claimRequest(android, "theirs", "app/z.kt", "exact"))
 	held := call(t, s, "claim", claimRequest(parent, "own", "docs", "prefix"))
 	wt := ClaimGroup{Worktree: "/src/android-wt", CommonDir: "/src/android/.git/worktrees/android-wt", RemoteURL: androidRemote, RootCommit: androidRoot, Branch: "feat/app", Paths: []string{"app/a.kt", "app/b.kt"}}
 	out := call(t, s, "touch_files", filesTouch(parent, "edit", wt))
@@ -230,24 +231,42 @@ func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
 	if out := call(t, s, "check", commit); out["message"] != "" || len(out["conflicts"].([]map[string]any)) != 0 {
 		t.Fatalf("the commit where the claims were made was refused: %v", out)
 	}
-	commit.Worktree = "/src/android"
+	// From another worktree, with another session's claim staged too, the refusal names the
+	// claims' own checkout and only the fences the named holder can release.
+	commit.Worktree, commit.Paths = "/src/android-wt2", append(append([]string{}, wt.Paths...), "app/z.kt")
 	out = call(t, s, "check", commit)
 	conflicts := out["conflicts"].([]map[string]any)
-	if len(conflicts) != 2 || conflicts[0]["worktree"] != wt.Worktree || conflicts[0]["branch"] != "feat/app" {
+	if len(conflicts) != 3 || conflicts[0]["worktree"] != wt.Worktree || conflicts[0]["branch"] != "feat/app" || conflicts[2]["fence"] != theirs["fence"] {
 		t.Fatalf("another worktree's commit: %v", out)
 	}
 	message := out["message"].(string)
 	want := fmt.Sprintf("(branch feat/app, worktree %s on host)", wt.Worktree)
-	fences := fmt.Sprintf("once for each fence, {\"fence\":%v}, {\"fence\":%v}, then retry the commit.", conflicts[0]["fence"], conflicts[1]["fence"])
+	fences := fmt.Sprintf("once for each of its fences, {\"fence\":%v}, {\"fence\":%v}, then retry the commit.", conflicts[0]["fence"], conflicts[1]["fence"])
 	if !strings.Contains(message, want) || !strings.Contains(message, fences) {
 		t.Fatalf("refusal %q, want %q and %q", message, want, fences)
+	}
+	// A claim seen in several checkouts has no single one, so even the holder's root is refused.
+	if _, err := s.db.Exec("UPDATE Claim SET worktree_path=? WHERE fence=?", ambiguousWorktree, conflicts[0]["fence"]); err != nil {
+		t.Fatal(err)
+	}
+	root := Request{Host: "host", Worktree: "/src/android", RemoteURL: androidRemote, RootCommit: androidRoot, Paths: []string{"app/a.kt"}}
+	if _, err := s.db.Exec("UPDATE Execution SET worktree='/src/android' WHERE id=?", parent.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if out := call(t, s, "check", root); out["message"] == "" {
+		t.Fatalf("an ambiguous claim let the holder's root commit: %v", out)
+	}
+	if _, err := s.db.Exec("UPDATE Execution SET worktree='/src/snapper' WHERE id=?", parent.ExecutionID); err != nil {
+		t.Fatal(err)
 	}
 	listed := call(t, s, "claims", Request{ExecutionID: parent.ExecutionID, Generation: parent.Generation, RepositoryID: parentRepo})["claims"].([]map[string]any)
 	if len(listed) != 3 || listed[0]["fence"] != held["fence"] || listed[0]["repository_id"] != nil {
 		t.Fatalf("claims list: %v", listed)
 	}
-	for _, c := range listed[1:] {
-		if c["repository_id"] != androidRepo || c["worktree_path"] != wt.Worktree || c["origin"] != "auto" {
+	// Only the session's own: the other session's app/z.kt in that repository is not listed. The
+	// ambiguous row shows an unknown location.
+	for i, c := range listed[1:] {
+		if c["repository_id"] != androidRepo || c["path"] != wt.Paths[i] || c["origin"] != "auto" || c["worktree_path"] != map[int]string{0: "", 1: wt.Worktree}[i] {
 			t.Fatalf("claim elsewhere: %v", c)
 		}
 	}
@@ -267,5 +286,23 @@ func TestTheGuardComparesTheCheckoutAClaimWasMadeIn(t *testing.T) {
 	// Without the session, a repository's list is only that repository's claims.
 	if bare := call(t, s, "claims", Request{RepositoryID: parentRepo})["claims"].([]map[string]any); len(bare) != 1 {
 		t.Fatalf("unscoped list: %v", bare)
+	}
+}
+
+// A refusal names at most maxNamedFences of the holder's fences and counts the rest; the
+// conflicts still carry every one.
+func TestTheGuardBoundsTheFencesItNames(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, _ := session(t, s, 1)
+	paths := []string{}
+	for i := range maxNamedFences + 2 {
+		path := fmt.Sprintf("f%02d.go", i)
+		call(t, s, "touch", touchRequest(holder, path, path))
+		paths = append(paths, path)
+	}
+	out := call(t, s, "check", Request{Host: "host", Worktree: "/repo/w2", RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Paths: paths})
+	message := out["message"].(string)
+	if len(out["conflicts"].([]map[string]any)) != maxNamedFences+2 || !strings.Contains(message, ", and 2 more listed in the conflicts, then retry the commit.") || strings.Count(message, "{\"fence\":") != maxNamedFences {
+		t.Fatalf("bounded refusal: %v", out)
 	}
 }

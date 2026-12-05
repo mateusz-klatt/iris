@@ -46,10 +46,10 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 		c := conflicts[0]
 		// Checkout identity cannot establish who started git commit. Keep the refusal even
 		// when the holder might be the same session working from another checkout. Every
-		// blocking fence is named, so one refusal is enough to release them all (#570).
+		// fence that holder has here is named, so one refusal is enough to release them (#570).
 		release := fmt.Sprintf("call the release tool with {\"fence\":%v} from that session", c["fence"])
-		if fences := distinctFences(conflicts); len(fences) > 1 {
-			release = "call the release tool from that session once for each fence, " + strings.Join(fences, ", ")
+		if fences := holderFences(conflicts, c["holder"]); len(fences) > 1 {
+			release = "call the release tool from that session once for each of its fences, " + strings.Join(fences, ", ")
 		}
 		out["message"] = claimConflictText(c, " "+where(c)) + " The guard cannot identify the committing session. If this is your session in another worktree, " + release + ", then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim."
 	}
@@ -125,9 +125,10 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 				return nil, err
 			}
 			conflict["path"] = p
-			// The checkout the claim was made in, where it recorded one, so the
-			// refused person looks where the edit is, not at the holder's root.
-			if c.WorktreePath != "" && c.WorktreePath != ambiguousWorktree {
+			// For the guard, the checkout the claim was made in, where it recorded
+			// one, so the refused person looks where the edit is, not at the
+			// holder's root. The shell's warning keeps the holder's checkout.
+			if shell == "" && c.WorktreePath != "" && c.WorktreePath != ambiguousWorktree {
 				cb, cw = c.Branch, c.WorktreePath
 			}
 			conflict["branch"], conflict["worktree"], conflict["host"] = cb, cw, ch
@@ -189,16 +190,23 @@ func where(c map[string]any) string {
 	return "(" + place + ")"
 }
 
-// distinctFences is each conflict's fence, once, as a release call names it.
-func distinctFences(conflicts []map[string]any) []string {
+// maxNamedFences bounds a refusal: the rest are counted, not listed.
+const maxNamedFences = 20
+
+// holderFences is each fence the named holder has among the conflicts, once, as
+// a release call names it. Another holder's fence is not that session's to release.
+func holderFences(conflicts []map[string]any, holder any) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, c := range conflicts {
 		f := fmt.Sprintf("{\"fence\":%v}", c["fence"])
-		if !seen[f] {
+		if c["holder"] == holder && !seen[f] {
 			seen[f] = true
 			out = append(out, f)
 		}
+	}
+	if len(out) > maxNamedFences {
+		out = append(out[:maxNamedFences], fmt.Sprintf("and %d more listed in the conflicts", len(out)-maxNamedFences))
 	}
 	return out
 }
