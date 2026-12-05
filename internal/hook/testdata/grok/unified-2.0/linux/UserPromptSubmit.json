@@ -1,0 +1,13 @@
+{
+  "cwd": "/workspace/project",
+  "hookEventName": "user_prompt_submit",
+  "hook_event_name": "UserPromptSubmit",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Do exactly these four steps and nothing else: 1) run the shell command: uname -s 2) read the file README.md 3) call the MCP tool iris whoami 4) write a file named out.txt containing the word done. Then reply DONE.",
+  "promptId": "49936d6a-601a-45a7-a925-7fe52c05c663",
+  "sessionId": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "session_id": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "timestamp": "2026-12-05T18:31:27.706511549+00:00",
+  "workspaceRoot": "/workspace/project"
+}

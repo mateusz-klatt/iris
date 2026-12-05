@@ -1,0 +1,50 @@
+{
+  "cwd": "/workspace/project",
+  "durationMs": 44,
+  "duration_ms": 44,
+  "hookEventName": "post_tool_use",
+  "hook_event_name": "PostToolUse",
+  "isBackgrounded": false,
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "session_id": "9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c",
+  "timestamp": "2026-12-05T18:31:34.960005426+00:00",
+  "toolInput": {
+    "target_file": "/workspace/project/README.md"
+  },
+  "toolInputTruncated": false,
+  "toolName": "read_file",
+  "toolResult": {
+    "FileContent": {
+      "absolute_path": "/workspace/project/README.md",
+      "content": "1→# capture repo\n",
+      "content_concise": "1→# capture repo\n",
+      "offset": null,
+      "raw_output": "# capture repo\n",
+      "total_lines": 1
+    },
+    "type": "ReadFile"
+  },
+  "toolResultTruncated": false,
+  "toolUseId": "call-d9e833f0-f394-4aed-9d16-ad877171480d-1\nfc_3473dbf9-c87e-9d6a-af7e-b7f21227bf9d_1",
+  "tool_input": {
+    "target_file": "/workspace/project/README.md"
+  },
+  "tool_name": "read_file",
+  "tool_response": {
+    "FileContent": {
+      "absolute_path": "/workspace/project/README.md",
+      "content": "1→# capture repo\n",
+      "content_concise": "1→# capture repo\n",
+      "offset": null,
+      "raw_output": "# capture repo\n",
+      "total_lines": 1
+    },
+    "type": "ReadFile"
+  },
+  "tool_use_id": "call-d9e833f0-f394-4aed-9d16-ad877171480d-1\nfc_3473dbf9-c87e-9d6a-af7e-b7f21227bf9d_1",
+  "transcriptPath": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "transcript_path": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c/9fcb5ad8-ecb6-43d6-aa52-6b2af5d5b03c.jsonl",
+  "workspaceRoot": "/workspace/project"
+}
