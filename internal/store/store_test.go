@@ -27,6 +27,9 @@ func testStore(t *testing.T) (*Store, *fakeClock, string) {
 	t.Helper()
 	c := &fakeClock{wall: time.Unix(1800000000, 0)}
 	file := filepath.Join(t.TempDir(), "hub.db")
+	if err := os.WriteFile(file, migratedTemplate(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s, err := Open(file, c)
 	if err != nil {
 		t.Fatal(err)
