@@ -289,6 +289,14 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
 	}
+	// An empty scratch argument is refused, not taken as the working directory.
+	t.Chdir(t.TempDir())
+	if err := Run(context.Background(), src, "", &out); err == nil || !strings.Contains(err.Error(), "not named") {
+		t.Fatalf("an empty scratch argument: %v", err)
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 {
+		t.Fatalf("an empty scratch argument wrote into the working directory: %v %v", entries, err)
+	}
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root reads any file, and Windows file modes do not stop reading")
 	}

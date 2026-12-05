@@ -202,6 +202,11 @@ func prepare(backup, scratch string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("the backup is not a regular file")
 	}
+	// An empty argument names no directory. filepath.Abs would turn it into the working
+	// directory and write the copy there.
+	if scratch == "" {
+		return "", errors.New("the scratch directory is not named")
+	}
 	// One absolute path names the copy for every reader and writer below; a relative one could
 	// resolve one way through the operating system and another way through filepath.Abs. Abs
 	// fails only without a working directory, and then MkdirAll of the empty path fails too.
