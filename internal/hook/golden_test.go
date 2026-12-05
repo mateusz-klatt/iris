@@ -27,6 +27,11 @@ func TestDecodeFixtures(t *testing.T) {
 	root := "testdata"
 	seen := 0
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		// Unified Grok Build 2.0 captures keep their own directory and test
+		// (TestUnifiedGrokCapturesDecode), so they never collide with Grok 1.0's names.
+		if err == nil && info.IsDir() && path == filepath.FromSlash(unifiedGrokDir) {
+			return filepath.SkipDir
+		}
 		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".json") {
 			return err
 		}
