@@ -189,3 +189,24 @@ func TestBoundMonitorCursorHonorsTheSelectedGeneration(t *testing.T) {
 		t.Fatalf("unqualified cursor %v differs from current generation %v", legacy, exact)
 	}
 }
+
+// In compatibility mode an owner or legacy token keeps the earlier fleet directory: agents with
+// all never checks the named Execution, so a stale or missing one still gets the directory, as
+// docs/api.md says. Only a host-bound credential has its actor checked there.
+func TestUnboundFleetDirectoryIgnoresTheNamedExecution(t *testing.T) {
+	s, _, _ := testStore(t)
+	actor, _ := session(t, s, 1)
+	outsideSession(t, s, "another-host", "peer", "/tmp/outside")
+	legacy := machineTestPrincipal(t, s, "legacy", "")
+	for _, principal := range []Principal{{Kind: OwnerPrincipal}, legacy} {
+		stale, missing := actor, actor
+		stale.All, missing.All = true, true
+		stale.Generation++
+		missing.ExecutionID = "ex_missing"
+		for _, r := range []Request{stale, missing} {
+			if agents := machineTestCall(t, s, principal, "agents", r)["agents"].([]map[string]any); len(agents) != 2 {
+				t.Fatalf("%s fleet directory = %v, want both agents", principal.Kind, agents)
+			}
+		}
+	}
+}

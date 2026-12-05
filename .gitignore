@@ -12,3 +12,7 @@ node_modules/
 coverage.out
 copilot-extension.lcov
 .playwright-mcp/
+# Coverage profiles from ad-hoc runs; a literal $cp was once committed (#530).
+*.cov
+*.coverprofile
+/$cp

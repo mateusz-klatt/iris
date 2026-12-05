@@ -638,14 +638,14 @@ snapshot.
 The bearer-authenticated GET routes listed below accept `generation` in the query and reject
 malformed or negative values. A positive value is checked by `GET /v1/events`,
 `GET /v1/watch` and `GET /v1/messages/{id}/status`, and by `GET /v1/claims` and `GET /v1/agents`
-when they name `execution_id` (but not `GET /v1/agents` with `all=1`); if it is stale, the hub
-answers `lost`.
+when they name `execution_id` (but not `GET /v1/agents` with `all=1`, except for a host-bound
+token, ADR 040); if it is stale, the hub answers `lost`.
 
 The following reads check Execution liveness but ignore a valid `generation`:
 `GET /v1/inbox`, `GET /v1/messages/history`, `GET /v1/threads/{id}`,
 `GET /v1/messages/{id}/body` and `GET /v1/deliveries/{id}/body`.
-`GET /v1/status`, `GET /v1/hooks/seen`, `GET /v1/agents?all=1`, and claims or agents reads
-without `execution_id` also ignore a valid `generation`. Without `generation`, or with
+`GET /v1/status`, `GET /v1/hooks/seen`, `GET /v1/agents?all=1` with an owner or legacy token,
+and claims or agents reads without `execution_id` also ignore a valid `generation`. Without `generation`, or with
 `generation=0`, these bearer-authenticated reads remain unqualified, as before; `iris watch`
 and older shims rely on this.
 

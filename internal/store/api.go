@@ -43,7 +43,10 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		}
 		// Long-lived clients may still carry a repository id retired by an
 		// operator merge. Their stable Execution determines local read scope.
-		if (operation == "claims" || (operation == "agents" && (!r.All || authorized))) && r.ExecutionID != "" {
+		// The fleet directory (agents with all) checks that Execution only for a
+		// host-bound credential; an owner or legacy token keeps the earlier
+		// behaviour and never answers lost there (ADR 040 compatibility).
+		if (operation == "claims" || (operation == "agents" && (!r.All || t.boundHost != ""))) && r.ExecutionID != "" {
 			e, err := t.live(r.ExecutionID, r.Generation)
 			if err != nil {
 				return err
