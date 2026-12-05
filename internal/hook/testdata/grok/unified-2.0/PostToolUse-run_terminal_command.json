@@ -1,0 +1,68 @@
+{
+  "cwd": "/workspace/project",
+  "durationMs": 263,
+  "duration_ms": 263,
+  "hookEventName": "post_tool_use",
+  "hook_event_name": "PostToolUse",
+  "isBackgrounded": false,
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "session_id": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "timestamp": "2026-12-05T17:28:25.396781+00:00",
+  "toolInput": {
+    "command": "echo hi",
+    "description": "Echo hi"
+  },
+  "toolInputTruncated": false,
+  "toolName": "run_terminal_command",
+  "toolResult": {
+    "command": "echo hi",
+    "current_dir": "/workspace/project",
+    "description": "Echo hi",
+    "exit_code": 0,
+    "output": [
+      104,
+      105,
+      10
+    ],
+    "output_file": "",
+    "output_for_prompt": "{\"output\":\"hi\\n\",\"exitCode\":0}",
+    "signal": null,
+    "timed_out": false,
+    "total_bytes": 3,
+    "truncated": false,
+    "type": "Bash",
+    "was_bare_echo": true
+  },
+  "toolResultTruncated": false,
+  "toolUseId": "call-fa0a2348-4992-439b-9eab-ec59d436fca6-2\nfc_25ea7a4d-e4dc-9794-9406-fe9f9d5d2ade_0",
+  "tool_input": {
+    "command": "echo hi",
+    "description": "Echo hi"
+  },
+  "tool_name": "run_terminal_command",
+  "tool_response": {
+    "command": "echo hi",
+    "current_dir": "/workspace/project",
+    "description": "Echo hi",
+    "exit_code": 0,
+    "output": [
+      104,
+      105,
+      10
+    ],
+    "output_file": "",
+    "output_for_prompt": "{\"output\":\"hi\\n\",\"exitCode\":0}",
+    "signal": null,
+    "timed_out": false,
+    "total_bytes": 3,
+    "truncated": false,
+    "type": "Bash",
+    "was_bare_echo": true
+  },
+  "tool_use_id": "call-fa0a2348-4992-439b-9eab-ec59d436fca6-2\nfc_25ea7a4d-e4dc-9794-9406-fe9f9d5d2ade_0",
+  "transcriptPath": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/d72b3c54-7ae1-47d6-ab3b-52699ef2303f/d72b3c54-7ae1-47d6-ab3b-52699ef2303f.jsonl",
+  "transcript_path": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/d72b3c54-7ae1-47d6-ab3b-52699ef2303f/d72b3c54-7ae1-47d6-ab3b-52699ef2303f.jsonl",
+  "workspaceRoot": "/workspace/project"
+}

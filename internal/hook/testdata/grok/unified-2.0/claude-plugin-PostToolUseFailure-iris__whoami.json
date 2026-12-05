@@ -1,0 +1,31 @@
+{
+  "cwd": "/workspace/project",
+  "durationMs": 121,
+  "duration_ms": 121,
+  "error": "Failed to call whoami: {\"error\":{\"code\":\"client_mismatch\",\"message\":\"This Iris MCP server is for grok, but cursor is running it. Use the running client's native Iris MCP server (`iris mcp --client cursor`) instead; this cross-loaded server cannot bind, register, or heartbeat a session.\",\"details\":null}}",
+  "hookEventName": "post_tool_use_failure",
+  "hook_event_name": "PostToolUseFailure",
+  "isInterrupt": false,
+  "is_interrupt": false,
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "session_id": "d72b3c54-7ae1-47d6-ab3b-52699ef2303f",
+  "timestamp": "2026-12-05T17:28:38.923963+00:00",
+  "toolInput": {
+    "tool_input": {},
+    "tool_name": "iris__whoami"
+  },
+  "toolInputTruncated": false,
+  "toolName": "iris__whoami",
+  "toolUseId": "call-2b400e24-6979-4ef9-a429-a81c465be6bb-4\nfc_57996805-688a-91cd-acf5-423e460b7886_0",
+  "tool_input": {
+    "tool_input": {},
+    "tool_name": "iris__whoami"
+  },
+  "tool_name": "iris__whoami",
+  "tool_use_id": "call-2b400e24-6979-4ef9-a429-a81c465be6bb-4\nfc_57996805-688a-91cd-acf5-423e460b7886_0",
+  "transcriptPath": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/d72b3c54-7ae1-47d6-ab3b-52699ef2303f/d72b3c54-7ae1-47d6-ab3b-52699ef2303f.jsonl",
+  "transcript_path": "/home/user/.grok/agent-host/projects/workspace-project/agent-transcripts/d72b3c54-7ae1-47d6-ab3b-52699ef2303f/d72b3c54-7ae1-47d6-ab3b-52699ef2303f.jsonl",
+  "workspaceRoot": "/workspace/project"
+}
