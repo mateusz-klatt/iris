@@ -104,6 +104,11 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 			use.observeHost(r.Host)
 		}
 	}
+	// An unbound fleet directory ignores its named Execution, as before ADR 040:
+	// it neither checks that one nor refuses it, so compatibility keeps 0.9.9.
+	if operation == "agents" && r.All && t.boundHost == "" {
+		actor = ""
+	}
 	if selectsClient && r.Client == "human" {
 		return fail("forbidden", humanMachineActor)
 	}
