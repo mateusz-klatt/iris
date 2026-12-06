@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,12 +12,12 @@ import (
 // presenceLabelMax is the console label's length in Unicode characters.
 const presenceLabelMax = 40
 
-// presenceTones is the console's synthesised vocabulary. The hub stores the
-// name only; it never stores a URL or audio. The list matches
-// web/src/notificationSound.ts.
-var presenceTones = map[string]struct{}{
-	"chime": {}, "low": {}, "high": {}, "soft": {}, "click": {}, "double": {},
-	"rising": {}, "falling": {}, "knock": {}, "pulse": {}, "bell": {}, "sparkle": {},
+// presenceToneNames is the console's synthesised vocabulary in documented order.
+// The hub stores the name only; it never stores a URL or audio. The list matches
+// web/src/notificationSound.ts and internal/mcpserver/server.go.
+var presenceToneNames = []string{
+	"chime", "low", "high", "soft", "click", "double",
+	"rising", "falling", "knock", "pulse", "bell", "sparkle",
 }
 
 func normalizeLabel(raw string) (string, error) {
@@ -40,8 +41,8 @@ func normalizeTone(raw string) (string, error) {
 	if tone == "" {
 		return "", nil
 	}
-	if _, ok := presenceTones[tone]; !ok {
-		return "", fail("invalid", "a tone must be one of the console tones")
+	if !slices.Contains(presenceToneNames, tone) {
+		return "", fail("invalid", "a tone must be one of: "+strings.Join(presenceToneNames, ", "))
 	}
 	return tone, nil
 }
