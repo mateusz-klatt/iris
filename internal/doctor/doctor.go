@@ -1003,7 +1003,9 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 		return probe
 	}
 	if !config.ValidHostID(host) {
-		probe.unchecked, probe.tokenDetail = true, "set a valid host_id in client.json to check token scope"
+		// No authenticated request is made without a valid host: the hub would refuse it, and an
+		// invalid name must not leave this machine (#597). Say what was not checked and the fix.
+		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the token was not sent and neither its scope nor whether the hub accepts it was checked; set a valid host_id in client.json to the ID the token is bound to (docs/deploy.md), or ask the Iris owner to enroll this host"
 		return probe
 	}
 	probe.scope, probe.lastMismatchMS = probeTokenScope(ctx, root, token, host, hc)

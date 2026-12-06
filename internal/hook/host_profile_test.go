@@ -95,6 +95,56 @@ func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 	}
 }
 
+// A machine name the system cannot give is an error, not an empty host: with no host_id the hook
+// registers nothing, still allows, and records why (#583, as binding.New refuses to bind).
+func TestHookRefusesToRegisterWithoutAMachineName(t *testing.T) {
+	root := t.TempDir()
+	original := osHostname
+	t.Cleanup(func() { osHostname = original })
+	osHostname = func() (string, error) { return "", errors.New("hostname unavailable") }
+	requests := 0
+	env := failureEnv(t)
+	cfg := hubclient.EnvConfig{
+		Getenv:           func(string) string { return "" },
+		DefaultTokenFile: env("IRIS_TOKEN_FILE"),
+		ReadFile: func(path string) ([]byte, error) {
+			switch filepath.Base(path) {
+			case "client.json":
+				return []byte(`{"hub_url":"https://hub.example","token_file":"bound.token"}`), nil
+			case "bound.token":
+				return []byte("bound-token\n"), nil
+			default:
+				return nil, os.ErrNotExist
+			}
+		},
+	}
+	transport := restoreTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})
+	out := Runner{
+		ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientClaude, root)), Getenv: env,
+		Hub: &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
+		Find: func(string) (gitinfo.Repo, error) {
+			return gitinfo.Repo{Worktree: root, CommonDir: filepath.Join(root, ".git")}, nil
+		},
+		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+			return map[string]string{}, nil
+		},
+		after: never, logAfter: never, shellTimeout: handTimeout,
+	}.Run()
+	if requests != 0 {
+		t.Fatalf("registered %d times without a machine name", requests)
+	}
+	if out.Exit != 0 || denied(ClientClaude, out) {
+		t.Fatalf("hook output %+v", out)
+	}
+	// The log keeps the error's type, never its text (D3).
+	if got := waitForFailure(t, env("IRIS_TOKEN_FILE")); got.Error != "dependency failure (*errors.errorString)" {
+		t.Fatalf("failure %q", got.Error)
+	}
+}
+
 func TestHookKeepsSessionProofInItsResolvedProfile(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
