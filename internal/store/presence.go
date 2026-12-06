@@ -21,16 +21,19 @@ var presenceToneNames = []string{
 }
 
 func normalizeLabel(raw string) (string, error) {
+	if !utf8.ValidString(raw) {
+		return "", fail("bad_request", "a label must be valid UTF-8")
+	}
 	label := strings.TrimSpace(raw)
 	if label == "" {
 		return "", nil
 	}
 	if utf8.RuneCountInString(label) > presenceLabelMax {
-		return "", fail("invalid", "a label is at most 40 characters")
+		return "", fail("bad_request", "a label is at most 40 characters")
 	}
 	for _, r := range label {
-		if r == '\u2028' || r == '\u2029' || unicode.IsControl(r) || unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) {
-			return "", fail("invalid", "a label is a single line of plain text")
+		if r == '\u2028' || r == '\u2029' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return "", fail("bad_request", "a label is a single line of plain text")
 		}
 	}
 	return label, nil
@@ -42,7 +45,7 @@ func normalizeTone(raw string) (string, error) {
 		return "", nil
 	}
 	if !slices.Contains(presenceToneNames, tone) {
-		return "", fail("invalid", "a tone must be one of: "+strings.Join(presenceToneNames, ", "))
+		return "", fail("bad_request", "a tone must be one of: "+strings.Join(presenceToneNames, ", "))
 	}
 	return tone, nil
 }
@@ -60,7 +63,7 @@ func (t *transaction) applyPresence(id string, label, tone *string, rejectHuman 
 		return err
 	}
 	if rejectHuman && client == "human" {
-		return fail("invalid", "a person's agent has no console label")
+		return fail("bad_request", "a person's agent has no console label")
 	}
 	nextLabel, nextTone := currentLabel, currentTone
 	if label != nil {

@@ -75,17 +75,19 @@ func TestAgentPresenceStaysOutOfModelContext(t *testing.T) {
 	ada := "Ada"
 	call(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &ada})
 	tooWide := strings.Repeat("á", 41)
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &tooWide}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &tooWide}, "bad_request")
+	badUTF8 := "bad\xffutf8"
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &badUTF8}, "bad_request")
 	broken := "line\nbreak"
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &broken}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &broken}, "bad_request")
 	format := "hid\u200bden"
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &format}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &format}, "bad_request")
 	separator := "bad\u2028line"
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &separator}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Label: &separator}, "bad_request")
 	url := "https://example.invalid/tone.mp3"
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Tone: &url}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Tone: &url}, "bad_request")
 	titled := "Chime"
-	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Tone: &titled}, "invalid")
+	expectError(t, s, "agent_presence", Request{ExecutionID: b.ExecutionID, Generation: b.Generation, Tone: &titled}, "bad_request")
 	expectError(t, s, "agent_presence", Request{ExecutionID: a.ExecutionID, Label: label}, "bad_request")
 	expectError(t, s, "agent_presence", Request{ExecutionID: a.ExecutionID, Generation: a.Generation + 9, Label: label}, "lost")
 	if _, err := s.Call(context.Background(), "ui_presence", Request{Agent: ao["agent"].(map[string]any)["id"].(string), Label: label}); err == nil || !strings.Contains(err.Error(), "console account") {
@@ -193,7 +195,7 @@ func TestAgentPresenceStaysOutOfModelContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = s.CallConsole(context.Background(), principal, "ui_presence", Request{Agent: humanID, Label: label})
-	consoleError(t, err, "invalid")
+	consoleError(t, err, "bad_request")
 	_, err = s.CallConsole(context.Background(), principal, "ui_presence", Request{Agent: "ag_missing", Label: label})
 	consoleError(t, err, "not_found")
 	member := createTestConsoleAccount(t, s, "Presence member", "member")
