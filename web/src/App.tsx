@@ -1416,7 +1416,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={`${author.sender_account_id}:${author.sender_correspondence_locale ?? ""}`}> · {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span>)}</span>
+                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}> · {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span>)}</span>
                               <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>
                               <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
                             </button>

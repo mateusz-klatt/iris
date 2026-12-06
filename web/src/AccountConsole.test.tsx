@@ -180,6 +180,26 @@ describe("named console", () => {
     expect(await screen.findByText(`· ${displayName || "at-send-name"}`)).toBeVisible();
   });
 
+  it("lists each distinct at-send author of one account without a duplicate key", async () => {
+    serveAccount();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    server.use(http.get("*/v1/ui/threads", () => HttpResponse.json({
+      ...threadsPage,
+      threads: threadsPage.threads.map((thread) => ({
+        ...thread,
+        authors: [
+          { sender_account_id: "ca_author", sender_username: "at-send-name", sender_display_name: "Before rename", sender_correspondence_locale: "pl" },
+          { sender_account_id: "ca_author", sender_username: "at-send-name", sender_display_name: "After rename", sender_correspondence_locale: "pl" },
+        ],
+      })),
+    })));
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByText("· Before rename (pl)")).toBeVisible();
+    expect(screen.getByText("· After rename (pl)")).toBeVisible();
+    expect(errors.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("shows a frozen correspondence language beside the person and omits it when absent", async () => {
     serveAccount();
     const authored = { sender_account_id: "ca_author", sender_username: "at-send", sender_display_name: "Author", sender: "human" };
