@@ -424,8 +424,8 @@ and watch reset probes with the matching host bearer. Select a sample eligible
 for machine enrollment and report when there is none. This rehearsal never
 writes to the input backup and reports recovery results separately from
 production startup readiness.
-[internal/restorecheck/restorecheck.go:37–108](../../internal/restorecheck/restorecheck.go#L37-L108),
-[internal/restorecheck/restorecheck.go:245–273](../../internal/restorecheck/restorecheck.go#L245-L273).
+[internal/restorecheck/restorecheck.go:30–191](../../internal/restorecheck/restorecheck.go#L30-L191),
+[internal/restorecheck/restorecheck.go:238–293](../../internal/restorecheck/restorecheck.go#L238-L293).
 
 `iris doctor --live` starts a fresh enforced loopback hub. Keep its scratch
 owner bearer in the harness and give the child only a private scratch file

@@ -57,6 +57,19 @@ func (t *transaction) validateHostTokenStartup(restored bool) error {
 	return errors.New("host token enforcement cannot start with active unbound host tokens")
 }
 
+// HostTokenMarkerEnforced reads a deployment's external enforcement marker, as iris serve
+// reads it at startup: a missing file is not enforced, and a file that is not exactly the
+// marker, or a link in its place, is an error, never a relaxed floor. The path is made absolute
+// first, as startup makes it, so a ".." after a linked directory names the same file there.
+func HostTokenMarkerEnforced(path string) (bool, error) {
+	abs, err := filepath.Abs(path)
+	enforced := false
+	if err == nil {
+		enforced, err = readHostTokenMarker(abs)
+	}
+	return enforced, err
+}
+
 func readHostTokenMarker(path string) (bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {

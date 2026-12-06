@@ -28,7 +28,7 @@ func TestARelativeScratchUnderASymlinkedDirectoryIsOneCopy(t *testing.T) {
 	}
 	t.Chdir(link) // sets PWD to the logical path, which os.Getwd and filepath.Abs then use
 	var out bytes.Buffer
-	if err := Run(t.Context(), backup(t, true), filepath.Join("..", "scratch"), &out); err != nil {
+	if err := Run(t.Context(), backup(t, true), filepath.Join("..", "scratch"), Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "logical", "scratch", "hub.db")); err != nil {

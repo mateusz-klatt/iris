@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -345,5 +346,28 @@ func TestMarkRestoredReportsEveryFailureAndChangesNothing(t *testing.T) {
 	}
 	if err := MarkRestored(context.Background(), file, time.Now()); err != nil {
 		t.Fatalf("the lock or the file was left unusable: %v", err)
+	}
+}
+
+// A rehearsal copy of a versioned legacy snapshot whose first start never wrote the Meta row is
+// prepared (#548, ported onto #584). Without a Meta row, a current schema, a legacy copy being
+// marked, and an unversioned file are all still refused.
+func TestRestoreCopyWithoutMetaIsRefusedUnlessALegacyRehearsal(t *testing.T) {
+	current := liveHub(t)
+	execStoppedHostTokenDB(t, current, "DELETE FROM Meta")
+	if err := PrepareRehearsalCopy(t.Context(), current, time.Now()); !errors.Is(err, errNotAHub) {
+		t.Fatalf("a current schema without Meta was prepared: %v", err)
+	}
+	legacy := func(version int) string {
+		file := filepath.Join(t.TempDir(), "legacy.db")
+		execStoppedHostTokenDB(t, file, fmt.Sprintf("CREATE TABLE Meta(id INTEGER PRIMARY KEY); PRAGMA user_version=%d", version))
+		return file
+	}
+	if err := MarkRestored(t.Context(), legacy(2), time.Now()); !errors.Is(err, errNotAHub) {
+		t.Fatalf("a legacy copy without Meta was marked: %v", err)
+	}
+	// The startup schema check refuses an unversioned file with objects before Meta is read.
+	if err := PrepareRehearsalCopy(t.Context(), legacy(0), time.Now()); err == nil {
+		t.Fatalf("an unversioned copy without Meta was prepared: %v", err)
 	}
 }
