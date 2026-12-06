@@ -216,6 +216,11 @@ func prepare(backup, scratch string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("the backup is not a regular file")
 	}
+	// An empty argument names no directory. filepath.Abs would turn it into the working
+	// directory and write the copy there.
+	if scratch == "" {
+		return "", errors.New("the scratch directory is not named")
+	}
 	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
 	}
