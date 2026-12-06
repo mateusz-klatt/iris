@@ -281,6 +281,8 @@ func TestExplicitBatchLimitsAndValidation(t *testing.T) {
 	// 0 items and empty group -> bad_request.
 	expectError(t, s, "claim_batch", batchRequest(a, "empty", nil), "bad_request")
 	expectError(t, s, "claim_batch", batchRequest(a, "empty-grp", nil, ClaimGroup{Worktree: "/repo/w1"}), "bad_request")
+	// A group's paths belong in claims; paths, used by the touch routes, are refused, not ignored.
+	expectError(t, s, "claim_batch", batchRequest(a, "grp-paths", nil, ClaimGroup{Worktree: "/repo/w1", Paths: []string{"b.go"}, Claims: []ClaimSpec{{Kind: "exact", Path: "a.go"}}}), "bad_request")
 
 	// Bad TTL, bad kind, control char, parent traversal, repo_wide gate.
 	badTTLNeg := batchRequest(a, "ttl-neg", []ClaimSpec{{Kind: "exact", Path: "a.go"}})

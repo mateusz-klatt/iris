@@ -70,7 +70,9 @@ func TestTheClaimToolSupportsBatchClaimsAndOlderHubRefusal(t *testing.T) {
 	out, failed := use(t, olderSess, "claim", map[string]any{
 		"claims": []map[string]any{{"kind": "exact", "path": "a.go"}, {"kind": "exact", "path": "b.go"}},
 	})
-	if !failed || !strings.Contains(fmt.Sprint(out), "older") || !strings.Contains(fmt.Sprint(out), "unsupported") || len(older.calls) != 0 {
+	// The refusal points to an upgrade or one prefix claim, and never tells the agent to claim
+	// path by path, which would not be all-or-nothing.
+	if text := fmt.Sprint(out); !failed || !strings.Contains(text, "older") || !strings.Contains(text, "unsupported") || !strings.Contains(text, "prefix claim") || strings.Contains(text, "individually") || len(older.calls) != 0 {
 		t.Fatalf("expected unsupported refusal with 0 hub calls, got out=%v failed=%v calls=%v", out, failed, older.calls)
 	}
 

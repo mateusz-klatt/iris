@@ -21,7 +21,7 @@ func outsideGitError() error {
 func olderHubBatchError() error {
 	return &hubclient.Error{
 		Code:    "unsupported",
-		Message: "this hub is older and does not support multi-path batch claims; upgrade the hub or claim each path individually",
+		Message: "this hub is older and does not support multi-path batch claims, so nothing was claimed. Upgrade the hub, or cover the paths with one prefix claim. Separate single-path claims are not all-or-nothing: some can be granted while others are refused",
 		Details: map[string]any{},
 	}
 }

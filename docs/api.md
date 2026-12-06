@@ -459,7 +459,8 @@ per-Execution limit applies atomically to the whole batch (`413 too_large` with
 `details.limit:"claim_limit"`, granting nothing). An ambiguous checkout refuses the whole call with
 `409 ambiguous` and grants nothing. Any overlap with another unrelated Execution refuses the whole
 call with `409 conflict`, lists every conflict across all requested paths in `details.conflicts`
-(shaped as `touch/files` conflicts), persists waiters for each conflict, and grants zero claims.
+(shaped as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
+repository, so the same relative path in a superproject and a submodule shares one waiter.
 When all paths succeed, it returns HTTP 200 with a fence and release token per granted or upgraded
 claim:
 

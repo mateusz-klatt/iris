@@ -60,6 +60,11 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 		if len(g.Claims) == 0 {
 			return nil, fail("bad_request", "every group needs at least one claim")
 		}
+		// A batch group names its paths with their kinds in claims. Paths, which the touch and
+		// claim_files routes use, would otherwise be ignored without a word.
+		if len(g.Paths) > 0 {
+			return nil, fail("bad_request", "a batch group names its paths in claims, not paths")
+		}
 		total += len(g.Claims)
 	}
 	if total == 0 {
