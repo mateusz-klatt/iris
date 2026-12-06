@@ -227,7 +227,7 @@ func TestReadConfiguration(t *testing.T) {
 	if err := os.WriteFile(path, make([]byte, settingsLimit+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := ReadConfiguration(path); err == nil || !strings.Contains(err.Error(), "too large") {
+	if raw, err := ReadConfiguration(path); raw != nil || err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("oversized settings: %d bytes, %v", len(raw), err)
 	}
 	if _, err := ReadConfiguration(dir); err == nil {

@@ -92,7 +92,7 @@ func ReadConfiguration(path string) ([]byte, error) {
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, settingsLimit+1))
 	if len(raw) > settingsLimit {
-		err = errors.New("service settings are too large")
+		raw, err = nil, errors.New("service settings are too large")
 	}
 	return raw, err
 }
