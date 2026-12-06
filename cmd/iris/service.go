@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/service"
@@ -27,9 +28,30 @@ var (
 	errServiceInstallRecovery     = errors.New("managed service install needs a retry")
 	errServiceSettingsUnpublished = errors.New("service installed but its settings could not be published")
 	createServiceSettingsTemp     = os.CreateTemp
-	publishServiceSettings        = os.Rename
+	publishServiceSettings        = publishServiceSettingsWithRetry
+	renameServiceSettings         = os.Rename
+	pauseServiceSettings          = time.Sleep
 	serviceHomeDir                = os.UserHomeDir
 )
+
+// A reader that does not take the settings lock, such as status, can hold service.json open
+// while install publishes it. On Windows that makes the rename fail with a sharing violation
+// until the reader closes the file, which takes milliseconds. The rename is retried a bounded
+// number of times on every error; one that persists, such as a permission refusal, still ends
+// in the recovery message after about half a second.
+const (
+	serviceSettingsPublishAttempts = 6
+	serviceSettingsPublishPause    = 100 * time.Millisecond
+)
+
+func publishServiceSettingsWithRetry(staged, path string) error {
+	err := renameServiceSettings(staged, path)
+	for attempt := 1; err != nil && attempt < serviceSettingsPublishAttempts; attempt++ {
+		pauseServiceSettings(serviceSettingsPublishPause)
+		err = renameServiceSettings(staged, path)
+	}
+	return err
+}
 
 func runService(args []string) int {
 	if len(args) == 0 || (args[0] != "install" && args[0] != "uninstall" && args[0] != "status" && args[0] != "start" && args[0] != "stop") {

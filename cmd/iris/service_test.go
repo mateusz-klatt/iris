@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/service"
@@ -831,4 +832,67 @@ func TestServiceCommandsWithoutAConfigDirectory(t *testing.T) {
 			t.Fatalf("start without a config folder = %d", code)
 		}
 	})
+}
+
+// A rename that fails while a reader holds service.json open succeeds once the reader lets go,
+// and a rename that keeps failing gives up after the bounded number of attempts with its error.
+func TestPublishServiceSettingsRetriesABriefRefusal(t *testing.T) {
+	origRename, origPause := renameServiceSettings, pauseServiceSettings
+	t.Cleanup(func() { renameServiceSettings, pauseServiceSettings = origRename, origPause })
+	var pauses []time.Duration
+	pauseServiceSettings = func(d time.Duration) { pauses = append(pauses, d) }
+	busy := errors.New("in use by another process")
+	for _, tc := range []struct {
+		name      string
+		failures  int
+		wantErr   bool
+		wantCalls int
+	}{
+		{"free", 0, false, 1},
+		{"briefly held", 2, false, 3},
+		{"held throughout", serviceSettingsPublishAttempts, true, serviceSettingsPublishAttempts},
+	} {
+		pauses = nil
+		calls := 0
+		renameServiceSettings = func(staged, path string) error {
+			calls++
+			if staged != "staged" || path != "service.json" {
+				t.Fatalf("renamed %q to %q", staged, path)
+			}
+			if calls <= tc.failures {
+				return busy
+			}
+			return nil
+		}
+		err := publishServiceSettingsWithRetry("staged", "service.json")
+		if (err != nil) != tc.wantErr || tc.wantErr && !errors.Is(err, busy) || calls != tc.wantCalls || len(pauses) != calls-1 {
+			t.Fatalf("%s: err %v, calls %d, pauses %v", tc.name, err, calls, pauses)
+		}
+		for _, d := range pauses {
+			if d != serviceSettingsPublishPause {
+				t.Fatalf("%s: paused %v", tc.name, d)
+			}
+		}
+	}
+}
+
+// The real rename publishes the staged settings over the old ones.
+func TestPublishServiceSettingsReplacesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	staged, path := filepath.Join(dir, "staged"), filepath.Join(dir, "service.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishServiceSettingsWithRetry(staged, path); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "new" {
+		t.Fatalf("published %q, %v", raw, err)
+	}
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged file left behind: %v", err)
+	}
 }
