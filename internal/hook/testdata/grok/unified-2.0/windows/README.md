@@ -47,14 +47,17 @@ issue #512, part 2. They are new files and change none of the existing captures.
 
 The shapes match macOS and Linux, with these differences:
 
-- **`AwaitShell`:** after the shell call, Grok called `AwaitShell`, whose input is only
-  `block_until_ms`. This tool does not appear in the macOS or Linux captures. Iris classifies it as
-  a shell call, because its PostToolUse arrives when the awaited command has produced output.
-- **Shell output:** in `PostToolUse-run_terminal_command.json`, `tool_response.output` is an array
-  of byte values, not a string.
+- **`AwaitShell`:** about a minute after the shell call, Grok called `AwaitShell`, whose input is
+  only `block_until_ms` (4000). Its PostToolUse reported only the time waited
+  (`runtimeMs: "4000"`) and no command output. The shell call itself had finished in the
+  foreground (`isBackgrounded: false`). This tool does not appear in the macOS or Linux captures.
+  Iris treats it as a wait: it starts nothing, so it makes no hub call. A run in which `AwaitShell`
+  waits for a backgrounded command and returns its output was not captured.
 - **No native `Stop-shutdown`:** the native hook recorded only the `end_turn` Stop, then
   `SessionEnd`. The Claude-compatible hook also recorded `Stop` with `reason: shutdown`. It was not
   measured whether this differs between runs.
+- **Shared with the other systems:** shell output in `PostToolUse-run_terminal_command.json` is an
+  array of byte values, as on macOS and Linux.
 - **Field names and session ID:**
   - camelCase and snake_case keys come in pairs, as on the other systems.
   - `GROK_SESSION_ID` was set in every hook's environment and equalled the payload's
@@ -63,8 +66,10 @@ The shapes match macOS and Linux, with these differences:
 ## Process tree
 
 ```
-native hook (command + args)                    Claude-compatible hook (command string)
-└─ node  ~/.grok/runtime/<hash>/node/bin/node.exe … host-dist/bin/xai-grok-agent-host.cjs
+native hook or iris mcp (command + args)        Claude-compatible hook (command string)
+│                                               └─ pwsh.exe -NoProfile … -Command "& …"
+└─────────────────────────┬─────────────────────────┘
+   node  ~/.grok/runtime/<hash>/node/bin/node.exe … host-dist/bin/xai-grok-agent-host.cjs
          --listen npipe://grok-agent-host-<id> --stop-on-stdin-close --local-loop
          --grok-host-server ~/.grok/bin/grok.exe …
    └─ ~/.grok/bin/grok.exe --trust --always-approve -p "…"
@@ -78,17 +83,16 @@ What the tree shows:
   `pwsh.exe`, and `node.exe` is one level higher.
 - **No supervisor:** unlike on macOS and Linux, there is no `/bin/sh` supervisor. The daemon is a
   direct child of `grok.exe`, and it listens on a named pipe rather than a Unix socket.
+- **Image path:** the recorder read each ancestor's image path from `Win32_Process`, which gave
+  `~/.grok/bin/grok.exe` for the launched process, not the `agent-host.exe` it links to. What
+  `QueryFullProcessImageName`, which Iris uses, returns for it was not recorded separately.
 
 ## What Iris did with them
 
 - **Hooks:** Iris 0.10.0 hooks registered the session in the scratch hub. It held two Executions,
   one agent and one claim afterwards.
 - **`iris mcp --client grok`:** `iris__whoami` answered `unbound` ("Iris is still binding this
-  session; retry in a few seconds"), recorded as `PostToolUseFailure`. This happened under both of
-  these setups:
-  - the 0.10.0 MCP server;
-  - a server built from `main` at 85d87fa, which includes ADR 042 PR 1, while the hooks were still
-    0.10.0.
-
-  Binding a Grok 2.0 session on Windows end to end, with hooks and MCP server from the same build
-  that includes ADR 042 PR 1, has not been verified with these captures.
+  session; retry in a few seconds"), recorded as `PostToolUseFailure`. In later runs without the
+  recorders, it stayed unbound with hooks and MCP server both built from `main` at 85d87fa, which
+  includes ADR 042 PR 1: a second call about 15 seconds later answered "no positive binding".
+  MCP binding for Grok 2.0 on Windows does not work with these builds; #589 tracks it.

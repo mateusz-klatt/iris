@@ -24,8 +24,12 @@ var unifiedGrokNativeDirs = []string{unifiedGrokDir, unifiedGrokDir + "/linux", 
 // unifiedGrokClaudeDirs holds every directory with Claude-compatible captures.
 var unifiedGrokClaudeDirs = []string{unifiedGrokDir, unifiedGrokDir + "/windows"}
 
-// unifiedGrokHost is where Grok 2.0.13 installs its executable, which every launch name runs.
+// unifiedGrokHost is where Grok 2.0.13 installs its executable on macOS, which every launch
+// name runs.
 const unifiedGrokHost = "/Users/user/.grok/downloads/agent-host-2.0.13-macos-x86_64"
+
+// unifiedGrokWindowsHost is the image the Windows captures' grok.exe links to.
+const unifiedGrokWindowsHost = `C:\Users\user\.grok\bin\agent-host.exe`
 
 func unifiedGrokCapturesIn(t *testing.T, dir, prefix string) map[string][]byte {
 	t.Helper()
@@ -65,7 +69,7 @@ func TestUnifiedGrokCapturesDecode(t *testing.T) {
 		"write":                ClassEdit,
 		"iris__whoami":         ClassMCP,
 		"GetDynamicTools":      ClassOther,
-		"AwaitShell":           ClassShell,
+		"AwaitShell":           ClassOther,
 	}
 	for _, dir := range unifiedGrokNativeDirs {
 		for name, raw := range unifiedGrokCapturesIn(t, dir, "") {
@@ -106,6 +110,10 @@ func TestUnifiedGrokCapturesDecode(t *testing.T) {
 // Each capture also runs without GROK_SESSION_ID, so the executable alone must identify Grok.
 func TestUnifiedGrokClaudeHooksStayNeutral(t *testing.T) {
 	for _, dir := range unifiedGrokClaudeDirs {
+		host := unifiedGrokHost
+		if filepath.Base(dir) == "windows" {
+			host = unifiedGrokWindowsHost
+		}
 		for name, raw := range unifiedGrokCapturesIn(t, dir, "claude-plugin-") {
 			t.Run(filepath.Base(dir)+"/"+name, func(t *testing.T) {
 				var common struct {
@@ -137,8 +145,8 @@ func TestUnifiedGrokClaudeHooksStayNeutral(t *testing.T) {
 							return ""
 						},
 						Ancestor: func() (proc.Ancestor, error) {
-							name, _ := proc.ClientNameOf(proc.Snapshot{Name: launch, Exe: unifiedGrokHost}, nil)
-							return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: name, Exe: unifiedGrokHost}, nil
+							name, _ := proc.ClientNameOf(proc.Snapshot{Name: launch, Exe: host}, nil)
+							return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: name, Exe: host}, nil
 						},
 						Hub:      &countingHub{fn: func() { calls++ }},
 						after:    never,

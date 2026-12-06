@@ -179,6 +179,20 @@ func TestGrokToolsAllowWithoutObservation(t *testing.T) {
 	}
 }
 
+// AwaitShell only waits for a command Grok ran in the background, so both of its events allow
+// without a hub call or an observation, like other waits.
+func TestGrokAwaitShellStaysOffTheNetwork(t *testing.T) {
+	for _, event := range []string{"PreToolUse", "PostToolUse"} {
+		t.Run(event, func(t *testing.T) {
+			payload, err := os.ReadFile("testdata/grok/unified-2.0/windows/" + event + "-AwaitShell.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertGrokToolAllows(t, event, payload)
+		})
+	}
+}
+
 func assertGrokToolAllows(t *testing.T, event string, payload []byte) {
 	t.Helper()
 	env := failureEnv(t)
@@ -396,6 +410,7 @@ func TestCapturedToolNamesStayUnknownForOtherClients(t *testing.T) {
 		{"list_dir", []Client{ClientGrok}},
 		{"search_tool", []Client{ClientGrok}},
 		{"iris__send", []Client{ClientGrok}},
+		{"AwaitShell", []Client{ClientGrok}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			for _, client := range Clients {
