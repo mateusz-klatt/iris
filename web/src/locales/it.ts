@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Usa il repository del primo destinatario",
     noAgentMatch: "Nessun agente corrisponde a questi filtri.",
   },
+  presence: {
+    label: "Etichetta",
+    tone: "Tono",
+    toneDefault: "Tono derivato",
+    save: "Salva etichetta e tono",
+    saving: "Salvataggio di etichetta e tono…",
+    saved: "Etichetta e tono salvati.",
+    error: "Impossibile salvare etichetta e tono.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

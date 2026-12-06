@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Gamitin ang repository ng unang tatanggap",
     noAgentMatch: "Walang ahenteng tumutugma sa mga filter na ito.",
   },
+  presence: {
+    label: "Etiketa",
+    tone: "Tono",
+    toneDefault: "Hinangong tono",
+    save: "I-save ang etiketa at tono",
+    saving: "Sine-save ang etiketa at tono…",
+    saved: "Na-save ang etiketa at tono.",
+    error: "Hindi na-save ang etiketa at tono.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

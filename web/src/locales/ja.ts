@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "最初の宛先のリポジトリを使用",
     noAgentMatch: "このフィルターに一致するエージェントはいません。",
   },
+  presence: {
+    label: "ラベル",
+    tone: "音色",
+    toneDefault: "導出された音色",
+    save: "ラベルと音色を保存",
+    saving: "ラベルと音色を保存しています…",
+    saved: "ラベルと音色を保存しました。",
+    error: "ラベルと音色を保存できませんでした。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

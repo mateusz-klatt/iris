@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "İlk alıcının deposunu kullan",
     noAgentMatch: "Bu filtrelerle eşleşen ajan yok.",
   },
+  presence: {
+    label: "Etiket",
+    tone: "Ton",
+    toneDefault: "Türetilmiş ton",
+    save: "Etiketi ve tonu kaydet",
+    saving: "Etiket ve ton kaydediliyor…",
+    saved: "Etiket ve ton kaydedildi.",
+    error: "Etiket ve ton kaydedilemedi.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

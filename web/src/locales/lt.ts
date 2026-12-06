@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Naudoti pirmojo gavėjo saugyklą",
     noAgentMatch: "Nė vienas agentas neatitinka šių filtrų.",
   },
+  presence: {
+    label: "Etiketė",
+    tone: "Tonas",
+    toneDefault: "Išvestinis tonas",
+    save: "Įrašyti etiketę ir toną",
+    saving: "Įrašoma etiketė ir tonas…",
+    saved: "Etiketė ir tonas įrašyti.",
+    error: "Etiketės ir tono įrašyti nepavyko.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

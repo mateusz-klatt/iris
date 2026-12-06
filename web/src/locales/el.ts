@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Χρήση του αποθετηρίου του πρώτου παραλήπτη",
     noAgentMatch: "Κανένας πράκτορας δεν ταιριάζει με αυτά τα φίλτρα.",
   },
+  presence: {
+    label: "Ετικέτα",
+    tone: "Τόνος",
+    toneDefault: "Παραγόμενος τόνος",
+    save: "Αποθήκευση ετικέτας και τόνου",
+    saving: "Αποθήκευση ετικέτας και τόνου…",
+    saved: "Η ετικέτα και ο τόνος αποθηκεύτηκαν.",
+    error: "Δεν ήταν δυνατή η αποθήκευση της ετικέτας και του τόνου.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

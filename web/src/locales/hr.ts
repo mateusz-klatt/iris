@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Koristi repozitorij prvog primatelja",
     noAgentMatch: "Nijedan agent ne odgovara ovim filtrima.",
   },
+  presence: {
+    label: "Oznaka",
+    tone: "Ton",
+    toneDefault: "Izvedeni ton",
+    save: "Spremi oznaku i ton",
+    saving: "Spremanje oznake i tona…",
+    saved: "Oznaka i ton su spremljeni.",
+    error: "Oznaku i ton nije bilo moguće spremiti.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

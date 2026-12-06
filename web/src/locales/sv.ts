@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Använd den första mottagarens arkiv",
     noAgentMatch: "Inga agenter matchar de här filtren.",
   },
+  presence: {
+    label: "Etikett",
+    tone: "Ton",
+    toneDefault: "Härledd ton",
+    save: "Spara etikett och ton",
+    saving: "Sparar etikett och ton…",
+    saved: "Etikett och ton sparades.",
+    error: "Etiketten och tonen kunde inte sparas.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

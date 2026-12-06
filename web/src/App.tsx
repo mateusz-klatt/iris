@@ -48,6 +48,8 @@ import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProf
 import Login from "./Login";
 import Account from "./Account";
 import AccessPanel from "./access";
+import { AgentPresenceForm } from "./AgentPresenceForm";
+import { withAgentLabel } from "./agentLabel";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -1416,7 +1418,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
+                              <span className="thread-participants">{item.participants.map((name) => withAgentLabel(name, item.participant_labels?.[name])).join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
                               <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>
                               <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
                             </button>
@@ -1445,12 +1447,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}{message.sender_label ? ` · ${message.sender_label}` : null}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
                         <small>
-                          {t("message.to")}: {message.recipients.map((recipient) => `${recipient.name} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
+                          {t("message.to")}: {message.recipients.map((recipient) => `${withAgentLabel(recipient.name, recipient.label)} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
                         </small>
                         <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
                         {/* Each copy button is named after its message's sender and time, not only "Copy message link". */}
@@ -1589,9 +1591,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                         const hostDoctor = hostDoctorOf(doctor, item);
                         return (
                           <tr key={item.id}>
-                            <th scope="row">{item.name}</th>
+                            <th scope="row">{withAgentLabel(item.name, item.label)}</th>
                             <td>
                               {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
+                              {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
                             <td><SessionActivity agent={item} /></td>

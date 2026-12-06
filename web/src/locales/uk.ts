@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Використати репозиторій першого одержувача",
     noAgentMatch: "Жоден агент не відповідає цим фільтрам.",
   },
+  presence: {
+    label: "Мітка",
+    tone: "Тон",
+    toneDefault: "Похідний тон",
+    save: "Зберегти мітку й тон",
+    saving: "Збереження мітки й тону…",
+    saved: "Мітку й тон збережено.",
+    error: "Не вдалося зберегти мітку й тон.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

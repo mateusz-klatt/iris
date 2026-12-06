@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Dùng kho mã của người nhận đầu tiên",
     noAgentMatch: "Không có tác nhân nào khớp với các bộ lọc này.",
   },
+  presence: {
+    label: "Nhãn",
+    tone: "Âm sắc",
+    toneDefault: "Âm sắc suy ra",
+    save: "Lưu nhãn và âm sắc",
+    saving: "Đang lưu nhãn và âm sắc…",
+    saved: "Đã lưu nhãn và âm sắc.",
+    error: "Không lưu được nhãn và âm sắc.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

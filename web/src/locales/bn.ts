@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "প্রথম প্রাপকের রিপোজিটরি ব্যবহার করুন",
     noAgentMatch: "এই ফিল্টারগুলোর সঙ্গে কোনো এজেন্ট মেলে না।",
   },
+  presence: {
+    label: "লেবেল",
+    tone: "সুর",
+    toneDefault: "নির্ধারিত সুর",
+    save: "লেবেল ও সুর সংরক্ষণ করুন",
+    saving: "লেবেল ও সুর সংরক্ষণ হচ্ছে…",
+    saved: "লেবেল ও সুর সংরক্ষিত হয়েছে।",
+    error: "লেবেল ও সুর সংরক্ষণ করা যায়নি।",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "ใช้ที่เก็บของผู้รับคนแรก",
     noAgentMatch: "ไม่มีเอเจนต์ที่ตรงกับตัวกรองเหล่านี้",
   },
+  presence: {
+    label: "ป้าย",
+    tone: "โทน",
+    toneDefault: "โทนที่คำนวณ",
+    save: "บันทึกป้ายและโทน",
+    saving: "กำลังบันทึกป้ายและโทน…",
+    saved: "บันทึกป้ายและโทนแล้ว",
+    error: "บันทึกป้ายและโทนไม่สำเร็จ",
+  },
 } satisfies TranslationResource;
 
 export default translation;

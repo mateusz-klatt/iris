@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Folosește depozitul primului destinatar",
     noAgentMatch: "Niciun agent nu corespunde acestor filtre.",
   },
+  presence: {
+    label: "Etichetă",
+    tone: "Ton",
+    toneDefault: "Ton derivat",
+    save: "Salvează eticheta și tonul",
+    saving: "Se salvează eticheta și tonul…",
+    saved: "Eticheta și tonul au fost salvate.",
+    error: "Eticheta și tonul nu au putut fi salvate.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

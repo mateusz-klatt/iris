@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Použiť repozitár prvého príjemcu",
     noAgentMatch: "Týmto filtrom nezodpovedajú žiadni agenti.",
   },
+  presence: {
+    label: "Označenie",
+    tone: "Tón",
+    toneDefault: "Odvodený tón",
+    save: "Uložiť označenie a tón",
+    saving: "Ukladanie označenia a tónu…",
+    saved: "Označenie a tón boli uložené.",
+    error: "Označenie a tón sa nepodarilo uložiť.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

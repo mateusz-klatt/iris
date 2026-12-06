@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "שימוש במאגר של הנמען הראשון",
     noAgentMatch: "אין סוכנים התואמים למסננים האלה.",
   },
+  presence: {
+    label: "תווית",
+    tone: "צליל",
+    toneDefault: "צליל נגזר",
+    save: "שמור תווית וצליל",
+    saving: "שומר תווית וצליל…",
+    saved: "התווית והצליל נשמרו.",
+    error: "לא ניתן היה לשמור את התווית והצליל.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

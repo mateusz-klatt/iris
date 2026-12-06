@@ -382,6 +382,15 @@ const resources = {
         automaticRepository: "Use the first recipient's repository",
         noAgentMatch: "No agents match these filters.",
       },
+      presence: {
+        label: "Label",
+        tone: "Tone",
+        toneDefault: "Derived tone",
+        save: "Save label and tone",
+        saving: "Saving label and tone…",
+        saved: "Label and tone saved.",
+        error: "The label and tone could not be saved.",
+      },
     },
   },
 } as const;

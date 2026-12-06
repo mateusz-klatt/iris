@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "पहले प्राप्तकर्ता की रिपॉज़िटरी का उपयोग करें",
     noAgentMatch: "इन फ़िल्टरों से कोई एजेंट मेल नहीं खाता।",
   },
+  presence: {
+    label: "लेबल",
+    tone: "स्वर",
+    toneDefault: "व्युत्पन्न स्वर",
+    save: "लेबल और स्वर सहेजें",
+    saving: "लेबल और स्वर सहेजे जा रहे हैं…",
+    saved: "लेबल और स्वर सहेज लिए गए।",
+    error: "लेबल और स्वर सहेजे नहीं जा सके।",
+  },
 } satisfies TranslationResource;
 
 export default translation;

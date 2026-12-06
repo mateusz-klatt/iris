@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Gunakan repositori penerima pertama",
     noAgentMatch: "Tidak ada agen yang cocok dengan filter ini.",
   },
+  presence: {
+    label: "Label",
+    tone: "Nada",
+    toneDefault: "Nada turunan",
+    save: "Simpan label dan nada",
+    saving: "Menyimpan label dan nada…",
+    saved: "Label dan nada disimpan.",
+    error: "Label dan nada tidak dapat disimpan.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

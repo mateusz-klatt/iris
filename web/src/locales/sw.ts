@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Tumia hazina ya mpokeaji wa kwanza",
     noAgentMatch: "Hakuna mawakala wanaolingana na vichujio hivi.",
   },
+  presence: {
+    label: "Lebo",
+    tone: "Toni",
+    toneDefault: "Toni iliyotokana",
+    save: "Hifadhi lebo na toni",
+    saving: "Inahifadhi lebo na toni…",
+    saved: "Lebo na toni zimehifadhiwa.",
+    error: "Lebo na toni hazikuweza kuhifadhiwa.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "استفاده از مخزن نخستین گیرنده",
     noAgentMatch: "هیچ عاملی با این پالایه‌ها مطابقت ندارد.",
   },
+  presence: {
+    label: "برچسب",
+    tone: "نوا",
+    toneDefault: "نوای مشتق",
+    save: "ذخیرهٔ برچسب و نوا",
+    saving: "در حال ذخیرهٔ برچسب و نوا…",
+    saved: "برچسب و نوا ذخیره شد.",
+    error: "برچسب و نوا ذخیره نشد.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

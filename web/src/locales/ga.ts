@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Úsáid stór an chéad fhaighteora",
     noAgentMatch: "Níl aon ghníomhaire ag teacht leis na scagairí seo.",
   },
+  presence: {
+    label: "Lipéad",
+    tone: "Ton",
+    toneDefault: "Ton díorthaithe",
+    save: "Sábháil an lipéad agus an ton",
+    saving: "Ag sábháil an lipéid agus an toin…",
+    saved: "Sábháladh an lipéad agus an ton.",
+    error: "Níorbh fhéidir an lipéad agus an ton a shábháil.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

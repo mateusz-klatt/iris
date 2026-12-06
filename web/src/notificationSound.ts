@@ -6,7 +6,7 @@
  * the same, including its two safety properties:
  *
  * 1. **Tones are synthesised, never fetched.** Only the vocabulary word from
- *    `set_agent_notify_sound` crosses the wire. A colleague's preference must
+ *    `set_agent_presence` crosses the wire. A colleague's preference must
  *    never turn into a request from this browser to a host that colleague chose.
  * 2. **Sound is opt-in and remembered.** Browsers refuse audio until a gesture
  *    inside the page, and arriving from the login form does not count, so the
@@ -31,7 +31,7 @@ interface Tone {
 }
 
 /**
- * The `set_agent_notify_sound` vocabulary, mirrored.
+ * The `set_agent_presence` vocabulary, mirrored.
  *
  * Declared with literal keys rather than as `Record<string, Tone>` so that
  * `tones.click` is a `Tone` and not `Tone | undefined`; lookups by an arbitrary
@@ -114,6 +114,24 @@ export function isNotificationSoundName(
     typeof value === "string" &&
     Object.prototype.hasOwnProperty.call(tones, value)
   );
+}
+
+/**
+ * The tone to play for an agent. A chosen name wins. Otherwise the same agent
+ * id always lands on the same tone, so agents sound distinct before anyone chooses.
+ */
+export function toneNameForAgent(
+  agentID: string,
+  chosen?: string | null,
+): NotificationSoundName {
+  if (isNotificationSoundName(chosen)) {
+    return chosen;
+  }
+  let hash = 0;
+  for (const char of agentID) {
+    hash = Math.imul(hash, 31) + (char.codePointAt(0) as number);
+  }
+  return notificationSoundNames[Math.abs(hash) % notificationSoundNames.length]!;
 }
 
 // Spelled out rather than read back from `tones`: the record is indexed by

@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Bruk depotet til den første mottakeren",
     noAgentMatch: "Ingen agenter samsvarer med disse filtrene.",
   },
+  presence: {
+    label: "Etikett",
+    tone: "Tone",
+    toneDefault: "Avledet tone",
+    save: "Lagre etikett og tone",
+    saving: "Lagrer etikett og tone…",
+    saved: "Etikett og tone er lagret.",
+    error: "Etiketten og tonen kunne ikke lagres.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

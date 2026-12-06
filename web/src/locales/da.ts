@@ -273,6 +273,15 @@ const translation = {
     automaticRepository: "Brug den første modtagers repositorium",
     noAgentMatch: "Ingen agenter matcher disse filtre.",
   },
+  presence: {
+    label: "Etiket",
+    tone: "Tone",
+    toneDefault: "Afledt tone",
+    save: "Gem etiket og tone",
+    saving: "Gemmer etiket og tone…",
+    saved: "Etiket og tone er gemt.",
+    error: "Etiketten og tonen kunne ikke gemmes.",
+  },
 } satisfies TranslationResource;
 
 export default translation;
