@@ -164,6 +164,19 @@ somewhere else, such as on a remote host, in a container or in a cloud sandbox, 
 a running one does not load the plugin. Ask it to call the Iris `whoami` and `peers` tools, then to send
 a message to a peer. An interactive session reports it at once, with no prompt.
 
+The token line depends on the host ID (the client.json `host_id`, or else the machine name; see
+[deploy.md](deploy.md)). With a valid one, doctor asks the hub for the token's scope on that host
+and prints `token scope: bound` or `legacy`. Without one, doctor asks without any host, so the
+invalid name never leaves the machine, and it stores no report:
+
+- `token: ok` with `token scope: unverified` means the hub predates token scopes. Only the legacy
+  check ran: the hub accepted the token, and nothing was learned about host binding.
+- `token: not valid (token was rejected …)` means the hub refused the token itself.
+- `token: not checked (… no valid host ID …)` means a current hub accepted the token but cannot say
+  its scope without a host. Set `host_id`, or have the owner enroll this host.
+- `token: not checked (token scope check failed)` covers any other answer, which doctor never
+  reads as `ok`.
+
 `ok` also means the whole configuration is what `iris integrate` installs: every hook event and the
 MCP entry, with the current `iris` path. Doctor renders that configuration without writing anything
 and compares it with the files, so your own hooks beside Iris's and a client's own reformatting do
