@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "برچسب",
+    agentLabelPrefix: "برچسب عامل:",
     selfChosenLabel: "برچسب خودانتخابی عامل",
     tone: "نوا",
     toneDefault: "نوای مشتق",

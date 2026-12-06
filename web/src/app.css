@@ -773,6 +773,10 @@ html[data-flag-polyfill="true"] select {
   white-space: nowrap;
 }
 
+.agent-name {
+  position: relative;
+}
+
 .agent-label {
   display: inline-block;
   max-width: 100%;

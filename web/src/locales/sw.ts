@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Lebo",
+    agentLabelPrefix: "lebo ya wakala:",
     selfChosenLabel: "Lebo iliyochaguliwa na wakala mwenyewe",
     tone: "Toni",
     toneDefault: "Toni iliyotokana",

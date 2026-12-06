@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "ラベル",
+    agentLabelPrefix: "エージェントのラベル:",
     selfChosenLabel: "エージェント自身が選んだラベル",
     tone: "音色",
     toneDefault: "導出された音色",

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "라벨",
+    agentLabelPrefix: "에이전트 라벨:",
     selfChosenLabel: "에이전트가 직접 선택한 라벨",
     tone: "음색",
     toneDefault: "유도된 음색",

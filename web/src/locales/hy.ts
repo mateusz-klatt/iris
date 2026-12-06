@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Պիտակ",
+    agentLabelPrefix: "գործակալի պիտակ՝",
     selfChosenLabel: "Գործակալի ինքնուրույն ընտրած պիտակը",
     tone: "Տոն",
     toneDefault: "Ածանցյալ տոն",

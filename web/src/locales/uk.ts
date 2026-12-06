@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Мітка",
+    agentLabelPrefix: "мітка агента:",
     selfChosenLabel: "Мітка, обрана самим агентом",
     tone: "Тон",
     toneDefault: "Похідний тон",

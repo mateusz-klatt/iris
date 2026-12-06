@@ -70,7 +70,7 @@ describe("ClaimsPanel", () => {
     const labeled = { ...claims[0]!, holder_label: "Zebra" };
     show([labeled]);
     const row = screen.getByRole("listitem");
-    expect(row).toHaveTextContent("claude-laptop-iris Zebra");
+    expect(row).toHaveTextContent("claude-laptop-iris agent label: Zebra");
     expect(within(row).getByText("Zebra")).toHaveClass("agent-label");
     expect(within(row).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
     expect(row.querySelector("em, code, a")).toBeNull();

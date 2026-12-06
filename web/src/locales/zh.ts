@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "标签",
+    agentLabelPrefix: "代理标签：",
     selfChosenLabel: "代理自行选择的标签",
     tone: "音色",
     toneDefault: "推导出的音色",

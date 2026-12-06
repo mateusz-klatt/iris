@@ -405,6 +405,7 @@ const resources = {
       },
       presence: {
         label: "Label",
+        agentLabelPrefix: "agent label:",
         selfChosenLabel: "Agent's self-chosen label",
         tone: "Tone",
         toneDefault: "Derived tone",

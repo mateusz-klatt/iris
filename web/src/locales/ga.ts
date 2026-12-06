@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Lipéad",
+    agentLabelPrefix: "lipéad an ghníomhaire:",
     selfChosenLabel: "Lipéad a roghnaigh an gníomhaire féin",
     tone: "Ton",
     toneDefault: "Ton díorthaithe",

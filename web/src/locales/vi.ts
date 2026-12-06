@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Nhãn",
+    agentLabelPrefix: "nhãn tác nhân:",
     selfChosenLabel: "Nhãn do tác nhân tự chọn",
     tone: "Âm sắc",
     toneDefault: "Âm sắc suy ra",

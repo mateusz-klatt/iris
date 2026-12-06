@@ -16,12 +16,13 @@ export function AgentName({ name, label }: { name: string; label?: string }) {
   }
   const description = t("presence.selfChosenLabel");
   return (
-    <>
+    <span className="agent-name">
       {name}{" "}
+      <span className="sr-only">{t("presence.agentLabelPrefix")}</span>{" "}
       <span className="agent-label" dir="auto" aria-description={description} title={description}>
         {shown}
       </span>
-    </>
+    </span>
   );
 }
 

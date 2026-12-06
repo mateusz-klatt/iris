@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "תווית",
+    agentLabelPrefix: "תווית סוכן:",
     selfChosenLabel: "תווית שהסוכן בחר לעצמו",
     tone: "צליל",
     toneDefault: "צליל נגזר",

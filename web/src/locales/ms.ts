@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Label",
+    agentLabelPrefix: "label ejen:",
     selfChosenLabel: "Label pilihan ejen sendiri",
     tone: "Nada",
     toneDefault: "Nada terbitan",

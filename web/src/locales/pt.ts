@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Etiqueta",
+    agentLabelPrefix: "etiqueta do agente:",
     selfChosenLabel: "Etiqueta escolhida pelo próprio agente",
     tone: "Tom",
     toneDefault: "Tom derivado",

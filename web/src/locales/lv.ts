@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Etiķete",
+    agentLabelPrefix: "aģenta etiķete:",
     selfChosenLabel: "Aģenta paša izvēlētā etiķete",
     tone: "Tonis",
     toneDefault: "Atvasināts tonis",

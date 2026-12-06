@@ -528,7 +528,7 @@ it("shows agent labels and correspondence language labels on search match author
   await user.click(screen.getByRole("button", { name: "Search" }));
   expect(await screen.findByText("Matching agent note")).toBeVisible();
   const agentMeta = screen.getByText("Zebra", { selector: ".thread-match-meta .agent-label" }).parentElement!;
-  expect(agentMeta).toHaveTextContent("codex-host Zebra");
+  expect(agentMeta).toHaveTextContent("codex-host agent label: Zebra");
   expect(within(agentMeta).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
   expect(screen.getByText("Grace Hopper via human (pl)", { selector: ".thread-match-meta span" })).toBeVisible();
 });

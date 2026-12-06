@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Merki",
+    agentLabelPrefix: "merki fulltrúa:",
     selfChosenLabel: "Merki sem fulltrúinn valdi sjálfur",
     tone: "Tónn",
     toneDefault: "Afleiddur tónn",

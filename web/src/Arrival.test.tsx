@@ -71,7 +71,7 @@ describe("mail addressed to the person", () => {
     unread = 4;
     act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
     const banner = await screen.findByRole("status");
-    expect(banner).toHaveTextContent("claude-host Zebra wrote, 3 new");
+    expect(banner).toHaveTextContent("claude-host agent label: Zebra wrote, 3 new");
     expect(banner.querySelector(".agent-label")).toHaveTextContent("Zebra");
     expect(play).toHaveBeenCalledTimes(1);
     expect(play).toHaveBeenCalledWith("bell");
@@ -179,7 +179,7 @@ describe("mail addressed to the person", () => {
       human_unread: 2,
       newest_mail: { thread_id: "ms_root", sender: "claude-host", label: "Zebra" },
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("claude-host Zebra wrote");
+    expect(await screen.findByRole("status")).toHaveTextContent("claude-host agent label: Zebra wrote");
     expect(screen.queryByText(/stale-sender/)).toBeNull();
   });
 

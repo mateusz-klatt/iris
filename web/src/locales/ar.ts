@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "التسمية",
+    agentLabelPrefix: "تسمية الوكيل:",
     selfChosenLabel: "تسمية اختارها الوكيل بنفسه",
     tone: "النغمة",
     toneDefault: "النغمة المشتقة",

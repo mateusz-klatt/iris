@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "লেবেল",
+    agentLabelPrefix: "এজেন্টের লেবেল:",
     selfChosenLabel: "এজেন্টের নিজের বেছে নেওয়া লেবেল",
     tone: "সুর",
     toneDefault: "নির্ধারিত সুর",

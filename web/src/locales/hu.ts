@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Felirat",
+    agentLabelPrefix: "ügynök felirata:",
     selfChosenLabel: "Az ügynök saját maga által választott felirata",
     tone: "Hang",
     toneDefault: "Származtatott hang",

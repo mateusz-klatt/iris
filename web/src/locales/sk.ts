@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Označenie",
+    agentLabelPrefix: "označenie agenta:",
     selfChosenLabel: "Označenie zvolené samotným agentom",
     tone: "Tón",
     toneDefault: "Odvodený tón",
