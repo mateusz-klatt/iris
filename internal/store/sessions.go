@@ -20,6 +20,7 @@ type Request struct {
 	Scope                    *ShellScope       `json:"scope,omitempty"`
 	ReplyTo                  string            `json:"reply_to"`
 	Q                        string            `json:"q"`
+	Sort                     string            `json:"sort,omitempty"`
 	Agent                    string            `json:"agent"`
 	DryRun                   bool              `json:"dry_run"`
 	Before                   string            `json:"before"`

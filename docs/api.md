@@ -1074,21 +1074,34 @@ With `repository_id`, only messages sent from that repository's view are listed.
  "window_s":604800,"wait_s":900,"more":false}
 ```
 
-`GET /v1/ui/threads?repository_id=...&agent=...&q=...&before=...&limit=50` lists threads, newest
-first, ordered by the last message visible in the view and then by thread id. `agent` matches an
-agent name or id; `agent=human` selects conversations sent or received by the operator across
-all repository mailboxes. Repository and search filters still apply. `q` is a full-text
-search with the same literal terms as agent history: all whitespace-separated
-terms are required; whitespace alone means no filter. FTS5 tokenization still
-applies. A search SQLite cannot parse returns `bad_request`.
+`GET /v1/ui/threads?repository_id=...&agent=...&q=...&sort=...&before=...&limit=50` lists threads,
+ordered newest-first by default (`sort=newest` or omitted) by the last message visible in the view
+and then by thread id. `agent` matches an agent name or id; `agent=human` selects conversations sent
+or received by the operator across all repository mailboxes. Repository and search filters still
+apply. `q` is a full-text search with the same literal terms as agent history (`literalMatch` quotes
+each whitespace-separated term; all terms are required; whitespace alone means no filter). FTS5
+tokenization still applies, and a search SQLite cannot parse returns `bad_request`. Phrase search
+and subject/body field scoping are out of scope.
+When `q` is non-empty, `sort=relevance` orders matching threads by FTS5 `bm25` rank across visible
+messages in the thread (breaking ties newest-first, then by thread id), and returns an opaque `next`
+cursor for `before` (changing scope or passing an invalid cursor returns `bad_request`). Any `sort`
+other than empty, `newest`, or `relevance` returns `bad_request`.
 `limit` is 50 by default and 100 at most.
 
 ```json
 {"threads":[{"id":"ms_...","subject":"...","participants":["..."],"count":3,
-             "last_at":"...","unread":1}],"next":"ms_..."}
+             "last_at":"...","unread":1,
+             "match":{"message_id":"ms_...","sender":"...","created_at":"...",
+                      "snippet":"..."}}],"next":"ms_..."}
 ```
 
-`next` is present when more threads follow. Pass it as `before` with the same filters for the next
+When `q` is non-empty, each thread row includes `match` from the single best-matching **visible**
+message in that thread (one row per thread). `match.snippet` is bounded to 512 UTF-8 bytes of
+plain, untrusted text from the FTS5 index, and `match` carries optional `sender_account_id`,
+`sender_username`, and `sender_display_name` when attributed.
+
+For `sort=newest` (or without `q`), `next` is present when more threads follow. Pass it as `before`
+with the same filters for the next
 page. It continues after that thread in the same order, so threads whose last messages share a
 millisecond are neither skipped nor repeated. If the cursor's thread gets new mail between two
 requests, it moves to the top, and the next page lists again the threads that were between it and

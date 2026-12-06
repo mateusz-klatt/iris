@@ -1853,12 +1853,20 @@ route remains on this hub for a tab opened before the change. An unknown thread 
 An existing thread with no `last_message_id` is `bad_request` and acknowledges nothing; the error
 tells the operator to reload the console. A passive refresh does not advance the mark or
 authorize a read. Mail committed after the snapshot stays unread until the next explicit open.
-There is no way to mark mail unread again.
+There is no way to mark mail unread again. Loading an address that names a thread (reload, new
+tab, pasted link, or browser history navigation) renders the thread without acknowledging it and
+shows unread state with a visible "Mark as read" button for operators; missing and inaccessible
+threads fall back to the list with one neutral notice, and the URL hash holds only view, thread/message
+IDs, and the operator's mailbox filters (ADR 013 amendment).
 
 The new-message recipient picker stores Agent IDs, not display names, and sends those IDs
 through the existing address resolver. If a selected ID disappears from the directory, review
 and send are disabled until the operator clears and selects again. An agent recreated under
 the same name is a different recipient. Search changes visibility without changing selection.
+"Select all shown" adds every non-human agent currently visible under the search and inactive
+filters without changing hidden selections or adding `human`. Selection counts past the hub's
+100-recipient limit alert the operator and block review, and the review step states how many
+sessions receive the message and that wake may spend model budget in each.
 Thread replies retain their explicit address field.
 
 The React frontend lives in `web/`, is built by Node at release time and embedded with
