@@ -523,6 +523,15 @@ these decisions unless they contradict them.
   `GROK_SESSION_ID` and no `IRIS_*`. Hooks still receive both. Consequences:
   - Under Grok 2.0, `iris mcp --client grok` binds from process evidence, not from the session
     variable.
+  - Amended by #589: the process rung alone never matched, because the hub matches a client
+    process only when it is known to host one session, and a grok process is not. The server
+    now reads the session id that the SessionStart hook stores beside the grok process's pid
+    and start time, as `iris watch --client grok` does, and binds through the session rung.
+    Measured live with Grok 2.0.13 on Windows, macOS and Linux.
+    Limits: the file names one session per grok process, so a second top-level session in the
+    same process is bound as whichever id the file holds, without an ambiguity check. A
+    same-user rewrite of the file is accepted, at the same boundary as the token beside it.
+    Two top-level sessions in one process were not measured.
   - An `IRIS_HUB_URL` override reaches hooks but not the MCP server. That sent a capture
     session's MCP server to the default hub. `#579` adds `--hub-url <url>` and
     `--token-file <path>` to `iris mcp` (taking precedence over `IRIS_HUB_URL`,
