@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,10 +27,12 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 		name    string
 		opted   bool
 		changed bool
+		contend bool
 	}{
 		{name: "OFF uses the v0.1.15 trace despite corrupt exact proof"},
 		{name: "ON reattaches the same process", opted: true},
 		{name: "ON loses a changed process tuple", opted: true, changed: true},
+		{name: "ON registers only after a fresh recovery read", opted: true, contend: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newAgyTestHarness(t, session)
@@ -113,6 +116,23 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 				}
 				return baseEnv(k)
 			}
+			// The contention signal is recovery's own proof read. Primary's poll
+			// reads proof through inspectEvidence and must not trip it, and a
+			// refused heartbeat is not excused by that poll failing.
+			var recoveryFailed, recoveryRead atomic.Int32
+			if tc.contend {
+				opts.recoveryInspect = func(ctx context.Context, session string, read func(context.Context, string) (sessionproof.Snapshot, error)) (sessionproof.Snapshot, error) {
+					if recoveryFailed.Load() == 0 {
+						recoveryFailed.Add(1)
+						return sessionproof.Snapshot{}, context.DeadlineExceeded
+					}
+					snap, err := read(ctx, session)
+					if err == nil {
+						recoveryRead.Add(1)
+					}
+					return snap, err
+				}
+			}
 			// Keep the separate attention worker's HookSeen probe outside this recovery trace.
 			opts.settle = time.Minute
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -144,6 +164,9 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 						}
 						if reply.exchange != want {
 							t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
+						}
+						if tc.contend && strings.HasPrefix(reply.uri, "/v1/sessions?") && (recoveryFailed.Load() == 0 || recoveryRead.Load() == 0) {
+							t.Fatalf("registered before a fresh recovery read (failed %d, read %d): %+v", recoveryFailed.Load(), recoveryRead.Load(), reply.exchange)
 						}
 						return reply.release
 					case <-ctx.Done():

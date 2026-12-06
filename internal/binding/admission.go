@@ -83,6 +83,25 @@ func (r *Resolver) inspectEvidence(ctx context.Context, session string, opted bo
 	return snap, nil
 }
 
+// RecoveryInspectFunc replaces process-bound recovery's proof read.
+// read performs the production read, so a test can fail one attempt and
+// then require the next attempt to read again.
+type RecoveryInspectFunc func(ctx context.Context, session string, read func(context.Context, string) (sessionproof.Snapshot, error)) (sessionproof.Snapshot, error)
+
+// inspectRecovery reads the proof process-bound recovery registers from.
+// RecoveryInspect replaces that read when a test sets it. The real read is
+// the function passed to the seam, so a test can fail one attempt and then
+// require the next attempt to read again. Primary's poll calls inspectEvidence
+// and does not come through here.
+func (r *Resolver) inspectRecovery(ctx context.Context, session string) (sessionproof.Snapshot, error) {
+	if r.RecoveryInspect == nil {
+		return r.inspectEvidence(ctx, session, true)
+	}
+	return r.RecoveryInspect(ctx, session, func(callCtx context.Context, id string) (sessionproof.Snapshot, error) {
+		return r.inspectEvidence(callCtx, id, true)
+	})
+}
+
 // admitCandidate rechecks files after a request, retaining any floor already
 // observed by that attempt even if a writer has retired a file in the meantime.
 func (r *Resolver) admitCandidate(ctx context.Context, b Bound, retained int, ownSession, allowHookless, opted bool, prior sessionproof.Snapshot) error {
