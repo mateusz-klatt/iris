@@ -742,7 +742,16 @@ occurs. Ticket expiry cannot limit that socket's lifetime.
 
 ## MCP tools
 
-`iris mcp` exposes these. Each accepts an optional `execution` handle (D6).
+`iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false]` exposes these.
+Each accepts an optional `execution` handle (D6).
+
+`--hub-url` and `--token-file` behave like `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, taking precedence
+over those environment variables and `client.json` (`Source` is `flag (--hub-url)`). Use them when
+a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and
+needs a non-default hub or token. What these flags cannot do: they configure only that `iris mcp`
+process; hooks, `iris watch`, and other processes still read `IRIS_HUB_URL`, `IRIS_TOKEN_FILE`, or
+`client.json`, so overriding only the MCP arguments without matching hooks sends tool calls and
+hooks to different hubs.
 
 | Tool | Does |
 |---|---|

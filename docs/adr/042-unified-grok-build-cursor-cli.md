@@ -524,8 +524,10 @@ these decisions unless they contradict them.
   - Under Grok 2.0, `iris mcp --client grok` binds from process evidence, not from the session
     variable.
   - An `IRIS_HUB_URL` override reaches hooks but not the MCP server. That sent a capture
-    session's MCP server to the default hub. Issue #579 tracks it, and captures must not rely
-    on environment overrides for the MCP server.
+    session's MCP server to the default hub. `#579` adds `--hub-url <url>` and
+    `--token-file <path>` to `iris mcp` (taking precedence over `IRIS_HUB_URL`,
+    `IRIS_TOKEN_FILE` and `client.json`); those flags affect only that MCP process, while
+    hooks still use the environment or `client.json`.
 - **Launch modes.** `grokMode` takes the 2.0.13 options and subcommands, plus the `--trust` option
   that Grok's hooks guide documents. Before this, Iris 0.9.9 read `--trust` as an unknown argument
   and never asked to wake the session.

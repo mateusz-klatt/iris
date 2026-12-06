@@ -3,14 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -195,4 +199,109 @@ func TestMCPAnswersInitializeAtOnceWithTheHubUnreachable(t *testing.T) {
 	if initialize > 200*time.Millisecond || list > 200*time.Millisecond {
 		t.Fatalf("initialize took %s and tools/list %s with the hub unreachable", initialize, list)
 	}
+}
+
+func TestMCPFlagOverridesAndUsage(t *testing.T) {
+	newTestHub := func(t *testing.T, sessionID, secret string) (*httptest.Server, string) {
+		t.Helper()
+		s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		srv := httptest.NewUnstartedServer(nil)
+		srv.Config.Handler = hub.New(s, secret, []string{srv.Listener.Addr().String()})
+		srv.Start()
+		t.Cleanup(srv.Close)
+		tokenPath := filepath.Join(t.TempDir(), "hub.token")
+		if err := os.WriteFile(tokenPath, []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		host, _ := os.Hostname()
+		cwd, _ := os.Getwd()
+		if _, err := s.Call(context.Background(), "sessions", store.Request{
+			Client: "claude", Host: host, SessionID: sessionID, Cwd: cwd, Worktree: cwd, Source: "hook",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return srv, tokenPath
+	}
+
+	t.Run("flags beat env and client.json", func(t *testing.T) {
+		var trapHits atomic.Int32
+		trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			trapHits.Add(1)
+			http.Error(w, "env trap", http.StatusTeapot)
+		}))
+		t.Cleanup(trap.Close)
+		envDir := t.TempDir()
+		envToken := filepath.Join(envDir, "trap.token")
+		if err := os.WriteFile(envToken, []byte("trap-secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := hubclient.WriteConfig(filepath.Join(envDir, "client.json"), hubclient.FileConfig{
+			Hub:       trap.URL,
+			TokenFile: envToken,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("IRIS_HUB_URL", trap.URL)
+		t.Setenv("IRIS_TOKEN_FILE", envToken)
+		t.Setenv("IRIS_EXECUTION", "")
+		t.Setenv("CLAUDE_CODE_SESSION_ID", "mcp-flag-override")
+
+		scratch, scratchToken := newTestHub(t, "mcp-flag-override", "scratch-secret")
+		session, done := connectMCPCommand(t, []string{
+			"--client", "claude",
+			"--hub-url", scratch.URL,
+			"--token-file", scratchToken,
+		}, "1.0")
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("whoami failed: %+v err=%v", res, err)
+		}
+		_ = session.Close()
+		waitMCPCommand(t, done)
+		if trapHits.Load() != 0 {
+			t.Fatalf("flags did not override env: trap received %d requests", trapHits.Load())
+		}
+	})
+
+	t.Run("env still works without flags", func(t *testing.T) {
+		scratch, scratchToken := newTestHub(t, "mcp-env-fallback", "env-secret")
+		t.Setenv("IRIS_HUB_URL", scratch.URL)
+		t.Setenv("IRIS_TOKEN_FILE", scratchToken)
+		t.Setenv("IRIS_EXECUTION", "")
+		t.Setenv("CLAUDE_CODE_SESSION_ID", "mcp-env-fallback")
+
+		session, done := connectMCPCommand(t, []string{"--client", "claude"}, "1.0")
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("whoami failed: %+v err=%v", res, err)
+		}
+		_ = session.Close()
+		waitMCPCommand(t, done)
+	})
+
+	t.Run("bad usage", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"--hub-url", "http://127.0.0.1:7878"},
+			{"--client", "claude", "extra"},
+			{"--client", "claude", "--hub-url", ""},
+			{"--client", "claude", "--token-file", "  "},
+		} {
+			err := runMCP(args)
+			if err == nil || !strings.Contains(err.Error(), mcpUsage) {
+				t.Fatalf("runMCP(%v) = %v, want %q", args, err, mcpUsage)
+			}
+		}
+		for _, args := range [][]string{
+			{"--client", "claude", "--hub-url"},
+			{"--client", "claude", "--token-file"},
+		} {
+			if err := runMCP(args); err == nil {
+				t.Fatalf("runMCP(%v) unexpectedly succeeded", args)
+			}
+		}
+	})
 }
