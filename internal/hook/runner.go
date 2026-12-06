@@ -856,14 +856,19 @@ func (r Runner) repoFor(ev Event) (gitinfo.Repo, error) {
 	return gitinfo.Repo{}, gitinfo.ErrNotRepo
 }
 
+// osHostname is the machine name a run without Runner.Host registers under. Tests replace it to
+// make the system refuse a name.
+var osHostname = os.Hostname
+
 func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionRequest, error) {
 	anc := r.ancestor()
 	hostname := func() (string, error) {
 		if r.Host != nil {
 			return r.Host(), nil
 		}
-		host, _ := os.Hostname()
-		return host, nil
+		// As binding.New does, a host name the system cannot give is an error, not an empty
+		// host: the run then fails open without registering under a host it cannot name.
+		return osHostname()
 	}
 	resolveHost := hostname
 	if hub, ok := r.Hub.(interface {

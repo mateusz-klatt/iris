@@ -713,14 +713,24 @@ func (r Runner) irisBinaryPath() string {
 }
 
 func (r Runner) antigravityTokenPath() string {
-	if r.Getenv == nil {
-		return ""
-	}
-	token, err := (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath()
+	token, err := r.tokenPath()
 	if err != nil {
 		return ""
 	}
 	return token
+}
+
+// tokenPath is this run's token path. A run with a hub profile reads it from that one snapshot,
+// so every file beside the token follows the same client.json read as the hub requests do.
+// Without a profile, it resolves the path from the environment.
+func (r Runner) tokenPath() (string, error) {
+	if r.profile != nil {
+		return r.profile.TokenPath()
+	}
+	if r.Getenv == nil {
+		return "", nil
+	}
+	return (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath()
 }
 
 func (r Runner) antigravityConfigMatchesPinned(configDir string) bool {

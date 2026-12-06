@@ -51,7 +51,11 @@ func grokPIDDirectory(getenv func(string) string) (string, error) {
 	if getenv == nil {
 		return "", nil
 	}
-	token, err := (hubclient.EnvConfig{Getenv: getenv}).TokenPath()
+	return grokPIDDirectoryFor((hubclient.EnvConfig{Getenv: getenv}).TokenPath())
+}
+
+// grokPIDDirectoryFor places the pid files beside a resolved token path.
+func grokPIDDirectoryFor(token string, err error) (string, error) {
 	if err != nil || token == "" {
 		return "", err
 	}
@@ -140,7 +144,7 @@ func (r Runner) recordGrokSession(ev Event) {
 	if anc.PID <= 0 || anc.StartMS <= 0 || !isGrokProcess(anc.Name) {
 		return
 	}
-	dir, err := grokPIDDirectory(r.Getenv)
+	dir, err := grokPIDDirectoryFor(r.tokenPath())
 	if err != nil || dir == "" {
 		return
 	}
@@ -158,7 +162,7 @@ func (r Runner) forgetGrokSessionFile(ev Event) {
 	if anc.PID <= 0 || anc.StartMS <= 0 {
 		return
 	}
-	dir, err := grokPIDDirectory(r.Getenv)
+	dir, err := grokPIDDirectoryFor(r.tokenPath())
 	if err != nil || dir == "" {
 		return
 	}

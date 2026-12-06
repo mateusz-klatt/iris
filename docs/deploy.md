@@ -747,8 +747,16 @@ the public session cookie is Secure, HttpOnly and SameSite=Strict.
 
 Every client command resolves environment, then client.json, then defaults. Discovery
 looks beside IRIS_TOKEN_FILE if it is set, otherwise beside the platform's default
-Iris hub.token (os.UserConfigDir/iris). The file contains `hub_url`, `token_file`, and optionally `session_succession` (default `false`);
-relative `token_file` paths are relative to `client.json`. An environment override wins
+Iris hub.token (os.UserConfigDir/iris). The file contains `hub_url`, `token_file`, and optionally `session_succession` (default `false`)
+and `host_id`; relative `token_file` paths are relative to `client.json`.
+
+`host_id` is this installation's logical host ID for host-bound tokens (ADR 040). Without it, the
+clients use the operating system's host name. No command writes it: to enroll a host under another
+ID, or to keep an ID across an OS rename, add it to `client.json` by hand, for example
+`"host_id": "workstation"`. The value is exact and case-sensitive, at most 255 bytes, with no
+space, control character, `/`, `\` or `:`, and it may not be `operator` or `unknown`. Then mint
+the token for the same ID with `iris token add --host-id ID NAME` on the hub, and run `iris doctor`
+to see which host it checks. An environment override wins
 per field. GUI and IDE sessions read the saved file without shell-profile exports.
 Malformed files fail explicitly; hooks still follow their fail-open contract, while bad or
 stalled `session_succession` reads fail off without invalidating `hub_url` or `token_file`.

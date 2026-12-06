@@ -165,7 +165,9 @@ func (o Options) host() string {
 	if o.Host != "" {
 		return o.Host
 	}
-	host, _ := os.Hostname() // what iris hook sends; an error leaves "", and the hub then says nothing
+	// The machine name, which iris hook sends only when client.json names no host_id; a valid
+	// host_id takes precedence (EffectiveHost). An error leaves "", and the scope is not checked.
+	host, _ := os.Hostname()
 	return host
 }
 
@@ -252,7 +254,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	for i := range res.Report.Clients {
 		unusableHint(&res.Report.Clients[i], seen, opt.Now())
 	}
-	if probe.up && probe.tokenOK {
+	// A report names its host. Without a valid host ID there is none to name, so nothing is
+	// stored, even when an old hub's legacy check accepted the token (#597).
+	if probe.up && probe.tokenOK && res.Report.Host != "" {
 		if err := storeReport(ctx, hubURL, token, res.Report, opt.HTTP); err != nil {
 			res.StoreError = err.Error()
 		} else {
@@ -1000,19 +1004,28 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 		probe.unavailable, probe.tokenDetail = true, tokenErr.Error()
 		return probe
 	}
-	if !config.ValidHostID(host) {
-		probe.unchecked, probe.tokenDetail = true, "set a valid host_id in client.json to check token scope"
-		return probe
+	// Without a valid host ID the scope is asked for with no host at all, so an invalid name never
+	// leaves this machine (#597). A current hub still judges the token (401) before it refuses
+	// the missing host (400), and a hub from before token scopes answers its unknown-route 404,
+	// after which the legacy check runs as it did before host IDs.
+	hostless := !config.ValidHostID(host)
+	if hostless {
+		host = ""
 	}
-	probe.scope, probe.lastMismatchMS = probeTokenScope(ctx, root, token, host, hc)
-	switch probe.scope {
-	case TokenScopeBound, TokenScopeLegacy:
-		probe.tokenOK = true
-	case TokenScopeRefused:
+	var hostRefused bool
+	probe.scope, probe.lastMismatchMS, hostRefused = probeTokenScope(ctx, root, token, host, hc)
+	switch {
+	case probe.scope == TokenScopeRefused:
 		probe.tokenDetail = "token was rejected. Ask the Iris owner for a token bound to this host"
-	case TokenScopeUnverified:
+	case probe.scope == TokenScopeUnverified:
 		probe.tokenOK, probe.unchecked, probe.tokenDetail = probeLegacyToken(ctx, root, token, hc)
+	case !hostless && (probe.scope == TokenScopeBound || probe.scope == TokenScopeLegacy):
+		probe.tokenOK = true
+	case hostless && hostRefused:
+		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the hub accepted the token but its scope was not checked; set a valid host_id in client.json to the ID the token is bound to (docs/deploy.md), or ask the Iris owner to enroll this host"
 	default:
+		// Includes a hub that claims a scope for no host: no host, no scope.
+		probe.scope = TokenScopeUnavailable
 		probe.unchecked, probe.tokenDetail = true, "token scope check failed"
 	}
 	if probe.tokenOK {
@@ -1021,20 +1034,25 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 	return probe
 }
 
-func probeTokenScope(ctx context.Context, root, token, host string, hc *http.Client) (TokenScope, int64) {
-	target := root + tokenScopePath + "?" + url.Values{"host": {host}}.Encode()
+// probeTokenScope asks the hub for the token's scope on host. An empty host sends no host
+// parameter. hostRefused is a current hub's 400 bad_request, which is how it refuses that.
+func probeTokenScope(ctx context.Context, root, token, host string, hc *http.Client) (scope TokenScope, lastMismatchMS int64, hostRefused bool) {
+	target := root + tokenScopePath
+	if host != "" {
+		target += "?" + url.Values{"host": {host}}.Encode()
+	}
 	res, err := hubRequest(ctx, http.MethodGet, target, token, nil, hc)
 	if err != nil {
-		return TokenScopeUnavailable, 0
+		return TokenScopeUnavailable, 0, false
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusUnauthorized {
-		return TokenScopeRefused, 0
+		return TokenScopeRefused, 0, false
 	}
 	const maxScopeReplyBytes = 4096
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxScopeReplyBytes+1))
 	if err != nil || len(raw) > maxScopeReplyBytes {
-		return TokenScopeUnavailable, 0
+		return TokenScopeUnavailable, 0, false
 	}
 	var reply struct {
 		Scope          TokenScope `json:"scope"`
@@ -1045,17 +1063,17 @@ func probeTokenScope(ctx context.Context, root, token, host string, hc *http.Cli
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return TokenScopeUnavailable, 0
+		return TokenScopeUnavailable, 0, false
 	}
 	if res.StatusCode == http.StatusOK && reply.Error.Code == "" && reply.Error.Message == "" &&
 		(reply.Scope == TokenScopeBound || reply.Scope == TokenScopeLegacy) {
-		return reply.Scope, reply.LastMismatchMS
+		return reply.Scope, reply.LastMismatchMS, false
 	}
 	if res.StatusCode == http.StatusNotFound && reply.Scope == "" &&
 		reply.Error.Code == "not_found" && reply.Error.Message == "unknown API route" {
-		return TokenScopeUnverified, 0
+		return TokenScopeUnverified, 0, false
 	}
-	return TokenScopeUnavailable, 0
+	return TokenScopeUnavailable, 0, res.StatusCode == http.StatusBadRequest && reply.Error.Code == "bad_request"
 }
 
 func probeLegacyToken(ctx context.Context, root, token string, hc *http.Client) (ok, unchecked bool, detail string) {
