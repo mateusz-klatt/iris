@@ -48,6 +48,9 @@ import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProf
 import Login from "./Login";
 import Account from "./Account";
 import AccessPanel from "./access";
+import { AgentPresenceForm } from "./AgentPresenceForm";
+import { withAgentLabel } from "./agentLabel";
+import { mailArrivalMessage, mailArrivalSender, mailArrivalTone } from "./mailArrival";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -412,6 +415,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [soundOn, setSoundOn] = useState(false);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [arrival, setArrival] = useState<{ sender: string; count: number; threadId?: string } | null>(null);
   const [doctor, setDoctor] = useState<DoctorReports | null>(null);
   const [revision, setRevision] = useState(0);
   const [threadRevision, setThreadRevision] = useState(0);
@@ -541,9 +545,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return;
     }
     const previous = Number(document.body.dataset.humanUnread ?? "-1");
-    if (previous >= 0 && overview.human_unread > previous) {
+    const arrived = previous >= 0 ? overview.human_unread - previous : 0;
+    if (arrived > 0) {
+      setArrival({
+        sender: mailArrivalSender(overview.newest_mail),
+        count: arrived,
+        threadId: overview.newest_mail?.thread_id,
+      });
       try {
-        playNotificationTone();
+        playNotificationTone(mailArrivalTone(overview.newest_mail, overview.agents));
       } catch {
         // A missing audio device never blocks the refresh.
       }
@@ -721,6 +731,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   }, [member]);
 
+  // Mail for the person refetches the overview only. It does not cancel a full
+  // reload, and a failure leaves the console where it is.
+  const reloadOverview = useCallback(async () => {
+    const generation = overviewRequest.current;
+    try {
+      const nextOverview = await getOverview();
+      if (generation !== overviewRequest.current) {
+        return;
+      }
+      setOverview(nextOverview);
+    } catch {
+      // The ping is a hint. The next changed frame still reloads the console.
+    }
+  }, []);
+
   useLayoutEffect(() => {
     // Publish the reader only after React commits its DOM. Promise callbacks may
     // enqueue several snapshots together; none can acknowledge an unrendered one.
@@ -884,7 +909,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // paint and initial view latch succeed; follow-up polling and fallback remain paused until visible.
     runRefresh(false, false);
     const stop = connect((frame: WatchFrame) => {
-      if (frame.kind.length === 0) {
+      // Mail for the person refetches the overview immediately, even while hidden.
+      // A kind this script does not know is ignored. An empty kind is one of those.
+      if (frame.kind === "person_mail") {
+        void reloadOverview();
+        return;
+      }
+      if (frame.kind !== "changed") {
         return;
       }
       if (hidden || running) {
@@ -916,7 +947,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stop();
     };
-  }, [connect, flushRead, reload, refreshGap, revision, onUnauthorized]);
+  }, [connect, flushRead, reload, reloadOverview, refreshGap, revision, onUnauthorized]);
 
   useEffect(() => {
     if (phase !== "ready") {
@@ -1351,6 +1382,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           </aside>
         ) : null}
       <main id="content" tabIndex={-1} className="content console-content" data-view={activeView}>
+        {arrival === null ? null : (
+          <div role="status" aria-live="polite">
+            <p>{mailArrivalMessage(arrival.sender, arrival.count, t)}</p>
+            {arrival.threadId ? <button type="button" onClick={(event) => openThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+          </div>
+        )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
         {phase === "error" ? (
           <div className="state-panel state-error" role="alert">
@@ -1416,7 +1453,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
+                              <span className="thread-participants">{item.participants.map((name) => withAgentLabel(name, item.participant_labels?.[name])).join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
                               <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>
                               <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
                             </button>
@@ -1445,12 +1482,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}{message.sender_label ? ` · ${message.sender_label}` : null}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
                         <small>
-                          {t("message.to")}: {message.recipients.map((recipient) => `${recipient.name} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
+                          {t("message.to")}: {message.recipients.map((recipient) => `${withAgentLabel(recipient.name, recipient.label)} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
                         </small>
                         <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
                         {/* Each copy button is named after its message's sender and time, not only "Copy message link". */}
@@ -1589,9 +1626,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                         const hostDoctor = hostDoctorOf(doctor, item);
                         return (
                           <tr key={item.id}>
-                            <th scope="row">{item.name}</th>
+                            <th scope="row">{withAgentLabel(item.name, item.label)}</th>
                             <td>
                               {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
+                              {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
                             <td><SessionActivity agent={item} /></td>

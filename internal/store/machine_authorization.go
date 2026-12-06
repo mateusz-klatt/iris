@@ -71,7 +71,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		selectsClient, actor = needsHost, r.ExecutionID
 	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "release",
 		"delegate_invite", "delegate_accept", "delegate_release", "messages", "inbox", "inbox_receipt", "ack",
-		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims":
+		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims", "agent_presence":
 		actor = r.ExecutionID
 	default:
 		return fail("forbidden", "machine credentials do not authorize this operation")

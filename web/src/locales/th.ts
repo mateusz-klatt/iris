@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "ใช้ที่เก็บของผู้รับคนแรก",
     noAgentMatch: "ไม่มีเอเจนต์ที่ตรงกับตัวกรองเหล่านี้",
   },
+  presence: {
+    label: "ป้าย",
+    tone: "โทน",
+    toneDefault: "โทนที่คำนวณ",
+    save: "บันทึกป้ายและโทน",
+    saving: "กำลังบันทึกป้ายและโทน…",
+    saved: "บันทึกป้ายและโทนแล้ว",
+    error: "บันทึกป้ายและโทนไม่สำเร็จ",
+  },
+  arrival: {
+    one: "{{sender}} เขียน",
+    many: "{{sender}} เขียน, ใหม่ {{count}}",
+    open: "เปิดการสนทนา",
+    unnamed: "มีจดหมายใหม่",
+    unnamedMany: "{{count}} ข้อความใหม่",
+  },
 } satisfies TranslationResource;
 
 export default translation;

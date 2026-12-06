@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Користи репозиторијум првог примаоца",
     noAgentMatch: "Ниједан агент не одговара овим филтерима.",
   },
+  presence: {
+    label: "Ознака",
+    tone: "Тон",
+    toneDefault: "Изведени тон",
+    save: "Сачувај ознаку и тон",
+    saving: "Чување ознаке и тона…",
+    saved: "Ознака и тон су сачувани.",
+    error: "Ознаку и тон није било могуће сачувати.",
+  },
+  arrival: {
+    one: "{{sender}} је написао",
+    many: "{{sender}} је написао, {{count}} нових",
+    open: "Отвори разговор",
+    unnamed: "Стигла је нова пошта",
+    unnamedMany: "{{count}} нових порука",
+  },
 } satisfies TranslationResource;
 
 export default translation;

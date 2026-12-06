@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Použít repozitář prvního příjemce",
     noAgentMatch: "Těmto filtrům neodpovídají žádní agenti.",
   },
+  presence: {
+    label: "Označení",
+    tone: "Tón",
+    toneDefault: "Odvozený tón",
+    save: "Uložit označení a tón",
+    saving: "Ukládání označení a tónu…",
+    saved: "Označení a tón byly uloženy.",
+    error: "Označení a tón se nepodařilo uložit.",
+  },
+  arrival: {
+    one: "{{sender}} napsal",
+    many: "{{sender}} napsal, {{count}} nových",
+    open: "Otevřít konverzaci",
+    unnamed: "Přišla nová zpráva",
+    unnamedMany: "{{count}} nových zpráv",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -34,6 +34,10 @@ export interface Agent {
   hook_seen?: string | null;
   watch_seen?: string | null;
   unread: number;
+  /** Plain-text console label. Omitted when the agent has not set one. */
+  label?: string;
+  /** One of the console tone names. Omitted when the agent has not chosen one. */
+  tone?: string;
 }
 
 export interface Claim {
@@ -50,8 +54,20 @@ export interface Claim {
   branch?: string;
   /** Holding Execution's host, shown when two claims share a display path. */
   host?: string;
+  /** The holder's current console label. Omitted when empty or not visible. */
+  holder_label?: string;
   /** `worktree` only for an opted-in automatic claim with a key. Otherwise `repository`. */
   effective_scope?: string;
+}
+
+/** The newest unread message addressed to the person. Absent when there is none. */
+export interface NewestMail {
+  thread_id: string;
+  sender: string;
+  /** Current console label. Omitted when empty or the envelope crosses repositories. */
+  label?: string;
+  /** Chosen tone. Omitted when empty or the envelope crosses repositories. */
+  tone?: string;
 }
 
 export interface Overview {
@@ -59,12 +75,15 @@ export interface Overview {
   agents: Agent[];
   claims: Claim[];
   human_unread: number;
+  newest_mail?: NewestMail;
 }
 
 export interface ThreadSummary {
   id: string;
   subject: string;
   participants: string[];
+  /** Current console labels for participants, keyed by the hub name in `participants`. */
+  participant_labels?: Record<string, string>;
   count: number;
   last_at: string;
   unread: number;
@@ -101,6 +120,8 @@ export interface MessageSearchPage {
 export interface ThreadRecipient {
   name: string;
   state: string;
+  /** Current console label. Omitted when empty or not visible to this account. */
+  label?: string;
 }
 
 export interface ThreadMessage extends MessageAuthor {
@@ -108,6 +129,8 @@ export interface ThreadMessage extends MessageAuthor {
   /** Parent message ID for a reply; empty or absent for a root message. */
   reply_to?: string;
   sender: string;
+  /** The sender agent's current console label. Omitted when empty or not visible. */
+  sender_label?: string;
   /** The sender's repository. A thread can cross repositories (ADR 004). */
   repository_id?: string;
   recipients: ThreadRecipient[];
@@ -341,6 +364,10 @@ export async function readThread(id: string, repositoryId = "", lastMessageId: s
 
 export function sendMessage(message: OutgoingMessage, signal?: AbortSignal): Promise<void> {
   return postJson("/v1/ui/messages", message, signal);
+}
+
+export function setAgentPresence(agentId: string, label: string, tone: string, signal?: AbortSignal): Promise<void> {
+  return postJson(`/v1/ui/agents/${encodeURIComponent(agentId)}/presence`, { label, tone }, signal);
 }
 
 export function revokeClaim(fence: number, signal?: AbortSignal): Promise<void> {

@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Nota geymslu fyrsta viðtakandans",
     noAgentMatch: "Engir fulltrúar passa við þessar síur.",
   },
+  presence: {
+    label: "Merki",
+    tone: "Tónn",
+    toneDefault: "Afleiddur tónn",
+    save: "Vista merki og tón",
+    saving: "Vista merki og tón…",
+    saved: "Merki og tónn vistuð.",
+    error: "Ekki tókst að vista merki og tón.",
+  },
+  arrival: {
+    one: "{{sender}} skrifaði",
+    many: "{{sender}} skrifaði, {{count}} ný",
+    open: "Opna samtalið",
+    unnamed: "Nýr póstur barst",
+    unnamedMany: "{{count}} ný skilaboð",
+  },
 } satisfies TranslationResource;
 
 export default translation;

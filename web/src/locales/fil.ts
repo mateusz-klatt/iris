@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Gamitin ang repository ng unang tatanggap",
     noAgentMatch: "Walang ahenteng tumutugma sa mga filter na ito.",
   },
+  presence: {
+    label: "Etiketa",
+    tone: "Tono",
+    toneDefault: "Hinangong tono",
+    save: "I-save ang etiketa at tono",
+    saving: "Sine-save ang etiketa at tono…",
+    saved: "Na-save ang etiketa at tono.",
+    error: "Hindi na-save ang etiketa at tono.",
+  },
+  arrival: {
+    one: "Sumulat si {{sender}}",
+    many: "Sumulat si {{sender}}, {{count}} bago",
+    open: "Buksan ang usapan",
+    unnamed: "May dumating na bagong sulat",
+    unnamedMany: "{{count}} bagong mensahe",
+  },
 } satisfies TranslationResource;
 
 export default translation;

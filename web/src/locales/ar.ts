@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "استخدم مستودع المستلم الأول",
     noAgentMatch: "لا يطابق أي وكيل عوامل التصفية هذه.",
   },
+  presence: {
+    label: "التسمية",
+    tone: "النغمة",
+    toneDefault: "النغمة المشتقة",
+    save: "احفظ التسمية والنغمة",
+    saving: "جارٍ حفظ التسمية والنغمة…",
+    saved: "حُفظت التسمية والنغمة.",
+    error: "تعذر حفظ التسمية والنغمة.",
+  },
+  arrival: {
+    one: "{{sender}} كتب",
+    many: "{{sender}} كتب، {{count}} جديدة",
+    open: "افتح المحادثة",
+    unnamed: "وصلت رسالة جديدة",
+    unnamedMany: "{{count}} رسائل جديدة",
+  },
 } satisfies TranslationResource;
 
 export default translation;

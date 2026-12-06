@@ -84,13 +84,13 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 34
+const latestVersion = 36
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()
-	var version, ledgers int
-	if err := db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('ConsoleImport','ConsoleAssignmentImport'))").Scan(&version, &ledgers); err != nil || version != latestVersion || ledgers != 0 {
-		t.Fatalf("migration did not reach version %d without import ledgers: version=%d ledgers=%d error=%v", latestVersion, version, ledgers, err)
+	var version, ledgers, mail int
+	if err := db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('ConsoleImport','ConsoleAssignmentImport')),(SELECT COUNT(*) FROM ConsoleRevision WHERE person_mail<>0)").Scan(&version, &ledgers, &mail); err != nil || version != latestVersion || ledgers != 0 || mail != 0 {
+		t.Fatalf("migration did not reach version %d without import ledgers: version=%d ledgers=%d person_mail=%d error=%v", latestVersion, version, ledgers, mail, err)
 	}
 }
 
@@ -144,9 +144,11 @@ func populateVersion23(t *testing.T) (*Store, *fakeClock, string) {
 func retainedConsoleRows(t *testing.T, db *sql.DB) map[string][][]any {
 	t.Helper()
 	result := map[string][][]any{}
-	for _, table := range []string{"ConsoleAccount", "ConsoleRepositoryAccess", "ConsoleSession", "ConsoleAction", "ConsoleRevision"} {
+	for _, table := range []string{"ConsoleAccount", "ConsoleRepositoryAccess", "ConsoleSession", "ConsoleAction"} {
 		result[table] = consoleMigrationRows(t, db, "SELECT * FROM "+table+" ORDER BY rowid")
 	}
+	// person_mail is new in 036 and defaults to 0. Compare the revision itself.
+	result["ConsoleRevision"] = consoleMigrationRows(t, db, "SELECT account_id,revision FROM ConsoleRevision ORDER BY rowid")
 	return result
 }
 

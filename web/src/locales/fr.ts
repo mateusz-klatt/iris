@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Utiliser le dépôt du premier destinataire",
     noAgentMatch: "Aucun agent ne correspond à ces filtres.",
   },
+  presence: {
+    label: "Libellé",
+    tone: "Ton",
+    toneDefault: "Ton dérivé",
+    save: "Enregistrer le libellé et le ton",
+    saving: "Enregistrement du libellé et du ton…",
+    saved: "Libellé et ton enregistrés.",
+    error: "Le libellé et le ton n'ont pas pu être enregistrés.",
+  },
+  arrival: {
+    one: "{{sender}} a écrit",
+    many: "{{sender}} a écrit, {{count}} nouveaux",
+    open: "Ouvrir la conversation",
+    unnamed: "Du courrier est arrivé",
+    unnamedMany: "{{count}} nouveaux messages",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -10,6 +10,7 @@ import {
   soundEnabled,
   soundPreferenceKey,
   toneFor,
+  toneNameForAgent,
   tones,
 } from "./notificationSound";
 
@@ -279,6 +280,17 @@ describe("playNotificationTone", () => {
     const storage = memoryStorage({ [soundPreferenceKey]: "on" });
 
     expect(() => playNotificationTone("chime", storage)).not.toThrow();
+  });
+
+  it("uses a chosen tone and otherwise a stable tone for the agent id", () => {
+    expect(toneNameForAgent("")).toBe("chime");
+    expect(toneNameForAgent("ag_claude")).toBe(toneNameForAgent("ag_claude"));
+    expect(notificationSoundNames).toContain(toneNameForAgent("ag_claude"));
+    expect(toneNameForAgent("ag_claude", "bell")).toBe("bell");
+    expect(toneNameForAgent("ag_claude", "  bell")).toBe(toneNameForAgent("ag_claude"));
+    expect(toneNameForAgent("ag_claude", "")).toBe(toneNameForAgent("ag_claude"));
+    expect(toneNameForAgent("ag_claude", null)).toBe(toneNameForAgent("ag_claude"));
+    expect(notificationSoundNames).toContain(toneNameForAgent("ag_other"));
   });
 
   it("survives a context that refuses to start", () => {

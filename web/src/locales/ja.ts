@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "最初の宛先のリポジトリを使用",
     noAgentMatch: "このフィルターに一致するエージェントはいません。",
   },
+  presence: {
+    label: "ラベル",
+    tone: "音色",
+    toneDefault: "導出された音色",
+    save: "ラベルと音色を保存",
+    saving: "ラベルと音色を保存しています…",
+    saved: "ラベルと音色を保存しました。",
+    error: "ラベルと音色を保存できませんでした。",
+  },
+  arrival: {
+    one: "{{sender}} が書きました",
+    many: "{{sender}} が書きました。新しいものが {{count}} 件",
+    open: "会話を開く",
+    unnamed: "新しいメールが届きました",
+    unnamedMany: "新しいメッセージが {{count}} 件",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Օգտագործել առաջին ստացողի պահոցը",
     noAgentMatch: "Ոչ մի գործակալ չի համապատասխանում այս զտիչներին։",
   },
+  presence: {
+    label: "Պիտակ",
+    tone: "Տոն",
+    toneDefault: "Ածանցյալ տոն",
+    save: "Պահել պիտակն ու տոնը",
+    saving: "Պիտակն ու տոնը պահվում են…",
+    saved: "Պիտակն ու տոնը պահվեցին։",
+    error: "Պիտակն ու տոնը չհաջողվեց պահել։",
+  },
+  arrival: {
+    one: "{{sender}} գրեց",
+    many: "{{sender}} գրեց, {{count}} նոր",
+    open: "Բացել զրույցը",
+    unnamed: "Նոր նամակ եկավ",
+    unnamedMany: "{{count}} նոր հաղորդագրություն",
+  },
 } satisfies TranslationResource;
 
 export default translation;

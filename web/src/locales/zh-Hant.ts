@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "使用第一位收件者的存放庫",
     noAgentMatch: "沒有符合這些篩選條件的代理程式。",
   },
+  presence: {
+    label: "標籤",
+    tone: "音色",
+    toneDefault: "導出的音色",
+    save: "儲存標籤與音色",
+    saving: "正在儲存標籤與音色…",
+    saved: "已儲存標籤與音色。",
+    error: "無法儲存標籤與音色。",
+  },
+  arrival: {
+    one: "{{sender}} 寫了",
+    many: "{{sender}} 寫了，{{count}} 則新的",
+    open: "打開對話",
+    unnamed: "有新郵件",
+    unnamedMany: "{{count}} 則新訊息",
+  },
 } satisfies TranslationResource;
 
 export default translation;

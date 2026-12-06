@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "첫 번째 받는 사람의 저장소 사용",
     noAgentMatch: "이 필터와 일치하는 에이전트가 없습니다.",
   },
+  presence: {
+    label: "라벨",
+    tone: "음색",
+    toneDefault: "유도된 음색",
+    save: "라벨과 음색 저장",
+    saving: "라벨과 음색을 저장하는 중…",
+    saved: "라벨과 음색을 저장했습니다.",
+    error: "라벨과 음색을 저장하지 못했습니다.",
+  },
+  arrival: {
+    one: "{{sender}}이 썼습니다",
+    many: "{{sender}}이 썼습니다. 새 항목 {{count}}개",
+    open: "대화 열기",
+    unnamed: "새 편지가 도착했습니다",
+    unnamedMany: "새 메시지 {{count}}개",
+  },
 } satisfies TranslationResource;
 
 export default translation;

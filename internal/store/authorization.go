@@ -56,7 +56,7 @@ func (t *transaction) authorize(p Principal, operation string, r Request) error 
 	t.console = &a
 	switch operation {
 	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_events", "ui_messages", "ui_profile":
-	case "ui_read", "ui_revoke", "ui_doctor_get", "ui_accounts", "ui_access":
+	case "ui_read", "ui_revoke", "ui_doctor_get", "ui_accounts", "ui_access", "ui_presence":
 		if a.Role != "operator" {
 			return fail("forbidden", "only console operators may do this")
 		}

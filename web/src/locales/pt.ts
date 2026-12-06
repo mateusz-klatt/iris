@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Usar o repositório do primeiro destinatário",
     noAgentMatch: "Nenhum agente corresponde a estes filtros.",
   },
+  presence: {
+    label: "Etiqueta",
+    tone: "Tom",
+    toneDefault: "Tom derivado",
+    save: "Guardar etiqueta e tom",
+    saving: "A guardar etiqueta e tom…",
+    saved: "Etiqueta e tom guardados.",
+    error: "Não foi possível guardar a etiqueta e o tom.",
+  },
+  arrival: {
+    one: "{{sender}} escreveu",
+    many: "{{sender}} escreveu, {{count}} novas",
+    open: "Abrir a conversa",
+    unnamed: "Chegou correio novo",
+    unnamedMany: "{{count}} mensagens novas",
+  },
 } satisfies TranslationResource;
 
 export default translation;

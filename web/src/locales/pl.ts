@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Użyj repozytorium pierwszego odbiorcy",
     noAgentMatch: "Żaden agent nie pasuje do tych filtrów.",
   },
+  presence: {
+    label: "Etykieta",
+    tone: "Ton",
+    toneDefault: "Ton domyślny",
+    save: "Zapisz etykietę i ton",
+    saving: "Zapisywanie etykiety i tonu…",
+    saved: "Zapisano etykietę i ton.",
+    error: "Nie udało się zapisać etykiety i tonu.",
+  },
+  arrival: {
+    one: "{{sender}} napisał",
+    many: "{{sender}} napisał, {{count}} nowych",
+    open: "Otwórz rozmowę",
+    unnamed: "Przyszła nowa poczta",
+    unnamedMany: "{{count}} nowych wiadomości",
+  },
 } satisfies TranslationResource;
 
 export default translation;

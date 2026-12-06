@@ -72,7 +72,7 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	agents, changes, err := t.mergeAgentSlots(from, into)
+	agents, changes, fills, err := t.mergeAgentSlots(from, into)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +141,14 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 			if _, err = t.exec(statement, from); err != nil {
 				return nil, err
 			}
+		}
+	}
+	// A colliding source fills only the target values that are still empty.
+	// The statement always runs on a collision so a storage fault is visible,
+	// and the WHERE keeps an empty source from rewriting the target.
+	for _, fill := range fills {
+		if _, err = t.exec(`UPDATE Agent SET label=CASE WHEN label='' THEN ?1 ELSE label END, tone=CASE WHEN tone='' THEN ?2 ELSE tone END WHERE id=?3 AND ((label='' AND ?1<>'') OR (tone='' AND ?2<>''))`, fill.label, fill.tone, fill.target); err != nil {
+			return nil, err
 		}
 	}
 	for _, a := range agents {
@@ -218,37 +226,45 @@ func (t *transaction) mergeClaimCheck(from, into, policy string) error {
 }
 
 type mergeAgent struct {
-	id, name, host, client, worktree string
-	slot                             int
-	retired                          bool
+	id, name, host, client, worktree, label, tone string
+	slot                                          int
+	retired                                       bool
 }
 
-func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[string]any, error) {
-	rows, err := t.rows("SELECT id,name,host,client,worktree,slot,repository_id,retired_ms IS NOT NULL FROM Agent WHERE repository_id IN (?,?) ORDER BY host,client,worktree,slot,id", from, into)
+type presenceFill struct {
+	target, label, tone string
+}
+
+type slotOccupant struct {
+	id, label, tone string
+}
+
+func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[string]any, []presenceFill, error) {
+	rows, err := t.rows("SELECT id,name,host,client,worktree,slot,repository_id,retired_ms IS NOT NULL,label,tone FROM Agent WHERE repository_id IN (?,?) ORDER BY host,client,worktree,slot,id", from, into)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	type slotKey struct {
 		host, client, worktree string
 		slot                   int
 	}
 	key := func(a mergeAgent) slotKey { return slotKey{a.host, a.client, a.worktree, a.slot} }
-	occupied := map[slotKey]bool{}
+	occupied := map[slotKey]slotOccupant{}
 	agents := []mergeAgent{}
 	for rows.Next() {
 		var a mergeAgent
 		var repo string
-		rows.Scan(&a.id, &a.name, &a.host, &a.client, &a.worktree, &a.slot, &repo, &a.retired)
+		rows.Scan(&a.id, &a.name, &a.host, &a.client, &a.worktree, &a.slot, &repo, &a.retired, &a.label, &a.tone)
 		if repo == from {
 			agents = append(agents, a)
 		} else if !a.retired {
-			occupied[key(a)] = true
+			occupied[key(a)] = slotOccupant{a.id, a.label, a.tone}
 		}
 	}
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// Reserve source slots that already fit before relocating colliding slots.
 	collisions := map[string]bool{}
@@ -256,25 +272,31 @@ func (t *transaction) mergeAgentSlots(from, into string) ([]mergeAgent, []map[st
 		if a.retired {
 			continue
 		}
-		if occupied[key(a)] {
+		if _, taken := occupied[key(a)]; taken {
 			collisions[a.id] = true
 		} else {
-			occupied[key(a)] = true
+			occupied[key(a)] = slotOccupant{a.id, a.label, a.tone}
 		}
 	}
 	changes := []map[string]any{}
+	fills := []presenceFill{}
 	for i := range agents {
 		a := &agents[i]
 		if !collisions[a.id] {
 			continue
 		}
+		target := occupied[key(*a)]
+		fills = append(fills, presenceFill{target.id, a.label, a.tone})
 		prior := a.slot
 		a.slot = 1
-		for occupied[key(*a)] {
+		for {
+			if _, taken := occupied[key(*a)]; !taken {
+				break
+			}
 			a.slot++
 		}
-		occupied[key(*a)] = true
+		occupied[key(*a)] = slotOccupant{a.id, a.label, a.tone}
 		changes = append(changes, map[string]any{"agent_id": a.id, "name": a.name, "from_slot": prior, "into_slot": a.slot})
 	}
-	return agents, changes, nil
+	return agents, changes, fills, nil
 }

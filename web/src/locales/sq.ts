@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Përdor depon e marrësit të parë",
     noAgentMatch: "Asnjë agjent nuk përputhet me këta filtra.",
   },
+  presence: {
+    label: "Etiketë",
+    tone: "Ton",
+    toneDefault: "Ton i përftuar",
+    save: "Ruaj etiketën dhe tonin",
+    saving: "Po ruhet etiketa dhe toni…",
+    saved: "Etiketa dhe toni u ruajtën.",
+    error: "Etiketa dhe toni nuk u ruajtën.",
+  },
+  arrival: {
+    one: "{{sender}} shkroi",
+    many: "{{sender}} shkroi, {{count}} të reja",
+    open: "Hap bisedën",
+    unnamed: "Erdhi postë e re",
+    unnamedMany: "{{count}} mesazhe të reja",
+  },
 } satisfies TranslationResource;
 
 export default translation;

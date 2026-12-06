@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "使用第一位收件人的仓库",
     noAgentMatch: "没有符合这些筛选条件的代理。",
   },
+  presence: {
+    label: "标签",
+    tone: "音色",
+    toneDefault: "推导出的音色",
+    save: "保存标签和音色",
+    saving: "正在保存标签和音色…",
+    saved: "已保存标签和音色。",
+    error: "无法保存标签和音色。",
+  },
+  arrival: {
+    one: "{{sender}} 写了",
+    many: "{{sender}} 写了，{{count}} 封新的",
+    open: "打开对话",
+    unnamed: "有新邮件",
+    unnamedMany: "{{count}} 条新消息",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -15,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const irisMCPToolCount = 16
+const irisMCPToolCount = 17
 
 func TestMCPStdio(t *testing.T) {
 	if os.Getenv("IRIS_TEST_MCP_CHILD") == "1" {

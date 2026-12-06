@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Izmantot pirmā adresāta repozitoriju",
     noAgentMatch: "Neviens aģents neatbilst šiem filtriem.",
   },
+  presence: {
+    label: "Etiķete",
+    tone: "Tonis",
+    toneDefault: "Atvasināts tonis",
+    save: "Saglabāt etiķeti un toni",
+    saving: "Saglabā etiķeti un toni…",
+    saved: "Etiķete un tonis saglabāti.",
+    error: "Etiķeti un toni neizdevās saglabāt.",
+  },
+  arrival: {
+    one: "{{sender}} rakstīja",
+    many: "{{sender}} rakstīja, {{count}} jauni",
+    open: "Atvērt sarunu",
+    unnamed: "Pienāca jauns pasts",
+    unnamedMany: "{{count}} jauni ziņojumi",
+  },
 } satisfies TranslationResource;
 
 export default translation;

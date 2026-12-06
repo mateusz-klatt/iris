@@ -305,7 +305,7 @@ func TestConsoleFrameAdmissionIsSerializedWithRevocation(t *testing.T) {
 	admitted, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		done <- s.AdmitConsoleFrame(context.Background(), p, func(frame map[string]any) error {
-			if len(frame) != 2 || frame["kind"] != "changed" {
+			if _, ok := frame["person_mail"].(int64); len(frame) != 3 || frame["kind"] != "changed" || !ok || frame["cursor"] == nil {
 				return errors.New("unsafe frame")
 			}
 			close(admitted)

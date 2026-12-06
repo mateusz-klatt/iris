@@ -273,6 +273,22 @@ const translation = {
     automaticRepository: "Brug den første modtagers repositorium",
     noAgentMatch: "Ingen agenter matcher disse filtre.",
   },
+  presence: {
+    label: "Etiket",
+    tone: "Tone",
+    toneDefault: "Afledt tone",
+    save: "Gem etiket og tone",
+    saving: "Gemmer etiket og tone…",
+    saved: "Etiket og tone er gemt.",
+    error: "Etiketten og tonen kunne ikke gemmes.",
+  },
+  arrival: {
+    one: "{{sender}} skrev",
+    many: "{{sender}} skrev, {{count}} nye",
+    open: "Åbn samtalen",
+    unnamed: "Ny post er kommet",
+    unnamedMany: "{{count}} nye beskeder",
+  },
 } satisfies TranslationResource;
 
 export default translation;

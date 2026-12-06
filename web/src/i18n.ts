@@ -382,6 +382,22 @@ const resources = {
         automaticRepository: "Use the first recipient's repository",
         noAgentMatch: "No agents match these filters.",
       },
+      presence: {
+        label: "Label",
+        tone: "Tone",
+        toneDefault: "Derived tone",
+        save: "Save label and tone",
+        saving: "Saving label and tone…",
+        saved: "Label and tone saved.",
+        error: "The label and tone could not be saved.",
+      },
+      arrival: {
+        one: "{{sender}} wrote",
+        many: "{{sender}} wrote, {{count}} new",
+        open: "Open the conversation",
+        unnamed: "New mail arrived",
+        unnamedMany: "{{count}} new messages",
+      },
     },
   },
 } as const;
