@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -15,73 +16,101 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-// Run copies backup into the empty or missing directory scratch, starts a hub on the copy on a
-// loopback port with a token of its own, and checks how the restored hub treats what it holds.
-// It writes one line per check to out and fails if any check fails. Nothing outside scratch is
-// changed: the backup is only read.
-func Run(ctx context.Context, backup, scratch string, out io.Writer) error {
-	return RunWithHostTokens(ctx, backup, scratch, false, out)
+// Options describe the destination the backup is checked for (ADR 040).
+type Options struct {
+	// RequireHostTokens says the destination starts with --require-host-tokens.
+	RequireHostTokens bool
+	// HostTokenMarker is the destination's deployment marker, as iris serve
+	// --host-token-marker names it. It is read the way startup reads it; empty reads none.
+	HostTokenMarker string
 }
 
-// RunWithHostTokens checks the snapshot for a destination that can require
-// host-bound tokens. It rehearses recovery even when the snapshot has blockers.
-func RunWithHostTokens(ctx context.Context, backup, scratch string, requireHostTokens bool, out io.Writer) error {
-	return run(ctx, backup, scratch, "127.0.0.1:0", requireHostTokens, out)
+// Run copies backup into the empty or missing directory scratch and reports two things
+// separately. First, whether the destination's startup would accept the untouched snapshot under
+// its host-token policy: the snapshot's saved policy, the deployment marker or the flag in opts.
+// Then a recovery rehearsal: a hub on the copy, on a loopback port, and how it treats what it
+// holds. An enforced rehearsal revokes the copied credentials in scratch and probes with bound
+// scratch bearers it enrolls itself; its owner bearer only reads status. Run writes one line per
+// check to out and fails if any check fails. Nothing outside scratch is changed: the backup and
+// the marker are only read.
+func Run(ctx context.Context, backup, scratch string, opts Options, out io.Writer) error {
+	return run(ctx, backup, scratch, "127.0.0.1:0", opts, out)
 }
 
-func run(ctx context.Context, backup, scratch, listen string, requireHostTokens bool, out io.Writer) error {
+func run(ctx context.Context, backup, scratch, listen string, opts Options, out io.Writer) error {
+	marker := false
+	if opts.HostTokenMarker != "" {
+		var err error
+		if marker, err = store.HostTokenMarkerEnforced(opts.HostTokenMarker); err != nil {
+			return fmt.Errorf("read the destination's host token marker: %w", err)
+		}
+	}
+	original := digest(backup)
 	db, err := prepare(backup, scratch)
 	if err != nil {
 		return err
 	}
-	policy, err := store.InspectRestorePolicy(ctx, db, requireHostTokens)
-	if err != nil {
-		return fmt.Errorf("open the copy: %w", err)
-	}
-	c := &checker{out: out}
-	productionErr := c.reportProductionPolicy(policy)
-	active, sample, err := activeSessions(ctx, db)
+	active, sample, err := activeSessions(db)
 	if err != nil {
 		return err
 	}
-	if err := store.PrepareRestoreRehearsal(ctx, db, time.Now()); err != nil {
-		return fmt.Errorf("prepare the copy for enforced rehearsal: %w", err)
+	backedUp, marked := restoreState(db)
+	saved, err := snapshotPolicy(db)
+	if err != nil {
+		return fmt.Errorf("read the copy's credentials: %w", err)
 	}
-	s, err := store.OpenWithHostTokens(db, nil, "", true)
+	c := &checker{out: out}
+
+	var sources []string
+	for _, source := range []struct {
+		on   bool
+		name string
+	}{{opts.RequireHostTokens, "--require-host-tokens"}, {marker, "the deployment marker"}, {saved.enforced, "the snapshot's saved policy"}} {
+		if source.on {
+			sources = append(sources, source.name)
+		}
+	}
+	enforced := len(sources) > 0
+	c.line("== production startup on the destination")
+	switch {
+	case !enforced:
+		c.line("the destination runs in compatibility mode, where the %d active copied credentials keep working. If it enforces host-bound credentials, pass --require-host-tokens or --host-token-marker (ADR 040).", saved.active)
+	case saved.unbound > 0 || (marked && saved.active > 0):
+		c.check(false, "an enforced destination (%s) refuses to start this copy: %d copied credentials are active, %d of them unbound. Prepare the copy you restore with `iris admin mark-restored --require-host-tokens`, which revokes them.", strings.Join(sources, ", "), saved.active, saved.unbound)
+	case saved.active > 0:
+		c.check(false, "an enforced destination (%s) would start this copy, which has no restore marker, with %d copied bound credentials still active. Prepare the copy you restore with `iris admin mark-restored --require-host-tokens`, which revokes them.", strings.Join(sources, ", "), saved.active)
+	default:
+		c.check(true, "an enforced destination (%s) can start this copy: no copied credential is active", strings.Join(sources, ", "))
+	}
+
+	c.line("== recovery rehearsal on the scratch copy")
+	if enforced {
+		// Copied credentials would stop an enforced start; the rehearsal is about recovery, so
+		// scratch revokes them and keeps the snapshot's restore-marker state.
+		if err := store.PrepareRehearsalCopy(ctx, db, time.Now()); err != nil {
+			return fmt.Errorf("prepare the copy for an enforced hub: %w", err)
+		}
+	}
+	s, err := store.OpenWithHostTokens(db, nil, "", enforced)
 	if err != nil {
 		return fmt.Errorf("open the copy: %w", err)
 	}
 	defer func() { _ = s.Close() }()
 
-	recovering, err := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
-	c.check(err == nil && recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
+	recovering, _ := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
+	c.check(recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
 
-	const rehearsalHost = "restore-check"
-	token, err := s.AddHostToken(ctx, "restore-check-"+randomToken()[:16], rehearsalHost)
-	if err != nil {
-		return fmt.Errorf("enroll the rehearsal host: %w", err)
-	}
-	sampleToken := token
-	if sample != nil && sample.host != rehearsalHost {
-		sampleToken, err = s.AddHostToken(ctx, "restore-sample-"+randomToken()[:16], sample.host)
-		if err != nil {
-			return fmt.Errorf("enroll the sampled host: %w", err)
-		}
-	}
 	owner := randomToken()
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -91,47 +120,54 @@ func run(ctx context.Context, backup, scratch, listen string, requireHostTokens 
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 	// Plain HTTP on purpose: this is a throwaway hub on a loopback port, for this run only,
-	// with a token of its own, and nothing leaves the machine.
+	// with bearers of its own, and nothing leaves the machine.
 	base := "http://" + listener.Addr().String()
 
 	var status struct {
 		DatabaseBytes int64  `json:"database_bytes"`
 		Stream        string `json:"stream"`
 	}
-	err = call(ctx, base, owner, "GET", "/v1/status", http.StatusOK, nil, &status)
-	c.check(err == nil && status.Stream != "", "the restored hub answers status (database %d bytes)", status.DatabaseBytes)
+	c.check(call(ctx, base, owner, "GET", "/v1/status", http.StatusOK, nil, &status) == nil, "the restored hub answers status (database %d bytes)", status.DatabaseBytes)
 	// A backup made by `iris admin backup` carries a restore marker, and a hub restored from it
 	// runs on a new stream (ADR 006). A copy made any other way, or by an older binary, keeps
 	// the stream; that is not a failed check, but the operator should know.
-	if policy.Marked {
-		c.check(s.Restored() && status.Stream != "" && status.Stream != policy.Stream, "the backup carries a restore marker, and the restored hub runs on a new stream")
-	} else if policy.Stream == "" {
-		c.line("warn the backup has no restore marker or saved stream. The restored hub initializes a new stream (ADR 006).")
+	if marked {
+		c.check(s.Restored() && status.Stream != "" && status.Stream != backedUp, "the backup carries a restore marker, and the restored hub runs on a new stream")
 	} else {
-		command := "iris admin mark-restored"
-		if policy.Enforced {
-			command += " --require-host-tokens"
-		}
-		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `%s` on the copy you restore, before its first start.", command)
+		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `iris admin mark-restored` on the copy you restore, before its first start.")
 	}
 
-	if sample != nil {
+	floor := hubclient.SessionRequest{Client: "codex", Host: "restore-check", SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
+	// The probes act as machines. Under enforcement the owner bearer cannot, so they use
+	// scratch bearers bound to the exact host each one presents.
+	probe := owner
+	if enforced {
+		c.check(refused(ctx, base, owner, floor, "host_binding_required"), "the owner bearer cannot register a session on the enforced hub (401 host_binding_required)")
+		probe, err = s.AddHostToken(ctx, "restore-check", floor.Host)
+		c.check(err == nil, "a scratch bearer bound to host %s is enrolled for the probes", floor.Host)
+		other := floor
+		other.Host = "restore-check-elsewhere"
+		c.check(refused(ctx, base, probe, other, "host_mismatch"), "that bearer cannot register a session for another host (401 host_mismatch)")
+	}
+
+	switch {
+	case sample != nil:
 		// A host that moved on since the backup presents a newer generation, which the copy has
 		// never seen. It must not get the old Execution back.
-		cwd := sample.worktree
-		if cwd == "" {
-			cwd = "/restore-check"
+		bearer := owner
+		if enforced {
+			bearer, err = s.AddHostToken(ctx, "restore-check-sample", sample.host)
+			c.check(err == nil, "a scratch bearer bound to the sampled session's host is enrolled")
 		}
-		reg := hubclient.SessionRequest{Client: sample.client, Host: sample.host, SessionID: sample.session, CWD: cwd, Worktree: sample.worktree, Generation: sample.highest + 1, Source: "hook"}
-		c.check(lostWithHighest(ctx, base, sampleToken, reg, sample.highest), "a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=%d)", sample.highest)
-	} else if active == 0 {
+		reg := hubclient.SessionRequest{Client: sample.client, Host: sample.host, SessionID: sample.session, CWD: sample.worktree, Worktree: sample.worktree, Generation: sample.highest + 1, Source: "hook"}
+		c.check(lostWithHighest(ctx, base, bearer, reg, sample.highest), "a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=%d)", sample.highest)
+	case active > 0:
+		c.line("no session active at backup time has a host ID that can be enrolled for a host-bound credential (ADR 040), so restored authority is not tested")
+	default:
 		c.line("no session was active at backup time, so there is no restored authority to test")
-	} else {
-		c.line("no active session in the backup is eligible for machine enrollment, so there is no restored authority to sample")
 	}
 
-	floor := hubclient.SessionRequest{Client: "codex", Host: rehearsalHost, SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
-	c.check(terminalFloor(ctx, base, token, db, floor), "a terminal generation 1 refuses a generation-zero retry with floor 3 (409 lost, highest_generation=1) and leaves no generation 2")
+	c.check(terminalFloor(ctx, base, probe, db, floor), "a terminal generation 1 refuses a generation-zero retry with floor 3 (409 lost, highest_generation=1) and leaves no generation 2")
 
 	var fresh hubclient.SessionResponse
 	// The monitor needs a session that is new to the copy. A fixed session id is not: the scratch
@@ -139,18 +175,19 @@ func run(ctx context.Context, backup, scratch, listen string, requireHostTokens 
 	// and a recovering session refuses a registration that brings no generation.
 	monitor := floor
 	monitor.SessionID = "restore-check-" + randomToken()[:16]
-	if err := call(ctx, base, token, "POST", "/v1/sessions", http.StatusOK, monitor, &fresh); err != nil {
+	if err := call(ctx, base, probe, "POST", "/v1/sessions", http.StatusOK, monitor, &fresh); err != nil {
 		c.check(false, "a new session registers on the restored hub (%v), so its monitor cannot be tested", err)
 	} else {
-		c.check(resets(ctx, base, token, fresh), "a monitor whose cursor is ahead of the restored history gets a reset")
+		c.check(resets(ctx, base, probe, fresh.ExecutionID), "a monitor whose cursor is ahead of the restored history gets a reset")
 	}
 
 	removed, err := s.Sweep(ctx)
 	c.check(err == nil, "the first retention sweep on the copy would remove %d events, %d idempotency records, %d finished claims, %d Executions, retire %d Agents and remove %d repositories", removed["events"], removed["operations"], removed["claims"], removed["executions"], removed["agents"], removed["repositories"])
+	c.check(digest(backup) == original, "the backup is unchanged")
 	if c.failed > 0 {
-		return errors.Join(productionErr, fmt.Errorf("%d of the restore checks failed", c.failed))
+		return fmt.Errorf("%d of the restore checks failed", c.failed)
 	}
-	return productionErr
+	return nil
 }
 
 type checker struct {
@@ -169,29 +206,6 @@ func (c *checker) check(ok bool, format string, args ...any) {
 	c.line(mark+" "+format, args...)
 }
 
-func (c *checker) reportProductionPolicy(policy store.RestorePolicy) error {
-	mode := func(enforced bool) string {
-		if enforced {
-			return "enforced"
-		}
-		return "compatibility"
-	}
-	c.line("production host-token policy: snapshot %s, destination %s", mode(policy.SavedEnforced), mode(policy.Enforced))
-	if policy.BlockingCredentials == 0 {
-		return nil
-	}
-	kind := "active unbound named credential"
-	if policy.Marked {
-		kind = "active copied named credential"
-	}
-	if policy.BlockingCredentials != 1 {
-		kind += "s"
-	}
-	err := fmt.Errorf("production startup would refuse the snapshot (%d %s)", policy.BlockingCredentials, kind)
-	c.line("FAIL %s", err)
-	return err
-}
-
 // prepare refuses a scratch directory that holds anything, copies the backup into it, and
 // returns the copy's path.
 func prepare(backup, scratch string) (string, error) {
@@ -207,9 +221,10 @@ func prepare(backup, scratch string) (string, error) {
 	if scratch == "" {
 		return "", errors.New("the scratch directory is not named")
 	}
-	// One absolute path names the copy for every reader and writer below; a relative one could
-	// resolve one way through the operating system and another way through filepath.Abs. Abs
-	// fails only without a working directory, and then MkdirAll of the empty path fails too.
+	// One absolute path names the copy for every reader and writer below. Under a symlinked
+	// working directory a relative one resolves one way through the operating system and
+	// another through filepath.Abs, which SQLite's URI uses. Abs fails only without a working
+	// directory, and then MkdirAll of the empty path fails too.
 	scratch, absErr := filepath.Abs(scratch)
 	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
@@ -230,36 +245,80 @@ type session struct {
 	highest                         int
 }
 
-// activeSessions counts every active Execution and samples one eligible for enrollment.
-func activeSessions(ctx context.Context, path string) (int, *session, error) {
-	// prepare made path absolute.
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() + "?mode=ro&immutable=1"
-	db, _ := sql.Open("sqlite", dsn) // the driver only records the name; the query reports errors
-	defer func() { _ = db.Close() }()
-	var n int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM Execution WHERE state='active'").Scan(&n); err != nil {
+// activeSessions counts the Executions active at backup time and returns the first whose host
+// ID can be enrolled for a host-bound credential, the only kind an enforced hub lets act for it.
+func activeSessions(path string) (int, *session, error) {
+	n, err := scalar(path, "SELECT COUNT(*) FROM Execution WHERE state='active'")
+	if err != nil {
 		return 0, nil, fmt.Errorf("read the copy: %w", err)
 	}
-	if n == 0 {
-		return 0, nil, nil
-	}
-	rows, err := db.QueryContext(ctx, `SELECT e.host_id,e.client,e.session_id,e.worktree,
-		(SELECT MAX(h.generation) FROM Execution h WHERE h.host_id=e.host_id AND h.client=e.client AND h.session_id=e.session_id)
-		FROM Execution e WHERE e.state='active' AND e.client<>'' AND e.client<>'human' AND e.session_id<>'' ORDER BY e.id`)
-	if err != nil {
-		return n, nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
+	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
+	defer func() { _ = db.Close() }()
+	for offset := 0; ; offset++ {
 		var s session
-		if err := rows.Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest); err != nil {
-			return n, nil, err
+		err = db.QueryRow(`SELECT e.host_id,e.client,e.session_id,e.worktree,
+		(SELECT MAX(h.generation) FROM Execution h WHERE h.host_id=e.host_id AND h.client=e.client AND h.session_id=e.session_id)
+		FROM Execution e WHERE e.state='active' ORDER BY e.rowid LIMIT 1 OFFSET ?`, offset).Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest)
+		if errors.Is(err, sql.ErrNoRows) {
+			return n, nil, nil
 		}
-		if config.ValidHostID(s.host) {
-			return n, &s, nil
+		if err != nil || store.ValidHostID(s.host) {
+			return n, &s, err
 		}
 	}
-	return n, nil, rows.Err()
+}
+
+// policy is what the untouched snapshot says about its credentials: whether its saved policy
+// enforces host-bound ones, and how many copied ones are active and unbound.
+type policy struct {
+	enforced        bool
+	active, unbound int
+}
+
+// snapshotPolicy reads the snapshot's credentials before anything migrates it. Before migration
+// 034 a snapshot has no saved policy and binds no credential to a host.
+func snapshotPolicy(path string) (policy, error) {
+	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
+	defer func() { _ = db.Close() }()
+	var p policy
+	var tokens, bound, saved int
+	err := db.QueryRow(`SELECT
+ (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='HostToken'),
+ (SELECT COUNT(*) FROM pragma_table_info('HostToken') WHERE name='host_id'),
+ (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='HostTokenPolicy')`).Scan(&tokens, &bound, &saved)
+	if err != nil || tokens == 0 {
+		return p, err
+	}
+	unbound, mode := "1", "'compatibility'"
+	if bound == 1 {
+		unbound = "host_id IS NULL"
+	}
+	if saved == 1 {
+		mode = "(SELECT mode FROM HostTokenPolicy WHERE id=1)"
+	}
+	var saw sql.NullString
+	err = db.QueryRow("SELECT COUNT(*),COALESCE(SUM("+unbound+"),0),"+mode+" FROM HostToken WHERE revoked_ms IS NULL").Scan(&p.active, &p.unbound, &saw)
+	p.enforced = saw.String == "enforced"
+	return p, err
+}
+
+// digest is the backup's content, to show the check left it as it was. An unreadable file
+// digests as empty, which does not match a backup that was read.
+func digest(path string) [sha256.Size]byte {
+	raw, _ := os.ReadFile(path)
+	return sha256.Sum256(raw)
+}
+
+// restoreState reads, before the copy is opened, the stream it was backed up on and whether it
+// carries a restore marker. A copy from before migration 025, without the marker's table,
+// carries none.
+func restoreState(path string) (stream string, marked bool) {
+	db, _ := sql.Open("sqlite", path) // the driver only records the name; a failed read leaves the zero value
+	defer func() { _ = db.Close() }()
+	_ = db.QueryRow("SELECT stream_id FROM Meta WHERE id=1").Scan(&stream)
+	var n int
+	_ = db.QueryRow("SELECT COUNT(*) FROM RestoreMarker").Scan(&n)
+	return stream, n > 0
 }
 
 // scalar reads one number from the copy, on a connection of its own.
@@ -317,6 +376,20 @@ func lostWithHighest(ctx context.Context, base, token string, reg hubclient.Sess
 	return err == nil && reply.Error.Code == "lost" && reply.Error.Details.Highest != nil && *reply.Error.Details.Highest == highest
 }
 
+// refused reports whether registering reg with bearer gets 401 with the given reason.
+func refused(ctx context.Context, base, bearer string, reg hubclient.SessionRequest, reason string) bool {
+	var reply struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	err := call(ctx, base, bearer, "POST", "/v1/sessions", http.StatusUnauthorized, reg, &reply)
+	return err == nil && reply.Error.Code == "unauthorized" && reply.Error.Details.Reason == reason
+}
+
 func terminalFloor(ctx context.Context, base, token, db string, reg hubclient.SessionRequest) bool {
 	var fresh hubclient.SessionResponse
 	if err := call(ctx, base, token, "POST", "/v1/sessions", http.StatusOK, reg, &fresh); err != nil || fresh.Generation != 1 || fresh.ExecutionID == "" {
@@ -334,17 +407,11 @@ func terminalFloor(ctx context.Context, base, token, db string, reg hubclient.Se
 
 // resets opens a monitor with a cursor far beyond the restored history, as a monitor that
 // lived on after the backup has, and reports whether its first frame is a reset.
-func resets(ctx context.Context, base, token string, fresh hubclient.SessionResponse) bool {
-	query := url.Values{
-		"execution_id": {fresh.ExecutionID},
-		"generation":   {strconv.Itoa(fresh.Generation)},
-		"after":        {"1000000000"},
-		"stream":       {"from-before-the-restore"},
-	}
-	target := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?" + query.Encode()
+func resets(ctx context.Context, base, token, execution string) bool {
+	url := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?execution_id=" + execution + "&after=1000000000&stream=from-before-the-restore"
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, _, err := dialWatch(dial, target, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
+	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
 	if err != nil {
 		return false
 	}

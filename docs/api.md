@@ -462,8 +462,17 @@ hub bearer. The parent and delegate must share a repository with `claim_auto_sco
 | `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
 
 The parent keeps the release credential and shares only the invitation through trusted runner
-input. A pending invitation expires after five minutes. The delegate accepts from its own live
-Execution. Only the accepted direct parent with that pair's release credential may release. The
+input. A pending invitation expires after five minutes. Invite reads only the caller's own
+Execution and stores no invitation state: the invitation is sealed by the hub and names the parent, the
+delegate, the expiry and the release credential's digest. It is the same for every distinct
+`delegate_execution_id`, so it does not say whether that Execution exists, is live or shares the
+repository. The hub checks those when the delegate accepts from its own live Execution, and
+stores the accepted link then. The sealing key is held in memory, so a pending invitation ends
+at a hub restart and must be issued again. Acceptance returns `conflict` when the delegate has
+already accepted a parent, including this one through another invitation. A new invitation
+does not revoke an earlier one, so the parent keeps each release credential until one is
+accepted or all have expired. Retrying the acceptance of the accepted invitation returns the
+same parent while both Executions are live. Only the accepted direct parent with that pair's release credential may release. The
 hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
 policy. At release, the hub requires the delegate's Execution to be active and the exact parent
 Execution and generation to be live. A successor generation needs a new invitation. An accepted
@@ -474,7 +483,9 @@ Release revokes the delegate's automatic claims in currently opted-in owning rep
 wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
 `invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
 the caller's IDs from its usual binding. The hub accepts a valid owner or named host bearer from
-any host that can reach it, subject to the exact Execution and release credential checks. Clients
+any host that can reach it, subject to the exact Execution and release credential checks. Under
+`--require-host-tokens` (ADR 040) only a host-bound token is accepted, and the owner bearer gets
+`host_binding_required`. Clients
 that already support delegate release get explicit SessionEnd revocation from an updated hub.
 A hub with the original delegate release implementation retains the authorization record at
 SessionEnd and checks Execution liveness at use. A hub predating the routes reports `not_found`.
