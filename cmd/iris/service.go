@@ -28,6 +28,7 @@ var (
 	errServiceSettingsUnpublished = errors.New("service installed but its settings could not be published")
 	createServiceSettingsTemp     = os.CreateTemp
 	publishServiceSettings        = os.Rename
+	serviceHomeDir                = os.UserHomeDir
 )
 
 func runService(args []string) int {
@@ -344,11 +345,8 @@ func serviceServeArgs(settings serviceSettings) []string {
 
 func userServiceWithSettings(settings serviceSettings) (service.Manager, error) {
 	bin, err := serviceBinary(exec.LookPath, os.Executable)
-	if err != nil {
-		return nil, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home, homeErr := serviceHomeDir()
+	if err = errors.Join(err, homeErr); err != nil {
 		return nil, err
 	}
 	return hostService(home, os.Getenv("XDG_CONFIG_HOME"), append([]string{bin}, serviceServeArgs(settings)...)), nil

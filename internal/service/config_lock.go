@@ -41,11 +41,9 @@ func LockConfiguration(settingsPath string) (unlock func(), err error) {
 }
 
 func protectConfigurationLock(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
+	// Lstat, not the open file's Stat: on Windows the open follows a link, and the lock must be
+	// the file itself.
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		return errors.New("service lock must be a regular file")
 	}
 	return config.OwnerOnly(path)

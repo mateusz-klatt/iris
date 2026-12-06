@@ -791,3 +791,44 @@ func TestUninstallWithoutSettingsIsFine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Without a home folder the service manager cannot be described, though the config folder
+// can still be named (Linux and Windows allow that). Each command refuses rather than acting on
+// a partial configuration, and install publishes no settings.
+func TestServiceCommandsWithoutAHome(t *testing.T) {
+	serviceSandbox(t)
+	missing := errors.New("no home folder")
+	original := serviceHomeDir
+	serviceHomeDir = func() (string, error) { return "", missing }
+	t.Cleanup(func() { serviceHomeDir = original })
+	if _, err := userServiceWithSettings(serviceSettings{}); !errors.Is(err, missing) {
+		t.Fatalf("described a service without a home: %v", err)
+	}
+	dir := t.TempDir()
+	if err := installUserServiceSettings(context.Background(), serviceSettings{Listen: "127.0.0.1:9994", TokenFile: filepath.Join(dir, "t"), Database: filepath.Join(dir, "db")}); !errors.Is(err, missing) {
+		t.Fatalf("installed a service without a home: %v", err)
+	}
+	if path, err := serviceSettingsPath(); err != nil {
+		t.Fatal(err)
+	} else if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("install published settings without a home: %v", err)
+	}
+	capture(t, func() {
+		if code := runService([]string{"status"}); code != 1 {
+			t.Fatalf("status without a home = %d", code)
+		}
+	})
+}
+
+// Without any config folder, a command that changes the service cannot take the settings lock.
+func TestServiceCommandsWithoutAConfigDirectory(t *testing.T) {
+	serviceSandbox(t)
+	for _, key := range []string{"HOME", "USERPROFILE", "AppData", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, "")
+	}
+	capture(t, func() {
+		if code := runService([]string{"start"}); code != 1 {
+			t.Fatalf("start without a config folder = %d", code)
+		}
+	})
+}
