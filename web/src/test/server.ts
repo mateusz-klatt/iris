@@ -153,9 +153,6 @@ export const server = setupServer(
   http.get("*/v1/ui/overview", () => HttpResponse.json(overview())),
   http.get("*/v1/ui/doctor", () => HttpResponse.json({ hosts: [doctorReport] } satisfies DoctorReports)),
   http.get("*/v1/ui/deliveries", () => HttpResponse.json({ messages: [], more: false, window_s: 604800, wait_s: 900 } satisfies DeliveryProblems)),
-  http.get("*/v1/ui/message-search", () => HttpResponse.json({
-    error: { code: "not_found", message: "unknown console route" },
-  }, { status: 404 })),
   http.get("*/v1/ui/threads", ({ request }) => {
     const url = new URL(request.url);
     if (url.pathname !== "/v1/ui/threads") {

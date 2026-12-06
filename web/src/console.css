@@ -392,6 +392,30 @@
   -webkit-line-clamp: 2;
 }
 
+.operator-console .thread-match {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
+  border-top: 1px dashed #e3e5ef;
+  padding-top: 0.45rem;
+}
+
+.operator-console .thread-match-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+  color: var(--console-muted);
+  font-size: 0.72rem;
+}
+
+.operator-console .thread-match-meta > :first-child {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .operator-console .thread-row-bottom {
   display: flex;
   flex-wrap: wrap;

@@ -37,7 +37,7 @@ func (t *transaction) validateConsoleThreadFilters(r Request) error {
 	if err := t.validateConsoleThreadParticipant(r.Agent); err != nil {
 		return err
 	}
-	if r.Before != "" {
+	if r.Before != "" && !(r.Sort == "relevance" && literalMatch(r.Q) != "") {
 		if _, err := strconv.ParseInt(r.Before, 10, 64); err != nil {
 			visible, args := t.visibleIn("mc", r.RepositoryID)
 			var known int

@@ -1,5 +1,6 @@
 export type ConsoleView = "messages" | "fleet" | "claims" | "diagnostics" | "compose" | "account" | "access";
 export type MailScope = "mine" | "all";
+export type SearchSort = "newest" | "relevance";
 
 export interface MessageTarget {
   threadId: string;
@@ -10,6 +11,7 @@ export interface MailFilters {
   repositoryId?: string;
   agent?: string;
   q?: string;
+  sort?: "relevance";
   includeInactive?: boolean;
 }
 
@@ -52,6 +54,9 @@ function serializeMailFilters(mailScope: MailScope, filters?: MailFilters): stri
   }
   if (filters.q !== undefined && filters.q.trim() !== "") {
     params.set("q", filters.q);
+    if (filters.sort === "relevance") {
+      params.set("sort", "relevance");
+    }
   }
   if (mailScope === "all" && filters.includeInactive === true) {
     params.set("inactive", "1");
@@ -120,6 +125,9 @@ function parseMailFilters(queryPart: string, mailScope: MailScope, member: boole
   const q = params.get("q");
   if (q !== null && q.trim() !== "" && !q.includes("\u0000")) {
     filters.q = q;
+    if (params.get("sort") === "relevance") {
+      filters.sort = "relevance";
+    }
   }
   if (mailScope === "all" && !member) {
     const agent = params.get("agent");

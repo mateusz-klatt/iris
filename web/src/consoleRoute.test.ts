@@ -123,30 +123,34 @@ describe("consoleRoute", () => {
   });
 
   it("serializes, parses, and canonicalizes mailbox filters while dropping forbidden member params", () => {
-    const activityFilters = { repositoryId: "rp_iris", agent: "claude-host", q: "release check", includeInactive: true };
+    const activityFilters = { repositoryId: "rp_iris", agent: "claude-host", q: "release check", sort: "relevance" as const, includeInactive: true };
     const activityHash = routeToHash("messages", "all", activityFilters);
-    expect(activityHash).toBe("#/activity?repository_id=rp_iris&agent=claude-host&q=release+check&inactive=1");
+    expect(activityHash).toBe("#/activity?repository_id=rp_iris&agent=claude-host&q=release+check&sort=relevance&inactive=1");
     expect(resolveConsoleHash(activityHash, operator)).toEqual({
       kind: "allowed",
       route: { view: "messages", mailScope: "all", filters: activityFilters },
     });
 
     const threadWithFilters = messageTargetToHash({ threadId: "ms_root", messageId: "ms_reply" }, "all", activityFilters);
-    expect(threadWithFilters).toBe("#/activity/thread/ms_root/message/ms_reply?repository_id=rp_iris&agent=claude-host&q=release+check&inactive=1");
+    expect(threadWithFilters).toBe("#/activity/thread/ms_root/message/ms_reply?repository_id=rp_iris&agent=claude-host&q=release+check&sort=relevance&inactive=1");
     expect(canonicalRouteHash({ view: "messages", mailScope: "all", messageTarget: { threadId: "ms_root" }, filters: activityFilters }))
-      .toBe("#/activity/thread/ms_root?repository_id=rp_iris&agent=claude-host&q=release+check&inactive=1");
+      .toBe("#/activity/thread/ms_root?repository_id=rp_iris&agent=claude-host&q=release+check&sort=relevance&inactive=1");
 
-    // In My messages or for a member, agent and inactive are dropped while repository_id and q stay.
-    expect(routeToHash("messages", "mine", activityFilters)).toBe("#/messages?repository_id=rp_iris&q=release+check");
-    expect(resolveConsoleHash("#/messages?repository_id=rp_iris&agent=claude-host&q=release&inactive=1&extra=ignored", memberReadOnly)).toEqual({
+    // In My messages or for a member, agent and inactive are dropped while repository_id, q, and sort stay.
+    expect(routeToHash("messages", "mine", activityFilters)).toBe("#/messages?repository_id=rp_iris&q=release+check&sort=relevance");
+    expect(resolveConsoleHash("#/messages?repository_id=rp_iris&agent=claude-host&q=release&sort=newest&inactive=1&extra=ignored", memberReadOnly)).toEqual({
       kind: "allowed",
       route: { view: "messages", mailScope: "mine", filters: { repositoryId: "rp_iris", q: "release" } },
     });
 
-    // Invalid repository IDs, whitespace-only queries, NULs, and control-char agent names are dropped.
-    expect(resolveConsoleHash("#/activity?repository_id=bad/id&agent=a%00b&q=%20%20&inactive=0&unknown=1", operator)).toEqual({
+    // Orphan sort without q, invalid sort, invalid repository IDs, whitespace-only queries, NULs, and control-char agent names are dropped.
+    expect(resolveConsoleHash("#/activity?repository_id=bad/id&agent=a%00b&q=%20%20&sort=relevance&inactive=0&unknown=1", operator)).toEqual({
       kind: "allowed",
       route: { view: "messages", mailScope: "all" },
+    });
+    expect(resolveConsoleHash("#/messages?sort=relevance", operator)).toEqual({
+      kind: "allowed",
+      route: { view: "messages", mailScope: "mine" },
     });
     expect(resolveConsoleHash("#/fleet?repository_id=rp_iris", operator)).toEqual({
       kind: "allowed",

@@ -10,7 +10,6 @@ import {
   readThread,
   listThreads,
   revokeClaim,
-  searchMessages,
   sendMessage,
   watchUi,
   type Agent,
@@ -19,11 +18,9 @@ import {
   type DoctorReport,
   type DoctorReports,
   type DoctorStatus,
-  type MessageSearchHit,
   type Overview,
   type ThreadDetail,
   type ThreadMessage,
-  type ThreadQuery,
   type ThreadSummary,
   type WatchFrame,
   type WatchStatus,
@@ -44,10 +41,10 @@ import {
   type MailFilters,
   type MailScope,
   type MessageTarget,
+  type SearchSort,
 } from "./consoleRoute";
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
-import { MessageSearchResults } from "./MessageSearchResults";
 import {
   playNotificationTone,
   setSoundEnabled,
@@ -71,11 +68,11 @@ interface MailboxPage<Item> {
   next?: string;
 }
 
-type MailboxList =
-  | ({ kind: "threads"; searchFilters?: string } & MailboxPage<ThreadSummary>)
-  | ({ kind: "messages"; searchFilters: string } & MailboxPage<MessageSearchHit>);
+interface MailboxList extends MailboxPage<ThreadSummary> {
+  searchFilters?: string;
+}
 
-const emptyMailbox: MailboxList = { kind: "threads", items: [] };
+const emptyMailbox: MailboxList = { items: [] };
 
 function openingKey(opening: ThreadOpening): string {
   return `${opening.id}:${opening.generation}`;
@@ -204,8 +201,14 @@ function edited(draft: Draft, change: Partial<Draft>): Draft {
 }
 
 // threadFilters names the filters a thread list was opened under.
-function threadFilters(repositoryId: string, agent: string, query: string): string {
-  return JSON.stringify([repositoryId, agent, query]);
+function threadFilters(repositoryId: string, agent: string, query: string, sort: SearchSort): string {
+  return JSON.stringify([repositoryId, agent, query, sort]);
+}
+
+function scrollIntoViewIfSupported(element: HTMLElement | null) {
+  if (element !== null && typeof element.scrollIntoView === "function") {
+    element.scrollIntoView({ block: "center" });
+  }
 }
 
 function isAbort(error: unknown): boolean {
@@ -460,14 +463,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const participant = mailScope === "mine" && !member ? "human" : agent;
   const [query, setQuery] = useState(initialFilters?.q ?? "");
   const [searchDraft, setSearchDraft] = useState(initialFilters?.q ?? "");
-  const filters = threadFilters(repositoryId, participant, query);
+  const [searchSort, setSearchSort] = useState<SearchSort>(initialFilters?.sort ?? "newest");
+  const effectiveSort: SearchSort = query.trim() === "" ? "newest" : searchSort;
+  const filters = threadFilters(repositoryId, participant, query, effectiveSort);
   const searchFilters = query.trim() === "" ? undefined : filters;
   const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
   const mailbox = loadedMailbox.searchFilters === searchFilters ? loadedMailbox : emptyMailbox;
   // Wait whenever the loaded list belongs to other filters, including just after a search is
   // cleared: its matches are not the inbox, and an empty panel would flash until threads load.
   const waitingForMailbox = loadedMailbox.searchFilters !== searchFilters;
-  const showingMatches = mailbox.kind === "messages";
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
   const [threadsError, setThreadsError] = useState(false);
@@ -642,12 +646,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     repositoryId?: string;
     agent?: string;
     q?: string;
+    sort?: SearchSort;
     includeInactive?: boolean;
   } = {}): MailFilters => {
     const scope = overrides.mailScope ?? mailScope;
     const nextRepo = overrides.repositoryId ?? repositoryId;
     const nextAgent = scope === "all" && !member ? (overrides.agent ?? agent) : "";
     const nextQ = overrides.q ?? query;
+    const nextSort = overrides.sort ?? searchSort;
     const nextInactive = scope === "all" && !member ? (overrides.includeInactive ?? showInactive) : false;
     const next: MailFilters = {};
     if (nextRepo !== "") {
@@ -658,6 +664,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     if (nextQ.trim() !== "") {
       next.q = nextQ;
+      if (nextSort === "relevance") {
+        next.sort = "relevance";
+      }
     }
     if (nextInactive) {
       next.includeInactive = true;
@@ -723,7 +732,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, isOperator, mailScope, member, openedThread, query, repositoryId, showInactive, view, writableRepositories]);
+  }, [activeView, agent, canCompose, isOperator, mailScope, member, openedThread, query, repositoryId, searchSort, showInactive, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -746,11 +755,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         const nextRepo = nextFilters.repositoryId ?? "";
         const nextAgent = nextFilters.agent ?? "";
         const nextQuery = nextFilters.q ?? "";
+        const nextSort = nextFilters.sort ?? "newest";
         const nextInactive = nextFilters.includeInactive ?? false;
         setRepositoryId(nextRepo);
         setAgent(nextAgent);
         setQuery(nextQuery);
         setSearchDraft(nextQuery);
+        setSearchSort(nextSort);
         setShowInactive(nextInactive);
         restoreLinkedThread(target.messageTarget, nextRepo);
       }
@@ -996,28 +1007,22 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Every refresh walks all the pages the operator has opened, from the newest. Reloading the
     // first page alone would let a new thread push one off it into a gap that no page shows,
     // and holding the old cursors would keep stale ones (gap review A15).
-    const walk = async <Item,>(
-      load: (params: ThreadQuery) => Promise<MailboxPage<Item> | null>,
-      keyOf: (item: Item) => string,
-    ): Promise<MailboxPage<Item> | null> => {
+    const loadMailbox = async (): Promise<MailboxList | null> => {
       const pages = openedPages.filters === filters ? openedPages.pages : 1;
-      const items: Item[] = [];
+      const items: ThreadSummary[] = [];
       const seen = new Set<string>();
       let before: string | undefined;
+      const sort = effectiveSort === "relevance" ? "relevance" : undefined;
       for (let page = 0; page < pages; page++) {
         // Background startup may finish page 0; defer further paginated requests until visible.
         if (page > 0 && document.visibilityState === "hidden") {
           return null;
         }
-        const next = await load({ repository_id: repositoryId, agent: participant, q: query, before, limit: 50 });
-        if (next === null) {
-          return null;
-        }
-        for (const item of next.items) {
-          const key = keyOf(item);
-          if (!seen.has(key)) {
+        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, sort, before, limit: 50 });
+        for (const item of next.threads) {
+          if (!seen.has(item.id)) {
             items.push(item);
-            seen.add(key);
+            seen.add(item.id);
           }
         }
         before = next.next;
@@ -1025,28 +1030,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           break;
         }
       }
-      return { items, next: before };
-    };
-    const loadMailbox = async (): Promise<MailboxList | null> => {
-      if (searchFilters !== undefined) {
-        let legacy = false;
-        const hits = await walk(async (params) => {
-          const page = await searchMessages(params);
-          if (page === null) {
-            legacy = true;
-            return null;
-          }
-          return { items: page.results, next: page.next };
-        }, (item) => item.message_id);
-        if (!legacy || ignore) {
-          return hits === null ? null : { kind: "messages", searchFilters, ...hits };
-        }
-      }
-      const threads = await walk(async (params) => {
-        const page = await listThreads(params);
-        return { items: page.threads, next: page.next };
-      }, (item) => item.id);
-      return threads === null ? null : { kind: "threads", searchFilters, ...threads };
+      return { items, next: before, searchFilters };
     };
     void loadMailbox()
       .then((result) => {
@@ -1067,7 +1051,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision]);
+  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision]);
 
   // Language changes affect the suggestion, not the in-flight detail request's
   // read authorization. Read the latest translator without restarting that request.
@@ -1164,6 +1148,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       const element = linkedMessage.current ?? readerTitle.current;
       if (focusedReader.current?.opening !== openedThread || focusedReader.current.element !== element) {
         focusedReader.current = { opening: openedThread, element };
+        scrollIntoViewIfSupported(linkedMessage.current);
         element?.focus();
       }
     }
@@ -1329,6 +1314,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setNotice("");
     const targetHash = messageTargetToHash(target, mailScope, mailFiltersFor());
     if (window.location.hash === targetHash) {
+      scrollIntoViewIfSupported(linkedMessage.current);
       (linkedMessage.current ?? readerTitle.current)?.focus();
     } else {
       window.history.pushState(null, "", targetHash);
@@ -1477,7 +1463,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               </div>
               <DeliveryProblems repositoryId={repositoryId} revision={threadRevision} onOpenThread={openThread} />
               <section id="threads" aria-label={t("operator.threads")}>
-                <form className="search-form mail-filters" onSubmit={(event) => { event.preventDefault(); setQuery(searchDraft); clearThread({ q: searchDraft }); }}>
+                <form className="search-form mail-filters" onSubmit={(event) => {
+                  event.preventDefault();
+                  const nextSort = searchDraft.trim() === "" ? "newest" : searchSort;
+                  if (nextSort !== searchSort) {
+                    setSearchSort(nextSort);
+                  }
+                  setQuery(searchDraft);
+                  clearThread({ q: searchDraft, sort: nextSort });
+                }}>
                   <label>{t("operator.search")}<input id="iris-mail-search" name="q" type="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} /></label>
                   <label>{t("operator.repository")}
                     <select id="iris-mail-repository" name="repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); clearThread({ repositoryId: event.target.value }); }}>
@@ -1485,6 +1479,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                     </select>
                   </label>
+                  {searchFilters !== undefined ? <label>{t("operator.searchSort")}
+                    <select id="iris-mail-sort" name="sort" value={searchSort} onChange={(event) => {
+                      const nextSort = event.target.value as SearchSort;
+                      setSearchSort(nextSort);
+                      clearThread({ sort: nextSort });
+                    }}>
+                      <option value="newest">{t("operator.sortNewest")}</option>
+                      <option value="relevance">{t("operator.sortRelevance")}</option>
+                    </select>
+                  </label> : null}
                   {mailScope === "all" ? <label>{t("operator.agent")}
                     <select id="iris-mail-agent" name="agent" value={agent} onChange={(event) => { setAgent(event.target.value); clearThread({ agent: event.target.value }); }}>
                       <option value="">{t("operator.all")}</option>
@@ -1500,20 +1504,27 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
                     <div className="thread-list" aria-busy={waitingForMailbox && !threadsError} aria-live={searchFilters !== undefined ? "polite" : undefined}>
-                      {waitingForMailbox ? null : showingMatches ? <MessageSearchResults results={mailbox.items} selectedMessageId={openedThread?.link?.messageId}
-                        onOpenMessage={(hit, trigger) => openSearchTarget({ threadId: hit.thread_id, messageId: hit.message_id }, trigger)} />
-                        : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3><p>{t("console.emptyHint")}</p></div> : (
+                      {waitingForMailbox ? null : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(searchFilters !== undefined ? "operator.emptyMessageSearch" : mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{searchFilters === undefined ? <p>{t("console.emptyHint")}</p> : null}</div> : (
                         <ul className="message-list">
                           {mailbox.items.map((item) => <li key={item.id}>
                             <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 ? "yes" : "no"} onClick={(event) => {
                               if (mailbox.searchFilters === undefined) {
                                 openThread(item.id, event.currentTarget);
                               } else {
-                                openSearchTarget({ threadId: item.id }, event.currentTarget);
+                                openSearchTarget(item.match !== undefined ? { threadId: item.id, messageId: item.match.message_id } : { threadId: item.id }, event.currentTarget);
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
                               <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
+                              {item.match !== undefined ? (
+                                <span className="thread-match">
+                                  <span className="thread-match-meta">
+                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) : item.match.sender}</span>
+                                    <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
+                                  </span>
+                                  <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
+                                </span>
+                              ) : null}
                               <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>
                               <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
                             </button>
@@ -1522,7 +1533,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       )}
                       {mailbox.next !== undefined ? <button type="button" className="back-link" onClick={() => {
                         setOpenedPages((opened) => ({ filters, pages: opened.filters === filters ? opened.pages + 1 : 2 }));
-                      }}>{t(showingMatches ? "operator.olderMessageResults" : "operator.olderThreads")}</button> : null}
+                      }}>{t(searchFilters === undefined ? "operator.olderThreads" : effectiveSort === "relevance" ? "operator.moreMessageResults" : "operator.olderMessageResults")}</button> : null}
                     </div>
                   </div>
                   {selectedId === null ? <div className="thread-empty"><h2>{t("console.selectThread")}</h2><p>{t("console.selectHint")}</p></div> : (

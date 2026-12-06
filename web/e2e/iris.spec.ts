@@ -447,3 +447,103 @@ test("URL hash preserves filters and thread across reload, Back, and Forward wit
   await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
   await expect(row).toBeVisible();
 });
+
+test("thread search shows best match snippet, switches to relevance sort, and scrolls to and marks the matched message", async ({ page }) => {
+  await serve(page, { repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }], agents: [], claims: [], human_unread: 1 }, []);
+  const fillerMessages = Array.from({ length: 12 }, (_, index) => ({
+    id: `ms_fill_${index}`,
+    sender: "claude-laptop",
+    repository_id: "rp_iris",
+    recipients: [{ name: "human", state: "pending" }],
+    subject: "Release decision",
+    body: `Background message ${index}.\n\n${"Detailed context paragraph. ".repeat(8)}`,
+    created_at: `2026-11-08T10:0${index}:00Z`,
+  }));
+  const matchedMessage = {
+    id: "ms_match_12",
+    sender: "claude-laptop",
+    repository_id: "rp_iris",
+    recipients: [{ name: "human", state: "pending" }],
+    subject: "Re: Release decision",
+    body: "Final release decision signed off for Friday.",
+    created_at: "2026-11-08T10:25:00Z",
+  };
+  const newestRow = {
+    id: "ms_other",
+    subject: "Passing status",
+    participants: ["claude-laptop", "human"],
+    count: 1,
+    last_at: "2026-11-08T12:00:00Z",
+    unread: 0,
+    match: {
+      message_id: "ms_other",
+      sender: "claude-laptop",
+      created_at: "2026-11-08T12:00:00Z",
+      snippet: "Minor note mentioning release decision.",
+    },
+  };
+  const relevantRow = {
+    id: "ms_decision",
+    subject: "Release decision",
+    participants: ["claude-laptop", "human"],
+    count: 13,
+    last_at: "2026-11-08T10:25:00Z",
+    unread: 1,
+    match: {
+      message_id: matchedMessage.id,
+      sender: "claude-laptop",
+      created_at: matchedMessage.created_at,
+      snippet: "Final release decision signed off for Friday.",
+    },
+  };
+  const reads: string[] = [];
+  await page.route("**/v1/ui/threads**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") {
+      reads.push(url.pathname);
+      await route.fulfill({ json: { read: 1 } });
+      return;
+    }
+    if (url.pathname === "/v1/ui/threads/ms_decision") {
+      await route.fulfill({
+        json: {
+          id: "ms_decision",
+          high_water_message_id: matchedMessage.id,
+          messages: [...fillerMessages, matchedMessage],
+        },
+      });
+      return;
+    }
+    const sort = url.searchParams.get("sort");
+    await route.fulfill({
+      json: {
+        threads: sort === "relevance" ? [relevantRow, newestRow] : [newestRow, relevantRow],
+      },
+    });
+  });
+
+  await page.goto("/");
+  await page.locator("#iris-mail-search").fill("release decision");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision$/);
+  await expect(page.locator(".thread-match")).toHaveCount(2);
+  await expect(page.locator(".message-search-snippet").first()).toContainText("Minor note mentioning release decision.");
+
+  await page.locator("#iris-mail-sort").selectOption("relevance");
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision&sort=relevance$/);
+  await expect(page.locator(".message-search-snippet").first()).toContainText("Final release decision signed off for Friday.");
+  await expectLayoutToFit(page);
+
+  await page.getByRole("button", { name: /Open thread: Release decision/ }).click();
+  await expect(page).toHaveURL(/#\/messages\/thread\/ms_decision\/message\/ms_match_12\?q=release\+decision&sort=relevance$/);
+  const linked = page.locator('[data-linked-message="yes"]');
+  await expect(linked).toBeVisible();
+  await expect(linked).toBeInViewport();
+  await expect(linked).toContainText("Final release decision signed off for Friday.");
+  expect(reads).toHaveLength(0);
+  await expectLayoutToFit(page);
+
+  await page.getByRole("button", { name: "Back to threads", exact: true }).click();
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision&sort=relevance$/);
+  await expect(page.getByRole("button", { name: /Open thread: Release decision/ })).toBeFocused();
+});
