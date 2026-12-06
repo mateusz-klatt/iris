@@ -166,17 +166,17 @@ func TestConsoleAuthorshipAppearsInScopedThreadsParticipantsAndDeliveryViews(t *
 	call(t, s, "end", b)
 	detail := accountRead(t, s, principal, "ui_thread", Request{Key: accepted.ThreadID})
 	message := detail["messages"].([]map[string]any)[0]
-	if message["sender"] != "human" || message["sender_account_id"] != author.ID || message["sender_username"] != author.Username || message["sender_display_name"] != author.DisplayName || message["repository_id"] != nil || message["reply_address"] != nil {
+	if message["sender"] != "human" || message["sender_account_id"] != author.ID || message["sender_username"] != author.Username || message["sender_display_name"] != author.DisplayName || message["sender_correspondence_locale"] != author.CorrespondenceLocale || message["repository_id"] != nil || message["reply_address"] != nil {
 		t.Fatal("author metadata or origin redaction incorrect", message)
 	}
 	threads := accountRead(t, s, principal, "ui_threads", Request{})["threads"].([]map[string]any)
 	authors := threads[0]["authors"].([]map[string]any)
-	if len(authors) != 1 || authors[0]["sender_account_id"] != author.ID {
+	if len(authors) != 1 || authors[0]["sender_account_id"] != author.ID || authors[0]["sender_correspondence_locale"] != author.CorrespondenceLocale {
 		t.Fatal("visible participant authorship missing", threads)
 	}
 	for _, request := range []Request{{}, {RepositoryID: target}} {
 		problems := accountRead(t, s, principal, "ui_deliveries", request)["messages"].([]map[string]any)
-		if len(problems) != 1 || problems[0]["sender_account_id"] != author.ID || len(problems[0]["recipients"].([]map[string]any)) != 1 {
+		if len(problems) != 1 || problems[0]["sender_account_id"] != author.ID || problems[0]["sender_correspondence_locale"] != author.CorrespondenceLocale || len(problems[0]["recipients"].([]map[string]any)) != 1 {
 			t.Fatal("scoped receipt missing author or recipient", problems)
 		}
 	}
@@ -187,7 +187,7 @@ func TestConsoleAuthorshipAppearsInScopedThreadsParticipantsAndDeliveryViews(t *
 		t.Fatal(err)
 	}
 	after := accountRead(t, s, principal, "ui_thread", Request{Key: accepted.ThreadID})["messages"].([]map[string]any)[0]
-	if after["sender_display_name"] != author.DisplayName {
+	if after["sender_display_name"] != author.DisplayName || after["sender_correspondence_locale"] != author.CorrespondenceLocale {
 		t.Fatal("profile or access edit rewrote message authorship", after)
 	}
 	// An author's old messages confer no lasting permission after demotion/regrant.

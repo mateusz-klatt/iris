@@ -382,12 +382,21 @@ func TestConsoleMessageAuthorshipIsCompleteImmutableAndHistorical(t *testing.T) 
 	if _, err := s.db.Exec(insert, "legacy", r.ExecutionID, repo, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	labeled := `INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale) VALUES('labeled',?,'subject','body',0,?,'thread',?,?,?,'pl')`
+	if _, err := s.db.Exec(labeled, r.ExecutionID, repo, a.ID, a.Username, a.DisplayName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE Message SET sender_correspondence_locale='pl' WHERE id='labeled'"); err != nil {
+		t.Fatal("keeping the frozen correspondence locale was refused", err)
+	}
 	for _, edit := range []string{
 		"UPDATE Message SET sender_account_id=NULL WHERE id='authored'",
 		"UPDATE Message SET sender_username='forged' WHERE id='authored'",
 		"UPDATE Message SET sender_display_name='forged' WHERE id='authored'",
 		"UPDATE Message SET sender_account_id=NULL,sender_username=NULL,sender_display_name=NULL WHERE id='authored'",
 		"UPDATE Message SET sender_account_id='" + a.ID + "',sender_username='Member',sender_display_name='new' WHERE id='legacy'",
+		"UPDATE Message SET sender_correspondence_locale='pl' WHERE id='authored'",
+		"UPDATE Message SET sender_correspondence_locale='de' WHERE id='labeled'",
 	} {
 		if _, err := s.db.Exec(edit); err == nil {
 			t.Fatal("historical authorship was rewritten")
@@ -403,9 +412,13 @@ func TestConsoleMessageAuthorshipIsCompleteImmutableAndHistorical(t *testing.T) 
 	if err := s.db.QueryRow("SELECT sender_account_id,sender_username,sender_display_name FROM Message WHERE id='authored'").Scan(&author, &username, &display); err != nil || author != a.ID || username != a.Username || display != a.DisplayName {
 		t.Fatal("profile/role change altered at-send metadata", err)
 	}
-	var legacyAuthor, legacyUsername, legacyDisplay sql.NullString
-	if err := s.db.QueryRow("SELECT sender_account_id,sender_username,sender_display_name FROM Message WHERE id='legacy'").Scan(&legacyAuthor, &legacyUsername, &legacyDisplay); err != nil || legacyAuthor.Valid || legacyUsername.Valid || legacyDisplay.Valid {
+	var legacyAuthor, legacyUsername, legacyDisplay, legacyLocale sql.NullString
+	if err := s.db.QueryRow("SELECT sender_account_id,sender_username,sender_display_name,sender_correspondence_locale FROM Message WHERE id='legacy'").Scan(&legacyAuthor, &legacyUsername, &legacyDisplay, &legacyLocale); err != nil || legacyAuthor.Valid || legacyUsername.Valid || legacyDisplay.Valid || legacyLocale.Valid {
 		t.Fatal("legacy mail was attributed to a person", err)
+	}
+	var labeledLocale string
+	if err := s.db.QueryRow("SELECT sender_correspondence_locale FROM Message WHERE id='labeled'").Scan(&labeledLocale); err != nil || labeledLocale != "pl" {
+		t.Fatal("profile change rewrote the frozen correspondence locale", labeledLocale, err)
 	}
 	if _, err := s.db.Exec("INSERT INTO Repository(id,root_commit) VALUES('moved-repository','root')"); err != nil {
 		t.Fatal(err)
@@ -416,6 +429,41 @@ func TestConsoleMessageAuthorshipIsCompleteImmutableAndHistorical(t *testing.T) 
 	var moved string
 	if err := s.db.QueryRow("SELECT repository_id,sender_account_id,sender_username,sender_display_name FROM Message WHERE id='authored'").Scan(&moved, &author, &username, &display); err != nil || moved != "moved-repository" || author != a.ID || username != a.Username || display != a.DisplayName {
 		t.Fatal("repository move lost authorship", err)
+	}
+}
+
+func TestCorrespondenceLocaleMigrationLeavesOldMailUnlabeled(t *testing.T) {
+	s, clock, file := testStore(t)
+	r, out := session(t, s, 1)
+	repo := out["repository_id"].(string)
+	// A database that stopped at the previous schema has the message and no
+	// correspondence column. Reopening must add the column without labeling
+	// mail that was already stored.
+	if _, err := s.db.Exec(`
+DROP TRIGGER console_authorship_immutable;
+ALTER TABLE Message DROP COLUMN sender_correspondence_locale;
+PRAGMA user_version=34`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id) VALUES('old',?,'subject','body',1,?,'old')`, r.ExecutionID, repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.lock = nil
+	reopened, err := Open(file, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	var version int
+	var locale sql.NullString
+	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version), sender_correspondence_locale FROM Message WHERE id='old'").Scan(&version, &locale); err != nil || version != latestVersion || locale.Valid {
+		t.Fatal("migration labeled old mail or stopped short", version, locale, err)
+	}
+	if _, err = reopened.db.Exec("UPDATE Message SET sender_correspondence_locale='pl' WHERE id='old'"); err == nil {
+		t.Fatal("migration left an old message's correspondence locale writable")
 	}
 }
 

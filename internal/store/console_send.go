@@ -16,12 +16,17 @@ func (t *transaction) consoleWriteRepository(repo string) error {
 }
 
 // messageAttribution contains only the immutable public author snapshots. Old
-// shared mail deliberately has no person attributed to it.
-func messageAttribution(account, username, display string, out map[string]any) {
+// shared mail deliberately has no person attributed to it. An empty
+// correspondence language is omitted so agent-written mail and unlabeled
+// person mail do not grow a field.
+func messageAttribution(account, username, display, correspondence string, out map[string]any) {
 	if account != "" {
 		out["sender_account_id"] = account
 		out["sender_username"] = username
 		out["sender_display_name"] = display
+		if correspondence != "" {
+			out["sender_correspondence_locale"] = correspondence
+		}
 	}
 }
 
@@ -106,8 +111,8 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = t.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to,sender_account_id,sender_username,sender_display_name)
- VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?)`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, r.ReplyTo, t.console.ID, t.console.Username, t.console.DisplayName); err != nil {
+	if _, err = t.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale)
+ VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,NULLIF(?,''))`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, r.ReplyTo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale); err != nil {
 		return nil, err
 	}
 	result := consoleSendResult{MessageID: message, ThreadID: thread, Deliveries: []consoleDeliveryResult{}}
@@ -131,22 +136,22 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if err = t.rememberConsoleOperation(t.console.ID, r.Key, operation, request, result); err != nil {
 		return nil, err
 	}
-	return consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName), nil
+	return consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale), nil
 }
 
-func consoleSendProjection(result consoleSendResult, repo, account, username, display string) map[string]any {
+func consoleSendProjection(result consoleSendResult, repo, account, username, display, correspondence string) map[string]any {
 	deliveries := []map[string]any{}
 	for _, d := range result.Deliveries {
 		deliveries = append(deliveries, map[string]any{"id": d.ID, "recipient": d.Recipient, "repository_id": d.RepositoryID, "queued": d.Queued})
 	}
 	out := map[string]any{"message_id": result.MessageID, "thread_id": result.ThreadID, "deliveries": deliveries, "reply_address": "human:" + repo}
-	messageAttribution(account, username, display, out)
+	messageAttribution(account, username, display, correspondence, out)
 	return out
 }
 
 func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, error) {
-	var repo, account, username, display string
-	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display); err != nil {
+	var repo, account, username, display, correspondence string
+	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,''),COALESCE(sender_correspondence_locale,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display, &correspondence); err != nil {
 		return nil, missing(err, "unknown accepted message")
 	}
 	if err := t.consoleWriteRepository(repo); err != nil {
@@ -179,17 +184,17 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 			return nil, err
 		}
 	}
-	return consoleSendProjection(saved.Result, repo, account, username, display), nil
+	return consoleSendProjection(saved.Result, repo, account, username, display, correspondence), nil
 }
 
 // The nullable columns are coalesced at query boundaries, keeping legacy mail
 // unattributed while the helper also serves paged body projections.
-func attributedBody(r Request, idField, sender, body, repo, account, username, display string) (map[string]any, error) {
+func attributedBody(r Request, idField, sender, body, repo, account, username, display, correspondence string) (map[string]any, error) {
 	out, err := bodyPart(r, idField, sender, body)
 	if err != nil {
 		return nil, err
 	}
-	messageAttribution(account, username, display, out)
+	messageAttribution(account, username, display, correspondence, out)
 	if sender == "human" {
 		out["reply_address"] = "human:" + repo
 	}

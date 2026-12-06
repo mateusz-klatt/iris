@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // migrateSchema applies schema and data upgrades within the caller's transaction.
 // Startup recovery and offline restore preparation run separately.
@@ -186,6 +189,21 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 	}
 	if version < 34 {
 		if _, err := t.exec(hostTokenBindingSchema); err != nil {
+			return err
+		}
+	}
+	if version < 35 {
+		// A reopened fixture may already have the column while its user_version
+		// still says otherwise. SQLite cannot add a column that is already there.
+		var present int
+		if err := t.row(`SELECT COUNT(*) FROM pragma_table_info('Message') WHERE name='sender_correspondence_locale'`).Scan(&present); err != nil {
+			return err
+		}
+		stmt := correspondenceLabelSchema
+		if present > 0 {
+			stmt = strings.Replace(stmt, "ALTER TABLE Message ADD COLUMN sender_correspondence_locale TEXT;\n", "", 1)
+		}
+		if _, err := t.exec(stmt); err != nil {
 			return err
 		}
 	}
