@@ -194,6 +194,9 @@ type Store struct {
 	sweepArmed         bool
 	lastExpireTick     int64
 	observeLeaseExpiry func(LeaseExpiry)
+	// invitationKey seals claim delegation invitations (#567). It lives only in memory, so a
+	// pending invitation ends with the process; an accepted link is stored.
+	invitationKey [32]byte
 }
 type transaction struct {
 	// console is set only after transactional account/session authorization.
@@ -343,6 +346,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
+	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -492,7 +496,7 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	_, err = checkStartupSchema(ctx, db)
+	err = checkStartupSchema(ctx, db)
 	_ = db.Close()
 	return err
 }
@@ -511,39 +515,36 @@ func startupSidecar(path string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema, and
-// returns the schema version it read.
-func checkStartupSchema(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (int, error) {
+// checkStartupSchema refuses unknown unversioned data and the reverted ADR 037 schema.
+func checkStartupSchema(ctx context.Context, db *sql.DB) error {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return version, err
+		return err
 	}
 	if version == 0 {
 		var hasObjects bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*')").Scan(&hasObjects); err != nil {
-			return version, err
+			return err
 		}
 		if hasObjects {
-			return version, errors.New("cannot open an unversioned database with existing schema objects")
+			return errors.New("cannot open an unversioned database with existing schema objects")
 		}
-		return version, nil
+		return nil
 	}
 	var worktreeIdentity, autoClaimScope, priorExecutionID int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='WorktreeIdentity'").Scan(&worktreeIdentity); err != nil {
-		return version, err
+		return err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Repository') WHERE name='auto_claim_scope'").Scan(&autoClaimScope); err != nil {
-		return version, err
+		return err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('Execution') WHERE name='prior_execution_id'").Scan(&priorExecutionID); err != nil {
-		return version, err
+		return err
 	}
 	if version < 31 && (worktreeIdentity > 0 || autoClaimScope > 0 || ((version == 29 || version == 30) && priorExecutionID == 0)) {
-		return version, fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
+		return fmt.Errorf("cannot open database with reverted ADR 037 schema (user_version=%d); restore the pre-ADR-037 backup", version)
 	}
-	return version, nil
+	return nil
 }
 
 // errStoreClosed is what a console read receives once Close has begun. The

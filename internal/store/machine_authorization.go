@@ -8,6 +8,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/config"
 )
 
+// ValidHostID reports whether host can be enrolled for a host-bound credential. The rule lives
+// in config, which the clients share (#548); restore-check calls it here (#584).
+func ValidHostID(host string) bool { return config.ValidHostID(host) }
+
 func bindingRefusal(reason, message string) error {
 	return &Error{Code: "unauthorized", Message: message, Details: map[string]any{"reason": reason}}
 }
