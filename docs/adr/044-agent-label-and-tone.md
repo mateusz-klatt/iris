@@ -54,8 +54,7 @@ collides with a live target on the same host, client, worktree and slot, copies
 the source's label or tone only into a target value that is still empty. The
 source row keeps its own values. A dry run writes nothing.
 
-Schema migration 036 adds the columns. Migration 035 belongs to a parallel
-change and is not part of this one; an existing database moves from 034 to 036.
+Schema migration 036 adds the columns after migration 035.
 
 ## Mail addressed to the person
 

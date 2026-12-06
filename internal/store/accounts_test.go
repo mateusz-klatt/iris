@@ -29,15 +29,16 @@ const removeSuccessionProvenanceSchema = removeProcessHookIndexSchema + "DROP IN
 const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER TABLE Execution DROP COLUMN lease_renewed_tick_ms;\n"
 
 // dropHistoricalWorktreeColumns removes the columns, triggers and tables historicalStore adds so
-// today's statements can name them. A fixture that then opens below version 35 must
-// drop the correspondence label first: migration 035 adds that column again, and both
-// authorship triggers return to their migration-017 shape before the column goes.
-// Migrations 031-033 add the worktree and retention objects again. Removing mailbox
-// retention restores the bare Repository update trigger before dropping auto_claim_scope.
-// These fixtures still have the version-18 claim trigger, which does not name the
-// columns, so this is not removeWorktreeScopeSchema. A fixture that never received
-// the columns must not run this.
-var dropHistoricalWorktreeColumns = removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
+// today's statements can name them. A fixture that then opens below version 36 must
+// drop the agent presence schema (036) and the correspondence label (035) first:
+// migration 036 adds Agent label/tone and ConsoleRevision.person_mail again, and
+// migration 035 adds the correspondence column and updates both authorship triggers
+// after returning them to their migration-017 shape. Migrations 031-033 add the
+// worktree and retention objects again. Removing mailbox retention restores the bare
+// Repository update trigger before dropping auto_claim_scope. These fixtures still
+// have the version-18 claim trigger, which does not name the columns, so this is
+// not removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
+var dropHistoricalWorktreeColumns = removeAgentPresenceSchema + removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
 DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
@@ -50,9 +51,9 @@ ALTER TABLE Execution DROP COLUMN worktree_key;
 ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 `
 
-// removeWorktreeScopeSchema undoes migrations 034 through 031 before version 31. The claim trigger
+// removeWorktreeScopeSchema undoes migrations 036 through 031 before version 31. The claim trigger
 // names the new columns, so it is restored to its version-27 shape before those columns are dropped.
-// Migration 035 is undone by the included dropHistoricalWorktreeColumns, so it is not repeated here.
+// Migrations 036 and 035 are undone by the included dropHistoricalWorktreeColumns, so they are not repeated here.
 // A fixture that never applied 031 does not have the columns and must not run this.
 var removeWorktreeScopeSchema = removeHostTokenBindingSchema + `
 DROP TRIGGER console_revision_claim_update;
@@ -457,10 +458,11 @@ func TestCorrespondenceLocaleMigrationLeavesOldMailUnlabeled(t *testing.T) {
 	s, clock, file := testStore(t)
 	r, out := session(t, s, 1)
 	repo := out["repository_id"].(string)
-	// A database that stopped at migration 034 has the message and no
-	// correspondence column. The rewind restores both migration-017 triggers.
-	// Reopening applies 035 without labeling mail that was already stored.
-	if _, err := s.db.Exec(removeCorrespondenceLabelSchema + "PRAGMA user_version=34"); err != nil {
+	// A database that stopped at migration 034 has the message and neither 035's
+	// correspondence column nor 036's agent presence objects. The rewind removes 036
+	// first and restores both migration-017 authorship triggers. Reopening applies
+	// 035 and 036 without labeling mail that was already stored.
+	if _, err := s.db.Exec(removeAgentPresenceSchema + removeCorrespondenceLabelSchema + "PRAGMA user_version=34"); err != nil {
 		t.Fatal(err)
 	}
 	var rewoundVersion, column int

@@ -61,6 +61,9 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec("ALTER TABLE Message ADD COLUMN sender_correspondence_locale TEXT"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec(agentPresenceSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}

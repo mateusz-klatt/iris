@@ -307,6 +307,11 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removePresence, err := os.ReadFile("../store/testdata/remove-agent-presence.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		removeLabel, err := os.ReadFile("../store/testdata/remove-correspondence-label.sql")
 		if err != nil {
 			_ = raw.Close()
@@ -324,6 +329,7 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		}
 		for _, stmt := range []string{
 			// Remove newer schema before exercising the migration from 28.
+			string(removePresence),
 			string(removeLabel),
 			string(removeTokenBinding),
 			string(removeRetention),

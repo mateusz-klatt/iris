@@ -195,38 +195,7 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 		}
 	}
 	if version < 36 {
-		var personMail int
-		if err := t.row("SELECT COUNT(*) FROM pragma_table_info('ConsoleRevision') WHERE name='person_mail'").Scan(&personMail); err != nil {
-			return err
-		}
-		if personMail == 0 {
-			if _, err := t.exec(agentPresenceSchema); err != nil {
-				return err
-			}
-		} else {
-			if err := t.addColumnIfMissing("Agent", "label", "ALTER TABLE Agent ADD COLUMN label TEXT NOT NULL DEFAULT ''"); err != nil {
-				return err
-			}
-			if err := t.addColumnIfMissing("Agent", "tone", "ALTER TABLE Agent ADD COLUMN tone TEXT NOT NULL DEFAULT '' CHECK(tone IN ('','chime','low','high','soft','click','double','rising','falling','knock','pulse','bell','sparkle'))"); err != nil {
-				return err
-			}
-			if _, err := t.exec(agentPresenceTriggers); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// addColumnIfMissing adds one column. A rolled-back database can already have
-// it; SQLite has no ADD COLUMN IF NOT EXISTS.
-func (t *transaction) addColumnIfMissing(table, column, statement string) error {
-	var present int
-	if err := t.row("SELECT COUNT(*) FROM pragma_table_info('"+table+"') WHERE name=?", column).Scan(&present); err != nil {
-		return err
-	}
-	if present == 0 {
-		if _, err := t.exec(statement); err != nil {
+		if _, err := t.exec(agentPresenceSchema); err != nil {
 			return err
 		}
 	}

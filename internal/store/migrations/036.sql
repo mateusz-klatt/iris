@@ -1,6 +1,6 @@
--- An agent's console label and tone (ADR 043). Both stay empty until set.
+-- An agent's console label and tone (ADR 044). Both stay empty until set.
 -- person_mail counts deliveries to a person's agent so the console can
--- notice mail without reading it. Migration 035 is a parallel change.
+-- notice mail without reading it.
 ALTER TABLE Agent ADD COLUMN label TEXT NOT NULL DEFAULT '';
 ALTER TABLE Agent ADD COLUMN tone TEXT NOT NULL DEFAULT '' CHECK(tone IN ('','chime','low','high','soft','click','double','rising','falling','knock','pulse','bell','sparkle'));
 

@@ -217,26 +217,43 @@ func TestAgentPresenceStaysOutOfModelContext(t *testing.T) {
 	}
 }
 
-func TestPresenceMigrationKeepsColumnsWhenTheVersionIsReplayed(t *testing.T) {
-	s, _, file := testStore(t)
+func TestPresenceMigrationUpgradesFrom35(t *testing.T) {
+	s, clock, file := testStore(t)
 	req, out := session(t, s, 1)
-	label, tone := presence(presenceSecret, "bell")
-	call(t, s, "agent_presence", Request{ExecutionID: req.ExecutionID, Generation: req.Generation, Label: label, Tone: tone})
-	if _, err := s.db.Exec("PRAGMA user_version=34"); err != nil {
+	op := createTestConsoleAccount(t, s, "Presence upgrade operator", "operator")
+	if _, err := s.db.Exec(removeAgentPresenceSchema + "PRAGMA user_version=35"); err != nil {
 		t.Fatal(err)
+	}
+	var rewoundVersion, labelCols, mailCols int
+	if err := s.db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT COUNT(*) FROM pragma_table_info('Agent') WHERE name IN ('label','tone')),
+ (SELECT COUNT(*) FROM pragma_table_info('ConsoleRevision') WHERE name='person_mail')`).Scan(&rewoundVersion, &labelCols, &mailCols); err != nil || rewoundVersion != 35 || labelCols != 0 || mailCols != 0 {
+		t.Fatalf("rewind to 35 left presence schema: version=%d labelCols=%d mailCols=%d err=%v", rewoundVersion, labelCols, mailCols, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(file, nil)
+	s.lock = nil
+	reopened, err := Open(file, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	var version int
+	var version, personMail int
 	var gotLabel, gotTone string
-	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT label FROM Agent WHERE id=?),(SELECT tone FROM Agent WHERE id=?)", out["agent"].(map[string]any)["id"], out["agent"].(map[string]any)["id"]).Scan(&version, &gotLabel, &gotTone); err != nil || version != 36 || gotLabel != presenceSecret || gotTone != "bell" {
-		t.Fatalf("replayed migration: version %d label %q tone %q err %v", version, gotLabel, gotTone, err)
+	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT label FROM Agent WHERE id=?),(SELECT tone FROM Agent WHERE id=?),(SELECT person_mail FROM ConsoleRevision WHERE account_id=?)", out["agent"].(map[string]any)["id"], out["agent"].(map[string]any)["id"], op.ID).Scan(&version, &gotLabel, &gotTone, &personMail); err != nil || version != latestVersion || gotLabel != "" || gotTone != "" || personMail != 0 {
+		t.Fatalf("upgraded migration 036: version=%d label=%q tone=%q person_mail=%d err=%v", version, gotLabel, gotTone, personMail, err)
+	}
+	beforeRev := consoleRevision(t, reopened, op)
+	call(t, reopened, "heartbeat", Request{ExecutionID: req.ExecutionID, Generation: req.Generation, Source: "shim"})
+	label, tone := presence(presenceSecret, "bell")
+	call(t, reopened, "agent_presence", Request{ExecutionID: req.ExecutionID, Generation: req.Generation, Label: label, Tone: tone})
+	if consoleRevision(t, reopened, op) == beforeRev {
+		t.Fatal("upgraded agent update trigger did not advance console revision")
+	}
+	call(t, reopened, "messages", sendTo(req, "upgraded-human", "hello", "human"))
+	if err = reopened.db.QueryRow("SELECT person_mail FROM ConsoleRevision WHERE account_id=?", op.ID).Scan(&personMail); err != nil || personMail != 1 {
+		t.Fatalf("upgraded person_mail trigger did not increment counter: %d %v", personMail, err)
 	}
 }
 
