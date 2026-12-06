@@ -581,7 +581,8 @@ export, not target API names. Transfer code deliberately and retain its provenan
 | `src/App.test.tsx`, account/access cases (6133 onward); `e2e/hermes.spec.ts`, account/access cases (904 onward) | Adapt same-origin, loading/authorization failure, revision conflict, keyboard and mobile scenarios to Iris contracts; do not import obsolete API mocks wholesale. |
 
 Drop the exported project cards/archive lifecycle, numeric project identities and
-generations; agent name/tone/profile editing; glob/shared/exclusive reservation
+generations; agent name/tone/profile editing (ADR 043 later accepts a console
+label and a tone, and leaves agent profile editing dropped); glob/shared/exclusive reservation
 modes and orphan/legacy scope states; attachments, CC, importance, delivery commit
 SHAs, quarantine/busy/deferred statuses and their retry controls. Iris has no
 matching backend capabilities. Keep its existing repositories, advisory claims,
