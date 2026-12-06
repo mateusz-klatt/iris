@@ -572,6 +572,9 @@ cursor --no-wake` writes off, and a plain reinstall leaves that choice. `--wake`
 Grok's monitor shell does not inherit `GROK_SESSION_ID` (measured on 1.0.77). After the hub
 accepts a top-level SessionStart, the hook stores the session id beside that grok process's
 pid and start time, and `iris watch --client grok` reads the file when the variable is empty.
+`iris mcp --client grok` reads it the same way: Grok Build 2.0 starts MCP servers without the
+variable (#589), and rung 3 does not apply to a grok process, which is not known to host one
+session. The file binds the server only after a hook ran under the same token directory.
 Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
