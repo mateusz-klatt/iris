@@ -530,10 +530,18 @@ func mailResult(out map[string]any) json.RawMessage {
 // Person labels are message data. Preserve them inside the untrusted envelope
 // with the message text.
 func copyMessageAuthor(source, destination map[string]any) {
-	for _, field := range []string{"sender_account_id", "sender_username", "sender_display_name"} {
-		if value, ok := source[field]; ok {
-			destination[field] = value
+	for _, field := range []string{"sender_account_id", "sender_username", "sender_display_name", "sender_correspondence_locale"} {
+		value, ok := source[field]
+		if !ok {
+			continue
 		}
+		// An empty correspondence language is not a label. Drop it so agent mail
+		// and unlabeled person mail do not grow a field.
+		if field == "sender_correspondence_locale" && value == "" {
+			delete(source, field)
+			continue
+		}
+		destination[field] = value
 	}
 }
 

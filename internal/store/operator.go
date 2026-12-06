@@ -470,7 +470,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 func (t *transaction) thread(id, repo string) (map[string]any, error) {
 	visible, args := t.visibleIn("m", repo)
 	originScope, originArgs := t.repositoryVisibleSQL("m.repository_id")
-	rows, err := t.rows(`SELECT m.id,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),m.rowid FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid`, append(append(originArgs, id), args...)...)
+	rows, err := t.rows(`SELECT m.id,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),m.rowid FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid`, append(append(originArgs, id), args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -482,10 +482,10 @@ func (t *transaction) thread(id, repo string) (map[string]any, error) {
 	var highWaterRowID int64
 	var highWaterID string
 	for rows.Next() {
-		var mid, sender, subject, body, repo, accountID, username, displayName string
+		var mid, sender, subject, body, repo, accountID, username, displayName, correspondence string
 		var at, rowID int64
 		var reply sql.NullString
-		rows.Scan(&mid, &sender, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &rowID)
+		rows.Scan(&mid, &sender, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &correspondence, &rowID)
 		if rowID > highWaterRowID {
 			highWaterRowID = rowID
 			highWaterID = mid
@@ -498,7 +498,7 @@ func (t *transaction) thread(id, repo string) (map[string]any, error) {
 				message["reply_address"] = "human:" + repo
 			}
 		}
-		messageAttribution(accountID, username, displayName, message)
+		messageAttribution(accountID, username, displayName, correspondence, message)
 		messages = append(messages, message)
 	}
 	err = rows.Err()

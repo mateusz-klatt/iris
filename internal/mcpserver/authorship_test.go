@@ -41,6 +41,12 @@ func TestMessageWrappersKeepNamedAuthorsInsideUntrustedData(t *testing.T) {
 					t.Fatal("wrapper lost immutable person attribution", field)
 				}
 			}
+			if _, onItem := item["sender_correspondence_locale"]; onItem {
+				t.Fatal("wrapper invented a correspondence locale")
+			}
+			if _, inEnvelope := untrusted["sender_correspondence_locale"]; inEnvelope {
+				t.Fatal("untrusted envelope invented a correspondence locale")
+			}
 			if item["reply_address"] != "human:rp_origin" || item["sender"] != "human" || untrusted["body"] != "body" {
 				t.Fatal("wrapper lost shared routing or transport sender")
 			}
