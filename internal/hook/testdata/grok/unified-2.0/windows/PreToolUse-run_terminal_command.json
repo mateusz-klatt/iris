@@ -1,0 +1,26 @@
+{
+  "cwd": "C:\\workspace\\project",
+  "hookEventName": "pre_tool_use",
+  "hook_event_name": "PreToolUse",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "session_id": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "timestamp": "2026-12-06T11:52:55.499629800+00:00",
+  "toolInput": {
+    "command": "git status",
+    "description": "Show git working tree status"
+  },
+  "toolInputTruncated": false,
+  "toolName": "run_terminal_command",
+  "toolUseId": "call-a8e2b25c-329d-435a-a506-920a9889e6fa-0\nfc_0c427710-80ea-9e7d-8df1-acf585d2c53d_0",
+  "tool_input": {
+    "command": "git status",
+    "description": "Show git working tree status"
+  },
+  "tool_name": "run_terminal_command",
+  "tool_use_id": "call-a8e2b25c-329d-435a-a506-920a9889e6fa-0\nfc_0c427710-80ea-9e7d-8df1-acf585d2c53d_0",
+  "transcriptPath": "C:\\Users\\user\\.grok\\agent-host\\projects\\C-workspace-project\\agent-transcripts\\76fd725f-ccaa-43e0-a9b7-89a6600c7291\\76fd725f-ccaa-43e0-a9b7-89a6600c7291.jsonl",
+  "transcript_path": "C:\\Users\\user\\.grok\\agent-host\\projects\\C-workspace-project\\agent-transcripts\\76fd725f-ccaa-43e0-a9b7-89a6600c7291\\76fd725f-ccaa-43e0-a9b7-89a6600c7291.jsonl",
+  "workspaceRoot": "C:\\workspace\\project"
+}

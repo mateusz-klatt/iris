@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -343,63 +344,88 @@ func visibleIn(alias, repo string) (string, []any) {
 	return "(" + alias + ".repository_id=? OR EXISTS (SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=" + alias + ".id AND av.repository_id=?))", []any{repo, repo}
 }
 
+type threadRelevanceCursor struct {
+	Version int      `json:"v"`
+	Scope   [32]byte `json:"s"`
+	Score   float64  `json:"r"`
+	At      int64    `json:"a"`
+	ID      string   `json:"i"`
+}
+
 func (t *transaction) threads(r Request) (map[string]any, error) {
+	if r.Sort != "" && r.Sort != "newest" && r.Sort != "relevance" {
+		return nil, fail("bad_request", "invalid thread sort")
+	}
 	if err := t.validateConsoleThreadFilters(r); err != nil {
 		return nil, err
 	}
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	humanScope, humanArgs := t.repositoryVisibleSQL("a.repository_id")
-	q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM Message m WHERE ` + visible
-	args := append([]any{}, visibleArgs...)
-	if match := literalMatch(r.Q); match != "" {
-		search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
-		q += " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
-		args = append(append(args, match), searchArgs...)
-	}
-	if r.Agent != "" {
-		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
-		q += " AND " + participant
-		args = append(args, participantArgs...)
-	}
-	q += " GROUP BY m.thread_id"
-	if r.Before != "" {
-		// A thread cursor continues after that thread in the list's own order: by its last
-		// message visible in this view, then by thread id, so threads that share the
-		// cursor's millisecond are neither skipped nor repeated (gap review A15). A cursor
-		// that names no thread is a millisecond timestamp, as before.
-		cursor, cursorArgs := t.visibleIn("mc", r.RepositoryID)
-		at := "COALESCE((SELECT MAX(mc.created_ms) FROM Message mc WHERE mc.thread_id=? AND " + cursor + "),CAST(? AS INTEGER))"
-		q += " HAVING MAX(m.created_ms)<" + at + " OR (MAX(m.created_ms)=" + at + " AND m.thread_id<? AND EXISTS(SELECT 1 FROM Message WHERE thread_id=?))"
-		for range 2 {
-			args = append(append(append(args, r.Before), cursorArgs...), r.Before)
-		}
-		args = append(args, r.Before, r.Before)
-	}
-	// One more than the page is read, to tell whether another page follows.
+	match := literalMatch(r.Q)
 	limit := boundedLimit(r.Limit, 50, 100)
-	q += " ORDER BY MAX(m.created_ms) DESC,m.thread_id DESC LIMIT ?"
-	args = append(args, limit+1)
-	rows, err := t.rows(q, args...)
-	if err != nil {
-		return nil, matchError(err)
-	}
-	defer func(rows *queryRows) { _ = rows.Close() }(rows)
-	out := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var count, at int64
-		rows.Scan(&id, &count, &at)
-		out = append(out, map[string]any{"id": id, "count": count, "last_at": timestamp(sql.NullInt64{Int64: at, Valid: true}), "unread": int64(0)})
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return nil, matchError(err)
+	var out []map[string]any
+	var nextCursor string
+	if r.Sort == "relevance" && match != "" {
+		var err error
+		out, nextCursor, err = t.threadsByRelevance(r, match, visible, visibleArgs, limit)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM Message m WHERE ` + visible
+		args := append([]any{}, visibleArgs...)
+		if match != "" {
+			search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
+			q += " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
+			args = append(append(args, match), searchArgs...)
+		}
+		if r.Agent != "" {
+			participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
+			q += " AND " + participant
+			args = append(args, participantArgs...)
+		}
+		q += " GROUP BY m.thread_id"
+		if r.Before != "" {
+			// A thread cursor continues after that thread in the list's own order: by its last
+			// message visible in this view, then by thread id, so threads that share the
+			// cursor's millisecond are neither skipped nor repeated (gap review A15). A cursor
+			// that names no thread is a millisecond timestamp, as before.
+			cursor, cursorArgs := t.visibleIn("mc", r.RepositoryID)
+			at := "COALESCE((SELECT MAX(mc.created_ms) FROM Message mc WHERE mc.thread_id=? AND " + cursor + "),CAST(? AS INTEGER))"
+			q += " HAVING MAX(m.created_ms)<" + at + " OR (MAX(m.created_ms)=" + at + " AND m.thread_id<? AND EXISTS(SELECT 1 FROM Message WHERE thread_id=?))"
+			for range 2 {
+				args = append(append(append(args, r.Before), cursorArgs...), r.Before)
+			}
+			args = append(args, r.Before, r.Before)
+		}
+		// One more than the page is read, to tell whether another page follows.
+		q += " ORDER BY MAX(m.created_ms) DESC,m.thread_id DESC LIMIT ?"
+		args = append(args, limit+1)
+		rows, err := t.rows(q, args...)
+		if err != nil {
+			return nil, matchError(err)
+		}
+		defer func(rows *queryRows) { _ = rows.Close() }(rows)
+		out = []map[string]any{}
+		for rows.Next() {
+			var id string
+			var count, at int64
+			rows.Scan(&id, &count, &at)
+			out = append(out, map[string]any{"id": id, "count": count, "last_at": timestamp(sql.NullInt64{Int64: at, Valid: true}), "unread": int64(0)})
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, matchError(err)
+		}
+		if len(out) > limit {
+			out = out[:limit]
+			nextCursor = out[limit-1]["id"].(string)
+		}
 	}
 	page := map[string]any{}
-	if len(out) > limit {
-		out = out[:limit]
-		page["next"] = out[limit-1]["id"]
+	if nextCursor != "" {
+		page["next"] = nextCursor
 	}
 	page["threads"] = out
 	if len(out) > 0 {
@@ -417,7 +443,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		unreadArgs = append(unreadArgs, visibleArgs...)
 		unreadArgs = append(unreadArgs, r.RepositoryID, r.RepositoryID)
 		unreadArgs = append(unreadArgs, humanArgs...)
-		rows, err = t.rows(`SELECT m.thread_id,COUNT(*) FROM Message m JOIN Delivery d ON d.message_id=m.id JOIN Agent a ON a.id=d.recipient_agent_id WHERE m.thread_id IN (`+marks+`) AND `+visible+` AND a.client='human' AND (?='' OR a.repository_id=?) AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `+humanScope+` GROUP BY m.thread_id`, unreadArgs...)
+		rows, err := t.rows(`SELECT m.thread_id,COUNT(*) FROM Message m JOIN Delivery d ON d.message_id=m.id JOIN Agent a ON a.id=d.recipient_agent_id WHERE m.thread_id IN (`+marks+`) AND `+visible+` AND a.client='human' AND (?='' OR a.repository_id=?) AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `+humanScope+` GROUP BY m.thread_id`, unreadArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -439,13 +465,13 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		var subject string
 		// A thread is titled by its earliest message visible here, because its first message
 		// may belong to another repository's view, or have been removed by forget.
-		if err = t.row(`SELECT m.subject FROM Message m WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).Scan(&subject); err != nil {
+		if err := t.row(`SELECT m.subject FROM Message m WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).Scan(&subject); err != nil {
 			return nil, err
 		}
 		th["subject"] = subject
 		names := []string{}
 		// Participants of the messages visible here only, not of the whole thread.
-		rows, err = t.rows(`SELECT DISTINCT `+mailAgentLabel+` FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1`, append(append(append(append([]any{th["id"]}, visibleArgs...), th["id"]), visibleArgs...), recipientArgs...)...)
+		rows, err := t.rows(`SELECT DISTINCT `+mailAgentLabel+` FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1`, append(append(append(append([]any{th["id"]}, visibleArgs...), th["id"]), visibleArgs...), recipientArgs...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -464,8 +490,100 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		if err = t.threadAuthors(th, visible, visibleArgs); err != nil {
 			return nil, err
 		}
+		if match != "" {
+			if err = t.threadMatch(th, match, r.RepositoryID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return page, nil
+}
+
+func (t *transaction) threadsByRelevance(r Request, match, visible string, visibleArgs []any, limit int) ([]map[string]any, string, error) {
+	accountID := ""
+	if t.console != nil {
+		accountID = t.console.ID
+	}
+	rawScope, _ := json.Marshal([]string{"ui-threads-relevance", accountID, r.RepositoryID, r.Agent, r.Q})
+	cursor := threadRelevanceCursor{Version: 1, Scope: sha256.Sum256(rawScope)}
+	if r.Before != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
+		var decoded threadRelevanceCursor
+		if err != nil || json.Unmarshal(raw, &decoded) != nil || decoded.Version != cursor.Version || decoded.Scope != cursor.Scope || decoded.ID == "" {
+			return nil, "", fail("bad_request", "invalid thread search cursor or changed scope")
+		}
+		cursor = decoded
+	}
+
+	search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
+	q := `WITH scored AS MATERIALIZED (SELECT ms.thread_id,bm25(MessageSearch,2.0,1.0) AS score FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid WHERE MessageSearch MATCH ? AND ` + search + `),` +
+		` matched AS (SELECT thread_id,MIN(score) AS score FROM scored GROUP BY thread_id)` +
+		` SELECT m.thread_id,COUNT(*),MAX(m.created_ms),matched.score FROM Message m JOIN matched ON matched.thread_id=m.thread_id WHERE ` + visible
+	args := append(append([]any{match}, searchArgs...), visibleArgs...)
+	if r.Agent != "" {
+		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
+		q += " AND " + participant
+		args = append(args, participantArgs...)
+	}
+	q += " GROUP BY m.thread_id,matched.score"
+	if r.Before != "" {
+		q += " HAVING matched.score>? OR (matched.score=? AND (MAX(m.created_ms)<? OR (MAX(m.created_ms)=? AND m.thread_id<?)))"
+		args = append(args, cursor.Score, cursor.Score, cursor.At, cursor.At, cursor.ID)
+	}
+	q += " ORDER BY matched.score ASC,MAX(m.created_ms) DESC,m.thread_id DESC LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := t.rows(q, args...)
+	if err != nil {
+		return nil, "", matchError(err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []map[string]any{}
+	nextCursor := ""
+	for rows.Next() {
+		if len(out) == limit {
+			raw, _ := json.Marshal(cursor)
+			nextCursor = base64.RawURLEncoding.EncodeToString(raw)
+			break
+		}
+		var id string
+		var count, at int64
+		var score float64
+		rows.Scan(&id, &count, &at, &score)
+		out = append(out, map[string]any{"id": id, "count": count, "last_at": timestamp(sql.NullInt64{Int64: at, Valid: true}), "unread": int64(0)})
+		cursor.Score, cursor.At, cursor.ID = score, at, id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", matchError(err)
+	}
+	return out, nextCursor, nil
+}
+
+func (t *transaction) threadMatch(thread map[string]any, match, repo string) error {
+	search, searchArgs := t.consoleMatchIn("ms", repo)
+	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,'')` +
+		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
+		` ORDER BY bm25(MessageSearch,2.0,1.0) ASC,ms.created_ms DESC,ms.id DESC LIMIT 1`
+	args := append([]any{match, thread["id"]}, searchArgs...)
+	var messageID, sender, snippet, accountID, username, displayName string
+	var created int64
+	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName); err != nil {
+		return matchError(err)
+	}
+	if len(snippet) > consoleMessageSnippetLimit {
+		const ellipsis = "…"
+		snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+	}
+	hit := map[string]any{
+		"message_id": messageID,
+		"sender":     sender,
+		"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
+		"snippet":    snippet,
+	}
+	messageAttribution(accountID, username, displayName, hit)
+	thread["match"] = hit
+	return nil
 }
 func (t *transaction) thread(id, repo string) (map[string]any, error) {
 	visible, args := t.visibleIn("m", repo)

@@ -70,7 +70,8 @@ func TestDoReportsEachFailureAndCheckPaths(t *testing.T) {
 	}
 	checked, err := c.CheckPaths(context.Background(), CheckRequest{Paths: []string{"a.go"}})
 	if err != nil || checked.Message != "Iris: a.go is held by codex-host until 2026-11-27T20:19:54Z (auto claim)." ||
-		len(checked.Conflicts) != 1 || checked.Conflicts[0].ExpiresAt != "2026-11-27T20:19:54Z" {
+		len(checked.Conflicts) != 1 || checked.Conflicts[0].ExpiresAt != "2026-11-27T20:19:54Z" ||
+		checked.ConflictCount != nil || checked.ConflictsTruncated {
 		t.Fatalf("%+v %v", checked, err)
 	}
 	reconciled, err := c.Reconcile(context.Background(), ReconcileRequest{Kind: "before"})

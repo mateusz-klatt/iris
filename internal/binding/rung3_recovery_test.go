@@ -699,3 +699,64 @@ func TestRung3ResolverIgnoresDamagedExactProofOnlyWhileOff(t *testing.T) {
 	}
 	f.requireHeartbeat(t, 0, rung3OffHeartbeat, http.StatusConflict)
 }
+
+// TestRecoveryInspectSeamCoversProcessBoundRecoveryOnly proves the test seam's
+// contract inside this package. Coverage is per package, so a wake test that
+// sets the field does not cover the branch here.
+func TestRecoveryInspectSeamCoversProcessBoundRecoveryOnly(t *testing.T) {
+	live := newLiveHub(t)
+	sessions, _, _ := bindingEvidenceFilesFor(t, "antigravity")
+	const session = "native"
+	ancestor := proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}
+	wake := NewAntigravityWake(live.client(), session, ancestor)
+	wake.Host, wake.CWD = "host", t.TempDir()
+	wake.Evidence = sessions
+	wake.SuccessionEnabled = func(context.Context) bool { return true }
+	var polls int
+	wake.RecoveryInspect = func(context.Context, string, func(context.Context, string) (sessionproof.Snapshot, error)) (sessionproof.Snapshot, error) {
+		polls++
+		return sessionproof.Snapshot{}, context.DeadlineExceeded
+	}
+	var generation int64
+	registered := live.hook(t, &generation, store.Request{
+		Client: "antigravity", Host: wake.Host, Cwd: wake.CWD, SessionID: session,
+		Source: "hook", ClientPID: int64(ancestor.PID), ClientPIDStartMS: ancestor.StartMS, SingleSession: true,
+	})
+	if _, ok := wake.LookupWake(t.Context()); !ok || polls != 0 {
+		t.Fatalf("wake lookup used the recovery seam: ok=%t polls=%d", ok, polls)
+	}
+	target, ok := wake.Primary()
+	if !ok || target.Bound.ExecutionID != registered["execution_id"].(string) || polls != 0 {
+		t.Fatalf("Primary used the recovery seam or missed the hook session: %+v ok=%t polls=%d", target, ok, polls)
+	}
+
+	f := newRung3RecoveryFixture(t, true)
+	f.hub.restart(t)
+	var reads int
+	f.resolver.RecoveryInspect = func(ctx context.Context, id string, read func(context.Context, string) (sessionproof.Snapshot, error)) (sessionproof.Snapshot, error) {
+		if id != f.selection.SessionID {
+			t.Fatalf("recovery inspect session = %q, want %q", id, f.selection.SessionID)
+		}
+		if reads == 0 {
+			reads++
+			return sessionproof.Snapshot{}, context.DeadlineExceeded
+		}
+		snap, err := read(ctx, id)
+		if err != nil || snap.Generation != f.selection.Generation || snap.Ended != 1 || snap.Record.ExecutionID != f.selection.ExecutionID {
+			t.Fatalf("recovery read did not inspect the live proof: %+v %v", snap, err)
+		}
+		reads++
+		return snap, nil
+	}
+	err := f.resolver.Heartbeat(t.Context(), "shim")
+	if !errors.Is(err, context.DeadlineExceeded) || f.resolver.Lost() || f.resolver.bound != f.selection || len(f.requests) != 1 || reads != 1 {
+		t.Fatalf("seam failure registered or dropped the binding: %v lost=%t binding=%+v reads=%d requests=%+v", err, f.resolver.Lost(), f.resolver.bound, reads, f.requests)
+	}
+	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
+	f.requests = nil
+	if err := f.resolver.Heartbeat(t.Context(), "shim"); err != nil || f.resolver.bound.ExecutionID != f.selection.ExecutionID || f.resolver.Lost() || len(f.requests) != 2 || reads != 2 {
+		t.Fatalf("fresh proof read did not reattach: %v binding=%+v reads=%d requests=%+v", err, f.resolver.bound, reads, f.requests)
+	}
+	f.requireHeartbeat(t, 0, rung3OnHeartbeat, http.StatusConflict)
+	f.requireReattach(t, 1, http.StatusOK)
+}
