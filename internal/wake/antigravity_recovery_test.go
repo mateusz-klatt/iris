@@ -16,6 +16,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -118,19 +119,38 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 			}
 			// The contention signal is recovery's own proof read. Primary's poll
 			// reads proof through inspectEvidence and must not trip it, and a
-			// refused heartbeat is not excused by that poll failing.
+			// refused heartbeat is not excused by that poll failing. The first
+			// recovery read takes the real sessions lock and then calls read,
+			// so the timeout is the production lock-budget error.
 			var recoveryFailed, recoveryRead atomic.Int32
+			type faultBox struct{ err error }
+			var recoveryFault atomic.Value
 			if tc.contend {
+				sessions := hook.NewSessions(h.tokenPath)
+				if err := sessions.Protect(); err != nil {
+					t.Fatal(err)
+				}
 				opts.recoveryInspect = func(ctx context.Context, session string, read func(context.Context, string) (sessionproof.Snapshot, error)) (sessionproof.Snapshot, error) {
 					if recoveryFailed.Load() == 0 {
+						unlock, err := sessions.Lock(time.Second)
+						if err != nil {
+							recoveryFault.Store(faultBox{err})
+							recoveryFailed.Add(1)
+							return sessionproof.Snapshot{}, err
+						}
+						snap, err := read(ctx, session)
+						unlock()
+						recoveryFault.Store(faultBox{err})
 						recoveryFailed.Add(1)
-						return sessionproof.Snapshot{}, context.DeadlineExceeded
+						return snap, err
 					}
 					snap, err := read(ctx, session)
-					if err == nil {
-						recoveryRead.Add(1)
+					if err != nil {
+						recoveryFailed.Add(1)
+						return snap, err
 					}
-					return snap, err
+					recoveryRead.Add(1)
+					return snap, nil
 				}
 			}
 			// Keep the separate attention worker's HookSeen probe outside this recovery trace.
@@ -148,25 +168,36 @@ func TestAntigravityWakeHeartbeatAcrossHubRestart(t *testing.T) {
 					_ = reopened.Close()
 				}
 			}()
-			// expectAfter answers each repeat of retried, then requires want. Recovery reads the
-			// session's proof under the hooks' shared sessions lock, within a 50 ms budget. When
-			// another reader holds the lock longer, as under load, the attempt sends nothing and
-			// keeps the binding, and the next tick repeats the refused heartbeat. The deferral
-			// can last several ticks; the test's deadline bounds it. Any other request fails.
+			// expectAfter answers one refused heartbeat per recovery failure already
+			// observed, and requires at least one, then requires want. A lock-budget
+			// miss sends nothing and keeps the binding, so the next tick repeats the
+			// refused heartbeat. A repeat with no new failure fails the test.
 			expectAfter := func(retried *exchange, want exchange) chan struct{} {
 				t.Helper()
+				excused := 0
 				for {
 					select {
 					case reply := <-trace:
 						if retried != nil && reply.exchange == *retried {
+							if excused >= int(recoveryFailed.Load()) {
+								t.Fatalf("refused heartbeat repeated without a recovery failure (excused %d, failed %d)", excused, recoveryFailed.Load())
+							}
+							excused++
 							close(reply.release)
 							continue
 						}
 						if reply.exchange != want {
 							t.Fatalf("wake request = %+v, want %+v", reply.exchange, want)
 						}
-						if tc.contend && strings.HasPrefix(reply.uri, "/v1/sessions?") && (recoveryFailed.Load() == 0 || recoveryRead.Load() == 0) {
-							t.Fatalf("registered before a fresh recovery read (failed %d, read %d): %+v", recoveryFailed.Load(), recoveryRead.Load(), reply.exchange)
+						if tc.contend && strings.HasPrefix(reply.uri, "/v1/sessions?") {
+							failed := int(recoveryFailed.Load())
+							box, _ := recoveryFault.Load().(faultBox)
+							fault := box.err
+							if failed == 0 || recoveryRead.Load() == 0 || excused < 1 || excused != failed ||
+								fault == nil || hubclient.IsCode(fault, "lost") || !hubclient.IsCode(fault, "unavailable") {
+								t.Fatalf("registered before one fresh read per refused repeat (failed %d, read %d, excused %d, fault %v): %+v",
+									failed, recoveryRead.Load(), excused, fault, reply.exchange)
+							}
 						}
 						return reply.release
 					case <-ctx.Done():
