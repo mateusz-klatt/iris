@@ -123,6 +123,22 @@ func (p *compatTrace) recorded() ([]compatExchange, []error) {
 	return slices.Clone(p.exchange), slices.Clone(p.faults)
 }
 
+// reconcileCanceled reports a shell reconcile at or after from that ended with
+// status 0 because the client canceled. Only the historical v0.1.15 player
+// may replay for that. The current binary's status 0 stays on the exchange
+// and fails the comparison on the first occurrence.
+func (p *compatTrace) reconcileCanceled(from int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := from; i < len(p.exchange) && i < len(p.faults); i++ {
+		req := p.exchange[i]
+		if req.status == 0 && strings.HasPrefix(req.uri, "/v1/shell/reconcile") && replayClientCanceled(p.faults[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *compatTrace) wait(t *testing.T, accept func([]compatExchange) bool) []compatExchange {
 	t.Helper()
 	timeout := time.NewTimer(40 * time.Second)
