@@ -602,9 +602,19 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 	t.Helper()
 	config := compatWakeConfig(t, hub, proxy.url, false)
 	env := replayHookEnv(config)
+	// Each pass has its own config directory. Clear the monitor session's
+	// generation before the pass and again immediately before that event, then
+	// require the files to stay gone. The generation on POST /v1/shell/reconcile
+	// is whatever Remember managed to write before the previous process exited,
+	// and a lock-budget miss makes that 0 or 1. Both players then send the same
+	// proof. A file that reappears belongs to a writer that outlived the hook.
+	for _, event := range events {
+		replaySettleMonitorGeneration(t, config, event)
+	}
 	results := make([]replayHookResult, 0, len(events))
 	offset := len(proxy.snapshot())
 	for _, event := range events {
+		replaySettleMonitorGeneration(t, config, event)
 		result := runReplayHook(t, bin, env, event)
 		trace := proxy.snapshot()
 		result.requests = trace[offset:]
@@ -624,6 +634,31 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 		results = append(results, result)
 	}
 	return results
+}
+
+// replaySettleMonitorGeneration removes the local generation, end marker and
+// exact record for a monitor fixture's session and checks that nothing writes
+// them back. Other fixtures keep the generation their own earlier events stored.
+func replaySettleMonitorGeneration(t *testing.T, configDir string, event replayHookEvent) {
+	t.Helper()
+	if !strings.Contains(event.name, "ToolUse-monitor.json") {
+		return
+	}
+	var body struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal([]byte(event.payload), &body); err != nil || body.SessionID == "" {
+		t.Fatalf("monitor fixture %s has no session_id: %v", event.name, err)
+	}
+	base := fileMemory{dir: filepath.Join(configDir, "sessions")}.name(event.client, body.SessionID)
+	for _, path := range []string{base, base + ".ended", base + ".execution"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("clear session proof %s: %v", path, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("session proof %s still present after reset (%v); a writer outlived the previous hook", path, err)
+		}
+	}
 }
 
 func runReplayHook(t *testing.T, bin string, env []string, event replayHookEvent) replayHookResult {
