@@ -67,9 +67,14 @@ token, creates no session, adds no hub log line, and exits 0 only on HTTP 200 wi
 its listener), connections are refused and absorbed by `start_period`; once listening—including
 throughout the 120-second session recovery window—`GET /v1/status` immediately returns HTTP 200
 `{"status":"ok"}` without waiting on SQLite. What this cannot do: if a container changes `--listen`
-or serves TLS directly, the default URL will not reach it unless the container overrides `--url`,
-and a healthy status shows only that `/v1/status` answered `{"status":"ok"}` on loopback, not token,
-console, or migration health.
+or serves TLS directly, the default URL will not reach it unless the container overrides `--url`.
+An `https://` URL succeeds only when the hub certificate chains to a CA already in the image, so
+a private certificate fails the check. A healthy status shows only that `/v1/status` answered
+`{"status":"ok"}` on loopback, not token, console, or migration health. The image check assumes
+`serve` on `127.0.0.1:7878`, so a one-shot `docker run` of another command (`version`,
+`token add`) is reported unhealthy if it runs long enough to be checked. Docker only reports
+health: it does not restart an unhealthy container, and `restart: unless-stopped` acts only
+when the process exits.
 The named `iris-data` volume holds the database, WAL and token on local Linux storage.
 Do not put it on WSL drvfs, NFS or another network filesystem. Keep volume backups
 and the token private. A bind-mounted replacement must be writable by uid 65532.
