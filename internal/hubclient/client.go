@@ -591,6 +591,12 @@ func FileClaimsCapable(capabilities []string) bool {
 	return slices.Contains(capabilities, "file_claims")
 }
 
+// BatchClaimsCapable is whether a registration answer names batch_claims: that hub takes
+// multi-path explicit claims on POST /v1/claims/batch (ADR 043).
+func BatchClaimsCapable(capabilities []string) bool {
+	return slices.Contains(capabilities, "batch_claims")
+}
+
 // Scope is what a reduced snapshot did not look into: its status ran with
 // --ignore-submodules=dirty, and Submodules are the gitlink paths of the index it read, in byte
 // order. The hub takes at most 500, and refuses a request past its body limit as too_large, so a

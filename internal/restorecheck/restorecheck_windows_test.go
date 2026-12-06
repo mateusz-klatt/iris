@@ -33,7 +33,7 @@ func TestRestoreRefusesALockedBackupWithoutChangingIt(t *testing.T) {
 	}
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	var out bytes.Buffer
-	if err := Run(context.Background(), src, scratch, &out); !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+	if err := Run(context.Background(), src, scratch, Options{}, &out); !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		t.Fatalf("locked backup: %v\n%s", err, &out)
 	}
 	if _, err := os.Stat(filepath.Join(scratch, "hub.db")); !errors.Is(err, os.ErrNotExist) {

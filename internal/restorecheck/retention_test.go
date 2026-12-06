@@ -104,7 +104,7 @@ func rehearseRetentionBackup(t *testing.T, src, counts string) string {
 	before := read()
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	var out bytes.Buffer
-	if err := Run(t.Context(), src, scratch, &out); err != nil || !strings.Contains(out.String(), counts) {
+	if err := Run(t.Context(), src, scratch, Options{}, &out); err != nil || !strings.Contains(out.String(), counts) {
 		t.Fatalf("restore-check = %v\n%s", err, &out)
 	}
 	if !bytes.Equal(before, read()) {

@@ -361,7 +361,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				root := gitRepo(t)
 				getenv := failureEnv(t)
-				m := sessionsFor(getenv)
+				m := pinnedSessions(getenv)
 				if tc.seedExec != nil {
 					m2cWriteExact(t, m, "claude", "s1", *tc.seedExec)
 				}
@@ -374,6 +374,8 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 					ClientName: "claude", EventName: "PreToolUse",
 					Stdin: strings.NewReader(editPayload(ClientClaude, root)),
 					Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
+					Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+					Now:   m.mono,
 					after: never, logAfter: never,
 				}.Run()
 				assertAllow(t, ClientClaude, out)
@@ -490,7 +492,9 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				root := gitRepo(t)
 				getenv := failureEnv(t)
-				m := sessionsFor(getenv)
+				// Pin the evidence clock so Windows filesystem/scheduler spikes cannot exhaust
+				// fullHold's 50ms hookLockBudget during preInspect before damaged proof is read.
+				m := pinnedSessions(getenv)
 				m.Forget("claude", "s1", 3)
 				target := m.name("claude", "s1")
 				if damageExec {
@@ -504,6 +508,8 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
 					ClientName: "claude", EventName: "SessionStart",
 					Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
 					Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
+					Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+					Now:   m.mono,
 					after: never, logAfter: never,
 				}.Run()
 				assertAllow(t, ClientClaude, out)

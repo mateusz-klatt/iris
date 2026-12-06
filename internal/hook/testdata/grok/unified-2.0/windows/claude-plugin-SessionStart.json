@@ -1,0 +1,12 @@
+{
+  "cwd": "C:\\workspace\\project",
+  "hookEventName": "session_start",
+  "hook_event_name": "SessionStart",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "session_id": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "source": "new",
+  "timestamp": "2026-12-06T11:52:45.743493500+00:00",
+  "workspaceRoot": "C:\\workspace\\project"
+}

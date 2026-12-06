@@ -67,7 +67,7 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 			}
 			before, _ := os.ReadFile(src)
 			var out bytes.Buffer
-			if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "scratch"), &out); err != nil {
+			if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "scratch"), Options{}, &out); err != nil {
 				t.Fatalf("%v\n%s", err, out.String())
 			}
 			text := out.String()
@@ -168,7 +168,7 @@ func TestTheRestoreCheckFailsIfEndingOrRetryingTheTerminalGenerationGoesWrong(t 
 			})}
 			t.Cleanup(func() { httpClient = real })
 			var out bytes.Buffer
-			err := Run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "scratch"), &out)
+			err := Run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "scratch"), Options{}, &out)
 			if err == nil || !strings.Contains(out.String(), "FAIL a terminal generation 1") {
 				t.Fatalf("error = %v\n%s", err, &out)
 			}
@@ -183,12 +183,12 @@ func TestTheRestoreCheckFailsIfEndingOrRetryingTheTerminalGenerationGoesWrong(t 
 func TestARestoreCheckChecksTheCopyAnEarlierCheckLeft(t *testing.T) {
 	first := filepath.Join(t.TempDir(), "first")
 	var out bytes.Buffer
-	if err := Run(context.Background(), backup(t, false), first, &out); err != nil {
+	if err := Run(context.Background(), backup(t, false), first, Options{}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	for range 2 {
 		out.Reset()
-		if err := Run(context.Background(), filepath.Join(first, "hub.db"), filepath.Join(t.TempDir(), "again"), &out); err != nil || !strings.Contains(out.String(), "ok   a monitor whose cursor is ahead of the restored history gets a reset") {
+		if err := Run(context.Background(), filepath.Join(first, "hub.db"), filepath.Join(t.TempDir(), "again"), Options{}, &out); err != nil || !strings.Contains(out.String(), "ok   a monitor whose cursor is ahead of the restored history gets a reset") {
 			t.Fatalf("%v\n%s", err, out.String())
 		}
 	}
@@ -202,20 +202,20 @@ func TestTheRestoreCheckRefusesWhatIsNotACleanCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := Run(context.Background(), src, used, &out); err == nil || !strings.Contains(err.Error(), "not empty") {
+	if err := Run(context.Background(), src, used, Options{}, &out); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("a used scratch directory: %v", err)
 	}
-	if err := Run(context.Background(), filepath.Dir(src), t.TempDir(), &out); err == nil {
+	if err := Run(context.Background(), filepath.Dir(src), t.TempDir(), Options{}, &out); err == nil {
 		t.Fatal("a directory was taken for a backup")
 	}
-	if err := Run(context.Background(), filepath.Join(t.TempDir(), "missing.db"), t.TempDir(), &out); err == nil {
+	if err := Run(context.Background(), filepath.Join(t.TempDir(), "missing.db"), t.TempDir(), Options{}, &out); err == nil {
 		t.Fatal("a missing backup was accepted")
 	}
 	junk := filepath.Join(t.TempDir(), "junk.db")
 	if err := os.WriteFile(junk, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(context.Background(), junk, filepath.Join(t.TempDir(), "s"), &out); err == nil {
+	if err := Run(context.Background(), junk, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil {
 		t.Fatal("a file that is not a database passed")
 	}
 }
@@ -228,7 +228,7 @@ func TestAFailedCheckFailsTheRun(t *testing.T) {
 	}
 	t.Cleanup(func() { dialWatch = real })
 	var out bytes.Buffer
-	err := Run(context.Background(), backup(t, true), filepath.Join(t.TempDir(), "s"), &out)
+	err := Run(context.Background(), backup(t, true), filepath.Join(t.TempDir(), "s"), Options{}, &out)
 	if err == nil || !strings.Contains(out.String(), "FAIL a monitor") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -237,7 +237,7 @@ func TestAFailedCheckFailsTheRun(t *testing.T) {
 // A copy that opens as SQLite but not as a hub, and a hub that cannot listen, are errors.
 func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", &out); err == nil {
+	if err := run(context.Background(), backup(t, false), filepath.Join(t.TempDir(), "s"), "256.0.0.1:0", Options{}, &out); err == nil {
 		t.Fatal("a hub with no port to listen on passed")
 	}
 	odd := filepath.Join(t.TempDir(), "odd.db")
@@ -251,7 +251,7 @@ func TestACopyThatIsNotAHubOrNoPortIsAnError(t *testing.T) {
 		}
 	}
 	_ = db.Close()
-	if err := Run(context.Background(), odd, filepath.Join(t.TempDir(), "s"), &out); err == nil || !strings.Contains(err.Error(), "open the copy") {
+	if err := Run(context.Background(), odd, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil || !strings.Contains(err.Error(), "open the copy") {
 		t.Fatalf("a database that is not a hub: %v", err)
 	}
 }
@@ -268,7 +268,7 @@ func TestAnUnreachableHubFailsItsChecks(t *testing.T) {
 	httpClient = &http.Client{Transport: brokenTransport{}}
 	t.Cleanup(func() { httpClient = real })
 	var out bytes.Buffer
-	err := Run(context.Background(), backup(t, true), filepath.Join(t.TempDir(), "s"), &out)
+	err := Run(context.Background(), backup(t, true), filepath.Join(t.TempDir(), "s"), Options{}, &out)
 	if err == nil || !strings.Contains(out.String(), "FAIL the restored hub answers status") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -286,7 +286,7 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), &out); err == nil {
+	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), Options{}, &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
 	}
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
@@ -296,7 +296,7 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(src, 0o600) })
-	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "s"), &out); err == nil {
+	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil {
 		t.Fatal("an unreadable backup was copied")
 	}
 }

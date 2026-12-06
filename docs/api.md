@@ -61,12 +61,14 @@ Response (without `"succession_proof":true`):
 ```
 
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
-adds `"succession_proof"` (`["shell_scope","file_claims","succession_proof"]`) and the reply
+adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
 includes explicit classification metadata (`"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true`).
 
 `capabilities` names what this hub accepts beyond the rest of version one. `shell_scope` means
 that it takes reduced shell snapshots on `POST /v1/shell/scoped` (below). `file_claims` means
-that it takes grouped file touches on `POST /v1/claims/touch/files` (below). `succession_proof`
+that it takes grouped file touches on `POST /v1/claims/touch/files` (below). `batch_claims` means
+that it takes multi-path all-or-nothing explicit claims on `POST /v1/claims/batch` (below); it is
+named only in opted replies, because the un-opted set is frozen at its v0.1.15 bytes (ADR 043). `succession_proof`
 means that the hub accepts `POST /v1/sessions/succeed/exact` and `"succession_proof":true`
 opt-in across `POST /v1/sessions`, `POST /v1/sessions/outside`, combined shell reconcile,
 `POST /v1/bind`, and heartbeat, returning explicit classification metadata (`prior_execution_id`,
@@ -245,7 +247,7 @@ keep no binding and renew nothing. After the window the session needs a new gene
 Without `"succession_proof":true`, it returns `{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims"],"hook_seen":true}`
 (byte-compatible with v0.1.15, omitting `prior_execution_id`, `creation_source`, `creation_proof`,
 and `succession_proof`); with `"succession_proof":true`, it returns
-`{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims","succession_proof"],"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true}`,
+`{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims","batch_claims","succession_proof"],"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true}`,
 or `unbound`, `ambiguous`, or `lost` for an explicit Execution that is unusable. The returned
 `session_id` is the native session registered by the hook; an older hub may omit it, in which case
 Kimi's native wake stays disarmed. Binding only looks up a usable Execution; it does not reattach
@@ -435,6 +437,46 @@ the hub finds ambiguous is refused with `ambiguous`. Every binding answer (`POST
 `POST /v1/bind`) names the Execution's `worktree` and the hub's `capabilities`, from which an MCP
 server places an explicit claim's path.
 
+`POST /v1/claims/batch` makes several explicit claims in one all-or-nothing transaction (ADR 043).
+A hub that accepts it names `batch_claims` in the `capabilities` of opted replies only; un-opted
+replies keep their v0.1.15 bytes and never name it. `repo_wide`, `ttl_s` and `key`
+apply to the whole call:
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...",
+ "claims":[{"kind":"exact","path":"src/a.go"},{"kind":"prefix","path":"pkg/"}],
+ "groups":[{"worktree":"/src/app/frontend","common_dir":"/src/app/.git/modules/frontend",
+            "remote_url":"...","prefix":"frontend",
+            "claims":[{"kind":"exact","path":"frontend/src/x.ts"}]}],
+ "repo_wide":false,"ttl_s":0}
+```
+
+Paths in `claims` belong to the Execution's own repository; entries in `groups` resolve their
+checkout as on `POST /v1/claims/touch/files`, stripping `prefix` when non-empty as on
+`POST /v1/claims/files`. At least 1 and at most 100 entries (across `claims` and all `groups`,
+counted before deduplication) may be sent in one call (`bad_request` otherwise). The 500-live-claim
+per-Execution limit applies atomically to the whole batch (`413 too_large` with
+`details.limit:"claim_limit"`, granting nothing). An ambiguous checkout refuses the whole call with
+`409 ambiguous` and grants nothing. Any overlap with another unrelated Execution refuses the whole
+call with `409 conflict`, lists every conflict across all requested paths in `details.conflicts`
+(shaped as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
+repository, so the same relative path in a superproject and a submodule shares one waiter.
+When all paths succeed, it returns HTTP 200 with a fence and release token per granted or upgraded
+claim:
+
+```json
+{"claims":[{"repository_id":"rp_...","kind":"exact","path":"src/a.go","fence":12,"token":"...","expires_at":null}]}
+```
+
+Each returned `fence` and `token` works unchanged with `POST /v1/claims/release`. Replaying with
+the same `key` returns the cached batch only while every saved fence is still live in the current
+boot epoch, and answers `409 lost` otherwise. An older hub without `batch_claims` answers
+`404 not_found` (`unknown API route`). The MCP `claim` tool refuses multi-path calls plainly as
+`unsupported`, never claiming path by path: without a call when its opted binding's
+`capabilities` name `succession_proof` but not `batch_claims`, and after that `404` when its
+binding is un-opted and so cannot tell an older hub from a current one, while single
+`kind`+`path` calls keep using `POST /v1/claims` or `POST /v1/claims/files`.
+
 `POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. Without `"all":true`, `fence` must be positive or the hub answers `bad_request` before looking up a claim; an optional `token` validates the complete stream/epoch fence returned
 by explicit claim creation. When `"all":true`, `fence` and `token` are ignored and every live claim of the Execution is released. Generation and ownership are always checked.
 
@@ -462,8 +504,17 @@ hub bearer. The parent and delegate must share a repository with `claim_auto_sco
 | `POST /v1/claims/delegates/release` | `delegate_execution_id` and `token` with the release credential | `{}` |
 
 The parent keeps the release credential and shares only the invitation through trusted runner
-input. A pending invitation expires after five minutes. The delegate accepts from its own live
-Execution. Only the accepted direct parent with that pair's release credential may release. The
+input. A pending invitation expires after five minutes. Invite reads only the caller's own
+Execution and stores no invitation state: the invitation is sealed by the hub and names the parent, the
+delegate, the expiry and the release credential's digest. It is the same for every distinct
+`delegate_execution_id`, so it does not say whether that Execution exists, is live or shares the
+repository. The hub checks those when the delegate accepts from its own live Execution, and
+stores the accepted link then. The sealing key is held in memory, so a pending invitation ends
+at a hub restart and must be issued again. Acceptance returns `conflict` when the delegate has
+already accepted a parent, including this one through another invitation. A new invitation
+does not revoke an earlier one, so the parent keeps each release credential until one is
+accepted or all have expired. Retrying the acceptance of the accepted invitation returns the
+same parent while both Executions are live. Only the accepted direct parent with that pair's release credential may release. The
 hub returns `forbidden` for an invalid credential, an inactive delegation or a disabled repository
 policy. At release, the hub requires the delegate's Execution to be active and the exact parent
 Execution and generation to be live. A successor generation needs a new invitation. An accepted
@@ -474,7 +525,9 @@ Release revokes the delegate's automatic claims in currently opted-in owning rep
 wakes eligible waiters. Explicit claims stay held. The MCP tools for these operations are
 `invite_claim_delegate`, `accept_claim_parent` and `release_delegate_claims`. The shim supplies
 the caller's IDs from its usual binding. The hub accepts a valid owner or named host bearer from
-any host that can reach it, subject to the exact Execution and release credential checks. Clients
+any host that can reach it, subject to the exact Execution and release credential checks. Under
+`--require-host-tokens` (ADR 040) only a host-bound token is accepted, and the owner bearer gets
+`host_binding_required`. Clients
 that already support delegate release get explicit SessionEnd revocation from an updated hub.
 A hub with the original delegate release implementation retains the authorization record at
 SessionEnd and checks Execution liveness at use. A hub predating the routes reports `not_found`.
@@ -749,7 +802,16 @@ occurs. Ticket expiry cannot limit that socket's lifetime.
 
 ## MCP tools
 
-`iris mcp` exposes these. Each accepts an optional `execution` handle (D6).
+`iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false]` exposes these.
+Each accepts an optional `execution` handle (D6).
+
+`--hub-url` and `--token-file` behave like `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, taking precedence
+over those environment variables and `client.json` (`Source` is `flag (--hub-url)`). Use them when
+a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and
+needs a non-default hub or token. What these flags cannot do: they configure only that `iris mcp`
+process; hooks, `iris watch`, and other processes still read `IRIS_HUB_URL`, `IRIS_TOKEN_FILE`, or
+`client.json`, so overriding only the MCP arguments without matching hooks sends tool calls and
+hooks to different hubs.
 
 | Tool | Does |
 |---|---|
@@ -1027,21 +1089,34 @@ With `repository_id`, only messages sent from that repository's view are listed.
  "window_s":604800,"wait_s":900,"more":false}
 ```
 
-`GET /v1/ui/threads?repository_id=...&agent=...&q=...&before=...&limit=50` lists threads, newest
-first, ordered by the last message visible in the view and then by thread id. `agent` matches an
-agent name or id; `agent=human` selects conversations sent or received by the operator across
-all repository mailboxes. Repository and search filters still apply. `q` is a full-text
-search with the same literal terms as agent history: all whitespace-separated
-terms are required; whitespace alone means no filter. FTS5 tokenization still
-applies. A search SQLite cannot parse returns `bad_request`.
+`GET /v1/ui/threads?repository_id=...&agent=...&q=...&sort=...&before=...&limit=50` lists threads,
+ordered newest-first by default (`sort=newest` or omitted) by the last message visible in the view
+and then by thread id. `agent` matches an agent name or id; `agent=human` selects conversations sent
+or received by the operator across all repository mailboxes. Repository and search filters still
+apply. `q` is a full-text search with the same literal terms as agent history (`literalMatch` quotes
+each whitespace-separated term; all terms are required; whitespace alone means no filter). FTS5
+tokenization still applies, and a search SQLite cannot parse returns `bad_request`. Phrase search
+and subject/body field scoping are out of scope.
+When `q` is non-empty, `sort=relevance` orders matching threads by FTS5 `bm25` rank across visible
+messages in the thread (breaking ties newest-first, then by thread id), and returns an opaque `next`
+cursor for `before` (changing scope or passing an invalid cursor returns `bad_request`). Any `sort`
+other than empty, `newest`, or `relevance` returns `bad_request`.
 `limit` is 50 by default and 100 at most.
 
 ```json
 {"threads":[{"id":"ms_...","subject":"...","participants":["..."],"count":3,
-             "last_at":"...","unread":1}],"next":"ms_..."}
+             "last_at":"...","unread":1,
+             "match":{"message_id":"ms_...","sender":"...","created_at":"...",
+                      "snippet":"..."}}],"next":"ms_..."}
 ```
 
-`next` is present when more threads follow. Pass it as `before` with the same filters for the next
+When `q` is non-empty, each thread row includes `match` from the single best-matching **visible**
+message in that thread (one row per thread). `match.snippet` is bounded to 512 UTF-8 bytes of
+plain, untrusted text from the FTS5 index, and `match` carries optional `sender_account_id`,
+`sender_username`, and `sender_display_name` when attributed.
+
+For `sort=newest` (or without `q`), `next` is present when more threads follow. Pass it as `before`
+with the same filters for the next
 page. It continues after that thread in the same order, so threads whose last messages share a
 millisecond are neither skipped nor repeated. If the cursor's thread gets new mail between two
 requests, it moves to the top, and the next page lists again the threads that were between it and
@@ -1299,7 +1374,7 @@ mismatch for a bound token or observed mismatch for a legacy token. The result c
 label or secret. An invalid or revoked credential gets the generic `401 unauthorized` response.
 
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
-`/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer
+`/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
 
 ## Claim scope

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func TestAdminForgetReportsARefusal(t *testing.T) {
 }
 
 func TestAdminUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"forget"}, {"forget", "--agent", "a", "--repository", "r"}, {"forget", "--bogus"}, {"forget", "--agent", "a", "extra"}, {"restore-check", "only-one"}, {"backup", "only-one"}, {"mark-restored"}, {"mark-restored", "a.db", "b.db"}, {"merge"}, {"merge", "--from", "a"}, {"merge", "--into", "b"}, {"merge", "--from", "a", "--into", "a"}, {"merge", "--bogus"}, {"merge", "--from", "a", "--into", "b", "extra"}, {"unalias"}, {"unalias", "--repository", "rp_a"}, {"unalias", "local:x"}, {"unalias", "--bogus"}, {"policy"}, {"policy", "--repository", "rp"}, {"policy", "--claim-auto-scope", "worktree"}, {"policy", "--repository", "rp", "--claim-auto-scope", "seat"}, {"policy", "--repository", "rp", "--claim-auto-scope", "worktree", "extra"}, {"policy", "--bogus"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"forget"}, {"forget", "--agent", "a", "--repository", "r"}, {"forget", "--bogus"}, {"forget", "--agent", "a", "extra"}, {"restore-check", "only-one"}, {"restore-check", "--bogus", "a.db", "scratch"}, {"backup", "only-one"}, {"mark-restored"}, {"mark-restored", "a.db", "b.db"}, {"merge"}, {"merge", "--from", "a"}, {"merge", "--into", "b"}, {"merge", "--from", "a", "--into", "a"}, {"merge", "--bogus"}, {"merge", "--from", "a", "--into", "b", "extra"}, {"unalias"}, {"unalias", "--repository", "rp_a"}, {"unalias", "local:x"}, {"unalias", "--bogus"}, {"policy"}, {"policy", "--repository", "rp"}, {"policy", "--claim-auto-scope", "worktree"}, {"policy", "--repository", "rp", "--claim-auto-scope", "seat"}, {"policy", "--repository", "rp", "--claim-auto-scope", "worktree", "extra"}, {"policy", "--bogus"}} {
 		if err := runAdmin(args); err == nil || err.Error() != adminUsage {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -250,5 +251,28 @@ func TestAdminRestoreCheckRunsOnACopy(t *testing.T) {
 	var out bytes.Buffer
 	if err := adminCommand(context.Background(), nil, []string{"restore-check", src, filepath.Join(t.TempDir(), "scratch")}, &out); err != nil || !strings.Contains(out.String(), "ok  ") {
 		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// restore-check names the destination's host-token policy with a flag or its deployment
+// marker, and then rehearses as an enforced hub would start (ADR 040).
+func TestAdminRestoreCheckTakesTheDestinationPolicy(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "backup.db")
+	s, err := store.Open(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	var out bytes.Buffer
+	if err := adminCommand(context.Background(), nil, []string{"restore-check", "--require-host-tokens", src, filepath.Join(t.TempDir(), "scratch")}, &out); err != nil || !strings.Contains(out.String(), "ok   an enforced destination (--require-host-tokens) can start this copy") || !strings.Contains(out.String(), "host_binding_required") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	bad := filepath.Join(t.TempDir(), "host-tokens")
+	if err := os.WriteFile(bad, []byte("not a marker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := adminCommand(context.Background(), nil, []string{"restore-check", "--host-token-marker", bad, src, filepath.Join(t.TempDir(), "scratch")}, &out); err == nil || !strings.Contains(err.Error(), "host token marker") || out.Len() != 0 {
+		t.Fatalf("an invalid marker: %v\n%s", err, out.String())
 	}
 }

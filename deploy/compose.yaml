@@ -19,6 +19,15 @@ services:
         max-file: "3"
     volumes:
       - iris-data:/data
+    healthcheck:
+      # Migrations and startup expiry run before iris serve binds 127.0.0.1:7878; once bound,
+      # unauthenticated GET /v1/status returns 200 {"status":"ok"} immediately, including during
+      # the 120s recovery window. 150s gives headroom for migrations and that recovery window.
+      test: ["CMD", "/iris", "healthcheck", "--url", "http://127.0.0.1:7878/v1/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 150s
     command:
       - serve
       - --listen

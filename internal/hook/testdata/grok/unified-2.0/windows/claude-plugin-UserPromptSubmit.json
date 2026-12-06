@@ -1,0 +1,13 @@
+{
+  "cwd": "C:\\workspace\\project",
+  "hookEventName": "user_prompt_submit",
+  "hook_event_name": "UserPromptSubmit",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Do these steps in order, briefly: 1) run the shell command 'git status' (if not a git repo, run 'echo hello'); 2) read the file README.md; 3) call the iris MCP tool whoami; 4) create a file notes.txt containing the word capture; 5) reply done.",
+  "promptId": "ee58b7d3-a0ec-4cc6-9a39-5946221851ba",
+  "sessionId": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "session_id": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "timestamp": "2026-12-06T11:52:45.780856+00:00",
+  "workspaceRoot": "C:\\workspace\\project"
+}
