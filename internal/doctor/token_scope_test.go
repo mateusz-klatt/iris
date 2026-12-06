@@ -3,6 +3,7 @@ package doctor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -147,11 +148,14 @@ func TestDoctorUsesResolvedHostAndKeepsLocalChecksOnInvalidHostID(t *testing.T) 
 			}
 			var scoped, uploaded bool
 			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if tc.wantHost == "" && r.URL.Path != "/v1/status" {
-					t.Errorf("invalid local host made an authenticated request to %s", r.URL.Path)
+				if tc.wantHost == "" && (r.URL.Path != "/v1/status" && r.URL.Path != tokenScopePath || strings.Contains(r.URL.String(), "SECRET") || r.URL.RawQuery != "") {
+					t.Errorf("invalid local host sent %s", r.URL)
 				}
 				switch r.URL.Path {
 				case tokenScopePath:
+					if tc.wantHost == "" {
+						return scopeResponse(http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`)
+					}
 					scoped = true
 					if r.URL.Query().Get("host") != tc.wantHost {
 						t.Error("scope checked a different host")
@@ -186,6 +190,84 @@ func TestDoctorUsesResolvedHostAndKeepsLocalChecksOnInvalidHostID(t *testing.T) 
 			bundle := NewBundle(res, "v1.0.0", time.Now())
 			if bundle.Hub.TokenScope != string(tc.wantScope) {
 				t.Fatalf("bundle scope %q, want %q", bundle.Hub.TokenScope, tc.wantScope)
+			}
+		})
+	}
+}
+
+// Ruling (a) on #597: with no valid host ID, doctor asks for the scope with no host, never sends the
+// invalid name, and reports only what the hub's answer shows. Only an old hub's unknown-route 404
+// falls back to the legacy check.
+func TestDoctorWithoutAValidHostIDAsksWithoutAHost(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		scopeCode     int
+		scopeBody     string
+		legacyCode    int
+		wantOK        bool
+		wantUnchecked bool
+		wantScope     TokenScope
+		wantText      string
+	}{
+		{"old hub, legacy ok", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusOK, true, false, TokenScopeUnverified, "token: ok"},
+		{"old hub, legacy rejects", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusUnauthorized, false, false, TokenScopeUnverified, "token was rejected"},
+		{"rejected", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"no"}}`, 0, false, false, TokenScopeRefused, "token was rejected"},
+		{"current hub refuses no host", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`, 0, false, true, TokenScopeUnavailable, "set a valid host_id"},
+		{"other 404", http.StatusNotFound, `{"error":{"code":"not_found","message":"no such thing"}}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
+		{"server error", http.StatusBadGateway, `{}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
+		{"scope for no host", http.StatusOK, `{"scope":"bound"}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := emptyLayout(t)
+			tokenFile := filepath.Join(layout.Home, "client.token")
+			layout.Getenv = func(key string) string {
+				if key == "IRIS_TOKEN_FILE" {
+					return tokenFile
+				}
+				return ""
+			}
+			if err := os.WriteFile(tokenFile, []byte("TEST_TOKEN\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(layout.Home, "client.json"), []byte(`{"hub_url":"https://hub.example","host_id":"SECRET_INVALID HOST"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var legacy, uploaded bool
+			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				var body []byte
+				if r.Body != nil {
+					body, _ = io.ReadAll(r.Body)
+				}
+				if strings.Contains(r.URL.String(), "SECRET") || strings.Contains(string(body), "SECRET") || strings.Contains(fmt.Sprint(r.Header), "SECRET") {
+					t.Errorf("the invalid host left the machine: %s", r.URL)
+				}
+				switch r.URL.Path {
+				case "/v1/status":
+				case tokenScopePath:
+					if r.URL.RawQuery != "" {
+						t.Errorf("scope asked with %q", r.URL.RawQuery)
+					}
+					return scopeResponse(tc.scopeCode, tc.scopeBody)
+				case "/v1/agents":
+					legacy = true
+					return scopeResponse(tc.legacyCode, `[]`)
+				case "/v1/ui/doctor":
+					uploaded = true
+				}
+				return scopeResponse(http.StatusOK, `{}`)
+			})}
+			res, err := Run(t.Context(), Options{Layout: layout, Dir: layout.Home, Host: "Fallback", HTTP: hc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if uploaded || res.Report.Host != "" {
+				t.Fatal("a report was uploaded for an invalid host")
+			}
+			if legacy != (tc.legacyCode != 0) {
+				t.Fatalf("legacy check ran %v", legacy)
+			}
+			if res.TokenOK != tc.wantOK || res.TokenUnchecked != tc.wantUnchecked || res.TokenScope != tc.wantScope || !strings.Contains(res.Format(), tc.wantText) {
+				t.Fatalf("ok %v unchecked %v scope %q:\n%s", res.TokenOK, res.TokenUnchecked, res.TokenScope, res.Format())
 			}
 		})
 	}
