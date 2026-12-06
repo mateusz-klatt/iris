@@ -23,6 +23,8 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
   const choices = [...(allowHuman ? [{ id: "human", name: "human", client: "human", host: "", repository_id: "" }] : []), ...listed];
   const matches = choices.filter((agent) => `${agent.name} ${agent.client} ${agent.host}`.toLowerCase().includes(query.toLowerCase().trim()));
   const missing = selected.filter((id) => !choices.some((agent) => agent.id === id));
+  const shownAgentIds = matches.filter((agent) => agent.id !== "human").map((agent) => agent.id);
+  const toAdd = shownAgentIds.filter((id) => !selected.includes(id));
   return <fieldset className="recipient-picker" aria-describedby={describedBy}>
     <legend>{t("operator.recipients")}</legend>
     <label htmlFor={search}>{t("compose.recipientSearch")}</label>
@@ -36,6 +38,9 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
     </div>
     {matches.length === 0 ? <p>{t("compose.noRecipientResults")}</p> : null}
     {missing.length > 0 ? <p role="alert">{t("compose.directory.refreshed")} {t("compose.clearRecipients")}: {missing.join(", ")}</p> : null}
-    {selected.length > 0 ? <button type="button" onClick={() => onChange([])}>{t("compose.clearRecipients")}</button> : null}
+    {shownAgentIds.length > 0 || selected.length > 0 ? <div className="recipient-picker-actions">
+      {shownAgentIds.length > 0 ? <button type="button" className="secondary-button" disabled={toAdd.length === 0} onClick={() => onChange([...selected, ...toAdd])}>{t("compose.selectAllShown")}</button> : null}
+      {selected.length > 0 ? <button type="button" className="secondary-button" onClick={() => onChange([])}>{t("compose.clearRecipients")}</button> : null}
+    </div> : null}
   </fieldset>;
 }

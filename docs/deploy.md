@@ -59,6 +59,22 @@ CGO_ENABLED=0 Go binary. Its shared distroless runtime runs as uid/gid 65532 and
 the binary at `/iris`, CA certificates and a writable `/data`, with `TMPDIR=/data`.
 `deploy/compose.yaml` selects that target and uses Linux host networking
 so the loopback listener is reachable by the host's Apache; no port is published.
+The runtime stage in `Dockerfile` and `deploy/compose.yaml` declare a distroless exec-form
+`HEALTHCHECK` running `/iris healthcheck --url http://127.0.0.1:7878/v1/status` (`interval: 30s`,
+`timeout: 5s`, `retries: 3`, `start_period: 150s`). `iris healthcheck` reads no client config or
+token, creates no session, adds no hub log line, and exits 0 only on HTTP 200 with
+`{"status":"ok"}`. During startup migrations and initial expiry (before `iris serve` binds
+its listener), connections are refused and absorbed by `start_period`; once listening—including
+throughout the 120-second session recovery window—`GET /v1/status` immediately returns HTTP 200
+`{"status":"ok"}` without waiting on SQLite. What this cannot do: if a container changes `--listen`
+or serves TLS directly, the default URL will not reach it unless the container overrides `--url`.
+An `https://` URL succeeds only when the hub certificate chains to a CA already in the image, so
+a private certificate fails the check. A healthy status shows only that `/v1/status` answered
+`{"status":"ok"}` on loopback, not token, console, or migration health. The image check assumes
+`serve` on `127.0.0.1:7878`, so a one-shot `docker run` of another command (`version`,
+`token add`) is reported unhealthy if it runs long enough to be checked. Docker only reports
+health: it does not restart an unhealthy container, and `restart: unless-stopped` acts only
+when the process exits.
 The named `iris-data` volume holds the database, WAL and token on local Linux storage.
 Do not put it on WSL drvfs, NFS or another network filesystem. Keep volume backups
 and the token private. A bind-mounted replacement must be writable by uid 65532.
@@ -130,8 +146,8 @@ deployed from the image CI built for it, with weaker evidence
 A compose file on the host defines the service. It lives outside this repository, and this document
 does not reproduce it. For a release it names the image by digest, as
 `image: ghcr.io/mateusz-klatt/iris@sha256:<index-digest>`. Its runtime settings must match the
-`iris` service in `deploy/compose.yaml`: host networking, the `iris-data` volume at `/data`, and
-the same `serve` command. `deploy/compose.yaml` is the build configuration for `make image` and for
+`iris` service in `deploy/compose.yaml`: host networking, the `iris-data` volume at `/data`, the
+`healthcheck`, and the same `serve` command. `deploy/compose.yaml` is the build configuration for `make image` and for
 hosts that build their own image ([below](#building-on-the-host)). The public hub does not run from
 it. Below, `<host-compose>` stands for the host's file.
 
@@ -201,12 +217,17 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    install -m 755 "$work/iris" "$HOME/.local/bin/iris"
    ```
 
-6. The image has no healthcheck, so check readiness by hand, then record what was deployed. Repeat
-   the restart check after a minute, because a crash loop shows only as a rising count:
+6. Check container health and verify readiness by hand, then record what was deployed. The image
+   and `deploy/compose.yaml` run `/iris healthcheck --url http://127.0.0.1:7878/v1/status` (with
+   a 150-second `start_period` for migrations and the 120-second recovery window, where `/v1/status`
+   returns `{"status":"ok"}` once listening); keep the manual `/v1/status` check as post-deploy
+   verification, and repeat the restart check after a minute, because a crash loop shows only as
+   a rising count:
 
    ```sh
    curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:7878/v1/status
    test "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' iris)" = "running 0"
+   docker inspect --format '{{.State.Health.Status}}' iris
    test "$(docker exec iris /iris version)" = "$version"
    test "$(iris version)" = "$version"
    printf '%s tag=%s commit=%s image=%s previous=%s backup=%s\n' "$(date -u +%FT%TZ)" "$tag" "$commit" "$IMAGE" "$previous" "$backup" >> "$HOME/iris-deploys.log"
@@ -473,7 +494,29 @@ throwaway hub on a loopback port with a token of its own. It then checks:
   and leaves no generation 2;
 - that a monitor whose cursor is ahead of the restored history gets a reset;
 - for a backup with a restore marker, that the restored hub runs on a new stream. A backup without
-  one gets a warning instead of this check, which names `iris admin mark-restored` (below).
+  one gets a warning instead of this check, which names `iris admin mark-restored` (below);
+- that the backup is unchanged.
+
+Before that rehearsal, it reports whether the destination would start this copy under its host-token
+policy (ADR 040). Name the destination's policy with `--require-host-tokens`, or with
+`--host-token-marker PATH` for the deployment marker that `iris serve` reads. Otherwise the
+snapshot's saved policy applies.
+- For an enforced destination, any active copied credential is a `FAIL`:
+  - an unbound one, or any one in a marked copy, would stop startup;
+  - a bound one in an unmarked copy would come back to life.
+- On an enforced restore, run the check on the copy you prepared with
+  `iris admin mark-restored --require-host-tokens`, and pass the destination's flag or marker. A
+  clean run is the gate for the cutover.
+- The check knows only the policy you name and the snapshot's own. Pass the destination's real
+  setting. The check does not inspect the destination's service, or whether its marker is
+  published there.
+- Like the restore itself, it checks the database file alone. A `-wal` or `-journal` file beside a
+  copy is not part of what goes into place.
+
+An enforced rehearsal revokes the copied credentials in scratch, then starts an enforced hub. Its
+own owner bearer only reads status, and the check confirms that the hub refuses that bearer for a
+session. The probes use scratch bearers bound to the exact host each one presents: `restore-check`,
+and the host of a sampled session, which must be a host ID that can be enrolled.
 
 It also runs the regular retention sweep on scratch and prints how many Agents it retires and
 repositories it removes, including zero. The check changes only scratch. A pre-migration backup

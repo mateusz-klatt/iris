@@ -222,6 +222,9 @@ type Store struct {
 	sweepArmed         bool
 	lastExpireTick     int64
 	observeLeaseExpiry func(LeaseExpiry)
+	// invitationKey seals claim delegation invitations (#567). It lives only in memory, so a
+	// pending invitation ends with the process; an accepted link is stored.
+	invitationKey [32]byte
 }
 type transaction struct {
 	// console is set only after transactional account/session authorization.
@@ -371,6 +374,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
+	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err

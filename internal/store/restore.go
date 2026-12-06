@@ -60,15 +60,25 @@ func MarkRestored(ctx context.Context, filename string, made time.Time) error {
 // It migrates the copy, revokes its named credentials and marks the restore in
 // one transaction. The deployment's external enforcement marker stays separate.
 func MarkRestoredWithHostTokens(ctx context.Context, filename string, made time.Time) error {
-	return markRestoredCopy(ctx, filename, made, true, "sqlite", filepath.Abs, filepath.EvalSymlinks)
+	return markRestoredCopy(ctx, filename, made, true, true, "sqlite", filepath.Abs, filepath.EvalSymlinks)
+}
+
+// PrepareRehearsalCopy readies a restore-check's stopped scratch copy for an enforced loopback
+// hub. As MarkRestoredWithHostTokens does, it migrates the copy, revokes every copied named
+// credential and records enforced mode in one transaction. It leaves the restore marker as the
+// snapshot had it, so the rehearsal still reports a backup that has none (ADR 040).
+func PrepareRehearsalCopy(ctx context.Context, filename string, made time.Time) error {
+	return markRestoredCopy(ctx, filename, made, true, false, "sqlite", filepath.Abs, filepath.EvalSymlinks)
 }
 
 // markRestored lets tests give the driver and the path functions that Open uses.
 func markRestored(ctx context.Context, filename string, made time.Time, driverName string, absolute, evalLinks func(string) (string, error)) error {
-	return markRestoredCopy(ctx, filename, made, false, driverName, absolute, evalLinks)
+	return markRestoredCopy(ctx, filename, made, false, true, driverName, absolute, evalLinks)
 }
 
-func markRestoredCopy(ctx context.Context, filename string, made time.Time, requireHostTokens bool, driverName string, absolute, evalLinks func(string) (string, error)) error {
+// markRestoredCopy prepares a stopped copy. mark sets the ADR 006 restore marker; only a
+// restore-check rehearsal, which reports the snapshot's own marker state, leaves it unset.
+func markRestoredCopy(ctx context.Context, filename string, made time.Time, requireHostTokens, mark bool, driverName string, absolute, evalLinks func(string) (string, error)) error {
 	// The file must exist first, so that a mistyped path creates no directory and no lock file.
 	info, err := os.Stat(filename)
 	if err != nil {
@@ -140,8 +150,10 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 			return err
 		}
 	}
-	if err = markRestore(ctx, conn, made); err != nil {
-		return err
+	if mark {
+		if err = markRestore(ctx, conn, made); err != nil {
+			return err
+		}
 	}
 	if _, err = conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return err

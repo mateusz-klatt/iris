@@ -48,3 +48,27 @@ The operator filter is tested across repositories, search, sent and received
 mail, same-timestamp pagination and database failures. Navigation tests exercise
 keyboard focus and draft retention. Browser checks cover WebKit and Chromium at
 390, 430 and 1440 pixels, including long delivery and thread rows.
+
+## Amendment: URL state and reading decision
+
+The URL hash now carries the view, open thread or linked message ID, and the
+mailbox filters (`repository_id`, `q`, and in `All activity` `agent` and
+`inactive`). Only IDs and the operator's own filter values appear in the
+address, never message subjects, bodies, or recipient names. Drafts still
+remain in page memory only. Opening and closing a conversation both push
+history entries, so browser Back returns to the list at the originating row
+and browser Forward returns to the conversation.
+
+Loading an address that names a thread—whether by page reload, opening a new
+tab, pasting a link, or `popstate` Back/Forward navigation—renders the thread
+without acknowledging operator deliveries. Per D16, only an explicit, visible
+open initiated from the list acknowledges automatically through its snapshot
+`high_water_message_id`. When an address-loaded thread contains unread
+operator mail, the reader shows the unread state and a visible **Mark as read**
+control that invokes that same watermarked acknowledgement.
+
+A thread ID the signed-in account cannot read and one that does not exist look
+identical: the console falls back to the mailbox list with one neutral notice
+and never indicates which case occurred. Member restrictions resolve through
+`resolveConsoleHash`, dropping views (`#/activity`, `#/diagnostics`, `#/access`)
+and filter parameters (`agent`, `inactive`) the account may not use.

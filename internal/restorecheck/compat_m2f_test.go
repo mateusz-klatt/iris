@@ -47,7 +47,7 @@ func TestCompatM2fPre029BackupRollback(t *testing.T) {
 	// guard, stream reset and retention there. Create a hookless child in that copy.
 	upgradedDir := filepath.Join(t.TempDir(), "upgraded")
 	var report bytes.Buffer
-	if err := Run(ctx, backup, upgradedDir, &report); err != nil {
+	if err := Run(ctx, backup, upgradedDir, Options{}, &report); err != nil {
 		t.Fatalf("stage-1b restore check: %v\n%s", err, &report)
 	}
 	assertCompatBackupReport(t, report.String())
