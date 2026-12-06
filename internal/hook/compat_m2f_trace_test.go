@@ -3,6 +3,7 @@
 package hook
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -325,9 +326,11 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 
 func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
 	t.Helper()
-	legacy := replayHookBinary(t, old, hub, proxy, db, events)
+	legacy := replayHookPlayer(t, "v0.1.15", old, hub, proxy, direct, db, events)
 	legacyIDs := resetReplayHub(t, direct, db)
-	off := replayHookBinary(t, current, hub, proxy, db, events)
+	// The binary under test is not excused. A status 0 from its own deadline
+	// fails this comparison on the first pass.
+	off, _ := replayHookBinary(t, current, hub, proxy, db, events)
 	offIDs := resetReplayHub(t, direct, db)
 	// Keep checking stdout when a request differs so every reviewed peer output
 	// is exercised independently of wire parity.
@@ -598,15 +601,39 @@ func assertReplayRoutes(t *testing.T, requests []compatExchange, routes []string
 	}
 }
 
-func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compatTrace, db *sql.DB, events []replayHookEvent) []replayHookResult {
+// replayHookPlayer runs the historical binary through the events. v0.1.15
+// gives a loopback reconcile 300 ms. Under load the proxy is not scheduled
+// inside that budget, the client cancels, and that player fails open without
+// remembering generation 1. That pass is not a parity result: reset the hub
+// and play it again, at most three times. A finished pass is still compared
+// request for request, including generation. The current binary does not use
+// this; its own canceled reconcile fails the test.
+func replayHookPlayer(t *testing.T, label, bin string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, events []replayHookEvent) []replayHookResult {
+	t.Helper()
+	if label != "v0.1.15" {
+		t.Fatalf("only the historical player may replay a canceled reconcile, not %s", label)
+	}
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		results, canceled := replayHookBinary(t, bin, hub, proxy, db, events)
+		if !canceled || attempt == attempts || t.Context().Err() != nil {
+			return results
+		}
+		t.Logf("%s reconcile was canceled by its deadline; replaying the pass (%d/%d)", label, attempt, attempts-1)
+		resetReplayHub(t, direct, db)
+	}
+}
+
+func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compatTrace, db *sql.DB, events []replayHookEvent) ([]replayHookResult, bool) {
 	t.Helper()
 	config := compatWakeConfig(t, hub, proxy.url, false)
 	env := replayHookEnv(config)
 	results := make([]replayHookResult, 0, len(events))
-	offset := len(proxy.snapshot())
+	start := len(proxy.snapshot())
+	offset := start
 	for _, event := range events {
 		result := runReplayHook(t, bin, env, event)
-		trace := proxy.snapshot()
+		trace, _ := proxy.recorded()
 		result.requests = trace[offset:]
 		offset = len(trace)
 		if event.name == "start_after_end" {
@@ -623,7 +650,11 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 		}
 		results = append(results, result)
 	}
-	return results
+	return results, proxy.reconcileCanceled(start)
+}
+
+func replayClientCanceled(err error) bool {
+	return err != nil && (errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled"))
 }
 
 func runReplayHook(t *testing.T, bin string, env []string, event replayHookEvent) replayHookResult {

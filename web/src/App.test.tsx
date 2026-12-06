@@ -406,7 +406,7 @@ describe("Iris operator console", () => {
     await screen.findByText("Choose a conversation");
     await user.type(screen.getByRole("searchbox", { name: "Search mail" }), "missing");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("No threads in this view.")).toBeVisible();
+    expect(await screen.findByText("No matching messages.")).toBeVisible();
   }, 20000);
 
   it("reads a thread from a repository's view, names another repository, and replies from that view", async () => {

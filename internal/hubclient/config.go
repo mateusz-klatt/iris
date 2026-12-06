@@ -57,6 +57,15 @@ type EnvConfig struct {
 	Getenv           func(string) string
 	ReadFile         func(string) ([]byte, error)
 	DefaultTokenFile string // optional platform/layout override
+	FlagHubURL       string // optional --hub-url flag override; beats IRIS_HUB_URL
+	FlagTokenFile    string // optional --token-file flag override; beats IRIS_TOKEN_FILE
+}
+
+func (e EnvConfig) tokenOverride() string {
+	if v := strings.TrimSpace(e.FlagTokenFile); v != "" {
+		return v
+	}
+	return strings.TrimSpace(e.getenv("IRIS_TOKEN_FILE"))
 }
 
 func (e EnvConfig) getenv(key string) string {
@@ -96,13 +105,14 @@ type Resolved struct {
 func NewConfig() Resolved { return (EnvConfig{}).Load() }
 func (e EnvConfig) Load() Resolved {
 	r := Resolved{URL: DefaultHubURL, Source: "default", readFile: e.readFile, configReadFile: e.ReadFile}
-	r.TokenFile, r.err = e.defaultTokenPath()
-	if r.err != nil {
-		return r
-	}
-	envToken := strings.TrimSpace(e.getenv("IRIS_TOKEN_FILE"))
+	envToken := e.tokenOverride()
 	if envToken != "" {
 		r.TokenFile = envToken
+	} else {
+		r.TokenFile, r.err = e.defaultTokenPath()
+		if r.err != nil {
+			return r
+		}
 	}
 	r.ConfigFile = filepath.Join(filepath.Dir(r.TokenFile), "client.json")
 	raw, err := e.readFile(r.ConfigFile)
@@ -133,7 +143,10 @@ func (e EnvConfig) Load() Resolved {
 		r.err = err
 		return r
 	}
-	if v := strings.TrimSpace(e.getenv("IRIS_HUB_URL")); v != "" {
+	if v := strings.TrimSpace(e.FlagHubURL); v != "" {
+		r.URL = v
+		r.Source = "flag (--hub-url)"
+	} else if v := strings.TrimSpace(e.getenv("IRIS_HUB_URL")); v != "" {
 		r.URL = v
 		r.Source = "environment (IRIS_HUB_URL)"
 	}
@@ -242,11 +255,11 @@ func (r Resolved) Token() (string, error) {
 }
 func (e EnvConfig) HubURL() string { return e.Load().HubURL() }
 
-// BaseTokenPath returns the token path from IRIS_TOKEN_FILE or the platform
-// configuration directory without reading client.json. When fromEnv is true,
-// IRIS_TOKEN_FILE set the path explicitly and client.json cannot override it.
+// BaseTokenPath returns the token path from FlagTokenFile, IRIS_TOKEN_FILE, or the platform
+// configuration directory without reading client.json. When fromEnv is true, an explicit
+// token override set the path and client.json cannot override it.
 func (e EnvConfig) BaseTokenPath() (path string, fromEnv bool, err error) {
-	if v := strings.TrimSpace(e.getenv("IRIS_TOKEN_FILE")); v != "" {
+	if v := e.tokenOverride(); v != "" {
 		return v, true, nil
 	}
 	path, err = e.defaultTokenPath()

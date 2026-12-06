@@ -361,3 +361,208 @@ test("a long conversation title never covers the reply editor while scrolling", 
   await expect(editor).toHaveValue("My reply remains reachable.");
   await expectLayoutToFit(page);
 });
+
+test("URL hash preserves filters and thread across reload, Back, and Forward without auto-acknowledging", async ({ page }) => {
+  const agents = [
+    { id: "ag_claude", name: "claude-laptop", client: "claude", host: "laptop", repository_id: "rp_iris", worktree: "/work/iris", branch: "main", state: "active", last_seen: new Date().toISOString(), unread: 0 },
+    { id: "ag_old", name: "codex-old", client: "codex", host: "desk", repository_id: "rp_iris", worktree: "/work/iris", branch: "old", state: "ended", last_seen: new Date().toISOString(), unread: 0 },
+  ];
+  const reads: string[] = [];
+  let acked = false;
+  await serve(page, { repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }], agents, claims: [], human_unread: 1 }, []);
+  const myThread = { id: "ms_human", subject: "URL state thread", participants: ["claude-laptop", "human"], count: 1, last_at: "2026-11-08T10:00:00Z", unread: 1 };
+  await page.route("**/v1/ui/threads**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST" && url.pathname.endsWith("/read/ms_human")) {
+      reads.push(url.pathname);
+      acked = true;
+      await route.fulfill({ json: { read: 1 } });
+      return;
+    }
+    if (url.pathname === "/v1/ui/threads/ms_human") {
+      await route.fulfill({
+        json: {
+          id: "ms_human",
+          high_water_message_id: "ms_human",
+          messages: [{
+            id: "ms_human",
+            sender: "claude-laptop",
+            repository_id: "rp_iris",
+            recipients: [{ name: "human", state: acked ? "acked" : "pending" }],
+            subject: myThread.subject,
+            body: "Restored thread body.",
+            created_at: myThread.last_at,
+          }],
+        },
+      });
+      return;
+    }
+    await route.fulfill({ json: { threads: [myThread] } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
+  await page.locator("#iris-mail-repository").selectOption("rp_iris");
+  await page.locator("#iris-mail-show-inactive").check();
+  await page.locator("#iris-mail-agent").selectOption("codex-old");
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&inactive=1$/);
+
+  const row = page.getByRole("button", { name: /Open thread: URL state thread/ });
+  await row.click();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  await expect(page).toHaveURL(/#\/activity\/thread\/ms_human\?repository_id=rp_iris&agent=codex-old&inactive=1$/);
+  await expect.poll(() => reads.length).toBe(1);
+
+  // Explicit open creates a history entry; Back returns focus to the same list row, and Forward reopens without reading.
+  await page.getByRole("button", { name: "Back to threads", exact: true }).click();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&inactive=1$/);
+  await expect(row).toBeFocused();
+
+  acked = false;
+  reads.length = 0;
+  await page.goBack();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  expect(reads).toHaveLength(0);
+  await expect(page.getByRole("button", { name: "Mark as read", exact: true })).toBeVisible();
+
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&inactive=1$/);
+  await expect(row).toBeFocused();
+
+  // Reloading a direct thread address shows unread state without auto-acknowledging until Mark as read is clicked.
+  await row.click();
+  await expect.poll(() => reads.length).toBe(1);
+  acked = false;
+  reads.length = 0;
+  await page.reload();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  await expect(page.locator("#iris-mail-repository")).toHaveValue("rp_iris");
+  await expect(page.locator("#iris-mail-agent")).toHaveValue("codex-old");
+  await expect(page.locator("#iris-mail-show-inactive")).toBeChecked();
+  expect(reads).toHaveLength(0);
+  await expect(page.locator(".thread-unread-state")).toHaveText("1 unread");
+  await page.getByRole("button", { name: "Mark as read", exact: true }).click();
+  await expect.poll(() => reads.length).toBe(1);
+  await expect(page.getByRole("button", { name: "Mark as read", exact: true })).toHaveCount(0);
+  await expectLayoutToFit(page);
+
+  await page.getByRole("button", { name: "Back to threads", exact: true }).click();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&inactive=1$/);
+
+  // Search filter also round-trips in the URL hash across reload.
+  await page.locator("#iris-mail-search").fill("state");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
+  await page.reload();
+  await expect(page.locator("#iris-mail-search")).toHaveValue("state");
+});
+
+test("thread search shows best match snippet, switches to relevance sort, and scrolls to and marks the matched message", async ({ page }) => {
+  await serve(page, {
+    repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }],
+    agents: [{ id: "ag_claude", name: "claude-laptop", client: "claude", host: "laptop", repository_id: "rp_iris", worktree: "/work/iris", branch: "main", state: "active", last_seen: new Date().toISOString(), unread: 0 }],
+    claims: [],
+    human_unread: 1,
+  }, []);
+  const fillerMessages = Array.from({ length: 12 }, (_, index) => ({
+    id: `ms_fill_${index}`,
+    sender: "claude-laptop",
+    repository_id: "rp_iris",
+    recipients: [{ name: "human", state: "pending" }],
+    subject: "Release decision",
+    body: `Background message ${index}.\n\n${"Detailed context paragraph. ".repeat(8)}`,
+    created_at: `2026-11-08T10:0${index}:00Z`,
+  }));
+  const matchedMessage = {
+    id: "ms_match_12",
+    sender: "claude-laptop",
+    repository_id: "rp_iris",
+    recipients: [{ name: "human", state: "pending" }],
+    subject: "Re: Release decision",
+    body: "Final release decision signed off for Friday.",
+    created_at: "2026-11-08T10:25:00Z",
+  };
+  const newestRow = {
+    id: "ms_other",
+    subject: "Passing status",
+    participants: ["claude-laptop", "human"],
+    count: 1,
+    last_at: "2026-11-08T12:00:00Z",
+    unread: 0,
+    match: {
+      message_id: "ms_other",
+      sender: "claude-laptop",
+      created_at: "2026-11-08T12:00:00Z",
+      snippet: "Minor note mentioning release decision.",
+    },
+  };
+  const relevantRow = {
+    id: "ms_decision",
+    subject: "Release decision",
+    participants: ["claude-laptop", "human"],
+    count: 13,
+    last_at: "2026-11-08T10:25:00Z",
+    unread: 1,
+    match: {
+      message_id: matchedMessage.id,
+      sender: "claude-laptop",
+      created_at: matchedMessage.created_at,
+      snippet: "Final release decision signed off for Friday.",
+    },
+  };
+  let acked = false;
+  const reads: string[] = [];
+  await page.route("**/v1/ui/threads**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") {
+      acked = true;
+      reads.push(url.pathname);
+      await route.fulfill({ json: { read: 1 } });
+      return;
+    }
+    if (url.pathname === "/v1/ui/threads/ms_decision") {
+      await route.fulfill({
+        json: {
+          id: "ms_decision",
+          high_water_message_id: matchedMessage.id,
+          messages: [...fillerMessages, matchedMessage].map((message) => ({
+            ...message,
+            recipients: [{ name: "human", state: acked ? "acked" : "pending" }],
+          })),
+        },
+      });
+      return;
+    }
+    const sort = url.searchParams.get("sort");
+    await route.fulfill({
+      json: {
+        threads: sort === "relevance" ? [relevantRow, newestRow] : [newestRow, relevantRow],
+      },
+    });
+  });
+
+  await page.goto("/");
+  await page.locator("#iris-mail-search").fill("release decision");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision$/);
+  await expect(page.locator(".thread-match")).toHaveCount(2);
+  await expect(page.locator(".message-search-snippet").first()).toContainText("Minor note mentioning release decision.");
+
+  await page.locator("#iris-mail-sort").selectOption("relevance");
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision&sort=relevance$/);
+  await expect(page.locator(".message-search-snippet").first()).toContainText("Final release decision signed off for Friday.");
+  await expectLayoutToFit(page);
+
+  await page.getByRole("button", { name: /Open thread: Release decision/ }).click();
+  await expect(page).toHaveURL(/#\/messages\/thread\/ms_decision\/message\/ms_match_12\?q=release\+decision&sort=relevance$/);
+  const linked = page.locator('[data-linked-message="yes"]');
+  await expect(linked).toBeVisible();
+  await expect(linked).toBeInViewport();
+  await expect(linked).toContainText("Final release decision signed off for Friday.");
+  await expect.poll(() => reads).toEqual(["/v1/ui/threads/ms_decision/read/ms_match_12"]);
+  await expectLayoutToFit(page);
+
+  await page.getByRole("button", { name: "Back to threads", exact: true }).click();
+  await expect(page).toHaveURL(/#\/messages\?q=release\+decision&sort=relevance$/);
+  await expect(page.getByRole("button", { name: /Open thread: Release decision/ })).toBeFocused();
+});

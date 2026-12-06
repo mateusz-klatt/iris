@@ -160,6 +160,8 @@ func TestASessionOutsideGitTakesNoClaims(t *testing.T) {
 	explicit := claimRequest(o, "c2", "x", "exact")
 	explicit.Checkout = &ClaimGroup{Worktree: "/home/u/tmp/repo"}
 	expectError(t, s, "claim_files", explicit, "outside_git")
+	batch := batchRequest(o, "c3", []ClaimSpec{{Kind: "exact", Path: "x"}})
+	expectError(t, s, "claim_batch", batch, "outside_git")
 	shell := o
 	shell.Kind, shell.Status = "before", map[string]string{"x": " M"}
 	expectError(t, s, "reconcile", shell, "outside_git")
@@ -365,6 +367,7 @@ func TestEveryClaimRouteRefusesAgainOnRetry(t *testing.T) {
 		expectError(t, s, "reconcile_scoped", scoped, "outside_git")
 		expectError(t, s, "touch", touchRequest(o, "same", "x"), "outside_git")
 		expectError(t, s, "claim", claimRequest(o, "same", "x", "exact"), "outside_git")
+		expectError(t, s, "claim_batch", batchRequest(o, "same", []ClaimSpec{{Kind: "exact", Path: "x"}}), "outside_git")
 	}
 	if n := count(t, s, "SELECT COUNT(*) FROM Operation"); n != 0 {
 		t.Fatalf("%d refusals were cached", n)

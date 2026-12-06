@@ -81,7 +81,11 @@ type Resolver struct {
 	ObserveBindingRefusal func(client, session string, ended bool)
 	Evidence              EvidenceStore
 	SuccessionEnabled     func(context.Context) bool
-	ParentAlive           func() bool
+	// RecoveryInspect, when non-nil, is the proof read process-bound recovery
+	// uses instead of inspectEvidence. Primary's poll does not call it.
+	// Production leaves it nil. A test sets it to fail one recovery read.
+	RecoveryInspect RecoveryInspectFunc
+	ParentAlive     func() bool
 	// HeartbeatSource names the heartbeat source sent during refresh reattachment (default "shim").
 	HeartbeatSource string
 	mu              sync.Mutex
@@ -746,7 +750,7 @@ func (r *Resolver) reattachRung3Held(ctx context.Context, b Bound, before sessio
 	if r.Evidence == nil || !b.HookSeen || b.SessionID == "" || ancestor.PID <= 0 || ancestor.StartMS <= 0 {
 		return Bound{}, errLost
 	}
-	snap, err := r.inspectEvidence(ctx, b.SessionID, true)
+	snap, err := r.inspectRecovery(ctx, b.SessionID)
 	if err != nil {
 		return Bound{}, err
 	}
