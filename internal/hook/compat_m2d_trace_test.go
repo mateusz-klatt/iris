@@ -29,6 +29,7 @@ type compatTrace struct {
 	target   atomic.Pointer[url.URL]
 	mu       sync.Mutex
 	exchange []compatExchange
+	faults   []error
 	changed  chan struct{}
 }
 
@@ -66,6 +67,7 @@ func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-ch
 			if err == nil {
 				record.status = res.StatusCode
 			}
+			fault := err
 			gated := releaseBind != nil && record.uri == "/v1/bind" && record.status == http.StatusOK
 			if gated {
 				// A test may stop the upstream process as soon as it sees this trace.
@@ -79,6 +81,7 @@ func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-ch
 			}
 			trace.mu.Lock()
 			trace.exchange = append(trace.exchange, record)
+			trace.faults = append(trace.faults, fault)
 			close(trace.changed)
 			trace.changed = make(chan struct{})
 			trace.mu.Unlock()
@@ -107,9 +110,17 @@ func (p *compatTrace) useHub(t *testing.T, h *liveCompatHub) {
 }
 
 func (p *compatTrace) snapshot() []compatExchange {
+	exchanges, _ := p.recorded()
+	return exchanges
+}
+
+// recorded returns the exchanges and the round-trip error for each, in order.
+// A canceled reconcile leaves status 0 and a context.Canceled fault; the
+// exchange itself stays the bytes that were compared.
+func (p *compatTrace) recorded() ([]compatExchange, []error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.exchange)
+	return slices.Clone(p.exchange), slices.Clone(p.faults)
 }
 
 func (p *compatTrace) wait(t *testing.T, accept func([]compatExchange) bool) []compatExchange {
