@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Finna viðtakendur",
     noRecipientResults: "Enginn virkur fulltrúi passar við þessa leit.",
     clearRecipients: "Hreinsa val",
+    selectAllShown: "Velja alla sýnda",
     selectedCount: "Valið {{count}} (að hámarki {{maximum}} viðtakendur)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Athugað {{date}}",
     review: "Yfirfara",
     reviewTitle: "Athugaðu áður en þú sendir",
+    reviewWakeNotice: "Lotur sem fá þessi skilaboð: {{count}}. Þar sem vekjari er virkur getur hver lota vaknað og notað líkanafjárveitingu.",
     reviewBack: "Aftur í drögin",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

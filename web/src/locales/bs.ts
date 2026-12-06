@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Pronađi primaoce",
     noRecipientResults: "Nijedan aktivni agent ne odgovara ovoj pretrazi.",
     clearRecipients: "Poništi odabir",
+    selectAllShown: "Odaberi sve prikazane",
     selectedCount: "Odabrano {{count}} (najviše {{maximum}} primalaca)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Provjereno {{date}}",
     review: "Pregledaj",
     reviewTitle: "Provjerite prije slanja",
+    reviewWakeNotice: "Sesije koje primaju ovu poruku: {{count}}. Tamo gdje je buđenje uključeno, svaka se može probuditi i potrošiti budžet modela.",
     reviewBack: "Nazad na nacrt",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

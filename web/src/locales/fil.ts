@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Maghanap ng mga tatanggap",
     noRecipientResults: "Walang aktibong ahenteng tumutugma sa paghahanap na ito.",
     clearRecipients: "I-clear ang pinili",
+    selectAllShown: "Piliin lahat ng ipinakita",
     selectedCount: "{{count}} tatanggap ang napili (hanggang {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Nasuri noong {{date}}",
     review: "Suriin",
     reviewTitle: "Suriin bago ipadala",
+    reviewWakeNotice: "Mga session na tatanggap ng mensaheng ito: {{count}}. Kung naka-on ang wake, maaaring gisingin ang bawat isa at gumastos ng budget ng modelo.",
     reviewBack: "Bumalik sa draft",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

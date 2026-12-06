@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Atrast saņēmējus",
     noRecipientResults: "Neviens aktīvais aģents neatbilst šim meklējumam.",
     clearRecipients: "Notīrīt atlasi",
+    selectAllShown: "Atlasīt visus redzamos",
     selectedCount: "Atlasīti {{count}} (ne vairāk kā {{maximum}} saņēmēju)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Pārbaudīts {{date}}",
     review: "Pārskatīt",
     reviewTitle: "Pārbaudiet pirms sūtīšanas",
+    reviewWakeNotice: "Sesijas, kas saņems šo ziņojumu: {{count}}. Kur modināšana ir ieslēgta, katra var tikt pamodināta un iztērēt modeļa budžetu.",
     reviewBack: "Atpakaļ uz melnrakstu",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

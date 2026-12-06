@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Rasti gavėjus",
     noRecipientResults: "Nė vienas aktyvus agentas neatitinka šios paieškos.",
     clearRecipients: "Išvalyti pasirinkimą",
+    selectAllShown: "Pasirinkti visus rodomus",
     selectedCount: "Pasirinkta {{count}} (daugiausia {{maximum}} gavėjų)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Patikrinta {{date}}",
     review: "Peržiūrėti",
     reviewTitle: "Patikrinkite prieš siųsdami",
+    reviewWakeNotice: "Sesijos, kurios gaus šią žinutę: {{count}}. Kur įjungtas pažadinimas, kiekviena jų gali būti pažadinta ir naudoti modelio biudžetą.",
     reviewBack: "Grįžti prie juodraščio",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

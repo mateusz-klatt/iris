@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Εύρεση παραληπτών",
     noRecipientResults: "Κανένας ενεργός πράκτορας δεν ταιριάζει με αυτήν την αναζήτηση.",
     clearRecipients: "Εκκαθάριση επιλογής",
+    selectAllShown: "Επιλογή όλων των εμφανιζόμενων",
     selectedCount: "Επιλέχθηκαν {{count}} (έως {{maximum}} παραλήπτες)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Ελέγχθηκε {{date}}",
     review: "Έλεγχος",
     reviewTitle: "Ελέγξτε πριν από την αποστολή",
+    reviewWakeNotice: "Συνεδρίες που λαμβάνουν αυτό το μήνυμα: {{count}}. Όπου είναι ενεργή η αφύπνιση, καθεμία μπορεί να αφυπνιστεί και να δαπανήσει προϋπολογισμό μοντέλου.",
     reviewBack: "Επιστροφή στο πρόχειρο",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

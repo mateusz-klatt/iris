@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Tafuta wapokeaji",
     noRecipientResults: "Hakuna wakala anayetumika anayelingana na utafutaji huu.",
     clearRecipients: "Futa chaguo",
+    selectAllShown: "Chagua zote zinazoonyeshwa",
     selectedCount: "Umechagua {{count}} (kiwango cha juu ni {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Imekaguliwa {{date}}",
     review: "Kagua",
     reviewTitle: "Kagua kabla ya kutuma",
+    reviewWakeNotice: "Vipindi vitakavyopokea ujumbe huu: {{count}}. Ambapo uamshaji umewashwa, kila kipindi kinaweza kuamshwa na kutumia bajeti ya modeli.",
     reviewBack: "Rudi kwenye rasimu",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -111,3 +111,35 @@ it("reviews and sends only within the hub's recipient limit without losing the d
     body: "Ready for review.",
   });
 });
+
+it("selects all shown recipients, warns past 100 without adding human, and states session budget on review", async () => {
+  const agents = Array.from({ length: 101 }, (_, index) => ({
+    ...sessionOverview.agents[0]!,
+    id: `ag_bulk_${index + 1}`,
+    name: `bulk-agent-${index + 1}`,
+  }));
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, agents })));
+  const user = userEvent.setup();
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "+ New message" }));
+  const compose = within(document.getElementById("compose")!);
+  await user.type(compose.getByRole("textbox", { name: "Subject" }), "Rebase notice");
+  await user.type(compose.getByRole("textbox", { name: "Message" }), "Please rebase.");
+
+  await user.click(compose.getByRole("button", { name: "Select all shown" }));
+  expect(compose.getByRole("checkbox", { name: /^human/ })).not.toBeChecked();
+  expect(compose.getByRole("alert")).toHaveTextContent("Selected 101 (maximum 100)");
+  expect(compose.getByRole("button", { name: "Review" })).toBeDisabled();
+
+  await user.click(compose.getByRole("checkbox", { name: /bulk-agent-101/ }));
+  await user.click(compose.getByRole("checkbox", { name: /^human/ }));
+  expect(compose.getByText("Selected 101 (maximum 100)")).toBeVisible();
+  expect(compose.getByRole("button", { name: "Review" })).toBeDisabled();
+
+  await user.click(compose.getByRole("checkbox", { name: /bulk-agent-100/ }));
+  expect(compose.getByText("Selected 100 (maximum 100)")).toBeVisible();
+  await user.click(compose.getByRole("button", { name: "Review" }));
+  const review = compose.getByRole("region", { name: "Check before sending" });
+  expect(review).toHaveTextContent("Sessions receiving this message: 99.");
+  expect(review).toHaveTextContent("Where wake is enabled, each session may be woken and spend model budget.");
+});

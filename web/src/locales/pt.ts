@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Encontrar destinatários",
     noRecipientResults: "Nenhum agente ativo corresponde a esta pesquisa.",
     clearRecipients: "Limpar seleção",
+    selectAllShown: "Selecionar todos os exibidos",
     selectedCount: "Selecionados {{count}} (máximo de {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Verificado em {{date}}",
     review: "Rever",
     reviewTitle: "Verifique antes de enviar",
+    reviewWakeNotice: "Sessões que receberão esta mensagem: {{count}}. Onde o despertar estiver ativado, cada uma poderá ser acordada e gastar orçamento do modelo.",
     reviewBack: "Voltar ao rascunho",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

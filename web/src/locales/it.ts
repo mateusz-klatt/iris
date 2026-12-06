@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Trova destinatari",
     noRecipientResults: "Nessun agente attivo corrisponde a questa ricerca.",
     clearRecipients: "Cancella selezione",
+    selectAllShown: "Seleziona tutti i mostrati",
     selectedCount: "Selezione di {{count}} (massimo {{maximum}} destinatari)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Controllato il {{date}}",
     review: "Controlla",
     reviewTitle: "Controlla prima di inviare",
+    reviewWakeNotice: "Sessioni che riceveranno questo messaggio: {{count}}. Dove il risveglio è attivo, ciascuna può essere svegliata e consumare budget del modello.",
     reviewBack: "Torna alla bozza",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

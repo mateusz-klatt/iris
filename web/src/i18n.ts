@@ -242,6 +242,7 @@ const resources = {
         recipientSearch: "Find recipients",
         noRecipientResults: "No active agents match this search.",
         clearRecipients: "Clear selection",
+        selectAllShown: "Select all shown",
         selectedCount: "Selected {{count}} (maximum {{maximum}})",
       },
       markdown: {
@@ -358,6 +359,7 @@ const resources = {
         checkedAt: "Checked {{date}}",
         review: "Review",
         reviewTitle: "Check before sending",
+        reviewWakeNotice: "Sessions receiving this message: {{count}}. Where wake is enabled, each session may be woken and spend model budget.",
         reviewBack: "Back to the draft",
       },
       console: {

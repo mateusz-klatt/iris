@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Шукати одержувачів",
     noRecipientResults: "Жоден активний агент не відповідає цьому пошуку.",
     clearRecipients: "Очистити вибір",
+    selectAllShown: "Вибрати всі показані",
     selectedCount: "Вибрано {{count}} (максимум {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Перевірено {{date}}",
     review: "Перевірити",
     reviewTitle: "Перевірте перед надсиланням",
+    reviewWakeNotice: "Сеанси, які отримають це повідомлення: {{count}}. Там, де ввімкнено пробудження, кожен може бути розбуджений і витратити бюджет моделі.",
     reviewBack: "Повернутися до чернетки",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

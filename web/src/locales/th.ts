@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "ค้นหาผู้รับ",
     noRecipientResults: "ไม่มีเอเจนต์ที่ใช้งานอยู่ตรงกับการค้นหานี้",
     clearRecipients: "ล้างการเลือก",
+    selectAllShown: "เลือกทั้งหมดที่แสดง",
     selectedCount: "เลือกผู้รับ {{count}} ราย (สูงสุด {{maximum}} ราย)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "ตรวจสอบเมื่อ {{date}}",
     review: "ตรวจทาน",
     reviewTitle: "ตรวจสอบก่อนส่ง",
+    reviewWakeNotice: "เซสชันที่จะได้รับข้อความนี้: {{count}} หากเปิดการปลุกไว้ แต่ละเซสชันอาจถูกปลุกและใช้งบประมาณของโมเดล",
     reviewBack: "กลับไปที่ฉบับร่าง",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "یافتن گیرندگان",
     noRecipientResults: "هیچ عامل فعالی با این جست‌وجو مطابقت ندارد.",
     clearRecipients: "پاک کردن انتخاب",
+    selectAllShown: "انتخاب همه موارد نمایش‌داده‌شده",
     selectedCount: "{{count}} گیرنده انتخاب شد (حداکثر {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "بررسی‌شده در {{date}}",
     review: "بازبینی",
     reviewTitle: "پیش از ارسال بررسی کنید",
+    reviewWakeNotice: "نشست‌هایی که این پیام را دریافت می‌کنند: {{count}}. در جاهایی که بیدارباش روشن است، هر نشست ممکن است بیدار شود و از بودجه مدل مصرف کند.",
     reviewBack: "بازگشت به پیش‌نویس",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

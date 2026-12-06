@@ -78,7 +78,11 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await compose.getByRole("checkbox", { name: /codex-a-rather-long/ }).check();
   await search.clear();
   await expect(compose.getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
+  await compose.getByRole("button", { name: "Select all shown", exact: true }).click();
+  await expect(compose.getByRole("checkbox", { name: /^human/ })).not.toBeChecked();
+  await expect(compose.getByText("Selected 2 (maximum 100)")).toBeVisible();
   await compose.getByRole("checkbox", { name: /^human/ }).check();
+  await expect(compose.getByText("Selected 3 (maximum 100)")).toBeVisible();
   await compose.getByRole("textbox", { name: "Subject", exact: true }).fill("Rollout");
   await compose
     .getByRole("textbox", { name: "Message", exact: true })
@@ -91,6 +95,7 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await compose.getByRole("button", { name: "Review", exact: true }).click();
   const review = compose.getByRole("region", { name: "Check before sending", exact: true });
   await expect(review.getByRole("listitem")).toHaveText(["claude-host (ag_claude)", "codex-a-rather-long-agent-name-on-another-host (ag_codex)", "human"]);
+  await expect(review).toContainText("Sessions receiving this message: 2.");
   await expect(review.locator("strong")).toHaveText("Ready?");
   expect(sent).toHaveLength(0);
 

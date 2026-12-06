@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Etsi vastaanottajia",
     noRecipientResults: "Mikään aktiivinen agentti ei vastaa tätä hakua.",
     clearRecipients: "Tyhjennä valinta",
+    selectAllShown: "Valitse kaikki näytetyt",
     selectedCount: "Valittu {{count}} (enintään {{maximum}} vastaanottajaa)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Tarkistettu {{date}}",
     review: "Tarkista",
     reviewTitle: "Tarkista ennen lähettämistä",
+    reviewWakeNotice: "Tämän viestin vastaanottavat istunnot: {{count}}. Jos herätys on päällä, jokainen istunto voidaan herättää ja se voi kuluttaa mallibudjettia.",
     reviewBack: "Takaisin luonnokseen",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

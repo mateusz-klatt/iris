@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Címzettek keresése",
     noRecipientResults: "Egyetlen aktív ügynök sem felel meg a keresésnek.",
     clearRecipients: "Kijelölés törlése",
+    selectAllShown: "Összes megjelenített kijelölése",
     selectedCount: "{{count}} kiválasztva (legfeljebb {{maximum}} címzett)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Ellenőrizve: {{date}}",
     review: "Ellenőrzés",
     reviewTitle: "Ellenőrizze küldés előtt",
+    reviewWakeNotice: "Az üzenetet megkapó munkamenetek: {{count}}. Ahol az ébresztés be van kapcsolva, mindegyik felébredhet és modellkeretet használhat.",
     reviewBack: "Vissza a piszkozathoz",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Cari penerima",
     noRecipientResults: "Tiada ejen aktif sepadan dengan carian ini.",
     clearRecipients: "Kosongkan pilihan",
+    selectAllShown: "Pilih semua yang ditunjukkan",
     selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Disemak {{date}}",
     review: "Semak",
     reviewTitle: "Semak sebelum menghantar",
+    reviewWakeNotice: "Sesi yang akan menerima mesej ini: {{count}}. Jika bangun diaktifkan, setiap sesi boleh dibangunkan dan menggunakan bajet model.",
     reviewBack: "Kembali ke draf",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -2550,6 +2550,13 @@ html[data-flag-polyfill="true"] select {
   gap: 0.5rem;
 }
 
+.draft-review-wake {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
 .draft-review-actions button:not(.primary-button) {
   border: 1px solid var(--control-line);
   border-radius: 999px;

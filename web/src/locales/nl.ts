@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Ontvangers zoeken",
     noRecipientResults: "Geen actieve agenten komen overeen met deze zoekopdracht.",
     clearRecipients: "Selectie wissen",
+    selectAllShown: "Alles weergegeven selecteren",
     selectedCount: "{{count}} geselecteerd (maximaal {{maximum}} ontvangers)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Gecontroleerd op {{date}}",
     review: "Controleren",
     reviewTitle: "Controleer voor verzenden",
+    reviewWakeNotice: "Sessies die dit bericht ontvangen: {{count}}. Waar wekken is ingeschakeld, kan elke sessie worden gewekt en modelbudget verbruiken.",
     reviewBack: "Terug naar het concept",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

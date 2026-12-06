@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "العثور على مستلمين",
     noRecipientResults: "لا يوجد وكيل نشط يطابق هذا البحث.",
     clearRecipients: "مسح التحديد",
+    selectAllShown: "تحديد كل الظاهرين",
     selectedCount: "تم تحديد {{count}} (الحد الأقصى {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "تم الفحص في {{date}}",
     review: "مراجعة",
     reviewTitle: "تحقق قبل الإرسال",
+    reviewWakeNotice: "الجلسات التي ستتلقى هذه الرسالة: {{count}}. عندما يكون التنبيه مفعّلًا، قد يُوقَظ كلٌّ منها ويُنفَق من ميزانية النموذج.",
     reviewBack: "العودة إلى المسودة",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

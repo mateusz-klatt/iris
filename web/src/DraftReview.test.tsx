@@ -89,6 +89,7 @@ describe("DraftReview", () => {
     const review = screen.getByRole("region", { name: "Check before sending" });
     expect([...review.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["alice", "bob"]);
     expect(review).toHaveTextContent("Rollout");
+    expect(review).toHaveTextContent("Sessions receiving this message: 2. Where wake is enabled, each session may be woken and spend model budget.");
     expect(review.querySelector(".message-body strong")).toHaveTextContent("hi");
     const send = screen.getByRole("button", { name: "Send" });
     expect(send).toHaveFocus();
@@ -145,5 +146,26 @@ describe("DraftReview", () => {
     await user.click(screen.getByRole("button", { name: "Review" }));
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("omits the session wake notice when sending only to human mailboxes", async () => {
+    const user = userEvent.setup();
+    function HumanOnly() {
+      const review = useReview("k");
+      return (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            review.start();
+          }}
+        >
+          <DraftReview review={review} recipients={["human", "human:rp_iris"]} subject="s" body="b" sendable sending={false} sendLabel="Send" onSend={() => {}} />
+        </form>
+      );
+    }
+    render(<HumanOnly />);
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const review = screen.getByRole("region", { name: "Check before sending" });
+    expect(review.querySelector(".draft-review-wake")).toBeNull();
   });
 });

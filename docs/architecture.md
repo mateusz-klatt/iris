@@ -1842,6 +1842,10 @@ The new-message recipient picker stores Agent IDs, not display names, and sends 
 through the existing address resolver. If a selected ID disappears from the directory, review
 and send are disabled until the operator clears and selects again. An agent recreated under
 the same name is a different recipient. Search changes visibility without changing selection.
+"Select all shown" adds every non-human agent currently visible under the search and inactive
+filters without changing hidden selections or adding `human`. Selection counts past the hub's
+100-recipient limit alert the operator and block review, and the review step states how many
+sessions receive the message and that wake may spend model budget in each.
 Thread replies retain their explicit address field.
 
 The React frontend lives in `web/`, is built by Node at release time and embedded with

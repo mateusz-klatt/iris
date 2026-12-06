@@ -80,6 +80,7 @@ export function DraftReview({ review, recipients, subject, body, sendable, block
       </button>
     );
   }
+  const sessionCount = recipients.filter((recipient) => recipient !== "human" && !recipient.startsWith("human:")).length;
   return (
     <section className="draft-review" aria-labelledby={title}>
       <h4 id={title}>{t("operator.reviewTitle")}</h4>
@@ -95,6 +96,7 @@ export function DraftReview({ review, recipients, subject, body, sendable, block
         <dt>{t("operator.subject")}</dt>
         <dd>{subject}</dd>
       </dl>
+      {sessionCount > 0 ? <p className="draft-review-wake">{t("operator.reviewWakeNotice", { count: sessionCount })}</p> : null}
       <MessageBody body={body} />
       <div className="draft-review-actions">
         <button ref={send} type="button" className="primary-button" disabled={sending || !sendable} onClick={onSend}>

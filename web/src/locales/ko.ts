@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "받는 사람 찾기",
     noRecipientResults: "이 검색과 일치하는 활성 에이전트가 없습니다.",
     clearRecipients: "선택 지우기",
+    selectAllShown: "표시된 항목 모두 선택",
     selectedCount: "받는 사람 {{count}}명 선택됨 (최대 {{maximum}}명)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "{{date}}에 확인함",
     review: "검토",
     reviewTitle: "보내기 전에 확인",
+    reviewWakeNotice: "이 메시지를 받을 세션 수: {{count}}. 깨우기가 켜져 있으면 각 세션이 깨어나 모델 예산을 사용할 수 있습니다.",
     reviewBack: "초안으로 돌아가기",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

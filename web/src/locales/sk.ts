@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Hľadať príjemcov",
     noRecipientResults: "Tomuto vyhľadávaniu nezodpovedá žiadny aktívny agent.",
     clearRecipients: "Vymazať výber",
+    selectAllShown: "Vybrať všetky zobrazené",
     selectedCount: "Vybraných {{count}} (najviac {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Skontrolované {{date}}",
     review: "Skontrolovať",
     reviewTitle: "Skontrolujte pred odoslaním",
+    reviewWakeNotice: "Relácie, ktoré dostanú túto správu: {{count}}. Kde je zapnuté prebúdzanie, každá sa môže prebudiť a čerpať rozpočet modelu.",
     reviewBack: "Späť na koncept",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

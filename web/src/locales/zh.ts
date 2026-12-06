@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "搜索收件人",
     noRecipientResults: "没有活跃代理符合此搜索。",
     clearRecipients: "清除选择",
+    selectAllShown: "全选显示的项目",
     selectedCount: "已选择 {{count}} 位收件人（最多 {{maximum}} 位）",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "检查于 {{date}}",
     review: "检查",
     reviewTitle: "发送前检查",
+    reviewWakeNotice: "将收到此消息的会话数：{{count}}。在启用唤醒的情况下，每个会话都可能被唤醒并消耗模型预算。",
     reviewBack: "返回草稿",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

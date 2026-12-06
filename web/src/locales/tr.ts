@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Alıcı ara",
     noRecipientResults: "Bu aramayla eşleşen etkin temsilci yok.",
     clearRecipients: "Seçimi temizle",
+    selectAllShown: "Gösterilenlerin tümünü seç",
     selectedCount: "{{count}} alıcı seçildi (en fazla {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "{{date}} tarihinde denetlendi",
     review: "İncele",
     reviewTitle: "Göndermeden önce kontrol edin",
+    reviewWakeNotice: "Bu mesajı alacak oturum sayısı: {{count}}. Uyandırma açıksa her oturum uyandırılabilir ve model bütçesi harcayabilir.",
     reviewBack: "Taslağa dön",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Finn mottakere",
     noRecipientResults: "Ingen aktive agenter samsvarer med dette søket.",
     clearRecipients: "Tøm utvalget",
+    selectAllShown: "Velg alle viste",
     selectedCount: "{{count}} valgt (maksimalt {{maximum}} mottakere)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Kontrollert {{date}}",
     review: "Gjennomgå",
     reviewTitle: "Sjekk før sending",
+    reviewWakeNotice: "Økter som mottar denne meldingen: {{count}}. Der vekking er på, kan hver økt bli vekket og bruke modellbudsjett.",
     reviewBack: "Tilbake til utkastet",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

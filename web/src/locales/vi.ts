@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Tìm người nhận",
     noRecipientResults: "Không có tác nhân đang hoạt động nào khớp với tìm kiếm này.",
     clearRecipients: "Xóa lựa chọn",
+    selectAllShown: "Chọn tất cả mục đang hiện",
     selectedCount: "Đã chọn {{count}} người nhận (tối đa {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Đã kiểm tra lúc {{date}}",
     review: "Kiểm tra",
     reviewTitle: "Kiểm tra trước khi gửi",
+    reviewWakeNotice: "Số phiên sẽ nhận tin nhắn này: {{count}}. Ở nơi bật đánh thức, mỗi phiên có thể được đánh thức và tiêu tốn ngân sách mô hình.",
     reviewBack: "Quay lại bản nháp",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

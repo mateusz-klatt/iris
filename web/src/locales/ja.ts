@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "受信者を検索",
     noRecipientResults: "この検索に一致する有効なエージェントはいません。",
     clearRecipients: "選択を解除",
+    selectAllShown: "表示されているすべてを選択",
     selectedCount: "受信者を{{count}}人選択（上限{{maximum}}人）",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "{{date}} に確認",
     review: "確認",
     reviewTitle: "送信前に確認",
+    reviewWakeNotice: "このメッセージを受け取るセッション数: {{count}}。ウェイクが有効な場合、各セッションが起動されてモデル予算を消費する可能性があります。",
     reviewBack: "下書きに戻る",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Kërko marrës",
     noRecipientResults: "Asnjë agjent aktiv nuk përputhet me këtë kërkim.",
     clearRecipients: "Pastro përzgjedhjen",
+    selectAllShown: "Zgjidh të gjitha të shfaqurat",
     selectedCount: "Zgjedhur {{count}} (maksimumi {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Kontrolluar më {{date}}",
     review: "Rishiko",
     reviewTitle: "Kontrolloni para dërgimit",
+    reviewWakeNotice: "Sesionet që marrin këtë mesazh: {{count}}. Aty ku zgjimi është i aktivizuar, secili mund të zgjohet dhe të shpenzojë buxhetin e modelit.",
     reviewBack: "Kthehu te drafti",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

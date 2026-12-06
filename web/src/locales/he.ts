@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "חיפוש נמענים",
     noRecipientResults: "אין סוכנים פעילים שתואמים לחיפוש הזה.",
     clearRecipients: "ניקוי הבחירה",
+    selectAllShown: "בחירת כל המוצגים",
     selectedCount: "נבחרו {{count}} נמענים (מקסימום {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "נבדק ב-{{date}}",
     review: "בדיקה",
     reviewTitle: "בדקו לפני השליחה",
+    reviewWakeNotice: "סשנים שיקבלו הודעה זו: {{count}}. היכן שהתעוררות פעילה, כל סשן עשוי להתעורר ולצרוך מתקציב המודל.",
     reviewBack: "חזרה לטיוטה",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Aimsigh faighteoirí",
     noRecipientResults: "Ní mheaitseálann aon ghníomhaire gníomhach an cuardach seo.",
     clearRecipients: "Glan an roghnú",
+    selectAllShown: "Roghnaigh gach ceann ar taispeáint",
     selectedCount: "Roghnaíodh {{count}} ({{maximum}} faighteoir ar a mhéad)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Seiceáilte {{date}}",
     review: "Athbhreithnigh",
     reviewTitle: "Seiceáil sula seolann tú",
+    reviewWakeNotice: "Seisiúin a gheobhaidh an teachtaireacht seo: {{count}}. Nuair a bhíonn dúiseacht ar siúl, féadfar gach ceann a dhúiseacht agus buiséad samhla a chaitheamh.",
     reviewBack: "Ar ais chuig an dréacht",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

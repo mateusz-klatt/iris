@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "Գտնել ստացողներ",
     noRecipientResults: "Ակտիվ գործակալներից ոչ մեկը չի համապատասխանում այս որոնմանը։",
     clearRecipients: "Մաքրել ընտրությունը",
+    selectAllShown: "Ընտրել ցուցադրված բոլորը",
     selectedCount: "Ընտրված ստացողներ՝ {{count}} (առավելագույնը {{maximum}})",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "Ստուգվել է՝ {{date}}",
     review: "Վերանայել",
     reviewTitle: "Ստուգեք ուղարկելուց առաջ",
+    reviewWakeNotice: "Այս հաղորդագրությունը ստացող սեանսները՝ {{count}}։ Այնտեղ, որտեղ արթնացումը միացված է, յուրաքանչյուրը կարող է արթնանալ և ծախսել մոդելի բյուջեն։",
     reviewBack: "Վերադառնալ սևագրին",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

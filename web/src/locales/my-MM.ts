@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "လက်ခံသူများ ရှာရန်",
     noRecipientResults: "ဤရှာဖွေမှုနှင့် ကိုက်ညီသော အသုံးပြုနေသည့် အေးဂျင့် မရှိပါ။",
     clearRecipients: "ရွေးချယ်မှု ရှင်းရန်",
+    selectAllShown: "ပြသထားသမျှ အားလုံးရွေးမည်",
     selectedCount: "လက်ခံသူ {{count}} ဦး ရွေးထားသည် (အများဆုံး {{maximum}} ဦး)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "{{date}} တွင် စစ်ဆေးခဲ့သည်",
     review: "စစ်ဆေးရန်",
     reviewTitle: "မပို့မီ စစ်ဆေးပါ",
+    reviewWakeNotice: "ဤမက်ဆေ့ချ်ကို လက်ခံမည့် ဆက်ရှင်အရေအတွက် - {{count}}။ နှိုးခြင်းဖွင့်ထားပါက ဆက်ရှင်တစ်ခုစီကို နှိုးနိုင်ပြီး မော်ဒယ်ဘတ်ဂျက် သုံးစွဲနိုင်သည်။",
     reviewBack: "မူကြမ်းသို့ ပြန်သွားရန်",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.

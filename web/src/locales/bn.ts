@@ -130,6 +130,7 @@ const translation = {
     recipientSearch: "প্রাপক খুঁজুন",
     noRecipientResults: "এই অনুসন্ধানের সঙ্গে কোনো সক্রিয় এজেন্ট মেলেনি।",
     clearRecipients: "নির্বাচন মুছুন",
+    selectAllShown: "প্রদর্শিত সবগুলো নির্বাচন করুন",
     selectedCount: "{{count}} জন প্রাপক নির্বাচিত (সর্বোচ্চ {{maximum}} জন)",
   },
   markdown: {
@@ -248,6 +249,7 @@ const translation = {
     checkedAt: "{{date}} তারিখে যাচাই করা হয়েছে",
     review: "পর্যালোচনা করুন",
     reviewTitle: "পাঠানোর আগে যাচাই করুন",
+    reviewWakeNotice: "এই বার্তাটি যে সেশনগুলোতে যাবে: {{count}}। ওয়েক চালু থাকলে প্রতিটি সেশন জাগানো হতে পারে এবং মডেল বাজেট খরচ হতে পারে।",
     reviewBack: "খসড়ায় ফিরে যান",
   },
   // Console strings machine-translated and reviewed by Codex on 2026-11-08; not yet reviewed by a native speaker.
