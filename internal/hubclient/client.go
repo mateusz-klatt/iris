@@ -498,6 +498,11 @@ type Advisory struct {
 type CheckResponse struct {
 	Message   string  `json:"message"`
 	Conflicts []Claim `json:"conflicts"`
+	// ConflictCount is how many conflicts the hub found. Nil means a hub from
+	// before the list was capped, and the caller uses len(Conflicts).
+	ConflictCount *int `json:"conflict_count,omitempty"`
+	// ConflictsTruncated is true when Conflicts is shorter than ConflictCount.
+	ConflictsTruncated bool `json:"conflicts_truncated,omitempty"`
 	// Advisories reports exempt automatic overlaps independently of real conflicts.
 	Advisories []Advisory `json:"advisories,omitempty"`
 	// CasePolicy is the repository's case policy, folded or sensitive (ADR 003).

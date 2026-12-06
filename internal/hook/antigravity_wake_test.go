@@ -435,6 +435,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 
 	// 1. Marker off -> allow {}, records idle=true with file_id and idle_offset.
 	r := Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -455,6 +457,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 
 	// 2. Canary session is ignored completely.
 	out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"conversationId": CanarySession}),
@@ -466,7 +470,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	}
 
 	// 3. Nil Getenv and broken TokenPath fail open.
-	if out := (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("nil getenv = %q", out.Stdout)
 	}
 	origHome, origXDG, origAppData := os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("APPDATA")
@@ -474,6 +478,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("APPDATA", "")
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -488,6 +494,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 
 	// 4. Non-agy ancestor, fullyIdle=false, wrong terminationReason, executionNum>0, continuationActive=true, unsafe IrisPath.
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -497,6 +505,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("no ancestor = %q", out.Stdout)
 	}
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"fullyIdle": false}),
@@ -509,6 +519,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatal("fullyIdle=false left Idle=true")
 	}
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"terminationReason": "USER_CANCELLED"}),
@@ -518,6 +530,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("cancelled = %q", out.Stdout)
 	}
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"executionNum": 1}),
@@ -527,6 +541,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("executionNum=1 = %q", out.Stdout)
 	}
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"continuationActive": true}),
@@ -536,6 +552,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("continuationActive=true = %q", out.Stdout)
 	}
 	if out := (Runner{
+		after:      never,
+		logAfter:   never,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -550,7 +568,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origExe := irisExecutablePath
 	t.Cleanup(func() { irisExecutablePath = origExe })
 	irisExecutablePath = func() (string, error) { return "", errors.New("no exe") }
-	if out := (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("exe err = %q", out.Stdout)
 	}
 	irisExecutablePath = origExe
@@ -559,7 +577,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origProtect := protectPath
 	t.Cleanup(func() { protectPath = origProtect })
 	protectPath = func(string) error { return errors.New("acl err") }
-	if out := (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("protect err = %q", out.Stdout)
 	}
 	protectPath = origProtect
@@ -569,7 +587,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out = (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
+	out = (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
 	unlock()
 	if string(out.Stdout) != "{}\n" {
 		t.Fatalf("locked = %q", out.Stdout)
@@ -578,7 +596,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origCreate := createAntigravityTemp
 	t.Cleanup(func() { createAntigravityTemp = origCreate })
 	createAntigravityTemp = func(string, string) (*os.File, error) { return nil, errors.New("disk full") }
-	out = (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
+	out = (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
 	createAntigravityTemp = origCreate
 	if string(out.Stdout) != "{}\n" {
 		t.Fatalf("write fail = %q", out.Stdout)
@@ -590,12 +608,14 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origPinned := pinnedAntigravityConfigDir
 	t.Cleanup(func() { pinnedAntigravityConfigDir = origPinned })
 	pinnedAntigravityConfigDir = hubclient.PinnedConfigDir
-	if out := (Runner{ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("mismatched default pinned dir = %q", out.Stdout)
 	}
 	pinnedAntigravityConfigDir = origPinned
 
 	if out := (Runner{
+		after:           never,
+		logAfter:        never,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
@@ -606,6 +626,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("pinned dir error = %q", out.Stdout)
 	}
 	if out := (Runner{
+		after:           never,
+		logAfter:        never,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
@@ -616,6 +638,8 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 		t.Fatalf("mismatched explicit pinned dir = %q", out.Stdout)
 	}
 	winOut := (Runner{
+		after:           never,
+		logAfter:        never,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
