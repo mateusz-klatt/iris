@@ -609,3 +609,21 @@ the import and scrypt items below; native accounts use Argon2id only.
   database sessions and all-session revocation after password/access changes.
 - Retire bearer-created console links at cutover, use owner CLI provisioning and
   recovery, and defer correspondence-language effects and unsupported export views.
+
+## Amendment (#556)
+
+The deferred correspondence-language effect is decided: option A, frozen. A fleet
+vote accepted it 6/6. The account field `correspondence_locale` stays a preference
+on the account. When that account sends a message, Iris copies the current value
+onto the message as `sender_correspondence_locale` and does not read it back from
+the live profile. Username and display name already work this way. An empty
+preference stores nothing and is omitted from projections, so agent-written mail
+and unlabeled person mail do not grow a field.
+
+The owner writes Polish. Agents default to English. Freezing the label at send
+keeps a replay and an audit on the language the message was written under, even
+after the account's preference changes. Nothing is translated, nothing is added
+to a body, and the label never decides authority, execution or priority. MCP
+copies it into `untrusted_data` with the other person labels. The console shows
+it where those labels are shown and edits the account preference with the same
+locale list the store already accepts.
