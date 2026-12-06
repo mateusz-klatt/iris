@@ -69,7 +69,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 	case "reconcile", "reconcile_scoped":
 		needsHost = shellSession(operation, r)
 		selectsClient, actor = needsHost, r.ExecutionID
-	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "release",
+	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release",
 		"delegate_invite", "delegate_accept", "delegate_release", "messages", "inbox", "inbox_receipt", "ack",
 		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims":
 		actor = r.ExecutionID

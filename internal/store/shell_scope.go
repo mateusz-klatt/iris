@@ -21,18 +21,19 @@ const maxScopeSubmodules = 500
 // legacyCapabilities is the pre-stage-1b capability set returned on un-opted session, combined
 // shell, bind, and heartbeat replies so old clients continue decoding byte-compatible replies (ADR 039).
 func legacyCapabilities() []string {
-	return []string{"shell_scope", "file_claims"}
+	return []string{"shell_scope", "file_claims", "batch_claims"}
 }
 
 // shellCapabilities is what an opted-in (succession_proof:true) or POST /v1/sessions/succeed/exact
 // reply names: a hook sends a reduced snapshot only to a hub that names shell_scope, and only on
 // the scoped route, which an older hub refuses (ADR 018 decision 3). It sends a grouped touch
 // only to a hub that names file_claims, on the grouped route, which an older hub refuses too
-// (ADR 033). A stage 1b hub adds succession_proof for classified replies and
-// POST /v1/sessions/succeed/exact only when opted in or on the stage 1b exact route (ADR 039).
-// Each answer gets its own slice.
+// (ADR 033). It sends multi-path explicit claims only to a hub that names batch_claims, on the
+// batch route, which an older hub refuses too (ADR 043). A stage 1b hub adds succession_proof
+// for classified replies and POST /v1/sessions/succeed/exact only when opted in or on the stage 1b
+// exact route (ADR 039). Each answer gets its own slice.
 func shellCapabilities() []string {
-	return []string{"shell_scope", "file_claims", "succession_proof"}
+	return []string{"shell_scope", "file_claims", "batch_claims", "succession_proof"}
 }
 
 // validScope checks a reduced snapshot's scope. The mode is the only one a reduced status runs
