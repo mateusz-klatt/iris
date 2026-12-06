@@ -42,10 +42,13 @@ func TestTouchFilesSendsTheGroupsToTheGroupedRoute(t *testing.T) {
 	}
 }
 
-// A hub names file_claims when it takes grouped touches.
+// A hub names file_claims when it takes grouped touches and batch_claims when it takes multi-path explicit claims.
 func TestFileClaimsCapableReadsTheRegistrationAnswer(t *testing.T) {
 	if !FileClaimsCapable([]string{"shell_scope", "file_claims"}) || FileClaimsCapable([]string{"shell_scope"}) || FileClaimsCapable(nil) {
-		t.Fatal("capability")
+		t.Fatal("file_claims capability")
+	}
+	if !BatchClaimsCapable([]string{"shell_scope", "file_claims", "batch_claims"}) || BatchClaimsCapable([]string{"shell_scope", "file_claims"}) || BatchClaimsCapable(nil) {
+		t.Fatal("batch_claims capability")
 	}
 }
 

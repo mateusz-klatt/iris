@@ -61,12 +61,14 @@ Response (without `"succession_proof":true`):
 ```
 
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
-adds `"succession_proof"` (`["shell_scope","file_claims","succession_proof"]`) and the reply
+adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
 includes explicit classification metadata (`"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true`).
 
 `capabilities` names what this hub accepts beyond the rest of version one. `shell_scope` means
 that it takes reduced shell snapshots on `POST /v1/shell/scoped` (below). `file_claims` means
-that it takes grouped file touches on `POST /v1/claims/touch/files` (below). `succession_proof`
+that it takes grouped file touches on `POST /v1/claims/touch/files` (below). `batch_claims` means
+that it takes multi-path all-or-nothing explicit claims on `POST /v1/claims/batch` (below); it is
+named only in opted replies, because the un-opted set is frozen at its v0.1.15 bytes (ADR 043). `succession_proof`
 means that the hub accepts `POST /v1/sessions/succeed/exact` and `"succession_proof":true`
 opt-in across `POST /v1/sessions`, `POST /v1/sessions/outside`, combined shell reconcile,
 `POST /v1/bind`, and heartbeat, returning explicit classification metadata (`prior_execution_id`,
@@ -245,7 +247,7 @@ keep no binding and renew nothing. After the window the session needs a new gene
 Without `"succession_proof":true`, it returns `{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims"],"hook_seen":true}`
 (byte-compatible with v0.1.15, omitting `prior_execution_id`, `creation_source`, `creation_proof`,
 and `succession_proof`); with `"succession_proof":true`, it returns
-`{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims","succession_proof"],"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true}`,
+`{"execution_id":"...","generation":1,"agent":{...},"session_id":"...","capabilities":["shell_scope","file_claims","batch_claims","succession_proof"],"prior_execution_id":null,"creation_source":"hook","creation_proof":"initial","hook_seen":true}`,
 or `unbound`, `ambiguous`, or `lost` for an explicit Execution that is unusable. The returned
 `session_id` is the native session registered by the hook; an older hub may omit it, in which case
 Kimi's native wake stays disarmed. Binding only looks up a usable Execution; it does not reattach
@@ -434,6 +436,46 @@ touch group's is, and the claim is made in its repository. A checkout
 the hub finds ambiguous is refused with `ambiguous`. Every binding answer (`POST /v1/sessions`,
 `POST /v1/bind`) names the Execution's `worktree` and the hub's `capabilities`, from which an MCP
 server places an explicit claim's path.
+
+`POST /v1/claims/batch` makes several explicit claims in one all-or-nothing transaction (ADR 043).
+A hub that accepts it names `batch_claims` in the `capabilities` of opted replies only; un-opted
+replies keep their v0.1.15 bytes and never name it. `repo_wide`, `ttl_s` and `key`
+apply to the whole call:
+
+```json
+{"execution_id":"ex_...","generation":1,"key":"...",
+ "claims":[{"kind":"exact","path":"src/a.go"},{"kind":"prefix","path":"pkg/"}],
+ "groups":[{"worktree":"/src/app/frontend","common_dir":"/src/app/.git/modules/frontend",
+            "remote_url":"...","prefix":"frontend",
+            "claims":[{"kind":"exact","path":"frontend/src/x.ts"}]}],
+ "repo_wide":false,"ttl_s":0}
+```
+
+Paths in `claims` belong to the Execution's own repository; entries in `groups` resolve their
+checkout as on `POST /v1/claims/touch/files`, stripping `prefix` when non-empty as on
+`POST /v1/claims/files`. At least 1 and at most 100 entries (across `claims` and all `groups`,
+counted before deduplication) may be sent in one call (`bad_request` otherwise). The 500-live-claim
+per-Execution limit applies atomically to the whole batch (`413 too_large` with
+`details.limit:"claim_limit"`, granting nothing). An ambiguous checkout refuses the whole call with
+`409 ambiguous` and grants nothing. Any overlap with another unrelated Execution refuses the whole
+call with `409 conflict`, lists every conflict across all requested paths in `details.conflicts`
+(shaped as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
+repository, so the same relative path in a superproject and a submodule shares one waiter.
+When all paths succeed, it returns HTTP 200 with a fence and release token per granted or upgraded
+claim:
+
+```json
+{"claims":[{"repository_id":"rp_...","kind":"exact","path":"src/a.go","fence":12,"token":"...","expires_at":null}]}
+```
+
+Each returned `fence` and `token` works unchanged with `POST /v1/claims/release`. Replaying with
+the same `key` returns the cached batch only while every saved fence is still live in the current
+boot epoch, and answers `409 lost` otherwise. An older hub without `batch_claims` answers
+`404 not_found` (`unknown API route`). The MCP `claim` tool refuses multi-path calls plainly as
+`unsupported`, never claiming path by path: without a call when its opted binding's
+`capabilities` name `succession_proof` but not `batch_claims`, and after that `404` when its
+binding is un-opted and so cannot tell an older hub from a current one, while single
+`kind`+`path` calls keep using `POST /v1/claims` or `POST /v1/claims/files`.
 
 `POST /v1/claims/release` takes `{"execution_id":"...","generation":1,"fence":12}`, or `"all":true`. Without `"all":true`, `fence` must be positive or the hub answers `bad_request` before looking up a claim; an optional `token` validates the complete stream/epoch fence returned
 by explicit claim creation. When `"all":true`, `fence` and `token` are ignored and every live claim of the Execution is released. Generation and ownership are always checked.
@@ -1304,7 +1346,7 @@ mismatch for a bound token or observed mismatch for a legacy token. The result c
 label or secret. An invalid or revoked credential gets the generic `401 unauthorized` response.
 
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
-`/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files` and every shell reconciliation answer
+`/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
 
 ## Claim scope
