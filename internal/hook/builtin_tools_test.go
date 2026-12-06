@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -212,9 +213,9 @@ func (c shellCountingHub) ReconcileSession(context.Context, hubclient.ShellSessi
 func assertGrokToolAllows(t *testing.T, event string, payload []byte) {
 	t.Helper()
 	env := failureEnv(t)
-	calls, statuses := grokToolCalls(t, env, event, payload)
-	if calls != 0 || statuses != 0 {
-		t.Fatalf("hub calls %d, git status runs %d", calls, statuses)
+	calls, statuses, stderr := grokToolCalls(t, env, event, payload)
+	if calls != 0 || statuses != 0 || len(stderr) != 0 {
+		t.Fatalf("hub calls %d, git status runs %d, stderr %q", calls, statuses, stderr)
 	}
 	observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
 	if err != nil || len(observations) != 0 {
@@ -223,8 +224,9 @@ func assertGrokToolAllows(t *testing.T, event string, payload []byte) {
 }
 
 // grokToolCalls runs one Grok hook event, requires it to allow, and counts the hub calls and git
-// status runs it made.
-func grokToolCalls(t *testing.T, env func(string) string, event string, payload []byte) (calls, statuses int) {
+// status runs it made, and returns what it wrote to stderr. The shell budget has no wall deadline,
+// so a reconcile that runs finishes and writes its counts before Run returns.
+func grokToolCalls(t *testing.T, env func(string) string, event string, payload []byte) (calls, statuses int, stderr []byte) {
 	t.Helper()
 	out := Runner{
 		ClientName: "grok",
@@ -240,13 +242,15 @@ func grokToolCalls(t *testing.T, env func(string) string, event string, payload 
 			statuses++
 			return map[string]string{}, nil
 		},
-		after:    never,
-		logAfter: never,
+		ShellDeadline: time.Hour,
+		shellTimeout:  noShellWallTimeout,
+		after:         never,
+		logAfter:      never,
 	}.Run()
 	if string(out.Stdout) != "{}\n" || out.Exit != 0 {
 		t.Fatalf("stdout %q, stderr %q, exit %d", out.Stdout, out.Stderr, out.Exit)
 	}
-	return calls, statuses
+	return calls, statuses, out.Stderr
 }
 
 // The double above is what makes the AwaitShell test meaningful: Grok's captured shell call does
@@ -256,7 +260,7 @@ func TestGrokShellCallReachesTheCountingDoubles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls, statuses := grokToolCalls(t, failureEnv(t), "PreToolUse", payload); calls == 0 || statuses == 0 {
+	if calls, statuses, _ := grokToolCalls(t, failureEnv(t), "PreToolUse", payload); calls == 0 || statuses == 0 {
 		t.Fatalf("hub calls %d, git status runs %d; the shell call reached neither", calls, statuses)
 	}
 }
