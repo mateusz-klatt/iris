@@ -1140,7 +1140,17 @@ message means a live claim overlaps a path in another host/worktree. Repository 
 prefix boundaries apply. Same-worktree claims are excluded: a claim's worktree is the checkout it
 was made in where the hub recorded one, not its holder's session root (ADR 037 amendment). Each
 conflict's `worktree` and `branch` name that checkout. A refusal names each blocking fence of the
-holder it names, up to 20, and counts the rest; `conflicts` lists every one. Git's staged rename
+holder it names, up to 20, and counts the rest. `conflicts` lists at most 100 entries.
+`conflict_count` is how many conflicts were found, and `conflicts_truncated` is true when that
+count is larger than the list. A client from before those fields ignores them and still reads
+`message`. `iris guard` refuses when `conflict_count` is greater than zero, and when that
+count is larger than the list it says how many conflicts were not listed. When `conflict_count`
+is absent it refuses when `conflicts` is not empty. `path`, `claimed_path`, `holder`, `branch`, `worktree`
+and `host` are shortened so each takes at most 256 bytes inside a JSON string; a shortened value
+ends with an ellipsis. `advisories` is capped at 100 entries in the same way (`advisories_truncated`
+when that happens; `repository_id` is bounded like the other strings), so a refusal fits in the
+client's 1 MiB read and is not mistaken for a hub failure. Shell reconciliation is not this page:
+it has no `conflict_count` and does not apply the cap. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
