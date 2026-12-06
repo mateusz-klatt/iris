@@ -126,6 +126,34 @@ var mailboxRetentionSchema string
 //go:embed migrations/034.sql
 var hostTokenBindingSchema string
 
+//go:embed migrations/036.sql
+var agentPresenceSchema string
+
+// agentPresenceTriggers is the part of migration 036 that is safe to repeat
+// when person_mail is already present. It still records version 36.
+const agentPresenceTriggers = `
+DROP TRIGGER IF EXISTS console_revision_agent_update;
+CREATE TRIGGER console_revision_agent_update AFTER UPDATE OF repository_id,slot,name,retired_ms,label,tone ON Agent BEGIN
+ INSERT INTO ConsoleRepositoryChange SELECT OLD.repository_id UNION SELECT NEW.repository_id;
+END;
+DROP TRIGGER IF EXISTS console_person_mail_insert;
+CREATE TRIGGER console_person_mail_insert AFTER INSERT ON Delivery
+WHEN (SELECT client FROM Agent WHERE id=NEW.recipient_agent_id)='human'
+BEGIN
+ UPDATE ConsoleRevision SET person_mail=person_mail+1
+ WHERE account_id IN (
+  SELECT account.id FROM ConsoleAccount account
+  WHERE account.disabled=0 AND (
+   account.role='operator'
+   OR EXISTS (
+    SELECT 1 FROM ConsoleRepositoryAccess g
+    WHERE g.account_id=account.id
+     AND g.repository_id=(SELECT repository_id FROM Agent WHERE id=NEW.recipient_agent_id)
+     AND g.mode IN ('ro','rw'))));
+END;
+PRAGMA user_version=36;
+`
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {

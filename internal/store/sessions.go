@@ -120,6 +120,12 @@ type Request struct {
 	// succession_proof capability and classification fields (and allows bind or shim heartbeat to
 	// attach to or renew a hookless succession child).
 	SuccessionProof bool `json:"succession_proof,omitempty"`
+
+	// Label and Tone are the calling Agent's console presence (ADR 043). A nil
+	// pointer leaves the stored value; a pointer to an empty string clears it.
+	// Neither field is an address, and neither is copied into a v0.1.13 digest.
+	Label *string `json:"label,omitempty"`
+	Tone  *string `json:"tone,omitempty"`
 }
 
 // Receipt names one delivery a fetch returned, at the attempt that fetch gave it.

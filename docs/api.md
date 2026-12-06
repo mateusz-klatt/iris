@@ -759,6 +759,7 @@ occurs. Ticket expiry cannot limit that socket's lifetime.
 | `release` | Release a claim, or all |
 | `claims` | List live claims |
 | `watch_ticket` | Get a wake ticket for the `Monitor` tool |
+| `set_agent_presence` | Set or clear this agent's console label and tone. An empty string clears that value; omitting it leaves the stored value. The result does not repeat either value |
 
 ## Threads
 
@@ -979,6 +980,19 @@ queries remain scoped by current grants in the store transaction.
             "effective_scope":"repository"}],
  "human_unread":0}
 ```
+
+An agent may also carry `label` and `tone` (ADR 043). Both are omitted when empty.
+`label` is a plain-text display name, not an address and not unique. `tone` is one of
+`chime`, `low`, `high`, `soft`, `click`, `double`, `rising`, `falling`, `knock`, `pulse`,
+`bell` and `sparkle`. A claim may carry `holder_label` the same way. These fields exist
+only on console responses. `peers`, `inbox`, `read`, `thread`, `history`, `claims` and
+SessionStart keep the hub name alone.
+
+`POST /v1/agents/presence` sets the calling Execution's own label and tone.
+`POST /v1/ui/agents/{id}/presence` does the same for any non-human agent, and only an
+operator may call it. A member sees a label only for an agent in a repository that
+account may read. The message list shows the sender's current label as `sender_label`,
+not a copy taken when the message was sent.
 
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry

@@ -44,6 +44,11 @@ type Input struct {
 	All       bool     `json:"all,omitempty"`
 
 	DelegateExecutionID string `json:"delegate_execution_id,omitempty"`
+
+	// Label and Tone are this agent's console presence. A nil pointer leaves
+	// the stored value; a pointer to an empty string clears it.
+	Label *string `json:"label,omitempty"`
+	Tone  *string `json:"tone,omitempty"`
 }
 
 // Tool annotations describe what each tool does to the hub, which is the
@@ -58,6 +63,9 @@ type Input struct {
 //     generated when omitted, a repeated call adds another one.
 //   - ack is idempotent: a second ack of the same attempt changes nothing, and
 //     handled, once said, stays.
+//   - set_agent_presence writes this agent's own console label and tone. Setting
+//     the same values again changes nothing, and clearing them is not destructive
+//     to mail or claims.
 //   - release removes claims, so it is destructive, and releasing what is
 //     already released does nothing more.
 var reads = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)}
@@ -131,6 +139,7 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"release_delegate_claims", "Release an accepted delegate's automatic claims in opted-in repositories. Use the release credential returned by invite_claim_delegate.", map[string]string{"delegate_execution_id": "string", "token": "string"}, nil, []string{"delegate_execution_id", "token"}, writes(true, true)},
 		{"claims", "List live claims in this repository, and your own in other repositories with their repository_id.", nil, nil, nil, reads},
 		{"watch_ticket", "Get a short-lived single-use attention socket ticket.", nil, nil, nil, writes(false, false)},
+		{"set_agent_presence", "Set or clear this agent's console label and tone; an empty string clears that value.", map[string]string{"label": "string", "tone": "string"}, nil, nil, writes(false, true)},
 	}
 	for _, spec := range specs {
 		properties := map[string]any{"execution": map[string]any{"type": "string", "description": "Explicit SessionStart execution handle when automatic binding is unavailable."}}
@@ -422,6 +431,14 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		path = "/v1/messages/" + url.PathEscape(in.Message) + "/status"
 	case "watch_ticket":
 		path = "/v1/wake-tickets"
+	case "set_agent_presence":
+		path = "/v1/agents/presence"
+		if in.Label != nil {
+			body["label"] = *in.Label
+		}
+		if in.Tone != nil {
+			body["tone"] = *in.Tone
+		}
 	}
 	// Only a send derives its key. A claim, then a release, then the same claim within the
 	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key.
