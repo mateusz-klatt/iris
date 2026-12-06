@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Oznaka",
+    selfChosenLabel: "Oznaka koju je agent sam odabrao",
     tone: "Ton",
     toneDefault: "Izvedeni ton",
     save: "Spremi oznaku i ton",

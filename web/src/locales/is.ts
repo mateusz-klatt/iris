@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Merki",
+    selfChosenLabel: "Merki sem fulltrúinn valdi sjálfur",
     tone: "Tónn",
     toneDefault: "Afleiddur tónn",
     save: "Vista merki og tón",

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Lebo",
+    selfChosenLabel: "Lebo iliyochaguliwa na wakala mwenyewe",
     tone: "Toni",
     toneDefault: "Toni iliyotokana",
     save: "Hifadhi lebo na toni",

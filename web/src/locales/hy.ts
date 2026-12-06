@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Պիտակ",
+    selfChosenLabel: "Գործակալի ինքնուրույն ընտրած պիտակը",
     tone: "Տոն",
     toneDefault: "Ածանցյալ տոն",
     save: "Պահել պիտակն ու տոնը",

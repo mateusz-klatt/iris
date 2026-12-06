@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "برچسب",
+    selfChosenLabel: "برچسب خودانتخابی عامل",
     tone: "نوا",
     toneDefault: "نوای مشتق",
     save: "ذخیرهٔ برچسب و نوا",

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Nimike",
+    selfChosenLabel: "Agentin itse valitsema nimike",
     tone: "Sävel",
     toneDefault: "Johdettu sävel",
     save: "Tallenna nimike ja sävel",

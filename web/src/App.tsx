@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -56,8 +56,8 @@ import Login from "./Login";
 import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
-import { withAgentLabel } from "./agentLabel";
-import { mailArrivalMessage, mailArrivalSender, mailArrivalTone } from "./mailArrival";
+import { AgentName, MailArrival } from "./AgentName";
+import { mailArrivalTone } from "./mailArrival";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -424,7 +424,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [soundOn, setSoundOn] = useState(false);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [arrival, setArrival] = useState<{ sender: string; count: number; threadId?: string } | null>(null);
+  const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
   const [doctor, setDoctor] = useState<DoctorReports | null>(null);
   const [revision, setRevision] = useState(0);
   const [threadRevision, setThreadRevision] = useState(0);
@@ -561,7 +561,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const arrived = previous >= 0 ? overview.human_unread - previous : 0;
     if (arrived > 0) {
       setArrival({
-        sender: mailArrivalSender(overview.newest_mail),
+        sender: overview.newest_mail?.sender ?? "",
+        label: overview.newest_mail?.label,
         count: arrived,
         threadId: overview.newest_mail?.thread_id,
       });
@@ -1475,7 +1476,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       <main id="content" tabIndex={-1} className="content console-content" data-view={activeView}>
         {arrival === null ? null : (
           <div role="status" aria-live="polite">
-            <p>{mailArrivalMessage(arrival.sender, arrival.count, t)}</p>
+            <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>
             {arrival.threadId ? <button type="button" onClick={(event) => openThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
@@ -1561,11 +1562,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.map((name) => withAgentLabel(name, item.participant_labels?.[name])).join(", ")}{item.authors?.map((author) => <span key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}> · {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span>)}</span>
+                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <span className="thread-author" key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}> · {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span>)}</span>
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
-                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : withAgentLabel(item.match.sender, item.participant_labels?.[item.match.sender])}</span>
+                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
                                     <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
                                   </span>
                                   <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
@@ -1611,12 +1612,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : message.sender}{message.sender_label ? ` · ${message.sender_label}` : null}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : <AgentName name={message.sender} label={message.sender_label} />}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
                         <small>
-                          {t("message.to")}: {message.recipients.map((recipient) => `${withAgentLabel(recipient.name, recipient.label)} (${consoleLabel("delivery", recipient.state, t)})`).join(", ")}
+                          {t("message.to")}: {message.recipients.map((recipient, index) => <Fragment key={recipient.name}>{index > 0 ? ", " : null}<AgentName name={recipient.name} label={recipient.label} /> ({consoleLabel("delivery", recipient.state, t)})</Fragment>)}
                         </small>
                         <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
                         {/* Each copy button is named after its message's sender and time, not only "Copy message link". */}
@@ -1755,7 +1756,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                         const hostDoctor = hostDoctorOf(doctor, item);
                         return (
                           <tr key={item.id}>
-                            <th scope="row">{withAgentLabel(item.name, item.label)}</th>
+                            <th scope="row"><AgentName name={item.name} label={item.label} /></th>
                             <td>
                               {item.host} · {item.client} · {consoleLabel("session", item.state, t)}<br />{item.branch}
                               {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}

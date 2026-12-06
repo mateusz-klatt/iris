@@ -1,19 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { Agent, NewestMail } from "./api";
-import { withAgentLabel } from "./agentLabel";
 import { isNotificationSoundName, toneNameForAgent } from "./notificationSound";
-
-/**
- * Plain text for the live announcement. A label is untrusted and is never Markdown.
- * The hub name comes first, the same way the rest of the console shows it.
- */
-export function mailArrivalSender(mail: NewestMail | undefined): string {
-  if (mail === undefined) {
-    return "";
-  }
-  return withAgentLabel(mail.sender, mail.label);
-}
 
 /**
  * The tone for mail addressed to the person. A chosen tone wins. Otherwise the
@@ -32,9 +20,21 @@ export function mailArrivalTone(mail: NewestMail | undefined, agents: Agent[]): 
   return "chime";
 }
 
-export function mailArrivalMessage(sender: string, count: number, t: TFunction): string {
+/**
+ * Splits the translated arrival message around the sender slot so the hub name
+ * and self-chosen agent label keep their distinct markup in every word order.
+ */
+export function mailArrivalParts(
+  sender: string,
+  count: number,
+  t: TFunction,
+): { before: string; after: string } | string {
   if (sender === "") {
     return count === 1 ? t("arrival.unnamed") : t("arrival.unnamedMany", { count });
   }
-  return count === 1 ? t("arrival.one", { sender }) : t("arrival.many", { sender, count });
+  const template = count === 1
+    ? t("arrival.one", { sender: "\0" })
+    : t("arrival.many", { sender: "\0", count });
+  const parts = template.split("\0");
+  return { before: parts[0]!, after: parts[1]! };
 }

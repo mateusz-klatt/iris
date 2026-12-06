@@ -405,6 +405,7 @@ const resources = {
       },
       presence: {
         label: "Label",
+        selfChosenLabel: "Agent's self-chosen label",
         tone: "Tone",
         toneDefault: "Derived tone",
         save: "Save label and tone",

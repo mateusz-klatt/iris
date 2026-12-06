@@ -40,14 +40,15 @@ describe("recipient selection", () => {
     }
     const user = userEvent.setup();
     render(<Form />);
-    expect(screen.getByRole("checkbox", { name: /claude-host · Zebra/ })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /claude-host Zebra/ })).toBeVisible();
+    expect(screen.getByText("Zebra")).toHaveClass("agent-label");
     const search = screen.getByRole("searchbox", { name: "Find recipients" });
     await user.type(search, "Zebra");
     expect(screen.queryByRole("checkbox", { name: /claude-host/ })).toBeNull();
     expect(screen.getByText("No active agents match this search.")).toBeVisible();
     await user.clear(search);
     await user.type(search, "claude-host");
-    expect(screen.getByRole("checkbox", { name: /claude-host · Zebra/ })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /claude-host Zebra/ })).toBeVisible();
   });
 
   it("lists inactive agents only on request, and keeps a chosen one listed", async () => {

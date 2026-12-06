@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "التسمية",
+    selfChosenLabel: "تسمية اختارها الوكيل بنفسه",
     tone: "النغمة",
     toneDefault: "النغمة المشتقة",
     save: "احفظ التسمية والنغمة",

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "標籤",
+    selfChosenLabel: "代理程式自行選擇的標籤",
     tone: "音色",
     toneDefault: "導出的音色",
     save: "儲存標籤與音色",

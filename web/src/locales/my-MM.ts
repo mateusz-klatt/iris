@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "အညွှန်း",
+    selfChosenLabel: "Agent ကိုယ်တိုင်ရွေးချယ်ထားသော အညွှန်း",
     tone: "အသံ",
     toneDefault: "ဆင်းသက်အသံ",
     save: "အညွှန်းနှင့် အသံကို သိမ်းမည်",

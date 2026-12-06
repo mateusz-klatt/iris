@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Label",
+    selfChosenLabel: "Door de agent zelfgekozen label",
     tone: "Toon",
     toneDefault: "Afgeleide toon",
     save: "Label en toon opslaan",

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { withAgentLabel } from "./agentLabel";
+import { visibleAgentLabel } from "./agentLabel";
 
-describe("withAgentLabel", () => {
-  it("keeps the hub name when there is no label and never treats the label as markup", () => {
-    expect(withAgentLabel("claude-host")).toBe("claude-host");
-    expect(withAgentLabel("claude-host", "")).toBe("claude-host");
-    expect(withAgentLabel("claude-host", "**Zebra**")).toBe("claude-host · **Zebra**");
+describe("visibleAgentLabel", () => {
+  it("keeps plain-text agent labels, omits empty values, and never attaches a label to human", () => {
+    expect(visibleAgentLabel("claude-host")).toBeUndefined();
+    expect(visibleAgentLabel("claude-host", "")).toBeUndefined();
+    expect(visibleAgentLabel("claude-host", "**Zebra**")).toBe("**Zebra**");
+    expect(visibleAgentLabel("human", "Grace Hopper")).toBeUndefined();
   });
 });

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Label",
+    selfChosenLabel: "Label pilihan ejen sendiri",
     tone: "Nada",
     toneDefault: "Nada terbitan",
     save: "Simpan label dan nada",

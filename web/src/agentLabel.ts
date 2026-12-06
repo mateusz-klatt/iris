@@ -1,7 +1,10 @@
-/** Plain text beside a hub name. A label is untrusted and is never rendered as Markdown. */
-export function withAgentLabel(name: string, label?: string): string {
-  if (!label) {
-    return name;
+/**
+ * An agent's self-chosen console label, or undefined when none may be shown.
+ * The shared human mailbox has no agent label, and labels are untrusted plain text.
+ */
+export function visibleAgentLabel(name: string, label?: string): string | undefined {
+  if (name === "human" || !label) {
+    return undefined;
   }
-  return `${name} · ${label}`;
+  return label;
 }

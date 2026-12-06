@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "תווית",
+    selfChosenLabel: "תווית שהסוכן בחר לעצמו",
     tone: "צליל",
     toneDefault: "צליל נגזר",
     save: "שמור תווית וצליל",

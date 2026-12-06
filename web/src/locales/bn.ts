@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "লেবেল",
+    selfChosenLabel: "এজেন্টের নিজের বেছে নেওয়া লেবেল",
     tone: "সুর",
     toneDefault: "নির্ধারিত সুর",
     save: "লেবেল ও সুর সংরক্ষণ করুন",

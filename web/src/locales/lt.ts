@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Etiketė",
+    selfChosenLabel: "Paties agento pasirinkta etiketė",
     tone: "Tonas",
     toneDefault: "Išvestinis tonas",
     save: "Įrašyti etiketę ir toną",

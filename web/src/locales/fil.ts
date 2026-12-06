@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Etiketa",
+    selfChosenLabel: "Etiketang pinili mismo ng ahente",
     tone: "Tono",
     toneDefault: "Hinangong tono",
     save: "I-save ang etiketa at tono",

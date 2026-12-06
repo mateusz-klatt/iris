@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Etikett",
+    selfChosenLabel: "Agentens självvalda etikett",
     tone: "Ton",
     toneDefault: "Härledd ton",
     save: "Spara etikett och ton",

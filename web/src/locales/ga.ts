@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Lipéad",
+    selfChosenLabel: "Lipéad a roghnaigh an gníomhaire féin",
     tone: "Ton",
     toneDefault: "Ton díorthaithe",
     save: "Sábháil an lipéad agus an ton",

@@ -296,6 +296,7 @@ const translation = {
   },
   presence: {
     label: "Мітка",
+    selfChosenLabel: "Мітка, обрана самим агентом",
     tone: "Тон",
     toneDefault: "Похідний тон",
     save: "Зберегти мітку й тон",
