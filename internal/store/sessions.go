@@ -81,6 +81,7 @@ type Request struct {
 	// Checkout is the checkout of an explicit claim's path on the grouped route, whose Paths it
 	// leaves out (ADR 033).
 	Checkout      *ClaimGroup `json:"checkout,omitempty"`
+	Claims        []ClaimSpec `json:"claims,omitempty"`
 	Kind          string      `json:"kind"`
 	Path          string      `json:"path"`
 	RepoWide      bool        `json:"repo_wide"`

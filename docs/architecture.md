@@ -278,7 +278,7 @@ Hooks always receive a session id. The problem is the stdio MCP process, which o
 |---|---|---|
 | Claude Code | `CLAUDE_CODE_SESSION_ID` | yes |
 | Copilot | `COPILOT_AGENT_SESSION_ID` | yes |
-| Grok | `GROK_SESSION_ID` | yes |
+| Grok | `GROK_SESSION_ID` in 1.0; none in Build 2.0, which reads the hook's pid file instead (#589) | yes |
 | Cursor | no | yes, through a shell |
 | Antigravity | no | yes, through a shell |
 | Kimi | no | yes, through a shell |
@@ -572,6 +572,16 @@ cursor --no-wake` writes off, and a plain reinstall leaves that choice. `--wake`
 Grok's monitor shell does not inherit `GROK_SESSION_ID` (measured on 1.0.77). After the hub
 accepts a top-level SessionStart, the hook stores the session id beside that grok process's
 pid and start time, and `iris watch --client grok` reads the file when the variable is empty.
+`iris mcp --client grok` reads it the same way: Grok Build 2.0 starts MCP servers without the
+variable (#589), and rung 3 does not apply to a grok process, which is not known to host one
+session. The server looks for the file beside the token it resolved, so `--token-file` moves it
+with the token, and binds only after a hook ran under that token directory. What it cannot do:
+the file holds one session per grok process, and a later top-level SessionStart replaces it. If
+one grok process hosts two top-level sessions, a server that binds after the second
+SessionStart binds as the second, whichever session started it, and the hub does not call that
+ambiguous: a session-id bind checks client, host, state and lease, not the process or
+`hook_seen`. A server already bound keeps its Execution. The file is trusted at the same
+OS-user boundary as the token beside it: a same-user rewrite is accepted as that session id.
 Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
@@ -1129,7 +1139,8 @@ cannot observe successful commits or identify the initiating Execution. D12 shel
 remain the trigger for releasing paths that leave git status.
 
 Each Execution is capped at 500 live claims (`claim_limit`). Pre-edit touches (`POST /v1/claims/touch`
-and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims` and `POST /v1/claims/files`)
+and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims`, `POST /v1/claims/files`,
+and `POST /v1/claims/batch`, up to 100 entries per batch per [ADR 043](adr/043-multi-path-explicit-claims.md))
 may use all 500 slots; touching or upgrading already-held paths needs no new slot. Post-shell
 reconciliation stops adding new automatic claims at 400 live claims (`claim_reserve`), reserving 100
 slots of headroom so ordinary file edits and explicit claims keep succeeding after a bulk shell
@@ -1451,10 +1462,16 @@ Copilot installations need `iris integrate <client>` again before starting a new
   [Cursor MCP configuration](https://cursor.com/docs/mcp#config-interpolation)
 - Copilot forwards `${IRIS_EPHEMERAL:-0}` in its MCP `env` map, defaulting to `0` when the variable
   is absent or empty. [Copilot CLI MCP configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#local-server-configuration-fields)
-- Claude Code, Grok and Antigravity use their inherited environment.
+- Claude Code and Antigravity use their inherited environment.
   [Claude Code measurements](research/clients/claude-code.md),
-  [Grok measurements](research/clients/grok.md),
   [Antigravity measurements](research/clients/antigravity.md)
+- Grok 1.0.x uses its inherited environment ([Grok measurements](research/clients/grok.md)).
+  Unified Grok Build 2.0.13 launches stdio MCP servers from its per-session daemon with a
+  scrubbed environment (no `GROK_SESSION_ID` and no `IRIS_*`), while hooks still receive the
+  full environment ([ADR 042](adr/042-unified-grok-build-cursor-cli.md)). `iris mcp` accepts
+  `--hub-url <url>` and `--token-file <path>`, which override `IRIS_HUB_URL`, `IRIS_TOKEN_FILE`
+  and `client.json` in that precedence order (`flag (--hub-url)`). Those flags apply only to
+  that MCP process; hooks and `iris watch` still read the environment or `client.json`.
 - Kimi uses the inherited environment for local stdio servers, including the Iris integration.
   [Kimi stdio implementation](https://github.com/MoonshotAI/kimi-code/blob/main/packages/agent-core-v2/src/mcpCore/client-stdio.ts)
 
@@ -1969,7 +1986,7 @@ On `modernc.org/sqlite`, with real concurrency:
 
 - Of concurrent overlapping grants, exactly one wins unless ADR 037 exempts two automatic
   claims with different, non-null worktree keys in an opted-in repository.
-  A multi-path touch grant is all or nothing up
+  A multi-path touch grant or explicit batch claim ([ADR 043](adr/043-multi-path-explicit-claims.md)) is all or nothing up
   to 500 live claims per Execution; post-shell reconciliation stops adding new automatic claims at
   400 live claims (keeping 100 slots in reserve for edits and explicit claims) and commits the
   claimed subset, renewals, releases, and baseline atomically in one transaction.
