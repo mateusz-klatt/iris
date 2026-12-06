@@ -221,10 +221,15 @@ func prepare(backup, scratch string) (string, error) {
 	if scratch == "" {
 		return "", errors.New("the scratch directory is not named")
 	}
+	// One absolute path names the copy for every reader and writer below. Under a symlinked
+	// working directory a relative one resolves one way through the operating system and
+	// another through filepath.Abs, which SQLite's URI uses. Abs fails only without a working
+	// directory, and then MkdirAll of the empty path fails too.
+	scratch, absErr := filepath.Abs(scratch)
 	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
 	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return "", err
 	}
 	raw, err := os.ReadFile(backup)
