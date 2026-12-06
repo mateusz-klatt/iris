@@ -136,18 +136,18 @@ describe("account browser API", () => {
     }
   });
 
-  it("preserves correspondence locale and uses the current revision and session CSRF for profile edits", async () => {
+  it("sends the named correspondence locale with the current revision and session CSRF", async () => {
     server.use(
       http.get("*/v1/ui/session", () => HttpResponse.json(session)),
       http.patch("*/v1/ui/profile", async ({ request }) => {
         expect(request.headers.get("X-Iris-CSRF")).toBe(session.csrf);
-        expect(await request.json()).toEqual({ edit_revision: 3, display_name: "New name", ui_locale: "de", correspondence_locale: "pl" });
-        return HttpResponse.json({ account: { ...session.account, display_name: "New name", ui_locale: "de", edit_revision: 4 } });
+        expect(await request.json()).toEqual({ edit_revision: 3, display_name: "New name", ui_locale: "de", correspondence_locale: "de" });
+        return HttpResponse.json({ account: { ...session.account, display_name: "New name", ui_locale: "de", correspondence_locale: "de", edit_revision: 4 } });
       }),
     );
     const controller = new AbortController();
     expect(await getSession(controller.signal)).toEqual(session);
-    expect(await updateProfile(session.account, "New name", "de")).toMatchObject({ display_name: "New name", ui_locale: "de", edit_revision: 4 });
+    expect(await updateProfile(session.account, "New name", "de", "de")).toMatchObject({ display_name: "New name", ui_locale: "de", correspondence_locale: "de", edit_revision: 4 });
   });
 
   it("ends the session only after successful logout or password change and clears its CSRF", async () => {

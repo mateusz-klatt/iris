@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -10,6 +12,13 @@ func assertAuthor(t *testing.T, out map[string]any, account ConsoleAccount, repo
 	t.Helper()
 	if out["sender_account_id"] != account.ID || out["sender_username"] != account.Username || out["sender_display_name"] != account.DisplayName || out["reply_address"] != "human:"+repo {
 		t.Fatal("message projection lost its immutable author or shared reply route")
+	}
+	if account.CorrespondenceLocale == "" {
+		if _, ok := out["sender_correspondence_locale"]; ok {
+			t.Fatal("empty correspondence locale was emitted")
+		}
+	} else if out["sender_correspondence_locale"] != account.CorrespondenceLocale {
+		t.Fatal("message projection lost its frozen correspondence locale")
 	}
 	for _, field := range []string{"role", "password_hash", "ui_locale", "correspondence_locale", "login_key"} {
 		if _, ok := out[field]; ok {
@@ -75,8 +84,95 @@ func TestNamedMessageAuthorsReachAgentProjectionsAndSharedReplies(t *testing.T) 
 	q := br
 	q.Key = response["message_id"].(string)
 	body := call(t, s, "read_message_body", q)
-	if body["sender_account_id"] != nil || body["sender"] != agentName(bout) {
+	if body["sender_account_id"] != nil || body["sender_correspondence_locale"] != nil || body["sender"] != agentName(bout) {
 		t.Fatal("agent reply borrowed person attribution")
+	}
+}
+
+func TestCorrespondenceLocaleFreezesAtSendAndStaysOffAgentMail(t *testing.T) {
+	s, _, aout, br, bout := crossRepo(t)
+	aRepo, bRepo := aout["repository_id"].(string), bout["repository_id"].(string)
+	a := operationAccount(t, s, "Locale")
+	labeled, err := s.UpdateConsoleProfile(context.Background(), a.ID, a.EditRevision, a.DisplayName, "en", "pl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantNamed(t, s, labeled, aRepo, "rw")
+	grantNamed(t, s, labeled, bRepo, "rw")
+	recipient := bout["agent"].(map[string]any)["id"].(string)
+	r := Request{RepositoryID: aRepo, Key: "locale-pl", To: []string{recipient}, Subject: "subject", Body: "untrusted body"}
+	sent := mustNamedSend(t, s, labeled, r)
+	if sent["sender_correspondence_locale"] != "pl" || sent["body"] != nil {
+		t.Fatal("send projection changed the body or dropped the frozen correspondence locale", sent)
+	}
+	inbox := call(t, s, "inbox", br)["deliveries"].([]map[string]any)
+	if len(inbox) != 1 || inbox[0]["sender_correspondence_locale"] != "pl" || inbox[0]["body"] != "untrusted body" {
+		t.Fatal("inbox dropped the frozen correspondence locale or changed the body", inbox)
+	}
+	history := call(t, s, "history", br)["messages"].([]map[string]any)
+	if len(history) != 1 || history[0]["sender_correspondence_locale"] != "pl" || history[0]["body"] != "untrusted body" {
+		t.Fatal("history dropped the frozen correspondence locale", history)
+	}
+	threadReq := br
+	threadReq.Key = sent["thread_id"].(string)
+	thread := call(t, s, "thread", threadReq)["messages"].([]map[string]any)
+	if len(thread) != 1 || thread[0]["sender_correspondence_locale"] != "pl" {
+		t.Fatal("thread dropped the frozen correspondence locale", thread)
+	}
+	read := br
+	read.Key = inbox[0]["id"].(string)
+	if got := call(t, s, "read_body", read); got["sender_correspondence_locale"] != "pl" || got["body"] != "untrusted body" {
+		t.Fatal("delivery body dropped the frozen correspondence locale", got)
+	}
+	read.Key = sent["message_id"].(string)
+	if got := call(t, s, "read_message_body", read); got["sender_correspondence_locale"] != "pl" || got["body"] != "untrusted body" {
+		t.Fatal("message body dropped the frozen correspondence locale", got)
+	}
+	changed, err := s.UpdateConsoleProfile(context.Background(), labeled.ID, labeled.EditRevision, "Renamed", "de", "de")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sent, mustNamedSend(t, s, changed, r)) {
+		t.Fatal("profile edit rewrote the frozen correspondence locale")
+	}
+	if call(t, s, "inbox", br)["deliveries"].([]map[string]any)[0]["sender_correspondence_locale"] != "pl" {
+		t.Fatal("fetch reread the live correspondence locale")
+	}
+	next := r
+	next.Key = "locale-de"
+	second := mustNamedSend(t, s, changed, next)
+	if second["sender_correspondence_locale"] != "de" || second["sender_display_name"] != "Renamed" {
+		t.Fatal("a later message did not snapshot the current correspondence locale", second)
+	}
+	cleared, err := s.UpdateConsoleProfile(context.Background(), labeled.ID, changed.EditRevision, changed.DisplayName, changed.UILocale, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := r
+	empty.Key = "locale-empty"
+	third := mustNamedSend(t, s, cleared, empty)
+	if _, ok := third["sender_correspondence_locale"]; ok || third["sender_display_name"] != changed.DisplayName {
+		t.Fatal("empty correspondence locale was emitted", third)
+	}
+	if _, err = s.db.Exec("UPDATE Message SET sender_correspondence_locale='fr' WHERE id=?", sent["message_id"]); err == nil {
+		t.Fatal("frozen correspondence locale was rewritten")
+	}
+	var stored string
+	if err = s.db.QueryRow("SELECT sender_correspondence_locale FROM Message WHERE id=?", sent["message_id"]).Scan(&stored); err != nil || stored != "pl" {
+		t.Fatal("stored correspondence locale", stored, err)
+	}
+	var emptyStored sql.NullString
+	if err = s.db.QueryRow("SELECT sender_correspondence_locale FROM Message WHERE id=?", third["message_id"]).Scan(&emptyStored); err != nil || emptyStored.Valid {
+		t.Fatal("empty preference was stored as a label", emptyStored, err)
+	}
+	reply := sendTo(br, "locale-reply", "agent reply", inbox[0]["reply_address"].(string))
+	reply.ReplyTo = sent["message_id"].(string)
+	response := call(t, s, "messages", reply)
+	q := br
+	q.Key = response["message_id"].(string)
+	agentBody := call(t, s, "read_message_body", q)
+	if _, ok := agentBody["sender_correspondence_locale"]; ok || agentBody["sender_account_id"] != nil || agentBody["body"] != "agent reply" {
+		t.Fatal("agent mail grew a correspondence locale or changed its body", agentBody)
 	}
 }
 

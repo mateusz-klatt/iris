@@ -37,6 +37,21 @@ describe("delivery problems", () => {
     await userEvent.click(within(panel).getByRole("heading", { name: "Delivery problems" }));
     expect(within(panel).getByText(`${displayName || "at-send-username"} via human`)).toBeVisible();
   });
+
+  it("shows a frozen correspondence language on a delivery and omits it when absent", async () => {
+    server.use(http.get("*/v1/ui/deliveries", () => HttpResponse.json({
+      ...problems,
+      messages: [
+        { ...problems.messages[0], sender_account_id: "ca_author", sender_username: "at-send-username", sender_display_name: "At-send display name", sender_correspondence_locale: "pl" },
+        { ...problems.messages[0], id: "ms_plain", sender_account_id: "ca_author", sender_username: "at-send-username", sender_display_name: "At-send display name" },
+      ],
+    })));
+    render(<DeliveryProblemsPanel repositoryId="rp_iris" revision={0} onOpenThread={() => {}} />);
+    const panel = await screen.findByRole("region", { name: "Delivery problems" });
+    await userEvent.click(within(panel).getByRole("heading", { name: "Delivery problems" }));
+    expect(within(panel).getByText("At-send display name via human (pl)")).toBeVisible();
+    expect(within(panel).getByText("At-send display name via human")).toBeVisible();
+  });
   it("names each recipient in trouble and why, states the thresholds, and offers no resend", async () => {
     const user = userEvent.setup({ delay: null });
     const seen: string[] = [];
