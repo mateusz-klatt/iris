@@ -862,8 +862,9 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		if r.Host != nil {
 			return r.Host(), nil
 		}
-		host, _ := os.Hostname()
-		return host, nil
+		// As binding.New does, a host name the system cannot give is an error, not an empty
+		// host: the run then fails open without registering under a host it cannot name.
+		return os.Hostname()
 	}
 	resolveHost := hostname
 	if hub, ok := r.Hub.(interface {

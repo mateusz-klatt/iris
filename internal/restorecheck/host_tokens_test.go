@@ -97,6 +97,10 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 			if tc.readinessFailed != (err != nil) || strings.Count(text, "FAIL") != map[bool]int{true: 1, false: 0}[tc.readinessFailed] {
 				t.Fatalf("only the readiness may fail: %v\n%s", err, text)
 			}
+			// Every refusal names the command that fixes it, a marked snapshot's included (#583).
+			if remedy := "Prepare the copy you restore with `iris admin mark-restored --require-host-tokens`, which revokes them."; tc.readinessFailed != strings.Contains(text, remedy) {
+				t.Fatalf("remedy named %v, want %v:\n%s", !tc.readinessFailed, tc.readinessFailed, text)
+			}
 			production, rehearsal, ok := strings.Cut(text, "== recovery rehearsal on the scratch copy\n")
 			if !ok || !strings.HasPrefix(production, "== production startup on the destination\n") || !strings.Contains(production, tc.ready) {
 				t.Fatalf("readiness is not reported first and apart:\n%s", text)
