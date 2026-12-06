@@ -282,6 +282,13 @@ const translation = {
     saved: "התווית והצליל נשמרו.",
     error: "לא ניתן היה לשמור את התווית והצליל.",
   },
+  arrival: {
+    one: "{{sender}} כתב",
+    many: "{{sender}} כתב, {{count}} חדשות",
+    open: "פתח את השיחה",
+    unnamed: "הגיע דואר חדש",
+    unnamedMany: "{{count}} הודעות חדשות",
+  },
 } satisfies TranslationResource;
 
 export default translation;

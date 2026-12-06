@@ -282,6 +282,13 @@ const translation = {
     saved: "Etiketa dhe toni u ruajtën.",
     error: "Etiketa dhe toni nuk u ruajtën.",
   },
+  arrival: {
+    one: "{{sender}} shkroi",
+    many: "{{sender}} shkroi, {{count}} të reja",
+    open: "Hap bisedën",
+    unnamed: "Erdhi postë e re",
+    unnamedMany: "{{count}} mesazhe të reja",
+  },
 } satisfies TranslationResource;
 
 export default translation;

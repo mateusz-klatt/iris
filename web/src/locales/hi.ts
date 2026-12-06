@@ -282,6 +282,13 @@ const translation = {
     saved: "लेबल और स्वर सहेज लिए गए।",
     error: "लेबल और स्वर सहेजे नहीं जा सके।",
   },
+  arrival: {
+    one: "{{sender}} ने लिखा",
+    many: "{{sender}} ने लिखा, {{count}} नए",
+    open: "बातचीत खोलें",
+    unnamed: "नया पत्र आया",
+    unnamedMany: "{{count}} नए संदेश",
+  },
 } satisfies TranslationResource;
 
 export default translation;

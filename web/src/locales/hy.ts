@@ -282,6 +282,13 @@ const translation = {
     saved: "Պիտակն ու տոնը պահվեցին։",
     error: "Պիտակն ու տոնը չհաջողվեց պահել։",
   },
+  arrival: {
+    one: "{{sender}} գրեց",
+    many: "{{sender}} գրեց, {{count}} նոր",
+    open: "Բացել զրույցը",
+    unnamed: "Նոր նամակ եկավ",
+    unnamedMany: "{{count}} նոր հաղորդագրություն",
+  },
 } satisfies TranslationResource;
 
 export default translation;

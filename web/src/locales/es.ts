@@ -282,6 +282,13 @@ const translation = {
     saved: "Etiqueta y tono guardados.",
     error: "No se pudo guardar la etiqueta y el tono.",
   },
+  arrival: {
+    one: "{{sender}} escribió",
+    many: "{{sender}} escribió, {{count}} nuevos",
+    open: "Abrir la conversación",
+    unnamed: "Llegó correo nuevo",
+    unnamedMany: "{{count}} mensajes nuevos",
+  },
 } satisfies TranslationResource;
 
 export default translation;

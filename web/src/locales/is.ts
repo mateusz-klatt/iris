@@ -282,6 +282,13 @@ const translation = {
     saved: "Merki og tónn vistuð.",
     error: "Ekki tókst að vista merki og tón.",
   },
+  arrival: {
+    one: "{{sender}} skrifaði",
+    many: "{{sender}} skrifaði, {{count}} ný",
+    open: "Opna samtalið",
+    unnamed: "Nýr póstur barst",
+    unnamedMany: "{{count}} ný skilaboð",
+  },
 } satisfies TranslationResource;
 
 export default translation;

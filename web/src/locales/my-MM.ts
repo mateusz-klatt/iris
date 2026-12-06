@@ -282,6 +282,13 @@ const translation = {
     saved: "အညွှန်းနှင့် အသံကို သိမ်းပြီးပါပြီ။",
     error: "အညွှန်းနှင့် အသံကို သိမ်း၍ မရပါ။",
   },
+  arrival: {
+    one: "{{sender}} ရေးခဲ့သည်",
+    many: "{{sender}} ရေးခဲ့သည်၊ အသစ် {{count}}",
+    open: "စကားပြောကို ဖွင့်ရန်",
+    unnamed: "စာအသစ် ရောက်လာသည်",
+    unnamedMany: "မက်ဆေ့အသစ် {{count}}",
+  },
 } satisfies TranslationResource;
 
 export default translation;

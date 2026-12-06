@@ -282,6 +282,13 @@ const translation = {
     saved: "Etikett och ton sparades.",
     error: "Etiketten och tonen kunde inte sparas.",
   },
+  arrival: {
+    one: "{{sender}} skrev",
+    many: "{{sender}} skrev, {{count}} nya",
+    open: "Öppna samtalet",
+    unnamed: "Ny post har kommit",
+    unnamedMany: "{{count}} nya meddelanden",
+  },
 } satisfies TranslationResource;
 
 export default translation;

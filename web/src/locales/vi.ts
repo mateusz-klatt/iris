@@ -282,6 +282,13 @@ const translation = {
     saved: "Đã lưu nhãn và âm sắc.",
     error: "Không lưu được nhãn và âm sắc.",
   },
+  arrival: {
+    one: "{{sender}} đã viết",
+    many: "{{sender}} đã viết, {{count}} thư mới",
+    open: "Mở cuộc trò chuyện",
+    unnamed: "Có thư mới",
+    unnamedMany: "{{count}} tin nhắn mới",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -282,6 +282,13 @@ const translation = {
     saved: "Label dan nada disimpan.",
     error: "Label dan nada tidak dapat disimpan.",
   },
+  arrival: {
+    one: "{{sender}} menulis",
+    many: "{{sender}} menulis, {{count}} baru",
+    open: "Buka percakapan",
+    unnamed: "Surat baru tiba",
+    unnamedMany: "{{count}} pesan baru",
+  },
 } satisfies TranslationResource;
 
 export default translation;

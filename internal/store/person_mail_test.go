@@ -1,0 +1,54 @@
+package store
+
+import (
+	"testing"
+	"time"
+)
+
+func TestNewestPersonMailShowsTheCurrentLabelOnlyInsideTheRecipientRepository(t *testing.T) {
+	s, irisAgent, irisOut, sampleAgent, sampleOut := crossRepo(t)
+	if _, ok := call(t, s, "ui_overview", Request{})["newest_mail"]; ok {
+		t.Fatal("an empty mailbox named a newest message")
+	}
+	label, tone := "Zebra", "bell"
+	irisAgent.Label, irisAgent.Tone = &label, &tone
+	call(t, s, "agent_presence", irisAgent)
+	same := call(t, s, "messages", sendTo(irisAgent, "same", "for you", "human"))
+	mail := call(t, s, "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if mail["thread_id"] != same["thread_id"] || mail["sender"] != agentName(irisOut) || mail["label"] != "Zebra" || mail["tone"] != "bell" || len(mail) != 4 {
+		t.Fatalf("newest mail: %v", mail)
+	}
+	cleared := ""
+	irisAgent.Tone = &cleared
+	call(t, s, "agent_presence", irisAgent)
+	mail = call(t, s, "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if _, ok := mail["tone"]; ok || mail["label"] != "Zebra" {
+		t.Fatalf("cleared tone stayed on the message: %v", mail)
+	}
+
+	hidden, knock := "HiddenSample", "knock"
+	sampleAgent.Label, sampleAgent.Tone = &hidden, &knock
+	call(t, s, "agent_presence", sampleAgent)
+	irisRepo := irisOut["repository_id"].(string)
+	sampleRepo := sampleOut["repository_id"].(string)
+	call(t, s, "messages", sendTo(sampleAgent, "sample-box", "in sample", "human"))
+	s.clock.(*fakeClock).advance(time.Second)
+	cross := call(t, s, "messages", sendTo(sampleAgent, "cross", "across", "human:"+irisRepo))
+	mail = call(t, s, "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if mail["thread_id"] != cross["thread_id"] || mail["sender"] != agentName(sampleOut) || len(mail) != 2 {
+		t.Fatalf("cross-repository mail kept a label: %v", mail)
+	}
+
+	irisReader := createTestConsoleAccount(t, s, "Iris reader", "member")
+	giveReadGrant(t, s, irisReader, irisRepo, "ro")
+	seen := accountRead(t, s, readConsolePrincipal(t, s, irisReader), "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if seen["thread_id"] != cross["thread_id"] || seen["sender"] != agentName(sampleOut) || len(seen) != 2 {
+		t.Fatalf("member saw a label from a repository they cannot read: %v", seen)
+	}
+	sampleReader := createTestConsoleAccount(t, s, "Sample reader", "member")
+	giveReadGrant(t, s, sampleReader, sampleRepo, "ro")
+	own := accountRead(t, s, readConsolePrincipal(t, s, sampleReader), "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if own["sender"] != agentName(sampleOut) || own["label"] != "HiddenSample" || own["tone"] != "knock" {
+		t.Fatalf("member missed the label in a repository they can read: %v", own)
+	}
+}

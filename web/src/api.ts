@@ -60,11 +60,22 @@ export interface Claim {
   effective_scope?: string;
 }
 
+/** The newest unread message addressed to the person. Absent when there is none. */
+export interface NewestMail {
+  thread_id: string;
+  sender: string;
+  /** Current console label. Omitted when empty or the envelope crosses repositories. */
+  label?: string;
+  /** Chosen tone. Omitted when empty or the envelope crosses repositories. */
+  tone?: string;
+}
+
 export interface Overview {
   repositories: Repository[];
   agents: Agent[];
   claims: Claim[];
   human_unread: number;
+  newest_mail?: NewestMail;
 }
 
 export interface ThreadSummary {

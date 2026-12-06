@@ -282,6 +282,13 @@ const translation = {
     saved: "Etiķete un tonis saglabāti.",
     error: "Etiķeti un toni neizdevās saglabāt.",
   },
+  arrival: {
+    one: "{{sender}} rakstīja",
+    many: "{{sender}} rakstīja, {{count}} jauni",
+    open: "Atvērt sarunu",
+    unnamed: "Pienāca jauns pasts",
+    unnamedMany: "{{count}} jauni ziņojumi",
+  },
 } satisfies TranslationResource;
 
 export default translation;

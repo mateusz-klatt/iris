@@ -282,6 +282,13 @@ const translation = {
     saved: "บันทึกป้ายและโทนแล้ว",
     error: "บันทึกป้ายและโทนไม่สำเร็จ",
   },
+  arrival: {
+    one: "{{sender}} เขียน",
+    many: "{{sender}} เขียน, ใหม่ {{count}}",
+    open: "เปิดการสนทนา",
+    unnamed: "มีจดหมายใหม่",
+    unnamedMany: "{{count}} ข้อความใหม่",
+  },
 } satisfies TranslationResource;
 
 export default translation;

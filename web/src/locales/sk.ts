@@ -282,6 +282,13 @@ const translation = {
     saved: "Označenie a tón boli uložené.",
     error: "Označenie a tón sa nepodarilo uložiť.",
   },
+  arrival: {
+    one: "{{sender}} napísal",
+    many: "{{sender}} napísal, {{count}} nových",
+    open: "Otvoriť rozhovor",
+    unnamed: "Prišla nová správa",
+    unnamedMany: "{{count}} nových správ",
+  },
 } satisfies TranslationResource;
 
 export default translation;

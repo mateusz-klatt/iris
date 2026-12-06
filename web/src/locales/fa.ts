@@ -282,6 +282,13 @@ const translation = {
     saved: "برچسب و نوا ذخیره شد.",
     error: "برچسب و نوا ذخیره نشد.",
   },
+  arrival: {
+    one: "{{sender}} نوشت",
+    many: "{{sender}} نوشت، {{count}} تازه",
+    open: "گفتگو را باز کن",
+    unnamed: "نامهٔ تازه‌ای رسید",
+    unnamedMany: "{{count}} پیام تازه",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -50,6 +50,7 @@ import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
 import { withAgentLabel } from "./agentLabel";
+import { mailArrivalMessage, mailArrivalSender, mailArrivalTone } from "./mailArrival";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -414,6 +415,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [soundOn, setSoundOn] = useState(false);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [arrival, setArrival] = useState<{ sender: string; count: number; threadId?: string } | null>(null);
   const [doctor, setDoctor] = useState<DoctorReports | null>(null);
   const [revision, setRevision] = useState(0);
   const [threadRevision, setThreadRevision] = useState(0);
@@ -543,9 +545,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return;
     }
     const previous = Number(document.body.dataset.humanUnread ?? "-1");
-    if (previous >= 0 && overview.human_unread > previous) {
+    const arrived = previous >= 0 ? overview.human_unread - previous : 0;
+    if (arrived > 0) {
+      setArrival({
+        sender: mailArrivalSender(overview.newest_mail),
+        count: arrived,
+        threadId: overview.newest_mail?.thread_id,
+      });
       try {
-        playNotificationTone();
+        playNotificationTone(mailArrivalTone(overview.newest_mail, overview.agents));
       } catch {
         // A missing audio device never blocks the refresh.
       }
@@ -723,6 +731,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   }, [member]);
 
+  // Mail for the person refetches the overview only. It does not cancel a full
+  // reload, and a failure leaves the console where it is.
+  const reloadOverview = useCallback(async () => {
+    const generation = overviewRequest.current;
+    try {
+      const nextOverview = await getOverview();
+      if (generation !== overviewRequest.current) {
+        return;
+      }
+      setOverview(nextOverview);
+    } catch {
+      // The ping is a hint. The next changed frame still reloads the console.
+    }
+  }, []);
+
   useLayoutEffect(() => {
     // Publish the reader only after React commits its DOM. Promise callbacks may
     // enqueue several snapshots together; none can acknowledge an unrendered one.
@@ -886,7 +909,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // paint and initial view latch succeed; follow-up polling and fallback remain paused until visible.
     runRefresh(false, false);
     const stop = connect((frame: WatchFrame) => {
-      if (frame.kind.length === 0) {
+      // Mail for the person refetches the overview immediately, even while hidden.
+      // A kind this script does not know is ignored. An empty kind is one of those.
+      if (frame.kind === "person_mail") {
+        void reloadOverview();
+        return;
+      }
+      if (frame.kind !== "changed") {
         return;
       }
       if (hidden || running) {
@@ -918,7 +947,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stop();
     };
-  }, [connect, flushRead, reload, refreshGap, revision, onUnauthorized]);
+  }, [connect, flushRead, reload, reloadOverview, refreshGap, revision, onUnauthorized]);
 
   useEffect(() => {
     if (phase !== "ready") {
@@ -1353,6 +1382,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           </aside>
         ) : null}
       <main id="content" tabIndex={-1} className="content console-content" data-view={activeView}>
+        {arrival === null ? null : (
+          <div role="status" aria-live="polite">
+            <p>{mailArrivalMessage(arrival.sender, arrival.count, t)}</p>
+            {arrival.threadId ? <button type="button" onClick={(event) => openThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+          </div>
+        )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
         {phase === "error" ? (
           <div className="state-panel state-error" role="alert">

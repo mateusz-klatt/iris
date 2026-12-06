@@ -282,6 +282,13 @@ const translation = {
     saved: "Oznaka i ton su spremljeni.",
     error: "Oznaku i ton nije bilo moguće spremiti.",
   },
+  arrival: {
+    one: "{{sender}} je napisao",
+    many: "{{sender}} je napisao, {{count}} novih",
+    open: "Otvori razgovor",
+    unnamed: "Stigla je nova pošta",
+    unnamedMany: "{{count}} novih poruka",
+  },
 } satisfies TranslationResource;
 
 export default translation;

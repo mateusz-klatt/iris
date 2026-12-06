@@ -282,6 +282,13 @@ const translation = {
     saved: "Nimike ja sävel tallennettiin.",
     error: "Nimikettä ja säveltä ei voitu tallentaa.",
   },
+  arrival: {
+    one: "{{sender}} kirjoitti",
+    many: "{{sender}} kirjoitti, {{count}} uutta",
+    open: "Avaa keskustelu",
+    unnamed: "Uutta postia saapui",
+    unnamedMany: "{{count}} uutta viestiä",
+  },
 } satisfies TranslationResource;
 
 export default translation;

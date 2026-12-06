@@ -282,6 +282,13 @@ const translation = {
     saved: "Lebo na toni zimehifadhiwa.",
     error: "Lebo na toni hazikuweza kuhifadhiwa.",
   },
+  arrival: {
+    one: "{{sender}} aliandika",
+    many: "{{sender}} aliandika, {{count}} mpya",
+    open: "Fungua mazungumzo",
+    unnamed: "Barua mpya imefika",
+    unnamedMany: "Ujumbe {{count}} mpya",
+  },
 } satisfies TranslationResource;
 
 export default translation;

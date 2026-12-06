@@ -282,6 +282,13 @@ const translation = {
     saved: "Etiket ve ton kaydedildi.",
     error: "Etiket ve ton kaydedilemedi.",
   },
+  arrival: {
+    one: "{{sender}} yazdı",
+    many: "{{sender}} yazdı, {{count}} yeni",
+    open: "Konuşmayı aç",
+    unnamed: "Yeni posta geldi",
+    unnamedMany: "{{count}} yeni ileti",
+  },
 } satisfies TranslationResource;
 
 export default translation;

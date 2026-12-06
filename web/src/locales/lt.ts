@@ -282,6 +282,13 @@ const translation = {
     saved: "Etiketė ir tonas įrašyti.",
     error: "Etiketės ir tono įrašyti nepavyko.",
   },
+  arrival: {
+    one: "{{sender}} parašė",
+    many: "{{sender}} parašė, {{count}} nauji",
+    open: "Atidaryti pokalbį",
+    unnamed: "Atėjo naujas laiškas",
+    unnamedMany: "{{count}} naujos žinutės",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -282,6 +282,13 @@ const translation = {
     saved: "Мітку й тон збережено.",
     error: "Не вдалося зберегти мітку й тон.",
   },
+  arrival: {
+    one: "{{sender}} написав",
+    many: "{{sender}} написав, {{count}} нових",
+    open: "Відкрити розмову",
+    unnamed: "Надійшла нова пошта",
+    unnamedMany: "{{count}} нових повідомлень",
+  },
 } satisfies TranslationResource;
 
 export default translation;

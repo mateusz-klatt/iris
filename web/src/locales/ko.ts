@@ -282,6 +282,13 @@ const translation = {
     saved: "라벨과 음색을 저장했습니다.",
     error: "라벨과 음색을 저장하지 못했습니다.",
   },
+  arrival: {
+    one: "{{sender}}이 썼습니다",
+    many: "{{sender}}이 썼습니다. 새 항목 {{count}}개",
+    open: "대화 열기",
+    unnamed: "새 편지가 도착했습니다",
+    unnamedMany: "새 메시지 {{count}}개",
+  },
 } satisfies TranslationResource;
 
 export default translation;

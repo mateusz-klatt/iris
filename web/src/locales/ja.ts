@@ -282,6 +282,13 @@ const translation = {
     saved: "ラベルと音色を保存しました。",
     error: "ラベルと音色を保存できませんでした。",
   },
+  arrival: {
+    one: "{{sender}} が書きました",
+    many: "{{sender}} が書きました。新しいものが {{count}} 件",
+    open: "会話を開く",
+    unnamed: "新しいメールが届きました",
+    unnamedMany: "新しいメッセージが {{count}} 件",
+  },
 } satisfies TranslationResource;
 
 export default translation;

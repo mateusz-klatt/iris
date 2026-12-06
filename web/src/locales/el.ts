@@ -282,6 +282,13 @@ const translation = {
     saved: "Η ετικέτα και ο τόνος αποθηκεύτηκαν.",
     error: "Δεν ήταν δυνατή η αποθήκευση της ετικέτας και του τόνου.",
   },
+  arrival: {
+    one: "Ο {{sender}} έγραψε",
+    many: "Ο {{sender}} έγραψε, {{count}} νέα",
+    open: "Άνοιγμα της συνομιλίας",
+    unnamed: "Έφτασε νέο μήνυμα",
+    unnamedMany: "{{count}} νέα μηνύματα",
+  },
 } satisfies TranslationResource;
 
 export default translation;

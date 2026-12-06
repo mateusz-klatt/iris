@@ -350,8 +350,40 @@ func (t *transaction) overview() (map[string]any, error) {
 		return nil, err
 	}
 	var unread int
-	err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread)
-	return map[string]any{"repositories": repos, "agents": agents, "claims": claims, "human_unread": unread}, err
+	if err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread); err != nil {
+		return nil, err
+	}
+	out := map[string]any{"repositories": repos, "agents": agents, "claims": claims, "human_unread": unread}
+	// The person's newest unread mail. A cross-repository envelope keeps the
+	// sender's hub name and omits the label and tone (ADR 043).
+	humanScope, humanArgs := t.repositoryVisibleSQL("human.repository_id")
+	mail, err := t.newestPersonMail(humanScope, humanArgs)
+	if err != nil {
+		return nil, err
+	}
+	if mail != nil {
+		out["newest_mail"] = mail
+	}
+	return out, nil
+}
+
+// newestPersonMailSQL is one unacked delivery to a human agent in a repository
+// the account may read. The caller appends that scope, then the order and limit.
+const newestPersonMailSQL = `SELECT m.thread_id AS thread_id,` + mailAgentLabel + `,CASE WHEN a.repository_id=human.repository_id THEN a.label ELSE '' END,CASE WHEN a.repository_id=human.repository_id THEN a.tone ELSE '' END FROM Delivery d JOIN Agent human ON human.id=d.recipient_agent_id JOIN Message m ON m.id=d.message_id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE human.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
+
+func (t *transaction) newestPersonMail(scope string, args []any) (map[string]any, error) {
+	var threadID, sender, label, tone string
+	err := t.row(newestPersonMailSQL+scope+" ORDER BY m.created_ms DESC, d.id DESC LIMIT 1", args...).Scan(&threadID, &sender, &label, &tone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	mail := map[string]any{"thread_id": threadID, "sender": sender}
+	putText(mail, "label", label)
+	putText(mail, "tone", tone)
+	return mail, nil
 }
 
 // visibleIn is the condition for a message, under alias, to show in repository repo

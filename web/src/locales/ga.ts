@@ -282,6 +282,13 @@ const translation = {
     saved: "Sábháladh an lipéad agus an ton.",
     error: "Níorbh fhéidir an lipéad agus an ton a shábháil.",
   },
+  arrival: {
+    one: "Scríobh {{sender}}",
+    many: "Scríobh {{sender}}, {{count}} nua",
+    open: "Oscail an comhrá",
+    unnamed: "Tháinig post nua",
+    unnamedMany: "{{count}} teachtaireacht nua",
+  },
 } satisfies TranslationResource;
 
 export default translation;

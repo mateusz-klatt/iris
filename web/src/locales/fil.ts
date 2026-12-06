@@ -282,6 +282,13 @@ const translation = {
     saved: "Na-save ang etiketa at tono.",
     error: "Hindi na-save ang etiketa at tono.",
   },
+  arrival: {
+    one: "Sumulat si {{sender}}",
+    many: "Sumulat si {{sender}}, {{count}} bago",
+    open: "Buksan ang usapan",
+    unnamed: "May dumating na bagong sulat",
+    unnamedMany: "{{count}} bagong mensahe",
+  },
 } satisfies TranslationResource;
 
 export default translation;

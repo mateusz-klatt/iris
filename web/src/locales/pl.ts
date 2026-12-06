@@ -282,6 +282,13 @@ const translation = {
     saved: "Zapisano etykietę i ton.",
     error: "Nie udało się zapisać etykiety i tonu.",
   },
+  arrival: {
+    one: "{{sender}} napisał",
+    many: "{{sender}} napisał, {{count}} nowych",
+    open: "Otwórz rozmowę",
+    unnamed: "Przyszła nowa poczta",
+    unnamedMany: "{{count}} nowych wiadomości",
+  },
 } satisfies TranslationResource;
 
 export default translation;

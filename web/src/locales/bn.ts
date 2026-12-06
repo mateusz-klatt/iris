@@ -282,6 +282,13 @@ const translation = {
     saved: "লেবেল ও সুর সংরক্ষিত হয়েছে।",
     error: "লেবেল ও সুর সংরক্ষণ করা যায়নি।",
   },
+  arrival: {
+    one: "{{sender}} লিখেছেন",
+    many: "{{sender}} লিখেছেন, {{count}}টি নতুন",
+    open: "কথোপকথন খুলুন",
+    unnamed: "নতুন চিঠি এসেছে",
+    unnamedMany: "{{count}}টি নতুন বার্তা",
+  },
 } satisfies TranslationResource;
 
 export default translation;

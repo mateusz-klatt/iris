@@ -994,6 +994,13 @@ operator may call it. A member sees a label only for an agent in a repository th
 account may read. The message list shows the sender's current label as `sender_label`,
 not a copy taken when the message was sent.
 
+When the account has unread mail, the overview also carries `newest_mail`: the newest
+unread message addressed to the person, with `thread_id` and `sender` (the hub name).
+`label` and `tone` are included only when they have a value and the sender's agent is
+in the same repository as that person's mailbox. A cross-repository envelope has the
+thread id and the sender's hub name alone. Each field is absent when it has no value,
+and `newest_mail` itself is absent when nothing is unread. An older console ignores it.
+
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
 the fields described under `GET /v1/claims`. The console shows the policy and each claim's
@@ -1135,11 +1142,17 @@ refuses it. `last_hook_at` is when that client's hooks on the doctor's host last
 and empty when they never did or the hub cannot say. Before the first report, `hosts` is empty. `expires_at` on a claim is null when it has no expiry.
 
 `GET /v1/ui/watch` upgrades to a WebSocket, with frames `{"cursor":124,"kind":"changed"}`. Frames
-carry no content. A frame means that something the account can read changed: mail, claims,
+carry no content. A `changed` frame means that something the account can read changed: mail, claims,
 repositories, accounts, host reports, or a session that started, ended or changed its branch or
 state. A session's presence time alone sends none, so an agent's `last_seen` in the overview is as
-of the last refetch. The UI refetches on a frame, one refetch at a time. Frames that arrive during
-one ask for a single more, which starts when it ends and no sooner than two seconds after it began.
+of the last refetch. The UI refetches on a `changed` frame, one refetch at a time. Frames that arrive during
+one ask for a single more, which starts when it ends and no sooner than ten seconds after it began.
+A `person_mail` frame means only that mail addressed to the person changed. Its cursor is that
+counter, not the revision, and it carries no message. The console refetches the overview alone for
+it, including while the tab is hidden, and does not wait for the ten-second gap. The full refetch
+still waits until the tab is visible. This console ignores a frame kind it does not know. A tab
+still running the previous script treats every non-empty kind as `changed`. Hidden-tab audio is
+best effort: a browser may throttle or drop it. Nothing here says when a tone is heard.
 
 ## Cooperative Git and shell checks
 

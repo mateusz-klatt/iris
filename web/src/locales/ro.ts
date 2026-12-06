@@ -282,6 +282,13 @@ const translation = {
     saved: "Eticheta și tonul au fost salvate.",
     error: "Eticheta și tonul nu au putut fi salvate.",
   },
+  arrival: {
+    one: "{{sender}} a scris",
+    many: "{{sender}} a scris, {{count}} noi",
+    open: "Deschide conversația",
+    unnamed: "A sosit poștă nouă",
+    unnamedMany: "{{count}} mesaje noi",
+  },
 } satisfies TranslationResource;
 
 export default translation;

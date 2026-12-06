@@ -282,6 +282,13 @@ const translation = {
     saved: "已儲存標籤與音色。",
     error: "無法儲存標籤與音色。",
   },
+  arrival: {
+    one: "{{sender}} 寫了",
+    many: "{{sender}} 寫了，{{count}} 則新的",
+    open: "打開對話",
+    unnamed: "有新郵件",
+    unnamedMany: "{{count}} 則新訊息",
+  },
 } satisfies TranslationResource;
 
 export default translation;

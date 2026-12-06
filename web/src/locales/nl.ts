@@ -282,6 +282,13 @@ const translation = {
     saved: "Label en toon opgeslagen.",
     error: "Het label en de toon konden niet worden opgeslagen.",
   },
+  arrival: {
+    one: "{{sender}} schreef",
+    many: "{{sender}} schreef, {{count}} nieuwe",
+    open: "Gesprek openen",
+    unnamed: "Er is nieuwe post",
+    unnamedMany: "{{count}} nieuwe berichten",
+  },
 } satisfies TranslationResource;
 
 export default translation;

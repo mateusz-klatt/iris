@@ -282,6 +282,13 @@ const translation = {
     saved: "حُفظت التسمية والنغمة.",
     error: "تعذر حفظ التسمية والنغمة.",
   },
+  arrival: {
+    one: "{{sender}} كتب",
+    many: "{{sender}} كتب، {{count}} جديدة",
+    open: "افتح المحادثة",
+    unnamed: "وصلت رسالة جديدة",
+    unnamedMany: "{{count}} رسائل جديدة",
+  },
 } satisfies TranslationResource;
 
 export default translation;
