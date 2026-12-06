@@ -81,7 +81,7 @@ func runMCP(args []string) error {
 	}).Load()
 	resolver := binding.New(&hubclient.Client{Config: config}, *client)
 	resolver.Ancestor = mcpAncestor(*client)
-	resolver.Getenv = mcpSessionEnv(*client, resolver.Getenv, resolver.Ancestor)
+	resolver.Getenv = mcpSessionEnv(*client, resolver.Getenv, resolver.Ancestor, config.TokenFile)
 	resolver.SuccessionEnabled = config.SuccessionEnabledContext
 	resolver.ParentAlive = parent.Alive
 	// What a tool call's ids show goes to the log doctor reads, within a hook's small budget.
@@ -129,12 +129,26 @@ func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions)
 // MCP servers without GROK_SESSION_ID (#579, #589), and the hub matches a client process alone
 // only for a process known to host one session, which Grok's is not. The SessionStart hook writes
 // the id beside the token, keyed by the grok process's pid and start time, as it does for
-// iris watch; the server reads it when the variable is empty. It binds only after that hook ran
-// under the same token directory: a server whose hooks did not run, or ran under another token,
-// still has no session id and asks for the execution handle.
-func mcpSessionEnv(client string, getenv func(string) string, ancestor func() (proc.Ancestor, error)) func(string) string {
+// iris watch; the server reads it when the variable is empty. The file is looked for beside the
+// token this server resolved, so --token-file moves it with the token. It binds only after a hook
+// ran under the same token directory: a server whose hooks did not run, or ran under another
+// token, still has no session id and asks for the execution handle. One grok process is assumed
+// to host one top-level session at a time; a later SessionStart replaces the file.
+func mcpSessionEnv(client string, getenv func(string) string, ancestor func() (proc.Ancestor, error), tokenFile string) func(string) string {
 	if hook.Canonical(client) != hook.ClientGrok {
 		return getenv
 	}
-	return hook.GrokSessionEnv(getenv, ancestor)
+	beside := func(key string) string {
+		if key == "IRIS_TOKEN_FILE" && tokenFile != "" {
+			return tokenFile
+		}
+		return getenv(key)
+	}
+	session := hook.GrokSessionEnv(beside, ancestor)
+	return func(key string) string {
+		if key == "GROK_SESSION_ID" {
+			return session(key)
+		}
+		return getenv(key)
+	}
 }

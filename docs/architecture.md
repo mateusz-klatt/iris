@@ -574,7 +574,9 @@ accepts a top-level SessionStart, the hook stores the session id beside that gro
 pid and start time, and `iris watch --client grok` reads the file when the variable is empty.
 `iris mcp --client grok` reads it the same way: Grok Build 2.0 starts MCP servers without the
 variable (#589), and rung 3 does not apply to a grok process, which is not known to host one
-session. The file binds the server only after a hook ran under the same token directory.
+session. The server looks for the file beside the token it resolved, so `--token-file` moves it
+with the token, and binds only after a hook ran under that token directory. One grok process is
+assumed to host one top-level session at a time: a later SessionStart replaces the file.
 Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
