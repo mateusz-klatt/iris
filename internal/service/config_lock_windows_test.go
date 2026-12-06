@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,13 @@ func TestLockConfigurationRefusesALinkedLockOnWindows(t *testing.T) {
 	}
 	if _, err := os.Lstat(target); !os.IsNotExist(err) {
 		t.Fatalf("the link target was created: %v", err)
+	}
+}
+
+// A device, such as NUL, opens but is not a regular file, so it is refused as settings on any
+// account, with or without the right to create symbolic links.
+func TestReadConfigurationRefusesADevice(t *testing.T) {
+	if raw, err := ReadConfiguration("NUL"); err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("read %q from a device: %v", raw, err)
 	}
 }
