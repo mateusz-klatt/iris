@@ -189,5 +189,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 35 {
+		if _, err := t.exec(correspondenceLabelSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

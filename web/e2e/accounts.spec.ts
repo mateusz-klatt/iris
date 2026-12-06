@@ -189,7 +189,7 @@ test("profile conflicts refresh facts, preserve correspondence locale and save U
   await page.goto("/");
   await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
-  await expect(page.getByLabel("Correspondence language")).toHaveCount(0);
+  await expect(page.getByLabel("Correspondence language")).toHaveValue("pl");
   const display = page.getByLabel("Display name", { exact: true });
   state.conflictProfile = true;
   await display.fill("First edit");
@@ -422,7 +422,7 @@ test("a profile response arriving after logout cannot restore the prior account"
   await expect(page.getByRole("heading", { name: "Sign in to Iris" })).toBeVisible();
 });
 
-test("account language overrides browser storage and preserves the hidden correspondence preference", async ({ page }) => {
+test("account language overrides browser storage and preserves the correspondence language", async ({ page }) => {
   const state = await installAccounts(page);
   await page.addInitScript(() => localStorage.setItem("iris.uiLocale", "de"));
   await page.goto("/");
