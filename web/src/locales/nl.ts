@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Geen gesprekken in deze weergave.",
     olderThreads: "Oudere gesprekken",
     unread: "{{count}} ongelezen",
+    markAsRead: "Markeren als gelezen",
+    markingRead: "Markeren als gelezen…",
     back: "Terug naar gesprekken",
     compose: "Nieuw bericht",
     detail: "Details",

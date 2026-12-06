@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Aucun fil dans cette vue.",
     olderThreads: "Fils plus anciens",
     unread: "Non lus : {{count}}",
+    markAsRead: "Marquer comme lu",
+    markingRead: "Marquage comme lu…",
     back: "Retour aux fils",
     compose: "Nouveau message",
     detail: "Détail",

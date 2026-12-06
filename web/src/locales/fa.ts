@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "در این نما رشته‌ای نیست.",
     olderThreads: "رشته‌های قدیمی‌تر",
     unread: "{{count}} خوانده‌نشده",
+    markAsRead: "علامت‌گذاری به‌عنوان خوانده‌شده",
+    markingRead: "در حال علامت‌گذاری به‌عنوان خوانده‌شده…",
     back: "بازگشت به رشته‌ها",
     compose: "پیام تازه",
     detail: "جزئیات",

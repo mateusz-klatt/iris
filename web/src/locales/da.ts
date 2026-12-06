@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Ingen tråde i denne visning.",
     olderThreads: "Ældre tråde",
     unread: "Ulæste: {{count}}",
+    markAsRead: "Marker som læst",
+    markingRead: "Markerer som læst…",
     back: "Tilbage til tråde",
     compose: "Ny besked",
     detail: "Detaljer",

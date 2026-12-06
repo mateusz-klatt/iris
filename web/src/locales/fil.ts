@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Walang thread sa view na ito.",
     olderThreads: "Mas lumang mga thread",
     unread: "{{count}} hindi pa nababasa",
+    markAsRead: "Markahan bilang nabasa",
+    markingRead: "Minamarkahan bilang nabasa…",
     back: "Bumalik sa mga thread",
     compose: "Bagong mensahe",
     detail: "Detalye",

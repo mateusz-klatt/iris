@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Hakuna mazungumzo katika mwonekano huu.",
     olderThreads: "Mazungumzo ya zamani zaidi",
     unread: "Zisizosomwa: {{count}}",
+    markAsRead: "Weka alama kuwa imesomwa",
+    markingRead: "Inaweka alama kuwa imesomwa…",
     back: "Rudi kwenye mazungumzo",
     compose: "Ujumbe mpya",
     detail: "Maelezo",

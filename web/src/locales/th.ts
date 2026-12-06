@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "ไม่มีเธรดในมุมมองนี้",
     olderThreads: "เธรดที่เก่ากว่า",
     unread: "ยังไม่ได้อ่าน {{count}} รายการ",
+    markAsRead: "ทำเครื่องหมายว่าอ่านแล้ว",
+    markingRead: "กำลังทำเครื่องหมายว่าอ่านแล้ว…",
     back: "กลับไปที่เธรด",
     compose: "ข้อความใหม่",
     detail: "รายละเอียด",

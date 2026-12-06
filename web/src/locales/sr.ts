@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "У овом приказу нема нити.",
     olderThreads: "Старије нити",
     unread: "Непрочитано: {{count}}",
+    markAsRead: "Означи као прочитано",
+    markingRead: "Означавање као прочитано…",
     back: "Назад на нити",
     compose: "Нова порука",
     detail: "Детаљи",

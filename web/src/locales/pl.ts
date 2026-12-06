@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Brak wątków w tym widoku.",
     olderThreads: "Starsze wątki",
     unread: "Nieprzeczytane: {{count}}",
+    markAsRead: "Oznacz jako przeczytane",
+    markingRead: "Oznaczanie jako przeczytane…",
     back: "Wróć do wątków",
     compose: "Nowa wiadomość",
     detail: "Szczegóły",

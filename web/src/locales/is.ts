@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Engir þræðir í þessu yfirliti.",
     olderThreads: "Eldri þræðir",
     unread: "{{count}} ólesin",
+    markAsRead: "Merkja sem lesið",
+    markingRead: "Merki sem lesið…",
     back: "Aftur í þræði",
     compose: "Ný skilaboð",
     detail: "Nánar",

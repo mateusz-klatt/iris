@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "此檢視中沒有討論串。",
     olderThreads: "較早的討論串",
     unread: "{{count}} 則未讀",
+    markAsRead: "標記為已讀",
+    markingRead: "正在標記為已讀…",
     back: "返回討論串",
     compose: "新訊息",
     detail: "詳細資料",

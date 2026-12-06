@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Bu görünümde ileti dizisi yok.",
     olderThreads: "Daha eski ileti dizileri",
     unread: "{{count}} okunmamış",
+    markAsRead: "Okundu olarak işaretle",
+    markingRead: "Okundu olarak işaretleniyor…",
     back: "İleti dizilerine dön",
     compose: "Yeni ileti",
     detail: "Ayrıntı",

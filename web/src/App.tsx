@@ -34,7 +34,17 @@ import { DraftBody, DraftReview } from "./DraftReview";
 import { RecipientPicker } from "./RecipientPicker";
 import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
-import { messageTargetToHash, resolveConsoleHash, routeToHash, type ConsoleRoute, type ConsoleView, type MailScope, type MessageTarget } from "./consoleRoute";
+import {
+  canonicalRouteHash,
+  messageTargetToHash,
+  resolveConsoleHash,
+  routeToHash,
+  type ConsoleRoute,
+  type ConsoleView,
+  type MailFilters,
+  type MailScope,
+  type MessageTarget,
+} from "./consoleRoute";
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
 import { MessageSearchResults } from "./MessageSearchResults";
@@ -66,17 +76,6 @@ type MailboxList =
   | ({ kind: "messages"; searchFilters: string } & MailboxPage<MessageSearchHit>);
 
 const emptyMailbox: MailboxList = { kind: "threads", items: [] };
-
-interface ThreadHistory {
-  accountId: string;
-  repositoryId: string;
-  fromList: boolean;
-}
-
-function threadHistory(accountId: string): ThreadHistory | undefined {
-  const state = window.history.state as { irisThread?: ThreadHistory } | null;
-  return state?.irisThread?.accountId === accountId ? state.irisThread : undefined;
-}
 
 function openingKey(opening: ThreadOpening): string {
   return `${opening.id}:${opening.generation}`;
@@ -187,11 +186,17 @@ function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agen
   };
 }
 
+// unreadCountForOperator counts deliveries to the operator not yet acknowledged.
+function unreadCountForOperator(detail: ThreadDetail): number {
+  return detail.messages.reduce(
+    (sum, message) => sum + message.recipients.filter((recipient) => recipient.name === operatorName && recipient.state !== "acked" && recipient.state !== "handled").length,
+    0,
+  );
+}
+
 // unreadForOperator is whether a thread holds mail to the operator not yet acknowledged.
 function unreadForOperator(detail: ThreadDetail): boolean {
-  return detail.messages.some((message) =>
-    message.recipients.some((recipient) => recipient.name === operatorName && recipient.state !== "acked" && recipient.state !== "handled"),
-  );
+  return unreadCountForOperator(detail) > 0;
 }
 
 function edited(draft: Draft, change: Partial<Draft>): Draft {
@@ -417,11 +422,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [threadRevision, setThreadRevision] = useState(0);
   const onUnauthorized = useCallback(() => onSignedOut(), [onSignedOut]);
   const [stream, setStream] = useState<WatchStatus>("connecting");
-  const [repositoryId, setRepositoryId] = useState(() => threadHistory(session.account.id)?.repositoryId ?? "");
-  const [agent, setAgent] = useState("");
   const [initialRoute] = useState(() =>
     resolveConsoleHash(window.location.hash, { member, isOperator, canSend: member ? null : true }),
   );
+  const initialFilters = initialRoute.kind === "allowed" ? initialRoute.route.filters : undefined;
+  const [repositoryId, setRepositoryId] = useState(initialFilters?.repositoryId ?? "");
+  const [agent, setAgent] = useState(initialFilters?.agent ?? "");
   const [view, setView] = useState<ConsoleView | null>(
     initialRoute.kind === "none" ? null : initialRoute.route.view,
   );
@@ -429,17 +435,19 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     initialRoute.kind === "none" ? "mine" : initialRoute.route.mailScope,
   );
   const latchedViewRef = useRef<ConsoleView>("messages");
-  const [showInactive, setShowInactive] = useState(false);
+  const [showInactive, setShowInactive] = useState(initialFilters?.includeInactive ?? false);
   const [agentSearch, setAgentSearch] = useState("");
-  const [threadIssue, setThreadIssue] = useState<"load" | "unavailable" | null>(null);
+  const [threadLoadError, setThreadLoadError] = useState(false);
   const [readReloadKey, setReadReloadKey] = useState<string | null>(null);
+  const [markingRead, setMarkingRead] = useState(false);
+  const [acknowledgedRead, setAcknowledgedRead] = useState<{ key: string; highWater: string } | null>(null);
   const openingGeneration = useRef(0);
   const readerTitle = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const linkedMessage = useRef<HTMLElement>(null);
   const focusedReader = useRef<{ opening: ThreadOpening; element: HTMLElement | null } | null>(null);
   const returnToList = useRef(false);
-  const lastThreadButton = useRef<HTMLButtonElement | null>(null);
+  const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
   const replyAgents = member ? sessions : noAgents;
   const replyAgentsRef = useRef(replyAgents);
@@ -450,8 +458,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const waiting = phase === "ready" && sessions.length === 0;
   const activeView = view ?? "messages";
   const participant = mailScope === "mine" && !member ? "human" : agent;
-  const [query, setQuery] = useState("");
-  const [searchDraft, setSearchDraft] = useState("");
+  const [query, setQuery] = useState(initialFilters?.q ?? "");
+  const [searchDraft, setSearchDraft] = useState(initialFilters?.q ?? "");
   const filters = threadFilters(repositoryId, participant, query);
   const searchFilters = query.trim() === "" ? undefined : filters;
   const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
@@ -606,7 +614,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     activeOpening.current = null;
     setOpenedThread(null);
     setLoadedThread(null);
-    setThreadIssue(null);
+    setThreadLoadError(false);
   };
   const restoreLinkedThread = (link: MessageTarget | undefined, repository: string) => {
     if (link === undefined) {
@@ -620,13 +628,56 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return;
     }
     resetThread();
-    lastThreadButton.current = null;
+    if (lastThreadButton.current?.threadId !== link.threadId) {
+      lastThreadButton.current = null;
+    }
     repositoryIdRef.current = repository;
     setRepositoryId(repository);
     const opening = { id: link.threadId, generation: ++openingGeneration.current, link };
     activeOpening.current = opening;
     setOpenedThread(opening);
   };
+  const mailFiltersFor = (overrides: {
+    mailScope?: MailScope;
+    repositoryId?: string;
+    agent?: string;
+    q?: string;
+    includeInactive?: boolean;
+  } = {}): MailFilters => {
+    const scope = overrides.mailScope ?? mailScope;
+    const nextRepo = overrides.repositoryId ?? repositoryId;
+    const nextAgent = scope === "all" && !member ? (overrides.agent ?? agent) : "";
+    const nextQ = overrides.q ?? query;
+    const nextInactive = scope === "all" && !member ? (overrides.includeInactive ?? showInactive) : false;
+    const next: MailFilters = {};
+    if (nextRepo !== "") {
+      next.repositoryId = nextRepo;
+    }
+    if (nextAgent !== "") {
+      next.agent = nextAgent;
+    }
+    if (nextQ.trim() !== "") {
+      next.q = nextQ;
+    }
+    if (nextInactive) {
+      next.includeInactive = true;
+    }
+    return next;
+  };
+  const mailFiltersRef = useRef(mailFiltersFor);
+  mailFiltersRef.current = mailFiltersFor;
+  const fallbackUnavailableThread = () => {
+    activeOpening.current = null;
+    lastThreadButton.current = null;
+    returnToList.current = true;
+    setOpenedThread(null);
+    setLoadedThread(null);
+    setThreadLoadError(false);
+    setNotice(t("operator.linkUnavailable"));
+    window.history.replaceState(null, "", routeToHash("messages", mailScope, mailFiltersFor()));
+  };
+  const fallbackUnavailableRef = useRef(fallbackUnavailableThread);
+  fallbackUnavailableRef.current = fallbackUnavailableThread;
   const transientState = {
     activeView,
     mailScope,
@@ -653,7 +704,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         transientStateRef.current.leave();
         setView("messages");
         setMailScope("mine");
-        window.history.replaceState(null, "", routeToHash("messages", "mine"));
+        window.history.replaceState(null, "", routeToHash("messages", "mine", mailFiltersRef.current({ mailScope: "mine" })));
         return;
       }
       if (member && !writableRepositories.some((repository) => repository.id === repositoryId)) {
@@ -661,10 +712,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
     }
     const current = resolveConsoleHash(window.location.hash, { member, isOperator, canSend: canCompose });
-    if (current.kind !== "allowed") {
-      window.history.replaceState(null, "", routeToHash(view, mailScope));
+    const desired = canonicalRouteHash({
+      view,
+      mailScope,
+      ...(activeView === "messages" && openedThread !== null
+        ? { messageTarget: openedThread.link ?? { threadId: openedThread.id } }
+        : {}),
+      ...(activeView === "messages" ? { filters: mailFiltersRef.current() } : {}),
+    });
+    if (current.kind !== "allowed" || window.location.hash !== desired) {
+      window.history.replaceState(null, "", desired);
     }
-  }, [activeView, canCompose, isOperator, mailScope, member, repositoryId, view, writableRepositories]);
+  }, [activeView, agent, canCompose, isOperator, mailScope, member, openedThread, query, repositoryId, showInactive, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -683,10 +742,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setView(target.view);
       setMailScope(target.mailScope);
       if (target.view === "messages") {
-        restoreLinkedThread(target.messageTarget, threadHistory(session.account.id)?.repositoryId ?? "");
+        const nextFilters = target.filters ?? {};
+        const nextRepo = nextFilters.repositoryId ?? "";
+        const nextAgent = nextFilters.agent ?? "";
+        const nextQuery = nextFilters.q ?? "";
+        const nextInactive = nextFilters.includeInactive ?? false;
+        setRepositoryId(nextRepo);
+        setAgent(nextAgent);
+        setQuery(nextQuery);
+        setSearchDraft(nextQuery);
+        setShowInactive(nextInactive);
+        restoreLinkedThread(target.messageTarget, nextRepo);
       }
-      if (resolved.kind === "none" || resolved.kind === "fallback") {
-        window.history.replaceState(null, "", routeToHash(target.view, target.mailScope));
+      const desired = canonicalRouteHash(target);
+      if (resolved.kind === "none" || resolved.kind === "fallback" || window.location.hash !== desired) {
+        window.history.replaceState(null, "", desired);
       }
     };
     window.addEventListener("popstate", onLocationChange);
@@ -695,7 +765,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.removeEventListener("popstate", onLocationChange);
       window.removeEventListener("hashchange", onLocationChange);
     };
-  }, [isOperator, member, session.account.id]);
+  }, [isOperator, member]);
 
   // Reloads the overview on the watch's current connection. What the operator does reloads it
   // this way: reconnecting instead would make every action open a new socket and refresh again.
@@ -1031,12 +1101,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         }
         const messageId = openedThread.link?.messageId;
         if (messageId !== undefined && !detail.messages.some((message) => message.id === messageId)) {
-          setLoadedThread(null);
-          setThreadIssue("unavailable");
+          fallbackUnavailableRef.current();
           return;
         }
         setLoadedThread({ opening: openedThread, detail });
-        setThreadIssue(null);
+        setThreadLoadError(false);
         // A passive refresh cannot authorize another read or clear this opening's
         // reload hint. An old hub omits the snapshot watermark; never acknowledge it.
         if (openedThread.link === undefined && !member && unreadForOperator(detail) && highWater === "") {
@@ -1047,11 +1116,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       })
       .catch((error: unknown) => {
         if (!ignore && activeOpening.current === openedThread && !isAbort(error)) {
-          if (openedThread.link !== undefined && error instanceof ApiError && error.status === 404) {
-            setLoadedThread(null);
-            setThreadIssue("unavailable");
+          if (error instanceof ApiError && error.status === 404) {
+            fallbackUnavailableRef.current();
           } else {
-            setThreadIssue("load");
+            setThreadLoadError(true);
           }
         }
       });
@@ -1081,7 +1149,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (openedThread === null) {
       if (returnToList.current) {
         returnToList.current = false;
-        const trigger = lastThreadButton.current;
+        const trigger = lastThreadButton.current?.button;
         (trigger?.isConnected ? trigger : listTitle.current)?.focus();
       }
     } else if (openedThread.link === undefined) {
@@ -1092,14 +1160,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   useLayoutEffect(() => {
     if (activeView !== "messages") {
       focusedReader.current = null;
-    } else if (openedThread?.link !== undefined && (loadedThread?.opening === openedThread || threadIssue !== null)) {
+    } else if (openedThread?.link !== undefined && (loadedThread?.opening === openedThread || threadLoadError)) {
       const element = linkedMessage.current ?? readerTitle.current;
       if (focusedReader.current?.opening !== openedThread || focusedReader.current.element !== element) {
         focusedReader.current = { opening: openedThread, element };
         element?.focus();
       }
     }
-  }, [activeView, loadedThread, openedThread, threadIssue]);
+  }, [activeView, loadedThread, openedThread, threadLoadError]);
 
   const chooseLocale = (next: SupportedLocale) => {
     setLocaleSaving(true);
@@ -1213,17 +1281,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }
   const visibleAgents = sessions.filter((item) => (showInactive || item.state === "active") &&
     `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(agentSearch.toLowerCase().trim()));
-  const clearThread = () => {
+  const clearThread = (overrides?: Parameters<typeof mailFiltersFor>[0]) => {
     resetThread();
-    window.history.replaceState(null, "", routeToHash("messages", mailScope));
+    window.history.replaceState(null, "", routeToHash("messages", mailScope, mailFiltersFor(overrides)));
   };
   const backToThreads = () => {
-    if (threadHistory(session.account.id)?.fromList) {
-      cancelThreadRead();
-      window.history.back();
-    } else {
-      clearThread();
-    }
+    resetThread();
+    window.history.pushState(null, "", routeToHash("messages", mailScope, mailFiltersFor()));
   };
   const chooseView = (next: ConsoleView) => {
     if (next !== activeView) {
@@ -1238,13 +1302,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
   const openThread = (id: string, trigger: HTMLButtonElement) => {
-    lastThreadButton.current = trigger;
+    lastThreadButton.current = { threadId: id, button: trigger };
     setView("messages");
-    const targetHash = messageTargetToHash({ threadId: id }, mailScope);
+    setNotice("");
+    const targetHash = messageTargetToHash({ threadId: id }, mailScope, mailFiltersFor());
     if (window.location.hash !== targetHash) {
-      window.history.pushState({
-        irisThread: { accountId: session.account.id, repositoryId, fromList: selectedId === null },
-      }, "", targetHash);
+      window.history.pushState(null, "", targetHash);
     }
     cancelThreadRead();
     // Each click requests fresh detail, even when the selected ID stays the same.
@@ -1260,27 +1323,55 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // not reopen the send control and pull focus away from the conversation heading.
     replyReview.stop();
     setLoadedThread(null);
-    setThreadIssue(null);
+    setThreadLoadError(false);
   };
   const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => {
-    const targetHash = messageTargetToHash(target, mailScope);
+    setNotice("");
+    const targetHash = messageTargetToHash(target, mailScope, mailFiltersFor());
     if (window.location.hash === targetHash) {
       (linkedMessage.current ?? readerTitle.current)?.focus();
     } else {
-      window.history.pushState({
-        irisThread: { accountId: session.account.id, repositoryId, fromList: selectedId === null },
-      }, "", targetHash);
+      window.history.pushState(null, "", targetHash);
     }
     restoreLinkedThread(target, repositoryId);
-    lastThreadButton.current = trigger;
+    lastThreadButton.current = { threadId: target.threadId, button: trigger };
   };
   const openMailbox = (scope: "mine" | "all") => {
     setView("messages");
     setMailScope(scope);
     resetThread();
-    const targetHash = routeToHash("messages", scope);
+    const targetHash = routeToHash("messages", scope, mailFiltersFor({ mailScope: scope }));
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
+    }
+  };
+  const markThreadRead = async () => {
+    const currentOpening = openedThread!;
+    const currentThread = thread!;
+    const key = openingKey(currentOpening);
+    const highWater = currentThread.high_water_message_id ?? "";
+    if (highWater === "") {
+      setReadReloadKey(key);
+      return;
+    }
+    setMarkingRead(true);
+    setFormError("");
+    try {
+      const read = await readThread(currentOpening.id, repositoryId, highWater);
+      setReadReloadKey(null);
+      setAcknowledgedRead({ key, highWater });
+      if (read > 0) {
+        setThreadRevision((value) => value + 1);
+        postReadRefresh.current?.();
+      }
+    } catch (error: unknown) {
+      if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+        setReadReloadKey(key);
+        return;
+      }
+      setFormError(t("operator.loadError"));
+    } finally {
+      setMarkingRead(false);
     }
   };
   const copyMessageLink = async (target: MessageTarget) => {
@@ -1293,8 +1384,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setNotice(t("operator.linkCopyFailed"));
     }
   };
-  const readerStatus = threadIssue === "unavailable" ? t("operator.linkUnavailable")
-    : threadIssue === "load" ? t("operator.loadError") : t("message.loading");
+  const unreadCount = thread === null ? 0 : unreadCountForOperator(thread);
+  const threadHighWater = thread?.high_water_message_id ?? "";
+  const alreadyAcknowledged = openedThread !== null
+    && acknowledgedRead?.key === openingKey(openedThread)
+    && acknowledgedRead.highWater === threadHighWater
+    && threadHighWater !== "";
+  const showMarkAsRead = openedThread?.link !== undefined && !member && thread !== null && unreadCount > 0 && !alreadyAcknowledged;
+  const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
     : activeView === "claims" ? t("console.reservations")
@@ -1380,16 +1477,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               </div>
               <DeliveryProblems repositoryId={repositoryId} revision={threadRevision} onOpenThread={openThread} />
               <section id="threads" aria-label={t("operator.threads")}>
-                <form className="search-form mail-filters" onSubmit={(event) => { event.preventDefault(); setQuery(searchDraft); clearThread(); }}>
+                <form className="search-form mail-filters" onSubmit={(event) => { event.preventDefault(); setQuery(searchDraft); clearThread({ q: searchDraft }); }}>
                   <label>{t("operator.search")}<input id="iris-mail-search" name="q" type="search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} /></label>
                   <label>{t("operator.repository")}
-                    <select id="iris-mail-repository" name="repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); clearThread(); }}>
+                    <select id="iris-mail-repository" name="repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); clearThread({ repositoryId: event.target.value }); }}>
                       <option value="">{t("operator.all")}</option>
                       {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                     </select>
                   </label>
                   {mailScope === "all" ? <label>{t("operator.agent")}
-                    <select id="iris-mail-agent" name="agent" value={agent} onChange={(event) => { setAgent(event.target.value); clearThread(); }}>
+                    <select id="iris-mail-agent" name="agent" value={agent} onChange={(event) => { setAgent(event.target.value); clearThread({ agent: event.target.value }); }}>
                       <option value="">{t("operator.all")}</option>
                       {sessions.filter((item) => showInactive || item.state === "active" || item.name === agent).map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
                     </select>
@@ -1429,13 +1526,25 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     </div>
                   </div>
                   {selectedId === null ? <div className="thread-empty"><h2>{t("console.selectThread")}</h2><p>{t("console.selectHint")}</p></div> : (
-                    <article className="message-detail thread-reader" aria-labelledby="thread-title" aria-busy={thread === null && threadIssue === null}>
+                    <article className="message-detail thread-reader" aria-labelledby="thread-title" aria-busy={thread === null && !threadLoadError}>
                       <button type="button" className="back-link reader-back" onClick={backToThreads}>{t("operator.back")}</button>
                       <header className="page-heading">
                         <h2 id="thread-title" tabIndex={-1} ref={readerTitle} aria-live="polite">{thread === null ? readerStatus : thread.messages[0]?.subject ?? thread.id}</h2>
-                        {thread !== null ? <button type="button" className="back-link" onClick={() => void copyMessageLink({ threadId: thread.id })}>{t("operator.copyThreadLink")}</button> : null}
+                        {thread !== null ? (
+                          <div className="thread-reader-actions">
+                            {showMarkAsRead ? (
+                              <>
+                                <span className="thread-unread-state">{t("operator.unread", { count: unreadCount })}</span>
+                                <button type="button" className="back-link" disabled={markingRead} onClick={() => void markThreadRead()}>
+                                  {t(markingRead ? "operator.markingRead" : "operator.markAsRead")}
+                                </button>
+                              </>
+                            ) : null}
+                            <button type="button" className="back-link" onClick={() => void copyMessageLink({ threadId: thread.id })}>{t("operator.copyThreadLink")}</button>
+                          </div>
+                        ) : null}
                       </header>
-                      {threadIssue === "load" ? <div className="state-panel"><p role="alert">{readerStatus}</p><button type="button" onClick={() => { readerTitle.current?.focus(); setThreadIssue(null); setThreadRevision((value) => value + 1); }}>{t("operator.retry")}</button></div> : null}
+                      {threadLoadError ? <div className="state-panel"><p role="alert">{readerStatus}</p><button type="button" onClick={() => { readerTitle.current?.focus(); setThreadLoadError(false); setThreadRevision((value) => value + 1); }}>{t("operator.retry")}</button></div> : null}
                       {showReadReload ? <p role="alert">{t("operator.readReload")}</p> : null}
                       {thread !== null ? <>
                   {thread.messages.map((message) => (

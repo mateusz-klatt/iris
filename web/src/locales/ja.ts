@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "このビューにはスレッドがありません。",
     olderThreads: "以前のスレッド",
     unread: "未読 {{count}} 件",
+    markAsRead: "既読にする",
+    markingRead: "既読にしています…",
     back: "スレッドに戻る",
     compose: "新規メッセージ",
     detail: "詳細",

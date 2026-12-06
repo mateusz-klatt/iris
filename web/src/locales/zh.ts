@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "此视图中没有会话。",
     olderThreads: "更早的会话",
     unread: "{{count}} 条未读",
+    markAsRead: "标记为已读",
+    markingRead: "正在标记为已读…",
     back: "返回会话列表",
     compose: "新消息",
     detail: "详情",

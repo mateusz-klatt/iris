@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Δεν υπάρχουν νήματα σε αυτή την προβολή.",
     olderThreads: "Παλαιότερα νήματα",
     unread: "Μη αναγνωσμένα: {{count}}",
+    markAsRead: "Σήμανση ως αναγνωσμένο",
+    markingRead: "Σήμανση ως αναγνωσμένο…",
     back: "Πίσω στα νήματα",
     compose: "Νέο μήνυμα",
     detail: "Λεπτομέρειες",

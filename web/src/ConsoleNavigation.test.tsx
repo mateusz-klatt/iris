@@ -973,19 +973,19 @@ describe("console view URL routing", () => {
     await hashIs("#/fleet");
 
     window.history.back();
-    await hashIs("#/messages/thread/ms_root");
+    await hashIs("#/messages/thread/ms_root?repository_id=rp_iris");
     expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Draft from Iris");
     expect(repository).toHaveValue("rp_iris");
     expect(scopes).toEqual(["rp_iris", "rp_iris"]);
 
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
-    await hashIs("#/messages");
+    await hashIs("#/messages?repository_id=rp_iris");
     expect(screen.getByText("Choose a conversation")).toBeVisible();
     expect(repository).toHaveValue("rp_iris");
-    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /Open thread: Rollout check/ })).toHaveFocus();
   });
 
-  it.each([404, 200])("uses the same unavailable state for a missing thread or hidden reply (status %d)", async (status) => {
+  it.each([404, 200])("falls back identically to the list with a neutral notice for missing or inaccessible threads (status %d)", async (status) => {
     const reads = observeThreadReads();
     server.use(
       http.get("*/v1/ui/session", () => HttpResponse.json({
@@ -996,7 +996,9 @@ describe("console view URL routing", () => {
     );
     window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByRole("heading", { name: "This link is unavailable." })).toHaveFocus();
+    expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+    await hashIs("#/messages");
     expect(screen.queryByText("All checks passed.")).toBeNull();
     expect(reads()).toHaveLength(0);
   });
@@ -1118,5 +1120,180 @@ describe("console view URL routing", () => {
     await waitFor(() => expect(screen.getByRole("main")).toHaveAttribute("data-view", "messages"));
     expect(await screen.findByText("All checks passed.")).toBeVisible();
     expect(reads()).toHaveLength(0);
+  });
+
+  it("persists all mailbox filters in the URL across reload and drops forbidden member parameters", async () => {
+    const user = userEvent.setup();
+    const ended = { ...sessionOverview.agents[0]!, id: "ag_ended", name: "codex-old", state: "ended" };
+    const threadRequests: string[] = [];
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, agents: [...sessionOverview.agents, ended] })),
+      http.get("*/v1/ui/threads", ({ request }) => {
+        threadRequests.push(new URL(request.url).search);
+        return HttpResponse.json(threadsPage);
+      }),
+    );
+
+    const first = render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "All activity" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
+    await user.click(screen.getByRole("checkbox", { name: "Include inactive agents" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "codex-old");
+    await user.type(screen.getByRole("searchbox", { name: "Search mail" }), "release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await hashIs("#/activity?repository_id=rp_iris&agent=codex-old&q=release&inactive=1");
+    first.unmount();
+
+    threadRequests.length = 0;
+    const second = render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "All activity" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("rp_iris");
+    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue("codex-old");
+    expect(screen.getByRole("checkbox", { name: "Include inactive agents" })).toBeChecked();
+    expect(screen.getByRole("searchbox", { name: "Search mail" })).toHaveValue("release");
+    await waitFor(() => expect(threadRequests.at(-1)).toContain("repository_id=rp_iris"));
+    expect(threadRequests.at(-1)).toContain("agent=codex-old");
+    expect(threadRequests.at(-1)).toContain("q=release");
+    second.unmount();
+
+    // Uncheck inactive while a thread is open in All activity.
+    window.history.replaceState(null, "", "#/activity/thread/ms_root?repository_id=rp_iris&agent=codex-old&inactive=1");
+    const third = render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Rollout check" });
+    await user.click(screen.getByRole("checkbox", { name: "Include inactive agents" }));
+    await hashIs("#/activity/thread/ms_root?repository_id=rp_iris&agent=codex-old");
+    third.unmount();
+
+    // A member loading forbidden agent/inactive params has them dropped cleanly.
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        ...operatorSession,
+        account: { ...operatorSession.account, id: "ca_member", role: "member" },
+      })),
+    );
+    window.history.replaceState(null, "", "#/messages?repository_id=rp_iris&agent=codex-old&q=check&inactive=1");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
+    await hashIs("#/messages?repository_id=rp_iris&q=check");
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("rp_iris");
+    expect(screen.getByRole("searchbox", { name: "Search mail" })).toHaveValue("check");
+  });
+
+  it("shows unread state and Mark as read for address-loaded and history-navigated threads without auto-acking", async () => {
+    const user = userEvent.setup();
+    const reads: { id: string; body: unknown }[] = [];
+    let unread = 1;
+    let acked = false;
+    let readStatus = 200;
+    let readCount = 1;
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, human_unread: unread })),
+      http.get("*/v1/ui/threads", () => HttpResponse.json(threadsPage)),
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({
+        ...threadDetail,
+        messages: threadDetail.messages.map((message) => ({
+          ...message,
+          recipients: [{ name: "human", state: acked ? "acked" : "pending" }],
+        })),
+      })),
+      http.post("*/v1/ui/threads/:id/read/:message", async ({ params, request }) => {
+        reads.push({ id: String(params.id), body: await request.json() });
+        if (readStatus !== 200) {
+          return new HttpResponse(null, { status: readStatus });
+        }
+        acked = true;
+        unread = 0;
+        return HttpResponse.json({ read: readCount });
+      }),
+    );
+
+    // 1. Reload / pasted link opens thread without acknowledging and shows Mark as read.
+    window.history.replaceState(null, "", "#/messages/thread/ms_root");
+    const first = render(<App connect={() => () => {}} />);
+    const reader = within(await screen.findByRole("article", { name: "Rollout check" }));
+    expect(reads).toHaveLength(0);
+    expect(reader.getByText("1 unread")).toBeVisible();
+    const markButton = reader.getByRole("button", { name: "Mark as read" });
+    expect(markButton).toBeVisible();
+
+    // 500 failure keeps button and surfaces error, then 400 triggers reload hint, then 200 marks read.
+    readStatus = 500;
+    await user.click(markButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(reader.getByRole("button", { name: "Mark as read" })).toBeEnabled();
+
+    readStatus = 400;
+    await user.click(markButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reload the console to mark this thread read.");
+
+    readStatus = 200;
+    await user.click(markButton);
+    await waitFor(() => expect(reader.queryByRole("button", { name: "Mark as read" })).toBeNull());
+    expect(reads.at(-1)).toEqual({ id: "ms_root", body: { repository_id: "", last_message_id: "ms_root" } });
+    expect(await screen.findByRole("button", { name: /^My messages\s*0$/ })).toBeVisible();
+    first.unmount();
+
+    // 2. Explicit open -> Back to threads (same row focused) -> browser Back -> Mark as read with read: 0.
+    acked = false;
+    unread = 1;
+    readCount = 0;
+    reads.length = 0;
+    window.history.replaceState(null, "", "#/messages");
+    render(<App connect={() => () => {}} />);
+    const row = await screen.findByRole("button", { name: /Open thread: Rollout check/ });
+    await user.click(row);
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await hashIs("#/messages/thread/ms_root");
+    await user.click(screen.getByRole("button", { name: "Back to threads" }));
+    await hashIs("#/messages");
+    await waitFor(() => expect(row).toHaveFocus());
+
+    // Browser Back re-opens the thread via popstate WITHOUT auto-acknowledging again.
+    acked = false;
+    unread = 1;
+    reads.length = 0;
+    window.history.back();
+    await hashIs("#/messages/thread/ms_root");
+    const restoredReader = within(await screen.findByRole("article", { name: "Rollout check" }));
+    expect(reads).toHaveLength(0);
+    await user.click(restoredReader.getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await waitFor(() => expect(restoredReader.queryByRole("button", { name: "Mark as read" })).toBeNull());
+
+    // Browser Forward returns to the list at the same row.
+    window.history.forward();
+    await hashIs("#/messages");
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it.each([undefined, ""])("shows reload hint when clicking Mark as read on an address-loaded thread without watermark (%s)", async (highWater) => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({
+        ...threadDetail,
+        high_water_message_id: highWater,
+      })),
+    );
+    window.history.replaceState(null, "", "#/messages/thread/ms_root");
+    render(<App connect={() => () => {}} />);
+    const reader = within(await screen.findByRole("article", { name: "Rollout check" }));
+    await user.click(reader.getByRole("button", { name: "Mark as read" }));
+    expect(reader.getByRole("alert")).toHaveTextContent(englishTranslation.operator.readReload);
+  });
+
+  it("canonicalizes non-canonical filter parameters on runtime hashchange", async () => {
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json({
+        ...operatorSession,
+        account: { ...operatorSession.account, id: "ca_member", role: "member" },
+      })),
+    );
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Messages" });
+    act(() => {
+      window.location.hash = "#/messages?repository_id=rp_iris&agent=claude-host&inactive=1";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await hashIs("#/messages?repository_id=rp_iris");
   });
 });

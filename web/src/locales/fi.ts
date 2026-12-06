@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Tässä näkymässä ei ole ketjuja.",
     olderThreads: "Vanhemmat ketjut",
     unread: "Lukemattomia: {{count}}",
+    markAsRead: "Merkitse luetuksi",
+    markingRead: "Merkitään luetuksi…",
     back: "Takaisin ketjuihin",
     compose: "Uusi viesti",
     detail: "Tiedot",

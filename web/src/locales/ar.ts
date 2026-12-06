@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "لا توجد سلاسل رسائل في هذا العرض.",
     olderThreads: "سلاسل رسائل أقدم",
     unread: "غير المقروءة: {{count}}",
+    markAsRead: "وضع علامة مقروء",
+    markingRead: "جارٍ وضع علامة مقروء…",
     back: "العودة إلى سلاسل الرسائل",
     compose: "رسالة جديدة",
     detail: "التفاصيل",

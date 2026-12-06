@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Keine Threads in dieser Ansicht.",
     olderThreads: "Ältere Threads",
     unread: "{{count}} ungelesen",
+    markAsRead: "Als gelesen markieren",
+    markingRead: "Wird als gelesen markiert…",
     back: "Zurück zu den Threads",
     compose: "Neue Nachricht",
     detail: "Details",

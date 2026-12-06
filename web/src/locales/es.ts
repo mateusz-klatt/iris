@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "No hay hilos en esta vista.",
     olderThreads: "Hilos anteriores",
     unread: "{{count}} sin leer",
+    markAsRead: "Marcar como leído",
+    markingRead: "Marcando como leído…",
     back: "Volver a los hilos",
     compose: "Mensaje nuevo",
     detail: "Detalle",

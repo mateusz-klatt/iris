@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Nessuna discussione in questa vista.",
     olderThreads: "Discussioni precedenti",
     unread: "Da leggere: {{count}}",
+    markAsRead: "Segna come letto",
+    markingRead: "Contrassegno come letto…",
     back: "Torna alle discussioni",
     compose: "Nuovo messaggio",
     detail: "Dettaglio",

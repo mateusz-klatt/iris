@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Šajā skatā nav pavedienu.",
     olderThreads: "Vecāki pavedieni",
     unread: "Nelasīti: {{count}}",
+    markAsRead: "Atzīmēt kā izlasītu",
+    markingRead: "Atzīmē kā izlasītu…",
     back: "Atpakaļ uz pavedieniem",
     compose: "Jauns ziņojums",
     detail: "Detaļas",

@@ -1836,7 +1836,11 @@ route remains on this hub for a tab opened before the change. An unknown thread 
 An existing thread with no `last_message_id` is `bad_request` and acknowledges nothing; the error
 tells the operator to reload the console. A passive refresh does not advance the mark or
 authorize a read. Mail committed after the snapshot stays unread until the next explicit open.
-There is no way to mark mail unread again.
+There is no way to mark mail unread again. Loading an address that names a thread (reload, new
+tab, pasted link, or browser history navigation) renders the thread without acknowledging it and
+shows unread state with a visible "Mark as read" button for operators; missing and inaccessible
+threads fall back to the list with one neutral notice, and the URL hash holds only view, thread/message
+IDs, and the operator's mailbox filters (ADR 013 amendment).
 
 The new-message recipient picker stores Agent IDs, not display names, and sends those IDs
 through the existing address resolver. If a selected ID disappears from the directory, review

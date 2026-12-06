@@ -359,6 +359,8 @@ const resources = {
         emptyThreads: "No threads in this view.",
         olderThreads: "Older threads",
         unread: "{{count}} unread",
+        markAsRead: "Mark as read",
+        markingRead: "Marking as read…",
         back: "Back to threads",
         compose: "New message",
         detail: "Detail",

@@ -422,9 +422,29 @@
 }
 
 .operator-console .thread-reader > .page-heading {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   padding: 0.85rem 1.25rem;
   background: var(--panel);
+}
+
+.operator-console .thread-reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.operator-console .thread-unread-state {
+  border-radius: 5px;
+  padding: 0.15rem 0.45rem;
+  color: #443589;
+  background: #e9e4fa;
+  font-size: 0.72rem;
+  font-weight: 750;
 }
 
 .operator-console .thread-reader h2 {

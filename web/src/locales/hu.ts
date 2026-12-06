@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Ebben a nézetben nincsenek szálak.",
     olderThreads: "Régebbi szálak",
     unread: "{{count}} olvasatlan",
+    markAsRead: "Megjelölés olvasottként",
+    markingRead: "Megjelölés olvasottként…",
     back: "Vissza a szálakhoz",
     compose: "Új üzenet",
     detail: "Részletek",

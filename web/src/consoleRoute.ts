@@ -6,10 +6,18 @@ export interface MessageTarget {
   messageId?: string;
 }
 
+export interface MailFilters {
+  repositoryId?: string;
+  agent?: string;
+  q?: string;
+  includeInactive?: boolean;
+}
+
 export interface ConsoleRoute {
   view: ConsoleView;
   mailScope: MailScope;
   messageTarget?: MessageTarget;
+  filters?: MailFilters;
 }
 
 export interface RoutePermissions {
@@ -31,17 +39,55 @@ const routes = new Map<string, ConsoleRoute>([
 
 export const fallbackRoute: ConsoleRoute = { view: "messages", mailScope: "mine" };
 
-export function routeToHash(view: ConsoleView, mailScope: MailScope): string {
-  return view === "messages" && mailScope === "all" ? "#/activity" : `#/${view}`;
+function serializeMailFilters(mailScope: MailScope, filters?: MailFilters): string {
+  if (filters === undefined) {
+    return "";
+  }
+  const params = new URLSearchParams();
+  if (filters.repositoryId !== undefined && filters.repositoryId !== "") {
+    params.set("repository_id", filters.repositoryId);
+  }
+  if (mailScope === "all" && filters.agent !== undefined && filters.agent !== "") {
+    params.set("agent", filters.agent);
+  }
+  if (filters.q !== undefined && filters.q.trim() !== "") {
+    params.set("q", filters.q);
+  }
+  if (mailScope === "all" && filters.includeInactive === true) {
+    params.set("inactive", "1");
+  }
+  return params.size === 0 ? "" : `?${params.toString()}`;
 }
 
-export function messageTargetToHash({ threadId, messageId }: MessageTarget, mailScope: MailScope = "mine"): string {
-  const threadHash = `${routeToHash("messages", mailScope)}/thread/${encodeURIComponent(threadId)}`;
-  return messageId === undefined ? threadHash : `${threadHash}/message/${encodeURIComponent(messageId)}`;
+export function routeToHash(view: ConsoleView, mailScope: MailScope, filters?: MailFilters): string {
+  const base = view === "messages" && mailScope === "all" ? "#/activity" : `#/${view}`;
+  return view === "messages" ? `${base}${serializeMailFilters(mailScope, filters)}` : base;
+}
+
+export function messageTargetToHash(
+  { threadId, messageId }: MessageTarget,
+  mailScope: MailScope = "mine",
+  filters?: MailFilters,
+): string {
+  const base = mailScope === "all" ? "#/activity" : "#/messages";
+  const threadHash = `${base}/thread/${encodeURIComponent(threadId)}`;
+  const targetHash = messageId === undefined ? threadHash : `${threadHash}/message/${encodeURIComponent(messageId)}`;
+  return `${targetHash}${serializeMailFilters(mailScope, filters)}`;
+}
+
+export function canonicalRouteHash(route: ConsoleRoute): string {
+  if (route.messageTarget !== undefined) {
+    return messageTargetToHash(route.messageTarget, route.mailScope, route.filters);
+  }
+  return routeToHash(route.view, route.mailScope, route.filters);
 }
 
 const messageRoute = /^(messages|activity)\/thread\/([^/]+)(?:\/message\/([^/]+))?$/;
 const messageIdFormat = /^ms_[A-Za-z0-9_-]+$/;
+const repositoryIdFormat = /^[A-Za-z0-9_-]+$/;
+// Reject control characters in agent names copied from URLs.
+// eslint-disable-next-line no-control-regex
+const controlChars = /[\u0000-\u001F\u007F]/;
 
 function parseMessageRoute(path: string): ConsoleRoute | undefined {
   const [, section, threadSegment, messageSegment] = messageRoute.exec(path) ?? [];
@@ -62,6 +108,29 @@ function parseMessageRoute(path: string): ConsoleRoute | undefined {
   } catch {
     return undefined;
   }
+}
+
+function parseMailFilters(queryPart: string, mailScope: MailScope, member: boolean): MailFilters | undefined {
+  const params = new URLSearchParams(queryPart);
+  const filters: MailFilters = {};
+  const repositoryId = params.get("repository_id");
+  if (repositoryId !== null && repositoryIdFormat.test(repositoryId)) {
+    filters.repositoryId = repositoryId;
+  }
+  const q = params.get("q");
+  if (q !== null && q.trim() !== "" && !q.includes("\u0000")) {
+    filters.q = q;
+  }
+  if (mailScope === "all" && !member) {
+    const agent = params.get("agent");
+    if (agent !== null && agent.length > 0 && !controlChars.test(agent)) {
+      filters.agent = agent;
+    }
+    if (params.get("inactive") === "1") {
+      filters.includeInactive = true;
+    }
+  }
+  return Object.keys(filters).length > 0 ? filters : undefined;
 }
 
 function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): boolean {
@@ -86,19 +155,26 @@ export type HashResolution =
   | { kind: "fallback"; route: ConsoleRoute };
 
 export function resolveConsoleHash(hash: string, permissions: RoutePermissions): HashResolution {
-  const key = hash.replace(/^#\/?/, "");
-  if (key === "") {
+  const rawKey = hash.replace(/^#\/?/, "");
+  if (rawKey === "") {
     return { kind: "none" };
   }
-  const route = routes.get(key) ?? parseMessageRoute(key);
-  if (route === undefined) {
+  const queryIndex = rawKey.indexOf("?");
+  const key = queryIndex === -1 ? rawKey : rawKey.slice(0, queryIndex);
+  const queryPart = queryIndex === -1 ? "" : rawKey.slice(queryIndex + 1);
+  const parsed = routes.get(key) ?? parseMessageRoute(key);
+  if (parsed === undefined) {
     return { kind: "fallback", route: fallbackRoute };
   }
-  if (route.view === "compose" && permissions.canSend === null) {
-    return { kind: "pending", route };
+  if (parsed.view === "compose" && permissions.canSend === null) {
+    return { kind: "pending", route: parsed };
   }
-  if (!isRouteAuthorized(route, permissions)) {
+  if (!isRouteAuthorized(parsed, permissions)) {
     return { kind: "fallback", route: fallbackRoute };
   }
+  const filters = parsed.view === "messages" && queryPart !== ""
+    ? parseMailFilters(queryPart, parsed.mailScope, permissions.member)
+    : undefined;
+  const route: ConsoleRoute = filters === undefined ? parsed : { ...parsed, filters };
   return { kind: "allowed", route };
 }

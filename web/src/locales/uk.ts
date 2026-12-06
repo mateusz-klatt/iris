@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "У цьому поданні немає ланцюжків.",
     olderThreads: "Старіші ланцюжки",
     unread: "Непрочитаних: {{count}}",
+    markAsRead: "Позначити як прочитане",
+    markingRead: "Позначення як прочитаного…",
     back: "Назад до ланцюжків",
     compose: "Нове повідомлення",
     detail: "Подробиці",

@@ -361,3 +361,89 @@ test("a long conversation title never covers the reply editor while scrolling", 
   await expect(editor).toHaveValue("My reply remains reachable.");
   await expectLayoutToFit(page);
 });
+
+test("URL hash preserves filters and thread across reload, Back, and Forward without auto-acknowledging", async ({ page }) => {
+  const agents = [
+    { id: "ag_claude", name: "claude-laptop", client: "claude", host: "laptop", repository_id: "rp_iris", worktree: "/work/iris", branch: "main", state: "active", last_seen: new Date().toISOString(), unread: 0 },
+    { id: "ag_old", name: "codex-old", client: "codex", host: "desk", repository_id: "rp_iris", worktree: "/work/iris", branch: "old", state: "ended", last_seen: new Date().toISOString(), unread: 0 },
+  ];
+  const reads: string[] = [];
+  let acked = false;
+  await serve(page, { repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }], agents, claims: [], human_unread: 1 }, []);
+  const myThread = { id: "ms_human", subject: "URL state thread", participants: ["claude-laptop", "human"], count: 1, last_at: "2026-11-08T10:00:00Z", unread: 1 };
+  await page.route("**/v1/ui/threads**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST" && url.pathname.endsWith("/read/ms_human")) {
+      reads.push(url.pathname);
+      acked = true;
+      await route.fulfill({ json: { read: 1 } });
+      return;
+    }
+    if (url.pathname === "/v1/ui/threads/ms_human") {
+      await route.fulfill({
+        json: {
+          id: "ms_human",
+          high_water_message_id: "ms_human",
+          messages: [{
+            id: "ms_human",
+            sender: "claude-laptop",
+            repository_id: "rp_iris",
+            recipients: [{ name: "human", state: acked ? "acked" : "pending" }],
+            subject: myThread.subject,
+            body: "Restored thread body.",
+            created_at: myThread.last_at,
+          }],
+        },
+      });
+      return;
+    }
+    await route.fulfill({ json: { threads: [myThread] } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "All activity", exact: true }).click();
+  await page.locator("#iris-mail-repository").selectOption("rp_iris");
+  await page.locator("#iris-mail-show-inactive").check();
+  await page.locator("#iris-mail-agent").selectOption("codex-old");
+  await page.locator("#iris-mail-search").fill("state");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
+
+  const row = page.getByRole("button", { name: /Open thread: URL state thread/ });
+  await row.click();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  await expect(page).toHaveURL(/#\/activity\/thread\/ms_human\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
+  await expect.poll(() => reads.length).toBe(1);
+
+  // Reset server unread state so reload demonstrates no auto-ack on address load.
+  acked = false;
+  reads.length = 0;
+  await page.reload();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  await expect(page.locator("#iris-mail-repository")).toHaveValue("rp_iris");
+  await expect(page.locator("#iris-mail-agent")).toHaveValue("codex-old");
+  await expect(page.locator("#iris-mail-show-inactive")).toBeChecked();
+  await expect(page.locator("#iris-mail-search")).toHaveValue("state");
+  expect(reads).toHaveLength(0);
+  await expect(page.locator(".thread-unread-state")).toHaveText("1 unread");
+  await page.getByRole("button", { name: "Mark as read", exact: true }).click();
+  await expect.poll(() => reads.length).toBe(1);
+  await expect(page.getByRole("button", { name: "Mark as read", exact: true })).toHaveCount(0);
+  await expectLayoutToFit(page);
+
+  // Explicit open from list creates a history entry so Back closes to the list row and Forward reopens without reading.
+  await page.getByRole("button", { name: "Back to threads", exact: true }).click();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
+  await expect(row).toBeFocused();
+
+  acked = false;
+  reads.length = 0;
+  await page.goBack();
+  await expect(page.locator("#thread-title")).toHaveText("URL state thread");
+  expect(reads).toHaveLength(0);
+  await expect(page.getByRole("button", { name: "Mark as read", exact: true })).toBeVisible();
+
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/activity\?repository_id=rp_iris&agent=codex-old&q=state&inactive=1$/);
+  await expect(row).toBeVisible();
+});

@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Níl aon snáitheanna san amharc seo.",
     olderThreads: "Snáitheanna níos sine",
     unread: "{{count}} gan léamh",
+    markAsRead: "Marcáil mar léite",
+    markingRead: "Á mharcáil mar léite…",
     back: "Ar ais chuig na snáitheanna",
     compose: "Teachtaireacht nua",
     detail: "Mionsonra",

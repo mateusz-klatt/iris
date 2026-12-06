@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Không có chuỗi thư nào trong chế độ xem này.",
     olderThreads: "Chuỗi thư cũ hơn",
     unread: "{{count}} chưa đọc",
+    markAsRead: "Đánh dấu đã đọc",
+    markingRead: "Đang đánh dấu đã đọc…",
     back: "Quay lại chuỗi thư",
     compose: "Tin nhắn mới",
     detail: "Chi tiết",

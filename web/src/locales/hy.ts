@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Այս տեսքում թեմաներ չկան։",
     olderThreads: "Ավելի հին թեմաներ",
     unread: "{{count}} չկարդացված",
+    markAsRead: "Նշել որպես կարդացված",
+    markingRead: "Նշվում է որպես կարդացված…",
     back: "Վերադառնալ թեմաներին",
     compose: "Նոր հաղորդագրություն",
     detail: "Մանրամասներ",

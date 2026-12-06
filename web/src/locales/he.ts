@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "אין שרשורים בתצוגה הזו.",
     olderThreads: "שרשורים ישנים יותר",
     unread: "לא נקראו: {{count}}",
+    markAsRead: "סימון כנקרא",
+    markingRead: "מסמן כנקרא…",
     back: "חזרה לשרשורים",
     compose: "הודעה חדשה",
     detail: "פרטים",

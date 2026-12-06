@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "এই ভিউতে কোনো থ্রেড নেই।",
     olderThreads: "পুরোনো থ্রেড",
     unread: "{{count}}টি অপঠিত",
+    markAsRead: "পঠিত হিসেবে চিহ্নিত করুন",
+    markingRead: "পঠিত হিসেবে চিহ্নিত করা হচ্ছে…",
     back: "থ্রেডে ফিরে যান",
     compose: "নতুন বার্তা",
     detail: "বিস্তারিত",

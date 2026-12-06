@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Nu există fire în această vizualizare.",
     olderThreads: "Fire mai vechi",
     unread: "Necitite: {{count}}",
+    markAsRead: "Marchează ca citit",
+    markingRead: "Se marchează ca citit…",
     back: "Înapoi la fire",
     compose: "Mesaj nou",
     detail: "Detaliu",

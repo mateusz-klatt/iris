@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "В этом представлении нет цепочек.",
     olderThreads: "Более старые цепочки",
     unread: "Непрочитанных: {{count}}",
+    markAsRead: "Отметить как прочитанное",
+    markingRead: "Отметка как прочитанного…",
     back: "Назад к цепочкам",
     compose: "Новое сообщение",
     detail: "Подробности",

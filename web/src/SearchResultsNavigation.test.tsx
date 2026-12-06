@@ -67,7 +67,7 @@ it("pages matching messages and opens the exact result without acknowledging the
   const exact = (await screen.findByText("Friday is final. Deploy after lunch.")).closest("article");
   expect(exact).toHaveFocus();
   expect(result).toHaveAttribute("aria-current", "true");
-  expect(window.location.hash).toBe("#/messages/thread/ms_root/message/ms_approved");
+  expect(window.location.hash).toBe("#/messages/thread/ms_root/message/ms_approved?q=decision");
   expect(reads).not.toHaveBeenCalled();
 
   await user.click(result);
@@ -75,7 +75,7 @@ it("pages matching messages and opens the exact result without acknowledging the
   expect(reads).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Back to threads" }));
   await waitFor(() => expect(result).toHaveFocus());
-  expect(window.location.hash).toBe("#/messages");
+  expect(window.location.hash).toBe("#/messages?q=decision");
 
   await user.clear(field);
   await user.type(field, "nothing");
@@ -188,7 +188,7 @@ it("opens a legacy thread search result without acknowledging unread messages", 
   expect(title).toHaveFocus();
   await user.click(result);
   expect(title).toHaveFocus();
-  expect(window.location.hash).toBe("#/messages/thread/ms_root");
+  expect(window.location.hash).toBe("#/messages/thread/ms_root?q=release");
   expect(reads).not.toHaveBeenCalled();
 });
 

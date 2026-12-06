@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "V tomto zobrazení nejsou žádná vlákna.",
     olderThreads: "Starší vlákna",
     unread: "Nepřečteno: {{count}}",
+    markAsRead: "Označit jako přečtené",
+    markingRead: "Označování jako přečtené…",
     back: "Zpět na vlákna",
     compose: "Nová zpráva",
     detail: "Podrobnosti",

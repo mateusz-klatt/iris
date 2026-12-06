@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Nuk ka biseda në këtë pamje.",
     olderThreads: "Biseda më të vjetra",
     unread: "Të palexuara: {{count}}",
+    markAsRead: "Shëno si të lexuar",
+    markingRead: "Duke shënuar si të lexuar…",
     back: "Kthehu te bisedat",
     compose: "Mesazh i ri",
     detail: "Hollësi",

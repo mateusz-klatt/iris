@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Tidak ada utas dalam tampilan ini.",
     olderThreads: "Utas lebih lama",
     unread: "{{count}} belum dibaca",
+    markAsRead: "Tandai telah dibaca",
+    markingRead: "Menandai telah dibaca…",
     back: "Kembali ke utas",
     compose: "Pesan baru",
     detail: "Detail",

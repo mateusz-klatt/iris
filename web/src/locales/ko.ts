@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "이 보기에 스레드가 없습니다.",
     olderThreads: "이전 스레드",
     unread: "읽지 않음 {{count}}개",
+    markAsRead: "읽음으로 표시",
+    markingRead: "읽음으로 표시하는 중…",
     back: "스레드로 돌아가기",
     compose: "새 메시지",
     detail: "세부 정보",

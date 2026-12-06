@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "इस दृश्य में कोई थ्रेड नहीं है।",
     olderThreads: "पुराने थ्रेड",
     unread: "{{count}} अपठित",
+    markAsRead: "पठित के रूप में चिह्नित करें",
+    markingRead: "पठित के रूप में चिह्नित किया जा रहा है…",
     back: "थ्रेड पर वापस जाएँ",
     compose: "नया संदेश",
     detail: "विवरण",

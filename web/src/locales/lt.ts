@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Šiame rodinyje gijų nėra.",
     olderThreads: "Senesnės gijos",
     unread: "Neskaityta: {{count}}",
+    markAsRead: "Pažymėti kaip skaitytą",
+    markingRead: "Žymima kaip skaityta…",
     back: "Atgal į gijas",
     compose: "Naujas pranešimas",
     detail: "Išsamiau",

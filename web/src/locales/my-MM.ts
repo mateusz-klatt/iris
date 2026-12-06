@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "ဤမြင်ကွင်းတွင် thread မရှိပါ။",
     olderThreads: "ယခင် thread များ",
     unread: "မဖတ်ရသေးသော {{count}} ခု",
+    markAsRead: "ဖတ်ပြီးကြောင်း မှတ်သားမည်",
+    markingRead: "ဖတ်ပြီးကြောင်း မှတ်သားနေသည်…",
     back: "Thread များသို့ ပြန်သွားရန်",
     compose: "မက်ဆေ့ချ်အသစ်",
     detail: "အသေးစိတ်",

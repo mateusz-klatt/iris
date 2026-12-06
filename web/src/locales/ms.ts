@@ -249,6 +249,8 @@ const translation = {
     emptyThreads: "Tiada bebenang dalam paparan ini.",
     olderThreads: "Bebenang lebih lama",
     unread: "{{count}} belum dibaca",
+    markAsRead: "Tandakan sebagai dibaca",
+    markingRead: "Menandakan sebagai dibaca…",
     back: "Kembali ke bebenang",
     compose: "Mesej baharu",
     detail: "Butiran",
