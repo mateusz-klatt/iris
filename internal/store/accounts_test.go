@@ -29,12 +29,15 @@ const removeSuccessionProvenanceSchema = removeProcessHookIndexSchema + "DROP IN
 const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER TABLE Execution DROP COLUMN lease_renewed_tick_ms;\n"
 
 // dropHistoricalWorktreeColumns removes the columns, triggers and tables historicalStore adds so
-// today's statements can name them. A fixture that then opens below version 31 must
-// drop them first: migrations 031-033 add them again. Removing mailbox retention first restores
-// the bare Repository update trigger before dropping auto_claim_scope. These fixtures still have
-// the version-18 claim trigger, which does not name the columns, so this is not
-// removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
-var dropHistoricalWorktreeColumns = removeMailboxRetentionSchema + `
+// today's statements can name them. A fixture that then opens below version 35 must
+// drop the correspondence label first: migration 035 adds that column again, and the
+// authorship trigger returns to its migration-017 shape before the column goes.
+// Migrations 031-033 add the worktree and retention objects again. Removing mailbox
+// retention restores the bare Repository update trigger before dropping auto_claim_scope.
+// These fixtures still have the version-18 claim trigger, which does not name the
+// columns, so this is not removeWorktreeScopeSchema. A fixture that never received
+// the columns must not run this.
+var dropHistoricalWorktreeColumns = removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
 DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
@@ -49,6 +52,7 @@ ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 
 // removeWorktreeScopeSchema undoes migrations 034 through 031 before version 31. The claim trigger
 // names the new columns, so it is restored to its version-27 shape before those columns are dropped.
+// Migration 035 is undone by the included dropHistoricalWorktreeColumns, so it is not repeated here.
 // A fixture that never applied 031 does not have the columns and must not run this.
 var removeWorktreeScopeSchema = removeHostTokenBindingSchema + `
 DROP TRIGGER console_revision_claim_update;
@@ -436,14 +440,18 @@ func TestCorrespondenceLocaleMigrationLeavesOldMailUnlabeled(t *testing.T) {
 	s, clock, file := testStore(t)
 	r, out := session(t, s, 1)
 	repo := out["repository_id"].(string)
-	// A database that stopped at the previous schema has the message and no
-	// correspondence column. Reopening must add the column without labeling
-	// mail that was already stored.
-	if _, err := s.db.Exec(`
-DROP TRIGGER console_authorship_immutable;
-ALTER TABLE Message DROP COLUMN sender_correspondence_locale;
-PRAGMA user_version=34`); err != nil {
+	// A database that stopped at migration 034 has the message and no
+	// correspondence column. The rewind restores the migration-017 trigger.
+	// Reopening applies 035 without labeling mail that was already stored.
+	if _, err := s.db.Exec(removeCorrespondenceLabelSchema + "PRAGMA user_version=34"); err != nil {
 		t.Fatal(err)
+	}
+	var rewoundVersion, column int
+	var trigger string
+	if err := s.db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT COUNT(*) FROM pragma_table_info('Message') WHERE name='sender_correspondence_locale'),
+ (SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='console_authorship_immutable')`).Scan(&rewoundVersion, &column, &trigger); err != nil || rewoundVersion != 34 || column != 0 || strings.Contains(trigger, "sender_correspondence_locale") || !strings.Contains(trigger, "BEFORE UPDATE OF sender_account_id,sender_username,sender_display_name ON Message") {
+		t.Fatal("rewind did not restore the migration-017 authorship trigger", rewoundVersion, column, trigger, err)
 	}
 	if _, err := s.db.Exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id) VALUES('old',?,'subject','body',1,?,'old')`, r.ExecutionID, repo); err != nil {
 		t.Fatal(err)
@@ -459,8 +467,10 @@ PRAGMA user_version=34`); err != nil {
 	defer func() { _ = reopened.Close() }()
 	var version int
 	var locale sql.NullString
-	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version), sender_correspondence_locale FROM Message WHERE id='old'").Scan(&version, &locale); err != nil || version != latestVersion || locale.Valid {
-		t.Fatal("migration labeled old mail or stopped short", version, locale, err)
+	if err = reopened.db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version), sender_correspondence_locale,
+ (SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='console_authorship_immutable')
+ FROM Message WHERE id='old'`).Scan(&version, &locale, &trigger); err != nil || version != latestVersion || locale.Valid || !strings.Contains(trigger, "BEFORE UPDATE OF sender_account_id,sender_username,sender_display_name,sender_correspondence_locale ON Message") || !strings.Contains(trigger, "OLD.sender_correspondence_locale IS NOT NEW.sender_correspondence_locale") {
+		t.Fatal("migration labeled old mail or left the authorship trigger short", version, locale, trigger, err)
 	}
 	if _, err = reopened.db.Exec("UPDATE Message SET sender_correspondence_locale='pl' WHERE id='old'"); err == nil {
 		t.Fatal("migration left an old message's correspondence locale writable")
