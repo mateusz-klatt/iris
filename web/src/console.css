@@ -392,6 +392,30 @@
   -webkit-line-clamp: 2;
 }
 
+.operator-console .thread-match {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
+  border-top: 1px dashed #e3e5ef;
+  padding-top: 0.45rem;
+}
+
+.operator-console .thread-match-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+  color: var(--console-muted);
+  font-size: 0.72rem;
+}
+
+.operator-console .thread-match-meta > :first-child {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .operator-console .thread-row-bottom {
   display: flex;
   flex-wrap: wrap;
@@ -422,9 +446,29 @@
 }
 
 .operator-console .thread-reader > .page-heading {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   padding: 0.85rem 1.25rem;
   background: var(--panel);
+}
+
+.operator-console .thread-reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.operator-console .thread-unread-state {
+  border-radius: 5px;
+  padding: 0.15rem 0.45rem;
+  color: #443589;
+  background: #e9e4fa;
+  font-size: 0.72rem;
+  font-weight: 750;
 }
 
 .operator-console .thread-reader h2 {

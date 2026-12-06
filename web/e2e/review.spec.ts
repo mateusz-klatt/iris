@@ -72,25 +72,44 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await page.getByRole("button", { name: "+ New message", exact: true }).click();
   const compose = page.locator("#compose");
   const search = compose.getByRole("searchbox", { name: "Find recipients" });
-  await search.fill("claude");
-  await compose.getByRole("checkbox", { name: /claude-host/ }).check();
   await search.fill("another-host");
   await compose.getByRole("checkbox", { name: /codex-a-rather-long/ }).check();
   await search.clear();
+  await expect(compose.getByRole("checkbox", { name: /codex-a-rather-long/ })).toBeChecked();
+  await expect(compose.getByRole("checkbox", { name: /claude-host/ })).not.toBeChecked();
+  await compose.getByRole("button", { name: "Select all shown", exact: true }).click();
   await expect(compose.getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
+  await expect(compose.getByRole("checkbox", { name: /^human/ })).not.toBeChecked();
+  await expect(compose.getByText("Selected 2 (maximum 100)")).toBeVisible();
   await compose.getByRole("checkbox", { name: /^human/ }).check();
+  await expect(compose.getByText("Selected 3 (maximum 100)")).toBeVisible();
   await compose.getByRole("textbox", { name: "Subject", exact: true }).fill("Rollout");
-  await compose
-    .getByRole("textbox", { name: "Message", exact: true })
-    .fill("**Ready?**\n\n```\nmake test && make check-all && go test -race ./internal/store/... ./internal/hub/...\n```");
+  const editor = compose.getByRole("textbox", { name: "Message", exact: true });
+  await editor.fill("Ready?");
+  await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 6));
+  await compose.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(editor).toHaveValue("**Ready?**");
+  await expect(editor).toBeFocused();
+  await editor.fill("**Ready?**\n\n```\nmake test && make check-all && go test -race ./internal/store/... ./internal/hub/...\n```");
 
-  await compose.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(compose.getByRole("region", { name: "Preview", exact: true }).locator("strong")).toHaveText("Ready?");
-  await compose.getByRole("button", { name: "Edit", exact: true }).click();
+  const width = page.viewportSize()?.width ?? 0;
+  if (width >= 900) {
+    const preview = compose.getByRole("region", { name: "Preview", exact: true });
+    await expect(preview.locator("strong")).toHaveText("Ready?");
+    await expect(compose.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
+    const editorBox = (await editor.boundingBox())!;
+    const previewBox = (await preview.boundingBox())!;
+    expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(previewBox.x + 1);
+  } else {
+    await compose.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(compose.getByRole("region", { name: "Preview", exact: true }).locator("strong")).toHaveText("Ready?");
+    await compose.getByRole("button", { name: "Edit", exact: true }).click();
+  }
 
   await compose.getByRole("button", { name: "Review", exact: true }).click();
   const review = compose.getByRole("region", { name: "Check before sending", exact: true });
-  await expect(review.getByRole("listitem")).toHaveText(["claude-host (ag_claude)", "codex-a-rather-long-agent-name-on-another-host (ag_codex)", "human"]);
+  await expect(review.getByRole("listitem")).toHaveText(["codex-a-rather-long-agent-name-on-another-host (ag_codex)", "claude-host (ag_claude)", "human"]);
+  await expect(review).toContainText("Sessions receiving this message: 2.");
   await expect(review.locator("strong")).toHaveText("Ready?");
   expect(sent).toHaveLength(0);
 
@@ -103,5 +122,5 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await review.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Sent.")).toBeVisible();
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ to: ["ag_claude", "ag_codex", "human"] });
+  expect(sent[0]).toMatchObject({ to: ["ag_codex", "ag_claude", "human"] });
 });

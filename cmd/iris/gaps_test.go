@@ -159,6 +159,16 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 			_, _ = w.Write([]byte(`{"message":"","advisories":[{"path":"held.go","holder":"codex","worktree":"/repo/wt","branch":""}]}`))
 		case "mixed":
 			_, _ = w.Write([]byte(`{"message":"held by someone","advisories":[{"path":"other.go","holder":"codex","worktree":"/wt","branch":"main"}]}`))
+		case "truncated":
+			_, _ = w.Write([]byte(`{"message":"held by someone","conflicts":[{"path":"held.go"}],"conflict_count":150,"conflicts_truncated":true}`))
+		case "one-more":
+			_, _ = w.Write([]byte(`{"message":"held by someone","conflicts":[{"path":"held.go"}],"conflict_count":2,"conflicts_truncated":true}`))
+		case "legacy":
+			_, _ = w.Write([]byte(`{"message":"","conflicts":[{"path":"held.go"},{"path":"other.go"}]}`))
+		case "counted-zero":
+			_, _ = w.Write([]byte(`{"message":"","conflicts":[],"conflict_count":0,"conflicts_truncated":false}`))
+		case "counted-only":
+			_, _ = w.Write([]byte(`{"message":"","conflicts":[{"path":"held.go"}],"conflict_count":4}`))
 		default:
 			_, _ = w.Write([]byte(`{"message":"held by someone","conflicts":[]}`))
 		}
@@ -200,6 +210,26 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 	})
 	if !strings.Contains(errText, "also auto-claimed by codex in worktree /repo/wt on branch unknown") || !strings.Contains(errText, "This commit is allowed") {
 		t.Fatal(errText)
+	}
+	mode = "truncated"
+	if err := runGuard([]string{"check"}); err == nil || !strings.Contains(err.Error(), "held by someone") || !strings.Contains(err.Error(), "149 more conflicts were not listed.") {
+		t.Fatal(err)
+	}
+	mode = "one-more"
+	if err := runGuard([]string{"check"}); err == nil || !strings.Contains(err.Error(), "1 more conflict was not listed.") {
+		t.Fatal(err)
+	}
+	mode = "legacy"
+	if err := runGuard([]string{"check"}); err == nil || err.Error() != "Iris: 2 conflicts block this commit." {
+		t.Fatal(err)
+	}
+	mode = "counted-zero"
+	if err := runGuard([]string{"check"}); err != nil {
+		t.Fatal(err)
+	}
+	mode = "counted-only"
+	if err := runGuard([]string{"check"}); err == nil || err.Error() != "3 more conflicts were not listed." {
+		t.Fatal(err)
 	}
 }
 

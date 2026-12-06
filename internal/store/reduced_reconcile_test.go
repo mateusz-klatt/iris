@@ -266,7 +266,7 @@ func TestTheScopedRouteRegistersAndReconcilesInOneCall(t *testing.T) {
 	opted.Cwd, opted.Worktree = "/repo/w2", "/repo/w2"
 	opted.SuccessionProof = true
 	optedOut := call(t, s, "reconcile_scoped", reduced(opted, "before", map[string]string{}, "lib"))
-	if !reflect.DeepEqual(optedOut["session"].(map[string]any)["capabilities"], []string{"shell_scope", "file_claims", "succession_proof"}) {
+	if !reflect.DeepEqual(optedOut["session"].(map[string]any)["capabilities"], []string{"shell_scope", "file_claims", "batch_claims", "succession_proof"}) {
 		t.Fatalf("opted answer: %v", optedOut["session"])
 	}
 }

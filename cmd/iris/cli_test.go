@@ -79,7 +79,7 @@ func TestMainReportsTheVersionAndRejectsAnUnknownCommand(t *testing.T) {
 	if !strings.Contains(errText, "usage: iris serve") {
 		t.Fatal(errText)
 	}
-	for _, command := range []string{"setup", "doctor", "service", "token", "admin", "guard", "hook", "mcp", "watch", "integrate", "version"} {
+	for _, command := range []string{"setup", "doctor", "status", "healthcheck", "service", "token", "admin", "guard", "hook", "mcp", "watch", "integrate", "version"} {
 		if !strings.Contains(errText, "| "+command) {
 			t.Fatalf("usage does not name %s: %s", command, errText)
 		}
@@ -130,6 +130,9 @@ func TestDispatchHookIntegrateDoctorAndServiceUsage(t *testing.T) {
 		if code := dispatch([]string{"status", "extra"}); code != 2 {
 			t.Fatalf("status %d", code)
 		}
+		if code := dispatch([]string{"healthcheck", "extra"}); code != 2 {
+			t.Fatalf("healthcheck %d", code)
+		}
 		if code := dispatch([]string{"service"}); code != 2 {
 			t.Fatalf("service %d", code)
 		}
@@ -140,7 +143,7 @@ func TestDispatchHookIntegrateDoctorAndServiceUsage(t *testing.T) {
 			t.Fatalf("setup %d", code)
 		}
 	})
-	if !strings.Contains(errText, "usage: iris integrate") || !strings.Contains(errText, "unknown client") || !strings.Contains(errText, "usage: iris doctor") || !strings.Contains(errText, "usage: iris service") {
+	if !strings.Contains(errText, "usage: iris integrate") || !strings.Contains(errText, "unknown client") || !strings.Contains(errText, "usage: iris doctor") || !strings.Contains(errText, "usage: iris healthcheck") || !strings.Contains(errText, "usage: iris service") {
 		t.Fatal(errText)
 	}
 }

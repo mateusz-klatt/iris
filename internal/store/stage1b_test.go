@@ -47,7 +47,7 @@ func assertClassifiedReply(t *testing.T, reply map[string]any, wantPrior, wantSo
 	if !ok {
 		t.Fatalf("capabilities type=%T value=%#v, want []string", reply["capabilities"], reply["capabilities"])
 	}
-	for _, want := range []string{"shell_scope", "file_claims", "succession_proof"} {
+	for _, want := range []string{"shell_scope", "file_claims", "batch_claims", "succession_proof"} {
 		if !slices.Contains(caps, want) {
 			t.Fatalf("capabilities=%v missing %q", caps, want)
 		}
@@ -749,8 +749,8 @@ func TestShellSessionSuccessionProofEmitsBoundAndPreservesHookSeen(t *testing.T)
 				t.Fatalf("unexpected shell session bound fields: %+v", sess)
 			}
 			caps, _ := sess["capabilities"].([]string)
-			if !slices.Equal(caps, []string{"shell_scope", "file_claims", "succession_proof"}) {
-				t.Fatalf("capabilities=%#v, want [shell_scope file_claims succession_proof]", sess["capabilities"])
+			if !slices.Equal(caps, []string{"shell_scope", "file_claims", "batch_claims", "succession_proof"}) {
+				t.Fatalf("capabilities=%#v, want [shell_scope file_claims batch_claims succession_proof]", sess["capabilities"])
 			}
 			if seen := readHookSeenMS(t, s, childID); seen == 0 {
 				t.Fatalf("expected hook_seen_ms > 0 for %s", childID)

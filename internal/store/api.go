@@ -57,7 +57,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -110,6 +110,8 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			out, err = t.explicit(r)
 		case "claim_files":
 			out, err = t.explicitFile(r)
+		case "claim_batch":
+			out, err = t.explicitBatch(r)
 		case "release":
 			out, err = t.release(r)
 		case "delegate_invite":
@@ -226,7 +228,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 				if !t.replayed {
 					err = t.event("", "", "changed", "")
 				}
-			case "sessions", "sessions_outside", "end", "touch", "touch_files", "claim", "claim_files", "release", "messages", "ack":
+			case "sessions", "sessions_outside", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack":
 				err = t.event("", "", "changed", "")
 			}
 		}

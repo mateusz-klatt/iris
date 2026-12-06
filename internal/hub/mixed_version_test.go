@@ -671,8 +671,8 @@ func TestHTTPUnoptedRoutesExactV0115GoldenBytes(t *testing.T) {
 			target = out["session"].(map[string]any)
 		}
 		caps, ok := target["capabilities"].([]any)
-		if !ok || len(caps) != 3 || caps[0] != "shell_scope" || caps[1] != "file_claims" || caps[2] != "succession_proof" {
-			t.Fatalf("%s opted capabilities=%#v, want [shell_scope file_claims succession_proof]", path, target["capabilities"])
+		if !ok || len(caps) != 4 || caps[0] != "shell_scope" || caps[1] != "file_claims" || caps[2] != "batch_claims" || caps[3] != "succession_proof" {
+			t.Fatalf("%s opted capabilities=%#v, want [shell_scope file_claims batch_claims succession_proof]", path, target["capabilities"])
 		}
 		if nestedSession {
 			for _, key := range []string{"session_id", "worktree", "prior_execution_id", "creation_source", "creation_proof", "hook_seen"} {

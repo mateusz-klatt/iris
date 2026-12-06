@@ -152,6 +152,7 @@ func TestConsoleRouteInputFailuresCannotFallThroughToLegacyAuthority(t *testing.
 		{"POST", "/v1/ui/claims/not-a-fence/revoke", `{}`, 400},
 		{"POST", "/v1/ui/messages", `{`, 400},
 		{"GET", "/v1/ui/threads?limit=bad", "", 400},
+		{"GET", "/v1/ui/threads?q=route&sort=oldest", "", 400},
 		{"GET", "/v1/ui/unknown", "", 404},
 		{"GET", "/v1/ui/accounts/account/unknown", "", 404},
 		{"POST", "/v1/ui/links", `{}`, 404},
@@ -200,6 +201,42 @@ func TestConsoleMessageSearchReturnsReadOnlyMessagePages(t *testing.T) {
 	overview := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, "/v1/ui/overview", "", 200)
 	if overview["human_unread"] != float64(2) {
 		t.Fatal("reading search results changed unread mail", overview["human_unread"])
+	}
+}
+
+func TestConsoleThreadsSearchReturnsMatchExcerptAndRelevanceOrder(t *testing.T) {
+	h, server := setup(t)
+	h.console = newConsoleAuth(make([]byte, 32))
+	_, cookie, csrf := routeConsoleAccount(t, h, "Operator", "operator")
+	session := register(t, server, 1)
+	envelope := authority(session)
+	envelope["to"] = []string{"human"}
+	envelope["key"], envelope["subject"], envelope["body"] = "th-1", "release decision", "release decision release decision"
+	t1 := request(t, server, "POST", "/v1/messages", envelope, 200)["thread_id"]
+	envelope["key"], envelope["subject"], envelope["body"] = "th-2", "Status", "unrelated text with release decision once"
+	t2 := request(t, server, "POST", "/v1/messages", envelope, 200)["thread_id"]
+
+	params := url.Values{
+		"repository_id": {session["repository_id"].(string)},
+		"agent":         {"human"},
+		"q":             {"release decision"},
+		"sort":          {"relevance"},
+		"limit":         {"1"},
+	}
+	first := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, "/v1/ui/threads?"+params.Encode(), "", 200)
+	threads1 := first["threads"].([]any)
+	if len(threads1) != 1 || threads1[0].(map[string]any)["id"] != t1 {
+		t.Fatalf("expected strong match thread %v first, got %v", t1, first)
+	}
+	match := threads1[0].(map[string]any)["match"].(map[string]any)
+	if match["message_id"] != t1 || !strings.Contains(match["snippet"].(string), "release decision") {
+		t.Fatalf("unexpected match excerpt on thread: %v", match)
+	}
+	params.Set("before", first["next"].(string))
+	second := consoleRoute(t, h, server, cookie, csrf, http.MethodGet, "/v1/ui/threads?"+params.Encode(), "", 200)
+	threads2 := second["threads"].([]any)
+	if len(threads2) != 1 || threads2[0].(map[string]any)["id"] != t2 || second["next"] != nil {
+		t.Fatalf("expected second relevance page with %v, got %v", t2, second)
 	}
 }
 

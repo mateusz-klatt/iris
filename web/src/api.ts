@@ -61,6 +61,14 @@ export interface Overview {
   human_unread: number;
 }
 
+export interface ThreadMatch extends MessageAuthor {
+  message_id: string;
+  sender: string;
+  created_at: string;
+  /** Plain, untrusted text excerpt from the best matching visible message. */
+  snippet: string;
+}
+
 export interface ThreadSummary {
   id: string;
   subject: string;
@@ -69,6 +77,7 @@ export interface ThreadSummary {
   last_at: string;
   unread: number;
   authors?: MessageAuthor[];
+  match?: ThreadMatch;
 }
 
 export interface MessageAuthor {
@@ -80,21 +89,6 @@ export interface MessageAuthor {
 export interface ThreadsPage {
   threads: ThreadSummary[];
   /** Present when older threads follow: pass it as `before` for the next page. */
-  next?: string;
-}
-
-export interface MessageSearchHit {
-  message_id: string;
-  thread_id: string;
-  subject: string;
-  /** Plain, untrusted text from the matching subject or body. */
-  snippet: string;
-  created_at: string;
-}
-
-export interface MessageSearchPage {
-  results: MessageSearchHit[];
-  /** A cursor for the same account, repository, participant and query. */
   next?: string;
 }
 
@@ -164,6 +158,7 @@ export interface ThreadQuery {
   repository_id?: string;
   agent?: string;
   q?: string;
+  sort?: "newest" | "relevance";
   before?: string;
   limit?: number;
 }
@@ -220,7 +215,6 @@ function requireConsoleSession(token: string): void {
 async function request(
   path: string,
   init: RequestInit = {},
-  acceptNotFound = false,
 ): Promise<Response> {
   const requestCsrf = consoleCsrf;
   const response = await fetch(new URL(path, window.location.origin), {
@@ -233,7 +227,7 @@ async function request(
       ...init.headers,
     },
   });
-  if (!response.ok && !(acceptNotFound && response.status === 404)) {
+  if (!response.ok) {
     if (response.status === 401 && requestCsrf !== "" && requestCsrf === consoleCsrf) {
       window.dispatchEvent(new Event("iris:unauthorized"));
     }
@@ -287,23 +281,6 @@ function threadQuerySuffix(query: ThreadQuery): string {
 
 export function listThreads(query: ThreadQuery, signal?: AbortSignal): Promise<ThreadsPage> {
   return getJson(`/v1/ui/threads${threadQuerySuffix(query)}`, signal);
-}
-
-/** Returns null when the signed-in hub predates this route. */
-export async function searchMessages(query: ThreadQuery, signal?: AbortSignal): Promise<MessageSearchPage | null> {
-  const token = consoleCsrf;
-  const response = await request(`/v1/ui/message-search${threadQuerySuffix(query)}`, { method: "GET", signal }, true);
-  if (response.status === 404) {
-    const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string } } | undefined | null;
-    requireConsoleSession(token);
-    if (body?.error?.code === "not_found" && body.error.message === "unknown console route") {
-      return null;
-    }
-    throw new ApiError(404);
-  }
-  const page = await response.json() as MessageSearchPage;
-  requireConsoleSession(token);
-  return page;
 }
 
 /** The human's mail in delivery trouble, sent from repositoryId's view or anywhere on the hub. */

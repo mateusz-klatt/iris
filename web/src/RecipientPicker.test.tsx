@@ -67,4 +67,47 @@ describe("recipient selection", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /claude-host/ }));
     expect(changed).toHaveBeenLastCalledWith(["ag_claude", "ag_recreated"]);
   });
+
+  it("selects all shown non-human agents without touching hidden selections or adding human", async () => {
+    const inactive = { ...sessionOverview.agents[0]!, id: "ag_old", name: "codex-old", client: "codex", state: "ended" };
+    const second = { ...sessionOverview.agents[0]!, id: "ag_second", name: "codex-active", client: "codex", state: "active" };
+    function Form() {
+      const [selected, setSelected] = useState<string[]>(["human", "ag_claude"]);
+      return <RecipientPicker agents={[...sessionOverview.agents, second, inactive]} selected={selected} onChange={setSelected} />;
+    }
+    const user = userEvent.setup();
+    render(<Form />);
+
+    const selectAll = screen.getByRole("button", { name: "Select all shown" });
+    expect(selectAll).toBeEnabled();
+    const search = screen.getByRole("searchbox", { name: "Find recipients" });
+    await user.type(search, "codex");
+    expect(screen.queryByRole("checkbox", { name: /claude-host/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^human/ })).toBeNull();
+
+    await user.click(selectAll);
+    expect(screen.getByRole("checkbox", { name: /codex-active/ })).toBeChecked();
+    expect(selectAll).toBeDisabled();
+
+    // Turning on inactive reveals codex-old and re-enables Select all shown.
+    await user.click(screen.getByRole("checkbox", { name: "Include inactive agents" }));
+    expect(selectAll).toBeEnabled();
+    await user.click(selectAll);
+    expect(screen.getByRole("checkbox", { name: /codex-old/ })).toBeChecked();
+    expect(selectAll).toBeDisabled();
+
+    // Clearing search confirms hidden selections ("human", "ag_claude") stayed intact.
+    await user.clear(search);
+    expect(screen.getByRole("checkbox", { name: /^human/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
+
+    // When only human or nothing matches, Select all shown is omitted.
+    await user.type(search, "human");
+    expect(screen.queryByRole("button", { name: "Select all shown" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    await user.clear(search);
+    await user.type(search, "missing");
+    expect(screen.queryByRole("button", { name: "Select all shown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+  });
 });
