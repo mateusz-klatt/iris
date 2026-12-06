@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "လက်ခံသူ {{count}} ဦး ရွေးထားသည် (အများဆုံး {{maximum}} ဦး)",
   },
   markdown: {
+    formatting: "ဖော်မတ်ချခြင်း",
+    heading: "ခေါင်းစဉ်",
+    bold: "စာလုံးမဲ",
+    italic: "စာလုံးစောင်း",
+    inlineCode: "စာကြောင်းတွင်း ကုဒ်",
+    link: "လင့်ခ်",
+    bulletedList: "အမှတ်စဉ်မပါ စာရင်း",
     codeBlock: "ကုဒ်ဘလော့ခ်",
     table: "Markdown ဇယား",
     edit: "ပြင်ဆင်ရန်",

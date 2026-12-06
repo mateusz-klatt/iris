@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Valið {{count}} (að hámarki {{maximum}} viðtakendur)",
   },
   markdown: {
+    formatting: "Sniðmótun",
+    heading: "Fyrirsögn",
+    bold: "Feitletrað",
+    italic: "Skáletrað",
+    inlineCode: "Kóði í línu",
+    link: "Tengill",
+    bulletedList: "Punktalisti",
     codeBlock: "Kóðabálkur",
     table: "Markdown-tafla",
     edit: "Breyta",

@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "受信者を{{count}}人選択（上限{{maximum}}人）",
   },
   markdown: {
+    formatting: "書式設定",
+    heading: "見出し",
+    bold: "太字",
+    italic: "斜体",
+    inlineCode: "インラインコード",
+    link: "リンク",
+    bulletedList: "箇条書き",
     codeBlock: "コードブロック",
     table: "Markdown テーブル",
     edit: "編集",

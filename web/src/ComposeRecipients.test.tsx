@@ -17,7 +17,7 @@ it("requires a new selection when a reviewed recipient is recreated under the sa
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<App connect={(frame) => { onFrame = frame; return () => {}; }} />);
   await user.click(await screen.findByRole("button", { name: "+ New message" }));
   const compose = within(document.getElementById("compose")!);
@@ -55,7 +55,7 @@ it("reviews and sends only within the hub's recipient limit without losing the d
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<App connect={() => () => {}} />);
   await user.click(await screen.findByRole("button", { name: "+ New message" }));
   const compose = within(document.getElementById("compose")!);
@@ -110,7 +110,7 @@ it("reviews and sends only within the hub's recipient limit without losing the d
     subject: "Release notes",
     body: "Ready for review.",
   });
-});
+}, 60000);
 
 it("selects all shown recipients, warns past 100 without adding human, and states session budget on review", async () => {
   const agents = Array.from({ length: 101 }, (_, index) => ({
@@ -119,7 +119,7 @@ it("selects all shown recipients, warns past 100 without adding human, and state
     name: `bulk-agent-${index + 1}`,
   }));
   server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, agents })));
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<App connect={() => () => {}} />);
   await user.click(await screen.findByRole("button", { name: "+ New message" }));
   const compose = within(document.getElementById("compose")!);

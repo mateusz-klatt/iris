@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Επιλέχθηκαν {{count}} (έως {{maximum}} παραλήπτες)",
   },
   markdown: {
+    formatting: "Μορφοποίηση",
+    heading: "Επικεφαλίδα",
+    bold: "Έντονα",
+    italic: "Πλάγια",
+    inlineCode: "Ενσωματωμένος κώδικας",
+    link: "Σύνδεσμος",
+    bulletedList: "Λίστα με κουκκίδες",
     codeBlock: "Μπλοκ κώδικα",
     table: "Πίνακας Markdown",
     edit: "Επεξεργασία",

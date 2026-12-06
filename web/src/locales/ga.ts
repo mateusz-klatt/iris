@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Roghnaíodh {{count}} ({{maximum}} faighteoir ar a mhéad)",
   },
   markdown: {
+    formatting: "Formáidiú",
+    heading: "Ceannteideal",
+    bold: "Trom",
+    italic: "Iodálach",
+    inlineCode: "Cód inlíne",
+    link: "Nasc",
+    bulletedList: "Liosta urchair",
     codeBlock: "Bloc cóid",
     table: "Tábla Markdown",
     edit: "Cuir in eagar",

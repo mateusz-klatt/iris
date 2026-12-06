@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} জন প্রাপক নির্বাচিত (সর্বোচ্চ {{maximum}} জন)",
   },
   markdown: {
+    formatting: "ফরম্যাটিং",
+    heading: "শিরোনাম",
+    bold: "বোল্ড",
+    italic: "ইটালিক",
+    inlineCode: "ইনলাইন কোড",
+    link: "লিঙ্ক",
+    bulletedList: "বুলেট তালিকা",
     codeBlock: "কোড ব্লক",
     table: "Markdown টেবিল",
     edit: "সম্পাদনা",

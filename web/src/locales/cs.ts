@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Vybráno {{count}} (nejvýše {{maximum}} příjemců)",
   },
   markdown: {
+    formatting: "Formátování",
+    heading: "Nadpis",
+    bold: "Tučně",
+    italic: "Kurzíva",
+    inlineCode: "Řádkový kód",
+    link: "Odkaz",
+    bulletedList: "Odrážkový seznam",
     codeBlock: "Blok kódu",
     table: "Tabulka Markdown",
     edit: "Úpravy",

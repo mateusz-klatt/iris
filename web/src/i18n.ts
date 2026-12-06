@@ -246,6 +246,13 @@ const resources = {
         selectedCount: "Selected {{count}} (maximum {{maximum}})",
       },
       markdown: {
+        formatting: "Formatting",
+        heading: "Heading",
+        bold: "Bold",
+        italic: "Italic",
+        inlineCode: "Inline code",
+        link: "Link",
+        bulletedList: "Bulleted list",
         codeBlock: "Code block",
         table: "Markdown table",
         edit: "Edit",

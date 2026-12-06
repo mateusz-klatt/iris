@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Изабрано је {{count}} (највише {{maximum}})",
   },
   markdown: {
+    formatting: "Форматирање",
+    heading: "Наслов",
+    bold: "Подебљано",
+    italic: "Курзив",
+    inlineCode: "Уметнути кôд",
+    link: "Веза",
+    bulletedList: "Листа са тачкама",
     codeBlock: "Блок кода",
     table: "Markdown табела",
     edit: "Уреди",

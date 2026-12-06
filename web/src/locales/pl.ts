@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Wybrano {{count}} (maksymalnie {{maximum}} odbiorców)",
   },
   markdown: {
+    formatting: "Formatowanie",
+    heading: "Nagłówek",
+    bold: "Pogrubienie",
+    italic: "Kursywa",
+    inlineCode: "Kod w tekście",
+    link: "Link",
+    bulletedList: "Lista punktowana",
     codeBlock: "Blok kodu",
     table: "Tabela Markdown",
     edit: "Edycja",

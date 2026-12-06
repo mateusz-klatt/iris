@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Umechagua {{count}} (kiwango cha juu ni {{maximum}})",
   },
   markdown: {
+    formatting: "Uumbizaji",
+    heading: "Kichwa",
+    bold: "Koze",
+    italic: "Italiki",
+    inlineCode: "Msimbo ndani ya mstari",
+    link: "Kiungo",
+    bulletedList: "Orodha ya vitone",
     codeBlock: "Kizuizi cha msimbo",
     table: "Jedwali la Markdown",
     edit: "Hariri",

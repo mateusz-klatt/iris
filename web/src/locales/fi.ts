@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Valittu {{count}} (enintään {{maximum}} vastaanottajaa)",
   },
   markdown: {
+    formatting: "Muotoilu",
+    heading: "Otsikko",
+    bold: "Lihavointi",
+    italic: "Kursivointi",
+    inlineCode: "Rivinsisäinen koodi",
+    link: "Linkki",
+    bulletedList: "Luettelomerkit",
     codeBlock: "Koodilohko",
     table: "Markdown-taulukko",
     edit: "Muokkaus",

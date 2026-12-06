@@ -84,13 +84,27 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await compose.getByRole("checkbox", { name: /^human/ }).check();
   await expect(compose.getByText("Selected 3 (maximum 100)")).toBeVisible();
   await compose.getByRole("textbox", { name: "Subject", exact: true }).fill("Rollout");
-  await compose
-    .getByRole("textbox", { name: "Message", exact: true })
-    .fill("**Ready?**\n\n```\nmake test && make check-all && go test -race ./internal/store/... ./internal/hub/...\n```");
+  const editor = compose.getByRole("textbox", { name: "Message", exact: true });
+  await editor.fill("Ready?");
+  await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 6));
+  await compose.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(editor).toHaveValue("**Ready?**");
+  await expect(editor).toBeFocused();
+  await editor.fill("**Ready?**\n\n```\nmake test && make check-all && go test -race ./internal/store/... ./internal/hub/...\n```");
 
-  await compose.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(compose.getByRole("region", { name: "Preview", exact: true }).locator("strong")).toHaveText("Ready?");
-  await compose.getByRole("button", { name: "Edit", exact: true }).click();
+  const width = page.viewportSize()?.width ?? 0;
+  if (width >= 900) {
+    const preview = compose.getByRole("region", { name: "Preview", exact: true });
+    await expect(preview.locator("strong")).toHaveText("Ready?");
+    await expect(compose.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
+    const editorBox = (await editor.boundingBox())!;
+    const previewBox = (await preview.boundingBox())!;
+    expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(previewBox.x + 1);
+  } else {
+    await compose.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(compose.getByRole("region", { name: "Preview", exact: true }).locator("strong")).toHaveText("Ready?");
+    await compose.getByRole("button", { name: "Edit", exact: true }).click();
+  }
 
   await compose.getByRole("button", { name: "Review", exact: true }).click();
   const review = compose.getByRole("region", { name: "Check before sending", exact: true });

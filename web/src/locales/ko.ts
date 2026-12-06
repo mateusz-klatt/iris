@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "받는 사람 {{count}}명 선택됨 (최대 {{maximum}}명)",
   },
   markdown: {
+    formatting: "서식",
+    heading: "제목",
+    bold: "굵게",
+    italic: "기울임꼴",
+    inlineCode: "인라인 코드",
+    link: "링크",
+    bulletedList: "글머리 기호 목록",
     codeBlock: "코드 블록",
     table: "Markdown 표",
     edit: "편집",

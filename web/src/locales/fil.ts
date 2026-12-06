@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} tatanggap ang napili (hanggang {{maximum}})",
   },
   markdown: {
+    formatting: "Pag-format",
+    heading: "Pamagat",
+    bold: "Makapal",
+    italic: "Nakakiling",
+    inlineCode: "Inline na code",
+    link: "Link",
+    bulletedList: "Listahang may bullet",
     codeBlock: "Block ng code",
     table: "Talahanayan ng Markdown",
     edit: "I-edit",

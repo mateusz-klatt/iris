@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} valgt (højst {{maximum}} modtagere)",
   },
   markdown: {
+    formatting: "Formatering",
+    heading: "Overskrift",
+    bold: "Fed",
+    italic: "Kursiv",
+    inlineCode: "Indlejret kode",
+    link: "Link",
+    bulletedList: "Punktliste",
     codeBlock: "Kodeblok",
     table: "Markdown-tabel",
     edit: "Redigering",

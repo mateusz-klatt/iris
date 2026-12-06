@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Выбрано {{count}} (максимум {{maximum}})",
   },
   markdown: {
+    formatting: "Форматирование",
+    heading: "Заголовок",
+    bold: "Жирный",
+    italic: "Курсив",
+    inlineCode: "Встроенный код",
+    link: "Ссылка",
+    bulletedList: "Маркированный список",
     codeBlock: "Блок кода",
     table: "Таблица Markdown",
     edit: "Редактирование",

@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Zgjedhur {{count}} (maksimumi {{maximum}})",
   },
   markdown: {
+    formatting: "Formatimi",
+    heading: "Titulli",
+    bold: "I trashë",
+    italic: "I pjerrët",
+    inlineCode: "Kod në rresht",
+    link: "Lidhje",
+    bulletedList: "Listë me pika",
     codeBlock: "Bllok kodi",
     table: "Tabelë Markdown",
     edit: "Redakto",

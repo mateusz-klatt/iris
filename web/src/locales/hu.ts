@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} kiválasztva (legfeljebb {{maximum}} címzett)",
   },
   markdown: {
+    formatting: "Formázás",
+    heading: "Címsor",
+    bold: "Félkövér",
+    italic: "Dőlt",
+    inlineCode: "Soron belüli kód",
+    link: "Hivatkozás",
+    bulletedList: "Felsorolás",
     codeBlock: "Kódblokk",
     table: "Markdown-táblázat",
     edit: "Szerkesztés",

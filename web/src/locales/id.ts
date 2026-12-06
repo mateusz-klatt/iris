@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} penerima dipilih (maksimum {{maximum}})",
   },
   markdown: {
+    formatting: "Pemformatan",
+    heading: "Judul",
+    bold: "Tebal",
+    italic: "Miring",
+    inlineCode: "Kode sebaris",
+    link: "Tautan",
+    bulletedList: "Daftar berpoin",
     codeBlock: "Blok kode",
     table: "Tabel Markdown",
     edit: "Edit",

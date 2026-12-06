@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "S-au selectat {{count}} (maximum {{maximum}})",
   },
   markdown: {
+    formatting: "Formatare",
+    heading: "Titlu",
+    bold: "Aldin",
+    italic: "Cursiv",
+    inlineCode: "Cod în linie",
+    link: "Link",
+    bulletedList: "Listă cu marcatori",
     codeBlock: "Bloc de cod",
     table: "Tabel Markdown",
     edit: "Editează",

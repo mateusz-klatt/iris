@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Đã chọn {{count}} người nhận (tối đa {{maximum}})",
   },
   markdown: {
+    formatting: "Định dạng",
+    heading: "Tiêu đề",
+    bold: "Đậm",
+    italic: "Nghiêng",
+    inlineCode: "Mã nội tuyến",
+    link: "Liên kết",
+    bulletedList: "Danh sách dấu đầu dòng",
     codeBlock: "Khối mã",
     table: "Bảng Markdown",
     edit: "Chỉnh sửa",

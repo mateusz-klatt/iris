@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "已選取 {{count}} 位收件者（最多 {{maximum}} 位）",
   },
   markdown: {
+    formatting: "格式",
+    heading: "標題",
+    bold: "粗體",
+    italic: "斜體",
+    inlineCode: "行內程式碼",
+    link: "連結",
+    bulletedList: "項目符號清單",
     codeBlock: "程式碼區塊",
     table: "Markdown 表格",
     edit: "編輯",

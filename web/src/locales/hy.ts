@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Ընտրված ստացողներ՝ {{count}} (առավելագույնը {{maximum}})",
   },
   markdown: {
+    formatting: "Ձևաչափում",
+    heading: "Վերնագիր",
+    bold: "Թավ",
+    italic: "Շեղ",
+    inlineCode: "Ներտողային կոդ",
+    link: "Հղում",
+    bulletedList: "Կետային ցանկ",
     codeBlock: "Կոդի բլոկ",
     table: "Markdown աղյուսակ",
     edit: "Խմբագրել",

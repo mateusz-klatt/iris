@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} alıcı seçildi (en fazla {{maximum}})",
   },
   markdown: {
+    formatting: "Biçimlendirme",
+    heading: "Başlık",
+    bold: "Kalın",
+    italic: "İtalik",
+    inlineCode: "Satır içi kod",
+    link: "Bağlantı",
+    bulletedList: "Madde işaretli liste",
     codeBlock: "Kod bloğu",
     table: "Markdown tablosu",
     edit: "Düzenle",

@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Odabrano {{count}} (najviše {{maximum}} primalaca)",
   },
   markdown: {
+    formatting: "Oblikovanje",
+    heading: "Naslov",
+    bold: "Podebljano",
+    italic: "Kurziv",
+    inlineCode: "Umetnuti kod",
+    link: "Veza",
+    bulletedList: "Lista s tačkama",
     codeBlock: "Blok koda",
     table: "Markdown tabela",
     edit: "Uredi",

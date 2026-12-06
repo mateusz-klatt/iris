@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Atlasīti {{count}} (ne vairāk kā {{maximum}} saņēmēju)",
   },
   markdown: {
+    formatting: "Formatēšana",
+    heading: "Virsraksts",
+    bold: "Treknraksts",
+    italic: "Slīpraksts",
+    inlineCode: "Iekļautais kods",
+    link: "Saite",
+    bulletedList: "Aizzīmju saraksts",
     codeBlock: "Koda bloks",
     table: "Markdown tabula",
     edit: "Rediģēt",

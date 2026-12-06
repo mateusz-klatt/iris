@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} گیرنده انتخاب شد (حداکثر {{maximum}})",
   },
   markdown: {
+    formatting: "قالب‌بندی",
+    heading: "سرتیتر",
+    bold: "پررنگ",
+    italic: "مورب",
+    inlineCode: "کد درون‌خطی",
+    link: "پیوند",
+    bulletedList: "فهرست نقطه‌ای",
     codeBlock: "بلوک کد",
     table: "جدول Markdown",
     edit: "ویرایش",

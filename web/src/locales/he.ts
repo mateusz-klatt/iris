@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "נבחרו {{count}} נמענים (מקסימום {{maximum}})",
   },
   markdown: {
+    formatting: "עיצוב",
+    heading: "כותרת",
+    bold: "מודגש",
+    italic: "נטוי",
+    inlineCode: "קוד מוטבע",
+    link: "קישור",
+    bulletedList: "רשימת תבליטים",
     codeBlock: "בלוק קוד",
     table: "טבלת Markdown",
     edit: "עריכה",

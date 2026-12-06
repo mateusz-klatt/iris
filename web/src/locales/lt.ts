@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "Pasirinkta {{count}} (daugiausia {{maximum}} gavėjų)",
   },
   markdown: {
+    formatting: "Formatavimas",
+    heading: "Antraštė",
+    bold: "Paryškintas",
+    italic: "Kursyvas",
+    inlineCode: "Kodas eilutėje",
+    link: "Nuoroda",
+    bulletedList: "Ženklelių sąrašas",
     codeBlock: "Kodo blokas",
     table: "Markdown lentelė",
     edit: "Redaguoti",

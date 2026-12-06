@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "เลือกผู้รับ {{count}} ราย (สูงสุด {{maximum}} ราย)",
   },
   markdown: {
+    formatting: "การจัดรูปแบบ",
+    heading: "หัวข้อ",
+    bold: "ตัวหนา",
+    italic: "ตัวเอียง",
+    inlineCode: "โค้ดในบรรทัด",
+    link: "ลิงก์",
+    bulletedList: "รายการแบบจุด",
     codeBlock: "บล็อกโค้ด",
     table: "ตาราง Markdown",
     edit: "แก้ไข",

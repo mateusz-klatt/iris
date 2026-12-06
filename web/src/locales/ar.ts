@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "تم تحديد {{count}} (الحد الأقصى {{maximum}})",
   },
   markdown: {
+    formatting: "التنسيق",
+    heading: "عنوان",
+    bold: "عريض",
+    italic: "مائل",
+    inlineCode: "شيفرة مضمّنة",
+    link: "رابط",
+    bulletedList: "قائمة نقطية",
     codeBlock: "كتلة تعليمات برمجية",
     table: "جدول Markdown",
     edit: "تحرير",

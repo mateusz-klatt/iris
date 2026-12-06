@@ -134,6 +134,13 @@ const translation = {
     selectedCount: "{{count}} valda (högst {{maximum}})",
   },
   markdown: {
+    formatting: "Formatering",
+    heading: "Rubrik",
+    bold: "Fet",
+    italic: "Kursiv",
+    inlineCode: "Infogad kod",
+    link: "Länk",
+    bulletedList: "Punktlista",
     codeBlock: "Kodblock",
     table: "Markdown-tabell",
     edit: "Redigera",
