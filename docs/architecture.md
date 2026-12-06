@@ -278,7 +278,7 @@ Hooks always receive a session id. The problem is the stdio MCP process, which o
 |---|---|---|
 | Claude Code | `CLAUDE_CODE_SESSION_ID` | yes |
 | Copilot | `COPILOT_AGENT_SESSION_ID` | yes |
-| Grok | `GROK_SESSION_ID` | yes |
+| Grok | `GROK_SESSION_ID` in 1.0; none in Build 2.0, which reads the hook's pid file instead (#589) | yes |
 | Cursor | no | yes, through a shell |
 | Antigravity | no | yes, through a shell |
 | Kimi | no | yes, through a shell |
@@ -575,8 +575,13 @@ pid and start time, and `iris watch --client grok` reads the file when the varia
 `iris mcp --client grok` reads it the same way: Grok Build 2.0 starts MCP servers without the
 variable (#589), and rung 3 does not apply to a grok process, which is not known to host one
 session. The server looks for the file beside the token it resolved, so `--token-file` moves it
-with the token, and binds only after a hook ran under that token directory. One grok process is
-assumed to host one top-level session at a time: a later SessionStart replaces the file.
+with the token, and binds only after a hook ran under that token directory. What it cannot do:
+the file holds one session per grok process, and a later top-level SessionStart replaces it. If
+one grok process hosts two top-level sessions, a server that binds after the second
+SessionStart binds as the second, whichever session started it, and the hub does not call that
+ambiguous: a session-id bind checks client, host, state and lease, not the process or
+`hook_seen`. A server already bound keeps its Execution. The file is trusted at the same
+OS-user boundary as the token beside it: a same-user rewrite is accepted as that session id.
 Interactive Stop on `end_turn` asks the model to start that watch once, in the `monitor` tool, with
 persistent set, until a background task of type `monitor` exists. The ask sees the task's
 description, not its command, so a different monitor satisfies it. This is a request, not a
