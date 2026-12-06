@@ -38,14 +38,17 @@ describe("account profile", () => {
     const { onSession } = setup();
     expect(screen.getByText("iris-person")).toBeVisible();
     expect(screen.getByText("Member")).toBeVisible();
-    expect(screen.queryByLabelText("Correspondence language")).not.toBeInTheDocument();
+    const correspondence = screen.getByLabelText("Correspondence language");
+    expect(correspondence).toHaveValue("pl");
+    expect(correspondence).toHaveAccessibleDescription(/Frozen on messages you send/);
+    expect(correspondence).toHaveAttribute("aria-describedby", "iris-correspondence-hint iris-correspondence-status");
     expect(screen.getByLabelText("Display name")).not.toHaveAttribute("maxlength");
     let finish: (value: typeof session.account) => void = () => undefined;
     vi.mocked(updateProfile).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     const display = "😀".repeat(128);
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: display } });
     submitProfile();
-    expect(updateProfile).toHaveBeenCalledWith(session.account, display, "en");
+    expect(updateProfile).toHaveBeenCalledWith(session.account, display, "en", "pl");
     expect(screen.getByRole("button", { name: "Saving display name…" })).toBeDisabled();
     const updated = { ...session.account, display_name: display, edit_revision: 4 };
     await act(async () => finish(updated));
@@ -67,10 +70,37 @@ describe("account profile", () => {
     vi.mocked(updateProfile).mockResolvedValue(updated);
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Unsubmitted draft" } });
     fireEvent.change(screen.getByLabelText("Interface language"), { target: { value: "de" } });
-    expect(updateProfile).toHaveBeenCalledWith(session.account, "Iris person", "de");
+    expect(updateProfile).toHaveBeenCalledWith(session.account, "Iris person", "de", "pl");
     await vi.waitFor(() => expect(onSession).toHaveBeenCalledWith({ ...session, account: updated }));
     expect(screen.getByLabelText("Display name")).toHaveValue("Unsubmitted draft");
     expect(screen.getByText("Language saved for your account")).toBeVisible();
+  });
+
+  it("saves and clears the correspondence language without rewriting the display name", async () => {
+    const { onSession } = setup();
+    const saved = { ...session.account, correspondence_locale: "de", edit_revision: 4 };
+    vi.mocked(updateProfile).mockResolvedValueOnce(saved);
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Unsubmitted draft" } });
+    fireEvent.change(screen.getByLabelText("Correspondence language"), { target: { value: "de" } });
+    expect(updateProfile).toHaveBeenCalledWith(session.account, "Iris person", "en", "de");
+    await vi.waitFor(() => expect(onSession).toHaveBeenCalledWith({ ...session, account: saved }));
+    expect(screen.getByText("Correspondence language saved.")).toBeVisible();
+    expect(screen.getByLabelText("Display name")).toHaveValue("Unsubmitted draft");
+    expect(document.getElementById("iris-profile-status")).toHaveTextContent("");
+    const cleared = { ...saved, correspondence_locale: "", edit_revision: 5 };
+    vi.mocked(updateProfile).mockResolvedValueOnce(cleared);
+    fireEvent.change(screen.getByLabelText("Correspondence language"), { target: { value: "" } });
+    expect(updateProfile).toHaveBeenLastCalledWith(session.account, "Iris person", "en", "");
+    await vi.waitFor(() => expect(onSession).toHaveBeenLastCalledWith({ ...session, account: cleared }));
+  });
+
+  it("keeps a correspondence-language failure on that field", async () => {
+    setup();
+    vi.mocked(updateProfile).mockRejectedValue(new ApiError(400));
+    fireEvent.change(screen.getByLabelText("Correspondence language"), { target: { value: "fr" } });
+    expect(await screen.findByText("The correspondence language could not be saved.")).toBeVisible();
+    expect(document.getElementById("iris-profile-status")).toHaveTextContent("");
+    expect(screen.getByLabelText("Correspondence language")).toHaveValue("pl");
   });
 
   it("refreshes a revision conflict before allowing another save", async () => {

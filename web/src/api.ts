@@ -75,6 +75,8 @@ export interface MessageAuthor {
   sender_account_id?: string;
   sender_username?: string;
   sender_display_name?: string;
+  /** Frozen correspondence language of a person-written message. Absent when unset. */
+  sender_correspondence_locale?: string;
 }
 
 export interface ThreadsPage {
