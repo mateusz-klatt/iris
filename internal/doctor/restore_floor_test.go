@@ -45,6 +45,8 @@ func TestDoctorExplainsWhyAHookDidNotRetryRegistration(t *testing.T) {
 					}
 					w.WriteHeader(http.StatusConflict)
 					_, _ = fmt.Fprintf(w, `{"error":{"code":"lost","details":%s}}`, tc.details)
+				case tokenScopePath:
+					writeBoundScope(w)
 				case "/v1/status", "/v1/agents", "/v1/hooks/seen":
 					_, _ = fmt.Fprint(w, `{}`)
 				case "/v1/ui/doctor":
@@ -248,6 +250,8 @@ func TestDoctorReportsDamagedEndMarkerLocallyWithoutLeakingPath(t *testing.T) {
 					_, _ = fmt.Fprint(w, `{"execution_id":"ex_end","generation":3,"agent":{"id":"ag_1","name":"claude-local-iris"}}`)
 				case "/v1/executions/ex_end/end":
 					_, _ = fmt.Fprint(w, `{}`)
+				case tokenScopePath:
+					writeBoundScope(w)
 				case "/v1/status", "/v1/agents", "/v1/hooks/seen":
 					_, _ = fmt.Fprint(w, `{}`)
 				case "/v1/ui/doctor":
@@ -378,6 +382,8 @@ func TestDoctorNamesAContributingEndMarkerWithoutUploadingThePath(t *testing.T) 
 		case "/v1/sessions":
 			w.WriteHeader(http.StatusConflict)
 			_, _ = fmt.Fprint(w, `{"error":{"code":"lost","details":{"highest_generation":1}}}`)
+		case tokenScopePath:
+			writeBoundScope(w)
 		case "/v1/status", "/v1/agents", "/v1/hooks/seen":
 			_, _ = fmt.Fprint(w, `{}`)
 		case "/v1/ui/doctor":
@@ -454,6 +460,8 @@ func TestDoctorNamesADanglingEndMarkerLocally(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"execution_id":"ex_end","generation":3,"agent":{"id":"ag_1","name":"claude-local-iris"}}`)
 		case "/v1/executions/ex_end/end":
 			_, _ = fmt.Fprint(w, `{}`)
+		case tokenScopePath:
+			writeBoundScope(w)
 		case "/v1/status", "/v1/agents", "/v1/hooks/seen":
 			_, _ = fmt.Fprint(w, `{}`)
 		case "/v1/ui/doctor":

@@ -110,15 +110,15 @@ var loadKimiOnce = hubclient.PinnedConfig{}.Load
 // configuration or this process's own identity is unknown. A configuration that loads always names
 // its token file, beside which the hooks keep what they told each session.
 func newKimiOnce(out io.Writer, load func() (hubclient.Resolved, string, error), nearest func() (proc.Ancestor, error), lookup func(int) (proc.Snapshot, bool), getpid func() int) (*kimiOnce, bool) {
-	resolved, dir, err := load()
-	if err != nil || hubclient.ValidateURL(resolved.URL) != nil {
+	resolved, dir, cfgErr := load()
+	host, hostErr := resolved.EffectiveHost(nil)
+	if cfgErr != nil || hostErr != nil || hubclient.ValidateURL(resolved.URL) != nil {
 		return nil, false
 	}
 	self, ok := lookup(getpid())
 	if !ok || self.StartMS <= 0 {
 		return nil, false
 	}
-	host, _ := os.Hostname()
 	cwd, _ := os.Getwd()
 	sessions := hook.NewSessions(resolved.TokenFile)
 	store := &kimiwake.Store{Root: kimiwake.Root(dir)}

@@ -110,8 +110,12 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 				switch {
 				case !tc.hubUp:
 					w.WriteHeader(http.StatusServiceUnavailable)
-				case r.URL.Path == "/v1/agents" && !tc.tokenOK:
-					w.WriteHeader(http.StatusUnauthorized)
+				case r.URL.Path == "/v1/token-scope":
+					if !tc.tokenOK {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					_, _ = w.Write([]byte(`{"scope":"bound"}`))
 				default:
 					_, _ = w.Write([]byte(`{}`))
 				}
@@ -301,6 +305,10 @@ func TestDoctorShowsLocalGenerationRecoveryAndKeepsBundlePathsPrivate(t *testing
 	}
 
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/token-scope" {
+			_, _ = fmt.Fprint(w, `{"scope":"bound"}`)
+			return
+		}
 		if r.URL.Path == "/v1/ui/doctor" {
 			w.WriteHeader(http.StatusNoContent)
 			return

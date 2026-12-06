@@ -97,7 +97,7 @@ func (r *Resolver) Note(session string) {
 // the id a call names, never through a handle or the client process, and it registers, adopts and
 // hands over nothing.
 func (r *Resolver) ResolveCall(ctx context.Context, handle, session, thread string) (Bound, bool, error) {
-	if err := r.clientMismatchError(); err != nil {
+	if err := r.localBindingError(); err != nil {
 		return Bound{}, false, err
 	}
 	m := r.decided.Load()
@@ -138,7 +138,7 @@ func (r *Resolver) overrideOrDecide(ctx context.Context, session, thread string)
 		defer r.mu.Unlock()
 		if ex := r.Getenv("IRIS_EXECUTION"); ex != "" && !r.wasLostHeld(ex) {
 			b, err := r.bindOverrideHeld(ctx, ex)
-			if !r.wasLostHeld(ex) {
+			if IsCode(err, "unauthorized") || !r.wasLostHeld(ex) {
 				return b, true, err
 			}
 		}
@@ -181,7 +181,7 @@ func (r *Resolver) sessionBinding(ctx context.Context, session string, explicit 
 	if r.bound.ExecutionID != "" {
 		// An explicit handle never refreshes as a native succession caller.
 		b, err = r.refreshFor(ctx, !explicit, !explicit)
-		if err == nil || r.bound.ExecutionID != "" || errors.Is(err, errEvidenceTimeout) {
+		if err == nil || IsCode(err, "unauthorized") || r.bound.ExecutionID != "" || errors.Is(err, errEvidenceTimeout) {
 			return b, false, err
 		}
 	}
@@ -199,6 +199,8 @@ func (r *Resolver) sessionBinding(ctx context.Context, session string, explicit 
 		b, err = r.bySessionOrReattachHeld(ctx, session, !explicit)
 	}
 	switch {
+	case IsCode(err, "unauthorized"):
+		return Bound{}, false, err
 	case first && err != nil && ctx.Err() != nil:
 		// The call ended while its first bind was still under way, in a lookup or between two.
 		return Bound{}, false, errBinding
