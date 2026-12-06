@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "استفاده از مخزن نخستین گیرنده",
     noAgentMatch: "هیچ عاملی با این پالایه‌ها مطابقت ندارد.",
   },
+  presence: {
+    label: "برچسب",
+    agentLabelPrefix: "برچسب عامل:",
+    selfChosenLabel: "برچسب خودانتخابی عامل",
+    tone: "نوا",
+    toneDefault: "نوای مشتق",
+    save: "ذخیرهٔ برچسب و نوا",
+    saving: "در حال ذخیرهٔ برچسب و نوا…",
+    saved: "برچسب و نوا ذخیره شد.",
+    error: "برچسب و نوا ذخیره نشد.",
+  },
+  arrival: {
+    one: "{{sender}} نوشت",
+    many: "{{sender}} نوشت، {{count}} تازه",
+    open: "گفتگو را باز کن",
+    unnamed: "نامهٔ تازه‌ای رسید",
+    unnamedMany: "{{count}} پیام تازه",
+  },
 } satisfies TranslationResource;
 
 export default translation;

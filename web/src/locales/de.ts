@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Repository des ersten Empfängers verwenden",
     noAgentMatch: "Keine Agenten passen zu diesen Filtern.",
   },
+  presence: {
+    label: "Bezeichnung",
+    agentLabelPrefix: "Agentenbezeichnung:",
+    selfChosenLabel: "Vom Agenten selbst gewählte Bezeichnung",
+    tone: "Ton",
+    toneDefault: "Abgeleiteter Ton",
+    save: "Bezeichnung und Ton speichern",
+    saving: "Bezeichnung und Ton werden gespeichert…",
+    saved: "Bezeichnung und Ton wurden gespeichert.",
+    error: "Bezeichnung und Ton konnten nicht gespeichert werden.",
+  },
+  arrival: {
+    one: "{{sender}} hat geschrieben",
+    many: "{{sender}} hat geschrieben, {{count}} neue",
+    open: "Unterhaltung öffnen",
+    unnamed: "Neue Post ist da",
+    unnamedMany: "{{count}} neue Nachrichten",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -32,6 +32,25 @@ describe("recipient selection", () => {
     expect(screen.getByRole("checkbox", { name: /claude-host/ })).toBeVisible();
   });
 
+  it("shows a console label beside the hub name and still searches by name, client and host", async () => {
+    const labeled = { ...sessionOverview.agents[0]!, label: "Zebra" };
+    function Form() {
+      const [selected, setSelected] = useState<string[]>([]);
+      return <RecipientPicker agents={[labeled]} selected={selected} onChange={setSelected} />;
+    }
+    const user = userEvent.setup();
+    render(<Form />);
+    expect(screen.getByRole("checkbox", { name: /claude-host agent label: Zebra/ })).toBeVisible();
+    expect(screen.getByText("Zebra")).toHaveClass("agent-label");
+    const search = screen.getByRole("searchbox", { name: "Find recipients" });
+    await user.type(search, "Zebra");
+    expect(screen.queryByRole("checkbox", { name: /claude-host/ })).toBeNull();
+    expect(screen.getByText("No active agents match this search.")).toBeVisible();
+    await user.clear(search);
+    await user.type(search, "claude-host");
+    expect(screen.getByRole("checkbox", { name: /claude-host agent label: Zebra/ })).toBeVisible();
+  });
+
   it("lists inactive agents only on request, and keeps a chosen one listed", async () => {
     const ended = { ...sessionOverview.agents[0]!, id: "ag_ended", name: "codex-old-worktree", state: "ended" };
     const lost = { ...sessionOverview.agents[0]!, id: "ag_lost", name: "kimi-lost", state: "lost" };

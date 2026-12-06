@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Dùng kho mã của người nhận đầu tiên",
     noAgentMatch: "Không có tác nhân nào khớp với các bộ lọc này.",
   },
+  presence: {
+    label: "Nhãn",
+    agentLabelPrefix: "nhãn tác nhân:",
+    selfChosenLabel: "Nhãn do tác nhân tự chọn",
+    tone: "Âm sắc",
+    toneDefault: "Âm sắc suy ra",
+    save: "Lưu nhãn và âm sắc",
+    saving: "Đang lưu nhãn và âm sắc…",
+    saved: "Đã lưu nhãn và âm sắc.",
+    error: "Không lưu được nhãn và âm sắc.",
+  },
+  arrival: {
+    one: "{{sender}} đã viết",
+    many: "{{sender}} đã viết, {{count}} thư mới",
+    open: "Mở cuộc trò chuyện",
+    unnamed: "Có thư mới",
+    unnamedMany: "{{count}} tin nhắn mới",
+  },
 } satisfies TranslationResource;
 
 export default translation;

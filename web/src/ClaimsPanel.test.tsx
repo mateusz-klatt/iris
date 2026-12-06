@@ -65,6 +65,20 @@ describe("ClaimsPanel", () => {
     expect(screen.getAllByRole("listitem")[3]).toHaveTextContent("None yet.");
   });
 
+  it("shows a holder's console label as plain text and keeps the holder filter on the hub name", () => {
+    vi.useFakeTimers({ now, toFake: ["Date", "setInterval", "clearInterval"] });
+    const labeled = { ...claims[0]!, holder_label: "Zebra" };
+    show([labeled]);
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent("claude-laptop-iris agent label: Zebra");
+    expect(within(row).getByText("Zebra")).toHaveClass("agent-label");
+    expect(within(row).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
+    expect(row.querySelector("em, code, a")).toBeNull();
+    const holder = screen.getByRole("combobox", { name: "Held by" });
+    expect(within(holder).getByRole("option", { name: "claude-laptop-iris" })).toBeInTheDocument();
+    expect(within(holder).queryByRole("option", { name: /Zebra/ })).toBeNull();
+  });
+
   it("counts down every second and says when a claim has expired", () => {
     vi.useFakeTimers({ now, toFake: ["Date", "setInterval", "clearInterval"] });
     show();

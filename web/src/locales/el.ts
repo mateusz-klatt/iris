@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Χρήση του αποθετηρίου του πρώτου παραλήπτη",
     noAgentMatch: "Κανένας πράκτορας δεν ταιριάζει με αυτά τα φίλτρα.",
   },
+  presence: {
+    label: "Ετικέτα",
+    agentLabelPrefix: "ετικέτα πράκτορα:",
+    selfChosenLabel: "Ετικέτα που επέλεξε ο ίδιος ο πράκτορας",
+    tone: "Τόνος",
+    toneDefault: "Παραγόμενος τόνος",
+    save: "Αποθήκευση ετικέτας και τόνου",
+    saving: "Αποθήκευση ετικέτας και τόνου…",
+    saved: "Η ετικέτα και ο τόνος αποθηκεύτηκαν.",
+    error: "Δεν ήταν δυνατή η αποθήκευση της ετικέτας και του τόνου.",
+  },
+  arrival: {
+    one: "Ο {{sender}} έγραψε",
+    many: "Ο {{sender}} έγραψε, {{count}} νέα",
+    open: "Άνοιγμα της συνομιλίας",
+    unnamed: "Έφτασε νέο μήνυμα",
+    unnamedMany: "{{count}} νέα μηνύματα",
+  },
 } satisfies TranslationResource;
 
 export default translation;

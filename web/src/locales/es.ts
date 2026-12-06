@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Usar el repositorio del primer destinatario",
     noAgentMatch: "Ningún agente coincide con estos filtros.",
   },
+  presence: {
+    label: "Etiqueta",
+    agentLabelPrefix: "etiqueta del agente:",
+    selfChosenLabel: "Etiqueta elegida por el propio agente",
+    tone: "Tono",
+    toneDefault: "Tono derivado",
+    save: "Guardar etiqueta y tono",
+    saving: "Guardando etiqueta y tono…",
+    saved: "Etiqueta y tono guardados.",
+    error: "No se pudo guardar la etiqueta y el tono.",
+  },
+  arrival: {
+    one: "{{sender}} escribió",
+    many: "{{sender}} escribió, {{count}} nuevos",
+    open: "Abrir la conversación",
+    unnamed: "Llegó correo nuevo",
+    unnamedMany: "{{count}} mensajes nuevos",
+  },
 } satisfies TranslationResource;
 
 export default translation;

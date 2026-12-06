@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Käytä ensimmäisen vastaanottajan tietovarastoa",
     noAgentMatch: "Yksikään agentti ei vastaa näitä suodattimia.",
   },
+  presence: {
+    label: "Nimike",
+    agentLabelPrefix: "agentin nimike:",
+    selfChosenLabel: "Agentin itse valitsema nimike",
+    tone: "Sävel",
+    toneDefault: "Johdettu sävel",
+    save: "Tallenna nimike ja sävel",
+    saving: "Tallennetaan nimikettä ja säveltä…",
+    saved: "Nimike ja sävel tallennettiin.",
+    error: "Nimikettä ja säveltä ei voitu tallentaa.",
+  },
+  arrival: {
+    one: "{{sender}} kirjoitti",
+    many: "{{sender}} kirjoitti, {{count}} uutta",
+    open: "Avaa keskustelu",
+    unnamed: "Uutta postia saapui",
+    unnamedMany: "{{count}} uutta viestiä",
+  },
 } satisfies TranslationResource;
 
 export default translation;

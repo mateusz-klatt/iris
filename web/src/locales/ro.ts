@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Folosește depozitul primului destinatar",
     noAgentMatch: "Niciun agent nu corespunde acestor filtre.",
   },
+  presence: {
+    label: "Etichetă",
+    agentLabelPrefix: "eticheta agentului:",
+    selfChosenLabel: "Etichetă aleasă de agentul însuși",
+    tone: "Ton",
+    toneDefault: "Ton derivat",
+    save: "Salvează eticheta și tonul",
+    saving: "Se salvează eticheta și tonul…",
+    saved: "Eticheta și tonul au fost salvate.",
+    error: "Eticheta și tonul nu au putut fi salvate.",
+  },
+  arrival: {
+    one: "{{sender}} a scris",
+    many: "{{sender}} a scris, {{count}} noi",
+    open: "Deschide conversația",
+    unnamed: "A sosit poștă nouă",
+    unnamedMany: "{{count}} mesaje noi",
+  },
 } satisfies TranslationResource;
 
 export default translation;

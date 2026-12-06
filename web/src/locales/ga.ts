@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Úsáid stór an chéad fhaighteora",
     noAgentMatch: "Níl aon ghníomhaire ag teacht leis na scagairí seo.",
   },
+  presence: {
+    label: "Lipéad",
+    agentLabelPrefix: "lipéad an ghníomhaire:",
+    selfChosenLabel: "Lipéad a roghnaigh an gníomhaire féin",
+    tone: "Ton",
+    toneDefault: "Ton díorthaithe",
+    save: "Sábháil an lipéad agus an ton",
+    saving: "Ag sábháil an lipéid agus an toin…",
+    saved: "Sábháladh an lipéad agus an ton.",
+    error: "Níorbh fhéidir an lipéad agus an ton a shábháil.",
+  },
+  arrival: {
+    one: "Scríobh {{sender}}",
+    many: "Scríobh {{sender}}, {{count}} nua",
+    open: "Oscail an comhrá",
+    unnamed: "Tháinig post nua",
+    unnamedMany: "{{count}} teachtaireacht nua",
+  },
 } satisfies TranslationResource;
 
 export default translation;

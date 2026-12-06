@@ -477,3 +477,58 @@ it("falls back to newest sort with a neutral notice when the hub ignores relevan
   expect(screen.getByRole("combobox", { name: "Sort" })).toHaveValue("relevance");
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("shows agent labels and correspondence language labels on search match authors", async () => {
+  const user = userEvent.setup();
+  const threads: ThreadSummary[] = [
+    {
+      id: "ms_agent",
+      subject: "Agent match",
+      participants: ["codex-host", "human"],
+      participant_labels: { "codex-host": "Zebra" },
+      count: 1,
+      last_at: "2026-11-06T12:00:00Z",
+      unread: 0,
+      match: {
+        message_id: "ms_agent_hit",
+        sender: "codex-host",
+        created_at: "2026-11-06T12:00:00Z",
+        snippet: "Matching agent note",
+      },
+    },
+    {
+      id: "ms_person",
+      subject: "Person match",
+      participants: ["human", "claude-host"],
+      count: 1,
+      last_at: "2026-11-06T11:00:00Z",
+      unread: 0,
+      match: {
+        message_id: "ms_person_hit",
+        sender: "human",
+        sender_account_id: "ca_grace",
+        sender_username: "grace",
+        sender_display_name: "Grace Hopper",
+        sender_correspondence_locale: "pl",
+        created_at: "2026-11-06T11:00:00Z",
+        snippet: "Matching person note",
+      },
+    },
+  ];
+  server.use(
+    http.get("*/v1/ui/threads", ({ request }) => {
+      if (new URL(request.url).searchParams.get("q") === null) {
+        return HttpResponse.json(threadsPage);
+      }
+      return HttpResponse.json({ threads });
+    }),
+  );
+  render(<App connect={() => () => {}} />);
+  await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "Matching");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("Matching agent note")).toBeVisible();
+  const agentMeta = screen.getByText("Zebra", { selector: ".thread-match-meta .agent-label" }).parentElement!;
+  expect(agentMeta).toHaveTextContent("codex-host agent label: Zebra");
+  expect(within(agentMeta).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
+  expect(screen.getByText("Grace Hopper via human (pl)", { selector: ".thread-match-meta span" })).toBeVisible();
+});

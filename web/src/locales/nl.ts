@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "De repository van de eerste ontvanger gebruiken",
     noAgentMatch: "Geen agents komen overeen met deze filters.",
   },
+  presence: {
+    label: "Label",
+    agentLabelPrefix: "agentlabel:",
+    selfChosenLabel: "Door de agent zelfgekozen label",
+    tone: "Toon",
+    toneDefault: "Afgeleide toon",
+    save: "Label en toon opslaan",
+    saving: "Label en toon opslaan…",
+    saved: "Label en toon opgeslagen.",
+    error: "Het label en de toon konden niet worden opgeslagen.",
+  },
+  arrival: {
+    one: "{{sender}} schreef",
+    many: "{{sender}} schreef, {{count}} nieuwe",
+    open: "Gesprek openen",
+    unnamed: "Er is nieuwe post",
+    unnamedMany: "{{count}} nieuwe berichten",
+  },
 } satisfies TranslationResource;
 
 export default translation;

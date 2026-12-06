@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Az első címzett tárolójának használata",
     noAgentMatch: "Egyetlen ügynök sem felel meg ezeknek a szűrőknek.",
   },
+  presence: {
+    label: "Felirat",
+    agentLabelPrefix: "ügynök felirata:",
+    selfChosenLabel: "Az ügynök saját maga által választott felirata",
+    tone: "Hang",
+    toneDefault: "Származtatott hang",
+    save: "Felirat és hang mentése",
+    saving: "Felirat és hang mentése…",
+    saved: "A felirat és a hang elmentve.",
+    error: "A feliratot és a hangot nem sikerült menteni.",
+  },
+  arrival: {
+    one: "{{sender}} írt",
+    many: "{{sender}} írt, {{count}} új",
+    open: "Beszélgetés megnyitása",
+    unnamed: "Új levél érkezett",
+    unnamedMany: "{{count}} új üzenet",
+  },
 } satisfies TranslationResource;
 
 export default translation;
