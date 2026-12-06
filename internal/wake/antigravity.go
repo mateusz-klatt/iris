@@ -68,6 +68,9 @@ type antigravityOptions struct {
 	newSessions      func(string) *hook.Sessions
 	host             string
 	cwd              string
+	// recoveryInspect replaces process-bound recovery's proof read. Nil uses
+	// the production read. Primary's poll does not call it.
+	recoveryInspect binding.RecoveryInspectFunc
 }
 
 func defaultAntigravityOptions() antigravityOptions {
@@ -375,6 +378,7 @@ func runAntigravityChild(parentCtx context.Context, opts antigravityOptions, raw
 	resolver.Host, resolver.CWD = opts.host, opts.cwd
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.Evidence = sessions
+	resolver.RecoveryInspect = opts.recoveryInspect
 	resolver.SuccessionEnabled = resolved.SuccessionEnabledContext
 	resolver.ParentAlive = alive
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
