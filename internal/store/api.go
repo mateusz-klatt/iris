@@ -165,6 +165,9 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 				return fail("forbidden", "a console account session is required")
 			}
 			out, err = t.setConsolePresence(r)
+			if err == nil {
+				err = t.consoleAction(t.console.ID, "", operation)
+			}
 		case "events":
 			out, err = t.events(r)
 		case "contact":

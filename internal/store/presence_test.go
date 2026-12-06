@@ -201,6 +201,12 @@ func TestAgentPresenceStaysOutOfModelContext(t *testing.T) {
 	member := createTestConsoleAccount(t, s, "Presence member", "member")
 	_, err = s.CallConsole(context.Background(), readConsolePrincipal(t, s, member), "ui_presence", Request{Agent: bo["agent"].(map[string]any)["id"].(string), Label: label})
 	consoleError(t, err, "forbidden")
+	if got := rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE actor_account_id=? AND target_account_id IS NULL AND action='ui_presence' AND outcome='accepted'", operator.ID); got != 3 {
+		t.Fatalf("expected 3 accepted ui_presence audit rows for operator, got %d", got)
+	}
+	if got := rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE actor_account_id=? AND action='ui_presence'", member.ID); got != 0 {
+		t.Fatalf("forbidden member ui_presence wrote %d audit rows", got)
+	}
 
 	if _, err = s.db.Exec("UPDATE Agent SET retired_ms=1 WHERE id=?", bo["agent"].(map[string]any)["id"]); err != nil {
 		t.Fatal(err)
