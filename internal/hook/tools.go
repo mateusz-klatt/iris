@@ -56,6 +56,14 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 		// (testdata/grok/unified-2.0/PreToolUse-GetDynamicTools.json), so it writes nothing.
 		case "getdynamictools":
 			return ClassOther, false
+		// On Windows, unified Grok Build 2.0.13 ran a shell call in the background and then
+		// called AwaitShell, whose input is only a wait bound
+		// (testdata/grok/unified-2.0/windows/PreToolUse-AwaitShell.json). Its PostToolUse comes
+		// when the awaited command has produced output, so it is reconciled like a shell call:
+		// that catches what the background command wrote by then, which the launching call's
+		// own PostToolUse could not.
+		case "awaitshell":
+			return ClassShell, false
 		}
 		// Grok uses server__tool for MCP dispatch, as shown by iris__send in
 		// testdata/grok/PostToolUse-iris__send.json and the catalog in PostToolUse-search_tool.json.

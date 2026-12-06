@@ -12,13 +12,17 @@ import (
 )
 
 // The captures in testdata/grok/unified-2.0 come from unified Grok Build 2.0.13 on macOS, and
-// those in its linux directory from the same version on Linux (see each README). Files without
+// those in its linux and windows directories from the same version on Linux and Windows (see
+// each README). Files without
 // a prefix were sent to the native --client grok hook, and claude-plugin-* files to a
 // Claude-compatible hook that Grok loads from Claude settings.
 const unifiedGrokDir = "testdata/grok/unified-2.0"
 
 // unifiedGrokNativeDirs holds every directory of native captures; the shapes must agree on each OS.
-var unifiedGrokNativeDirs = []string{unifiedGrokDir, unifiedGrokDir + "/linux"}
+var unifiedGrokNativeDirs = []string{unifiedGrokDir, unifiedGrokDir + "/linux", unifiedGrokDir + "/windows"}
+
+// unifiedGrokClaudeDirs holds every directory with Claude-compatible captures.
+var unifiedGrokClaudeDirs = []string{unifiedGrokDir, unifiedGrokDir + "/windows"}
 
 // unifiedGrokHost is where Grok 2.0.13 installs its executable, which every launch name runs.
 const unifiedGrokHost = "/Users/user/.grok/downloads/agent-host-2.0.13-macos-x86_64"
@@ -61,6 +65,7 @@ func TestUnifiedGrokCapturesDecode(t *testing.T) {
 		"write":                ClassEdit,
 		"iris__whoami":         ClassMCP,
 		"GetDynamicTools":      ClassOther,
+		"AwaitShell":           ClassShell,
 	}
 	for _, dir := range unifiedGrokNativeDirs {
 		for name, raw := range unifiedGrokCapturesIn(t, dir, "") {
@@ -100,54 +105,56 @@ func TestUnifiedGrokCapturesDecode(t *testing.T) {
 // hook registers the session, so the Claude hook makes no hub call and answers Claude's no-op.
 // Each capture also runs without GROK_SESSION_ID, so the executable alone must identify Grok.
 func TestUnifiedGrokClaudeHooksStayNeutral(t *testing.T) {
-	for name, raw := range unifiedGrokCapturesIn(t, unifiedGrokDir, "claude-plugin-") {
-		t.Run(name, func(t *testing.T) {
-			var common struct {
-				SessionID string `json:"session_id"`
-			}
-			if err := json.Unmarshal(raw, &common); err != nil || common.SessionID == "" {
-				t.Fatalf("session %q: %v", common.SessionID, err)
-			}
-			for _, run := range []struct {
-				launch      string
-				withSession bool
-			}{{"cursor-agent", true}, {"agent", true}, {"grok", true}, {"cursor-agent", false}, {"agent", false}} {
-				launch := run.launch
-				token := failureEnv(t)("IRIS_TOKEN_FILE")
-				calls := 0
-				out := Runner{
-					ClientName: "claude",
-					EventName:  captureEvent(name),
-					Stdin:      bytes.NewReader(raw),
-					Getenv: func(key string) string {
-						switch key {
-						case "IRIS_TOKEN_FILE":
-							return token
-						case "GROK_SESSION_ID":
-							if run.withSession {
-								return common.SessionID
+	for _, dir := range unifiedGrokClaudeDirs {
+		for name, raw := range unifiedGrokCapturesIn(t, dir, "claude-plugin-") {
+			t.Run(filepath.Base(dir)+"/"+name, func(t *testing.T) {
+				var common struct {
+					SessionID string `json:"session_id"`
+				}
+				if err := json.Unmarshal(raw, &common); err != nil || common.SessionID == "" {
+					t.Fatalf("session %q: %v", common.SessionID, err)
+				}
+				for _, run := range []struct {
+					launch      string
+					withSession bool
+				}{{"cursor-agent", true}, {"agent", true}, {"grok", true}, {"cursor-agent", false}, {"agent", false}} {
+					launch := run.launch
+					token := failureEnv(t)("IRIS_TOKEN_FILE")
+					calls := 0
+					out := Runner{
+						ClientName: "claude",
+						EventName:  captureEvent(name),
+						Stdin:      bytes.NewReader(raw),
+						Getenv: func(key string) string {
+							switch key {
+							case "IRIS_TOKEN_FILE":
+								return token
+							case "GROK_SESSION_ID":
+								if run.withSession {
+									return common.SessionID
+								}
 							}
-						}
-						return ""
-					},
-					Ancestor: func() (proc.Ancestor, error) {
-						name, _ := proc.ClientNameOf(proc.Snapshot{Name: launch, Exe: unifiedGrokHost}, nil)
-						return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: name, Exe: unifiedGrokHost}, nil
-					},
-					Hub:      &countingHub{fn: func() { calls++ }},
-					after:    never,
-					logAfter: never,
-				}.Run()
-				if string(out.Stdout) != "{}\n" || out.Exit != 0 {
-					t.Fatalf("%s: output %q exit %d", launch, out.Stdout, out.Exit)
+							return ""
+						},
+						Ancestor: func() (proc.Ancestor, error) {
+							name, _ := proc.ClientNameOf(proc.Snapshot{Name: launch, Exe: unifiedGrokHost}, nil)
+							return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: name, Exe: unifiedGrokHost}, nil
+						},
+						Hub:      &countingHub{fn: func() { calls++ }},
+						after:    never,
+						logAfter: never,
+					}.Run()
+					if string(out.Stdout) != "{}\n" || out.Exit != 0 {
+						t.Fatalf("%s: output %q exit %d", launch, out.Stdout, out.Exit)
+					}
+					if calls != 0 {
+						t.Fatalf("%s: cross-loaded Claude hook made %d hub calls", launch, calls)
+					}
+					if got := observedOnly(t, token); got.Error != crossLoadText(ClientGrok) {
+						t.Fatalf("%s: %+v", launch, got)
+					}
 				}
-				if calls != 0 {
-					t.Fatalf("%s: cross-loaded Claude hook made %d hub calls", launch, calls)
-				}
-				if got := observedOnly(t, token); got.Error != crossLoadText(ClientGrok) {
-					t.Fatalf("%s: %+v", launch, got)
-				}
-			}
-		})
+			})
+		}
 	}
 }
