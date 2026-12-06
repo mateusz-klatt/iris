@@ -36,6 +36,33 @@ INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,genera
 	}
 }
 
+// For an enforced destination, a versioned legacy snapshot whose first start never wrote its
+// Meta row is rehearsed, not refused as "not an Iris hub database": the scratch copy is migrated,
+// gets a stream and runs enforced (#548, ported onto #584).
+func TestRestoreCheckRehearsesAnUninitializedLegacySnapshotForAnEnforcedDestination(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "pre-migration.db")
+	initial, err := os.ReadFile("../store/migrations/001.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versioned, err := os.ReadFile("../store/migrations/002.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRetentionBackup(t, src, string(initial)+string(versioned)+`
+INSERT INTO Repository(id,root_commit) VALUES('repo','root');
+`)
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	var out bytes.Buffer
+	if err := Run(t.Context(), src, scratch, Options{RequireHostTokens: true}, &out); err != nil {
+		t.Fatalf("restore-check = %v\n%s", err, &out)
+	}
+	copy := filepath.Join(scratch, "hub.db")
+	if n, err := scalar(copy, "SELECT COUNT(*) FROM Meta WHERE id=1 AND stream_id<>'' AND EXISTS(SELECT 1 FROM HostTokenPolicy WHERE mode='enforced')"); err != nil || n != 1 {
+		t.Fatalf("scratch did not initialize an enforced stream: %d, %v", n, err)
+	}
+}
+
 func TestRestoreCheckRetiresOnlyEligibleRecordsInAPreSweepBackup(t *testing.T) {
 	src := backup(t, true)
 	old := time.Now().Add(-31 * 24 * time.Hour).UnixMilli()
