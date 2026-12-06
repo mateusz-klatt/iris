@@ -148,9 +148,10 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 		}
 		// The PRAGMA statement, unlike the pragma_user_version table function, cannot be
 		// shadowed by a table of that name in the snapshot.
-		// A read that fails leaves version 0, which is refused below.
 		var version int
-		_ = conn.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version)
+		if err = conn.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil {
+			return err
+		}
 		if !legacyRestoreWithoutMeta(version) {
 			return errNotAHub
 		}
