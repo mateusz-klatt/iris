@@ -72,13 +72,13 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await page.getByRole("button", { name: "+ New message", exact: true }).click();
   const compose = page.locator("#compose");
   const search = compose.getByRole("searchbox", { name: "Find recipients" });
-  await search.fill("claude");
-  await compose.getByRole("checkbox", { name: /claude-host/ }).check();
   await search.fill("another-host");
   await compose.getByRole("checkbox", { name: /codex-a-rather-long/ }).check();
   await search.clear();
-  await expect(compose.getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
+  await expect(compose.getByRole("checkbox", { name: /codex-a-rather-long/ })).toBeChecked();
+  await expect(compose.getByRole("checkbox", { name: /claude-host/ })).not.toBeChecked();
   await compose.getByRole("button", { name: "Select all shown", exact: true }).click();
+  await expect(compose.getByRole("checkbox", { name: /claude-host/ })).toBeChecked();
   await expect(compose.getByRole("checkbox", { name: /^human/ })).not.toBeChecked();
   await expect(compose.getByText("Selected 2 (maximum 100)")).toBeVisible();
   await compose.getByRole("checkbox", { name: /^human/ }).check();
@@ -108,7 +108,7 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
 
   await compose.getByRole("button", { name: "Review", exact: true }).click();
   const review = compose.getByRole("region", { name: "Check before sending", exact: true });
-  await expect(review.getByRole("listitem")).toHaveText(["claude-host (ag_claude)", "codex-a-rather-long-agent-name-on-another-host (ag_codex)", "human"]);
+  await expect(review.getByRole("listitem")).toHaveText(["codex-a-rather-long-agent-name-on-another-host (ag_codex)", "claude-host (ag_claude)", "human"]);
   await expect(review).toContainText("Sessions receiving this message: 2.");
   await expect(review.locator("strong")).toHaveText("Ready?");
   expect(sent).toHaveLength(0);
@@ -122,5 +122,5 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await review.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Sent.")).toBeVisible();
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ to: ["ag_claude", "ag_codex", "human"] });
+  expect(sent[0]).toMatchObject({ to: ["ag_codex", "ag_claude", "human"] });
 });
