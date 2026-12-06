@@ -371,3 +371,24 @@ func TestRestoreCopyWithoutMetaIsRefusedUnlessALegacyRehearsal(t *testing.T) {
 		t.Fatalf("an unversioned copy without Meta was prepared: %v", err)
 	}
 }
+
+// A storage failure while reading a legacy rehearsal copy's schema version is reported as that
+// failure, not as "not an Iris hub database".
+func TestLegacyRehearsalReportsAVersionReadFailure(t *testing.T) {
+	legacy := filepath.Join(t.TempDir(), "legacy.db")
+	execStoppedHostTokenDB(t, legacy, "CREATE TABLE Meta(id INTEGER PRIMARY KEY); PRAGMA user_version=2")
+	trace := &storageFault{}
+	probe := filepath.Join(t.TempDir(), "probe.db")
+	copyFile(t, legacy, probe)
+	_ = markRestoredCopy(t.Context(), probe, time.Now(), true, false, registerFaultDriver(trace), filepath.Abs, filepath.EvalSymlinks)
+	at := slices.Index(trace.trace, "PRAGMA main.user_version")
+	if at < 0 {
+		t.Fatalf("the version was not read: %v", trace.trace)
+	}
+	faulty := filepath.Join(t.TempDir(), "faulty.db")
+	copyFile(t, legacy, faulty)
+	err := markRestoredCopy(t.Context(), faulty, time.Now(), true, false, registerFaultDriver(&storageFault{at: at + 1}), filepath.Abs, filepath.EvalSymlinks)
+	if !errors.Is(err, errStorageFault) || errors.Is(err, errNotAHub) {
+		t.Fatalf("version read failure reported as %v", err)
+	}
+}
