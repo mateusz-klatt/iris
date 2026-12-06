@@ -47,7 +47,7 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 			return nil, fail("not_found", "unknown thread")
 		}
 	}
-	q := `SELECT m.id,m.thread_id,` + mailAgentLabel + `,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')` + historyFrom
+	q := `SELECT m.id,m.thread_id,` + mailAgentLabel + `,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')` + historyFrom
 	args := []any{e.AgentID, e.AgentID, e.AgentID}
 	if r.Key != "" {
 		q += ` AND m.thread_id=?`
@@ -72,12 +72,12 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 	size := len(`{"messages":[],"next":""}`)
 	next := ""
 	for rows.Next() {
-		var id, thread, sender, subject, body, repo, repoName, account, username, display string
+		var id, thread, sender, subject, body, repo, repoName, account, username, display, correspondence string
 		var created int64
 		var sent bool
-		rows.Scan(&id, &thread, &sender, &subject, &body, &created, &repo, &repoName, &sent, &account, &username, &display)
+		rows.Scan(&id, &thread, &sender, &subject, &body, &created, &repo, &repoName, &sent, &account, &username, &display, &correspondence)
 		item := map[string]any{"message_id": id, "thread_id": thread, "sender": sender, "subject": subject, "body": body, "created_at": time.UnixMilli(created).UTC().Format(time.RFC3339Nano), "from_repository_id": repo, "from_repository": repoName, "cross_repository": repo != e.Repo, "sent": sent}
-		messageAttribution(account, username, display, item)
+		messageAttribution(account, username, display, correspondence, item)
 		if sender == "human" {
 			item["reply_address"] = "human:" + repo
 		}
@@ -102,13 +102,13 @@ func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var sender, body, repo, account, username, display string
-	err = t.row(`SELECT `+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,'')`+historyFrom+` AND m.id=?`, e.AgentID, e.AgentID, r.Key).Scan(&sender, &body, &repo, &account, &username, &display)
+	var sender, body, repo, account, username, display, correspondence string
+	err = t.row(`SELECT `+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')`+historyFrom+` AND m.id=?`, e.AgentID, e.AgentID, r.Key).Scan(&sender, &body, &repo, &account, &username, &display, &correspondence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail("not_found", "unknown message")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return attributedBody(r, "message_id", sender, body, repo, account, username, display)
+	return attributedBody(r, "message_id", sender, body, repo, account, username, display, correspondence)
 }

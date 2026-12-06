@@ -113,12 +113,12 @@ export async function logout(): Promise<void> {
   clearAccountSession();
 }
 
-export async function updateProfile(account: ConsoleAccount, displayName: string, uiLocale: string): Promise<ConsoleAccount> {
+export async function updateProfile(account: ConsoleAccount, displayName: string, uiLocale: string, correspondenceLocale: string): Promise<ConsoleAccount> {
   const result = await (await request("/v1/ui/profile", "PATCH", {
     edit_revision: account.edit_revision,
     display_name: displayName,
     ui_locale: uiLocale,
-    correspondence_locale: account.correspondence_locale,
+    correspondence_locale: correspondenceLocale,
   })).json() as { account: ConsoleAccount };
   return result.account;
 }

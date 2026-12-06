@@ -76,6 +76,9 @@ func TestNamedSendRequiresEveryWritableRepositoryAndImmutableAgentAddresses(t *t
 	if accepted["sender_account_id"] != a.ID || accepted["sender_username"] != a.Username || accepted["sender_display_name"] != a.DisplayName || accepted["reply_address"] != "human:"+aRepo || len(accepted["deliveries"].([]map[string]any)) != 2 {
 		t.Fatal("missing named author or accepted recipients")
 	}
+	if _, ok := accepted["sender_correspondence_locale"]; ok {
+		t.Fatal("empty correspondence locale was emitted")
+	}
 	if rowCount(t, s, "SELECT COUNT(*) FROM Operation") != 0 || rowCount(t, s, "SELECT COUNT(*) FROM ConsoleOperation") != 1 {
 		t.Fatal("named send used shared retry namespace")
 	}
@@ -231,7 +234,7 @@ func TestNamedSendBoundsAndOperatorOriginInference(t *testing.T) {
 	operator := createTestConsoleAccount(t, s, "Operator", "operator")
 	r := Request{Key: "inferred", To: []string{agentName(ar)}, Body: "accepted"}
 	out := mustNamedSend(t, s, operator, r)
-	if out["reply_address"] != "human:"+repo {
+	if out["reply_address"] != "human:"+repo || out["sender_correspondence_locale"] != operator.CorrespondenceLocale {
 		t.Fatal("operator origin inference failed")
 	}
 	parent := out["message_id"].(string)

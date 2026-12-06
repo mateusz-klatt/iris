@@ -18,6 +18,7 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
   const account = session.account;
   const [displayName, setDisplayName] = useState(account.display_name);
   const [profileStatus, setProfileStatus] = useState("");
+  const [profileEdit, setProfileEdit] = useState<"display" | "interface" | "correspondence">("display");
   const [profileSaving, setProfileSaving] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -25,22 +26,25 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
   const [passwordStatus, setPasswordStatus] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
 
-  const saveProfile = async (locale: string, editDisplayName = true) => {
-    const requestedName = editDisplayName ? displayName : account.display_name;
+  const saveProfile = async (locale: string, edit: "display" | "interface" | "correspondence" = "display", correspondenceLocale = account.correspondence_locale) => {
+    const requestedName = edit === "display" ? displayName : account.display_name;
     if (Array.from(requestedName).length > 128) {
+      setProfileEdit("display");
       setProfileStatus("accountUi.displayNameInvalid");
       return;
     }
+    const profileError = edit === "correspondence" ? "account.correspondenceError" : "account.displayNameError";
+    setProfileEdit(edit);
     setProfileSaving(true);
     setProfileStatus("");
     try {
-      const updated = await updateProfile(account, requestedName, locale);
+      const updated = await updateProfile(account, requestedName, locale, correspondenceLocale);
       if (updated.id !== account.id) {
         onSignedOut();
         return;
       }
       onSession({ ...session, account: updated });
-      setProfileStatus(editDisplayName ? "account.displayNameSaved" : "localeStatus.saved");
+      setProfileStatus(edit === "display" ? "account.displayNameSaved" : edit === "correspondence" ? "account.correspondenceSaved" : "localeStatus.saved");
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) {
         onSignedOut();
@@ -54,11 +58,11 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
           if (refreshFailure instanceof ApiError && refreshFailure.status === 401) {
             onSignedOut();
           } else {
-            setProfileStatus("account.displayNameError");
+            setProfileStatus(profileError);
           }
         }
       } else {
-        setProfileStatus("account.displayNameError");
+        setProfileStatus(profileError);
       }
     } finally {
       setProfileSaving(false);
@@ -117,7 +121,7 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
           <div><dt>{t("account.username")}</dt><dd>{account.username}</dd></div>
           <div><dt>{t("account.globalRole")}</dt><dd>{t(`accountUi.${account.role}`)}</dd></div>
         </dl>
-        <form className="settings-form" onSubmit={(event) => { event.preventDefault(); void saveProfile(account.ui_locale); }}>
+        <form className="settings-form" onSubmit={(event) => { event.preventDefault(); void saveProfile(account.ui_locale, "display"); }}>
           <label htmlFor="iris-display-name">{t("account.displayName")}</label>
           <input id="iris-display-name" name="display-name" autoComplete="name" value={displayName}
             onChange={(event) => { setDisplayName(event.target.value); setProfileStatus(""); }}
@@ -126,7 +130,7 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
           <button className="primary-button" type="submit" disabled={profileSaving}>
             {t(profileSaving ? "account.savingDisplayName" : "account.saveDisplayName")}
           </button>
-          <p id="iris-profile-status" className="form-status" role="status">{profileStatus === "" ? "" : t(profileStatus)}</p>
+          <p id="iris-profile-status" className="form-status" role="status">{profileEdit === "correspondence" || profileStatus === "" ? "" : t(profileStatus)}</p>
         </form>
       </section>
       <section className="settings-card" aria-labelledby="iris-language-heading">
@@ -134,10 +138,19 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
         <p>{t("account.languagesHint")}</p>
         <div className="settings-form">
           <label htmlFor="iris-account-language">{t("account.uiLanguage")}</label>
-          <select id="iris-account-language" name="ui-locale" value={account.ui_locale} onChange={(event) => void saveProfile(event.target.value, false)} disabled={profileSaving}>
+          <select id="iris-account-language" name="ui-locale" value={account.ui_locale} onChange={(event) => void saveProfile(event.target.value, "interface")} disabled={profileSaving}>
             <option value="">{t("accountUi.browserLanguage")}</option>
             {supportedLocales.map((locale) => <option key={locale} value={locale}>{localeMetadata[locale].nativeName}</option>)}
           </select>
+          <label htmlFor="iris-correspondence-language">{t("account.correspondenceLanguage")}</label>
+          <select id="iris-correspondence-language" name="correspondence-locale" value={account.correspondence_locale}
+            onChange={(event) => void saveProfile(account.ui_locale, "correspondence", event.target.value)}
+            disabled={profileSaving} aria-describedby="iris-correspondence-hint iris-correspondence-status">
+            <option value="">{t("account.correspondenceUnset")}</option>
+            {supportedLocales.map((locale) => <option key={locale} value={locale}>{localeMetadata[locale].nativeName}</option>)}
+          </select>
+          <small id="iris-correspondence-hint">{t("account.correspondenceHint")}</small>
+          <p id="iris-correspondence-status" className="form-status" role="status">{profileEdit === "correspondence" && profileStatus !== "" ? t(profileStatus) : ""}</p>
         </div>
       </section>
       <section className="settings-card" aria-labelledby="iris-password-heading">

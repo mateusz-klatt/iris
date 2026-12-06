@@ -126,6 +126,9 @@ var mailboxRetentionSchema string
 //go:embed migrations/034.sql
 var hostTokenBindingSchema string
 
+//go:embed migrations/035.sql
+var correspondenceLabelSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {

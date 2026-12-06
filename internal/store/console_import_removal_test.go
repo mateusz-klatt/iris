@@ -54,6 +54,13 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(mailboxRetentionSchema); err != nil {
 		t.Fatal(err)
 	}
+	// Current mail queries read the frozen correspondence label. Keep it on the
+	// fixture without moving user_version, the same way other additive columns
+	// let today's code populate an older schema. Migration 035 still owns the
+	// real upgrade, including databases that do not have the column yet.
+	if _, err = db.Exec("ALTER TABLE Message ADD COLUMN sender_correspondence_locale TEXT"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +91,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 34
+const latestVersion = 35
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()

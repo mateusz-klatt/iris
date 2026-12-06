@@ -1165,7 +1165,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
 
   const chooseLocale = (next: SupportedLocale) => {
     setLocaleSaving(true);
-    void updateProfile(session.account, session.account.display_name, next).then((account) => onSession({ ...session, account })).catch((error: unknown) => {
+    void updateProfile(session.account, session.account.display_name, next, session.account.correspondence_locale).then((account) => onSession({ ...session, account })).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 401) onSignedOut();
       else setFormError(t("localeStatus.saveError"));
     }).finally(() => setLocaleSaving(false));
@@ -1524,7 +1524,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={author.sender_account_id}> · {author.sender_display_name || author.sender_username}</span>)}</span>
+                              <span className="thread-participants">{item.participants.join(", ")}{item.authors?.map((author) => <span key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}> · {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span>)}</span>
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
@@ -1574,7 +1574,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) : message.sender}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : message.sender}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
