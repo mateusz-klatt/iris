@@ -29,8 +29,8 @@ func stagedConsoleSend(tx *transaction, account ConsoleAccount, key string, requ
 		return out, err
 	}
 	out.MessageID, out.ThreadID = id("ms_"), id("th_")
-	if _, err = tx.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,sender_account_id,sender_username,sender_display_name)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, out.MessageID, e.ID, request.Subject, request.Body, tx.s.clock.Now().UnixMilli(), e.Repo, out.ThreadID, account.ID, account.Username, account.DisplayName); err != nil {
+	if _, err = tx.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale)
+ VALUES(?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`, out.MessageID, e.ID, request.Subject, request.Body, tx.s.clock.Now().UnixMilli(), e.Repo, out.ThreadID, account.ID, account.Username, account.DisplayName, account.CorrespondenceLocale); err != nil {
 		return out, err
 	}
 	for _, recipient := range request.To {

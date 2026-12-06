@@ -92,17 +92,17 @@ func (t *transaction) consoleThreadParticipant(repo, agent string) (string, []an
 // Authors are immutable message facts, not a directory of account profiles.
 // Only authors of this view's messages contribute to its participants.
 func (t *transaction) threadAuthors(thread map[string]any, visible string, args []any) error {
-	rows, err := t.rows(`SELECT DISTINCT m.sender_account_id,m.sender_username,m.sender_display_name FROM Message m WHERE m.thread_id=? AND m.sender_account_id IS NOT NULL AND `+visible+` ORDER BY m.sender_account_id,m.sender_username,m.sender_display_name`, append([]any{thread["id"]}, args...)...)
+	rows, err := t.rows(`SELECT DISTINCT m.sender_account_id,m.sender_username,m.sender_display_name,COALESCE(m.sender_correspondence_locale,'') FROM Message m WHERE m.thread_id=? AND m.sender_account_id IS NOT NULL AND `+visible+` ORDER BY m.sender_account_id,m.sender_username,m.sender_display_name,COALESCE(m.sender_correspondence_locale,'')`, append([]any{thread["id"]}, args...)...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	authors := []map[string]any{}
 	for rows.Next() {
-		var accountID, username, displayName string
-		rows.Scan(&accountID, &username, &displayName)
+		var accountID, username, displayName, correspondence string
+		rows.Scan(&accountID, &username, &displayName, &correspondence)
 		author := map[string]any{}
-		messageAttribution(accountID, username, displayName, author)
+		messageAttribution(accountID, username, displayName, correspondence, author)
 		authors = append(authors, author)
 	}
 	thread["authors"] = authors

@@ -189,10 +189,11 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
-	// 035 belongs to a parallel change. A database at 034 moves straight to 036.
-	// A re-run after Agent was rebuilt already has person_mail, so that column
-	// is added only when it is missing. Label and tone were dropped with the
-	// rebuilt Agent and are added again.
+	if version < 35 {
+		if _, err := t.exec(correspondenceLabelSchema); err != nil {
+			return err
+		}
+	}
 	if version < 36 {
 		var personMail int
 		if err := t.row("SELECT COUNT(*) FROM pragma_table_info('ConsoleRevision') WHERE name='person_mail'").Scan(&personMail); err != nil {

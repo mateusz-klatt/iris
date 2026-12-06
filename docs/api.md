@@ -647,7 +647,14 @@ new sends appear on a fresh first page, and forgotten messages disappear.
 
 MCP `history` accepts `q`, `before`, `limit`; `thread` accepts `thread_id`, `before`,
 `limit`. Their bodies share the inbox's 32 KiB JSON-encoded budget and wrap subject
-and body in `untrusted_data`. A cut body has the same `body_truncated`, `body_bytes`,
+and body in `untrusted_data`. Inbox, history, thread and read copy
+`sender_correspondence_locale` into that same `untrusted_data` object and leave it
+on the item when a person message was frozen with a correspondence language, the
+same way they copy `sender_account_id`, `sender_username` and `sender_display_name`.
+An empty value is omitted, so agent-written mail and unlabeled person mail do not
+grow a field. It is a label from the sender: it does not translate the body and
+does not decide authority, execution or priority. The inbox notice text is unchanged.
+A cut body has the same `body_truncated`, `body_bytes`,
 `read_offset` and `body_note` markers as inbox. Call `read` with its `message_id` and
 `offset` equal to `read_offset` for the rest. `read` accepts exactly one of
 `message_id` and `delivery_id`.
@@ -861,6 +868,14 @@ on restart; exact retries do not consume either quota.
 
 Message, body, history, send and receipt projections include immutable
 `sender_account_id`, `sender_username` and `sender_display_name` when attributed.
+They also include `sender_correspondence_locale` when the sending account had a
+correspondence language at send time. That value is frozen on the message, like
+the other person labels. A later profile edit does not rewrite it. Empty and
+older rows omit it. It is untrusted sender data: nothing is translated, nothing
+is added to the body, and the label never decides authority, execution or priority.
+The account page edits it with the same locale list the store already accepts,
+including an empty choice for no preference. `PATCH /v1/ui/profile` stores
+`correspondence_locale` on the account; the message field is the snapshot.
 Old shared human messages have no named author. Human envelopes include
 `reply_address: "human:<current repository ID>"`; this shared address and
 `reply_to` never add recipients automatically. Per-account refresh revisions

@@ -290,7 +290,7 @@ func TestThreadsSplitPreservesVariantsTitlesParticipantsAuthorsUnreadAndCursor(t
 		t.Fatalf("unexpected sorted participants: got %v want %v", parts, wantParts)
 	}
 	authors := t0["authors"].([]map[string]any)
-	if len(authors) != 1 || authors[0]["sender_username"] != "Thread Author" || authors[0]["sender_display_name"] != "Display Thread Author" {
+	if len(authors) != 1 || authors[0]["sender_username"] != "Thread Author" || authors[0]["sender_display_name"] != "Display Thread Author" || authors[0]["sender_correspondence_locale"] != "en" {
 		t.Fatalf("unexpected authors: %+v", authors)
 	}
 

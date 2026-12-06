@@ -126,6 +126,9 @@ var mailboxRetentionSchema string
 //go:embed migrations/034.sql
 var hostTokenBindingSchema string
 
+//go:embed migrations/035.sql
+var correspondenceLabelSchema string
+
 //go:embed migrations/036.sql
 var agentPresenceSchema string
 
