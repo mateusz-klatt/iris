@@ -125,8 +125,11 @@ func TestDoctorAcceptsHTTPSAndLoopbackHTTP(t *testing.T) {
 						t.Error("status probe carried a bearer")
 					}
 					w.WriteHeader(http.StatusNoContent)
-				case "/v1/agents":
-					w.WriteHeader(http.StatusNoContent)
+				case tokenScopePath:
+					if r.Method != http.MethodGet || r.URL.Query().Get("host") != "this-host" {
+						t.Errorf("scope probe used %s with host %q", r.Method, r.URL.Query().Get("host"))
+					}
+					writeBoundScope(w)
 				case "/v1/guard/check":
 					if r.Method != http.MethodPost {
 						t.Errorf("policy probe used %s", r.Method)
@@ -200,7 +203,7 @@ func TestDoctorStopsAfterFailedProbe(t *testing.T) {
 					t.Error("status probe carried a bearer")
 				}
 				w.WriteHeader(http.StatusNoContent)
-			case "/v1/agents":
+			case tokenScopePath:
 				if r.Header.Get("Authorization") != "Bearer secret" {
 					t.Error("bearer mismatch")
 				}
@@ -214,7 +217,7 @@ func TestDoctorStopsAfterFailedProbe(t *testing.T) {
 		if !res.HubUp || res.TokenOK || res.ExitCode() != 1 || !strings.Contains(res.Format(), "token: not valid") {
 			t.Fatalf("up=%v token=%v exit=%d\n%s", res.HubUp, res.TokenOK, res.ExitCode(), res.Format())
 		}
-		if len(paths) != 2 || paths[0] != "/v1/status" || paths[1] != "/v1/agents" {
+		if len(paths) != 2 || paths[0] != "/v1/status" || paths[1] != tokenScopePath {
 			t.Fatalf("paths %v", paths)
 		}
 	})
@@ -320,8 +323,8 @@ func TestBearerRequestsRefuseAnUnvalidatedURL(t *testing.T) {
 			t.Fatalf("got %v, validate %v", err, want)
 		}
 	})
-	t.Run("agents probe", func(t *testing.T) {
-		probe := probeHub(context.Background(), "http://hub.example", "secret", nil, trapHub(t))
+	t.Run("token scope probe", func(t *testing.T) {
+		probe := probeHub(context.Background(), "http://hub.example", "secret", "host", nil, trapHub(t))
 		want := hubclient.ValidateURL("http://hub.example")
 		if probe.up || probe.tokenOK || want == nil || probe.detail != want.Error() {
 			t.Fatalf("%+v", probe)

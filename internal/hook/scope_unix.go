@@ -168,17 +168,6 @@ func worktreeKey(repo gitinfo.Repo) string {
 	return repo.Worktree
 }
 
-func (r Runner) getenv(key string) string {
-	if r.Getenv == nil {
-		return ""
-	}
-	return r.Getenv(key)
-}
-
-func (r Runner) hubURL() string {
-	return hubclient.EnvConfig{Getenv: r.getenv}.HubURL()
-}
-
 func (r Runner) scopeMemory() (scopeMemory, bool) {
 	m, ok := r.memory().(scopeMemory)
 	return m, ok
@@ -193,10 +182,11 @@ func (r Runner) learnScope(capabilities []string) {
 
 // gitOverride is whether the hook's environment points git at another repository or index than
 // the one gitinfo found. Then the reads of a reduced snapshot would not be of that index, so the
-// reconcile stays full.
+// reconcile stays full. Only reducedDue asks, after scopeMemory found a memory, and the hook's
+// memory comes from its environment, so Getenv is set here.
 func (r Runner) gitOverride() bool {
 	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
-		if r.getenv(key) != "" {
+		if r.Getenv(key) != "" {
 			return true
 		}
 	}
@@ -399,12 +389,19 @@ func (r Runner) reconcileScopedSessionWithAttempt(ctx context.Context, state *ru
 	if attempt == nil {
 		attempt = r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	}
-	req := hubclient.ScopedSessionRequest{ShellSessionRequest: hubclient.ShellSessionRequest{SessionRequest: r.sessionReq(ev, repo), Kind: phase, Status: snapshot}, Scope: scope}
-	req.SuccessionProof = attempt.successionEnabled
+	sessionReq, hostErr := r.sessionReq(ev, repo)
 	generation, endedThrough, err := attempt.preInspect(ctx, 0)
 	if err != nil {
 		return hubclient.CheckResponse{}, err
 	}
+	if hostErr != nil {
+		return hubclient.CheckResponse{}, hostErr
+	}
+	req := hubclient.ScopedSessionRequest{
+		ShellSessionRequest: hubclient.ShellSessionRequest{SessionRequest: sessionReq, Kind: phase, Status: snapshot},
+		Scope:               scope,
+	}
+	req.SuccessionProof = attempt.successionEnabled
 	attempt.sentGen = generation
 	req.Generation = generation
 	req.EndedThrough = endedThrough

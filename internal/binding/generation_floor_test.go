@@ -656,7 +656,7 @@ func TestLookupOnlyWakeRejectsLowerProcessGeneration(t *testing.T) {
 		}
 		return found("ex_restored", 1, "S")
 	}}
-	r := NewAntigravityWake(h.client(), "S", proc.Ancestor{PID: 42, StartMS: 7, Name: "agy"})
+	r := NewAntigravityWake(h.client(), "S", proc.Ancestor{PID: 42, StartMS: 7, Name: "agy"}, nil)
 	first, ok := r.LookupWake(ctx)
 	if !ok || first.Bound.Generation != 3 {
 		t.Fatalf("wake initial binding: %v, %+v", ok, first)

@@ -30,25 +30,31 @@ import (
 // Both forms reach clients: some read text, others read structuredContent.
 func assertLostResult(t *testing.T, result *mcp.CallToolResult, details any) {
 	t.Helper()
+	assertToolError(t, result, map[string]any{"code": "lost", "message": mcptest.LostMessageV0115, "details": details})
+}
+
+// assertToolError requires exactly this error object in both forms of the result.
+func assertToolError(t *testing.T, result *mcp.CallToolResult, typed map[string]any) {
+	t.Helper()
 	if !result.IsError || len(result.Content) != 1 {
-		t.Fatalf("lost was not a single tool error: %+v", result)
+		t.Fatalf("%s was not a single tool error: %+v", typed["code"], result)
 	}
 	content, ok := result.Content[0].(*mcp.TextContent)
 	if !ok {
-		t.Fatalf("lost was not text: %T", result.Content[0])
+		t.Fatalf("%s was not text: %T", typed["code"], result.Content[0])
 	}
 	structured, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"error": map[string]any{"code": "lost", "message": mcptest.LostMessageV0115, "details": details}}
+	want := map[string]any{"error": typed}
 	for name, raw := range map[string][]byte{"text": []byte(content.Text), "structured": structured} {
 		var got map[string]any
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatalf("%s is not JSON: %v", name, err)
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s lost answer: %s, want %+v", name, raw, want)
+			t.Fatalf("%s %s answer: %s, want %+v", name, typed["code"], raw, want)
 		}
 	}
 }
@@ -632,16 +638,28 @@ func TestInitialLegacyFallbackExplainsMissingRecoveryProof(t *testing.T) {
 	}
 }
 
+// hostMismatchRefusal is the envelope the hub writes when a bound credential
+// acts for another host: 401, a fixed message that is the credential repair
+// hint, and only a fixed reason. It never names the expected host or the bearer.
+const hostMismatchRefusal = `{"error":{"code":"unauthorized","message":"This credential cannot act for this host. Run iris doctor and use the host's owner-issued token.","details":{"reason":"host_mismatch"}}}`
+
+// A refused credential is not a loss (ADR 040). Its retry keeps the typed
+// unauthorized error and repair hint, and stops binding without registering.
 func TestConfirmedLegacyLossExplainsFailedRetriesWithoutRegistering(t *testing.T) {
 	for _, retry := range []string{"unbound", "ambiguous", "unauthorized", "lost", "stale Execution"} {
 		t.Run(retry, func(t *testing.T) {
 			var failed atomic.Bool
-			var operations, registrations, heartbeats atomic.Int64
+			var operations, registrations, heartbeats, retries atomic.Int64
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/heartbeat"):
 					heartbeats.Add(1)
 					writeLost(w, "wrong generation", nil)
+				case r.URL.Path == "/v1/bind" && failed.Load() && retry == "unauthorized":
+					retries.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(hostMismatchRefusal))
 				case r.URL.Path == "/v1/bind":
 					if failed.Load() && retry != "stale Execution" {
 						w.WriteHeader(http.StatusConflict)
@@ -667,7 +685,26 @@ func TestConfirmedLegacyLossExplainsFailedRetriesWithoutRegistering(t *testing.T
 			if !resolver.Lost() {
 				t.Fatal("the heartbeat did not confirm the loss")
 			}
-			callLost(t, session, "peers", nil, nil, nil)
+			if retry != "unauthorized" {
+				callLost(t, session, "peers", nil, nil, nil)
+			} else {
+				result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "peers"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The exact envelope proves that no lost wording, hub diagnosis or credential was added.
+				var refusal map[string]map[string]any
+				if err := json.Unmarshal([]byte(hostMismatchRefusal), &refusal); err != nil {
+					t.Fatal(err)
+				}
+				assertToolError(t, result, refusal["error"])
+				if text := result.Content[0].(*mcp.TextContent).Text; strings.Contains(text, "Bearer") || strings.Contains(text, `"h"`) {
+					t.Fatalf("the refusal echoed the credential or host: %s", text)
+				}
+				if retries.Load() != 1 {
+					t.Fatalf("a refused credential kept binding: %d bind attempts after the refusal", retries.Load())
+				}
+			}
 			if !resolver.Lost() || heartbeats.Load() != 1 || operations.Load() != 1 || registrations.Load() != 0 {
 				t.Fatalf("a retry reused or registered an identity: lost %v, heartbeats %d, operations %d, registrations %d", resolver.Lost(), heartbeats.Load(), operations.Load(), registrations.Load())
 			}

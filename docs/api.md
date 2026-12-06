@@ -1354,7 +1354,15 @@ the name, host ID and new token. The host ID is case-sensitive and follows the
 [ADR 040 host ID rules](adr/040-host-bound-tokens.md#host-ids-and-reserved-identities). The bound
 bearer must match explicit host selectors. A mismatched host returns `401 unauthorized` with
 `details.reason:"host_mismatch"`. An unavailable acting Execution returns `401 unauthorized` with
-`details.reason:"execution_unavailable"`.
+`details.reason:"execution_unavailable"`. A legacy credential is told `lost` for a missing
+Execution instead. So when the MCP server's binding refreshes (`POST /v1/bind` naming its
+Execution) or heartbeats the Execution it holds, it reads `GET /v1/token-scope` for its host
+with the same bearer that was refused. Only the answer `{"scope":"bound"}` makes it read this
+reason as `lost`: it drops the cached binding and recovers as after any loss, which binds the
+same Execution again only through process recovery (D9). Any other answer, including a legacy
+scope, a token bound to another host or a failed read, keeps the refusal a credential failure,
+and the binding resumes once the right token is back. Hooks only fail open on it.
+Every other `unauthorized` reason is a credential failure that does not re-register.
 
 During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and returns
 `{"name":"workstation","token":"..."}` for a legacy named credential. The random 256-bit token

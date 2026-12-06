@@ -131,6 +131,7 @@ var fixedFailures = []string{
 	"hub request failed: too_large (" + hubclient.LimitRequestBody + ")",
 	"hub request failed: too_large (unknown)",
 	failHubRedirect, failHubTooLarge, failHubNoExecution, failHubNoAction, failStatusTooLarge,
+	hubclient.ErrInvalidHostID.Error(), failHostBindingRequired, failHostMismatch, failExecutionUnavailable,
 }
 
 // The hub client's own failures that carry no hub error envelope, each logged as a fixed text.
@@ -143,6 +144,13 @@ const (
 	// failHubStatus prefixes the status code of an answer without an envelope, from the hub or
 	// from a proxy in front of it, as during a deploy.
 	failHubStatus = "hub answered HTTP "
+)
+
+const (
+	failHubUnauthorized      = "hub request failed: unauthorized"
+	failHostBindingRequired  = failHubUnauthorized + " (host_binding_required)"
+	failHostMismatch         = failHubUnauthorized + " (host_mismatch)"
+	failExecutionUnavailable = failHubUnauthorized + " (execution_unavailable)"
 )
 
 // stages are the stages a run records a failure or an observation at.
@@ -317,6 +325,9 @@ func failureText(err error) string {
 	if errors.Is(err, errNoSession) {
 		return errNoSession.Error()
 	}
+	if errors.Is(err, hubclient.ErrInvalidHostID) {
+		return hubclient.ErrInvalidHostID.Error()
+	}
 	var own hookFailure
 	if errors.As(err, &own) {
 		return own.Error()
@@ -331,7 +342,10 @@ func failureText(err error) string {
 	}
 	var hub *hubclient.Error
 	if errors.As(err, &hub) {
-		if hub.Code == "too_large" {
+		switch hub.Code {
+		case "unauthorized":
+			return unauthorizedFailure(hub)
+		case "too_large":
 			return tooLargeFailure(hub.Limit())
 		}
 		if slices.Contains(hubCodes, hub.Code) {
@@ -377,6 +391,26 @@ func failureText(err error) string {
 		return "incomplete hook input or hub response"
 	}
 	return fmt.Sprintf("dependency failure (%T)", err)
+}
+
+func unauthorizedFailure(hub *hubclient.Error) string {
+	raw, _ := hub.Details.(json.RawMessage)
+	var details struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(raw, &details) != nil {
+		return failHubUnauthorized
+	}
+	switch details.Reason {
+	case "host_binding_required":
+		return failHostBindingRequired
+	case "host_mismatch":
+		return failHostMismatch
+	case "execution_unavailable":
+		return failExecutionUnavailable
+	default:
+		return failHubUnauthorized
+	}
 }
 
 func tooLargeFailure(limit string) string {

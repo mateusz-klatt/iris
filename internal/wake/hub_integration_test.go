@@ -350,7 +350,7 @@ func TestWakeRunnerTargetStaysStableAcrossBindAndHeartbeat(t *testing.T) {
 
 	// Verify Antigravity Rung-3 LookupWake -> Heartbeat stability as well.
 	const agySession = "11111111-2222-3333-4444-555555555555"
-	agyRes := binding.NewAntigravityWake(f.client, agySession, proc.Ancestor{PID: 551, StartMS: 5501, Name: "agy"})
+	agyRes := binding.NewAntigravityWake(f.client, agySession, proc.Ancestor{PID: 551, StartMS: 5501, Name: "agy"}, nil)
 	agyRes.Host = "wake-integration-host"
 	if _, err := f.client.RegisterSession(t.Context(), hubclient.SessionRequest{
 		Client: "antigravity", SessionID: agySession, Host: "wake-integration-host", CWD: "/repo/agy",

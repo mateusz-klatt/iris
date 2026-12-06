@@ -47,6 +47,7 @@ func TestFailureCategoryKnowsWhatFailureTextWrites(t *testing.T) {
 		failNoPaths:                      string(failNoPaths),
 		failBadTouch:                     string(failBadTouch),
 		failBadProcessDir:                string(failBadProcessDir),
+		hubclient.ErrInvalidHostID:       "invalid host_id in client configuration",
 		hookFailure(shellOverBudget):     shellOverBudget,
 		syntax:                           "invalid JSON",
 		mismatch:                         "invalid JSON field type",
@@ -67,12 +68,30 @@ func TestFailureCategoryKnowsWhatFailureTextWrites(t *testing.T) {
 	}
 }
 
+func TestAuthorizationFailureCategoriesAllowlistReasons(t *testing.T) {
+	for _, tc := range []struct{ code, details, want string }{
+		{"unauthorized", `{"reason":"host_binding_required","host":"private host"}`, "hub request failed: unauthorized (host_binding_required)"},
+		{"unauthorized", `{"reason":"host_mismatch","host":"private host"}`, "hub request failed: unauthorized (host_mismatch)"},
+		{"unauthorized", `{"reason":"execution_unavailable","execution":"private execution"}`, "hub request failed: unauthorized (execution_unavailable)"},
+		{"unauthorized", `{"reason":"private token"}`, "hub request failed: unauthorized"},
+		{"unauthorized", `{"reason":42}`, "hub request failed: unauthorized"},
+		{"unauthorized", ``, "hub request failed: unauthorized"},
+		{"conflict", `{"reason":"host_mismatch"}`, "hub request failed: conflict"},
+	} {
+		err := &hubclient.Error{Code: tc.code, Message: "private error text", Details: json.RawMessage(tc.details)}
+		if got := failureText(err); got != tc.want || FailureCategory(got) != tc.want {
+			t.Errorf("code %q with details %q: log %q, bundle %q, want %q", tc.code, tc.details, got, FailureCategory(got), tc.want)
+		}
+	}
+}
+
 // A line failureText never writes, from an older iris or another writer, is "other", and
 // so is any stage a run never records.
 func TestFailureCategoryAndStageHideUnknownText(t *testing.T) {
 	for _, text := range []string{
 		"unknown tool secret-tool", "hub request failed: secret-code", "Post https://secret.example/v1",
 		"hub request failed: too_large (secret)", "hub request failed: too_large ()",
+		"hub request failed: unauthorized (private host)", "invalid host_id in client configuration: private host",
 		"invalid JSONsecret", "", "hook deadline exceeded ",
 	} {
 		if got := FailureCategory(text); got != "other" {

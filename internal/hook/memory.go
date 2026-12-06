@@ -975,8 +975,9 @@ func (m fileMemory) pruneWithSuccession(callerDeadline time.Time, successionEnab
 	return nil
 }
 
-// memory returns the Runner's Memory, or one beside the configured token file. Without a
-// token file there is nowhere private to keep it, and the hook behaves as before.
+// memory returns the Runner's Memory, or one beside the token used for this
+// invocation's hub requests. Replacing client.json cannot move the local proof
+// while the requests still use the previous profile.
 func (r Runner) memory() Memory {
 	if r.Memory != nil {
 		return r.Memory
@@ -984,7 +985,11 @@ func (r Runner) memory() Memory {
 	if r.Getenv == nil {
 		return nil
 	}
-	token, err := (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath()
+	resolveTokenPath := (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath
+	if r.profile != nil {
+		resolveTokenPath = r.profile.TokenPath
+	}
+	token, err := resolveTokenPath()
 	if err != nil {
 		return nil
 	}

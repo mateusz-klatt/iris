@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,7 +87,13 @@ func fakeLiveClient(mode string, args []string) int {
 	}
 	if mode != "nohook" {
 		ctx := context.Background()
-		hub := &hubclient.Client{Config: hubclient.NewConfig()}
+		cfg := hubclient.NewConfig()
+		hub := &hubclient.Client{Config: cfg}
+		host, err := cfg.EffectiveHost(nil)
+		if err != nil {
+			fmt.Print(err)
+			return 5
+		}
 		repo, err := gitinfo.Find(cwd)
 		if err != nil {
 			fmt.Print(err)
@@ -103,7 +111,7 @@ func fakeLiveClient(mode string, args []string) int {
 			client = "grok"
 		}
 		register := func(session string) hubclient.SessionResponse {
-			resp, err := hub.RegisterSession(ctx, hubclient.SessionRequest{CommonDir: repo.CommonDir, Client: client, SessionID: session, Host: "fake", CWD: cwd, Worktree: repo.Worktree, RemoteURL: repo.RemoteURL, Source: "hook"})
+			resp, err := hub.RegisterSession(ctx, hubclient.SessionRequest{CommonDir: repo.CommonDir, Client: client, SessionID: session, Host: host, CWD: cwd, Worktree: repo.Worktree, RemoteURL: repo.RemoteURL, Source: "hook"})
 			if err != nil {
 				fmt.Print(err)
 				os.Exit(6)
@@ -183,7 +191,7 @@ func fakeLiveClient(mode string, args []string) int {
 			var bound struct {
 				RepositoryID string `json:"repository_id"`
 			}
-			if err := mcp.Do(ctx, "POST", "/v1/bind", map[string]any{"client": client, "host": "fake", "cwd": cwd, "execution": own.ExecutionID}, &bound); err != nil {
+			if err := mcp.Do(ctx, "POST", "/v1/bind", map[string]any{"client": client, "host": host, "cwd": cwd, "execution": own.ExecutionID}, &bound); err != nil {
 				fmt.Print(err)
 				return 11
 			}
@@ -407,19 +415,24 @@ func TestRecorderCountsGroupedTouchesInTheScratchRepository(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const marker = "https://example.invalid/iris-doctor-live/grouped.git"
-			worktree, h, err := setupScratch(t.TempDir(), marker)
+			const host = "Scratch-Test"
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"host_id":"`+host+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			worktree, h, err := setupScratch(ctx, dir, marker)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(h.close)
 			t.Setenv("IRIS_HUB_URL", h.url)
 			t.Setenv("IRIS_TOKEN_FILE", h.tokenFile)
-			ctx := t.Context()
 			client := &hubclient.Client{Config: hubclient.NewConfig()}
 			register := func(name string) hubclient.SessionResponse {
 				t.Helper()
 				s, err := client.RegisterSession(ctx, hubclient.SessionRequest{
-					Client: name, SessionID: name, Host: "fake", CWD: worktree, Worktree: worktree, RemoteURL: marker, Source: "hook",
+					Client: name, SessionID: name, Host: host, CWD: worktree, Worktree: worktree, RemoteURL: marker, Source: "hook",
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -557,11 +570,13 @@ func TestLiveRunReportsItsOwnSetupFailures(t *testing.T) {
 }
 
 func TestScratchRepoAndHubReportWhatTheyCannotWrite(t *testing.T) {
+	ctx := t.Context()
+	const host, owner = "Scratch-Test", "fixture-owner"
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := setupScratch(file, "x"); err == nil {
+	if _, _, err := setupScratch(ctx, file, "x"); err == nil {
 		t.Fatal("repository under a file")
 	}
 	root := t.TempDir()
@@ -571,16 +586,86 @@ func TestScratchRepoAndHubReportWhatTheyCannotWrite(t *testing.T) {
 	if err := scratchRepo(root, "x"); err == nil {
 		t.Fatal("HEAD is a directory")
 	}
-	if _, err := startScratchHub(filepath.Join(file, "hub")); err == nil {
-		t.Fatal("token under a file")
-	}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "hub.db"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startScratchHub(dir); err == nil {
+	if _, err := startScratchHub(ctx, dir, host, owner); err == nil {
 		t.Fatal("database is a directory")
 	}
+	dir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, scratchTokenName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startScratchHub(ctx, dir, host, owner); err == nil {
+		t.Fatal("token is a directory")
+	}
+}
+
+func TestScratchSetupRefusesMalformedProfileAndFailedEnrollment(t *testing.T) {
+	ctx := t.Context()
+	for _, profile := range []string{`{"host_id":`, `{"host_id":"bad host"}`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(profile), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := setupScratch(ctx, dir, "x"); err == nil {
+			t.Fatalf("invalid scratch profile accepted: %s", profile)
+		}
+	}
+	dir := t.TempDir()
+	if _, err := startScratchHub(ctx, dir, "bad host", "fixture-owner"); err == nil {
+		t.Fatal("invalid enrollment succeeded")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, scratchTokenName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed enrollment left a token file: %v", err)
+	}
+}
+
+func TestScratchHubUsesSeparateOwnerAndBoundClient(t *testing.T) {
+	const host, owner = "Scratch-Test", "fixture-owner"
+	h, err := startScratchHub(t.Context(), t.TempDir(), host, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.close)
+	client, err := config.Token(h.tokenFile)
+	if err != nil || client == owner {
+		t.Fatalf("scratch client does not have a separate private bearer: %v", err)
+	}
+
+	get := func(path, token string, want int) map[string]any {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, h.url+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != want {
+			t.Fatalf("GET %s: %s, want %d", path, resp.Status, want)
+		}
+		var out map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := get("/v1/status", owner, http.StatusOK); got["version"] == nil {
+		t.Fatal("owner status is missing the authenticated build version")
+	}
+	if got := get("/v1/tokens", owner, http.StatusOK); got["host_token_mode"] != "enforced" {
+		t.Fatal("scratch hub did not enforce host tokens")
+	}
+	get("/v1/tokens", client, http.StatusForbidden)
+	if got := get("/v1/token-scope?host="+url.QueryEscape(host), client, http.StatusOK); got["scope"] != "bound" {
+		t.Fatal("scratch client token is not bound to its exact host")
+	}
+	get("/v1/token-scope?host="+url.QueryEscape(strings.ToLower(host)), client, http.StatusUnauthorized)
 }
 
 func TestScratchRepoIsARepositoryOfItsOwn(t *testing.T) {
@@ -851,16 +936,33 @@ func TestExecLiveClosesStdin(t *testing.T) {
 func TestLiveProtectsTheScratchDirectoryBeforeTheToken(t *testing.T) {
 	orig := liveOwnerOnly
 	t.Cleanup(func() { liveOwnerOnly = orig })
-	tokenExisted := false
+	tokenExisted, tokenProtectedBeforeWrite := false, false
 	liveOwnerOnly = func(path string) error {
-		if _, err := os.Lstat(filepath.Join(path, "hub.token")); err == nil {
+		if filepath.Base(path) == scratchTokenName {
+			info, err := os.Stat(path)
+			tokenProtectedBeforeWrite = err == nil && info.Size() == 0
+		} else if _, err := os.Lstat(filepath.Join(path, scratchTokenName)); err == nil {
 			tokenExisted = true
 		}
 		return orig(path)
 	}
 	res := RunLive(context.Background(), LiveOptions{Timeout: time.Minute}, fakePlan(t, "full"))
-	if !res.OK() || tokenExisted {
-		t.Fatalf("token already written %v %+v", tokenExisted, res)
+	if !res.OK() || tokenExisted || !tokenProtectedBeforeWrite {
+		t.Fatalf("scratch protection order: token existed %v, protected before write %v, %+v", tokenExisted, tokenProtectedBeforeWrite, res)
+	}
+}
+
+func TestScratchHubRemovesTokenWhenFileProtectionFails(t *testing.T) {
+	orig := liveOwnerOnly
+	t.Cleanup(func() { liveOwnerOnly = orig })
+	want := errors.New("test token protection failure")
+	liveOwnerOnly = func(string) error { return want }
+	dir := t.TempDir()
+	if h, err := startScratchHub(t.Context(), dir, "Scratch-Test", "fixture-owner"); h != nil || !errors.Is(err, want) {
+		t.Fatalf("unprotected scratch hub started: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, scratchTokenName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file protection failure left a token file: %v", err)
 	}
 }
 

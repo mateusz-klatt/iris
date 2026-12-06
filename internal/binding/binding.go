@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -144,6 +145,7 @@ type Resolver struct {
 	// unidentified is an agent boundary that did not resolve to a client. It refuses every
 	// rung without naming a client. Set once, with mismatch, before workers start.
 	unidentified bool
+	hostError    error
 }
 
 type handover struct {
@@ -151,9 +153,9 @@ type handover struct {
 }
 
 func New(h *hubclient.Client, client string) *Resolver {
-	host, _ := os.Hostname()
+	host, hostErr := h.EffectiveHost(nil)
 	cwd, _ := os.Getwd()
-	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second}
+	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second, hostError: hostErr}
 }
 
 // AncestorFor is the shim's ancestor walk for client. Cursor cross-loads Claude plugins only
@@ -228,6 +230,16 @@ func (r *Resolver) clientMismatchError() error {
 	return &hubclient.Error{Code: "client_mismatch", Message: "This Iris MCP server is for " + r.Client + ", but " + r.mismatch + " is running it. Use the running client's native Iris MCP server (`iris mcp --client " + r.mismatch + "`) instead; this cross-loaded server cannot bind, register, or heartbeat a session."}
 }
 
+func (r *Resolver) localBindingError() error {
+	if err := r.clientMismatchError(); err != nil {
+		return err
+	}
+	if r.hostError != nil {
+		return &hubclient.Error{Code: "bad_request", Message: "The Iris host ID is unavailable or invalid. Run iris doctor."}
+	}
+	return nil
+}
+
 func Key() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read always fills b or crashes the program.
@@ -273,7 +285,7 @@ func (e *LostError) Unwrap() []error { return []error{errLost, e.Cause} }
 // through the usual rungs, but never to an Execution found lost, however that comes back:
 // IRIS_EXECUTION, a handle argument, or the hub's answer.
 func (r *Resolver) Resolve(ctx context.Context, handle string) (Bound, error) {
-	if err := r.clientMismatchError(); err != nil {
+	if err := r.localBindingError(); err != nil {
 		return Bound{}, err
 	}
 	r.mu.Lock()
@@ -300,7 +312,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if r.bound.ExecutionID != "" && (handle == "" || handle == r.bound.ExecutionID || r.wasLostHeld(handle)) {
 		original := r.bound
 		b, err := r.refreshFor(ctx, handle == "", replay)
-		if err == nil || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] || errors.Is(err, errEvidenceTimeout) {
+		if err == nil || IsCode(err, "unauthorized") || r.bound.ExecutionID != "" || original.Rung == 3 && r.gone[original.ExecutionID] || errors.Is(err, errEvidenceTimeout) {
 			return b, err
 		}
 	}
@@ -316,7 +328,7 @@ func (r *Resolver) resolveHeld(ctx context.Context, handle string) (Bound, error
 	if err == nil && r.wasLostHeld(b.ExecutionID) {
 		b, err = Bound{}, &hubclient.Error{Code: "lost", Message: "the binding retry returned an Execution already found lost"}
 	}
-	if err != nil && r.lost && !errors.Is(err, errEvidenceTimeout) {
+	if err != nil && r.lost && !IsCode(err, "unauthorized") && !errors.Is(err, errEvidenceTimeout) {
 		return Bound{}, &LostError{Cause: err}
 	}
 	if err == nil {
@@ -423,8 +435,9 @@ func (r *Resolver) requestCandidate(ctx context.Context, req map[string]any, ses
 		req["succession_proof"] = true
 	}
 	var candidate hubclient.Candidate
-	if err := r.Hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
-		return Bound{}, err
+	hub := pinnedHub(r.Hub)
+	if err := hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
+		return Bound{}, unavailableAsLost(ctx, hub, r.Host, err)
 	}
 	b, err := boundFromCandidate(candidate, session, rung)
 	if ex, _ := req["execution"].(string); err == nil && ex != "" && (opted || b.Classified) && b.ExecutionID != ex {
@@ -497,6 +510,10 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 			b, err := r.reattachRung3Held(ctx, original, before)
 			if err == nil {
 				r.keepHeld(b)
+			} else if IsCode(err, "lost") {
+				// As renew does: the hub refused the cached Execution and recovery found no
+				// successor, so the next call must not bind that Execution again from the cache.
+				r.dropHeld(original)
 			}
 			return b, err
 		}
@@ -1054,7 +1071,7 @@ const ObservedRebound = "rebound on heartbeat after a loss"
 // It updates the cached binding on success, marks it lost on a lost answer, returns nil when
 // nothing is bound, and never revives a terminal Execution.
 func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
-	if err := r.clientMismatchError(); err != nil {
+	if err := r.localBindingError(); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -1068,10 +1085,59 @@ func (r *Resolver) Heartbeat(ctx context.Context, source string) error {
 
 func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, opted bool) (hubclient.Candidate, error) {
 	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
+	var candidate hubclient.Candidate
+	var err error
+	hub := pinnedHub(r.Hub)
 	if processBoundRecovery(r.Client, b.Rung, opted) {
-		return SendProcessHeartbeat(ctx, r.Hub, b.ExecutionID, req)
+		candidate, err = SendProcessHeartbeat(ctx, hub, b.ExecutionID, req)
+	} else {
+		candidate, err = hub.Heartbeat(ctx, b.ExecutionID, req)
 	}
-	return r.Hub.Heartbeat(ctx, b.ExecutionID, req)
+	return candidate, unavailableAsLost(ctx, hub, r.Host, err)
+}
+
+// pinnedConfig answers with the hub address and bearer read once, so a refusal and the scope
+// read that interprets it present the same credential even if the token file is replaced.
+type pinnedConfig struct {
+	url   string
+	token string
+	err   error
+}
+
+func (p pinnedConfig) HubURL() string         { return p.url }
+func (p pinnedConfig) Token() (string, error) { return p.token, p.err }
+
+// pinnedHub reads the hub address and bearer once for a call and its scope read. An
+// unconfigured client is returned as it is, so it fails as it always did.
+func pinnedHub(h *hubclient.Client) *hubclient.Client {
+	if h == nil || h.Config == nil {
+		return h
+	}
+	token, err := h.Config.Token()
+	return &hubclient.Client{Config: pinnedConfig{url: h.Config.HubURL(), token: token, err: err}, HTTP: h.HTTP}
+}
+
+// unavailableAsLost reads a host-bound credential's execution_unavailable as the lost a legacy
+// credential is told for the same Execution, when it means this host cannot act for that
+// Execution: it is missing at the hub, after a restore or retention, or belongs to another host.
+// A lost binding then drops the Execution and recovers as after any loss. The hub gives the same
+// reason when the credential itself is bound to another host, which is a credential failure the
+// binding must survive once the right token is back. So hub, the client pinned to the bearer that
+// was refused, reads that bearer's scope for host, and only the answer "bound" makes it a loss.
+// Any other answer, including legacy, an empty body or a failed read, keeps the original
+// refusal, which never re-registers.
+func unavailableAsLost(ctx context.Context, hub *hubclient.Client, host string, err error) error {
+	var hubErr *hubclient.Error
+	if !errors.As(err, &hubErr) || hubErr.Code != "unauthorized" || hubErr.Reason() != hubclient.ExecutionUnavailableReason {
+		return err
+	}
+	var scope struct {
+		Scope string `json:"scope"`
+	}
+	if hub.Do(ctx, http.MethodGet, "/v1/token-scope?host="+url.QueryEscape(host), nil, &scope) != nil || scope.Scope != "bound" {
+		return err
+	}
+	return &hubclient.Error{Code: "lost", Message: hubErr.Message}
 }
 
 // RenewPrimary renews the binding resolved for whoami. A concurrent selection
@@ -1121,6 +1187,9 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, e
 	r.mu.Unlock()
 
 	candidate, err := r.sendHeartbeat(call, b, source, opted)
+	if IsCode(err, "unauthorized") {
+		return Bound{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current := r.bound.ExecutionID == b.ExecutionID && r.bound.Generation == b.Generation

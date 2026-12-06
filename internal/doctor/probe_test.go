@@ -22,6 +22,9 @@ type hubStub map[string]func() (*http.Response, error)
 func (h hubStub) RoundTrip(r *http.Request) (*http.Response, error) {
 	answer, ok := h[r.URL.Path]
 	if !ok {
+		if r.URL.Path == tokenScopePath {
+			return scopeResponse(http.StatusNotFound, legacyScopeMiss)
+		}
 		return status(http.StatusNoContent)()
 	}
 	return answer()
