@@ -364,7 +364,7 @@ const newestPersonMailSQL = `SELECT m.thread_id AS thread_id,` + mailAgentLabel 
 
 func (t *transaction) newestPersonMail(scope string, args []any) (map[string]any, error) {
 	var threadID, sender, label, tone string
-	err := t.row(newestPersonMailSQL+scope+" ORDER BY m.created_ms DESC, d.id DESC LIMIT 1", args...).Scan(&threadID, &sender, &label, &tone)
+	err := t.row(newestPersonMailSQL+scope+" ORDER BY m.created_ms DESC, m.rowid DESC, d.rowid DESC LIMIT 1", args...).Scan(&threadID, &sender, &label, &tone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

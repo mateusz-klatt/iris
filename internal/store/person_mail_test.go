@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -50,5 +51,30 @@ func TestNewestPersonMailShowsTheCurrentLabelOnlyInsideTheRecipientRepository(t 
 	own := accountRead(t, s, readConsolePrincipal(t, s, sampleReader), "ui_overview", Request{})["newest_mail"].(map[string]any)
 	if own["sender"] != agentName(sampleOut) || own["label"] != "HiddenSample" || own["tone"] != "knock" {
 		t.Fatalf("member missed the label in a repository they can read: %v", own)
+	}
+}
+
+func TestNewestPersonMailBreaksSameMillisecondTiesByInsertionOrder(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, _ := session(t, s, 1)
+	s.clock.(*fakeClock).advance(time.Second)
+
+	// Keep clock frozen so every message shares created_ms, and force a random delivery id
+	// ordering inversion so id DESC would pick an older message while rowid DESC picks newest.
+	first := call(t, s, "messages", sendTo(a, "tie-0", "first", "human"))
+	maxDeliveryID := firstDelivery(first)["id"].(string)
+	var latestThread string
+	for i := 1; i <= 64; i++ {
+		sent := call(t, s, "messages", sendTo(a, fmt.Sprintf("tie-%d", i), "later", "human"))
+		latestThread = sent["thread_id"].(string)
+		did := firstDelivery(sent)["id"].(string)
+		if did < maxDeliveryID {
+			break
+		}
+		maxDeliveryID = did
+	}
+	mail := call(t, s, "ui_overview", Request{})["newest_mail"].(map[string]any)
+	if mail["thread_id"] != latestThread {
+		t.Fatalf("same-millisecond tie picked %v instead of newest insertion %s", mail["thread_id"], latestThread)
 	}
 }
