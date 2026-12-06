@@ -1,4 +1,4 @@
-# ADR 043: An agent's console label and tone
+# ADR 044: An agent's console label and tone
 
 Status: Accepted. Amends [ADR 014](014-operator-accounts.md), which dropped agent
 name and tone editing because Iris had no backend for it. Implements

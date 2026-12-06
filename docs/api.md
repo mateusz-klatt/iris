@@ -981,7 +981,7 @@ queries remain scoped by current grants in the store transaction.
  "human_unread":0}
 ```
 
-An agent may also carry `label` and `tone` (ADR 043). Both are omitted when empty.
+An agent may also carry `label` and `tone` (ADR 044). Both are omitted when empty.
 `label` is a plain-text display name, not an address and not unique. `tone` is one of
 `chime`, `low`, `high`, `soft`, `click`, `double`, `rising`, `falling`, `knock`, `pulse`,
 `bell` and `sparkle`. A claim may carry `holder_label` the same way. These fields exist

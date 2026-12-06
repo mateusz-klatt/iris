@@ -355,7 +355,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	}
 	out := map[string]any{"repositories": repos, "agents": agents, "claims": claims, "human_unread": unread}
 	// The person's newest unread mail. A cross-repository envelope keeps the
-	// sender's hub name and omits the label and tone (ADR 043).
+	// sender's hub name and omits the label and tone (ADR 044).
 	humanScope, humanArgs := t.repositoryVisibleSQL("human.repository_id")
 	mail, err := t.newestPersonMail(humanScope, humanArgs)
 	if err != nil {

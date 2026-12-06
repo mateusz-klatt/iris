@@ -121,7 +121,7 @@ type Request struct {
 	// attach to or renew a hookless succession child).
 	SuccessionProof bool `json:"succession_proof,omitempty"`
 
-	// Label and Tone are the calling Agent's console presence (ADR 043). A nil
+	// Label and Tone are the calling Agent's console presence (ADR 044). A nil
 	// pointer leaves the stored value; a pointer to an empty string clears it.
 	// Neither field is an address, and neither is copied into a v0.1.13 digest.
 	Label *string `json:"label,omitempty"`
