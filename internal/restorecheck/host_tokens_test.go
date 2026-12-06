@@ -95,6 +95,11 @@ func TestRestoreCheckSeparatesProductionPolicyFromEnforcedRehearsal(t *testing.T
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "of the restore checks failed") {
 				t.Fatalf("expected only the production refusal, got %v\n%s", err, output.String())
+			} else if remedy := "mark-restored --require-host-tokens"; tc.marked != strings.Contains(err.Error(), remedy) || !strings.Contains(output.String(), "FAIL "+err.Error()) {
+				// Only copied credentials are what that command revokes, so only their refusal names
+				// it, and the FAIL line carries the same text. (An unmarked backup's warning names
+				// mark-restored for the restore marker, which is a different remedy.)
+				t.Fatalf("remedy %q named %v, want %v: %v", remedy, !tc.marked, tc.marked, err)
 			}
 			if !preflightSeen {
 				t.Fatal("production policy was not reported")

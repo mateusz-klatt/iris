@@ -188,6 +188,10 @@ func (c *checker) reportProductionPolicy(policy store.RestorePolicy) error {
 		kind += "s"
 	}
 	err := fmt.Errorf("production startup would refuse the snapshot (%d %s)", policy.BlockingCredentials, kind)
+	if policy.Marked {
+		// The copied credentials are the ones mark-restored with --require-host-tokens revokes.
+		err = fmt.Errorf("%w; on the copy you restore, run iris admin mark-restored --require-host-tokens, then enroll host-bound tokens", err)
+	}
 	c.line("FAIL %s", err)
 	return err
 }
