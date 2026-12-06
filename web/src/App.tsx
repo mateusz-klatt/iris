@@ -508,8 +508,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // One send at a time: a second submit while one is pending would be a second send. The ref
   // stops one that comes before React re-renders; the state disables the buttons.
   const inFlight = useRef(false);
-  // Counts overview loads, so only the newest one lands. Closing the watch bumps it too.
+  // Counts full reloads and individual overview fetches, so only the newest overview lands.
   const overviewRequest = useRef(0);
+  const overviewOrder = useRef(0);
+  const appliedOverview = useRef(0);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
@@ -794,6 +796,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // this way: reconnecting instead would make every action open a new socket and refresh again.
   const reload = useCallback(async () => {
     const current = ++overviewRequest.current;
+    const order = ++overviewOrder.current;
     try {
       const [nextOverview, nextDoctor] = await Promise.all([getOverview(), member ? Promise.resolve(null) : getDoctor()]);
       if (current !== overviewRequest.current) {
@@ -802,7 +805,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       const latched: ConsoleView = nextOverview.agents.length === 0 && !member ? "diagnostics" : "messages";
       latchedViewRef.current = latched;
       setView((current) => current ?? latched);
-      setOverview(nextOverview);
+      if (order > appliedOverview.current) {
+        appliedOverview.current = order;
+        setOverview(nextOverview);
+      }
       setDoctor(nextDoctor);
       setPhase("ready");
     } catch (error) {
@@ -817,12 +823,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // Mail for the person refetches the overview only. It does not cancel a full
   // reload, and a failure leaves the console where it is.
   const reloadOverview = useCallback(async () => {
-    const generation = overviewRequest.current;
+    const order = ++overviewOrder.current;
     try {
       const nextOverview = await getOverview();
-      if (generation !== overviewRequest.current) {
+      if (order !== overviewOrder.current) {
         return;
       }
+      appliedOverview.current = order;
       setOverview(nextOverview);
     } catch {
       // The ping is a hint. The next changed frame still reloads the console.
@@ -847,6 +854,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // revision changes only to retry after an error, which reconnects too.
   useEffect(() => {
     const requests = overviewRequest;
+    const orders = overviewOrder;
     let closed = false;
     let running = false;
     let pending = false;
@@ -1023,6 +1031,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       // A load still in flight lands on a closed view, so it is dropped.
       requests.current++;
+      orders.current++;
       closed = true;
       postReadRefresh.current = null;
       clearFallback();

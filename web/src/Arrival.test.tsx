@@ -231,4 +231,98 @@ describe("mail addressed to the person", () => {
     expect(window.location.hash).toBe("#/messages/thread/ms_sample");
     expect(screen.queryByText("This link is unavailable.")).toBeNull();
   });
+
+  it("versions concurrent overview pings so an older unread count cannot replay an arrival", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "on");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const overviews: Array<(body: unknown) => void> = [];
+    const doctors: Array<() => void> = [];
+    let served = 0;
+    server.use(
+      http.get("*/v1/ui/overview", () => {
+        served += 1;
+        if (served === 1) {
+          return HttpResponse.json({ ...sessionOverview, human_unread: 1 });
+        }
+        return new Promise((resolve) => {
+          overviews.push((body) => resolve(HttpResponse.json(body as Record<string, unknown>)));
+        });
+      }),
+      http.get("*/v1/ui/doctor", () => {
+        if (served <= 1) {
+          return HttpResponse.json({ hosts: [] });
+        }
+        return new Promise((resolve) => {
+          doctors.push(() => resolve(HttpResponse.json({ hosts: [] })));
+        });
+      }),
+    );
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(play).not.toHaveBeenCalled();
+
+    // Two concurrent person_mail pings: the second settles before the first.
+    act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
+    act(() => onFrame?.({ cursor: 3, kind: "person_mail" }));
+    await waitFor(() => expect(overviews).toHaveLength(2));
+
+    act(() => overviews[1]!({
+      ...sessionOverview,
+      human_unread: 3,
+      newest_mail: { thread_id: "ms_second", sender: "claude-host", tone: "bell" },
+    }));
+    expect(await screen.findByRole("status")).toHaveTextContent("claude-host wrote, 2 new");
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(document.body.dataset.humanUnread).toBe("3");
+
+    // The older ping resolves late with human_unread=2; it must not regress humanUnread.
+    act(() => overviews[0]!({
+      ...sessionOverview,
+      human_unread: 2,
+      newest_mail: { thread_id: "ms_first", sender: "claude-host", tone: "click" },
+    }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.body.dataset.humanUnread).toBe("3");
+
+    // A full reload starts (seeing human_unread=3), and while doctor is in flight a newer
+    // person_mail ping lands with human_unread=4; finishing doctor must not regress to 3.
+    act(() => onFrame?.({ cursor: 4, kind: "changed" }));
+    await waitFor(() => expect(overviews).toHaveLength(3));
+    act(() => overviews[2]!({
+      ...sessionOverview,
+      human_unread: 3,
+      newest_mail: { thread_id: "ms_second", sender: "claude-host", tone: "bell" },
+    }));
+    act(() => onFrame?.({ cursor: 5, kind: "person_mail" }));
+    await waitFor(() => expect(overviews).toHaveLength(4));
+    act(() => overviews[3]!({
+      ...sessionOverview,
+      human_unread: 4,
+      newest_mail: { thread_id: "ms_fourth", sender: "claude-host", tone: "sparkle" },
+    }));
+    await waitFor(() => expect(document.body.dataset.humanUnread).toBe("4"));
+    expect(play).toHaveBeenCalledTimes(2);
+
+    act(() => doctors[0]!());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.body.dataset.humanUnread).toBe("4");
+
+    // Subsequent refresh at human_unread=4 does not re-announce or replay the tone.
+    act(() => onFrame?.({ cursor: 6, kind: "person_mail" }));
+    await waitFor(() => expect(overviews).toHaveLength(5));
+    act(() => overviews[4]!({
+      ...sessionOverview,
+      human_unread: 4,
+      newest_mail: { thread_id: "ms_fourth", sender: "claude-host", tone: "sparkle" },
+    }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(play).toHaveBeenCalledTimes(2);
+  });
 });
