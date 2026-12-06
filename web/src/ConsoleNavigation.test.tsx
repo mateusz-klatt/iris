@@ -1003,6 +1003,128 @@ describe("console view URL routing", () => {
     expect(reads()).toHaveLength(0);
   });
 
+  it("focuses the Threads heading synchronously with the fallback notice even when a slow render yields before passive effects", async () => {
+    const busyWait = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) { /* exceed React's 5ms frame slice */ }
+    };
+    const originalGetTime = Date.prototype.getTime;
+    vi.spyOn(Date.prototype, "getTime").mockImplementation(function (this: Date) {
+      busyWait(6);
+      return originalGetTime.call(this);
+    });
+    let activeAtNoticeCommit: Element | null = null;
+    const observer = new MutationObserver(() => {
+      if (activeAtNoticeCommit === null && document.body.textContent?.includes("This link is unavailable.")) {
+        activeAtNoticeCommit = document.activeElement;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      server.use(
+        http.get("*/v1/ui/session", () => HttpResponse.json({
+          ...operatorSession,
+          account: { ...operatorSession.account, id: "ca_member", role: "member" },
+        })),
+        http.get("*/v1/ui/threads/:id", () => HttpResponse.json(threadDetail, { status: 404 })),
+      );
+      window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+      render(<App connect={() => () => {}} />);
+      expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
+      expect(activeAtNoticeCommit).toBe(screen.getByRole("heading", { name: "Threads" }));
+      expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("focuses the Threads heading when overview resolves after returning to the list", async () => {
+    let releaseOverview!: () => void;
+    const overviewReady = new Promise<void>((resolve) => {
+      releaseOverview = resolve;
+    });
+    server.use(http.get("*/v1/ui/overview", async () => {
+      await overviewReady;
+      return HttpResponse.json(sessionOverview);
+    }));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByText("Loading messages…")).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "#/messages");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await act(async () => {
+      releaseOverview();
+    });
+    expect(await screen.findByRole("heading", { name: "Threads" })).toHaveFocus();
+  });
+
+  it("focuses the list heading when an unavailable-link fallback completes while the overview is reloading after an error", async () => {
+    const user = userEvent.setup();
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let overviewMode: "ok" | "error" | "deferred" = "ok";
+    let releaseOverview!: () => void;
+    const overviewReady = new Promise<void>((resolve) => {
+      releaseOverview = resolve;
+    });
+    let releaseDetail!: () => void;
+    const detailReady = new Promise<void>((resolve) => {
+      releaseDetail = resolve;
+    });
+    server.use(
+      http.get("*/v1/ui/overview", async () => {
+        if (overviewMode === "error") {
+          return new HttpResponse(null, { status: 500 });
+        }
+        if (overviewMode === "deferred") {
+          await overviewReady;
+        }
+        return HttpResponse.json(sessionOverview);
+      }),
+      http.get("*/v1/ui/threads", ({ request }) => HttpResponse.json(
+        new URL(request.url).searchParams.has("q")
+          ? {
+            threads: [{
+              ...threadsPage.threads[0]!,
+              match: {
+                message_id: "ms_hidden",
+                sender: "claude-host",
+                created_at: "2026-11-06T10:05:00Z",
+                snippet: "Matched snippet.",
+              },
+            }],
+          }
+          : threadsPage,
+      )),
+      http.get("*/v1/ui/threads/:id", async () => {
+        await detailReady;
+        return HttpResponse.json(threadDetail);
+      }),
+    );
+    render(<App refreshGap={0} connect={(frame) => { onFrame = frame; return () => {}; }} />);
+    await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "Matched");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+
+    overviewMode = "error";
+    act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByRole("heading", { name: "Search results" })).toBeNull();
+
+    await act(async () => {
+      releaseDetail();
+    });
+
+    overviewMode = "deferred";
+    await user.click(retry);
+    await act(async () => {
+      releaseOverview();
+    });
+    expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("heading", { name: "Search results" })).toHaveFocus();
+  });
+
   it("focuses the exact linked message after a failed first read is retried", async () => {
     const user = userEvent.setup();
     const reads = observeThreadReads();

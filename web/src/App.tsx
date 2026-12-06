@@ -451,6 +451,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const linkedMessage = useRef<HTMLElement>(null);
   const focusedReader = useRef<{ opening: ThreadOpening; element: HTMLElement | null } | null>(null);
   const returnToList = useRef(false);
+  const [listFocusVersion, setListFocusVersion] = useState(0);
   const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
   const replyAgents = member ? sessions : noAgents;
@@ -611,11 +612,17 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     readRequestedFor.current = null;
   }, [flushRead]);
 
+  const requestListFocus = () => {
+    returnToList.current = true;
+    setListFocusVersion((version) => version + 1);
+  };
   const resetThread = () => {
     replyReview.stop();
     composeReview.stop();
     cancelThreadRead();
-    returnToList.current = activeOpening.current !== null;
+    if (activeOpening.current !== null) {
+      requestListFocus();
+    }
     activeOpening.current = null;
     setOpenedThread(null);
     setLoadedThread(null);
@@ -633,6 +640,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return;
     }
     resetThread();
+    returnToList.current = false;
     if (lastThreadButton.current?.threadId !== link.threadId) {
       lastThreadButton.current = null;
     }
@@ -679,7 +687,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const fallbackUnavailableThread = () => {
     activeOpening.current = null;
     lastThreadButton.current = null;
-    returnToList.current = true;
+    requestListFocus();
     setOpenedThread(null);
     setLoadedThread(null);
     setThreadLoadError(false);
@@ -1133,19 +1141,19 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   }, [applyReplySuggestion, member, replyAgents]);
 
-  useEffect(() => {
-    if (activeView !== "messages") {
+  useLayoutEffect(() => {
+    if (activeView !== "messages" || phase !== "ready" || openedThread !== null || !returnToList.current) {
       return;
     }
     // On phones the list is hidden while reading. Restore focus only after React
     // has made it visible again, otherwise the browser drops the focus request.
-    if (openedThread === null) {
-      if (returnToList.current) {
-        returnToList.current = false;
-        const trigger = lastThreadButton.current?.button;
-        (trigger?.isConnected ? trigger : listTitle.current)?.focus();
-      }
-    } else if (openedThread.link === undefined) {
+    returnToList.current = false;
+    const trigger = lastThreadButton.current?.button;
+    (trigger?.isConnected ? trigger : listTitle.current)?.focus();
+  }, [activeView, listFocusVersion, openedThread, phase]);
+
+  useLayoutEffect(() => {
+    if (activeView === "messages" && openedThread !== null && openedThread.link === undefined) {
       readerTitle.current?.focus();
     }
   }, [activeView, openedThread]);
@@ -1296,6 +1304,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
   const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget) => {
+    returnToList.current = false;
     lastThreadButton.current = { threadId: id, button: trigger };
     setView("messages");
     setNotice("");
