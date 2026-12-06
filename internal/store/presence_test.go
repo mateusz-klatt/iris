@@ -318,3 +318,70 @@ func TestMemberSeesALabelOnlyInAReadableRepository(t *testing.T) {
 		t.Fatalf("member missed a label in a repository they can read: %v", home["messages"])
 	}
 }
+
+func TestCrossRepositoryClaimHolderLabelRespectsRepositoryVisibility(t *testing.T) {
+	s, irisReq, irisOut, _, sampleOut := crossRepo(t)
+	label, tone := presence(presenceSecret, "sparkle")
+	call(t, s, "agent_presence", Request{ExecutionID: irisReq.ExecutionID, Generation: irisReq.Generation, Label: label, Tone: tone})
+
+	sub := ClaimGroup{
+		Worktree:   "/src/iris/vendor/sample",
+		RemoteURL:  "https://github.com/team/sample.git",
+		RootCommit: "sample-root",
+		Prefix:     "vendor/sample",
+	}
+	crossClaim := claimRequest(irisReq, "cross-repo-claim", "vendor/sample/lib.go", "exact")
+	crossClaim.Checkout = &sub
+	call(t, s, "claim_files", crossClaim)
+
+	irisRepo := irisOut["repository_id"].(string)
+	sampleRepo := sampleOut["repository_id"].(string)
+
+	// An operator (who may read both repositories) sees holder_label on the cross-repository claim.
+	operator := createTestConsoleAccount(t, s, "Claim operator", "operator")
+	opOverview := accountRead(t, s, readConsolePrincipal(t, s, operator), "ui_overview", Request{})
+	var opSaw bool
+	for _, item := range opOverview["claims"].([]map[string]any) {
+		if item["repository_id"] == sampleRepo && item["holder"] == agentName(irisOut) {
+			opSaw = item["holder_label"] == presenceSecret
+		}
+	}
+	if !opSaw {
+		t.Fatalf("operator missed holder_label on cross-repository claim: %v", opOverview["claims"])
+	}
+
+	// A member who can read both repositories also sees holder_label.
+	bothReader := createTestConsoleAccount(t, s, "Both reader", "member")
+	giveReadGrant(t, s, bothReader, sampleRepo, "ro")
+	giveReadGrant(t, s, bothReader, irisRepo, "ro")
+	bothOverview := accountRead(t, s, readConsolePrincipal(t, s, bothReader), "ui_overview", Request{})
+	var bothSaw bool
+	for _, item := range bothOverview["claims"].([]map[string]any) {
+		if item["repository_id"] == sampleRepo && item["holder"] == agentName(irisOut) {
+			bothSaw = item["holder_label"] == presenceSecret
+		}
+	}
+	if !bothSaw {
+		t.Fatalf("dual-repo member missed holder_label on cross-repository claim: %v", bothOverview["claims"])
+	}
+
+	// A member who can read only the claim's repository sees the holder's hub name
+	// and never leaks the holder's label from the unreadable repository.
+	sampleOnly := createTestConsoleAccount(t, s, "Sample-only reader", "member")
+	giveReadGrant(t, s, sampleOnly, sampleRepo, "ro")
+	scopedOverview := accountRead(t, s, readConsolePrincipal(t, s, sampleOnly), "ui_overview", Request{})
+	raw, _ := json.Marshal(scopedOverview)
+	if strings.Contains(string(raw), presenceSecret) {
+		t.Fatalf("cross-repository claim leaked an unreadable repository's holder_label: %s", raw)
+	}
+	var sawUnlabeled bool
+	for _, item := range scopedOverview["claims"].([]map[string]any) {
+		if item["repository_id"] == sampleRepo && item["holder"] == agentName(irisOut) {
+			_, hasLabel := item["holder_label"]
+			sawUnlabeled = !hasLabel
+		}
+	}
+	if !sawUnlabeled {
+		t.Fatalf("sample-only member missed the cross-repository claim row: %v", scopedOverview["claims"])
+	}
+}

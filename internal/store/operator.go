@@ -292,27 +292,8 @@ func (t *transaction) overview() (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		nameLabel := map[string]string{}
-		labelRows, err := t.rows("SELECT name,label FROM Agent WHERE repository_id=? AND label<>''", id)
-		if err != nil {
-			return nil, err
-		}
-		defer func(rows *queryRows) { _ = rows.Close() }(labelRows)
-		for labelRows.Next() {
-			var name, label string
-			labelRows.Scan(&name, &label)
-			nameLabel[name] = label
-		}
-		err = labelRows.Err()
-		_ = labelRows.Close()
-		if err != nil {
-			return nil, err
-		}
 		for _, c := range cs {
 			c["repository_id"] = id
-			if label := nameLabel[c["holder"].(string)]; label != "" {
-				c["holder_label"] = label
-			}
 			claims = append(claims, c)
 		}
 	}
@@ -322,6 +303,7 @@ func (t *transaction) overview() (map[string]any, error) {
 		return nil, err
 	}
 	defer func(rows *queryRows) { _ = rows.Close() }(rows)
+	nameLabel := map[string]string{}
 	for rows.Next() {
 		var id, name, client, host, repo, worktree, branch, state, label, tone string
 		var seen, hookSeen, watchSeen int64
@@ -343,12 +325,20 @@ func (t *transaction) overview() (map[string]any, error) {
 		}
 		putText(agent, "label", label)
 		putText(agent, "tone", tone)
+		if label != "" {
+			nameLabel[name] = label
+		}
 		agents = append(agents, agent)
 	}
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range claims {
+		if label := nameLabel[c["holder"].(string)]; label != "" {
+			c["holder_label"] = label
+		}
 	}
 	var unread int
 	if err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread); err != nil {
