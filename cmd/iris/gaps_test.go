@@ -258,7 +258,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 			getenv:         func(string) string { return "" },
 			tokenFile:      filepath.Join(t.TempDir(), "hub.token"),
 			detect:         func(func(string) (string, error)) []string { return nil },
-			installService: func(string, string) error { return nil },
+			installService: func(serviceSettings) error { return nil },
 			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
 				return doctor.Result{HubUp: true, TokenOK: true}, nil
 			},
@@ -288,6 +288,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 		t.Fatalf("token path %d %s", code, out.String())
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	env = base()
@@ -307,6 +308,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 		t.Fatalf("files %d %s", code, out.String())
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
 
 	parent := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(parent, []byte("x"), 0600); err != nil {
@@ -355,8 +357,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 }
 
 func TestSetupUsesTheRealServiceBuilderWhenNoneIsInjected(t *testing.T) {
-	orig := hostService
-	t.Cleanup(func() { hostService = orig })
+	serviceSandbox(t)
 	bin := t.TempDir()
 	if _, err := integrate.PlaceFake(bin, "iris"); err != nil {
 		t.Fatal(err)
