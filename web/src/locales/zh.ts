@@ -221,6 +221,7 @@ const translation = {
     searchSort: "排序",
     sortNewest: "最新优先",
     sortRelevance: "最相关",
+    sortRelevanceUnavailable: "此中心无法按相关性排序；已按最新优先显示。",
     repository: "仓库",
     agent: "代理",
     all: "全部",

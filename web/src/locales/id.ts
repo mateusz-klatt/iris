@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Urutkan",
     sortNewest: "Terbaru lebih dulu",
     sortRelevance: "Paling relevan",
+    sortRelevanceUnavailable: "Hub ini tidak dapat mengurutkan berdasarkan relevansi; menampilkan yang terbaru lebih dulu.",
     repository: "Repositori",
     agent: "Agen",
     all: "Semua",

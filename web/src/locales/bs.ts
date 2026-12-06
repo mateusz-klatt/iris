@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Poredaj",
     sortNewest: "Prvo najnovije",
     sortRelevance: "Najrelevantnije",
+    sortRelevanceUnavailable: "Ovaj hub ne može sortirati po relevantnosti; prikazuje se najnovije prvo.",
     repository: "Repozitorij",
     agent: "Agent",
     all: "Sve",

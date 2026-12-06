@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Rendezés",
     sortNewest: "Legújabb előre",
     sortRelevance: "Legrelevánsabb",
+    sortRelevanceUnavailable: "Ez a hub nem tud relevancia szerint rendezni; a legújabbak láthatók elöl.",
     repository: "Tároló",
     agent: "Ügynök",
     all: "Mind",

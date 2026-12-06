@@ -221,6 +221,7 @@ const translation = {
     searchSort: "সাজান",
     sortNewest: "সর্বশেষ আগে",
     sortRelevance: "সবচেয়ে প্রাসঙ্গিক",
+    sortRelevanceUnavailable: "এই হাব প্রাসঙ্গিকতা অনুযায়ী সাজাতে পারে না; নতুনতমগুলো আগে দেখানো হচ্ছে।",
     repository: "রিপোজিটরি",
     agent: "এজেন্ট",
     all: "সব",

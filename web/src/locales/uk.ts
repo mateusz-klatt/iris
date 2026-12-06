@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Сортувати",
     sortNewest: "Спочатку новіші",
     sortRelevance: "Найрелевантніші",
+    sortRelevanceUnavailable: "Цей хаб не може сортувати за релевантністю; спочатку показано найновіші.",
     repository: "Репозиторій",
     agent: "Агент",
     all: "Усі",

@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Sắp xếp",
     sortNewest: "Mới nhất trước",
     sortRelevance: "Liên quan nhất",
+    sortRelevanceUnavailable: "Hub này không thể sắp xếp theo mức độ liên quan; đang hiển thị mới nhất trước.",
     repository: "Kho mã",
     agent: "Tác nhân",
     all: "Tất cả",

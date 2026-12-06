@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Sortuj",
     sortNewest: "Najnowsze najpierw",
     sortRelevance: "Najtrafniejsze",
+    sortRelevanceUnavailable: "Ten hub nie obsługuje sortowania według trafności; wyświetlane są najnowsze.",
     repository: "Repozytorium",
     agent: "Agent",
     all: "Wszystkie",

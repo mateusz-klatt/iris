@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Kārtot",
     sortNewest: "Jaunākie vispirms",
     sortRelevance: "Atbilstošākie",
+    sortRelevanceUnavailable: "Šis centrmezgls nevar kārtot pēc atbilstības; vispirms tiek rādīti jaunākie.",
     repository: "Repozitorijs",
     agent: "Aģents",
     all: "Visi",

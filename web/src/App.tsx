@@ -61,7 +61,7 @@ import "./app.css";
 import "./console.css";
 
 // Each visit gets its own generation, shared by all of its refresh requests.
-type ThreadOpening = { id: string; generation: number; link?: MessageTarget };
+type ThreadOpening = { id: string; generation: number; link?: MessageTarget; restored?: boolean };
 
 interface MailboxPage<Item> {
   items: Item[];
@@ -478,7 +478,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [threadsError, setThreadsError] = useState(false);
   const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(() => {
     const link = initialRoute.kind === "allowed" ? initialRoute.route.messageTarget : undefined;
-    return link === undefined ? null : { id: link.threadId, generation: 0, link };
+    return link === undefined ? null : { id: link.threadId, generation: 0, link, restored: true };
   });
   const openedThreadRef = useRef<ThreadOpening | null>(null);
   openedThreadRef.current = openedThread;
@@ -638,7 +638,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     repositoryIdRef.current = repository;
     setRepositoryId(repository);
-    const opening = { id: link.threadId, generation: ++openingGeneration.current, link };
+    const opening = { id: link.threadId, generation: ++openingGeneration.current, link, restored: true };
     activeOpening.current = opening;
     setOpenedThread(opening);
   };
@@ -1000,6 +1000,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     };
   }, [connect, flushRead, reload, refreshGap, revision, onUnauthorized]);
 
+  // Language changes affect notices and reply suggestions, not in-flight mailbox or
+  // detail requests. Read the latest translator without restarting those requests.
+  const translationRef = useRef(t);
+  translationRef.current = t;
+
   useEffect(() => {
     if (phase !== "ready") {
       return;
@@ -1036,6 +1041,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     void loadMailbox()
       .then((result) => {
         if (!ignore && result !== null) {
+          if (effectiveSort === "relevance" && result.items.length > 0 && !result.items.some((item) => item.match !== undefined)) {
+            setSearchSort("newest");
+            setNotice(translationRef.current("operator.sortRelevanceUnavailable"));
+            setMailbox({ ...result, searchFilters: threadFilters(repositoryId, participant, query, "newest") });
+            setThreadsError(false);
+            return;
+          }
           setMailbox(result);
           setThreadsError(false);
         }
@@ -1054,12 +1066,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     };
   }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision]);
 
-  // Language changes affect the suggestion, not the in-flight detail request's
-  // read authorization. Read the latest translator without restarting that request.
-  const replyTranslationRef = useRef(t);
-  replyTranslationRef.current = t;
   const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string, agents: Agent[]) => {
-    const fresh = resolveReplySuggestion(messages, member, agents, replyTranslationRef.current);
+    const fresh = resolveReplySuggestion(messages, member, agents, translationRef.current);
     if (fresh !== null) {
       setReplies((current) => current[scope]?.offered === false ? current : { ...current, [scope]: fresh });
     }
@@ -1093,7 +1101,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setThreadLoadError(false);
         // A passive refresh cannot authorize another read or clear this opening's
         // reload hint. An old hub omits the snapshot watermark; never acknowledge it.
-        if (openedThread.link === undefined && !member && unreadForOperator(detail) && highWater === "") {
+        if (!openedThread.restored && !member && unreadForOperator(detail) && highWater === "") {
           setReadReloadKey(openingKey(openedThread));
         }
         // Refresh an untouched suggestion together with loaded detail, retaining edited drafts (A14).
@@ -1287,22 +1295,31 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.history.pushState(null, "", targetHash);
     }
   };
-  const openThread = (id: string, trigger: HTMLButtonElement) => {
+  const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget) => {
     lastThreadButton.current = { threadId: id, button: trigger };
     setView("messages");
     setNotice("");
-    const targetHash = messageTargetToHash({ threadId: id }, mailScope, mailFiltersFor());
+    const targetHash = messageTargetToHash(link ?? { threadId: id }, mailScope, mailFiltersFor());
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
     cancelThreadRead();
     // Each click requests fresh detail, even when the selected ID stays the same.
-    const opened = { id, generation: ++openingGeneration.current };
+    const opened: ThreadOpening = link === undefined
+      ? { id, generation: ++openingGeneration.current }
+      : { id, generation: ++openingGeneration.current, link };
     activeOpening.current = opened;
     readRequestedFor.current = opened;
     setOpenedThread(opened);
-    if (id === selectedId && openedThread?.link?.messageId === undefined) {
-      readerTitle.current?.focus();
+    if (id === selectedId && openedThread?.link?.messageId === link?.messageId) {
+      if (link !== undefined) {
+        const element = linkedMessage.current ?? readerTitle.current;
+        focusedReader.current = { opening: opened, element };
+        scrollIntoViewIfSupported(linkedMessage.current);
+        element?.focus();
+      } else {
+        readerTitle.current?.focus();
+      }
       return;
     }
     // Review is an explicit step in this visit to the draft. Restoring its text must
@@ -1311,18 +1328,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setLoadedThread(null);
     setThreadLoadError(false);
   };
-  const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => {
-    setNotice("");
-    const targetHash = messageTargetToHash(target, mailScope, mailFiltersFor());
-    if (window.location.hash === targetHash) {
-      scrollIntoViewIfSupported(linkedMessage.current);
-      (linkedMessage.current ?? readerTitle.current)?.focus();
-    } else {
-      window.history.pushState(null, "", targetHash);
-    }
-    restoreLinkedThread(target, repositoryId);
-    lastThreadButton.current = { threadId: target.threadId, button: trigger };
-  };
+  const openThread = (id: string, trigger: HTMLButtonElement) => openListedThread(id, trigger);
+  const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => openListedThread(target.threadId, trigger, target);
   const openMailbox = (scope: "mine" | "all") => {
     setView("messages");
     setMailScope(scope);
@@ -1377,7 +1384,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     && acknowledgedRead?.key === openingKey(openedThread)
     && acknowledgedRead.highWater === threadHighWater
     && threadHighWater !== "";
-  const showMarkAsRead = openedThread?.link !== undefined && !member && thread !== null && unreadCount > 0 && !alreadyAcknowledged;
+  const showMarkAsRead = openedThread?.restored === true && !member && thread !== null && unreadCount > 0 && !alreadyAcknowledged;
   const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
@@ -1483,6 +1490,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   {searchFilters !== undefined ? <label>{t("operator.searchSort")}
                     <select id="iris-mail-sort" name="sort" value={searchSort} onChange={(event) => {
                       const nextSort = event.target.value as SearchSort;
+                      setNotice("");
                       setSearchSort(nextSort);
                       clearThread({ sort: nextSort });
                     }}>

@@ -221,6 +221,7 @@ const translation = {
     searchSort: "क्रम",
     sortNewest: "नवीनतम पहले",
     sortRelevance: "सबसे प्रासंगिक",
+    sortRelevanceUnavailable: "यह हब प्रासंगिकता के अनुसार क्रमबद्ध नहीं कर सकता; नवीनतम पहले दिखाए जा रहे हैं।",
     repository: "रिपॉज़िटरी",
     agent: "एजेंट",
     all: "सभी",

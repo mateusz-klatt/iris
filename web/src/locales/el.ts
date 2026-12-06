@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Ταξινόμηση",
     sortNewest: "Νεότερα πρώτα",
     sortRelevance: "Πιο σχετικά",
+    sortRelevanceUnavailable: "Αυτός ο κόμβος δεν μπορεί να ταξινομήσει κατά συνάφεια· εμφανίζονται πρώτα τα νεότερα.",
     repository: "Αποθετήριο",
     agent: "Πράκτορας",
     all: "Όλα",

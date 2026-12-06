@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Ayusin",
     sortNewest: "Pinakabago muna",
     sortRelevance: "Pinakaangkop",
+    sortRelevanceUnavailable: "Hindi makapag-ranggo ayon sa kaugnayan ang hub na ito; ipinapakita muna ang pinakabago.",
     repository: "Repository",
     agent: "Ahente",
     all: "Lahat",

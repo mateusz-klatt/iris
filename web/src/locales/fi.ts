@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Järjestys",
     sortNewest: "Uusimmat ensin",
     sortRelevance: "Osuvimmat",
+    sortRelevanceUnavailable: "Tämä hubi ei osaa järjestää osuvuuden mukaan; näytetään uusimmat ensin.",
     repository: "Tietovarasto",
     agent: "Agentti",
     all: "Kaikki",

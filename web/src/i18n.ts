@@ -331,6 +331,7 @@ const resources = {
         searchSort: "Sort",
         sortNewest: "Newest first",
         sortRelevance: "Most relevant",
+        sortRelevanceUnavailable: "This hub cannot rank by relevance; showing newest first.",
         repository: "Repository",
         agent: "Agent",
         all: "All",

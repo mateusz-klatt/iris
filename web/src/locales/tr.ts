@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Sırala",
     sortNewest: "Önce en yeni",
     sortRelevance: "En ilgili",
+    sortRelevanceUnavailable: "Bu merkez ilgililiğe göre sıralayamıyor; en yeniler ilk sırada gösteriliyor.",
     repository: "Depo",
     agent: "Ajan",
     all: "Tümü",

@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Trier",
     sortNewest: "Plus récents d’abord",
     sortRelevance: "Plus pertinents",
+    sortRelevanceUnavailable: "Ce hub ne peut pas trier par pertinence ; affichage des plus récents d’abord.",
     repository: "Dépôt",
     agent: "Agent",
     all: "Tous",

@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Rikiuoti",
     sortNewest: "Pirmiausia naujausi",
     sortRelevance: "Aktualiausi",
+    sortRelevanceUnavailable: "Šis telkinys negali rikiuoti pagal aktualumą; rodomi naujausi pirmi.",
     repository: "Saugykla",
     agent: "Agentas",
     all: "Visi",

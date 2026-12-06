@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Sortare",
     sortNewest: "Cele mai noi mai întâi",
     sortRelevance: "Cele mai relevante",
+    sortRelevanceUnavailable: "Acest hub nu poate sorta după relevanță; se afișează cele mai noi mai întâi.",
     repository: "Depozit",
     agent: "Agent",
     all: "Toate",

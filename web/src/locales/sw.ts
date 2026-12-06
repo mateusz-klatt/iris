@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Panga",
     sortNewest: "Mpya zaidi kwanza",
     sortRelevance: "Zinazofaa zaidi",
+    sortRelevanceUnavailable: "Kitovu hiki hakiwezi kupanga kulingana na umuhimu; inaonyesha mpya zaidi kwanza.",
     repository: "Hazina",
     agent: "Wakala",
     all: "Zote",

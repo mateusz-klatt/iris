@@ -221,6 +221,7 @@ const translation = {
     searchSort: "စီရန်",
     sortNewest: "အသစ်ဆုံး အရင်",
     sortRelevance: "အကိုက်ညီဆုံး",
+    sortRelevanceUnavailable: "ဤ hub သည် ကိုက်ညီမှုအလိုက် စီစဉ်မပေးနိုင်ပါ။ အသစ်ဆုံးကို ဦးစွာ ပြသနေပါသည်။",
     repository: "Repository",
     agent: "Agent",
     all: "အားလုံး",

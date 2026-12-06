@@ -221,6 +221,7 @@ const translation = {
     searchSort: "정렬",
     sortNewest: "최신순",
     sortRelevance: "관련성순",
+    sortRelevanceUnavailable: "이 허브는 관련성순으로 정렬할 수 없어 최신순으로 표시합니다.",
     repository: "저장소",
     agent: "에이전트",
     all: "전체",

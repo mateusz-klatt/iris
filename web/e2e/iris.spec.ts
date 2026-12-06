@@ -510,10 +510,12 @@ test("thread search shows best match snippet, switches to relevance sort, and sc
       snippet: "Final release decision signed off for Friday.",
     },
   };
+  let acked = false;
   const reads: string[] = [];
   await page.route("**/v1/ui/threads**", async (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") {
+      acked = true;
       reads.push(url.pathname);
       await route.fulfill({ json: { read: 1 } });
       return;
@@ -523,7 +525,10 @@ test("thread search shows best match snippet, switches to relevance sort, and sc
         json: {
           id: "ms_decision",
           high_water_message_id: matchedMessage.id,
-          messages: [...fillerMessages, matchedMessage],
+          messages: [...fillerMessages, matchedMessage].map((message) => ({
+            ...message,
+            recipients: [{ name: "human", state: acked ? "acked" : "pending" }],
+          })),
         },
       });
       return;
@@ -554,7 +559,7 @@ test("thread search shows best match snippet, switches to relevance sort, and sc
   await expect(linked).toBeVisible();
   await expect(linked).toBeInViewport();
   await expect(linked).toContainText("Final release decision signed off for Friday.");
-  expect(reads).toHaveLength(0);
+  await expect.poll(() => reads).toEqual(["/v1/ui/threads/ms_decision/read/ms_match_12"]);
   await expectLayoutToFit(page);
 
   await page.getByRole("button", { name: "Back to threads", exact: true }).click();

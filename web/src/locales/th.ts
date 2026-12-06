@@ -221,6 +221,7 @@ const translation = {
     searchSort: "เรียงตาม",
     sortNewest: "ใหม่สุดก่อน",
     sortRelevance: "เกี่ยวข้องมากสุด",
+    sortRelevanceUnavailable: "ฮับนี้ไม่สามารถจัดอันดับตามความเกี่ยวข้องได้ กำลังแสดงรายการล่าสุดก่อน",
     repository: "ที่เก็บ",
     agent: "เอเจนต์",
     all: "ทั้งหมด",

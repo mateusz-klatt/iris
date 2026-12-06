@@ -221,6 +221,7 @@ const translation = {
     searchSort: "الترتيب",
     sortNewest: "الأحدث أولاً",
     sortRelevance: "الأكثر صلة",
+    sortRelevanceUnavailable: "لا يمكن لهذا المركز الترتيب حسب الصلة؛ يتم عرض الأحدث أولاً.",
     repository: "المستودع",
     agent: "الوكيل",
     all: "الكل",

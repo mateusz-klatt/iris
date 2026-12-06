@@ -221,6 +221,7 @@ const translation = {
     searchSort: "מיון",
     sortNewest: "החדשים ביותר תחילה",
     sortRelevance: "הרלוונטיים ביותר",
+    sortRelevanceUnavailable: "הרכזת הזו אינה יכולה לדרג לפי רלוונטיות; מוצגים החדשים ביותר תחילה.",
     repository: "מאגר",
     agent: "סוכן",
     all: "הכול",

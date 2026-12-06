@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Sórtáil",
     sortNewest: "Is nuaí ar dtús",
     sortRelevance: "Is ábhartha",
+    sortRelevanceUnavailable: "Ní féidir leis an mol seo rangú de réir ábharthachta; ag taispeáint na cinn is nuaí ar dtús.",
     repository: "Stór",
     agent: "Gníomhaire",
     all: "Gach ceann",

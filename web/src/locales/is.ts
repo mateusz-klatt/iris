@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Raða",
     sortNewest: "Nýjast fyrst",
     sortRelevance: "Viðeigandi efst",
+    sortRelevanceUnavailable: "Þessi miðstöð getur ekki raðað eftir mikilvægi; sýni nýjustu fyrst.",
     repository: "Geymsla",
     agent: "Fulltrúi",
     all: "Allt",

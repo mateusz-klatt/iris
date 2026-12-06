@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Isih",
     sortNewest: "Terkini dahulu",
     sortRelevance: "Paling berkaitan",
+    sortRelevanceUnavailable: "Hab ini tidak dapat menyusun mengikut kaitan; memaparkan yang terbaharu dahulu.",
     repository: "Repositori",
     agent: "Ejen",
     all: "Semua",

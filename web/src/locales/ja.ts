@@ -221,6 +221,7 @@ const translation = {
     searchSort: "並び順",
     sortNewest: "新しい順",
     sortRelevance: "関連度順",
+    sortRelevanceUnavailable: "このハブは関連度順に並べ替えられないため、新しい順に表示しています。",
     repository: "リポジトリ",
     agent: "エージェント",
     all: "すべて",

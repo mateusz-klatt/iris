@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Rendit",
     sortNewest: "Më të rejat së pari",
     sortRelevance: "Më të rëndësishmet",
+    sortRelevanceUnavailable: "Ky hub nuk mund të renditë sipas rëndësisë; po shfaqen më të rejat së pari.",
     repository: "Depoja",
     agent: "Agjenti",
     all: "Të gjitha",

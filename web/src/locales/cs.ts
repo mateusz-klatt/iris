@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Seřadit",
     sortNewest: "Nejnovější první",
     sortRelevance: "Nejrelevantnější",
+    sortRelevanceUnavailable: "Tento hub neumí řadit podle relevance; zobrazují se nejnovější jako první.",
     repository: "Repozitář",
     agent: "Agent",
     all: "Vše",

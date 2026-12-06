@@ -221,6 +221,7 @@ const translation = {
     searchSort: "مرتب‌سازی",
     sortNewest: "جدیدترین ابتدا",
     sortRelevance: "مرتبط‌ترین",
+    sortRelevanceUnavailable: "این هاب نمی‌تواند بر اساس ارتباط رتبه‌بندی کند؛ جدیدترین‌ها اول نمایش داده می‌شوند.",
     repository: "مخزن",
     agent: "عامل",
     all: "همه",

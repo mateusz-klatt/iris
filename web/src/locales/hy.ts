@@ -221,6 +221,7 @@ const translation = {
     searchSort: "Տեսակավորել",
     sortNewest: "Նախ նորերը",
     sortRelevance: "Առավել համապատասխան",
+    sortRelevanceUnavailable: "Այս հաբը չի կարող դասավորել ըստ համապատասխանության․ ցուցադրվում են ամենաթարմերը նախ։",
     repository: "Պահոց",
     agent: "Գործակալ",
     all: "Բոլորը",
