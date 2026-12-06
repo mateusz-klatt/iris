@@ -534,7 +534,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		participantArgs = append(participantArgs, th["id"])
 		participantArgs = append(participantArgs, visibleArgs...)
 		participantArgs = append(participantArgs, recipientArgs...)
-		rows, err = t.rows(`SELECT DISTINCT `+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1`, participantArgs...)
+		rows, err := t.rows(`SELECT DISTINCT `+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1`, participantArgs...)
 		if err != nil {
 			return nil, err
 		}

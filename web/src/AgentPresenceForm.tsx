@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, setAgentPresence, type Agent } from "./api";
@@ -18,6 +18,7 @@ export function AgentPresenceForm({
   onUnauthorized: () => void;
 }) {
   const { t } = useTranslation();
+  const formId = useId();
   const [label, setLabel] = useState(agent.label ?? "");
   const [tone, setTone] = useState(agent.tone ?? "");
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -45,9 +46,10 @@ export function AgentPresenceForm({
           });
       }}
     >
-      <label>
+      <label htmlFor={`${formId}-label`}>
         {t("presence.label")}
         <input
+          id={`${formId}-label`}
           name="label"
           type="text"
           maxLength={40}
@@ -55,9 +57,9 @@ export function AgentPresenceForm({
           onChange={(event) => setLabel(event.target.value)}
         />
       </label>
-      <label>
+      <label htmlFor={`${formId}-tone`}>
         {t("presence.tone")}
-        <select name="tone" value={tone} onChange={(event) => setTone(event.target.value)}>
+        <select id={`${formId}-tone`} name="tone" value={tone} onChange={(event) => setTone(event.target.value)}>
           <option value="">{t("presence.toneDefault")}</option>
           {notificationSoundNames.map((name) => (
             <option key={name} value={name}>{name}</option>

@@ -1565,7 +1565,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
-                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) : item.match.sender}</span>
+                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : withAgentLabel(item.match.sender, item.participant_labels?.[item.match.sender])}</span>
                                     <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
                                   </span>
                                   <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
