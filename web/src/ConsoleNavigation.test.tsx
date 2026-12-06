@@ -1296,4 +1296,17 @@ describe("console view URL routing", () => {
     });
     await hashIs("#/messages?repository_id=rp_iris");
   });
+
+  it("clears the previous session's URL hash on sign-out without wiping an unauthenticated visitor's link", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })),
+    );
+    window.history.replaceState(null, "", "#/compose");
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "New message" });
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByLabelText("Username");
+    expect(window.location.hash).toBe("");
+  });
 });

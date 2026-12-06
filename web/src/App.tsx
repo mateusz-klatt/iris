@@ -369,6 +369,7 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
     setPasswordChanged(changed);
     clearUiLocale();
     delete document.body.dataset.humanUnread;
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
     void loadLocale("en");
     setSession(null);
     setAuthentication("login");
