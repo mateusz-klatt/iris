@@ -40,8 +40,8 @@ func runGuard(args []string) error {
 			fmt.Fprintf(os.Stderr, "Iris: guard could not check claims; allowing commit: %v\n", err)
 			return nil
 		}
-		if report.Message != "" {
-			return errors.New(report.Message)
+		if err := guardRefusal(report); err != nil {
+			return err
 		}
 		if text := guard.AdvisoryText(report.Advisories); text != "" {
 			fmt.Fprintln(os.Stderr, text)
@@ -50,6 +50,34 @@ func runGuard(args []string) error {
 	default:
 		return errors.New(help) //nolint:staticcheck // usage text for a person, shown as written
 	}
+}
+
+// guardRefusal refuses the commit when the hub found a conflict. A hub that
+// sends conflict_count is believed over the listed page. One that omits it,
+// as hubs did before the page was capped, is read from the list itself.
+func guardRefusal(report guard.Report) error {
+	count := len(report.Conflicts)
+	if report.ConflictCount != nil {
+		count = *report.ConflictCount
+	}
+	if report.Message == "" && count == 0 {
+		return nil
+	}
+	msg := report.Message
+	if omitted := count - len(report.Conflicts); omitted > 0 {
+		extra := fmt.Sprintf("%d more conflicts were not listed.", omitted)
+		if omitted == 1 {
+			extra = "1 more conflict was not listed."
+		}
+		if msg != "" {
+			msg += " "
+		}
+		msg += extra
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("Iris: %d conflicts block this commit.", count)
+	}
+	return errors.New(msg)
 }
 
 // guardIris is the path the pre-commit hook runs first: the stable command on PATH, as the client
