@@ -165,7 +165,9 @@ func (o Options) host() string {
 	if o.Host != "" {
 		return o.Host
 	}
-	host, _ := os.Hostname() // what iris hook sends; an error leaves "", and the hub then says nothing
+	// The machine name, which iris hook sends only when client.json names no host_id; a valid
+	// host_id takes precedence (EffectiveHost). An error leaves "", and the scope is not checked.
+	host, _ := os.Hostname()
 	return host
 }
 
