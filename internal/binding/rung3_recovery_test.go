@@ -708,7 +708,7 @@ func TestRecoveryInspectSeamCoversProcessBoundRecoveryOnly(t *testing.T) {
 	sessions, _, _ := bindingEvidenceFilesFor(t, "antigravity")
 	const session = "native"
 	ancestor := proc.Ancestor{PID: 42, StartMS: 100, Name: "agy"}
-	wake := NewAntigravityWake(live.client(), session, ancestor)
+	wake := NewAntigravityWake(live.client(), session, ancestor, nil)
 	wake.Host, wake.CWD = "host", t.TempDir()
 	wake.Evidence = sessions
 	wake.SuccessionEnabled = func(context.Context) bool { return true }
