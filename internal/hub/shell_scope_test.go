@@ -55,7 +55,7 @@ func TestReducedSnapshotsHaveARouteOfTheirOwn(t *testing.T) {
 	if !reflect.DeepEqual(session["capabilities"], capabilities) {
 		t.Fatalf("scoped answer: %v", session)
 	}
-	optedCaps := []any{"shell_scope", "file_claims", "succession_proof"}
+	optedCaps := []any{"shell_scope", "file_claims", "batch_claims", "succession_proof"}
 	opted := registration()
 	opted["session_id"] = "two"
 	opted["succession_proof"] = true

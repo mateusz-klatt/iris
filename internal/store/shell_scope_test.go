@@ -131,7 +131,7 @@ func TestRegistrationAnswersNameTheShellScope(t *testing.T) {
 	opted.SessionID = "4"
 	opted.SuccessionProof = true
 	optedAnswer := call(t, s, "reconcile", opted)["session"].(map[string]any)
-	if !reflect.DeepEqual(optedAnswer["capabilities"], []string{"shell_scope", "file_claims", "succession_proof"}) {
+	if !reflect.DeepEqual(optedAnswer["capabilities"], []string{"shell_scope", "file_claims", "batch_claims", "succession_proof"}) {
 		t.Fatalf("opted shell answer: %v", optedAnswer["capabilities"])
 	}
 }

@@ -1129,7 +1129,8 @@ cannot observe successful commits or identify the initiating Execution. D12 shel
 remain the trigger for releasing paths that leave git status.
 
 Each Execution is capped at 500 live claims (`claim_limit`). Pre-edit touches (`POST /v1/claims/touch`
-and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims` and `POST /v1/claims/files`)
+and `POST /v1/claims/touch/files`) and explicit claims (`POST /v1/claims`, `POST /v1/claims/files`,
+and `POST /v1/claims/batch`, up to 100 entries per batch per [ADR 043](adr/043-multi-path-explicit-claims.md))
 may use all 500 slots; touching or upgrading already-held paths needs no new slot. Post-shell
 reconciliation stops adding new automatic claims at 400 live claims (`claim_reserve`), reserving 100
 slots of headroom so ordinary file edits and explicit claims keep succeeding after a bulk shell
@@ -1961,7 +1962,7 @@ On `modernc.org/sqlite`, with real concurrency:
 
 - Of concurrent overlapping grants, exactly one wins unless ADR 037 exempts two automatic
   claims with different, non-null worktree keys in an opted-in repository.
-  A multi-path touch grant is all or nothing up
+  A multi-path touch grant or explicit batch claim ([ADR 043](adr/043-multi-path-explicit-claims.md)) is all or nothing up
   to 500 live claims per Execution; post-shell reconciliation stops adding new automatic claims at
   400 live claims (keeping 100 slots in reserve for edits and explicit claims) and commits the
   claimed subset, renewals, releases, and baseline atomically in one transaction.

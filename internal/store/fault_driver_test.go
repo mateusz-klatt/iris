@@ -122,7 +122,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
+	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -310,6 +310,41 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				r = claimRequest(a, "planned-"+op, "fe/src/b.ts", "exact")
 				sub.WorktreeID = "dev:fe-claim"
 				r.Checkout = &sub
+			case "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold":
+				route = "claim_batch"
+				sub := ClaimGroup{
+					Worktree: "/repo/w1/fe", WorktreeID: "dev:fe-batch", CommonDir: "/repo/w1/.git/modules/fe",
+					RemoteURL: "https://example.com/team/fe.git", RootCommit: "fe-root", Prefix: "fe",
+					Claims: []ClaimSpec{{Kind: "exact", Path: "fe/src/b.ts"}},
+				}
+				switch op {
+				case "claim-batch":
+					r = batchRequest(a, "batch-new", []ClaimSpec{{Kind: "exact", Path: "batch-own.go"}}, sub)
+				case "claim-batch-reuse":
+					grouped := sub
+					grouped.Paths = []string{"src/b.ts"}
+					call(t, s, "touch_files", filesTouch(a, "fe-batch-auto", grouped))
+					r = batchRequest(a, "batch-reuse", []ClaimSpec{{Kind: "exact", Path: "held"}}, sub)
+				case "claim-batch-conflict":
+					fe := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: "fe-b", Cwd: "/fe", Worktree: "/fe", RemoteURL: sub.RemoteURL, RootCommit: sub.RootCommit, Source: "hook"})
+					call(t, s, "touch", touchRequest(Request{ExecutionID: fe["execution_id"].(string), Generation: fe["generation"].(int64)}, "fe-holds", "src/b.ts"))
+					r = batchRequest(b, "batch-conflict", []ClaimSpec{{Kind: "exact", Path: "free-batch.go"}}, sub)
+				case "claim-batch-cached":
+					subAlias := sub
+					subAlias.Worktree = "/alias/fe"
+					subAlias.CommonDir = "/alias/.git/modules/fe"
+					first := batchRequest(a, "batch-cached", []ClaimSpec{{Kind: "exact", Path: "batch-cached.go"}}, sub)
+					call(t, s, "claim_batch", first)
+					r = batchRequest(a, "batch-cached", []ClaimSpec{{Kind: "exact", Path: "batch-cached.go"}}, subAlias)
+				case "claim-batch-worktree-fold":
+					call(t, s, "policy", Request{RepositoryID: repo, ClaimAutoScope: "worktree"})
+					call(t, s, "touch_files", filesTouch(a, "fold-batch-auto", ClaimGroup{
+						Worktree: "/repo/wt2", WorktreeID: "dev:fold-batch",
+						RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Branch: "other",
+						Paths: []string{"fold-batch.go"},
+					}))
+					r = batchRequest(a, "fold-batch-explicit", []ClaimSpec{{Kind: "exact", Path: "fold-batch.go"}})
+				}
 			case "reconcile-worktree-shell":
 				// Another execution holds the path. Under worktree the shell asks
 				// whether that execution is a relative, and a fault there must surface.
@@ -665,7 +700,7 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 			f.at = 0
 			f.count = 0
 			out, err := invoke()
-			if op == "claim-conflict" {
+			if op == "claim-conflict" || op == "claim-batch-conflict" {
 				var domain *Error
 				if !errors.As(err, &domain) || domain.Code != "conflict" {
 					t.Fatal("overlap was not refused on retry", err)

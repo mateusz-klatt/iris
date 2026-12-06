@@ -129,6 +129,9 @@ func hashV0113(route string, r requestV0113) []byte {
 // the fields that release did not have are absent. The path and common dir stay,
 // which is what that release hashed.
 func legacyOperationHash(route string, r Request) []byte {
+	if route == "claim_batch" {
+		return hashBatchClaim(batchClaimFingerprintFrom(route, r))
+	}
 	return hashV0113(route, requestV0113From(r))
 }
 
@@ -137,6 +140,18 @@ func legacyOperationHash(route string, r Request) []byte {
 // checkout this host has already recorded, with the same remote and root, is
 // one checkout: another spelling of its path or common dir is not a new request.
 func (t *transaction) operationHash(e execution, route string, r Request) ([]byte, error) {
+	if route == "claim_batch" {
+		prepared := batchClaimFingerprintFrom(route, r)
+		for i := range prepared.Groups {
+			g := &prepared.Groups[i]
+			worktree, common, err := t.normalizeCheckoutFields(e, g.Worktree, g.WorktreeID, g.CommonDir, g.RemoteURL, g.RootCommit)
+			if err != nil {
+				return nil, err
+			}
+			g.Worktree, g.CommonDir = worktree, common
+		}
+		return hashBatchClaim(prepared), nil
+	}
 	prepared := requestV0113From(r)
 	for i := range prepared.Groups {
 		if err := t.normalizeEstablished(&prepared.Groups[i], e); err != nil {
@@ -153,37 +168,98 @@ func (t *transaction) operationHash(e execution, route string, r Request) ([]byt
 	return hashV0113(route, prepared), nil
 }
 
+type batchClaimGroupFingerprint struct {
+	Worktree   string      `json:"worktree"`
+	WorktreeID string      `json:"worktree_id,omitempty"`
+	CommonDir  string      `json:"common_dir,omitempty"`
+	RemoteURL  string      `json:"remote_url,omitempty"`
+	RootCommit string      `json:"root_commit,omitempty"`
+	Prefix     string      `json:"prefix,omitempty"`
+	Claims     []ClaimSpec `json:"claims,omitempty"`
+}
+
+type batchClaimFingerprint struct {
+	Route       string                       `json:"route"`
+	ExecutionID string                       `json:"execution_id"`
+	Generation  int64                        `json:"generation"`
+	Key         string                       `json:"key"`
+	RepoWide    bool                         `json:"repo_wide"`
+	TTLS        int64                        `json:"ttl_s"`
+	Claims      []ClaimSpec                  `json:"claims,omitempty"`
+	Groups      []batchClaimGroupFingerprint `json:"groups,omitempty"`
+}
+
+func batchClaimFingerprintFrom(route string, r Request) batchClaimFingerprint {
+	out := batchClaimFingerprint{
+		Route:       route,
+		ExecutionID: r.ExecutionID,
+		Generation:  r.Generation,
+		Key:         r.Key,
+		RepoWide:    r.RepoWide,
+		TTLS:        r.TTLS,
+		Claims:      r.Claims,
+	}
+	if len(r.Groups) > 0 {
+		out.Groups = make([]batchClaimGroupFingerprint, len(r.Groups))
+		for i, g := range r.Groups {
+			out.Groups[i] = batchClaimGroupFingerprint{
+				Worktree:   g.Worktree,
+				WorktreeID: g.WorktreeID,
+				CommonDir:  g.CommonDir,
+				RemoteURL:  g.RemoteURL,
+				RootCommit: g.RootCommit,
+				Prefix:     g.Prefix,
+				Claims:     g.Claims,
+			}
+		}
+	}
+	return out
+}
+
+func hashBatchClaim(b batchClaimFingerprint) []byte {
+	raw, _ := json.Marshal(b)
+	sum := sha256.Sum256(raw)
+	return sum[:]
+}
+
 // normalizeEstablished rewrites a group to the path this host first named, and
 // drops the common-dir spelling, only when the worktree id already names that
 // checkout for the same remote and root. Without an id, or when the id now
 // names another history, the path stays so two checkouts cannot share a hash.
 func (t *transaction) normalizeEstablished(g *claimGroupV0113, e execution) error {
-	if g.WorktreeID == "" || g.Worktree == "" {
-		return nil
-	}
-	var first, remote, root string
-	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", e.Host, g.WorktreeID).Scan(&first, &remote, &root)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	worktree, common, err := t.normalizeCheckoutFields(e, g.Worktree, g.WorktreeID, g.CommonDir, g.RemoteURL, g.RootCommit)
 	if err != nil {
 		return err
 	}
-	if remote != g.RemoteURL || root != g.RootCommit {
-		return nil
+	g.Worktree, g.CommonDir = worktree, common
+	return nil
+}
+
+func (t *transaction) normalizeCheckoutFields(e execution, worktree, worktreeID, commonDir, remoteURL, rootCommit string) (string, string, error) {
+	if worktreeID == "" || worktree == "" {
+		return worktree, commonDir, nil
+	}
+	var first, remote, root string
+	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", e.Host, worktreeID).Scan(&first, &remote, &root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return worktree, commonDir, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if remote != remoteURL || root != rootCommit {
+		return worktree, commonDir, nil
 	}
 	if sameWorktree(first, e.Worktree) {
-		g.Worktree = first
-		g.CommonDir = ""
-		return nil
+		return first, "", nil
 	}
-	known, err := t.knownCheckout(e, first, g)
+	known, err := t.knownCheckout(e, first, &claimGroupV0113{
+		WorktreeID: worktreeID, CommonDir: commonDir, RemoteURL: remoteURL, RootCommit: rootCommit,
+	})
 	if err != nil || !known {
-		return err
+		return worktree, commonDir, err
 	}
-	g.Worktree = first
-	g.CommonDir = ""
-	return nil
+	return first, "", nil
 }
 
 // knownCheckout reports whether canonical is a checkout of a repository this hub
