@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/mcpserver"
+	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/wake"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,22 +29,35 @@ var newMCPWakeWorker = func(resolver *binding.Resolver, sessions *hook.Sessions,
 	return wake.New(resolver, sessions, version, observe)
 }
 
+const mcpUsage = "usage: iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false]"
+
 func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	client := fs.String("client", "", "agent client")
 	wakeFlag := fs.Bool("wake", false, "wake this native session when attention is pending (default for Codex; --wake=false disables; accepted and ignored for Kimi, which a one-shot watcher wakes)")
+	hubURL := fs.String("hub-url", "", "hub base URL (overrides IRIS_HUB_URL and client.json for this MCP process)")
+	tokenFile := fs.String("token-file", "", "bearer token file (overrides IRIS_TOKEN_FILE and client.json for this MCP process)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *client == "" || fs.NArg() != 0 {
-		return errors.New("usage: iris mcp --client <client> [--wake=true|false]")
+		return errors.New(mcpUsage)
 	}
 	wakeEnabled := *client == "codex"
+	badOverride := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "wake" {
+		switch f.Name {
+		case "wake":
 			wakeEnabled = *wakeFlag
+		case "hub-url", "token-file":
+			if strings.TrimSpace(f.Value.String()) == "" {
+				badOverride = true
+			}
 		}
 	})
+	if badOverride {
+		return errors.New(mcpUsage)
+	}
 	if wakeEnabled && *client != "codex" && *client != "kimi" {
 		return errors.New("--wake requires --client codex or kimi")
 	}
@@ -60,9 +75,13 @@ func runMCP(args []string) error {
 	}
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait(); parent.Close() }()
-	config := hubclient.NewConfig()
+	config := (hubclient.EnvConfig{
+		FlagHubURL:    *hubURL,
+		FlagTokenFile: *tokenFile,
+	}).Load()
 	resolver := binding.New(&hubclient.Client{Config: config}, *client)
 	resolver.Ancestor = mcpAncestor(*client)
+	resolver.Getenv = mcpSessionEnv(*client, resolver.Getenv, resolver.Ancestor, config.TokenFile)
 	resolver.SuccessionEnabled = config.SuccessionEnabledContext
 	resolver.ParentAlive = parent.Alive
 	// What a tool call's ids show goes to the log doctor reads, within a hook's small budget.
@@ -104,4 +123,32 @@ func connectBindingSessions(resolver *binding.Resolver, sessions *hook.Sessions)
 	resolver.Evidence = sessions
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.ObserveBindingRefusal = sessions.ObserveBindingRefusal
+}
+
+// mcpSessionEnv gives a Grok MCP server the session id its hooks recorded. Grok Build 2.0 starts
+// MCP servers without GROK_SESSION_ID (#579, #589), and the hub matches a client process alone
+// only for a process known to host one session, which Grok's is not. The SessionStart hook writes
+// the id beside the token, keyed by the grok process's pid and start time, as it does for
+// iris watch; the server reads it when the variable is empty. The file is looked for beside the
+// token this server resolved, so --token-file moves it with the token. It binds only after a hook
+// ran under the same token directory: a server whose hooks did not run, or ran under another
+// token, still has no session id and asks for the execution handle. One grok process is assumed
+// to host one top-level session at a time; a later SessionStart replaces the file.
+func mcpSessionEnv(client string, getenv func(string) string, ancestor func() (proc.Ancestor, error), tokenFile string) func(string) string {
+	if hook.Canonical(client) != hook.ClientGrok {
+		return getenv
+	}
+	beside := func(key string) string {
+		if key == "IRIS_TOKEN_FILE" && tokenFile != "" {
+			return tokenFile
+		}
+		return getenv(key)
+	}
+	session := hook.GrokSessionEnv(beside, ancestor)
+	return func(key string) string {
+		if key == "GROK_SESSION_ID" {
+			return session(key)
+		}
+		return getenv(key)
+	}
 }

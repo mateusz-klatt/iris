@@ -56,6 +56,14 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 		// (testdata/grok/unified-2.0/PreToolUse-GetDynamicTools.json), so it writes nothing.
 		case "getdynamictools":
 			return ClassOther, false
+		// On Windows, unified Grok Build 2.0.13 called AwaitShell, whose input is only a wait
+		// bound (testdata/grok/unified-2.0/windows/PreToolUse-AwaitShell.json) and whose result
+		// reported only the time waited. It starts no command and writes nothing, so it stays off
+		// the network like other waits. A command Grok ran in the background can still write after
+		// its own PostToolUse; AwaitShell does not reconcile that, and the pre-commit guard remains
+		// the checkpoint, as for Claude Code's Monitor.
+		case "awaitshell":
+			return ClassOther, false
 		}
 		// Grok uses server__tool for MCP dispatch, as shown by iris__send in
 		// testdata/grok/PostToolUse-iris__send.json and the catalog in PostToolUse-search_tool.json.

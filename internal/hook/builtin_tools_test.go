@@ -2,13 +2,16 @@ package hook
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 // The built-in tools covered by this test were once logged as unknown on a real host and are
@@ -179,29 +182,86 @@ func TestGrokToolsAllowWithoutObservation(t *testing.T) {
 	}
 }
 
+// AwaitShell only waits for a command Grok ran in the background, so both of its events allow
+// without a hub call or an observation, like other waits.
+func TestGrokAwaitShellStaysOffTheNetwork(t *testing.T) {
+	for _, event := range []string{"PreToolUse", "PostToolUse"} {
+		t.Run(event, func(t *testing.T) {
+			payload, err := os.ReadFile("testdata/grok/unified-2.0/windows/" + event + "-AwaitShell.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertGrokToolAllows(t, event, payload)
+		})
+	}
+}
+
+// shellCountingHub also answers the shell reconcile calls, so a tool classified as a shell call
+// reaches the hub and is counted instead of returning before any call.
+type shellCountingHub struct{ countingHub }
+
+func (c shellCountingHub) Reconcile(context.Context, hubclient.ReconcileRequest) (hubclient.CheckResponse, error) {
+	c.fn()
+	return hubclient.CheckResponse{}, context.Canceled
+}
+
+func (c shellCountingHub) ReconcileSession(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
+	c.fn()
+	return hubclient.ShellResponse{}, context.Canceled
+}
+
 func assertGrokToolAllows(t *testing.T, event string, payload []byte) {
 	t.Helper()
 	env := failureEnv(t)
-	calls := 0
+	calls, statuses, stderr := grokToolCalls(t, env, event, payload)
+	if calls != 0 || statuses != 0 || len(stderr) != 0 {
+		t.Fatalf("hub calls %d, git status runs %d, stderr %q", calls, statuses, stderr)
+	}
+	observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
+	if err != nil || len(observations) != 0 {
+		t.Fatalf("observations %v: %v", observations, err)
+	}
+}
+
+// grokToolCalls runs one Grok hook event, requires it to allow, and counts the hub calls and git
+// status runs it made, and returns what it wrote to stderr. The shell budget has no wall deadline,
+// so a reconcile that runs finishes and writes its counts before Run returns.
+func grokToolCalls(t *testing.T, env func(string) string, event string, payload []byte) (calls, statuses int, stderr []byte) {
+	t.Helper()
 	out := Runner{
 		ClientName: "grok",
 		EventName:  event,
 		Stdin:      bytes.NewReader(payload),
 		Getenv:     env,
-		Hub:        &countingHub{fn: func() { calls++ }},
+		Hub:        shellCountingHub{countingHub{fn: func() { calls++ }}},
 		Ancestor:   grokAncestor(123, 456, "grok"),
 		Find: func(dir string) (gitinfo.Repo, error) {
 			return gitinfo.Repo{Worktree: dir}, nil
 		},
-		after:    never,
-		logAfter: never,
+		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+			statuses++
+			return map[string]string{}, nil
+		},
+		ShellDeadline: time.Hour,
+		shellTimeout:  noShellWallTimeout,
+		after:         never,
+		logAfter:      never,
 	}.Run()
-	if string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 || out.Exit != 0 || calls != 0 {
-		t.Fatalf("stdout %q, stderr %q, exit %d, hub calls %d", out.Stdout, out.Stderr, out.Exit, calls)
+	if string(out.Stdout) != "{}\n" || out.Exit != 0 {
+		t.Fatalf("stdout %q, stderr %q, exit %d", out.Stdout, out.Stderr, out.Exit)
 	}
-	observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
-	if err != nil || len(observations) != 0 {
-		t.Fatalf("observations %v: %v", observations, err)
+	return calls, statuses, out.Stderr
+}
+
+// The double above is what makes the AwaitShell test meaningful: Grok's captured shell call does
+// reach the hub and git through it, so a regression of AwaitShell to a shell call would be seen.
+func TestGrokShellCallReachesTheCountingDoubles(t *testing.T) {
+	payload, err := os.ReadFile("testdata/grok/unified-2.0/windows/PreToolUse-run_terminal_command.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls, statuses, _ := grokToolCalls(t, failureEnv(t), "PreToolUse", payload); calls == 0 || statuses == 0 {
+		t.Fatalf("hub calls %d, git status runs %d; the shell call reached neither", calls, statuses)
 	}
 }
 
@@ -396,6 +456,7 @@ func TestCapturedToolNamesStayUnknownForOtherClients(t *testing.T) {
 		{"list_dir", []Client{ClientGrok}},
 		{"search_tool", []Client{ClientGrok}},
 		{"iris__send", []Client{ClientGrok}},
+		{"AwaitShell", []Client{ClientGrok}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			for _, client := range Clients {

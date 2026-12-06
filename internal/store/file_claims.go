@@ -20,8 +20,9 @@ type ClaimGroup struct {
 	// Branch is the checkout's branch when the client observed one. An older client
 	// omits it; the claim then says the branch is unknown rather than borrowing the
 	// session's branch (ADR 037).
-	Branch string   `json:"branch,omitempty"`
-	Paths  []string `json:"paths"`
+	Branch string      `json:"branch,omitempty"`
+	Paths  []string    `json:"paths"`
+	Claims []ClaimSpec `json:"claims,omitempty"`
 	// Prefix is where an explicit claim's checkout lies in the session's worktree; the claim's path
 	// is relative to the session's repository and starts with it.
 	Prefix string `json:"prefix,omitempty"`

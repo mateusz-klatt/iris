@@ -1,0 +1,24 @@
+{
+  "cwd": "C:\\workspace\\project",
+  "hookEventName": "pre_tool_use",
+  "hook_event_name": "PreToolUse",
+  "permissionMode": "bypassPermissions",
+  "permission_mode": "bypassPermissions",
+  "sessionId": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "session_id": "76fd725f-ccaa-43e0-a9b7-89a6600c7291",
+  "timestamp": "2026-12-06T11:54:04.086078700+00:00",
+  "toolInput": {
+    "block_until_ms": 4000
+  },
+  "toolInputTruncated": false,
+  "toolName": "AwaitShell",
+  "toolUseId": "call-8f54022c-fdc5-429a-a58b-5daf95225cca-5\nfc_c97546a8-8562-467d-a2ef-c330c98bdde0_0",
+  "tool_input": {
+    "block_until_ms": 4000
+  },
+  "tool_name": "AwaitShell",
+  "tool_use_id": "call-8f54022c-fdc5-429a-a58b-5daf95225cca-5\nfc_c97546a8-8562-467d-a2ef-c330c98bdde0_0",
+  "transcriptPath": "C:\\Users\\user\\.grok\\agent-host\\projects\\C-workspace-project\\agent-transcripts\\76fd725f-ccaa-43e0-a9b7-89a6600c7291\\76fd725f-ccaa-43e0-a9b7-89a6600c7291.jsonl",
+  "transcript_path": "C:\\Users\\user\\.grok\\agent-host\\projects\\C-workspace-project\\agent-transcripts\\76fd725f-ccaa-43e0-a9b7-89a6600c7291\\76fd725f-ccaa-43e0-a9b7-89a6600c7291.jsonl",
+  "workspaceRoot": "C:\\workspace\\project"
+}

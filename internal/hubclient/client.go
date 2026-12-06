@@ -510,6 +510,11 @@ type Advisory struct {
 type CheckResponse struct {
 	Message   string  `json:"message"`
 	Conflicts []Claim `json:"conflicts"`
+	// ConflictCount is how many conflicts the hub found. Nil means a hub from
+	// before the list was capped, and the caller uses len(Conflicts).
+	ConflictCount *int `json:"conflict_count,omitempty"`
+	// ConflictsTruncated is true when Conflicts is shorter than ConflictCount.
+	ConflictsTruncated bool `json:"conflicts_truncated,omitempty"`
 	// Advisories reports exempt automatic overlaps independently of real conflicts.
 	Advisories []Advisory `json:"advisories,omitempty"`
 	// CasePolicy is the repository's case policy, folded or sensitive (ADR 003).
@@ -601,6 +606,12 @@ func ShellScopeCapable(capabilities []string) bool {
 // touch on POST /v1/claims/touch/files (ADR 033).
 func FileClaimsCapable(capabilities []string) bool {
 	return slices.Contains(capabilities, "file_claims")
+}
+
+// BatchClaimsCapable is whether a registration answer names batch_claims: that hub takes
+// multi-path explicit claims on POST /v1/claims/batch (ADR 043).
+func BatchClaimsCapable(capabilities []string) bool {
+	return slices.Contains(capabilities, "batch_claims")
 }
 
 // Scope is what a reduced snapshot did not look into: its status ran with
