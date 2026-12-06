@@ -431,8 +431,9 @@ func (r *Resolver) requestCandidate(ctx context.Context, req map[string]any, ses
 		req["succession_proof"] = true
 	}
 	var candidate hubclient.Candidate
-	if err := r.Hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
-		return Bound{}, r.unavailableAsLost(ctx, err)
+	hub := pinnedHub(r.Hub)
+	if err := hub.Do(ctx, "POST", "/v1/bind", req, &candidate); err != nil {
+		return Bound{}, unavailableAsLost(ctx, hub, r.Host, err)
 	}
 	b, err := boundFromCandidate(candidate, session, rung)
 	if ex, _ := req["execution"].(string); err == nil && ex != "" && (opted || b.Classified) && b.ExecutionID != ex {
@@ -1082,23 +1083,46 @@ func (r *Resolver) sendHeartbeat(ctx context.Context, b Bound, source string, op
 	req := hubclient.HeartbeatRequest{Generation: b.Generation, Source: source, SuccessionProof: opted}
 	var candidate hubclient.Candidate
 	var err error
+	hub := pinnedHub(r.Hub)
 	if processBoundRecovery(r.Client, b.Rung, opted) {
-		candidate, err = SendProcessHeartbeat(ctx, r.Hub, b.ExecutionID, req)
+		candidate, err = SendProcessHeartbeat(ctx, hub, b.ExecutionID, req)
 	} else {
-		candidate, err = r.Hub.Heartbeat(ctx, b.ExecutionID, req)
+		candidate, err = hub.Heartbeat(ctx, b.ExecutionID, req)
 	}
-	return candidate, r.unavailableAsLost(ctx, err)
+	return candidate, unavailableAsLost(ctx, hub, r.Host, err)
+}
+
+// pinnedConfig answers with the hub address and bearer read once, so a refusal and the scope
+// read that interprets it present the same credential even if the token file is replaced.
+type pinnedConfig struct {
+	url   string
+	token string
+	err   error
+}
+
+func (p pinnedConfig) HubURL() string         { return p.url }
+func (p pinnedConfig) Token() (string, error) { return p.token, p.err }
+
+// pinnedHub reads the hub address and bearer once for a call and its scope read. An
+// unconfigured client is returned as it is, so it fails as it always did.
+func pinnedHub(h *hubclient.Client) *hubclient.Client {
+	if h == nil || h.Config == nil {
+		return h
+	}
+	token, err := h.Config.Token()
+	return &hubclient.Client{Config: pinnedConfig{url: h.Config.HubURL(), token: token, err: err}, HTTP: h.HTTP}
 }
 
 // unavailableAsLost reads a host-bound credential's execution_unavailable as the lost a legacy
 // credential is told for the same Execution, when it means this host cannot act for that
 // Execution: it is missing at the hub, after a restore or retention, or belongs to another host.
-// A lost binding then drops the Execution, never binds it again, and recovers as after any loss.
-// The hub gives the same reason when the credential itself is bound to another host, which is a
-// credential failure the binding must survive once the right token is back. So the token's scope
-// for this host is read first, and only a positive answer makes it a loss. Any other answer,
-// including a failed read, keeps the original refusal, which never re-registers.
-func (r *Resolver) unavailableAsLost(ctx context.Context, err error) error {
+// A lost binding then drops the Execution and recovers as after any loss. The hub gives the same
+// reason when the credential itself is bound to another host, which is a credential failure the
+// binding must survive once the right token is back. So hub, the client pinned to the bearer that
+// was refused, reads that bearer's scope for host, and only the answer "bound" makes it a loss.
+// Any other answer, including legacy, an empty body or a failed read, keeps the original
+// refusal, which never re-registers.
+func unavailableAsLost(ctx context.Context, hub *hubclient.Client, host string, err error) error {
 	var hubErr *hubclient.Error
 	if !errors.As(err, &hubErr) || hubErr.Code != "unauthorized" || hubErr.Reason() != hubclient.ExecutionUnavailableReason {
 		return err
@@ -1106,7 +1130,7 @@ func (r *Resolver) unavailableAsLost(ctx context.Context, err error) error {
 	var scope struct {
 		Scope string `json:"scope"`
 	}
-	if r.Hub.Do(ctx, http.MethodGet, "/v1/token-scope?host="+url.QueryEscape(r.Host), nil, &scope) != nil {
+	if hub.Do(ctx, http.MethodGet, "/v1/token-scope?host="+url.QueryEscape(host), nil, &scope) != nil || scope.Scope != "bound" {
 		return err
 	}
 	return &hubclient.Error{Code: "lost", Message: hubErr.Message}

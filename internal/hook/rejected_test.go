@@ -44,7 +44,7 @@ func TestARejectedTokenAllowsAndTellsTheModel(t *testing.T) {
 	unavailableErr := &hubclient.Error{Code: "unauthorized", Message: "Execution unavailable", Details: json.RawMessage(`{"reason":"execution_unavailable"}`)}
 	env := failureEnv(t)
 	out := run(scriptHub{touchErr: unavailableErr}, "PreToolUse", edit, env)
-	if text := string(out.Stdout); !strings.Contains(text, "does not let this host act for this session") || strings.Contains(text, "rejected this host's token") || strings.Contains(text, "deny") || out.Exit != 0 {
+	if text := string(out.Stdout); !strings.Contains(text, "does not let this host's token act for this session") || strings.Contains(text, "rejected this host's token") || strings.Contains(text, "deny") || out.Exit != 0 {
 		t.Fatalf("%s", text)
 	}
 	if got := waitForFailure(t, env("IRIS_TOKEN_FILE")); !strings.Contains(got.Error, "execution_unavailable") {

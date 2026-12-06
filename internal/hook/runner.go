@@ -503,10 +503,11 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 // without this the session saw nothing at all when its token was revoked.
 const rejected = "Iris: the hub rejected this host's token, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 
-// unavailable tells the model that the token is fine but cannot act for this session's Execution.
+// unavailable tells the model that this host's token cannot act for this session's Execution.
 // The hub says execution_unavailable when the Execution is missing, after a restore or retention,
-// or belongs to another host, so the token is not what needs replacing.
-const unavailable = "Iris: the hub does not let this host act for this session's Iris registration, which is missing at the hub or belongs to another host. This session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
+// when it belongs to another host, or when the token itself is bound to another host. The hook
+// cannot tell these apart, so it names all three and leaves the diagnosis to iris doctor.
+const unavailable = "Iris: the hub does not let this host's token act for this session's Iris registration. The registration may be missing at the hub or belong to another host, or the token may be bound to another host. This session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 
 const invalidHost = "Iris: the configured host ID is invalid, so this session's edits are allowed but not claimed, and other agents cannot see them. Tell the user to run `iris doctor`."
 

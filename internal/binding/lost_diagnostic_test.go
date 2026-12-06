@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -173,9 +174,8 @@ func TestExecutionUnavailableLosesTheBinding(t *testing.T) {
 
 func TestUnavailableAsLostKeepsOtherAnswers(t *testing.T) {
 	other := errors.New("transport")
-	r := &Resolver{}
 	for _, err := range []error{nil, other, &hubclient.Error{Code: "unauthorized"}, &hubclient.Error{Code: "lost"}} {
-		if got := r.unavailableAsLost(t.Context(), err); got != err {
+		if got := unavailableAsLost(t.Context(), nil, "host", err); got != err {
 			t.Fatalf("unavailableAsLost(%v) = %v", err, got)
 		}
 	}
@@ -378,5 +378,108 @@ func TestExecutionUnavailableForAWrongHostTokenStaysACredentialFailure(t *testin
 			t.Fatalf("the binding did not resume with the right token: %+v %v", b, err)
 		}
 		srv.Close()
+	}
+}
+
+// Only the scope "bound" confirms that the refused token still belongs to this host. A legacy
+// scope, an empty answer or one without a scope keeps the refusal a credential failure.
+func TestExecutionUnavailableNeedsABoundScope(t *testing.T) {
+	for _, reply := range []string{`{"scope":"legacy"}`, ``, `{}`, `{"scope":"Bound"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			switch req.URL.Path {
+			case "/v1/bind":
+				_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+			case "/v1/token-scope":
+				_, _ = w.Write([]byte(reply))
+			default:
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`))
+			}
+		}))
+		r := New(&hubclient.Client{Config: config{srv.URL}}, "codex")
+		r.Getenv = func(key string) string {
+			if key == "IRIS_EXECUTION" {
+				return "ex_bound"
+			}
+			return ""
+		}
+		bound, err := r.Resolve(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.RenewPrimary(t.Context(), bound)
+		if !IsCode(err, "unauthorized") || r.Lost() || r.bound != bound {
+			t.Fatalf("scope %q made a loss: %v, lost %v, bound %+v", reply, err, r.Lost(), r.bound)
+		}
+		srv.Close()
+	}
+}
+
+// swappedToken answers right, then wrong once, then right again: the token file replaced just
+// before a heartbeat and restored just after it.
+type swappedToken struct {
+	url   string
+	reads atomic.Int32
+}
+
+func (s *swappedToken) HubURL() string { return s.url }
+
+func (s *swappedToken) Token() (string, error) {
+	if s.reads.Add(1) == 2 {
+		return "wrong", nil
+	}
+	return "right", nil
+}
+
+// The scope read presents the bearer that was refused, not whatever the token file holds by
+// then. A wrong-host token refused on the heartbeat stays a credential failure even when the
+// right token is back before the scope read, so the live Execution is not marked lost.
+func TestExecutionUnavailableReadsTheRefusedTokensScope(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		right := req.Header.Get("Authorization") == "Bearer right"
+		switch {
+		case req.URL.Path == "/v1/bind":
+			_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+		case req.URL.Path == "/v1/token-scope" && right:
+			_, _ = w.Write([]byte(`{"scope":"bound"}`))
+		case req.URL.Path == "/v1/token-scope":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"mismatch","details":{"reason":"host_mismatch"}}}`))
+		case right:
+			_, _ = w.Write([]byte(`{"execution_id":"ex_bound","generation":3}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"refused","details":{"reason":"execution_unavailable"}}}`))
+		}
+	}))
+	defer srv.Close()
+	token := &swappedToken{url: srv.URL}
+	r := New(&hubclient.Client{Config: token}, "codex")
+	r.Getenv = func(key string) string {
+		if key == "IRIS_EXECUTION" {
+			return "ex_bound"
+		}
+		return ""
+	}
+	bound, err := r.Resolve(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.RenewPrimary(t.Context(), bound)
+	if !IsCode(err, "unauthorized") || r.Lost() || r.bound != bound || token.reads.Load() != 2 {
+		t.Fatalf("a swapped token made a loss: %v, lost %v, bound %+v, reads %d", err, r.Lost(), r.bound, token.reads.Load())
+	}
+	if b, err := r.RenewPrimary(t.Context(), bound); err != nil || b.ExecutionID != "ex_bound" || r.Lost() {
+		t.Fatalf("the binding did not resume with the right token: %+v %v", b, err)
+	}
+}
+
+func TestPinnedHubKeepsAnUnconfiguredClient(t *testing.T) {
+	if pinnedHub(nil) != nil {
+		t.Fatal("nil client changed")
+	}
+	h := &hubclient.Client{}
+	if pinnedHub(h) != h {
+		t.Fatal("unconfigured client changed")
 	}
 }

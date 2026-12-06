@@ -1256,11 +1256,12 @@ bearer must match explicit host selectors. A mismatched host returns `401 unauth
 `details.reason:"host_mismatch"`. An unavailable acting Execution returns `401 unauthorized` with
 `details.reason:"execution_unavailable"`. A legacy credential is told `lost` for a missing
 Execution instead. So when the MCP server's binding refreshes (`POST /v1/bind` naming its
-Execution) or heartbeats the Execution it holds, it first reads `GET /v1/token-scope` for its
-host. Only when the token is still bound to that host does it read this reason as `lost`: it
-drops that Execution, never binds it again, and recovers as after any loss. A token bound to
-another host, or a failed scope read, keeps the refusal a credential failure, and the binding
-resumes once the right token is back. Hooks only fail open on it.
+Execution) or heartbeats the Execution it holds, it reads `GET /v1/token-scope` for its host
+with the same bearer that was refused. Only the answer `{"scope":"bound"}` makes it read this
+reason as `lost`: it drops the cached binding and recovers as after any loss, which binds the
+same Execution again only through process recovery (D9). Any other answer, including a legacy
+scope, a token bound to another host or a failed read, keeps the refusal a credential failure,
+and the binding resumes once the right token is back. Hooks only fail open on it.
 Every other `unauthorized` reason is a credential failure that does not re-register.
 
 During compatibility, `POST /v1/tokens` takes `{"host":"workstation"}` and returns
