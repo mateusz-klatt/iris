@@ -163,3 +163,74 @@ func TestLockConfigurationReportsPathFailures(t *testing.T) {
 		}
 	}
 }
+
+// A lock replaced between its open and its lock is opened again, so the writer holds the file
+// the path names. One that keeps being replaced gives up rather than hold a stale lock.
+func TestLockConfigurationReopensAReplacedLock(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "service.json")
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := os.Lstat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lstatConfigurationLock = os.Lstat })
+	for _, tc := range []struct {
+		name     string
+		replaced int
+		wantErr  bool
+	}{{"once", 1, false}, {"removed once", -1, false}, {"every time", lockReplacedAttempts, true}} {
+		calls := 0
+		lstatConfigurationLock = func(path string) (os.FileInfo, error) {
+			calls++
+			switch {
+			case tc.replaced < 0 && calls == 1:
+				return nil, os.ErrNotExist
+			case calls <= tc.replaced:
+				return stranger, nil
+			}
+			return os.Lstat(path)
+		}
+		unlock, err := LockConfiguration(settings)
+		if unlock != nil {
+			unlock()
+		}
+		want := tc.replaced + 1
+		if tc.replaced < 0 {
+			want = 2
+		}
+		if tc.wantErr {
+			want = lockReplacedAttempts
+		}
+		if (err != nil) != tc.wantErr || calls != want || tc.wantErr && !strings.Contains(err.Error(), "replaced while locking") {
+			t.Fatalf("%s: err %v, lstat calls %d, want %d", tc.name, err, calls, want)
+		}
+	}
+}
+
+// Settings are read whole while small, and refused when they are not a regular file or are
+// far larger than any real service.json. A missing file reports os.ErrNotExist.
+func TestReadConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "service.json")
+	if _, err := ReadConfiguration(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing settings: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := ReadConfiguration(path); err != nil || string(raw) != `{"listen":"127.0.0.1:1"}` {
+		t.Fatalf("read %q, %v", raw, err)
+	}
+	if err := os.WriteFile(path, make([]byte, settingsLimit+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := ReadConfiguration(path); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("oversized settings: %d bytes, %v", len(raw), err)
+	}
+	if _, err := ReadConfiguration(dir); err == nil {
+		t.Fatal("read a directory as settings")
+	}
+}

@@ -827,11 +827,14 @@ func TestServiceCommandsWithoutAConfigDirectory(t *testing.T) {
 	for _, key := range []string{"HOME", "USERPROFILE", "AppData", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, "")
 	}
-	capture(t, func() {
+	_, stderr := capture(t, func() {
 		if code := runService([]string{"start"}); code != 1 {
 			t.Fatalf("start without a config folder = %d", code)
 		}
 	})
+	if !strings.Contains(stderr, "lock") {
+		t.Fatalf("start did not fail at the settings lock: %q", stderr)
+	}
 }
 
 // A rename that fails while a reader holds service.json open succeeds once the reader lets go,

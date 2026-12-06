@@ -186,10 +186,10 @@ func serviceSettingsPath() (string, error) {
 
 func lockServiceSettings() (func(), error) {
 	path, err := serviceSettingsPath()
-	if err != nil {
-		return nil, err
+	var unlock func()
+	if err == nil {
+		unlock, err = service.LockConfiguration(path)
 	}
-	unlock, err := service.LockConfiguration(path)
 	if err != nil {
 		return nil, fmt.Errorf("lock service settings: %w", err)
 	}
@@ -206,7 +206,7 @@ func readServiceSettings() (serviceSettings, bool, error) {
 	if err != nil {
 		return serviceSettings{}, false, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := service.ReadConfiguration(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return serviceSettings{}, false, nil
 	}
