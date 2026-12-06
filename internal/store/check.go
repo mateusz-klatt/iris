@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/display"
 )
 
@@ -42,18 +43,9 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conflicts := out["conflicts"].([]map[string]any); len(conflicts) > 0 {
-		c := conflicts[0]
-		// Checkout identity cannot establish who started git commit. Keep the refusal even
-		// when the holder might be the same session working from another checkout. Every
-		// fence that holder has here is named, so one refusal is enough to release them (#570).
-		release := fmt.Sprintf("call the release tool with {\"fence\":%v} from that session", c["fence"])
-		if fences := holderFences(conflicts, c["holder"]); len(fences) > 1 {
-			release = "call the release tool from that session once for each of its fences, " + strings.Join(fences, ", ")
-		}
-		out["message"] = claimConflictText(c, " "+where(c)) + " The guard cannot identify the committing session. If this is your session in another worktree, " + release + ", then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim."
-	}
-	return out, nil
+	// Shell reconcile calls checkPaths and keeps every overlap. Only this route
+	// is read by a client that stops at 1 MiB, so only this route is bounded.
+	return finishGuard(out), nil
 }
 
 // checkPaths classifies staged or shell paths. shell is the Execution a shell
@@ -193,9 +185,24 @@ func where(c map[string]any) string {
 // maxNamedFences bounds a refusal: the rest are counted, not listed.
 const maxNamedFences = 20
 
+// guardConflictLimit is how many conflict entries POST /v1/guard/check returns.
+// guardAdvisoryLimit applies the same cap to advisories, which share that body.
+// guardStringBudget is the most bytes one of those entries' path, holder,
+// branch, worktree, host or repository id may take inside a JSON string.
+// guardResponseBudget is the most the bounded body encodes to. A client reads
+// 1 MiB and fails open on anything larger, so the budget stays under half of that.
+const (
+	guardConflictLimit  = 100
+	guardAdvisoryLimit  = 100
+	guardStringBudget   = 256
+	guardResponseBudget = 384 << 10
+)
+
 // holderFences is each fence the named holder has among the conflicts, once, as
 // a release call names it. Another holder's fence is not that session's to release.
-func holderFences(conflicts []map[string]any, holder any) []string {
+// listed is true when every conflict is in the response, so the ones not named
+// here can still be found there.
+func holderFences(conflicts []map[string]any, holder any, listed bool) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, c := range conflicts {
@@ -206,7 +213,68 @@ func holderFences(conflicts []map[string]any, holder any) []string {
 		}
 	}
 	if len(out) > maxNamedFences {
-		out = append(out[:maxNamedFences], fmt.Sprintf("and %d more listed in the conflicts", len(out)-maxNamedFences))
+		rest := len(out) - maxNamedFences
+		more := fmt.Sprintf("and %d more", rest)
+		if listed {
+			more = fmt.Sprintf("and %d more listed in the conflicts", rest)
+		}
+		out = append(out[:maxNamedFences], more)
 	}
 	return out
+}
+
+// finishGuard caps the guard's conflicts and advisories and the strings inside
+// them, then rebuilds the refusal from the bounded first conflict. Fence counts
+// still come from the full list. Shell reconcile does not use this.
+func finishGuard(out map[string]any) map[string]any {
+	conflicts := out["conflicts"].([]map[string]any)
+	total := len(conflicts)
+	listed := total <= guardConflictLimit
+	if total > 0 {
+		holder := conflicts[0]["holder"]
+		fences := holderFences(conflicts, holder, listed)
+		for _, c := range conflicts {
+			boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
+		}
+		if !listed {
+			conflicts = conflicts[:guardConflictLimit]
+			out["conflicts"] = conflicts
+		}
+		c := conflicts[0]
+		// Checkout identity cannot establish who started git commit. Keep the refusal even
+		// when the holder might be the same session working from another checkout. Every
+		// fence that holder has here is named, so one refusal is enough to release them (#570).
+		release := fmt.Sprintf("call the release tool with {\"fence\":%v} from that session", c["fence"])
+		if len(fences) > 1 {
+			release = "call the release tool from that session once for each of its fences, " + strings.Join(fences, ", ")
+		}
+		out["message"] = claimConflictText(c, " "+where(c)) + " The guard cannot identify the committing session. If this is your session in another worktree, " + release + ", then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim."
+	}
+	out["conflict_count"] = total
+	out["conflicts_truncated"] = !listed
+	if advisories, ok := out["advisories"].([]map[string]any); ok {
+		for _, a := range advisories {
+			boundGuardFields(a, []string{"path", "holder", "worktree", "branch", "repository_id"})
+		}
+		truncated := len(advisories) > guardAdvisoryLimit
+		if truncated {
+			out["advisories"] = advisories[:guardAdvisoryLimit]
+		}
+		out["advisories_truncated"] = truncated
+	}
+	return out
+}
+
+func boundGuardFields(row map[string]any, keys []string) {
+	for _, key := range keys {
+		row[key] = boundGuardText(row[key].(string))
+	}
+}
+
+func boundGuardText(s string) string {
+	if budget.Encoded(s) <= guardStringBudget {
+		return s
+	}
+	const mark = "…"
+	return budget.Cut(s, guardStringBudget-budget.Encoded(mark)) + mark
 }

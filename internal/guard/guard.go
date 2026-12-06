@@ -173,8 +173,11 @@ func Remove(ctx context.Context, dir string) error {
 // the CLI prints them and exits successfully. Folding an advisory into Message
 // would make an older guard refuse a commit this policy allows (ADR 037).
 type Report struct {
-	Message    string
-	Advisories []hubclient.Advisory
+	Message            string
+	Advisories         []hubclient.Advisory
+	Conflicts          []hubclient.Claim
+	ConflictCount      *int
+	ConflictsTruncated bool
 }
 
 // Check inspects both ends of staged renames, including deletions and unusual names.
@@ -222,7 +225,10 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 	if err != nil {
 		return Report{}, err
 	}
-	return Report{Message: result.Message, Advisories: result.Advisories}, nil
+	return Report{
+		Message: result.Message, Advisories: result.Advisories, Conflicts: result.Conflicts,
+		ConflictCount: result.ConflictCount, ConflictsTruncated: result.ConflictsTruncated,
+	}, nil
 }
 
 // AdvisoryText is the sentence a new guard prints. It is not part of Message:
