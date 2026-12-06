@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,9 +9,13 @@ import (
 
 // A path Windows cannot name is refused before any file is opened.
 func TestOpenWindowsConfigurationRefusesAnUnnamablePath(t *testing.T) {
-	if f, err := openConfigurationForRead("service\x00.json"); err == nil {
+	f, err := openConfigurationForRead("service\x00.json")
+	if f != nil {
 		_ = f.Close()
-		t.Fatal("opened a path with a NUL")
+	}
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != "service\x00.json" {
+		t.Fatalf("a path with a NUL was not refused with its path: %v", err)
 	}
 }
 
