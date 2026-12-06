@@ -20,8 +20,9 @@ const maxScopeSubmodules = 500
 
 // legacyCapabilities is the pre-stage-1b capability set returned on un-opted session, combined
 // shell, bind, and heartbeat replies so old clients continue decoding byte-compatible replies (ADR 039).
+// It is frozen: a new capability, such as batch_claims (ADR 043), is named only to opted clients.
 func legacyCapabilities() []string {
-	return []string{"shell_scope", "file_claims", "batch_claims"}
+	return []string{"shell_scope", "file_claims"}
 }
 
 // shellCapabilities is what an opted-in (succession_proof:true) or POST /v1/sessions/succeed/exact

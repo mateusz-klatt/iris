@@ -395,7 +395,10 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 			if b.Outside {
 				return nil, outsideGitError()
 			}
-			if !hubclient.BatchClaimsCapable(b.Capabilities.List()) {
+			// Only an opted answer names batch_claims; the un-opted list is frozen (ADR 043). An
+			// opted answer without it is an older hub. An un-opted binding cannot tell, so it calls
+			// the route, and an older hub's unknown API route is refused the same way below.
+			if caps := b.Capabilities.List(); hubclient.SuccessionProofCapable(caps) && !hubclient.BatchClaimsCapable(caps) {
 				return nil, olderHubBatchError()
 			}
 			own, groups, err := fileClaimBatch(b, in.Claims)

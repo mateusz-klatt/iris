@@ -363,8 +363,8 @@ func TestWakeRunnerTargetStaysStableAcrossBindAndHeartbeat(t *testing.T) {
 	if !ok {
 		t.Fatal("expected Antigravity wake target from LookupWake")
 	}
-	if !slices.Equal(agyBefore.Bound.Capabilities.List(), []string{"shell_scope", "file_claims", "batch_claims"}) {
-		t.Fatalf("Antigravity bind capabilities=%v, want [shell_scope file_claims batch_claims]", agyBefore.Bound.Capabilities.List())
+	if !slices.Equal(agyBefore.Bound.Capabilities.List(), []string{"shell_scope", "file_claims"}) {
+		t.Fatalf("Antigravity bind capabilities=%v, want [shell_scope file_claims]", agyBefore.Bound.Capabilities.List())
 	}
 	if err := agyRes.Heartbeat(t.Context(), "shim"); err != nil {
 		t.Fatal(err)
@@ -401,8 +401,8 @@ func TestWakeRunnerTargetStaysStableAcrossBindAndHeartbeat(t *testing.T) {
 	if !ok {
 		t.Fatal("expected Codex primary WakeTarget after bind")
 	}
-	if !slices.Equal(targetBefore.Bound.Capabilities.List(), []string{"shell_scope", "file_claims", "batch_claims"}) {
-		t.Fatalf("Codex bind capabilities=%v, want [shell_scope file_claims batch_claims]", targetBefore.Bound.Capabilities.List())
+	if !slices.Equal(targetBefore.Bound.Capabilities.List(), []string{"shell_scope", "file_claims"}) {
+		t.Fatalf("Codex bind capabilities=%v, want [shell_scope file_claims]", targetBefore.Bound.Capabilities.List())
 	}
 
 	tokenFile := filepath.Join(t.TempDir(), "hub.token")

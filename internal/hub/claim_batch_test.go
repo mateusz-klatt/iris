@@ -11,9 +11,14 @@ func TestBatchClaimsRouteAndCapabilities(t *testing.T) {
 	a := register(t, s, 1)
 	b := register(t, s, 2)
 
+	// The un-opted list keeps its v0.1.15 bytes; only an opted answer names batch_claims (ADR 043).
 	bound := request(t, s, "POST", "/v1/bind", map[string]any{"execution": a["execution_id"], "client": "codex", "host": "host"}, 200)
-	if !slices.Equal(bound["capabilities"].([]any), []any{"shell_scope", "file_claims", "batch_claims"}) {
-		t.Fatalf("bind capabilities=%v", bound["capabilities"])
+	if !slices.Equal(bound["capabilities"].([]any), []any{"shell_scope", "file_claims"}) {
+		t.Fatalf("un-opted bind capabilities=%v", bound["capabilities"])
+	}
+	opted := request(t, s, "POST", "/v1/bind", map[string]any{"execution": a["execution_id"], "client": "codex", "host": "host", "succession_proof": true}, 200)
+	if !slices.Equal(opted["capabilities"].([]any), []any{"shell_scope", "file_claims", "batch_claims", "succession_proof"}) {
+		t.Fatalf("opted bind capabilities=%v", opted["capabilities"])
 	}
 
 	// Grant mixed own-repo and submodule claims in one transaction.

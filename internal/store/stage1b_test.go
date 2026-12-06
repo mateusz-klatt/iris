@@ -23,8 +23,8 @@ func assertLegacyReply(t *testing.T, reply map[string]any, expectHookSeen bool) 
 	if !ok {
 		t.Fatalf("capabilities type=%T value=%#v, want []string", reply["capabilities"], reply["capabilities"])
 	}
-	if !slices.Equal(caps, []string{"shell_scope", "file_claims", "batch_claims"}) {
-		t.Fatalf("un-opted capabilities=%v, want legacy [shell_scope file_claims batch_claims]", caps)
+	if !slices.Equal(caps, []string{"shell_scope", "file_claims"}) {
+		t.Fatalf("un-opted capabilities=%v, want legacy [shell_scope file_claims]", caps)
 	}
 	for _, key := range []string{"prior_execution_id", "creation_source", "creation_proof"} {
 		if _, exists := reply[key]; exists {

@@ -59,12 +59,14 @@ func TestTheClaimToolSupportsBatchClaimsAndOlderHubRefusal(t *testing.T) {
 	}
 	worktree, _ := json.Marshal(root)
 
-	// 1. Older hub without batch_claims refuses locally without contacting the hub.
+	// 1. An opted answer from an older hub names succession_proof but not batch_claims, so the
+	// tool refuses locally without contacting the hub.
 	older := &fakeHub{
 		reply: `{"fence":1,"token":"t","expires_at":null}`,
-		bind:  fmt.Sprintf(`{"execution_id":"ex","generation":3,"repository_id":"rp","worktree":%s,"capabilities":["shell_scope","file_claims"]}`, worktree),
+		bind:  fmt.Sprintf(`{"execution_id":"ex","generation":3,"repository_id":"rp","worktree":%s,"session_id":"s","capabilities":["shell_scope","file_claims","succession_proof"],"hook_seen":true,"prior_execution_id":null,"creation_source":null,"creation_proof":null,"lease_ms":60000}`, worktree),
 	}
-	olderSess := connect(t, older)
+	olderSess, olderResolver := lostSession(t, older, "claude", map[string]string{"IRIS_EXECUTION": "ex"})
+	olderResolver.SuccessionEnabled = func(context.Context) bool { return true }
 	out, failed := use(t, olderSess, "claim", map[string]any{
 		"claims": []map[string]any{{"kind": "exact", "path": "a.go"}, {"kind": "exact", "path": "b.go"}},
 	})
@@ -79,6 +81,21 @@ func TestTheClaimToolSupportsBatchClaimsAndOlderHubRefusal(t *testing.T) {
 	single := older.last(t)
 	if single.path != "/v1/claims" || single.body["kind"] != "exact" || single.body["path"] != "a.go" || single.body["claims"] != nil {
 		t.Fatalf("single claim body changed: %s %v", single.path, single.body)
+	}
+
+	// 1b. An un-opted binding gets the frozen list, which never names batch_claims, so it cannot
+	// tell an older hub apart. It calls the route, and the older hub's unknown API route is the
+	// same plain refusal, with one call and no claim made path by path.
+	unopted := &fakeHub{
+		status: http.StatusNotFound,
+		reply:  `{"error":{"code":"not_found","message":"unknown API route"}}`,
+		bind:   fmt.Sprintf(`{"execution_id":"ex","generation":3,"repository_id":"rp","worktree":%s,"capabilities":["shell_scope","file_claims"]}`, worktree),
+	}
+	unOut, unFailed := use(t, connect(t, unopted), "claim", map[string]any{
+		"claims": []map[string]any{{"kind": "exact", "path": "a.go"}, {"kind": "exact", "path": "b.go"}},
+	})
+	if unErr, _ := unOut["error"].(map[string]any); !unFailed || unErr["code"] != "unsupported" || len(unopted.calls) != 1 || unopted.last(t).path != "/v1/claims/batch" {
+		t.Fatalf("un-opted older hub: out=%v failed=%v calls=%v", unOut, unFailed, unopted.calls)
 	}
 
 	// 2. Rolled-back hub that advertised batch_claims on bind but answers 404 unknown API route maps to unsupported with key.
