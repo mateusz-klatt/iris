@@ -659,8 +659,8 @@ func TestHTTPStage1bClassifiedRepliesAndCompatibilityGuards(t *testing.T) {
 	assertHTTPUnopted := func(t *testing.T, reply map[string]any, expectHookSeen bool) {
 		t.Helper()
 		caps, ok := reply["capabilities"].([]any)
-		if !ok || len(caps) != 2 || caps[0] != "shell_scope" || caps[1] != "file_claims" {
-			t.Fatalf("un-opted capabilities=%#v, want [shell_scope file_claims]", reply["capabilities"])
+		if !ok || len(caps) != 3 || caps[0] != "shell_scope" || caps[1] != "file_claims" || caps[2] != "batch_claims" {
+			t.Fatalf("un-opted capabilities=%#v, want [shell_scope file_claims batch_claims]", reply["capabilities"])
 		}
 		for _, k := range []string{"prior_execution_id", "creation_source", "creation_proof"} {
 			if _, exists := reply[k]; exists {
