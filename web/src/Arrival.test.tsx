@@ -182,4 +182,53 @@ describe("mail addressed to the person", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("claude-host Zebra wrote");
     expect(screen.queryByText(/stale-sender/)).toBeNull();
   });
+
+  it("clears an active repository filter when opening arrived mail from another repository", async () => {
+    const user = userEvent.setup();
+    let unread = 1;
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({
+        ...sessionOverview,
+        repositories: [
+          ...sessionOverview.repositories,
+          { id: "rp_sample", name: "sample", aliases: ["sample-wt"], console_access: "rw" },
+        ],
+        human_unread: unread,
+        newest_mail: { thread_id: "ms_sample", sender: "codex-sample" },
+      })),
+      http.get("*/v1/ui/threads/:id", ({ params, request }) => {
+        const repo = new URL(request.url).searchParams.get("repository_id") ?? "";
+        if (params.id === "ms_sample" && repo === "") {
+          return HttpResponse.json({
+            id: "ms_sample",
+            high_water_message_id: "ms_sample",
+            messages: [{
+              id: "ms_sample",
+              sender: "codex-sample",
+              repository_id: "rp_sample",
+              recipients: [{ name: "human", state: "pending" }],
+              subject: "Sample alert",
+              body: "Check sample build.",
+              created_at: "2026-11-06T12:00:00Z",
+            }],
+          });
+        }
+        return HttpResponse.json({ error: { code: "not_found", message: "unknown thread" } }, { status: 404 });
+      }),
+    );
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    const repoSelect = await screen.findByRole("combobox", { name: "Repository" });
+    await user.selectOptions(repoSelect, "rp_iris");
+    expect(window.location.hash).toBe("#/messages?repository_id=rp_iris");
+
+    unread = 2;
+    act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
+    await user.click(await screen.findByRole("button", { name: "Open the conversation" }));
+
+    expect(await screen.findByRole("heading", { name: "Sample alert" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("");
+    expect(window.location.hash).toBe("#/messages/thread/ms_sample");
+    expect(screen.queryByText("This link is unavailable.")).toBeNull();
+  });
 });

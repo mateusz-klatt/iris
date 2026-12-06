@@ -1327,11 +1327,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       window.history.pushState(null, "", targetHash);
     }
   };
-  const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget) => {
+  const openListedThread = (id: string, trigger: HTMLButtonElement, link?: MessageTarget, nextRepositoryId = repositoryId) => {
     lastThreadButton.current = { threadId: id, button: trigger };
     setView("messages");
     setNotice("");
-    const targetHash = messageTargetToHash(link ?? { threadId: id }, mailScope, mailFiltersFor());
+    const targetHash = messageTargetToHash(link ?? { threadId: id }, mailScope, mailFiltersFor({ repositoryId: nextRepositoryId }));
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
@@ -1361,6 +1361,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setThreadLoadError(false);
   };
   const openThread = (id: string, trigger: HTMLButtonElement) => openListedThread(id, trigger);
+  const openArrivalThread = (id: string, trigger: HTMLButtonElement) => {
+    repositoryIdRef.current = "";
+    setRepositoryId("");
+    openListedThread(id, trigger, undefined, "");
+  };
   const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => openListedThread(target.threadId, trigger, target);
   const openMailbox = (scope: "mine" | "all") => {
     setView("messages");
@@ -1477,7 +1482,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         {arrival === null ? null : (
           <div role="status" aria-live="polite">
             <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>
-            {arrival.threadId ? <button type="button" onClick={(event) => openThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+            {arrival.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
