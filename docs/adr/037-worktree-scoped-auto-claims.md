@@ -367,8 +367,9 @@ of an opted-in repository, not only to a coordinator's delegates.
     An invitation alone cannot authorize release, and cannot be accepted by any other
     Execution. D13's OS-user and bearer-token trust boundary still applies. A client on any host
     that can reach the hub can present a valid owner or named host bearer, the exact parent
-    Execution ID and generation, the delegate Execution ID and the release credential. The hub
-    does not bind a named bearer to the presenting host or the parent's host. The runner must
+    Execution ID and generation, the delegate Execution ID and the release credential. In
+    compatibility mode the hub does not bind a named bearer to the presenting host or the
+    parent's host. A host-bound token (ADR 040) can act only for Executions on its own host. The runner must
     keep these secrets out of agent messages and logs.
 
     The existing routes and fields carry all inputs to the lifetime checks. A client that already
@@ -555,3 +556,42 @@ the refusal names each of them, up to 20, and counts the rest. Fences of other h
 `conflicts`, since that session could not release them. A session's `claims` read with its `execution_id` also lists
 its live claims in other repositories, each with `repository_id`, so the claims blocking a commit
 in another repository's checkout are visible.
+
+## Amendment: an invitation reveals nothing about its target (#567)
+
+Decision 13 had the hub check the delegate when the parent asked for an invitation, and store a
+pending row for it. The parent therefore got a different answer for an unknown Execution, an
+inactive one, one in another repository and a live one in its own repository. A parent on one
+host could learn which Executions existed and which were live on other hosts before any of them
+consented. With host-bound tokens (ADR 040) that crosses the host boundary, so it blocks
+enforcement. Storing a row only for a stored target would still differ in effect: the database
+grows, or a full database refuses, only for a real target.
+
+The hub now stores no invitation state and reads only the parent's own Execution. Like any
+request, an invitation can still commit routine lease expiry, which does not depend on the
+target. The
+invitation is a token the hub seals with HMAC-SHA-256 under a key held only in memory. It names
+the parent, the delegate ID as given, the expiry and the digest of the separate release
+credential. Every distinct delegate ID therefore gets the same kind of answer, with the same
+work and no write. The delegate's existence, state and repository are checked when it accepts
+through its own exact Execution binding, the first point where any answer depends on the
+target, which has then consented. Acceptance stores the link as decision 13 describes, with the
+invitation's digest, so a retried acceptance finds it even after expiry or a restart.
+
+This changes three things decision 13 said:
+
+- A pending invitation ends at a hub restart, because the sealing key does. The parent issues
+  a new one. An accepted link still survives the restart.
+- A new invitation does not replace an earlier one to the same delegate; each stays valid until
+  it expires. Whichever the delegate accepts first is stored, and acceptance of any other
+  invitation by that delegate returns `conflict`. The parent must therefore keep every release
+  credential it issued until one invitation is accepted or all have expired. Retrying the
+  accepted invitation itself returns its parent, once both Executions are live again.
+- The `conflict` for a delegate that already accepted moves from invitation to acceptance.
+
+A pending row stored by an earlier hub is replaced when that pair accepts a new invitation,
+and SessionEnd and retention remove it as before. An invitation from an earlier hub is not
+sealed, so acceptance refuses it, and the parent issues a new one.
+
+The sealed token protects the invitation's content, not its secrecy: anyone holding it can
+present it, and only the named live delegate can accept it.
