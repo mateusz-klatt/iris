@@ -185,6 +185,14 @@ func TestExplicitBatchSubmoduleGroupingAndWin32Paths(t *testing.T) {
 		t.Fatalf("claim[3]=%v", claims[3])
 	}
 
+	// A retry of the granted key that adds paths to a group is refused, not replayed: paths are
+	// not in the idempotency fingerprint, so a replay would drop them without a word.
+	withPaths := directSub
+	withPaths.Paths = []string{"direct/other.ts"}
+	expectError(t, s, "claim_batch", batchRequest(parent, "grouped", []ClaimSpec{
+		{Kind: "exact", Path: "README.md"},
+	}, winSub, withPaths), "bad_request")
+
 	// Path outside prefix is refused.
 	badPrefix := submodule()
 	badPrefix.Prefix = "frontend"

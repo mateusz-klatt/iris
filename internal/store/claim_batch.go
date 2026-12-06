@@ -45,6 +45,15 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 	if e.Outside {
 		return nil, noClaims()
 	}
+	// A batch group names its paths with their kinds in claims. Paths, which the touch and
+	// claim_files routes use, would otherwise be ignored without a word. This is checked before
+	// the idempotency replay: paths are not in the fingerprint, so a retry that adds them to a
+	// granted key would otherwise replay the grant and drop them silently.
+	for _, g := range r.Groups {
+		if len(g.Paths) > 0 {
+			return nil, fail("bad_request", "a batch group names its paths in claims, not paths")
+		}
+	}
 	out, found, err := t.cached(e, r.Key, "claim_batch", r)
 	if err != nil {
 		return nil, err
@@ -59,11 +68,6 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 	for _, g := range r.Groups {
 		if len(g.Claims) == 0 {
 			return nil, fail("bad_request", "every group needs at least one claim")
-		}
-		// A batch group names its paths with their kinds in claims. Paths, which the touch and
-		// claim_files routes use, would otherwise be ignored without a word.
-		if len(g.Paths) > 0 {
-			return nil, fail("bad_request", "a batch group names its paths in claims, not paths")
 		}
 		total += len(g.Claims)
 	}
