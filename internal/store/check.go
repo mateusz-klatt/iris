@@ -224,8 +224,9 @@ func holderFences(conflicts []map[string]any, holder any, listed bool) []string 
 }
 
 // finishGuard caps the guard's conflicts and advisories and the strings inside
-// them, then rebuilds the refusal from the bounded first conflict. Fence counts
-// still come from the full list. Shell reconcile does not use this.
+// the rows it returns, then rebuilds the refusal from the bounded first
+// conflict. Fence counts still come from the full list. Rows past the cap are
+// dropped before their strings are bounded. Shell reconcile does not use this.
 func finishGuard(out map[string]any) map[string]any {
 	conflicts := out["conflicts"].([]map[string]any)
 	total := len(conflicts)
@@ -233,12 +234,12 @@ func finishGuard(out map[string]any) map[string]any {
 	if total > 0 {
 		holder := conflicts[0]["holder"]
 		fences := holderFences(conflicts, holder, listed)
-		for _, c := range conflicts {
-			boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
-		}
 		if !listed {
 			conflicts = conflicts[:guardConflictLimit]
 			out["conflicts"] = conflicts
+		}
+		for _, c := range conflicts {
+			boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
 		}
 		c := conflicts[0]
 		// Checkout identity cannot establish who started git commit. Keep the refusal even
@@ -253,12 +254,13 @@ func finishGuard(out map[string]any) map[string]any {
 	out["conflict_count"] = total
 	out["conflicts_truncated"] = !listed
 	if advisories, ok := out["advisories"].([]map[string]any); ok {
-		for _, a := range advisories {
-			boundGuardFields(a, []string{"path", "holder", "worktree", "branch", "repository_id"})
-		}
 		truncated := len(advisories) > guardAdvisoryLimit
 		if truncated {
-			out["advisories"] = advisories[:guardAdvisoryLimit]
+			advisories = advisories[:guardAdvisoryLimit]
+			out["advisories"] = advisories
+		}
+		for _, a := range advisories {
+			boundGuardFields(a, []string{"path", "holder", "worktree", "branch", "repository_id"})
 		}
 		out["advisories_truncated"] = truncated
 	}
