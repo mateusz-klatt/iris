@@ -40,6 +40,12 @@ func markRestore(ctx context.Context, db execer, made time.Time) error {
 // errNotAHub is MarkRestored's answer for an SQLite database without a hub's Meta row.
 var errNotAHub = errors.New("not an Iris hub database")
 
+// legacyRestoreWithoutMeta reports a versioned schema from before the host-token policy
+// (migration 034), which can precede the first start that writes the Meta row.
+func legacyRestoreWithoutMeta(version int) bool {
+	return version > 0 && version < 34
+}
+
 // errNotInFile is MarkRestored's answer when the marker is committed but its checkpoint into the
 // database file did not complete, as when another process reads the file. The marker can then be
 // only in the -wal file beside it, which a copy of the database file alone would lose.
@@ -133,7 +139,22 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 		return fmt.Errorf("%w, or it cannot be read: %w", errNotAHub, err)
 	}
 	if hubs != 1 {
-		return errNotAHub
+		// A versioned legacy snapshot can predate the first start that writes its Meta row.
+		// Only a rehearsal copy, which keeps the snapshot's marker state, may then go on: the
+		// migration below brings it to the current schema and the scratch hub's start
+		// initializes its stream. mark-restored and a current schema stay strict.
+		if hubs != 0 || mark {
+			return errNotAHub
+		}
+		// The PRAGMA statement, unlike the pragma_user_version table function, cannot be
+		// shadowed by a table of that name in the snapshot.
+		var version int
+		if err = conn.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil {
+			return err
+		}
+		if !legacyRestoreWithoutMeta(version) {
+			return errNotAHub
+		}
 	}
 	if requireHostTokens {
 		tx := &transaction{conn: conn, ctx: ctx}

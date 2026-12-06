@@ -28,6 +28,8 @@ func TestTheLastHookComesFromTheHubForThisHost(t *testing.T) {
 			var host string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case tokenScopePath:
+					writeBoundScope(w)
 				case "/v1/hooks/seen":
 					host = r.URL.Query().Get("host")
 					tc.answer(w)
@@ -77,6 +79,10 @@ func TestDoctorSaysHowLargeTheHubDatabaseIs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			_, _ = w.Write([]byte(`{"database_bytes":3145728}`))
+			return
+		}
+		if r.URL.Path == tokenScopePath {
+			writeBoundScope(w)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

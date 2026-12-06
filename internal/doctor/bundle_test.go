@@ -54,12 +54,13 @@ func TestABundleCarriesNoSecretOnlyStatesAndCounts(t *testing.T) {
 	}
 	res := Result{tokenFile: token,
 		HubURL: "https://alice:hunter2@hub.private.example", HubSource: "file (/Users/alice/.config/iris/client.json)",
-		HubUp: true, TokenOK: true, TokenDetail: "token tok_SECRET_TOKEN was rejected", HubDetail: "failure log: open /Users/alice/x: denied",
-		DatabaseBytes: 4096, Stored: true, StoreError: "PUT https://hub.private.example: 500",
+		HubUp: true, TokenOK: true, TokenScope: TokenScopeBound, TokenDetail: "token tok_SECRET_TOKEN was rejected", HubDetail: "failure log: open /Users/alice/x: denied",
+		lastHostMismatchMS: 1700000000000,
+		DatabaseBytes:      4096, Stored: true, StoreError: "PUT https://hub.private.example: 500",
 		Guard:       "installed (/Users/alice/repo/.git/hooks/pre-commit)",
 		Case:        "this repository is case-sensitive at the hub, but /Users/alice/repo folds case",
 		LineEndings: "474 of 493 tracked text files in /Users/alice/repo hold CRLF line endings",
-		Report: Report{Clients: []ClientReport{
+		Report: Report{Host: "PRIVATE_HOST_NAME", Clients: []ClientReport{
 			{Client: integrate.Claude, Status: StatusSilent, Version: "2.1.319 (Claude Code)", Detail: "recent hook failure: body was SECRET-MESSAGE-BODY in /Users/alice/repo", LastHookAt: "2026-11-08T11:00:00Z"},
 			{Client: integrate.Codex, Status: StatusOK, Version: "codex-cli 0.167.0"},
 			{Client: integrate.Kimi, Status: "secret_status alice", Version: "built by alice"},
@@ -71,7 +72,7 @@ func TestABundleCarriesNoSecretOnlyStatesAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, secret := range []string{"tok_SECRET_TOKEN", "hunter2", "alice", "hub.private.example", "/Users", "SECRET-MESSAGE-BODY", "secret_tool_name", "antigravity", "client.json", "pre-commit", "500", "secret_old_tool", "secret_stage", "secret_status", "secret_client", "refused", "built by", "secret_shape_tool", "secret_shape_key", "shape", "SECRET_REASON", "120"} {
+	for _, secret := range []string{"tok_SECRET_TOKEN", "hunter2", "alice", "hub.private.example", "/Users", "SECRET-MESSAGE-BODY", "secret_tool_name", "antigravity", "client.json", "pre-commit", "500", "secret_old_tool", "secret_stage", "secret_status", "secret_client", "refused", "built by", "secret_shape_tool", "secret_shape_key", "shape", "SECRET_REASON", "120", "PRIVATE_HOST_NAME", "1700000000000"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("the bundle carries %q:\n%s", secret, text)
 		}
@@ -82,7 +83,7 @@ func TestABundleCarriesNoSecretOnlyStatesAndCounts(t *testing.T) {
 	}
 	want := Bundle{
 		Iris:    BundleIris{Version: "v1.2.3", OS: got.Iris.OS, Arch: got.Iris.Arch, Go: got.Iris.Go},
-		Hub:     BundleHub{Source: "file", Up: true, TokenOK: true, Stored: true, DatabaseBytes: 4096},
+		Hub:     BundleHub{Source: "file", Up: true, TokenOK: true, TokenScope: "bound", Stored: true, DatabaseBytes: 4096},
 		Clients: []BundleClient{{Client: integrate.Claude, Status: StatusSilent, Version: "2.1.319"}, {Client: integrate.Codex, Status: StatusOK, Version: "0.167.0"}, {Client: integrate.Kimi, Status: "other"}},
 		// The older codex failure is two days old and outside the window.
 		// Sorted by client, then stage; a name that is no client's is left out, and a stage or
@@ -124,9 +125,9 @@ func TestAnUnknownValueKeepsNoText(t *testing.T) {
 	if got := observationKind(hook.SessionEvidenceWriteFailed + ": /Users/alice/secret"); got != hook.SessionEvidenceWriteFailed {
 		t.Fatalf("observation %q, want %q", got, hook.SessionEvidenceWriteFailed)
 	}
-	b := NewBundle(Result{HubSource: "flag --hub https://secret.example", Guard: "secret state: /Users/alice/repo"}, "v1", time.Now())
-	if b.Hub.Source != "other" || b.Guard != "other" {
-		t.Fatalf("source %q, guard %q", b.Hub.Source, b.Guard)
+	b := NewBundle(Result{HubSource: "flag --hub https://secret.example", Guard: "secret state: /Users/alice/repo", TokenScope: "secret scope"}, "v1", time.Now())
+	if b.Hub.Source != "other" || b.Guard != "other" || b.Hub.TokenScope != "" {
+		t.Fatalf("source %q, guard %q, scope %q", b.Hub.Source, b.Guard, b.Hub.TokenScope)
 	}
 	for _, line := range []string{"not in a git repository", "unknown (exit status 128: /Users/alice)", "another pre-commit hook, without Iris (/r/.git/hooks/pre-commit); run `iris guard install`", "not installed (/r/.git/hooks/pre-commit); run `iris guard install`"} {
 		if got := NewBundle(Result{Guard: line}, "v1", time.Now()).Guard; got == "other" || strings.Contains(got, "/") {

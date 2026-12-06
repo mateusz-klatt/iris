@@ -398,7 +398,7 @@ func TestEvidenceDeadlineON_WakeInspectionStaysRetryable(t *testing.T) {
 	defer srv.Close()
 
 	anc := proc.Ancestor{PID: 4242, StartMS: 99999, Name: "antigravity"}
-	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, "wake-sess", anc)
+	r := NewAntigravityWake(&hubclient.Client{Config: config{srv.URL}}, "wake-sess", anc, nil)
 	r.Host = "h"
 	r.CWD = t.TempDir()
 	r.Evidence = ev

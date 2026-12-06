@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "ပထမလက်ခံသူ၏ Repository ကို အသုံးပြုရန်",
     noAgentMatch: "ဤစစ်ထုတ်မှုများနှင့် ကိုက်ညီသော Agent မရှိပါ။",
   },
+  presence: {
+    label: "အညွှန်း",
+    agentLabelPrefix: "Agent အညွှန်း:",
+    selfChosenLabel: "Agent ကိုယ်တိုင်ရွေးချယ်ထားသော အညွှန်း",
+    tone: "အသံ",
+    toneDefault: "ဆင်းသက်အသံ",
+    save: "အညွှန်းနှင့် အသံကို သိမ်းမည်",
+    saving: "အညွှန်းနှင့် အသံကို သိမ်းနေသည်…",
+    saved: "အညွှန်းနှင့် အသံကို သိမ်းပြီးပါပြီ။",
+    error: "အညွှန်းနှင့် အသံကို သိမ်း၍ မရပါ။",
+  },
+  arrival: {
+    one: "{{sender}} ရေးခဲ့သည်",
+    many: "{{sender}} ရေးခဲ့သည်၊ အသစ် {{count}}",
+    open: "စကားပြောကို ဖွင့်ရန်",
+    unnamed: "စာအသစ် ရောက်လာသည်",
+    unnamedMany: "မက်ဆေ့အသစ် {{count}}",
+  },
 } satisfies TranslationResource;
 
 export default translation;

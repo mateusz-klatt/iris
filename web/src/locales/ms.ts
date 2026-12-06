@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Gunakan repositori penerima pertama",
     noAgentMatch: "Tiada ejen yang sepadan dengan penapis ini.",
   },
+  presence: {
+    label: "Label",
+    agentLabelPrefix: "label ejen:",
+    selfChosenLabel: "Label pilihan ejen sendiri",
+    tone: "Nada",
+    toneDefault: "Nada terbitan",
+    save: "Simpan label dan nada",
+    saving: "Menyimpan label dan nada…",
+    saved: "Label dan nada disimpan.",
+    error: "Label dan nada tidak dapat disimpan.",
+  },
+  arrival: {
+    one: "{{sender}} menulis",
+    many: "{{sender}} menulis, {{count}} baharu",
+    open: "Buka perbualan",
+    unnamed: "Surat baharu tiba",
+    unnamedMany: "{{count}} mesej baharu",
+  },
 } satisfies TranslationResource;
 
 export default translation;

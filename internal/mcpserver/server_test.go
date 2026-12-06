@@ -165,7 +165,7 @@ func TestEveryToolIsListed(t *testing.T) {
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "claim", "release", "claims", "watch_ticket"} {
+	for _, want := range []string{"whoami", "peers", "send", "inbox", "ack", "receipts", "read", "history", "thread", "claim", "release", "claims", "watch_ticket", "set_agent_presence"} {
 		if !strings.Contains(strings.Join(names, ","), want) {
 			t.Fatal(want, names)
 		}
@@ -184,6 +184,7 @@ func TestToolAnnotationsSayWhatEachToolDoesToTheHub(t *testing.T) {
 		"whoami": {readOnly: true}, "peers": {readOnly: true}, "claims": {readOnly: true}, "receipts": {readOnly: true}, "read": {readOnly: true}, "history": {readOnly: true}, "thread": {readOnly: true},
 		"inbox": {}, "send": {}, "claim": {}, "watch_ticket": {},
 		"ack":                     {idempotent: true},
+		"set_agent_presence":      {idempotent: true},
 		"release":                 {destructive: true, idempotent: true},
 		"invite_claim_delegate":   {},
 		"accept_claim_parent":     {idempotent: true},
@@ -254,6 +255,7 @@ func TestToolsReachTheirRoutes(t *testing.T) {
 		{"receipts", map[string]any{"message_id": "ms/1"}, "GET", "/v1/messages/ms%2F1/status?execution_id=ex", "", nil},
 		{"read", map[string]any{"delivery_id": "dl/1", "offset": 7}, "GET", "/v1/deliveries/dl%2F1/body?after=7&execution_id=ex&limit=32768", "", nil},
 		{"watch_ticket", nil, "POST", "/v1/wake-tickets", "generation", float64(3)},
+		{"set_agent_presence", map[string]any{"label": "Ada", "tone": "bell"}, "POST", "/v1/agents/presence", "label", "Ada"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {

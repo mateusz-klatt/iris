@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Agent } from "./api";
+import { AgentName } from "./AgentName";
 
 export function RecipientPicker({ agents, selected, onChange, allowHuman = true, scopes = {}, describedBy }: {
   agents: Agent[];
@@ -32,7 +33,7 @@ export function RecipientPicker({ agents, selected, onChange, allowHuman = true,
     <div className="recipient-options">
       {matches.map((agent) => <label key={agent.id} className="recipient-option">
         <input id={`${pickerId}-option-${agent.id}`} name="recipients" type="checkbox" checked={selected.includes(agent.id)} onChange={(event) => onChange(event.target.checked ? [...selected, agent.id] : selected.filter((id) => id !== agent.id))} />
-        <span>{agent.name}<small>{scopes[agent.repository_id] === undefined ? agent.id : `${scopes[agent.repository_id]} · ${agent.id}`}</small></span>
+        <span><AgentName name={agent.name} label={"label" in agent ? agent.label : undefined} /><small>{scopes[agent.repository_id] === undefined ? agent.id : `${scopes[agent.repository_id]} · ${agent.id}`}</small></span>
       </label>)}
     </div>
     {matches.length === 0 ? <p>{t("compose.noRecipientResults")}</p> : null}

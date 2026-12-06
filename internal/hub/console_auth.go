@@ -441,6 +441,21 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 				return
 			}
 			op = "ui_revoke"
+		case parts[0] == "agents" && parts[2] == "presence" && r.Method == http.MethodPost:
+			var input struct {
+				Label *string `json:"label"`
+				Tone  *string `json:"tone"`
+			}
+			if !consoleDecode(w, r, &input) {
+				return
+			}
+			out, err := h.store.CallConsole(r.Context(), p, "ui_presence", store.Request{Agent: parts[1], Label: input.Label, Tone: input.Tone})
+			if err != nil {
+				writeError(w, err)
+			} else {
+				writeJSON(w, out)
+			}
+			return
 		case parts[0] == "accounts" && parts[2] == "access" && r.Method == http.MethodPut:
 			var input struct {
 				Revision int64  `json:"edit_revision"`

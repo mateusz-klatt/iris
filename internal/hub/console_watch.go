@@ -68,14 +68,30 @@ func (h *Hub) consoleWatch(w http.ResponseWriter, r *http.Request, p store.Princ
 	defer func() { cancel(); <-done }()
 	pings := time.NewTicker(h.pingInterval())
 	defer pings.Stop()
+	announced := false
+	var lastMail int64
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case admitted := <-frames:
-			raw, _ := json.Marshal(admitted)
-			if h.writeSocket(ctx, conn, raw) != nil {
-				return
+			// The first snapshot is only "changed". A later increase in the
+			// person's mail counter is its own frame, then the revision frame.
+			// Neither frame carries the counter's sibling field.
+			mail := admitted["person_mail"].(int64)
+			cursor := admitted["cursor"].(int64)
+			payloads := []map[string]any{}
+			if announced && mail != lastMail {
+				payloads = append(payloads, map[string]any{"cursor": mail, "kind": "person_mail"})
+			}
+			announced = true
+			lastMail = mail
+			payloads = append(payloads, map[string]any{"cursor": cursor, "kind": "changed"})
+			for _, payload := range payloads {
+				raw, _ := json.Marshal(payload)
+				if h.writeSocket(ctx, conn, raw) != nil {
+					return
+				}
 			}
 		case <-pings.C:
 			if !h.ping(ctx, conn) {

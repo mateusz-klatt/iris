@@ -66,7 +66,7 @@ type antigravityOptions struct {
 	waitDelay        time.Duration
 	now              func() time.Time
 	newSessions      func(string) *hook.Sessions
-	host             string
+	hostname         func() (string, error)
 	cwd              string
 	// recoveryInspect replaces process-bound recovery's proof read. Nil uses
 	// the production read. Primary's poll does not call it.
@@ -74,7 +74,6 @@ type antigravityOptions struct {
 }
 
 func defaultAntigravityOptions() antigravityOptions {
-	host, _ := os.Hostname()
 	cwd, _ := os.Getwd()
 	return antigravityOptions{
 		args:             os.Args[1:],
@@ -102,7 +101,7 @@ func defaultAntigravityOptions() antigravityOptions {
 		waitDelay:        time.Second,
 		now:              time.Now,
 		newSessions:      hook.NewSessions,
-		host:             host,
+		hostname:         os.Hostname,
 		cwd:              cwd,
 	}
 }
@@ -374,8 +373,8 @@ func runAntigravityChild(parentCtx context.Context, opts antigravityOptions, raw
 
 	hubClient := &hubclient.Client{Config: resolved}
 	sessions := opts.newSessions(resolved.TokenFile)
-	resolver := binding.NewAntigravityWake(hubClient, convID, proc.Ancestor{PID: agyPID, StartMS: agyStartMS, Name: "agy"})
-	resolver.Host, resolver.CWD = opts.host, opts.cwd
+	resolver := binding.NewAntigravityWake(hubClient, convID, proc.Ancestor{PID: agyPID, StartMS: agyStartMS, Name: "agy"}, opts.hostname)
+	resolver.CWD = opts.cwd
 	resolver.Recall = sessions.RecallBindingGeneration
 	resolver.Evidence = sessions
 	resolver.RecoveryInspect = opts.recoveryInspect

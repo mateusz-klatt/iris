@@ -57,7 +57,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -158,6 +158,16 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 				v, err = t.agents(r.RepositoryID)
 			}
 			out = map[string]any{"agents": v}
+		case "agent_presence":
+			out, err = t.setOwnPresence(r)
+		case "ui_presence":
+			if t.console == nil {
+				return fail("forbidden", "a console account session is required")
+			}
+			out, err = t.setConsolePresence(r)
+			if err == nil {
+				err = t.consoleAction(t.console.ID, "", operation)
+			}
 		case "events":
 			out, err = t.events(r)
 		case "contact":

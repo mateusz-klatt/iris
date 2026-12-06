@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Использовать репозиторий первого получателя",
     noAgentMatch: "Нет агентов, подходящих под эти фильтры.",
   },
+  presence: {
+    label: "Метка",
+    agentLabelPrefix: "метка агента:",
+    selfChosenLabel: "Метка, выбранная самим агентом",
+    tone: "Тон",
+    toneDefault: "Производный тон",
+    save: "Сохранить метку и тон",
+    saving: "Сохранение метки и тона…",
+    saved: "Метка и тон сохранены.",
+    error: "Не удалось сохранить метку и тон.",
+  },
+  arrival: {
+    one: "{{sender}} написал",
+    many: "{{sender}} написал, {{count}} новых",
+    open: "Открыть разговор",
+    unnamed: "Пришла новая почта",
+    unnamedMany: "{{count}} новых сообщений",
+  },
 } satisfies TranslationResource;
 
 export default translation;

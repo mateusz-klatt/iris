@@ -97,7 +97,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		"GET /v1/messages/{id}/status": "receipts",
 		"GET /v1/messages/history":     "history", "GET /v1/threads/{id}": "thread",
 		"GET /v1/messages/{id}/body": "read_message_body",
-		"GET /v1/agents":             "agents", "GET /v1/status": "status", "GET /v1/events": "events",
+		"GET /v1/agents":             "agents", "POST /v1/agents/presence": "agent_presence", "GET /v1/status": "status", "GET /v1/events": "events",
 		"GET /v1/hooks/seen":           "hooks_seen",
 		"GET /v1/deliveries/{id}/body": "read_body",
 		"PUT /v1/ui/doctor":            "ui_doctor_put",

@@ -50,6 +50,7 @@ type BundleHub struct {
 	Source           string `json:"source"`
 	Up               bool   `json:"up"`
 	TokenOK          bool   `json:"token_ok"`
+	TokenScope       string `json:"token_scope,omitempty"`
 	TokenUnchecked   bool   `json:"token_unchecked"`
 	TokenUnavailable bool   `json:"token_unavailable"`
 	Stored           bool   `json:"report_stored"`
@@ -84,6 +85,9 @@ func NewBundle(res Result, version string, now time.Time) Bundle {
 		Observations:             []BundleCount{},
 		CurrentDamagedEndMarkers: res.Report.CurrentDamagedEndMarkers,
 		EndMarkerScanIncomplete:  res.Report.EndMarkerScanIncomplete,
+	}
+	if scope := oneOf(string(res.TokenScope), string(TokenScopeBound), string(TokenScopeLegacy), string(TokenScopeRefused), string(TokenScopeUnverified), string(TokenScopeUnavailable)); scope != "other" {
+		b.Hub.TokenScope = scope
 	}
 	for _, c := range res.Report.Clients {
 		client := integrate.Canonical(c.Client)

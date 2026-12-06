@@ -42,7 +42,7 @@ func (p PinnedConfig) Load() (Resolved, string, error) {
 	if r.err == nil && filepath.Clean(r.TokenFile) != filepath.Clean(defaultToken) {
 		r.err = fmt.Errorf("read %s: token_file must stay at %s", r.ConfigFile, defaultToken)
 	}
-	return r, dir, r.err
+	return r, dir, r.ConfigErr()
 }
 
 // PinnedConfigDir returns the OS account's default Iris configuration directory

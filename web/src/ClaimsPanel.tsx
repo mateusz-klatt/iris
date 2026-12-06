@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Claim, Repository } from "./api";
 import { claimAutoScopeText, claimEffectiveText, claimLocation } from "./claimScope";
 import { second, timeLeft } from "./timeLeft";
+import { AgentName } from "./AgentName";
 import { consoleLabel } from "./consoleText";
 
 // The claims panel: every live claim, narrowed by repository, holder and path, each with the
@@ -142,7 +143,7 @@ export function ClaimsPanel({
                   <div>
                     <strong>{claim.path}</strong>
                     <small>
-                      {nameOf(claim.repository_id)} · {claim.holder} · {consoleLabel("claim", claim.kind, t)}
+                      {nameOf(claim.repository_id)} · <AgentName name={claim.holder} label={claim.holder_label} /> · {consoleLabel("claim", claim.kind, t)}
                       {` · ${claimLocation(claim, claims, t)} · ${claimEffectiveText(claim.effective_scope, t)}`}
                     </small>
                   </div>

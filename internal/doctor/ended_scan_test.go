@@ -59,6 +59,8 @@ func runEndedMarkerDoctorWithOptions(t *testing.T, layout integrate.Layout, opt 
 	var uploaded []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case tokenScopePath:
+			writeBoundScope(w)
 		case "/v1/status", "/v1/agents", "/v1/hooks/seen":
 			_, _ = io.WriteString(w, `{}`)
 		case "/v1/ui/doctor":

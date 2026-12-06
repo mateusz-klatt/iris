@@ -294,6 +294,24 @@ const translation = {
     automaticRepository: "Använd den första mottagarens arkiv",
     noAgentMatch: "Inga agenter matchar de här filtren.",
   },
+  presence: {
+    label: "Etikett",
+    agentLabelPrefix: "agentetikett:",
+    selfChosenLabel: "Agentens självvalda etikett",
+    tone: "Ton",
+    toneDefault: "Härledd ton",
+    save: "Spara etikett och ton",
+    saving: "Sparar etikett och ton…",
+    saved: "Etikett och ton sparades.",
+    error: "Etiketten och tonen kunde inte sparas.",
+  },
+  arrival: {
+    one: "{{sender}} skrev",
+    many: "{{sender}} skrev, {{count}} nya",
+    open: "Öppna samtalet",
+    unnamed: "Ny post har kommit",
+    unnamedMany: "{{count}} nya meddelanden",
+  },
 } satisfies TranslationResource;
 
 export default translation;

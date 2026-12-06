@@ -4,32 +4,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/mateusz-klatt/iris/internal/config"
 )
 
-// ValidHostID reports whether host can be enrolled for a host-bound credential.
-func ValidHostID(host string) bool { return validHostID(host) }
-
-func validHostID(host string) bool {
-	if len(host) == 0 || len(host) > 255 || !utf8.ValidString(host) {
-		return false
-	}
-	for _, r := range host {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' || r == ':' {
-			return false
-		}
-	}
-	// Reserved names use ASCII case matching. Other valid UTF-8 is exact.
-	if len(host) == utf8.RuneCountInString(host) {
-		switch strings.ToLower(host) {
-		case "operator", "unknown":
-			return false
-		}
-	}
-	return true
-}
+// ValidHostID reports whether host can be enrolled for a host-bound credential. The rule lives
+// in config, which the clients share (#548); restore-check calls it here (#584).
+func ValidHostID(host string) bool { return config.ValidHostID(host) }
 
 func bindingRefusal(reason, message string) error {
 	return &Error{Code: "unauthorized", Message: message, Details: map[string]any{"reason": reason}}
@@ -71,7 +52,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		selectsClient, actor = needsHost, r.ExecutionID
 	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release",
 		"delegate_invite", "delegate_accept", "delegate_release", "messages", "inbox", "inbox_receipt", "ack",
-		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims":
+		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims", "agent_presence":
 		actor = r.ExecutionID
 	default:
 		return fail("forbidden", "machine credentials do not authorize this operation")
@@ -94,7 +75,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 	}
 
 	if needsHost {
-		if r.MalformedHostEncoding || !validHostID(r.Host) {
+		if r.MalformedHostEncoding || !config.ValidHostID(r.Host) {
 			if t.boundHost != "" {
 				return fail("bad_request", invalidHostID)
 			}
@@ -144,7 +125,7 @@ func (t *transaction) activeTokenBinding(digest []byte) (hostTokenBinding, error
 	if err := t.row("SELECT name,host_id,observation_host_id FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&name, &host, &observation); err != nil {
 		return hostTokenBinding{}, absent(err, "unauthorized", invalidMachineToken)
 	}
-	if (host.Valid && !validHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
+	if (host.Valid && !config.ValidHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
 		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
 	return hostTokenBinding{name: name, host: host.String, observationHost: observation.String}, nil

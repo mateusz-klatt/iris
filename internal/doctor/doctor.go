@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -82,6 +83,8 @@ type Result struct {
 	Report    Report
 	HubUp     bool
 	TokenOK   bool
+	// TokenScope describes host authorization independently of legacy connectivity.
+	TokenScope TokenScope
 	// TokenUnchecked means the hub never judged the token, as opposed to rejecting it.
 	TokenUnchecked bool
 	// TokenUnavailable means no token could be read, so the hub never saw one.
@@ -120,6 +123,7 @@ type Result struct {
 	localMarkerDamage   string
 	currentMarkerDamage bool
 	markerScanNote      string
+	lastHostMismatchMS  int64
 }
 
 // Options configures one offline doctor run. RunLive is separate because it calls a model.
@@ -135,7 +139,7 @@ type Options struct {
 	Dir string
 	// Self is this doctor's own binary. Empty means the running executable.
 	Self string
-	// Host is this machine's name as its hooks give it to the hub. Empty means os.Hostname.
+	// Host replaces the OS hostname fallback when the profile has no logical host ID.
 	Host string
 	// Package-private seams let doctor tests exercise the scan budgets deterministically.
 	markerScanEntryLimit int
@@ -161,7 +165,9 @@ func (o Options) host() string {
 	if o.Host != "" {
 		return o.Host
 	}
-	host, _ := os.Hostname() // what iris hook sends; an error leaves "", and the hub then says nothing
+	// The machine name, which iris hook sends only when client.json names no host_id; a valid
+	// host_id takes precedence (EffectiveHost). An error leaves "", and the scope is not checked.
+	host, _ := os.Hostname()
 	return host
 }
 
@@ -201,7 +207,7 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		hubURL = opt.HubURL
 		source = "command line"
 	}
-	if err := resolved.ConfigErr(); err != nil {
+	if err := resolved.ConfigErr(); err != nil && !errors.Is(err, hubclient.ErrInvalidHostID) {
 		return Result{}, err
 	}
 	tokenFile := resolved.TokenFile
@@ -213,10 +219,14 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		fallbackTokenFile = defaultToken
 	}
 	token, tokenReadErr := readToken(tokenFile)
-	probe := probeHub(ctx, hubURL, token, tokenReadErr, opt.HTTP)
-	res := Result{tokenFile: tokenFile, fallbackTokenFile: fallbackTokenFile, HubURL: hubURL, HubSource: source, HubUp: probe.up, TokenOK: probe.tokenOK, TokenUnchecked: probe.unchecked, TokenUnavailable: probe.unavailable, TokenDetail: probe.tokenDetail, HubDetail: probe.detail, DatabaseBytes: probe.databaseBytes}
+	host, _ := resolved.EffectiveHost(func() (string, error) { return opt.host(), nil })
+	if !config.ValidHostID(host) {
+		host = ""
+	}
+	probe := probeHub(ctx, hubURL, token, host, tokenReadErr, opt.HTTP)
+	res := Result{tokenFile: tokenFile, fallbackTokenFile: fallbackTokenFile, HubURL: hubURL, HubSource: source, HubUp: probe.up, TokenOK: probe.tokenOK, TokenScope: probe.scope, TokenUnchecked: probe.unchecked, TokenUnavailable: probe.unavailable, TokenDetail: probe.tokenDetail, HubDetail: probe.detail, DatabaseBytes: probe.databaseBytes, lastHostMismatchMS: probe.lastMismatchMS}
 	res.Report.CheckedAt = opt.Now().UTC()
-	res.Report.Host = opt.host()
+	res.Report.Host = host
 	for _, c := range integrate.All() {
 		res.Report.Clients = append(res.Report.Clients, checkClient(ctx, opt, c))
 	}
@@ -244,7 +254,9 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	for i := range res.Report.Clients {
 		unusableHint(&res.Report.Clients[i], seen, opt.Now())
 	}
-	if probe.up && probe.tokenOK {
+	// A report names its host. Without a valid host ID there is none to name, so nothing is
+	// stored, even when an old hub's legacy check accepted the token (#597).
+	if probe.up && probe.tokenOK && res.Report.Host != "" {
 		if err := storeReport(ctx, hubURL, token, res.Report, opt.HTTP); err != nil {
 			res.StoreError = err.Error()
 		} else {
@@ -318,6 +330,26 @@ func (r Result) Format() string {
 		fmt.Fprintf(&b, " (%s)", r.TokenDetail)
 	}
 	b.WriteByte('\n')
+	if r.TokenScope != "" {
+		fmt.Fprintf(&b, "token scope: %s", r.TokenScope)
+		if r.Report.Host != "" {
+			fmt.Fprintf(&b, " (local host %q)", r.Report.Host)
+		}
+		b.WriteByte('\n')
+		switch r.TokenScope {
+		case TokenScopeLegacy:
+			b.WriteString("Ask the Iris owner for a token bound to this host before enforcement.\n")
+		case TokenScopeUnverified:
+			b.WriteString("Upgrade the hub to verify the credential's host scope.\n")
+		}
+		if r.lastHostMismatchMS > 0 {
+			kind := "observed"
+			if r.TokenScope == TokenScopeBound {
+				kind = "denied"
+			}
+			fmt.Fprintf(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
+		}
+	}
 	for _, c := range r.Report.Clients {
 		fmt.Fprintf(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
 		if c.Detail != "" {
@@ -893,9 +925,24 @@ func canaryPayload(client, cwd string) []byte {
 	}
 }
 
+// TokenScope is the result of checking a credential against the local host.
+type TokenScope string
+
+const (
+	TokenScopeBound       TokenScope = "bound"
+	TokenScopeLegacy      TokenScope = "legacy"
+	TokenScopeRefused     TokenScope = "refused"
+	TokenScopeUnverified  TokenScope = "unverified"
+	TokenScopeUnavailable TokenScope = "unavailable"
+)
+
+const tokenScopePath = "/v1/token-scope"
+
 // hubProbe is what one run learned about the hub and the token.
 type hubProbe struct {
 	up, tokenOK, unchecked, unavailable bool
+	scope                               TokenScope
+	lastMismatchMS                      int64
 	// databaseBytes is the hub database's size, which grows with mail (ADR 006).
 	databaseBytes       int64
 	detail, tokenDetail string
@@ -903,7 +950,7 @@ type hubProbe struct {
 
 // hubRequest sends one call. An empty token sends no credential; the status
 // probe uses that. A non-empty token is a bearer, and this is the only place
-// doctor attaches one: the agents probe, the stored report, last-hook times
+// doctor attaches one: the scope probe, the stored report, last-hook times
 // and the case warning. The target must pass
 // hubclient.ValidateURL first, the same rule as the probe (https, or http only
 // for the literal hosts 127.0.0.1 and ::1). Anything else is refused before
@@ -931,14 +978,17 @@ func hubRequest(ctx context.Context, method, target, token string, body io.Reade
 	return hubclient.NoRedirects(hc).Do(req)
 }
 
-func probeHub(ctx context.Context, base, token string, tokenErr error, hc *http.Client) hubProbe {
+func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc *http.Client) hubProbe {
+	probe := hubProbe{scope: TokenScopeUnavailable}
 	if err := hubclient.ValidateURL(base); err != nil {
-		return hubProbe{detail: err.Error()}
+		probe.detail = err.Error()
+		return probe
 	}
 	root := strings.TrimRight(base, "/")
 	res, err := hubRequest(ctx, http.MethodGet, root+"/v1/status", "", nil, hc)
 	if err != nil {
-		return hubProbe{detail: "hub unreachable"}
+		probe.detail = "hub unreachable"
+		return probe
 	}
 	var status struct {
 		DatabaseBytes int64 `json:"database_bytes"`
@@ -946,24 +996,100 @@ func probeHub(ctx context.Context, base, token string, tokenErr error, hc *http.
 	_ = json.NewDecoder(res.Body).Decode(&status) // an older hub does not say, which leaves 0
 	_ = res.Body.Close()
 	if res.StatusCode >= 500 {
-		return hubProbe{detail: "hub status " + res.Status}
+		probe.detail = fmt.Sprintf("hub status %d", res.StatusCode)
+		return probe
 	}
+	probe.up = true
 	if tokenErr != nil {
-		return hubProbe{up: true, unavailable: true, tokenDetail: tokenErr.Error()}
+		probe.unavailable, probe.tokenDetail = true, tokenErr.Error()
+		return probe
 	}
-	res, err = hubRequest(ctx, http.MethodGet, root+"/v1/agents", token, nil, hc)
+	// Without a valid host ID the scope is asked for with no host at all, so an invalid name never
+	// leaves this machine (#597). A current hub still judges the token (401) before it refuses
+	// the missing host (400), and a hub from before token scopes answers its unknown-route 404,
+	// after which the legacy check runs as it did before host IDs.
+	hostless := !config.ValidHostID(host)
+	if hostless {
+		host = ""
+	}
+	var hostRefused bool
+	probe.scope, probe.lastMismatchMS, hostRefused = probeTokenScope(ctx, root, token, host, hc)
+	switch {
+	case probe.scope == TokenScopeRefused:
+		probe.tokenDetail = "token was rejected. Ask the Iris owner for a token bound to this host"
+	case probe.scope == TokenScopeUnverified:
+		probe.tokenOK, probe.unchecked, probe.tokenDetail = probeLegacyToken(ctx, root, token, hc)
+	case !hostless && (probe.scope == TokenScopeBound || probe.scope == TokenScopeLegacy):
+		probe.tokenOK = true
+	case hostless && hostRefused:
+		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the hub accepted the token but its scope was not checked; set a valid host_id in client.json to the ID the token is bound to (docs/deploy.md), or ask the Iris owner to enroll this host"
+	default:
+		// Includes a hub that claims a scope for no host: no host, no scope.
+		probe.scope = TokenScopeUnavailable
+		probe.unchecked, probe.tokenDetail = true, "token scope check failed"
+	}
+	if probe.tokenOK {
+		probe.databaseBytes = status.DatabaseBytes
+	}
+	return probe
+}
+
+// probeTokenScope asks the hub for the token's scope on host. An empty host sends no host
+// parameter. hostRefused is a current hub's 400 bad_request, which is how it refuses that.
+func probeTokenScope(ctx context.Context, root, token, host string, hc *http.Client) (scope TokenScope, lastMismatchMS int64, hostRefused bool) {
+	target := root + tokenScopePath
+	if host != "" {
+		target += "?" + url.Values{"host": {host}}.Encode()
+	}
+	res, err := hubRequest(ctx, http.MethodGet, target, token, nil, hc)
 	if err != nil {
-		return hubProbe{up: true, unchecked: true, tokenDetail: "token check failed"}
+		return TokenScopeUnavailable, 0, false
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusUnauthorized {
+		return TokenScopeRefused, 0, false
+	}
+	const maxScopeReplyBytes = 4096
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxScopeReplyBytes+1))
+	if err != nil || len(raw) > maxScopeReplyBytes {
+		return TokenScopeUnavailable, 0, false
+	}
+	var reply struct {
+		Scope          TokenScope `json:"scope"`
+		LastMismatchMS int64      `json:"last_mismatch_ms"`
+		Error          struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return TokenScopeUnavailable, 0, false
+	}
+	if res.StatusCode == http.StatusOK && reply.Error.Code == "" && reply.Error.Message == "" &&
+		(reply.Scope == TokenScopeBound || reply.Scope == TokenScopeLegacy) {
+		return reply.Scope, reply.LastMismatchMS, false
+	}
+	if res.StatusCode == http.StatusNotFound && reply.Scope == "" &&
+		reply.Error.Code == "not_found" && reply.Error.Message == "unknown API route" {
+		return TokenScopeUnverified, 0, false
+	}
+	return TokenScopeUnavailable, 0, res.StatusCode == http.StatusBadRequest && reply.Error.Code == "bad_request"
+}
+
+func probeLegacyToken(ctx context.Context, root, token string, hc *http.Client) (ok, unchecked bool, detail string) {
+	res, err := hubRequest(ctx, http.MethodGet, root+"/v1/agents", token, nil, hc)
+	if err != nil {
+		return false, true, "legacy token check failed"
 	}
 	_, _ = io.Copy(io.Discard, res.Body)
 	_ = res.Body.Close()
 	switch {
 	case res.StatusCode == http.StatusUnauthorized:
-		return hubProbe{up: true, tokenDetail: "token was rejected"}
-	case res.StatusCode >= 500:
-		return hubProbe{up: true, unchecked: true, tokenDetail: "token check failed: hub status " + res.Status}
+		return false, false, "token was rejected"
+	case res.StatusCode < 200 || res.StatusCode >= 300:
+		return false, true, fmt.Sprintf("legacy token check failed: hub status %d", res.StatusCode)
 	}
-	return hubProbe{up: true, tokenOK: true, databaseBytes: status.DatabaseBytes}
+	return true, false, ""
 }
 
 func putReport(ctx context.Context, base, token string, report Report, hc *http.Client) error {
