@@ -61,6 +61,63 @@ func TestConfigPrecedence(t *testing.T) {
 	}
 }
 
+func TestConfigFlagOverridesBeatEnvironmentAndConfigFile(t *testing.T) {
+	envDir := t.TempDir()
+	envToken := filepath.Join(envDir, "env.token")
+	flagDir := t.TempDir()
+	flagToken := filepath.Join(flagDir, "flag.token")
+	if err := os.WriteFile(flagToken, []byte("flag-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteConfig(filepath.Join(flagDir, "client.json"), FileConfig{
+		Hub:       "https://file.example",
+		TokenFile: "other.token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Clear user config env vars to confirm explicit token overrides never need UserConfigDir.
+	for _, key := range []string{"HOME", "USERPROFILE", "AppData", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, "")
+	}
+	env := map[string]string{
+		"IRIS_HUB_URL":    "https://env.example",
+		"IRIS_TOKEN_FILE": envToken,
+	}
+	e := EnvConfig{
+		Getenv:        func(k string) string { return env[k] },
+		FlagHubURL:    "  https://flag.example  ",
+		FlagTokenFile: "  " + flagToken + "  ",
+	}
+	r := e.Load()
+	if r.ConfigErr() != nil {
+		t.Fatalf("ConfigErr() = %v", r.ConfigErr())
+	}
+	if r.HubURL() != "https://flag.example" || r.Source != "flag (--hub-url)" {
+		t.Fatalf("URL=%q Source=%q", r.HubURL(), r.Source)
+	}
+	if r.TokenFile != flagToken || r.ConfigFile != filepath.Join(flagDir, "client.json") {
+		t.Fatalf("TokenFile=%q ConfigFile=%q", r.TokenFile, r.ConfigFile)
+	}
+	if tok, err := r.Token(); err != nil || tok != "flag-secret" {
+		t.Fatalf("Token() = (%q, %v)", tok, err)
+	}
+	if got, fromEnv, err := e.BaseTokenPath(); err != nil || !fromEnv || got != flagToken {
+		t.Fatalf("BaseTokenPath() = (%q, %v, %v)", got, fromEnv, err)
+	}
+	if got, err := e.TokenPath(); err != nil || got != flagToken {
+		t.Fatalf("TokenPath() = (%q, %v)", got, err)
+	}
+	if got, err := e.BoundedTokenPath(15*time.Millisecond, nil); err != nil || got != flagToken {
+		t.Fatalf("BoundedTokenPath() = (%q, %v)", got, err)
+	}
+	// Without flags, the environment overrides still win over client.json.
+	envOnly := EnvConfig{Getenv: func(k string) string { return env[k] }}
+	er := envOnly.Load()
+	if er.HubURL() != "https://env.example" || er.Source != "environment (IRIS_HUB_URL)" || er.TokenFile != envToken {
+		t.Fatalf("env-only Load() = %+v", er)
+	}
+}
+
 func TestConfigErrReportsWhatTokenPathTolerates(t *testing.T) {
 	dir := t.TempDir()
 	token := filepath.Join(dir, "hub.token")

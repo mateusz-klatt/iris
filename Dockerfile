@@ -12,6 +12,12 @@ ENV TMPDIR=/data
 USER 65532:65532
 VOLUME ["/data"]
 EXPOSE 7878
+# Migrations and startup expiry run before iris serve binds 127.0.0.1:7878; once listening,
+# GET /v1/status answers 200 {"status":"ok"} without a token or DB query, including during the
+# 120s recovery window. 150s covers startup migrations and that window. Non-default --listen
+# or TLS setups must override HEALTHCHECK CMD with a matching --url.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=150s --retries=3 \
+  CMD ["/iris", "healthcheck", "--url", "http://127.0.0.1:7878/v1/status"]
 ENTRYPOINT ["/iris"]
 # D1 requires TLS flags before listening beyond loopback.
 CMD ["serve", "--db", "/data/iris.db", "--token-file", "/data/hub.token"]

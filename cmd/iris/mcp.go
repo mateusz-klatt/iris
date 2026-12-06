@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,22 +28,35 @@ var newMCPWakeWorker = func(resolver *binding.Resolver, sessions *hook.Sessions,
 	return wake.New(resolver, sessions, version, observe)
 }
 
+const mcpUsage = "usage: iris mcp --client <client> [--hub-url url] [--token-file path] [--wake=true|false]"
+
 func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	client := fs.String("client", "", "agent client")
 	wakeFlag := fs.Bool("wake", false, "wake this native session when attention is pending (default for Codex; --wake=false disables; accepted and ignored for Kimi, which a one-shot watcher wakes)")
+	hubURL := fs.String("hub-url", "", "hub base URL (overrides IRIS_HUB_URL and client.json for this MCP process)")
+	tokenFile := fs.String("token-file", "", "bearer token file (overrides IRIS_TOKEN_FILE and client.json for this MCP process)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *client == "" || fs.NArg() != 0 {
-		return errors.New("usage: iris mcp --client <client> [--wake=true|false]")
+		return errors.New(mcpUsage)
 	}
 	wakeEnabled := *client == "codex"
+	badOverride := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "wake" {
+		switch f.Name {
+		case "wake":
 			wakeEnabled = *wakeFlag
+		case "hub-url", "token-file":
+			if strings.TrimSpace(f.Value.String()) == "" {
+				badOverride = true
+			}
 		}
 	})
+	if badOverride {
+		return errors.New(mcpUsage)
+	}
 	if wakeEnabled && *client != "codex" && *client != "kimi" {
 		return errors.New("--wake requires --client codex or kimi")
 	}
@@ -60,7 +74,10 @@ func runMCP(args []string) error {
 	}
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait(); parent.Close() }()
-	config := hubclient.NewConfig()
+	config := (hubclient.EnvConfig{
+		FlagHubURL:    *hubURL,
+		FlagTokenFile: *tokenFile,
+	}).Load()
 	resolver := binding.New(&hubclient.Client{Config: config}, *client)
 	resolver.Ancestor = mcpAncestor(*client)
 	resolver.SuccessionEnabled = config.SuccessionEnabledContext

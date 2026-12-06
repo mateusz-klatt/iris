@@ -1451,10 +1451,16 @@ Copilot installations need `iris integrate <client>` again before starting a new
   [Cursor MCP configuration](https://cursor.com/docs/mcp#config-interpolation)
 - Copilot forwards `${IRIS_EPHEMERAL:-0}` in its MCP `env` map, defaulting to `0` when the variable
   is absent or empty. [Copilot CLI MCP configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#local-server-configuration-fields)
-- Claude Code, Grok and Antigravity use their inherited environment.
+- Claude Code and Antigravity use their inherited environment.
   [Claude Code measurements](research/clients/claude-code.md),
-  [Grok measurements](research/clients/grok.md),
   [Antigravity measurements](research/clients/antigravity.md)
+- Grok 1.0.x uses its inherited environment ([Grok measurements](research/clients/grok.md)).
+  Unified Grok Build 2.0.13 launches stdio MCP servers from its per-session daemon with a
+  scrubbed environment (no `GROK_SESSION_ID` and no `IRIS_*`), while hooks still receive the
+  full environment ([ADR 042](adr/042-unified-grok-build-cursor-cli.md)). `iris mcp` accepts
+  `--hub-url <url>` and `--token-file <path>`, which override `IRIS_HUB_URL`, `IRIS_TOKEN_FILE`
+  and `client.json` in that precedence order (`flag (--hub-url)`). Those flags apply only to
+  that MCP process; hooks and `iris watch` still read the environment or `client.json`.
 - Kimi uses the inherited environment for local stdio servers, including the Iris integration.
   [Kimi stdio implementation](https://github.com/MoonshotAI/kimi-code/blob/main/packages/agent-core-v2/src/mcpCore/client-stdio.ts)
 
