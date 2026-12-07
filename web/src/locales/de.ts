@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Still",
+    about: "Was der Stille-Hinweis zählt",
     off: "Stille-Hinweis aus. Zum Einschalten klicken.",
     on: "Stille-Hinweis an. Zum Ausschalten klicken.",
     minutes: "Minuten, die ein aktiver Agent still sein darf, bevor der Hinweis kommt",

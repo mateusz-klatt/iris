@@ -731,6 +731,9 @@
 }
 
 @media (min-width: 1101px) {
+  /* Two rows: the top bar, then the workspace. The skip link is fixed, so it
+     is not a grid item. Another child between the bar and the workspace takes
+     the 36rem row and leaves that much empty space above the mailbox. */
   .operator-console:has(.console-content[data-view="messages"]) {
     display: grid;
     height: 100dvh;

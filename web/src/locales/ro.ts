@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Liniște",
+    about: "Ce numără alerta de liniște",
     off: "Alerta de liniște este oprită. Faceți clic pentru a o porni.",
     on: "Alerta de liniște este pornită. Faceți clic pentru a o opri.",
     minutes: "Minute în care un agent activ poate tăcea înainte de alertă",

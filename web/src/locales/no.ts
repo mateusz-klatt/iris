@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Stille",
+    about: "Hva stillhetsvarslet teller",
     off: "Stillhetsvarsel av. Klikk for å slå det på.",
     on: "Stillhetsvarsel på. Klikk for å slå det av.",
     minutes: "Minutter en aktiv agent kan være stille før varselet",

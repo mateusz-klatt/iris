@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Tylu",
+    about: "Ką skaičiuoja tylos įspėjimas",
     off: "Tylos įspėjimas išjungtas. Spustelėkite, kad įjungtumėte.",
     on: "Tylos įspėjimas įjungtas. Spustelėkite, kad išjungtumėte.",
     minutes: "Minutės, kurias aktyvus agentas gali tylėti prieš įspėjimą",

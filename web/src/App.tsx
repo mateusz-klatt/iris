@@ -438,6 +438,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const silenceHelpId = useId();
   const [inboxSound, setInboxSound] = useState<SoundMode>("off");
   const [silenceOn, setSilenceOn] = useState(false);
+  const [silenceHelpOpen, setSilenceHelpOpen] = useState(false);
   const [silenceMinutesValue, setSilenceMinutesValue] = useState(defaultSilenceMinutes);
   const [silenceMinutesDraft, setSilenceMinutesDraft] = useState(String(defaultSilenceMinutes));
   const [quiet, setQuiet] = useState<QuietAgent[]>([]);
@@ -1758,9 +1759,37 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               <span aria-hidden="true">{t("silence.unit")}</span>
             </label>
           ) : null}
+          <div
+            className="silence-help"
+            onBlur={() => setSilenceHelpOpen(false)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") {
+                return;
+              }
+              event.preventDefault();
+              setSilenceHelpOpen(false);
+            }}
+          >
+            <button
+              type="button"
+              className="silence-help-trigger"
+              aria-expanded={silenceHelpOpen}
+              aria-controls={silenceHelpId}
+              aria-label={t("silence.about")}
+              onClick={() => setSilenceHelpOpen((open) => !open)}
+            >
+              <span aria-hidden="true">?</span>
+            </button>
+            <p
+              id={silenceHelpId}
+              className={silenceHelpOpen ? "silence-limit" : "sr-only"}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {t("silence.limit")}
+            </p>
+          </div>
         </div>
       </header>
-      <p id={silenceHelpId} className="silence-limit">{t("silence.limit")}</p>
       <div className="console-workspace">
         {phase === "ready" && overview !== null ? (
           <aside className="console-sidebar">

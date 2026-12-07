@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "安靜",
+    about: "安靜提醒會計入什麼",
     off: "安靜提醒已關閉。點擊開啟。",
     on: "安靜提醒已開啟。點擊關閉。",
     minutes: "活躍代理在提醒前可以安靜的分鐘數",

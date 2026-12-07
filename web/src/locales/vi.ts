@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Im",
+    about: "Cảnh báo im lặng tính những gì",
     off: "Cảnh báo im lặng đang tắt. Nhấp để bật.",
     on: "Cảnh báo im lặng đang bật. Nhấp để tắt.",
     minutes: "Số phút một tác nhân đang hoạt động được im trước khi cảnh báo",

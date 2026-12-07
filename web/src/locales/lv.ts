@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Klusums",
+    about: "Ko skaita klusuma brīdinājums",
     off: "Klusuma brīdinājums ir izslēgts. Noklikšķiniet, lai ieslēgtu.",
     on: "Klusuma brīdinājums ir ieslēgts. Noklikšķiniet, lai izslēgtu.",
     minutes: "Minūtes, ko aktīvs aģents drīkst klusēt pirms brīdinājuma",

@@ -34,6 +34,54 @@ afterEach(() => {
 });
 
 describe("an alert when an active agent has been quiet", () => {
+  it("keeps the limit in the top bar until the disclosure is opened", async () => {
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    const off = await screen.findByRole("button", { name: "Silence alert off. Click to turn it on." });
+    const about = screen.getByRole("button", { name: "What the silence alert counts" });
+    const help = document.getElementById(off.getAttribute("aria-describedby") ?? "");
+    const header = document.querySelector("header.topbar");
+    expect(help).not.toBeNull();
+    expect(header?.nextElementSibling).toHaveClass("console-workspace");
+    expect(header?.contains(help)).toBe(true);
+    expect(help).toHaveClass("sr-only");
+    expect(help).toHaveTextContent(/advice, not a health check/);
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    expect(about).toHaveAttribute("aria-controls", help?.id);
+
+    about.focus();
+    await user.keyboard("x");
+    expect(about).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(about);
+    expect(about).toHaveAttribute("aria-expanded", "true");
+    expect(help).toHaveClass("silence-limit");
+    expect(help).not.toHaveClass("sr-only");
+    expect(header?.nextElementSibling).toHaveClass("console-workspace");
+
+    await user.click(help!);
+    expect(about).toHaveAttribute("aria-expanded", "true");
+    await user.click(about);
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    expect(help).toHaveClass("sr-only");
+
+    await user.click(about);
+    await user.keyboard("{Escape}");
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    expect(help).toHaveClass("sr-only");
+    expect(header?.nextElementSibling).toHaveClass("console-workspace");
+
+    await user.click(about);
+    await user.tab();
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    expect(help).toHaveClass("sr-only");
+
+    await user.click(off);
+    const minutes = await screen.findByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" });
+    expect(minutes).toHaveAttribute("aria-describedby", help?.id);
+    expect(header?.nextElementSibling).toHaveClass("console-workspace");
+  });
+
   it("shows the limit, then names a quiet agent once and plays that agent's tone", async () => {
     window.localStorage.setItem(soundPreferenceKey, "mine");
     const play = vi.spyOn(sounds, "playNotificationTone");
