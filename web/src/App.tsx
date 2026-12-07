@@ -1175,8 +1175,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     runRefresh(false, false);
     // person_mail refetches immediately, including while hidden. A visible_mail
     // frame in that same burst must not start a second overview. visible_mail
-    // itself refetches only while every-message sound is on, and then on the
-    // same terms as changed: not while hidden, and not inside the gap.
+    // itself refetches only while every-message sound is on. It does not start
+    // the refresh gap, and it waits when a refresh is already inside that gap
+    // or the tab is hidden.
     let mailOverviewAt = 0;
     const stop = connect((frame: WatchFrame) => {
       if (frame.kind === "person_mail") {
@@ -1201,7 +1202,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           scheduleCooldown();
           return;
         }
-        lastScheduledStarted = Date.now();
+        // The hub sends changed immediately after this frame. That frame
+        // refreshes the thread list and the fleet. Starting the gap here
+        // would postpone it by the refresh interval. This refetch is only
+        // so every-message sound can hear the new mail.
         void reloadOverview();
         return;
       }
@@ -1467,7 +1471,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const toggleSound = () => {
     const previous = inboxSoundRef.current;
     const next = cycleSoundMode(previous);
-    if (previous === "all" || next === "off") {
+    // Off is only reached by leaving every-message sound, so that is the
+    // step that can still have a tone waiting.
+    if (previous === "all") {
       clearToneTimers();
     }
     // Entering every-message sound takes the next overview as the baseline,

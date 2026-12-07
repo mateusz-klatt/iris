@@ -421,24 +421,60 @@ describe("a tone for every visible message", () => {
     expect(fetches).toBe(seen + 1);
   });
 
-  it("waits out the gap before a second visible-mail refetch", async () => {
+  it("does not refetch visible mail again while a refresh is still inside the gap", async () => {
     window.localStorage.setItem(soundPreferenceKey, "all");
     let fetches = 0;
     server.use(http.get("*/v1/ui/overview", () => {
       fetches += 1;
-      return HttpResponse.json(sessionOverview);
+      return HttpResponse.json({
+        ...sessionOverview,
+        repositories: [{ id: "rp_iris", name: fetches === 1 ? "iris" : "iris-refreshed", aliases: ["iris-wt"] }],
+      });
     }));
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     const view = render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    act(() => onFrame?.({ cursor: 1, kind: "changed" }));
+    expect(await screen.findByRole("option", { name: "iris-refreshed · rp_iris" })).toBeVisible();
     const seen = fetches;
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
-    await waitFor(() => expect(fetches).toBe(seen + 1));
-    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(fetches).toBe(seen + 1);
+    expect(fetches).toBe(seen);
+    view.unmount();
+  });
+
+  it("refreshes the thread list when visible mail is followed by changed, without waiting out the gap", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    let threadLists = 0;
+    server.use(http.get("*/v1/ui/threads", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname !== "/v1/ui/threads") {
+        return undefined;
+      }
+      threadLists += 1;
+      return HttpResponse.json({
+        threads: [{
+          id: "ms_root",
+          subject: threadLists === 1 ? "Rollout check" : "Fresh thread",
+          participants: ["claude-host", "human"],
+          count: 1,
+          last_at: "2026-11-06T10:05:00Z",
+          unread: 1,
+        }],
+      });
+    }));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    const view = render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+    const seen = threadLists;
+    act(() => {
+      onFrame?.({ cursor: 2, kind: "visible_mail" });
+      onFrame?.({ cursor: 3, kind: "changed" });
+    });
+    expect(await screen.findByRole("button", { name: /Fresh thread/ })).toBeVisible();
+    expect(threadLists).toBe(seen + 1);
     view.unmount();
   });
 
