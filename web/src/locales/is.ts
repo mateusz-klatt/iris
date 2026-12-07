@@ -320,7 +320,7 @@ const translation = {
     minutes: "Mínútur sem virkur fulltrúi má vera þögull áður en viðvörun kemur",
     unit: "mín",
     quiet: "{{sender}} hefur verið þögull í {{minutes}} mín",
-    limit: "Þessi viðvörun mælir tengd verkfæraköll og póst sem berst til miðjunnar. Hjartsláttur eða vaktarmælir telst ekki vinna. Virkt setu sem hefur hvorugt enn er sleppt af listanum þar til annað sést. Fastur fulltrúi sem tengingar hans skjóta enn virðist lifandi. Falin flipi athugar um það bil einu sinni á mínútu og vafrinn getur seinkað þeirri athugun. Þetta er ráð, ekki heilbrigðiseftirlit.",
+    limit: "Aðeins sumir atburðir berast til miðjunnar: upphaf og endir setu, ræsing undirfulltrúa, kvaðning frá Claude, Codex, Copilot, Kimi eða Antigravity, krókur Antigravity fyrir kall á líkan, stopp Cursor, breyting áður en hún keyrir, og touch eða reconcile. Póstur sem fulltrúinn sendi telst líka. Stöðvun undirfulltrúa telst ekki, og ekki heldur lestur, leit og keyrsla skipana. Fulltrúi sem les, rannsakar eða keyrir skipanir án þess að breyta eða senda póst virðist þögull, og fastur fulltrúi getur virst upptekinn. Hjartsláttur eða vaktarmælir telst ekki. Virkt setu þar sem ekkert af þessu hefur enn sést er sleppt af listanum þar til eitt sést. Falin flipi athugar um það bil einu sinni á mínútu og vafrinn getur seinkað þeirri athugun. Þetta er ráð, ekki heilbrigðiseftirlit.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutes qu'un agent actif peut rester silencieux avant l'alerte",
     unit: "min",
     quiet: "{{sender}} est silencieux depuis {{minutes}} min",
-    limit: "Cette alerte mesure les appels d'outils reliés et le courrier qui atteignent le concentrateur. Un battement ou un moniteur d'observation ne compte pas comme du travail. Une session active qui n'a encore ni l'un ni l'autre reste hors de la liste jusqu'à ce que l'un soit observé. Un agent bloqué dont les relais se déclenchent encore semble vivant. Un onglet masqué vérifie environ une fois par minute, et le navigateur peut retarder cette vérification. C'est un avis, pas un contrôle de santé.",
+    limit: "Seuls certains événements atteignent le concentrateur : le début et la fin d'une session, le démarrage d'un sous-agent, une invite de Claude, Codex, Copilot, Kimi ou Antigravity, le crochet d'Antigravity avant un appel au modèle, l'arrêt de Cursor, une modification avant qu'elle ne s'exécute, et touch ou reconcile. Le courrier envoyé par l'agent compte aussi. L'arrêt d'un sous-agent ne compte pas, ni la lecture, la recherche et l'exécution de commandes. Un agent qui lit, cherche ou lance des commandes sans modifier ni envoyer de courrier semble silencieux, et un agent bloqué peut sembler occupé. Un battement ou un moniteur d'observation ne compte pas. Une session active où rien de tout cela n'a encore été observé reste hors de la liste jusqu'à ce que l'un le soit. Un onglet masqué vérifie environ une fois par minute, et le navigateur peut retarder cette vérification. C'est un avis, pas un contrôle de santé.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutos que um agente ativo pode ficar em silêncio antes do alerta",
     unit: "min",
     quiet: "{{sender}} está em silêncio há {{minutes}} min",
-    limit: "Este alerta mede as chamadas de ferramentas ligadas e o correio que chegam ao concentrador. Um batimento ou um monitor de observação não contam como trabalho. Uma sessão ativa que ainda não tem nenhum dos dois fica fora da lista até que um seja observado. Um agente preso cujas ligações ainda disparam parece vivo. Um separador oculto verifica cerca de uma vez por minuto, e o navegador pode atrasar essa verificação. É um aviso, não uma verificação de saúde.",
+    limit: "Só alguns acontecimentos chegam ao concentrador: o início e o fim de uma sessão, o arranque de um subagente, um pedido de Claude, Codex, Copilot, Kimi ou Antigravity, o gancho do Antigravity antes de uma chamada ao modelo, a paragem do Cursor, uma edição antes de ser executada, e touch ou reconcile. O correio que o agente enviou também conta. A paragem de um subagente não conta, nem a leitura, a pesquisa e a execução de comandos. Um agente que lê, pesquisa ou executa comandos sem editar nem enviar correio parece em silêncio, e um agente preso pode parecer ocupado. Um batimento ou um monitor de observação não contam. Uma sessão ativa em que nada disto foi ainda observado fica fora da lista até que um seja observado. Um separador oculto verifica cerca de uma vez por minuto, e o navegador pode atrasar essa verificação. É um aviso, não uma verificação de saúde.",
   },
 } satisfies TranslationResource;
 

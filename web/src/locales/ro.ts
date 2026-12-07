@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minute în care un agent activ poate tăcea înainte de alertă",
     unit: "min",
     quiet: "{{sender}} tace de {{minutes}} min",
-    limit: "Această alertă măsoară apelurile de unelte conectate și poșta care ajung la hub. O bătaie de inimă sau un monitor de urmărire nu contează ca muncă. O sesiune activă care nu are încă niciuna rămâne în afara listei până când una este observată. Un agent blocat ale cărui conexiuni încă se declanșează pare viu. O filă ascunsă verifică cam o dată pe minut, iar browserul poate întârzia acea verificare. Este un sfat, nu o verificare a stării.",
+    limit: "Doar unele evenimente ajung la hub: începutul și sfârșitul unei sesiuni, pornirea unui subagent, un îndemn de la Claude, Codex, Copilot, Kimi sau Antigravity, cârligul Antigravity înainte de un apel către model, oprirea Cursor, o editare înainte să ruleze, și touch sau reconcile. Poșta trimisă de agent contează și ea. Oprirea unui subagent nu contează, nici citirea, căutarea și rularea comenzilor. Un agent care citește, cercetează sau rulează comenzi fără să editeze și fără să trimită poștă pare tăcut, iar un agent blocat poate părea ocupat. O bătaie de inimă sau un monitor de urmărire nu contează. O sesiune activă în care niciunul dintre acestea nu a fost încă observat rămâne în afara listei până când unul este observat. O filă ascunsă verifică cam o dată pe minut, iar browserul poate întârzia acea verificare. Este un sfat, nu o verificare a stării.",
   },
 } satisfies TranslationResource;
 

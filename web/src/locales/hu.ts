@@ -320,7 +320,7 @@ const translation = {
     minutes: "Perc, ameddig egy aktív ügynök csendben lehet a riasztás előtt",
     unit: "perc",
     quiet: "{{sender}} {{minutes}} perce csendben van",
-    limit: "Ez a riasztás a központhoz érkező kapcsolt eszközhívásokat és a levelet méri. A szívverés és a figyelő monitor nem számít munkának. Az aktív munkamenet, amelynél még egyik sem volt megfigyelhető, a lista mellett marad, amíg az egyiket meg nem figyelik. A beragadt ügynök, amelynek kapcsolatai továbbra is jeleznek, élőnek tűnik. A rejtett lap körülbelül percenként egyszer ellenőriz, és a böngésző késleltetheti ezt az ellenőrzést. Ez tanács, nem állapotellenőrzés.",
+    limit: "Csak egyes események érik el a központot: a munkamenet kezdete és vége, egy alügynök indulása, felszólítás a Claude-tól, a Codextől, a Copilottól, a Kimitől vagy az Antigravitytől, az Antigravity kampója egy modellhívás előtt, a Cursor stopja, egy szerkesztés a végrehajtása előtt, valamint a touch vagy a reconcile. Az ügynök által küldött levél is számít. Egy alügynök leállása nem számít, és az olvasás, a keresés és a parancsok futtatása sem. Az az ügynök, amely olvas, kutat vagy parancsokat futtat anélkül, hogy szerkesztene vagy levelet küldene, csendesnek tűnik, a beragadt ügynök pedig elfoglaltnak tűnhet. A szívverés és a figyelő monitor nem számít. Az aktív munkamenet, amelynél ezek közül még egyik sem volt megfigyelhető, a lista mellett marad, amíg az egyiket meg nem figyelik. A rejtett lap körülbelül percenként egyszer ellenőriz, és a böngésző késleltetheti ezt az ellenőrzést. Ez tanács, nem állapotellenőrzés.",
   },
 } satisfies TranslationResource;
 

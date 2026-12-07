@@ -33,14 +33,19 @@ sender's tone. One sender is heard at most once every five seconds, and two tone
 least 400 milliseconds apart. Nothing in a message chooses the sound.
 
 Quiet is a separate switch, also off until you turn it on, with a threshold in minutes
-(30 if you have not set one). It says when an active agent's last hooked tool call and
-last sent message are both at least that old. A heartbeat or a watch monitor does not
-count. An active session that has not hooked and has not sent mail yet stays off the
-list until one of those is observed. With sound on it plays that agent's tone once for
-that stretch, with the same gap as a message tone. It clears when the agent is heard
-from again. An ended or offline agent is never listed. A hidden tab checks about once
-a minute, and the browser may delay that check. A hung agent whose hooks still fire
-looks alive. It is advice, not a health check.
+(30 if you have not set one). It says when an active agent's newest hub contact and
+last sent message are both at least that old. A hook moves that contact only when it
+reaches the hub: session start and end, a subagent starting, a prompt from Claude,
+Codex, Copilot, Kimi or Antigravity, Antigravity's hook before a model call, Cursor's
+stop, or an edit before it runs. Touch and reconcile do too. A subagent stopping does
+not, and reading, searching and running commands do not. A heartbeat or a watch
+monitor does not count. An active session with none of these yet, and no mail sent,
+stays off the list until one is observed. With sound on it plays that agent's tone
+once for that stretch, with the same gap as a message tone. It clears when the agent
+is heard from again. An ended or offline agent is never listed. A hidden tab checks
+about once a minute, and the browser may delay that check. An agent that reads,
+researches or runs commands without editing or sending mail looks silent, and a hung
+agent can look busy. It is advice, not a health check.
 
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuten dat een actieve agent stil mag zijn vóór de melding",
     unit: "min",
     quiet: "{{sender}} is al {{minutes}} min stil",
-    limit: "Deze melding meet gekoppelde toolaanroepen en post die de hub bereiken. Een hartslag of een volgmonitor telt niet als werk. Een actieve sessie die nog geen van beide heeft, blijft van de lijst af tot er een is waargenomen. Een vastgelopen agent waarvan de koppelingen nog afgaan lijkt levend. Een verborgen tabblad controleert ongeveer eens per minuut, en de browser kan die controle vertragen. Dit is een advies, geen gezondheidscontrole.",
+    limit: "Alleen sommige gebeurtenissen bereiken de hub: begin en einde van een sessie, de start van een subagent, een prompt van Claude, Codex, Copilot, Kimi of Antigravity, de haak van Antigravity vóór een modelaanroep, de stop van Cursor, een bewerking voordat die wordt uitgevoerd, en touch of reconcile. Post die de agent verstuurde telt ook. Het stoppen van een subagent telt niet, en lezen, zoeken en opdrachten uitvoeren ook niet. Een agent die leest, onderzoekt of opdrachten uitvoert zonder te bewerken of post te sturen lijkt stil, en een vastgelopen agent kan bezig lijken. Een hartslag of een volgmonitor telt niet. Een actieve sessie waarin nog niets hiervan is waargenomen blijft van de lijst af tot er een is waargenomen. Een verborgen tabblad controleert ongeveer eens per minuut, en de browser kan die controle vertragen. Dit is een advies, geen gezondheidscontrole.",
   },
 } satisfies TranslationResource;
 

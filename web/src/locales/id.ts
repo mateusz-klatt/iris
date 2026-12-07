@@ -320,7 +320,7 @@ const translation = {
     minutes: "Menit yang boleh dilewati agen aktif sebelum peringatan",
     unit: "mnt",
     quiet: "{{sender}} telah hening selama {{minutes}} mnt",
-    limit: "Peringatan ini mengukur panggilan alat yang terhubung dan surat yang sampai ke hub. Detak jantung atau pemantau pengawasan tidak dihitung sebagai kerja. Sesi aktif yang belum punya salah satunya tetap di luar daftar sampai salah satu teramati. Agen yang macet tetapi kaitnya masih menyala tampak hidup. Tab tersembunyi memeriksa kira-kira sekali semenit, dan peramban dapat menunda pemeriksaan itu. Ini nasihat, bukan pemeriksaan kesehatan.",
+    limit: "Hanya sebagian peristiwa yang sampai ke hub: awal dan akhir sesi, mulai subagen, prompt dari Claude, Codex, Copilot, Kimi, atau Antigravity, kait Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum dijalankan, serta touch atau reconcile. Surat yang dikirim agen juga dihitung. Berhentinya subagen tidak dihitung, begitu pula membaca, mencari, dan menjalankan perintah. Agen yang membaca, meneliti, atau menjalankan perintah tanpa menyunting atau mengirim surat tampak diam, dan agen yang macet dapat tampak sibuk. Detak jantung atau pemantau pengawasan tidak dihitung. Sesi aktif yang belum ada satu pun dari ini tetap di luar daftar sampai salah satu teramati. Tab tersembunyi memeriksa kira-kira sekali semenit, dan peramban dapat menunda pemeriksaan itu. Ini nasihat, bukan pemeriksaan kesehatan.",
   },
 } satisfies TranslationResource;
 

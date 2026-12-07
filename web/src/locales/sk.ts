@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minúty, ktoré môže aktívny agent mlčať pred upozornením",
     unit: "min",
     quiet: "{{sender}} mlčí už {{minutes}} min",
-    limit: "Toto upozornenie meria zachytené volania nástrojov a poštu, ktoré prídu do hubu. Tlkot srdca ani monitor sledovania sa nepočítajú ako práca. Aktívna relácia, pri ktorej zatiaľ nie je ani jedno, ostáva mimo zoznamu, kým sa jedno nepozoruje. Zaseknutý agent, ktorého zachytenia sa ďalej ozývajú, vyzerá živo. Skrytá karta kontroluje zhruba raz za minútu a prehliadač tú kontrolu môže oneskoriť. Je to rada, nie kontrola stavu.",
+    limit: "Do hubu dorazia len niektoré udalosti: začiatok a koniec relácie, štart podagenta, výzva od Claude, Codexu, Copilota, Kimi alebo Antigravity, hák Antigravity pred volaním modelu, stop Cursora, úprava pred jej vykonaním a touch alebo reconcile. Pošta, ktorú agent odoslal, sa počíta tiež. Zastavenie podagenta sa nepočíta a čítanie, hľadanie ani spúšťanie príkazov tiež nie. Agent, ktorý číta, skúma alebo spúšťa príkazy a pritom neupravuje ani neposiela poštu, vyzerá ticho a zaseknutý agent môže vyzerať zaneprázdnene. Tlkot srdca ani monitor sledovania sa nepočítajú. Aktívna relácia, pri ktorej zatiaľ nič z toho nebolo pozorované, ostáva mimo zoznamu, kým sa jedno nepozoruje. Skrytá karta kontroluje zhruba raz za minútu a prehliadač tú kontrolu môže oneskoriť. Je to rada, nie kontrola stavu.",
   },
 } satisfies TranslationResource;
 

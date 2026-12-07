@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutės, kurias aktyvus agentas gali tylėti prieš įspėjimą",
     unit: "min",
     quiet: "{{sender}} tyli jau {{minutes}} min",
-    limit: "Šis įspėjimas matuoja prijungtų įrankių iškvietimus ir paštą, kurie pasiekia mazgą. Širdies dūžis ar stebėjimo monitorius nelaikomi darbu. Aktyvi sesija, kurioje dar nėra nė vieno, lieka už sąrašo, kol vienas bus pastebėtas. Užstrigęs agentas, kurio prijungimai vis dar suveikia, atrodo gyvas. Paslėptas skirtukas tikrina maždaug kartą per minutę, ir naršyklė gali tą tikrinimą atidėti. Tai patarimas, ne sveikatos patikra.",
+    limit: "Iki mazgo ateina tik kai kurie įvykiai: seanso pradžia ir pabaiga, subagento startas, užklausa iš Claude, Codex, Copilot, Kimi arba Antigravity, Antigravity kablys prieš modelio iškvietimą, Cursor stop, redagavimas prieš jo vykdymą ir touch arba reconcile. Agento išsiųstas paštas taip pat skaičiuojamas. Subagento sustojimas neskaičiuojamas, kaip ir skaitymas, paieška ir komandų vykdymas. Agentas, kuris skaito, tiria ar vykdo komandas neredaguodamas ir nesiųsdamas pašto, atrodo tylus, o užstrigęs agentas gali atrodyti užsiėmęs. Širdies dūžis ar stebėjimo monitorius neskaičiuojami. Aktyvus seansas, kuriame dar nepastebėta nė vieno iš šių dalykų, lieka už sąrašo, kol vienas pastebimas. Paslėptas skirtukas tikrina maždaug kartą per minutę, ir naršyklė gali tą tikrinimą atidėti. Tai patarimas, ne būsenos patikra.",
   },
 } satisfies TranslationResource;
 

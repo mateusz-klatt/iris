@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuter en aktiv agent får vara tyst innan varningen",
     unit: "min",
     quiet: "{{sender}} har varit tyst i {{minutes}} min",
-    limit: "Den här varningen mäter kopplade verktygsanrop och post som når hubben. Ett hjärtslag eller en bevakningsmonitor räknas inte som arbete. En aktiv session som ännu inte har något av dem stannar utanför listan tills ett har setts. En hängd agent vars kopplingar fortfarande utlöses ser levande ut. En dold flik kontrollerar ungefär en gång i minuten, och webbläsaren kan fördröja den kontrollen. Det är ett råd, inte en hälsokontroll.",
+    limit: "Bara vissa händelser når hubben: start och slut av en session, start av en underagent, en prompt från Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys krok före ett modellanrop, Cursors stopp, en redigering innan den körs, och touch eller reconcile. Post som agenten skickade räknas också. Att en underagent stannar räknas inte, och inte heller läsning, sökning och körning av kommandon. En agent som läser, undersöker eller kör kommandon utan att redigera eller skicka post ser tyst ut, och en hängd agent kan se upptagen ut. Ett hjärtslag eller en bevakningsmonitor räknas inte. En aktiv session där inget av detta har setts ännu stannar utanför listan tills ett har setts. En dold flik kontrollerar ungefär en gång i minuten, och webbläsaren kan fördröja den kontrollen. Det är ett råd, inte en hälsokontroll.",
   },
 } satisfies TranslationResource;
 

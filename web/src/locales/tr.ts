@@ -320,7 +320,7 @@ const translation = {
     minutes: "Etkin bir aracının uyarıdan önce sessiz kalabileceği dakika",
     unit: "dk",
     quiet: "{{sender}} {{minutes}} dk sessiz",
-    limit: "Bu uyarı hub'a ulaşan bağlı araç çağrılarını ve postayı ölçer. Bir kalp atışı veya bir izleme monitörü iş sayılmaz. Henüz ikisi de gözlemlenmemiş etkin bir oturum, biri gözlemlenene kadar listenin dışında kalır. Kancaları hâlâ ateşlenen takılı bir aracı canlı görünür. Gizli bir sekme yaklaşık dakikada bir bakar ve tarayıcı bu bakışı geciktirebilir. Bu bir öğüttür, sağlık denetimi değildir.",
+    limit: "Hub'a yalnız bazı olaylar ulaşır: oturumun başlaması ve bitmesi, bir alt aracının başlaması, Claude, Codex, Copilot, Kimi veya Antigravity'den bir istem, model çağrısından önce Antigravity'nin kancası, Cursor'un stop'u, çalışmadan önce bir düzenleme ve touch veya reconcile. Aracının gönderdiği posta da sayılır. Bir alt aracının durması sayılmaz; okumak, aramak ve komut çalıştırmak da sayılmaz. Düzenlemeden ve posta göndermeden okuyan, araştıran veya komut çalıştıran bir aracı sessiz görünür ve takılı bir aracı meşgul görünebilir. Bir kalp atışı veya bir izleme monitörü sayılmaz. Bunlardan hiçbiri henüz gözlemlenmemiş etkin bir oturum, biri gözlemlenene kadar listenin dışında kalır. Gizli bir sekme yaklaşık dakikada bir bakar ve tarayıcı bu bakışı geciktirebilir. Bu bir öğüttür, sağlık denetimi değildir.",
   },
 } satisfies TranslationResource;
 

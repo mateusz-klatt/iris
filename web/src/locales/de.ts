@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuten, die ein aktiver Agent still sein darf, bevor der Hinweis kommt",
     unit: "Min",
     quiet: "{{sender}} ist seit {{minutes}} Min still",
-    limit: "Dieser Hinweis misst angebundene Werkzeugaufrufe und Post, die den Hub erreichen. Ein Herzschlag oder ein Beobachtungsmonitor zählt nicht als Arbeit. Eine aktive Sitzung, bei der noch keines von beiden beobachtet wurde, bleibt außerhalb der Liste, bis eines beobachtet wird. Ein hängender Agent, dessen Anbindung weiter auslöst, wirkt lebendig. Ein ausgeblendeter Tab prüft etwa einmal pro Minute, und der Browser kann diese Prüfung verzögern. Das ist ein Hinweis, keine Prüfung des Zustands.",
+    limit: "Nur manche Ereignisse erreichen den Hub: Beginn und Ende einer Sitzung, der Start eines Unteragenten, eine Eingabe von Claude, Codex, Copilot, Kimi oder Antigravity, der Hook von Antigravity vor einem Modellaufruf, der Stopp von Cursor, eine Bearbeitung bevor sie ausgeführt wird, sowie touch oder reconcile. Post, die der Agent gesendet hat, zählt ebenfalls. Das Ende eines Unteragenten zählt nicht, und Lesen, Suchen und das Ausführen von Befehlen zählen nicht. Ein Agent, der liest, recherchiert oder Befehle ausführt, ohne zu bearbeiten oder Post zu senden, wirkt still, und ein hängender Agent kann beschäftigt wirken. Ein Herzschlag oder ein Beobachtungsmonitor zählt nicht. Eine aktive Sitzung, bei der noch keines davon beobachtet wurde, bleibt außerhalb der Liste, bis eines beobachtet wird. Ein ausgeblendeter Tab prüft etwa einmal pro Minute, und der Browser kann diese Prüfung verzögern. Das ist ein Hinweis, keine Prüfung des Zustands.",
   },
 } satisfies TranslationResource;
 

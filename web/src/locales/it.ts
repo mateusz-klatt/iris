@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuti in cui un agente attivo può restare in silenzio prima dell'avviso",
     unit: "min",
     quiet: "{{sender}} è in silenzio da {{minutes}} min",
-    limit: "Questo avviso misura le chiamate di strumenti collegati e la posta che raggiungono il concentratore. Un battito o un monitor di osservazione non contano come lavoro. Una sessione attiva che non ha ancora nessuno dei due resta fuori dall'elenco finché uno non viene osservato. Un agente bloccato i cui collegamenti scattano ancora sembra vivo. Una scheda nascosta controlla circa una volta al minuto e il browser può ritardare quel controllo. È un avviso, non un controllo di salute.",
+    limit: "Solo alcuni eventi raggiungono il concentratore: inizio e fine di una sessione, avvio di un sottoagente, un prompt da Claude, Codex, Copilot, Kimi o Antigravity, il gancio di Antigravity prima di una chiamata al modello, lo stop di Cursor, una modifica prima che venga eseguita, e touch o reconcile. Conta anche la posta inviata dall'agente. L'arresto di un sottoagente non conta, e non contano la lettura, la ricerca e l'esecuzione di comandi. Un agente che legge, ricerca o esegue comandi senza modificare né inviare posta sembra silenzioso, e un agente bloccato può sembrare occupato. Un battito o un monitor di osservazione non conta. Una sessione attiva in cui non è stato ancora osservato nulla di tutto questo resta fuori dall'elenco finché uno non viene osservato. Una scheda nascosta controlla circa una volta al minuto, e il browser può ritardare quel controllo. È un avviso, non un controllo di stato.",
   },
 } satisfies TranslationResource;
 

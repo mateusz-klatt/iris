@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuta koliko aktivan agent smije biti tih prije upozorenja",
     unit: "min",
     quiet: "{{sender}} je tih već {{minutes}} min",
-    limit: "Ovo upozorenje mjeri zakačene pozive alata i poštu koji stignu do čvorišta. Otkucaj srca ili monitor praćenja ne računaju se kao rad. Aktivna sesija koja još nema nijedan od ta dva signala ostaje izvan popisa dok se jedan ne primijeti. Zaglavljeni agent čiji se zakačeni pozivi i dalje javljaju izgleda živ. Skrivena kartica provjerava otprilike jednom u minuti, a preglednik tu provjeru može odgoditi. Ovo je savjet, ne provjera zdravlja.",
+    limit: "Do čvorišta stižu samo neki događaji: početak i kraj sesije, početak podagenta, upit od Claudea, Codexa, Copilota, Kimija ili Antigravityja, Antigravityjeva kuka prije poziva modelu, Cursorov stop, izmjena prije izvršenja te touch ili reconcile. Pošta koju je agent poslao također se računa. Zaustavljanje podagenta se ne računa, a ni čitanje, pretraga i pokretanje naredbi. Agent koji čita, istražuje ili pokreće naredbe, a ne uređuje i ne šalje poštu, izgleda tih, a zaglavljeni agent može izgledati zauzet. Otkucaj srca ili monitor praćenja se ne računaju. Aktivna sesija u kojoj još nije zapaženo ništa od ovoga ostaje izvan popisa dok se jedno ne zapazi. Skrivena kartica provjerava otprilike jednom u minuti, a preglednik tu provjeru može odgoditi. Ovo je savjet, ne provjera zdravlja.",
   },
 } satisfies TranslationResource;
 

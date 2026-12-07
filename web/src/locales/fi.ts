@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuutit, jotka aktiivinen agentti saa olla hiljaa ennen varoitusta",
     unit: "min",
     quiet: "{{sender}} on ollut hiljaa {{minutes}} min",
-    limit: "Tämä varoitus mittaa keskukseen saapuvia kytkettyjä työkalukutsuja ja postia. Sydämenlyönti tai seurantamonitori ei ole työtä. Aktiivinen istunto, jolla ei vielä ole kumpaakaan, pysyy listan ulkopuolella kunnes toinen havaitaan. Jumittunut agentti, jonka kytkennät yhä laukeavat, näyttää elävältä. Piilotettu välilehti tarkistaa noin kerran minuutissa, ja selain voi viivästyttää tarkistusta. Tämä on neuvo, ei kuntotarkistus.",
+    limit: "Vain osa tapahtumista yltää keskukseen: istunnon alku ja loppu, aliagentin käynnistys, kehotus Claudelta, Codexilta, Copilotilta, Kimiltä tai Antigravityltä, Antigravityn koukku ennen mallikutsua, Cursorin stop, muokkaus ennen sen ajoa, sekä touch tai reconcile. Agentin lähettämä posti lasketaan myös. Aliagentin pysähtyminen ei lasketa, eivätkä lukeminen, haku ja komentojen ajo. Agentti, joka lukee, tutkii tai ajaa komentoja muokkaamatta tai lähettämättä postia, näyttää hiljaiselta, ja jumittunut agentti voi näyttää kiireiseltä. Sydämenlyönti tai seurantamonitori ei lasketa. Aktiivinen istunto, jossa mitään näistä ei ole vielä havaittu, pysyy listan ulkopuolella kunnes yksi havaitaan. Piilotettu välilehti tarkistaa noin kerran minuutissa, ja selain voi viivästyttää tarkistusta. Tämä on neuvo, ei kuntotarkistus.",
   },
 } satisfies TranslationResource;
 

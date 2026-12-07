@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutter en aktiv agent må være stille, før advarslen kommer",
     unit: "min",
     quiet: "{{sender}} har været stille i {{minutes}} min",
-    limit: "Denne advarsel måler tilkoblede værktøjskald og post, der når hubben. Et hjerteslag eller en overvågningsmonitor tæller ikke som arbejde. En aktiv session, der endnu ikke har nogen af delene, bliver ude af listen, indtil en af dem er set. En hængt agent, hvis tilkoblinger stadig udløses, ser levende ud. En skjult fane tjekker cirka en gang i minuttet, og browseren kan forsinke det tjek. Det er et råd, ikke et sundhedstjek.",
+    limit: "Kun nogle hændelser når hubben: start og slut på en session, start af en underagent, en prompt fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys krog før et modelkald, Cursors stop, en redigering før den køres, og touch eller reconcile. Post som agenten har sendt tæller også. At en underagent stopper tæller ikke, og læsning, søgning og kørsel af kommandoer tæller ikke. En agent der læser, undersøger eller kører kommandoer uden at redigere eller sende post ser stille ud, og en hængt agent kan se optaget ud. Et hjerteslag eller en overvågningsmonitor tæller ikke. En aktiv session hvor intet af dette er set endnu holdes ude af listen, indtil ét er set. En skjult fane tjekker cirka en gang i minuttet, og browseren kan forsinke det tjek. Det er et råd, ikke et sundhedstjek.",
   },
 } satisfies TranslationResource;
 

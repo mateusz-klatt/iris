@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuty, przez które aktywny agent może milczeć przed alertem",
     unit: "min",
     quiet: "{{sender}} milczy od {{minutes}} min",
-    limit: "Ten alert mierzy podpięte wywołania narzędzi i pocztę, które docierają do huba. Bicie serca ani monitor obserwacji nie liczą się jako praca. Aktywna sesja, która nie ma jeszcze żadnego z nich, zostaje poza listą, aż jedno zostanie zaobserwowane. Zawieszony agent, którego podpięcia wciąż się odpalają, wygląda na żywego. Ukryta karta sprawdza mniej więcej raz na minutę, a przeglądarka może opóźnić to sprawdzenie. To rada, nie kontrola stanu.",
+    limit: "Do huba docierają tylko niektóre zdarzenia: początek i koniec sesji, start podagenta, polecenie od Claude, Codex, Copilot, Kimi lub Antigravity, hak Antigravity przed wywołaniem modelu, stop Cursora, edycja zanim zostanie wykonana oraz touch lub reconcile. Poczta wysłana przez agenta też się liczy. Zatrzymanie podagenta się nie liczy, podobnie jak czytanie, szukanie i uruchamianie poleceń. Agent, który czyta, bada lub uruchamia polecenia, nie edytując i nie wysyłając poczty, wygląda na cichego, a zawieszony agent może wyglądać na zajętego. Bicie serca ani monitor obserwacji się nie liczą. Aktywna sesja, w której nic z tego jeszcze nie zaobserwowano, zostaje poza listą, aż jedno zostanie zaobserwowane. Ukryta karta sprawdza mniej więcej raz na minutę, a przeglądarka może opóźnić to sprawdzenie. To rada, nie kontrola stanu.",
   },
 } satisfies TranslationResource;
 

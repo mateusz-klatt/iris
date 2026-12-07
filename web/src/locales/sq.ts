@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuta që një agjent aktiv mund të heshtë para sinjalizimit",
     unit: "min",
     quiet: "{{sender}} hesht prej {{minutes}} min",
-    limit: "Ky sinjalizim mat thirrjet e mjeteve të lidhura dhe postën që arrijnë te nyja. Rrahja e zemrës ose një monitor vëzhgimi nuk numërohen si punë. Një sesion aktiv që ende s'ka asnjërin mbetet jashtë listës derisa të vërehet njëri. Një agjent i bllokuar lidhjet e të cilit ende ndizen duket i gjallë. Një skedë e fshehur kontrollon rreth një herë në minutë dhe shfletuesi mund ta vonojë atë kontroll. Ky është këshillë, jo kontroll shëndeti.",
+    limit: "Te nyja arrijnë vetëm disa ngjarje: fillimi dhe fundi i një sesioni, nisja e një nënagjenti, një kërkesë nga Claude, Codex, Copilot, Kimi ose Antigravity, grepi i Antigravity para një thirrjeje modeli, ndalimi i Cursor, një redaktim para se të ekzekutohet, dhe touch ose reconcile. Posta që dërgoi agjenti numërohet gjithashtu. Ndalimi i një nënagjenti nuk numërohet, as leximi, kërkimi dhe ekzekutimi i urdhrave. Një agjent që lexon, hulumton ose ekzekuton urdhra pa redaktuar dhe pa dërguar postë duket i heshtur, dhe një agjent i bllokuar mund të duket i zënë. Rrahja e zemrës ose një monitor vëzhgimi nuk numërohen. Një sesion aktiv ku ende s'është vërejtur asnjëra prej tyre mbetet jashtë listës derisa të vërehet njëra. Një skedë e fshehur kontrollon rreth një herë në minutë dhe shfletuesi mund ta vonojë atë kontroll. Ky është këshillë, jo kontroll shëndeti.",
   },
 } satisfies TranslationResource;
 

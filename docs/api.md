@@ -1088,7 +1088,9 @@ omitted for the human mailbox, so that mailbox's agent id is not a tone key. A r
 whose sender is in a repository this account cannot read still has `id`, `thread_id`,
 `seq` and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
 never includes a subject or a body. The list itself is absent when it is empty. An
-older console ignores it.
+older console ignores it. For a member, those rows are the newest message rowids
+that account can read. When little of the mail is in such a repository, finding
+them can walk the whole message table.
 
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
@@ -1261,11 +1263,13 @@ still running the previous script treats every non-empty kind as `changed`. Hidd
 best effort: a browser may throttle or drop it. Nothing here says when a tone is heard.
 A `visible_mail` frame means only that a message arrived in a repository this account can
 read. Its cursor is that counter, not the revision, and it carries no message. The console
-refetches the overview for it only while sound is set to every visible message, and then on
-the same terms as a `changed` frame: one refetch at a time, no sooner than the gap, and not
-while the tab is hidden. When a `person_mail` frame is already refetching that overview,
-this frame does not ask for a second one. Switching into every-message sound refetches the
-overview and takes that list as the baseline, so mail already on screen does not replay.
+refetches the overview for it only while sound is set to every visible message, and not
+while the tab is hidden. That refetch does not start the ten-second gap, so the `changed`
+frame the hub sends next still refreshes the thread list and the fleet at once. It does
+wait when a refresh is already inside that gap. When a `person_mail` frame is already
+refetching that overview, this frame does not ask for a second one. Switching into
+every-message sound refetches the overview and takes that list as the baseline, so mail
+already on screen does not replay.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
@@ -1292,8 +1296,13 @@ arrives or the agent leaves `active`. With sound on, that agent's tone plays onc
 stretch, through the same gaps as message tones. While the alert is on and the tab is
 hidden, the console refetches the overview about once a minute before it would name someone,
 so a hook or a message that arrived in the background is seen first. A browser may delay
-that timer. It sees only hooked tool calls and mail that reach the hub. A hung agent whose
-hooks still fire looks alive. It is advice, not a health check.
+that timer. `hook_seen` moves only when the hub is contacted: session start and end, a
+subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity, Antigravity's
+hook before a model call, Cursor's stop, an edit before it runs, or touch or reconcile.
+A subagent stopping does not, and reading, searching and running commands do not. Mail
+the agent sent counts as well. An agent that reads, researches or runs commands without
+editing or sending mail looks silent, and a hung agent can look busy. A heartbeat or a
+watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 

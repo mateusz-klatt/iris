@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minūtes, ko aktīvs aģents drīkst klusēt pirms brīdinājuma",
     unit: "min",
     quiet: "{{sender}} klusē jau {{minutes}} min",
-    limit: "Šis brīdinājums mēra piesaistītus rīku izsaukumus un pastu, kas sasniedz centru. Sirdsdarbība vai novērošanas monitors neskaitās darbs. Aktīva sesija, kurai vēl nav neviena no tiem, paliek ārpus saraksta, līdz viens tiek novērots. Iestrēdzis aģents, kura piesaistes joprojām izpildās, izskatās dzīvs. Paslēpta cilne pārbauda aptuveni reizi minūtē, un pārlūks šo pārbaudi var aizkavēt. Tas ir padoms, nevis veselības pārbaude.",
+    limit: "Centru sasniedz tikai daži notikumi: sesijas sākums un beigas, apakšagenta starts, uzvedne no Claude, Codex, Copilot, Kimi vai Antigravity, Antigravity āķis pirms modeļa izsaukuma, Cursor stop, labojums pirms tā izpildes un touch vai reconcile. Aģenta nosūtītais pasts arī skaitās. Apakšagenta apstāšanās neskaitās, un lasīšana, meklēšana un komandu palaišana arī neskaitās. Aģents, kas lasa, pēta vai palaiž komandas, nerediģējot un nesūtot pastu, izskatās kluss, un iestrēdzis aģents var izskatīties aizņemts. Sirdsdarbība vai novērošanas monitors neskaitās. Aktīva sesija, kurā neviens no šiem vēl nav novērots, paliek ārpus saraksta, līdz viens tiek novērots. Paslēpta cilne pārbauda aptuveni reizi minūtē, un pārlūks šo pārbaudi var aizkavēt. Tas ir padoms, nevis veselības pārbaude.",
   },
 } satisfies TranslationResource;
 

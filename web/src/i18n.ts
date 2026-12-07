@@ -429,7 +429,7 @@ const resources = {
         minutes: "Minutes an active agent may be quiet before the alert",
         unit: "min",
         quiet: "{{sender}} has been quiet for {{minutes}} min",
-        limit: "This alert measures hooked tool calls and mail that reach the hub. A heartbeat or a watch monitor does not count as work. An active session with neither yet stays off the list until one is observed. A hung agent whose hooks still fire looks alive. A hidden tab checks about once a minute, and the browser may delay that check. It is advice, not a health check.",
+        limit: "Only some events reach the hub: session start and end, a subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity, Antigravity's hook before a model call, Cursor's stop, an edit before it runs, and touch or reconcile. Mail the agent sent counts too. A subagent stopping does not, and reading, searching and running commands do not. An agent that reads, researches or runs commands without editing or sending mail looks silent, and a hung agent can look busy. A heartbeat or a watch monitor does not count. An active session with none of these yet stays off the list until one is observed. A hidden tab checks about once a minute, and the browser may delay that check. It is advice, not a health check.",
       },
     },
   },

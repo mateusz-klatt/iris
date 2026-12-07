@@ -320,7 +320,7 @@ const translation = {
     minutes: "Số phút một tác nhân đang hoạt động được im trước khi cảnh báo",
     unit: "phút",
     quiet: "{{sender}} đã im {{minutes}} phút",
-    limit: "Cảnh báo này đo các lệnh công cụ được móc và thư tới được hub. Nhịp tim hoặc bộ theo dõi giám sát không tính là việc làm. Phiên đang hoạt động mà chưa có tín hiệu nào trong hai tín hiệu đó ở ngoài danh sách cho đến khi một tín hiệu được quan sát. Tác nhân bị kẹt mà móc vẫn chạy trông như còn sống. Thẻ ẩn kiểm tra khoảng một lần mỗi phút, và trình duyệt có thể trì hoãn lần kiểm tra đó. Đây là lời khuyên, không phải kiểm tra sức khỏe.",
+    limit: "Chỉ một số sự kiện tới được hub: bắt đầu và kết thúc phiên, một tác nhân con bắt đầu, lời nhắc từ Claude, Codex, Copilot, Kimi hoặc Antigravity, móc của Antigravity trước lời gọi mô hình, lệnh stop của Cursor, một lần sửa trước khi nó chạy, và touch hoặc reconcile. Thư tác nhân đã gửi cũng được tính. Tác nhân con dừng lại thì không tính, và việc đọc, tìm kiếm cùng chạy lệnh cũng không tính. Tác nhân chỉ đọc, nghiên cứu hoặc chạy lệnh mà không sửa và không gửi thư trông như im lặng, và tác nhân bị kẹt có thể trông như đang bận. Nhịp tim hoặc bộ theo dõi giám sát không được tính. Phiên đang hoạt động mà chưa quan sát thấy điều nào trong số này ở ngoài danh sách cho đến khi một điều được quan sát. Thẻ ẩn kiểm tra khoảng một lần mỗi phút, và trình duyệt có thể trì hoãn lần kiểm tra đó. Đây là lời khuyên, không phải kiểm tra sức khỏe.",
   },
 } satisfies TranslationResource;
 

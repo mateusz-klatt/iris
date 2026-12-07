@@ -320,7 +320,7 @@ const translation = {
     minutes: "Dakika ambazo wakala hai anaweza kunyamaa kabla ya tahadhari",
     unit: "dak",
     quiet: "{{sender}} amenyamaa kwa dakika {{minutes}}",
-    limit: "Tahadhari hii hupima miito ya zana iliyounganishwa na barua zinazofika kwenye kitovu. Mapigo ya moyo au kifuatiliaji cha uangalizi havihesabiwi kuwa kazi. Kikao amilifu ambacho bado hakina chochote kati ya hivyo hubaki nje ya orodha hadi kimoja kionekane. Wakala aliyekwama ambaye viunganishi vyake bado vinafanya kazi anaonekana hai. Kichupo kilichofichwa hukagua karibu mara moja kwa dakika, na kivinjari kinaweza kuchelewesha ukaguzi huo. Hii ni ushauri, si ukaguzi wa afya.",
+    limit: "Matukio machache tu ndiyo yafikayo kitovu: mwanzo na mwisho wa kikao, kuanzishwa kwa wakala mdogo, ombi kutoka Claude, Codex, Copilot, Kimi au Antigravity, ndoano ya Antigravity kabla ya mwito wa modeli, kusimama kwa Cursor, uhariri kabla haujatekelezwa, na touch au reconcile. Barua aliyotuma wakala huhesabiwa pia. Kusimama kwa wakala mdogo hakuhesabiwi, wala kusoma, kutafuta na kuendesha amri. Wakala anayesoma, anayechunguza au anayeendesha amri bila kuhariri wala kutuma barua anaonekana kimya, na wakala aliyekwama anaweza kuonekana ana shughuli. Mapigo ya moyo au kifuatiliaji cha uangalizi havihesabiwi. Kikao amilifu ambacho hakuna hata moja kati ya haya lililoonekana hubaki nje ya orodha hadi kimoja kionekane. Kichupo kilichofichwa hukagua karibu mara moja kwa dakika, na kivinjari kinaweza kuchelewesha ukaguzi huo. Hii ni ushauri, si ukaguzi wa afya.",
   },
 } satisfies TranslationResource;
 

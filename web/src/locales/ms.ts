@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minit yang boleh agen aktif berdiam sebelum amaran",
     unit: "min",
     quiet: "{{sender}} telah senyap selama {{minutes}} min",
-    limit: "Amaran ini mengukur panggilan alat yang dipaut dan mel yang sampai ke hab. Degupan jantung atau pemantau pemerhatian tidak dikira sebagai kerja. Sesi aktif yang belum mempunyai mana-mana satu kekal di luar senarai sehingga satu diperhatikan. Agen yang tergantung tetapi cangkuknya masih menyala kelihatan hidup. Tab tersembunyi menyemak kira-kira sekali seminit, dan pelayar boleh melambatkan semakan itu. Ini nasihat, bukan pemeriksaan kesihatan.",
+    limit: "Hanya sesetengah peristiwa sampai ke hab: mula dan tamat sesi, permulaan subejen, gesaan daripada Claude, Codex, Copilot, Kimi atau Antigravity, cangkuk Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum ia dijalankan, serta touch atau reconcile. Mel yang dihantar ejen juga dikira. Berhentinya subejen tidak dikira, begitu juga membaca, mencari dan menjalankan perintah. Ejen yang membaca, menyelidik atau menjalankan perintah tanpa menyunting atau menghantar mel kelihatan senyap, dan ejen yang tergantung boleh kelihatan sibuk. Degupan jantung atau pemantau pemerhatian tidak dikira. Sesi aktif yang belum ada satu pun daripada ini kekal di luar senarai sehingga satu diperhatikan. Tab tersembunyi menyemak kira-kira sekali seminit, dan pelayar boleh melambatkan semakan itu. Ini nasihat, bukan pemeriksaan kesihatan.",
   },
 } satisfies TranslationResource;
 
