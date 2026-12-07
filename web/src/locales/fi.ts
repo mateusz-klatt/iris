@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Hiljaa {{minutes}} min",
     noSignal: "Ei vielä aktiivisuussignaalia",
-    navQuiet: "{{count}} hiljaa",
     results: "{{count}} agenttia",
     measures: "Mitä hiljaisuus mittaa",
     measuresBody: "Kello alkaa agentin viimeisimmästä koukkutapahtumasta tai lähtevästä Iris-postista. Hubiin yltävät koukkutapahtumat ovat istunnon alku ja loppu, ala-agentin käynnistys, kehotus Claudelta, Codexilta, Copilotilta, Kimiltä tai Antigravityltä, Antigravityn koukku ennen mallikutsua, Cursorin stop, muokkaus ennen sen ajoa sekä touch tai reconcile. Ala-agentin pysähtyminen ei lasketa. Sydämenlyönnit ja watch-tarkistukset näyttävät vain läsnäolon. Iris ei näe lukuja, hakuja eikä komentoja. Aktiivista agenttia, jolta kumpikaan signaali puuttuu, ei lasketa hiljaiseksi.",

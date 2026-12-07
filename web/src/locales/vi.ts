@@ -321,7 +321,6 @@ const translation = {
     unit: "phút",
     quietFor: "Yên {{minutes}} phút",
     noSignal: "Chưa có tín hiệu hoạt động",
-    navQuiet: "{{count}} yên",
     results: "{{count}} tác tử",
     measures: "Yên lặng đo gì",
     measuresBody: "Đồng hồ bắt đầu ở sự kiện hook mới nhất của tác tử hoặc thư Iris gửi đi. Sự kiện hook tới được hub là bắt đầu và kết thúc phiên, một tác tử con bắt đầu, một lời nhắc từ Claude, Codex, Copilot, Kimi hoặc Antigravity, hook của Antigravity trước lời gọi mô hình, lệnh dừng của Cursor, một sửa đổi trước khi chạy, cùng touch hoặc reconcile. Tác tử con dừng lại thì không tính. Nhịp tim và lần kiểm tra watch chỉ cho thấy sự có mặt. Iris không thấy việc đọc, tìm kiếm và lệnh. Tác tử đang hoạt động mà không có tín hiệu nào thì không được tính là yên.",

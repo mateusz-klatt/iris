@@ -87,25 +87,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.operator-console .nav-trailing {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  margin-inline-start: auto;
-}
-
-.operator-console .nav-trailing .nav-count {
-  margin-inline-start: 0;
-}
-
-.operator-console .nav-quiet {
-  flex: 0 0 auto;
-  color: var(--console-muted);
-  font-size: 0.72rem;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .operator-console .console-nav-item[aria-current="page"] .nav-count {
   color: #fff;
   background: var(--console-accent);

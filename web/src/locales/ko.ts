@@ -321,7 +321,6 @@ const translation = {
     unit: "분",
     quietFor: "{{minutes}}분 고요",
     noSignal: "아직 활동 신호가 없습니다",
-    navQuiet: "{{count}} 고요",
     results: "{{count}} 에이전트",
     measures: "고요가 재는 것",
     measuresBody: "시계는 에이전트의 최근 훅 사건이나 보낸 Iris 우편에서 시작합니다. 허브에 닿는 훅 사건은 세션의 시작과 끝, 하위 에이전트의 시작, Claude, Codex, Copilot, Kimi 또는 Antigravity의 프롬프트, 모델 호출 전 Antigravity의 훅, Cursor의 stop, 실행 전의 편집, 그리고 touch 또는 reconcile입니다. 하위 에이전트가 멈추는 것은 세지 않습니다. 하트비트와 watch 확인은 자리만 보여 줍니다. Iris는 읽기, 검색, 명령을 보지 못합니다. 두 신호 중 어느 것도 없는 활성 에이전트는 고요로 세지 않습니다.",

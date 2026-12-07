@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "En silencio desde hace {{minutes}} min",
     noSignal: "Aún no hay señal de actividad",
-    navQuiet: "{{count}} en silencio",
     results: "{{count}} agentes",
     measures: "Qué mide el silencio",
     measuresBody: "El reloj empieza en el último evento de gancho del agente o en el correo saliente de Iris. Los eventos de gancho que llegan al hub son el inicio y el fin de la sesión, el arranque de un subagente, una instrucción de Claude, Codex, Copilot, Kimi o Antigravity, el gancho de Antigravity antes de una llamada al modelo, la parada de Cursor, una edición antes de ejecutarse, y touch o reconcile. Que un subagente se detenga no cuenta. Los latidos y los controles de watch solo muestran presencia. Iris no ve lecturas, búsquedas ni órdenes. Un agente activo sin ninguna de las dos señales no cuenta como en silencio.",

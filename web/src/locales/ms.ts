@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Senyap selama {{minutes}} min",
     noSignal: "Belum ada isyarat aktiviti",
-    navQuiet: "{{count}} senyap",
     results: "{{count}} ejen",
     measures: "Apa yang Senyap ukur",
     measuresBody: "Jam bermula pada peristiwa hook terbaru ejen atau mel keluar Iris. Peristiwa hook yang sampai ke hub ialah mula dan tamat sesi, subejen bermula, gesaan daripada Claude, Codex, Copilot, Kimi atau Antigravity, hook Antigravity sebelum panggilan model, henti Cursor, suntingan sebelum ia dijalankan, serta touch atau reconcile. Subejen berhenti tidak dikira. Degupan jantung dan semakan watch hanya menunjukkan kehadiran. Iris tidak melihat bacaan, carian dan perintah. Ejen aktif yang tiada salah satu isyarat itu tidak dikira senyap.",

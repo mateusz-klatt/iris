@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Liniște de {{minutes}} min",
     noSignal: "Încă nu există semnal de activitate",
-    navQuiet: "{{count}} liniște",
     results: "{{count}} agenți",
     measures: "Ce măsoară liniștea",
     measuresBody: "Ceasul pornește de la ultimul eveniment hook al agentului sau de la poșta Iris trimisă. Evenimentele hook care ajung la hub sunt începutul și sfârșitul sesiunii, pornirea unui subagent, un prompt de la Claude, Codex, Copilot, Kimi sau Antigravity, hook-ul Antigravity înainte de un apel de model, stopul Cursor, o editare înainte să ruleze, și touch sau reconcile. Oprirea unui subagent nu contează. Bătăile și verificările watch arată doar prezența. Iris nu vede citirile, căutările și comenzile. Un agent activ fără niciunul dintre semnale nu este numărat ca liniștit.",

@@ -321,7 +321,6 @@ const translation = {
     unit: "dk",
     quietFor: "{{minutes}} dk sessiz",
     noSignal: "Henüz etkinlik sinyali yok",
-    navQuiet: "{{count}} sessiz",
     results: "{{count}} aracı",
     measures: "Sessizliğin ölçtüğü",
     measuresBody: "Saat, aracının son kanca olayında veya gönderdiği Iris postasında başlar. Merkeze ulaşan kanca olayları oturumun başlaması ve bitmesi, bir alt aracının başlaması, Claude, Codex, Copilot, Kimi veya Antigravity'den bir istem, model çağrısından önce Antigravity'nin kancası, Cursor'un durması, çalışmadan önce bir düzenleme ve touch veya reconcile'dır. Bir alt aracının durması sayılmaz. Kalp atışları ve watch yoklamaları yalnızca varlığı gösterir. Iris okumaları, aramaları ve komutları görmez. İki sinyalden hiçbiri olmayan etkin bir aracı sessiz sayılmaz.",

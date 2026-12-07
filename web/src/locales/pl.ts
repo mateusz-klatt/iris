@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Cisza od {{minutes}} min",
     noSignal: "Jeszcze brak sygnału aktywności",
-    navQuiet: "{{count}} cicho",
     results: "{{count}} agentów",
     measures: "Co mierzy cisza",
     measuresBody: "Zegar zaczyna się od ostatniego zdarzenia hook agenta albo od wysłanej poczty Iris. Zdarzenia hook, które docierają do huba, to początek i koniec sesji, start podagenta, polecenie od Claude, Codex, Copilot, Kimi lub Antigravity, hook Antigravity przed wywołaniem modelu, stop Cursora, edycja zanim się wykona, oraz touch lub reconcile. Zatrzymanie podagenta się nie liczy. Uderzenia serca i sprawdzenia watch pokazują tylko obecność. Iris nie widzi odczytów, wyszukiwań i poleceń. Aktywny agent bez żadnego z tych sygnałów nie liczy się jako cichy.",

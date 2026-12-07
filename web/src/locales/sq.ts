@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Heshtje prej {{minutes}} min",
     noSignal: "Ende pa sinjal veprimtarie",
-    navQuiet: "{{count}} heshtje",
     results: "{{count}} agjentë",
     measures: "Çfarë mat heshtja",
     measuresBody: "Ora fillon te ngjarja e fundit hook e agjentit ose te posta dalëse e Iris. Ngjarjet hook që arrijnë te hub-i janë fillimi dhe fundi i sesionit, nisja e një nënagjenti, një kërkesë nga Claude, Codex, Copilot, Kimi ose Antigravity, hook-u i Antigravity para një thirrjeje modeli, ndalimi i Cursor, një redaktim para se të ekzekutohet, dhe touch ose reconcile. Ndalimi i nënagjentit nuk numërohet. Rrahjet e zemrës dhe kontrollet watch tregojnë vetëm praninë. Iris nuk sheh lexime, kërkime dhe urdhra. Një agjent aktiv pa asnjërin sinjal nuk numërohet i heshtur.",

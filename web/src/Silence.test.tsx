@@ -20,6 +20,13 @@ function fleetAgent(overrides: Partial<Agent>): Agent {
   return { ...sessionOverview.agents[0]!, unread: 0, ...overrides };
 }
 
+async function fleetNav(count: number) {
+  const button = await screen.findByRole("button", { name: new RegExp(`^Fleet\\s*${count}$`) });
+  expect(button).not.toHaveTextContent(/quiet/i);
+  expect(screen.getByRole("navigation")).not.toHaveTextContent(/quiet/i);
+  return button;
+}
+
 function blockLocalStorage(): () => void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -76,7 +83,7 @@ describe("quiet agents in the fleet", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(play).not.toHaveBeenCalled();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: /Fleet 1 · 1 quiet/ }));
+    await userEvent.setup().click(await fleetNav(1));
     const row = screen.getByRole("rowheader", { name: /claude-host/ }).closest("tr") as HTMLElement;
     expect(within(row).getByText("Quiet for 40 min")).toBeVisible();
     expect(within(row).getByText("Zebra")).toBeVisible();
@@ -84,8 +91,9 @@ describe("quiet agents in the fleet", () => {
     expect(within(row).queryByRole("img")).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Session activity" })).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Agent" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Quiet (1)" })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Fleet 1 · 1 quiet/ }).closest("[aria-live]")).toBeNull();
+    expect((await fleetNav(1)).closest("[aria-live]")).toBeNull();
     expect(within(row).getByText("Quiet for 40 min").closest("[aria-live]")).toBeNull();
   });
 
@@ -101,7 +109,7 @@ describe("quiet agents in the fleet", () => {
       ],
     })));
     render(<App connect={() => () => {}} />);
-    await user.click(await screen.findByRole("button", { name: /Fleet 3 · 1 quiet/ }));
+    await user.click(await fleetNav(3));
     const table = screen.getByRole("table", { name: "Agents" });
     expect(screen.getByRole("button", { name: "Quiet (1)" })).toHaveAttribute("aria-pressed", "false");
     expect(within(table).getByRole("rowheader", { name: "claude-host" })).toBeVisible();
@@ -149,7 +157,7 @@ describe("quiet agents in the fleet", () => {
     })));
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
-    await user.click(await screen.findByRole("button", { name: /1 quiet/ }));
+    await user.click(await fleetNav(2));
     expect(screen.queryByRole("status")).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "Include inactive agents" }));
     const ended = screen.getByRole("rowheader", { name: "ended-host" }).closest("tr") as HTMLElement;
@@ -167,6 +175,7 @@ describe("quiet agents in the fleet", () => {
     quiet = true;
     act(() => onFrame?.({ cursor: 3, kind: "person_mail" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Quiet (1)" })).toBeVisible());
+    expect(screen.getByRole("button", { name: /^Fleet\s*2$/ })).not.toHaveTextContent(/quiet/i);
     expect(screen.getByRole("status")).toHaveTextContent("0 agents");
   });
 
@@ -178,7 +187,7 @@ describe("quiet agents in the fleet", () => {
       agents: [fleetAgent({ last_seen: new Date().toISOString(), hook_seen: ago(10) })],
     })));
     render(<App connect={() => () => {}} />);
-    await user.click(await screen.findByRole("button", { name: /^Fleet/ }));
+    await user.click(await fleetNav(1));
     expect(screen.getByRole("button", { name: "Quiet (0)" })).toBeVisible();
     expect(screen.queryByText("Quiet for 10 min")).toBeNull();
     const settings = screen.getByRole("button", { name: "Quiet settings" });
@@ -239,7 +248,8 @@ describe("quiet agents in the fleet", () => {
       agents: [fleetAgent({ last_seen: new Date().toISOString(), watch_seen: new Date().toISOString(), hook_seen: ago(12) })],
     })));
     render(<App connect={() => () => {}} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: /1 quiet/ }));
+    await userEvent.setup().click(await fleetNav(1));
+    expect(screen.getByRole("button", { name: "Quiet (1)" })).toBeVisible();
     expect(screen.getByText("Quiet for 12 min")).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Quiet settings" }));
     expect(screen.getByRole("spinbutton", { name: "Minutes before an active agent counts as quiet" })).toHaveValue(10);
@@ -248,7 +258,7 @@ describe("quiet agents in the fleet", () => {
   it("keeps the number on screen when storage rejects the commit", async () => {
     const user = userEvent.setup();
     render(<App connect={() => () => {}} />);
-    await user.click(await screen.findByRole("button", { name: /^Fleet/ }));
+    await user.click(await fleetNav(1));
     await user.click(screen.getByRole("button", { name: "Quiet settings" }));
     const input = screen.getByRole("spinbutton", { name: "Minutes before an active agent counts as quiet" });
     const restore = blockLocalStorage();

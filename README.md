@@ -41,9 +41,10 @@ Antigravity's hook before a model call, Cursor's stop, or an edit before it runs
 Touch and reconcile do too. A subagent stopping does not, and reading, searching
 and running commands do not. A heartbeat or a watch monitor only shows that the
 session is present. An active session with none of these yet, and no mail sent, is
-not counted as quiet. An ended or offline agent is never counted. Quiet does not
-play a tone and does not place a notice on other views. When at least one agent is
-quiet, Fleet's navigation item names how many. It is advice, not a health check.
+not counted as quiet. An ended or offline agent is never counted. Quiet agents
+appear only on the Fleet view. The menu shows no quiet count. Quiet does not
+play a tone and does not place a notice on other views. It is advice, not a
+health check.
 
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 

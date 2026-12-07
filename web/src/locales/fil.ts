@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Tahimik nang {{minutes}} min",
     noSignal: "Wala pang signal ng aktibidad",
-    navQuiet: "{{count}} tahimik",
     results: "{{count}} ahente",
     measures: "Ano ang sinusukat ng katahimikan",
     measuresBody: "Nagsisimula ang orasan sa pinakabagong hook event ng ahente o sa palabas na sulat ng Iris. Ang mga hook event na umaabot sa hub ay simula at wakas ng session, pagsisimula ng subagent, isang prompt mula sa Claude, Codex, Copilot, Kimi o Antigravity, ang hook ng Antigravity bago ang tawag sa modelo, ang stop ng Cursor, isang pag-edit bago ito tumakbo, at touch o reconcile. Hindi binibilang ang paghinto ng subagent. Presensya lang ang ipinapakita ng mga heartbeat at watch check-in. Hindi nakikita ng Iris ang mga pagbasa, paghahanap at utos. Hindi binibilang na tahimik ang aktibong ahente na walang alinman sa dalawang signal.",

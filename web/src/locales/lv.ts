@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Klusi {{minutes}} min",
     noSignal: "Aktivitātes signāla vēl nav",
-    navQuiet: "{{count}} klusi",
     results: "{{count}} aģenti",
     measures: "Ko klusums mēra",
     measuresBody: "Pulkstenis sākas aģenta jaunākajā hook notikumā vai izejošajā Iris pastā. Hook notikumi, kas sasniedz hub, ir sesijas sākums un beigas, apakšaģenta starts, uzvedne no Claude, Codex, Copilot, Kimi vai Antigravity, Antigravity hook pirms modeļa izsaukuma, Cursor stop, labojums pirms tā izpildes un touch vai reconcile. Apakšaģenta apstāšanās neskaitās. Sirdspuksti un watch pārbaudes rāda tikai klātbūtni. Iris neredz lasījumus, meklēšanu un komandas. Aktīvs aģents bez neviena signāla netiek skaitīts kā kluss.",

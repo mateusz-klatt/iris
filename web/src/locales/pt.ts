@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Em silêncio há {{minutes}} min",
     noSignal: "Ainda sem sinal de atividade",
-    navQuiet: "{{count}} em silêncio",
     results: "{{count}} agentes",
     measures: "O que o silêncio mede",
     measuresBody: "O relógio começa no último evento de hook do agente ou no correio Iris que ele enviou. Os eventos de hook que chegam ao hub são o início e o fim da sessão, o arranque de um subagente, um pedido de Claude, Codex, Copilot, Kimi ou Antigravity, o hook do Antigravity antes de uma chamada ao modelo, a paragem do Cursor, uma edição antes de correr, e touch ou reconcile. A paragem de um subagente não conta. Os batimentos e as verificações watch só mostram presença. O Iris não vê leituras, pesquisas nem comandos. Um agente ativo sem nenhum dos dois sinais não conta como em silêncio.",
