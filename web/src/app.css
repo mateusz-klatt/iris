@@ -398,9 +398,7 @@ html[data-flag-polyfill="true"] select {
   line-height: 1;
 }
 
-.sound-toggle:hover,
-.silence-help-trigger:hover,
-.silence-help-trigger[aria-expanded="true"] {
+.sound-toggle:hover {
   background: rgb(255 255 255 / 12%);
 }
 
