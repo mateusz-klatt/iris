@@ -1099,9 +1099,9 @@ checkout. It does not change the setting; only the owner token does.
 
 Each agent's `last_seen`, `hook_seen` and `watch_seen` come from its latest Execution on the hub
 (`null` when never observed). `last_sent` is when that agent last sent a message, or `null` when
-it has not. The silence alert reads `hook_seen` and `last_sent` only. A heartbeat refreshes
+it has not. Fleet's quiet filter reads `hook_seen` and `last_sent` only. A heartbeat refreshes
 `last_seen` and a watch monitor refreshes `watch_seen`; neither counts as work. An active
-session with neither `hook_seen` nor `last_sent` yet is not listed until one is observed.
+session with neither `hook_seen` nor `last_sent` yet is not counted as quiet.
 There is no wall-clock start on an execution to measure from before that. The console's Fleet →
 Agents table shows the three session times under **Session activity**, separately from **Host doctor**,
 which shows the host's last `iris doctor` row for `(host, client)` with its `checked_at` timestamp, >24 h staleness
@@ -1281,28 +1281,28 @@ sender's repository. Otherwise, when `sender_id` is present, it is the stable to
 from that id, including for a retired agent who is no longer on the fleet list. Otherwise
 it is the default chime. The gap between tones is keyed by `sender_id` when the hub sent it
 and otherwise by the hub name. At most one tone plays per sender in five seconds, and at
-least 400 milliseconds pass between any two tones, including a mail tone and a silence tone.
+least 400 milliseconds pass between any two tones.
 A tone that does not fit the sender gap is dropped. A message body never selects a tone.
 Tones are synthesised in the browser from the tone name.
 
-The silence alert is off until the reader turns it on. It also remembers a threshold in
-whole minutes, 30 when unset. The number is kept as a draft while it is edited and committed
-when the field loses focus or the reader presses Enter. It names an agent whose `state` is
-`active` when the newest of `hook_seen` and `last_sent` is at least that old, in one polite
-live region: the hub name, the agent label when there is one, and the whole minutes.
-`last_seen` and `watch_seen` do not count. An active session with neither work signal yet
-is not listed. Any other state is not listed. The notice clears when a newer work signal
-arrives or the agent leaves `active`. With sound on, that agent's tone plays once per quiet
-stretch, through the same gaps as message tones. While the alert is on and the tab is
-hidden, the console refetches the overview about once a minute before it would name someone,
-so a hook or a message that arrived in the background is seen first. A browser may delay
-that timer. `hook_seen` moves only when the hub is contacted: session start and end, a
-subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity, Antigravity's
-hook before a model call, Cursor's stop, an edit before it runs, or touch or reconcile.
-A subagent stopping does not, and reading, searching and running commands do not. Mail
-the agent sent counts as well. An agent that reads, researches or runs commands without
-editing or sending mail looks silent, and a hung agent can look busy. A heartbeat or a
-watch monitor does not count. It is advice, not a health check.
+The quiet threshold is a whole number of minutes kept on this computer, 30 when unset.
+There is no on/off switch. The number is kept as a draft while it is edited and committed
+when the field loses focus or the reader presses Enter. A value that is not a whole minute
+of at least 1 is discarded and the field shows the last committed number. Fleet names an
+agent whose `state` is `active` when the newest of `hook_seen` and `last_sent` is at least
+that old: the session activity cell says how many whole minutes, above the timestamps.
+`last_seen` and `watch_seen` do not start the clock. An active session with neither work
+signal yet says that no activity signal has been seen, and is not counted. Any other state
+is not counted. A Quiet chip on the agents table narrows that table to the quiet agents and
+combines with the search. The Fleet navigation item adds the quiet count when it is above
+zero. The active-agent count stays the whole active set. Quiet does not play a tone and
+does not place a notice outside that table. `hook_seen` moves only when the hub is contacted:
+session start and end, a subagent starting, a prompt from Claude, Codex, Copilot, Kimi or
+Antigravity, Antigravity's hook before a model call, Cursor's stop, an edit before it runs,
+or touch or reconcile. A subagent stopping does not, and reading, searching and running
+commands do not. Mail the agent sent counts as well. An agent that reads, researches or
+runs commands without editing or sending mail looks quiet, and a hung agent can look busy.
+A heartbeat or a watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 
