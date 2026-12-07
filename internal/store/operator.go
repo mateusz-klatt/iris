@@ -2,11 +2,13 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -215,7 +217,9 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 // the caller appends the repository scope. Unread mail is counted once for every recipient:
 // counted per agent, it read the whole Delivery table once for each one, which with 14,000
 // deliveries and 226 agents took 0.9 s of every overview. last_sent is the same kind of
-// single grouped read: the newest message this agent sent, for the console's silence alert.
+// single grouped read: the newest message this agent sent. The silence alert
+// uses that time and hook_seen only. A heartbeat refreshes last_seen and a
+// watch monitor refreshes watch_seen; neither is a work signal.
 const overviewAgentsSQL = `SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.last_seen_ms,0),COALESCE(e.hook_seen_ms,0),COALESCE(e.watch_seen_ms,0),COALESCE(sent.last_sent_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT d.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY d.recipient_agent_id) u ON u.agent_id=a.id WHERE a.client<>'human' AND a.retired_ms IS NULL AND `
 
 const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
@@ -373,16 +377,29 @@ func (t *transaction) overview() (map[string]any, error) {
 // carries. A burst larger than this between two refetches keeps only the newest.
 const recentVisibleMailLimit = 32
 
-// recentVisibleMailSQL is the newest messages the account can see. The
-// repository predicate is appended by recentVisibleMail. It never reads
-// subject or body: those cannot decide a tone. seq is Message.rowid, so the
-// console can tell a new arrival from older mail a new grant reveals.
-const recentVisibleMailSQL = `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN `
+// recentMailVisibleSQL is which messages may enter the newest-arrival window.
+// An operator, and any read with no console principal, may see every message,
+// so the predicate is true. Folding that into visibleIn yields "1=1 OR EXISTS",
+// which still walks deliveries. A member keeps the same envelope as search.
+func (t *transaction) recentMailVisibleSQL() (string, []any) {
+	if t.console == nil || t.console.Role == "operator" {
+		return "1=1", nil
+	}
+	return t.visibleIn("picked", "")
+}
+
+// recentVisibleMailQuery picks the newest visible rowids first, then joins
+// those rows. Joining before the limit read every message, including its body,
+// and sorted that scan. seq is Message.rowid. The human mailbox has no
+// sender_id: its agent id is not a tone key. Subject and body are never selected.
+func recentVisibleMailQuery(senderScope, visible string) string {
+	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM Message picked WHERE ` + visible + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
+}
 
 func (t *transaction) recentVisibleMail() ([]map[string]any, error) {
-	visible, visibleArgs := t.visibleIn("m", "")
+	visible, visibleArgs := t.recentMailVisibleSQL()
 	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
-	q := recentVisibleMailSQL + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE ` + visible + ` ORDER BY m.created_ms DESC, m.rowid DESC LIMIT ?`
+	q := recentVisibleMailQuery(senderScope, visible)
 	args := append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
 	args = append(append(args, visibleArgs...), recentVisibleMailLimit)
 	rows, err := t.rows(q, args...)
@@ -401,7 +418,13 @@ func (t *transaction) recentVisibleMail() ([]map[string]any, error) {
 		putText(mail, "tone", tone)
 		out = append(out, mail)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Compare(b["seq"].(int64), a["seq"].(int64))
+	})
+	return out, nil
 }
 
 // newestPersonMailSQL is one unacked delivery to a human agent in a repository

@@ -47,4 +47,10 @@ BEGIN
      AND g.mode IN ('ro','rw')
     WHERE earlier.message_id=NEW.message_id AND earlier.rowid<NEW.rowid));
 END;
+
+-- last_sent is MAX(created_ms) for one sender execution. The sender index
+-- alone still reads each message row, body included. This index answers that
+-- aggregate without those rows.
+DROP INDEX IF EXISTS message_sender_created;
+CREATE INDEX message_sender_created ON Message(sender_execution_id, created_ms);
 PRAGMA user_version=37;

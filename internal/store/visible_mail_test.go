@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,33 @@ func TestVisibleMailFollowsGrantsAndIgnoresTheBody(t *testing.T) {
 	call(t, s, "claim", claim)
 	if _, visible := mailCounters(t, s, operator.ID); visible != beforeVisible {
 		t.Fatalf("a claim counted as mail: %d -> %d", beforeVisible, visible)
+	}
+}
+
+func TestRecentMailOmitsTheHumanMailboxId(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, out := session(t, s, 1)
+	repo := out["repository_id"].(string)
+	recipient := out["agent"].(map[string]any)["id"].(string)
+	operator := createTestConsoleAccount(t, s, "Human sender", "operator")
+	sent := mustNamedSend(t, s, operator, Request{
+		RepositoryID: repo, Key: "from-human", To: []string{recipient},
+		Subject: "HUMAN-SUBJECT", Body: "HUMAN-BODY",
+	})
+	row := oneRecent(t, call(t, s, "ui_overview", Request{}), sent["message_id"].(string))
+	if row["sender"] != "human" || row["sender_id"] != nil || row["label"] != nil || row["tone"] != nil {
+		t.Fatalf("human arrival exposed the mailbox: %v", row)
+	}
+	var humanID string
+	if err := s.db.QueryRow("SELECT id FROM Agent WHERE client='human' AND repository_id=?", repo).Scan(&humanID); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), humanID) || strings.Contains(string(encoded), "HUMAN-BODY") || strings.Contains(string(encoded), "HUMAN-SUBJECT") {
+		t.Fatalf("human arrival carried the mailbox id or the text: %s", encoded)
 	}
 }
 
@@ -242,6 +271,9 @@ func assertLastSentIsOneMessageRead(t *testing.T, s *Store) {
 		}
 		if strings.HasPrefix(text, "SEARCH m") || strings.HasPrefix(text, "SCAN m") {
 			messageReads = append(messageReads, id)
+			if !strings.Contains(text, "COVERING INDEX message_sender_created") {
+				t.Fatalf("last_sent read the message row instead of the covering index: %s", text)
+			}
 		}
 	}
 	if materialized < 0 || len(messageReads) != 1 {
@@ -261,4 +293,77 @@ func assertLastSentIsOneMessageRead(t *testing.T, s *Store) {
 			t.Fatalf("the message read is outside the last_sent aggregate: %v", detail)
 		}
 	}
+}
+
+// The arrival window is a reverse rowid read of a fixed number of messages,
+// then a join of that page. EXPLAIN QUERY PLAN only says SCAN for that walk.
+// The bytecode starts at the last row and stops after the limit, so it does
+// not sort the table and does not read every message. An operator predicate
+// is true, with no delivery scan beside it.
+func TestRecentVisibleMailPlanIsABoundedRowidRead(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, joined := session(t, s, 1)
+	repo := joined["repository_id"].(string)
+	q := recentVisibleMailQuery("1=1", "1=1")
+	assertBoundedRowidWindow(t, s, q, []any{recentVisibleMailLimit})
+	if strings.Contains(q, "OR EXISTS") {
+		t.Fatalf("operator recent mail still has a redundant delivery predicate: %s", q)
+	}
+
+	member := createTestConsoleAccount(t, s, "Plan member", "member")
+	giveReadGrant(t, s, member, repo, "ro")
+	var memberSQL string
+	var memberArgs []any
+	if err := s.transact(context.Background(), func(tx *transaction) error {
+		tx.console = &member
+		visible, visibleArgs := tx.recentMailVisibleSQL()
+		senderScope, senderArgs := tx.repositoryVisibleSQL("a.repository_id")
+		memberSQL = recentVisibleMailQuery(senderScope, visible)
+		memberArgs = append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
+		memberArgs = append(append(memberArgs, visibleArgs...), recentVisibleMailLimit)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertBoundedRowidWindow(t, s, memberSQL, memberArgs)
+}
+
+func assertBoundedRowidWindow(t *testing.T, s *Store, query string, args []any) {
+	t.Helper()
+	plan := strings.Join(consoleExplainLines(t, s.db, query, args), "\n")
+	if strings.Contains(plan, "USE TEMP B-TREE") {
+		t.Fatalf("recent mail sorted the message table:\n%s\n%s", query, plan)
+	}
+	opcodes := explainOpcodes(t, s.db, query, args)
+	if !slices.Contains(opcodes, "Last") || !slices.Contains(opcodes, "Prev") || !slices.Contains(opcodes, "DecrJumpZero") {
+		t.Fatalf("recent mail did not walk backwards from the last row and stop:\n%s\n%s", plan, opcodes)
+	}
+	for _, opcode := range opcodes {
+		if opcode == "SorterSort" || opcode == "SorterOpen" {
+			t.Fatalf("recent mail built a sorter:\n%s", opcodes)
+		}
+	}
+}
+
+func explainOpcodes(t *testing.T, db *sql.DB, query string, args []any) []string {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN "+query, args...)
+	if err != nil {
+		t.Fatalf("explain failed: %v\n%s", err, query)
+	}
+	defer func() { _ = rows.Close() }()
+	var opcodes []string
+	for rows.Next() {
+		var addr, p1, p2, p3, p5 int
+		var opcode string
+		var p4, comment sql.NullString
+		if err := rows.Scan(&addr, &opcode, &p1, &p2, &p3, &p4, &p5, &comment); err != nil {
+			t.Fatal(err)
+		}
+		opcodes = append(opcodes, opcode)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return opcodes
 }
