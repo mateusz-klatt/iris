@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Sari la conținut",
   navigation: "Navigare principală",
-  notificationSoundOn: "Sunetul notificărilor este activat. Faceți clic pentru a dezactiva.",
-  notificationSoundOff: "Sunetul notificărilor este dezactivat. Faceți clic pentru a activa.",
+  notificationSoundOff: "Sunetul notificărilor este dezactivat. Faceți clic pentru a reda poșta adresată dvs.",
+  notificationSoundMine: "Sunetul notificărilor redă poșta adresată dvs. Faceți clic pentru a reda fiecare mesaj.",
+  notificationSoundAll: "Sunetul notificărilor redă fiecare mesaj. Faceți clic pentru a opri sunetul.",
   localePicker: {
     trigger: "Alege limba. Limba actuală: {{language}}",
     menu: "Alege limba interfeței",
@@ -311,6 +312,15 @@ const translation = {
     open: "Deschide conversația",
     unnamed: "A sosit poștă nouă",
     unnamedMany: "{{count}} mesaje noi",
+  },
+  silence: {
+    button: "Liniște",
+    off: "Alerta de liniște este oprită. Faceți clic pentru a o porni.",
+    on: "Alerta de liniște este pornită. Faceți clic pentru a o opri.",
+    minutes: "Minute în care un agent activ poate tăcea înainte de alertă",
+    unit: "min",
+    quiet: "{{sender}} tace de {{minutes}} min",
+    limit: "Doar unele evenimente ajung la hub: începutul și sfârșitul unei sesiuni, pornirea unui subagent, un îndemn de la Claude, Codex, Copilot, Kimi sau Antigravity, cârligul Antigravity înainte de un apel către model, oprirea Cursor, o editare înainte să ruleze, și touch sau reconcile. Poșta trimisă de agent contează și ea. Oprirea unui subagent nu contează, nici citirea, căutarea și rularea comenzilor. Un agent care citește, cercetează sau rulează comenzi fără să editeze și fără să trimită poștă pare tăcut, iar un agent blocat poate părea ocupat. O bătaie de inimă sau un monitor de urmărire nu contează. O sesiune activă în care niciunul dintre acestea nu a fost încă observat rămâne în afara listei până când unul este observat. O filă ascunsă verifică cam o dată pe minut, iar browserul poate întârzia acea verificare. Este un sfat, nu o verificare a stării.",
   },
 } satisfies TranslationResource;
 

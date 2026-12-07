@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "본문으로 건너뛰기",
   navigation: "기본 탐색",
-  notificationSoundOn: "알림 소리가 켜져 있습니다. 클릭하면 음소거됩니다.",
-  notificationSoundOff: "알림 소리가 꺼져 있습니다. 클릭하면 켜집니다.",
+  notificationSoundOff: "알림 소리가 꺼져 있습니다. 내게 온 메일을 울리려면 클릭하세요.",
+  notificationSoundMine: "알림 소리는 내게 온 메일에서 울립니다. 모든 메시지를 울리려면 클릭하세요.",
+  notificationSoundAll: "알림 소리는 모든 메시지에서 울립니다. 소리를 끄려면 클릭하세요.",
   localePicker: {
     trigger: "언어 선택. 현재 언어: {{language}}",
     menu: "인터페이스 언어 선택",
@@ -311,6 +312,15 @@ const translation = {
     open: "대화 열기",
     unnamed: "새 편지가 도착했습니다",
     unnamedMany: "새 메시지 {{count}}개",
+  },
+  silence: {
+    button: "조용",
+    off: "침묵 알림이 꺼져 있습니다. 켜려면 클릭하세요.",
+    on: "침묵 알림이 켜져 있습니다. 끄려면 클릭하세요.",
+    minutes: "알림 전에 활성 에이전트가 조용해도 되는 분",
+    unit: "분",
+    quiet: "{{sender}} 가 {{minutes}} 분 동안 조용합니다",
+    limit: "허브에 닿는 일은 일부뿐입니다. 세션의 시작과 끝, 하위 에이전트의 시작, Claude, Codex, Copilot, Kimi 또는 Antigravity의 프롬프트, 모델 호출 전의 Antigravity 훅, Cursor의 stop, 실행 전의 편집, 그리고 touch 또는 reconcile입니다. 에이전트가 보낸 편지도 셉니다. 하위 에이전트의 정지는 세지 않고, 읽기, 검색, 명령 실행도 세지 않습니다. 편집하거나 편지를 보내지 않은 채 읽고 조사하고 명령을 실행하는 에이전트는 조용해 보이며, 멈춘 에이전트는 바빠 보일 수 있습니다. 심장 박동이나 감시 모니터는 세지 않습니다. 이 중 어느 것도 아직 관찰되지 않은 활성 세션은 하나가 관찰될 때까지 목록 밖에 있습니다. 숨은 탭은 약 1분에 한 번 확인하고, 브라우저가 그 확인을 늦출 수 있습니다. 이것은 조언이며 상태 검사가 아닙니다.",
   },
 } satisfies TranslationResource;
 

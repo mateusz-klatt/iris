@@ -69,23 +69,29 @@ func (h *Hub) consoleWatch(w http.ResponseWriter, r *http.Request, p store.Princ
 	pings := time.NewTicker(h.pingInterval())
 	defer pings.Stop()
 	announced := false
-	var lastMail int64
+	var lastMail, lastVisible int64
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case admitted := <-frames:
-			// The first snapshot is only "changed". A later increase in the
-			// person's mail counter is its own frame, then the revision frame.
-			// Neither frame carries the counter's sibling field.
+			// The first snapshot is only "changed". A later change in the
+			// person's mail counter, or in mail the account can see, is its
+			// own frame, then the revision frame. None of the frames carries
+			// another counter or any message.
 			mail := admitted["person_mail"].(int64)
+			visible := admitted["visible_mail"].(int64)
 			cursor := admitted["cursor"].(int64)
 			payloads := []map[string]any{}
 			if announced && mail != lastMail {
 				payloads = append(payloads, map[string]any{"cursor": mail, "kind": "person_mail"})
 			}
+			if announced && visible != lastVisible {
+				payloads = append(payloads, map[string]any{"cursor": visible, "kind": "visible_mail"})
+			}
 			announced = true
 			lastMail = mail
+			lastVisible = visible
 			payloads = append(payloads, map[string]any{"cursor": cursor, "kind": "changed"})
 			for _, payload := range payloads {
 				raw, _ := json.Marshal(payload)

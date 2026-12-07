@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Saltar para o conteúdo",
   navigation: "Navegação principal",
-  notificationSoundOn: "Som de notificação ativado. Clique para silenciar.",
-  notificationSoundOff: "Som de notificação desativado. Clique para ativar.",
+  notificationSoundOff: "Som de notificação desativado. Clique para tocar o correio endereçado a si.",
+  notificationSoundMine: "O som de notificação toca o correio endereçado a si. Clique para tocar cada mensagem.",
+  notificationSoundAll: "O som de notificação toca cada mensagem. Clique para desligar o som.",
   localePicker: {
     trigger: "Escolher idioma. Idioma atual: {{language}}",
     menu: "Escolher idioma da interface",
@@ -311,6 +312,15 @@ const translation = {
     open: "Abrir a conversa",
     unnamed: "Chegou correio novo",
     unnamedMany: "{{count}} mensagens novas",
+  },
+  silence: {
+    button: "Silêncio",
+    off: "Alerta de silêncio desligado. Clique para o ligar.",
+    on: "Alerta de silêncio ligado. Clique para o desligar.",
+    minutes: "Minutos que um agente ativo pode ficar em silêncio antes do alerta",
+    unit: "min",
+    quiet: "{{sender}} está em silêncio há {{minutes}} min",
+    limit: "Só alguns acontecimentos chegam ao concentrador: o início e o fim de uma sessão, o arranque de um subagente, um pedido de Claude, Codex, Copilot, Kimi ou Antigravity, o gancho do Antigravity antes de uma chamada ao modelo, a paragem do Cursor, uma edição antes de ser executada, e touch ou reconcile. O correio que o agente enviou também conta. A paragem de um subagente não conta, nem a leitura, a pesquisa e a execução de comandos. Um agente que lê, pesquisa ou executa comandos sem editar nem enviar correio parece em silêncio, e um agente preso pode parecer ocupado. Um batimento ou um monitor de observação não contam. Uma sessão ativa em que nada disto foi ainda observado fica fora da lista até que um seja observado. Um separador oculto verifica cerca de uma vez por minuto, e o navegador pode atrasar essa verificação. É um aviso, não uma verificação de saúde.",
   },
 } satisfies TranslationResource;
 

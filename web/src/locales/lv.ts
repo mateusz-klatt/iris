@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Pāriet uz saturu",
   navigation: "Galvenā navigācija",
-  notificationSoundOn: "Paziņojumu skaņa ieslēgta. Noklikšķiniet, lai izslēgtu.",
-  notificationSoundOff: "Paziņojumu skaņa izslēgta. Noklikšķiniet, lai ieslēgtu.",
+  notificationSoundOff: "Paziņojumu skaņa izslēgta. Noklikšķiniet, lai atskaņotu jums adresētu pastu.",
+  notificationSoundMine: "Paziņojumu skaņa atskaņo jums adresētu pastu. Noklikšķiniet, lai atskaņotu katru ziņu.",
+  notificationSoundAll: "Paziņojumu skaņa atskaņo katru ziņu. Noklikšķiniet, lai izslēgtu skaņu.",
   localePicker: {
     trigger: "Izvēlieties valodu. Pašreizējā valoda: {{language}}",
     menu: "Izvēlieties saskarnes valodu",
@@ -311,6 +312,15 @@ const translation = {
     open: "Atvērt sarunu",
     unnamed: "Pienāca jauns pasts",
     unnamedMany: "{{count}} jauni ziņojumi",
+  },
+  silence: {
+    button: "Klusums",
+    off: "Klusuma brīdinājums ir izslēgts. Noklikšķiniet, lai ieslēgtu.",
+    on: "Klusuma brīdinājums ir ieslēgts. Noklikšķiniet, lai izslēgtu.",
+    minutes: "Minūtes, ko aktīvs aģents drīkst klusēt pirms brīdinājuma",
+    unit: "min",
+    quiet: "{{sender}} klusē jau {{minutes}} min",
+    limit: "Centru sasniedz tikai daži notikumi: sesijas sākums un beigas, apakšagenta starts, uzvedne no Claude, Codex, Copilot, Kimi vai Antigravity, Antigravity āķis pirms modeļa izsaukuma, Cursor stop, labojums pirms tā izpildes un touch vai reconcile. Aģenta nosūtītais pasts arī skaitās. Apakšagenta apstāšanās neskaitās, un lasīšana, meklēšana un komandu palaišana arī neskaitās. Aģents, kas lasa, pēta vai palaiž komandas, nerediģējot un nesūtot pastu, izskatās kluss, un iestrēdzis aģents var izskatīties aizņemts. Sirdsdarbība vai novērošanas monitors neskaitās. Aktīva sesija, kurā neviens no šiem vēl nav novērots, paliek ārpus saraksta, līdz viens tiek novērots. Paslēpta cilne pārbauda aptuveni reizi minūtē, un pārlūks šo pārbaudi var aizkavēt. Tas ir padoms, nevis veselības pārbaude.",
   },
 } satisfies TranslationResource;
 

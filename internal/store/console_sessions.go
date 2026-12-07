@@ -233,13 +233,14 @@ func (s *Store) AdmitConsoleFrame(ctx context.Context, p Principal, admit func(m
 		if err != nil {
 			return err
 		}
-		// person_mail is an admission counter, not part of the ui_events result.
-		// The console watch publishes it as its own frame.
-		var mail int64
-		if err = t.row("SELECT person_mail FROM ConsoleRevision WHERE account_id=?", t.console.ID).Scan(&mail); err != nil {
+		// person_mail and visible_mail are admission counters, not part of the
+		// ui_events result. The console watch publishes each as its own frame.
+		var mail, visible int64
+		if err = t.row("SELECT person_mail, visible_mail FROM ConsoleRevision WHERE account_id=?", t.console.ID).Scan(&mail, &visible); err != nil {
 			return err
 		}
 		frame["person_mail"] = mail
+		frame["visible_mail"] = visible
 		return admit(frame)
 	})
 }

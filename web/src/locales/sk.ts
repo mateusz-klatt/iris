@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Preskočiť na obsah",
   navigation: "Hlavná navigácia",
-  notificationSoundOn: "Zvuk upozornení je zapnutý. Kliknutím ho stlmíte.",
-  notificationSoundOff: "Zvuk upozornení je vypnutý. Kliknutím ho zapnete.",
+  notificationSoundOff: "Zvuk upozornení je vypnutý. Kliknutím prehráte poštu adresovanú vám.",
+  notificationSoundMine: "Zvuk upozornení prehráva poštu adresovanú vám. Kliknutím prehráte každú správu.",
+  notificationSoundAll: "Zvuk upozornení prehráva každú správu. Kliknutím zvuk vypnete.",
   localePicker: {
     trigger: "Vybrať jazyk. Aktuálny jazyk: {{language}}",
     menu: "Vybrať jazyk rozhrania",
@@ -311,6 +312,15 @@ const translation = {
     open: "Otvoriť rozhovor",
     unnamed: "Prišla nová správa",
     unnamedMany: "{{count}} nových správ",
+  },
+  silence: {
+    button: "Ticho",
+    off: "Upozornenie na ticho je vypnuté. Kliknutím ho zapnete.",
+    on: "Upozornenie na ticho je zapnuté. Kliknutím ho vypnete.",
+    minutes: "Minúty, ktoré môže aktívny agent mlčať pred upozornením",
+    unit: "min",
+    quiet: "{{sender}} mlčí už {{minutes}} min",
+    limit: "Do hubu dorazia len niektoré udalosti: začiatok a koniec relácie, štart podagenta, výzva od Claude, Codexu, Copilota, Kimi alebo Antigravity, hák Antigravity pred volaním modelu, stop Cursora, úprava pred jej vykonaním a touch alebo reconcile. Pošta, ktorú agent odoslal, sa počíta tiež. Zastavenie podagenta sa nepočíta a čítanie, hľadanie ani spúšťanie príkazov tiež nie. Agent, ktorý číta, skúma alebo spúšťa príkazy a pritom neupravuje ani neposiela poštu, vyzerá ticho a zaseknutý agent môže vyzerať zaneprázdnene. Tlkot srdca ani monitor sledovania sa nepočítajú. Aktívna relácia, pri ktorej zatiaľ nič z toho nebolo pozorované, ostáva mimo zoznamu, kým sa jedno nepozoruje. Skrytá karta kontroluje zhruba raz za minútu a prehliadač tú kontrolu môže oneskoriť. Je to rada, nie kontrola stavu.",
   },
 } satisfies TranslationResource;
 

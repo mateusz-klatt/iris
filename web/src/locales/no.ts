@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Gå til innhold",
   navigation: "Hovednavigasjon",
-  notificationSoundOn: "Varsellyd på. Klikk for å slå av.",
-  notificationSoundOff: "Varsellyd av. Klikk for å slå på.",
+  notificationSoundOff: "Varsellyd av. Klikk for å spille post til deg.",
+  notificationSoundMine: "Varsellyd spiller post til deg. Klikk for å spille hver melding.",
+  notificationSoundAll: "Varsellyd spiller hver melding. Klikk for å slå av lyden.",
   localePicker: {
     trigger: "Velg språk. Gjeldende språk: {{language}}",
     menu: "Velg grensesnittspråk",
@@ -311,6 +312,15 @@ const translation = {
     open: "Åpne samtalen",
     unnamed: "Ny post har kommet",
     unnamedMany: "{{count}} nye meldinger",
+  },
+  silence: {
+    button: "Stille",
+    off: "Stillhetsvarsel av. Klikk for å slå det på.",
+    on: "Stillhetsvarsel på. Klikk for å slå det av.",
+    minutes: "Minutter en aktiv agent kan være stille før varselet",
+    unit: "min",
+    quiet: "{{sender}} har vært stille i {{minutes}} min",
+    limit: "Bare noen hendelser når huben: start og slutt på en økt, start av en underagent, en ledetekst fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys krok før et modellkall, Cursors stopp, en redigering før den kjøres, og touch eller reconcile. Post agenten sendte teller også. At en underagent stopper teller ikke, og lesing, søk og kjøring av kommandoer teller ikke. En agent som leser, undersøker eller kjører kommandoer uten å redigere eller sende post ser stille ut, og en hengt agent kan se opptatt ut. Et hjerteslag eller en overvåkingsmonitor teller ikke. En aktiv økt der ingen av disse er sett ennå holdes utenfor listen til en er sett. En skjult fane sjekker omtrent en gang i minuttet, og nettleseren kan utsette den sjekken. Dette er et råd, ikke en helsesjekk.",
   },
 } satisfies TranslationResource;
 

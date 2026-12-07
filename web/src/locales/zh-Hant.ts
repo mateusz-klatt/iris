@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "跳至內容",
   navigation: "主要導覽",
-  notificationSoundOn: "通知音效已開啟。點擊靜音。",
-  notificationSoundOff: "通知音效已關閉。點擊開啟。",
+  notificationSoundOff: "通知音效已關閉。點擊以播放寄給你的郵件。",
+  notificationSoundMine: "通知音效在寄給你的郵件時播放。點擊以播放每一則訊息。",
+  notificationSoundAll: "通知音效在每一則訊息時播放。點擊以關閉音效。",
   localePicker: {
     trigger: "選擇語言。目前語言：{{language}}",
     menu: "選擇介面語言",
@@ -311,6 +312,15 @@ const translation = {
     open: "打開對話",
     unnamed: "有新郵件",
     unnamedMany: "{{count}} 則新訊息",
+  },
+  silence: {
+    button: "安靜",
+    off: "安靜提醒已關閉。點擊開啟。",
+    on: "安靜提醒已開啟。點擊關閉。",
+    minutes: "活躍代理在提醒前可以安靜的分鐘數",
+    unit: "分鐘",
+    quiet: "{{sender}} 已安靜 {{minutes}} 分鐘",
+    limit: "只有一部分事件會到達樞紐：工作階段開始和結束、子代理啟動、來自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、Antigravity 在模型呼叫之前的鉤子、Cursor 的 stop、執行前的編輯，以及 touch 或 reconcile。代理寄出的郵件也算。子代理停止不算，讀取、搜尋和執行命令也不算。只讀取、研究或執行命令、卻不編輯也不寄郵件的代理看起來是安靜的，卡住的代理也可能看起來很忙。心跳或觀看監視不算。這些都還沒被觀察到的活動工作階段先不列入，直到觀察到其中一個。隱藏的分頁大約每分鐘檢查一次，瀏覽器可能會延後這次檢查。這是建議，不是健康檢查。",
   },
 } satisfies TranslationResource;
 

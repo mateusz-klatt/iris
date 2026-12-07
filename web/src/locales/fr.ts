@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Aller au contenu",
   navigation: "Navigation principale",
-  notificationSoundOn: "Son de notification activé. Cliquez pour couper le son.",
-  notificationSoundOff: "Son de notification désactivé. Cliquez pour activer le son.",
+  notificationSoundOff: "Son de notification désactivé. Cliquez pour jouer le courrier qui vous est adressé.",
+  notificationSoundMine: "Le son de notification joue le courrier qui vous est adressé. Cliquez pour jouer chaque message.",
+  notificationSoundAll: "Le son de notification joue chaque message. Cliquez pour couper le son.",
   localePicker: {
     trigger: "Choisir la langue. Langue actuelle : {{language}}",
     menu: "Choisir la langue de l’interface",
@@ -311,6 +312,15 @@ const translation = {
     open: "Ouvrir la conversation",
     unnamed: "Du courrier est arrivé",
     unnamedMany: "{{count}} nouveaux messages",
+  },
+  silence: {
+    button: "Silence",
+    off: "Alerte de silence désactivée. Cliquez pour l'activer.",
+    on: "Alerte de silence activée. Cliquez pour la désactiver.",
+    minutes: "Minutes qu'un agent actif peut rester silencieux avant l'alerte",
+    unit: "min",
+    quiet: "{{sender}} est silencieux depuis {{minutes}} min",
+    limit: "Seuls certains événements atteignent le concentrateur : le début et la fin d'une session, le démarrage d'un sous-agent, une invite de Claude, Codex, Copilot, Kimi ou Antigravity, le crochet d'Antigravity avant un appel au modèle, l'arrêt de Cursor, une modification avant qu'elle ne s'exécute, et touch ou reconcile. Le courrier envoyé par l'agent compte aussi. L'arrêt d'un sous-agent ne compte pas, ni la lecture, la recherche et l'exécution de commandes. Un agent qui lit, cherche ou lance des commandes sans modifier ni envoyer de courrier semble silencieux, et un agent bloqué peut sembler occupé. Un battement ou un moniteur d'observation ne compte pas. Une session active où rien de tout cela n'a encore été observé reste hors de la liste jusqu'à ce que l'un le soit. Un onglet masqué vérifie environ une fois par minute, et le navigateur peut retarder cette vérification. C'est un avis, pas un contrôle de santé.",
   },
 } satisfies TranslationResource;
 

@@ -10,13 +10,19 @@
  *    never turn into a request from this browser to a host that colleague chose.
  * 2. **Sound is opt-in and remembered.** Browsers refuse audio until a gesture
  *    inside the page, and arriving from the login form does not count, so the
- *    reader turns it on once and the choice persists.
+ *    reader turns it on once and the choice persists. Off stays silent. Once
+ *    on, the choice is mail addressed to the person, or every visible message.
  *
  * Silence is always an acceptable outcome: no device, a blocked context or an
  * unknown agent must never take the notification path down with it.
  */
 
 export const soundPreferenceKey = "irisSound";
+
+/** Off, mail addressed to the person, or every message the account can see. */
+export type SoundMode = "off" | "mine" | "all";
+
+type SoundStorage = Pick<Storage, "getItem"> & Partial<Pick<Storage, "setItem">>;
 
 interface ToneNote {
   hz: number;
@@ -139,31 +145,74 @@ export function toneNameForAgent(
 // be.
 const defaultTone: Tone = tones.chime;
 
-export function soundEnabled(
+/**
+ * The remembered choice. A stored `on` is the previous on/off switch and means
+ * mail addressed to the person, which is what that switch used to play. Reading
+ * it rewrites the key to `mine` when storage accepts the write.
+ */
+export function soundMode(
   // Read off `globalThis` rather than the bare identifier: in a non-DOM
   // environment `localStorage` is an undeclared name and evaluating it throws,
   // while the property is simply absent. That keeps the default a plain lookup
   // instead of an environment test with a branch no browser ever takes.
-  storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage,
-): boolean {
+  storage: SoundStorage | undefined = globalThis.localStorage,
+): SoundMode {
   try {
-    return storage?.getItem(soundPreferenceKey) === "on";
+    const value = storage?.getItem(soundPreferenceKey);
+    if (value === "all") {
+      return "all";
+    }
+    if (value === "mine" || value === "on") {
+      if (value === "on") {
+        try {
+          storage?.setItem?.(soundPreferenceKey, "mine");
+        } catch {
+          // The reader still hears mail addressed to them this visit.
+        }
+      }
+      return "mine";
+    }
+    return "off";
   } catch {
     // Private mode, or storage disabled: treat as off rather than throwing on a
     // path whose whole job is to be unobtrusive.
-    return false;
+    return "off";
   }
+}
+
+export function setSoundMode(
+  mode: SoundMode,
+  storage: SoundStorage | undefined = globalThis.localStorage,
+): void {
+  try {
+    storage?.setItem?.(soundPreferenceKey, mode);
+  } catch {
+    /* nothing to do: the toggle simply will not persist */
+  }
+}
+
+/** Off, then mail to the person, then every message, then off again. */
+export function cycleSoundMode(mode: SoundMode): SoundMode {
+  if (mode === "off") {
+    return "mine";
+  }
+  if (mode === "mine") {
+    return "all";
+  }
+  return "off";
+}
+
+export function soundEnabled(
+  storage?: SoundStorage,
+): boolean {
+  return soundMode(storage) !== "off";
 }
 
 export function setSoundEnabled(
   on: boolean,
-  storage: Pick<Storage, "setItem"> | undefined = globalThis.localStorage,
+  storage?: SoundStorage,
 ): void {
-  try {
-    storage?.setItem(soundPreferenceKey, on ? "on" : "off");
-  } catch {
-    /* nothing to do: the toggle simply will not persist */
-  }
+  setSoundMode(on ? "mine" : "off", storage);
 }
 
 /** Resolve an agent's chosen word to a tone, falling back to the default. */
@@ -234,7 +283,7 @@ export function resetNotificationAudio(): void {
  */
 export function playNotificationTone(
   sound?: string | null,
-  storage?: Pick<Storage, "getItem">,
+  storage?: SoundStorage,
 ): void {
   // `soundEnabled` supplies the same default when `storage` is omitted, so the
   // environment lookup lives in exactly one place.

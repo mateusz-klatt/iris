@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Vai al contenuto",
   navigation: "Navigazione principale",
-  notificationSoundOn: "Suono di notifica attivo. Fai clic per disattivare.",
-  notificationSoundOff: "Suono di notifica disattivato. Fai clic per attivare.",
+  notificationSoundOff: "Suono di notifica disattivato. Fai clic per riprodurre la posta a te indirizzata.",
+  notificationSoundMine: "Il suono di notifica riproduce la posta a te indirizzata. Fai clic per riprodurre ogni messaggio.",
+  notificationSoundAll: "Il suono di notifica riproduce ogni messaggio. Fai clic per disattivare il suono.",
   localePicker: {
     trigger: "Scegli la lingua. Lingua attuale: {{language}}",
     menu: "Scegli la lingua dell’interfaccia",
@@ -311,6 +312,15 @@ const translation = {
     open: "Apri la conversazione",
     unnamed: "È arrivata nuova posta",
     unnamedMany: "{{count}} nuovi messaggi",
+  },
+  silence: {
+    button: "Silenzio",
+    off: "Avviso di silenzio disattivato. Fai clic per attivarlo.",
+    on: "Avviso di silenzio attivato. Fai clic per disattivarlo.",
+    minutes: "Minuti in cui un agente attivo può restare in silenzio prima dell'avviso",
+    unit: "min",
+    quiet: "{{sender}} è in silenzio da {{minutes}} min",
+    limit: "Solo alcuni eventi raggiungono il concentratore: inizio e fine di una sessione, avvio di un sottoagente, un prompt da Claude, Codex, Copilot, Kimi o Antigravity, il gancio di Antigravity prima di una chiamata al modello, lo stop di Cursor, una modifica prima che venga eseguita, e touch o reconcile. Conta anche la posta inviata dall'agente. L'arresto di un sottoagente non conta, e non contano la lettura, la ricerca e l'esecuzione di comandi. Un agente che legge, ricerca o esegue comandi senza modificare né inviare posta sembra silenzioso, e un agente bloccato può sembrare occupato. Un battito o un monitor di osservazione non conta. Una sessione attiva in cui non è stato ancora osservato nulla di tutto questo resta fuori dall'elenco finché uno non viene osservato. Una scheda nascosta controlla circa una volta al minuto, e il browser può ritardare quel controllo. È un avviso, non un controllo di stato.",
   },
 } satisfies TranslationResource;
 

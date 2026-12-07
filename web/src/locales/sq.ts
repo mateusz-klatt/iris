@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Kalo te përmbajtja",
   navigation: "Navigimi kryesor",
-  notificationSoundOn: "Tingulli i njoftimeve është aktiv. Klikoni për ta heshtur.",
-  notificationSoundOff: "Tingulli i njoftimeve është joaktiv. Klikoni për ta aktivizuar.",
+  notificationSoundOff: "Tingulli i njoftimeve është joaktiv. Klikoni për të luajtur postën drejtuar jush.",
+  notificationSoundMine: "Tingulli i njoftimeve luan postën drejtuar jush. Klikoni për të luajtur çdo mesazh.",
+  notificationSoundAll: "Tingulli i njoftimeve luan çdo mesazh. Klikoni për ta fikur tingullin.",
   localePicker: {
     trigger: "Zgjidhni gjuhën. Gjuha aktuale: {{language}}",
     menu: "Zgjidhni gjuhën e ndërfaqes",
@@ -311,6 +312,15 @@ const translation = {
     open: "Hap bisedën",
     unnamed: "Erdhi postë e re",
     unnamedMany: "{{count}} mesazhe të reja",
+  },
+  silence: {
+    button: "Heshtje",
+    off: "Sinjalizimi i heshtjes është joaktiv. Klikoni për ta aktivizuar.",
+    on: "Sinjalizimi i heshtjes është aktiv. Klikoni për ta çaktivizuar.",
+    minutes: "Minuta që një agjent aktiv mund të heshtë para sinjalizimit",
+    unit: "min",
+    quiet: "{{sender}} hesht prej {{minutes}} min",
+    limit: "Te nyja arrijnë vetëm disa ngjarje: fillimi dhe fundi i një sesioni, nisja e një nënagjenti, një kërkesë nga Claude, Codex, Copilot, Kimi ose Antigravity, grepi i Antigravity para një thirrjeje modeli, ndalimi i Cursor, një redaktim para se të ekzekutohet, dhe touch ose reconcile. Posta që dërgoi agjenti numërohet gjithashtu. Ndalimi i një nënagjenti nuk numërohet, as leximi, kërkimi dhe ekzekutimi i urdhrave. Një agjent që lexon, hulumton ose ekzekuton urdhra pa redaktuar dhe pa dërguar postë duket i heshtur, dhe një agjent i bllokuar mund të duket i zënë. Rrahja e zemrës ose një monitor vëzhgimi nuk numërohen. Një sesion aktiv ku ende s'është vërejtur asnjëra prej tyre mbetet jashtë listës derisa të vërehet njëra. Një skedë e fshehur kontrollon rreth një herë në minutë dhe shfletuesi mund ta vonojë atë kontroll. Ky është këshillë, jo kontroll shëndeti.",
   },
 } satisfies TranslationResource;
 

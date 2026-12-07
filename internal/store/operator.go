@@ -2,11 +2,13 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -214,8 +216,11 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 // overviewAgentsSQL lists the console's agents with their latest Execution and unread mail;
 // the caller appends the repository scope. Unread mail is counted once for every recipient:
 // counted per agent, it read the whole Delivery table once for each one, which with 14,000
-// deliveries and 226 agents took 0.9 s of every overview.
-const overviewAgentsSQL = `SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.last_seen_ms,0),COALESCE(e.hook_seen_ms,0),COALESCE(e.watch_seen_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) LEFT JOIN (SELECT d.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY d.recipient_agent_id) u ON u.agent_id=a.id WHERE a.client<>'human' AND a.retired_ms IS NULL AND `
+// deliveries and 226 agents took 0.9 s of every overview. last_sent is the same kind of
+// single grouped read: the newest message this agent sent. The silence alert
+// uses that time and hook_seen only. A heartbeat refreshes last_seen and a
+// watch monitor refreshes watch_seen; neither is a work signal.
+const overviewAgentsSQL = `SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.last_seen_ms,0),COALESCE(e.hook_seen_ms,0),COALESCE(e.watch_seen_ms,0),COALESCE(sent.last_sent_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT d.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY d.recipient_agent_id) u ON u.agent_id=a.id WHERE a.client<>'human' AND a.retired_ms IS NULL AND `
 
 const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
 
@@ -306,9 +311,9 @@ func (t *transaction) overview() (map[string]any, error) {
 	nameLabel := map[string]string{}
 	for rows.Next() {
 		var id, name, client, host, repo, worktree, branch, state, label, tone string
-		var seen, hookSeen, watchSeen int64
+		var seen, hookSeen, watchSeen, lastSent int64
 		var unread int
-		rows.Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &unread, &label, &tone)
+		rows.Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &lastSent, &unread, &label, &tone)
 		agent := map[string]any{
 			"id":            id,
 			"name":          name,
@@ -321,6 +326,7 @@ func (t *transaction) overview() (map[string]any, error) {
 			"last_seen":     timestamp(sql.NullInt64{Int64: seen, Valid: seen > 0}),
 			"hook_seen":     timestamp(sql.NullInt64{Int64: hookSeen, Valid: hookSeen > 0}),
 			"watch_seen":    timestamp(sql.NullInt64{Int64: watchSeen, Valid: watchSeen > 0}),
+			"last_sent":     timestamp(sql.NullInt64{Int64: lastSent, Valid: lastSent > 0}),
 			"unread":        unread,
 		}
 		putText(agent, "label", label)
@@ -355,6 +361,69 @@ func (t *transaction) overview() (map[string]any, error) {
 	if mail != nil {
 		out["newest_mail"] = mail
 	}
+	// Recent visible messages, sender identity and tone only. The watch frame
+	// says that something arrived; this list says who, without the body.
+	recent, err := t.recentVisibleMail()
+	if err != nil {
+		return nil, err
+	}
+	if len(recent) > 0 {
+		out["recent_mail"] = recent
+	}
+	return out, nil
+}
+
+// recentVisibleMailLimit is how many newest visible messages an overview
+// carries. A burst larger than this between two refetches keeps only the newest.
+const recentVisibleMailLimit = 32
+
+// recentMailVisibleSQL is which messages may enter the newest-arrival window.
+// An operator, and any read with no console principal, may see every message,
+// so the predicate is true. Folding that into visibleIn yields "1=1 OR EXISTS",
+// which still walks deliveries. A member keeps the same envelope as search.
+func (t *transaction) recentMailVisibleSQL() (string, []any) {
+	if t.console == nil || t.console.Role == "operator" {
+		return "1=1", nil
+	}
+	return t.visibleIn("picked", "")
+}
+
+// recentVisibleMailQuery picks the newest visible rowids first, then joins
+// those rows. Joining before the limit read every message, including its body,
+// and sorted that scan. seq is Message.rowid. The human mailbox has no
+// sender_id: its agent id is not a tone key. Subject and body are never selected.
+func recentVisibleMailQuery(senderScope, visible string) string {
+	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM Message picked WHERE ` + visible + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
+}
+
+func (t *transaction) recentVisibleMail() ([]map[string]any, error) {
+	visible, visibleArgs := t.recentMailVisibleSQL()
+	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
+	q := recentVisibleMailQuery(senderScope, visible)
+	args := append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
+	args = append(append(args, visibleArgs...), recentVisibleMailLimit)
+	rows, err := t.rows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []map[string]any
+	for rows.Next() {
+		var id, threadID, sender, senderID, label, tone string
+		var seq int64
+		rows.Scan(&id, &threadID, &seq, &sender, &senderID, &label, &tone)
+		mail := map[string]any{"id": id, "thread_id": threadID, "seq": seq, "sender": sender}
+		putText(mail, "sender_id", senderID)
+		putText(mail, "label", label)
+		putText(mail, "tone", tone)
+		out = append(out, mail)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Compare(b["seq"].(int64), a["seq"].(int64))
+	})
 	return out, nil
 }
 

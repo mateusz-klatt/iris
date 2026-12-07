@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Zum Inhalt springen",
   navigation: "Hauptnavigation",
-  notificationSoundOn: "Benachrichtigungston an. Zum Stummschalten klicken.",
-  notificationSoundOff: "Benachrichtigungston aus. Zum Einschalten klicken.",
+  notificationSoundOff: "Benachrichtigungston aus. Klicken, um Post an Sie abzuspielen.",
+  notificationSoundMine: "Benachrichtigungston spielt Post an Sie. Klicken, um jede Nachricht abzuspielen.",
+  notificationSoundAll: "Benachrichtigungston spielt jede Nachricht. Klicken, um den Ton auszuschalten.",
   localePicker: {
     trigger: "Sprache wählen. Aktuelle Sprache: {{language}}",
     menu: "Sprache der Oberfläche wählen",
@@ -311,6 +312,15 @@ const translation = {
     open: "Unterhaltung öffnen",
     unnamed: "Neue Post ist da",
     unnamedMany: "{{count}} neue Nachrichten",
+  },
+  silence: {
+    button: "Still",
+    off: "Stille-Hinweis aus. Zum Einschalten klicken.",
+    on: "Stille-Hinweis an. Zum Ausschalten klicken.",
+    minutes: "Minuten, die ein aktiver Agent still sein darf, bevor der Hinweis kommt",
+    unit: "Min",
+    quiet: "{{sender}} ist seit {{minutes}} Min still",
+    limit: "Nur manche Ereignisse erreichen den Hub: Beginn und Ende einer Sitzung, der Start eines Unteragenten, eine Eingabe von Claude, Codex, Copilot, Kimi oder Antigravity, der Hook von Antigravity vor einem Modellaufruf, der Stopp von Cursor, eine Bearbeitung bevor sie ausgeführt wird, sowie touch oder reconcile. Post, die der Agent gesendet hat, zählt ebenfalls. Das Ende eines Unteragenten zählt nicht, und Lesen, Suchen und das Ausführen von Befehlen zählen nicht. Ein Agent, der liest, recherchiert oder Befehle ausführt, ohne zu bearbeiten oder Post zu senden, wirkt still, und ein hängender Agent kann beschäftigt wirken. Ein Herzschlag oder ein Beobachtungsmonitor zählt nicht. Eine aktive Sitzung, bei der noch keines davon beobachtet wurde, bleibt außerhalb der Liste, bis eines beobachtet wird. Ein ausgeblendeter Tab prüft etwa einmal pro Minute, und der Browser kann diese Prüfung verzögern. Das ist ein Hinweis, keine Prüfung des Zustands.",
   },
 } satisfies TranslationResource;
 

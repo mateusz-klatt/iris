@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Chuyển đến nội dung",
   navigation: "Điều hướng chính",
-  notificationSoundOn: "Âm thanh thông báo đang bật. Nhấp để tắt tiếng.",
-  notificationSoundOff: "Âm thanh thông báo đang tắt. Nhấp để bật.",
+  notificationSoundOff: "Âm thanh thông báo đang tắt. Nhấp để phát thư gửi cho bạn.",
+  notificationSoundMine: "Âm thanh thông báo phát thư gửi cho bạn. Nhấp để phát mọi tin nhắn.",
+  notificationSoundAll: "Âm thanh thông báo phát mọi tin nhắn. Nhấp để tắt âm thanh.",
   localePicker: {
     trigger: "Chọn ngôn ngữ. Ngôn ngữ hiện tại: {{language}}",
     menu: "Chọn ngôn ngữ giao diện",
@@ -311,6 +312,15 @@ const translation = {
     open: "Mở cuộc trò chuyện",
     unnamed: "Có thư mới",
     unnamedMany: "{{count}} tin nhắn mới",
+  },
+  silence: {
+    button: "Im",
+    off: "Cảnh báo im lặng đang tắt. Nhấp để bật.",
+    on: "Cảnh báo im lặng đang bật. Nhấp để tắt.",
+    minutes: "Số phút một tác nhân đang hoạt động được im trước khi cảnh báo",
+    unit: "phút",
+    quiet: "{{sender}} đã im {{minutes}} phút",
+    limit: "Chỉ một số sự kiện tới được hub: bắt đầu và kết thúc phiên, một tác nhân con bắt đầu, lời nhắc từ Claude, Codex, Copilot, Kimi hoặc Antigravity, móc của Antigravity trước lời gọi mô hình, lệnh stop của Cursor, một lần sửa trước khi nó chạy, và touch hoặc reconcile. Thư tác nhân đã gửi cũng được tính. Tác nhân con dừng lại thì không tính, và việc đọc, tìm kiếm cùng chạy lệnh cũng không tính. Tác nhân chỉ đọc, nghiên cứu hoặc chạy lệnh mà không sửa và không gửi thư trông như im lặng, và tác nhân bị kẹt có thể trông như đang bận. Nhịp tim hoặc bộ theo dõi giám sát không được tính. Phiên đang hoạt động mà chưa quan sát thấy điều nào trong số này ở ngoài danh sách cho đến khi một điều được quan sát. Thẻ ẩn kiểm tra khoảng một lần mỗi phút, và trình duyệt có thể trì hoãn lần kiểm tra đó. Đây là lời khuyên, không phải kiểm tra sức khỏe.",
   },
 } satisfies TranslationResource;
 

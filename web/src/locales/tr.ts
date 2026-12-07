@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "İçeriğe geç",
   navigation: "Ana gezinme",
-  notificationSoundOn: "Bildirim sesi açık. Sessize almak için tıklayın.",
-  notificationSoundOff: "Bildirim sesi kapalı. Açmak için tıklayın.",
+  notificationSoundOff: "Bildirim sesi kapalı. Size gelen postayı çalmak için tıklayın.",
+  notificationSoundMine: "Bildirim sesi size gelen postada çalar. Her ileti için tıklayın.",
+  notificationSoundAll: "Bildirim sesi her iletide çalar. Sesi kapatmak için tıklayın.",
   localePicker: {
     trigger: "Dil seçin. Geçerli dil: {{language}}",
     menu: "Arayüz dilini seçin",
@@ -311,6 +312,15 @@ const translation = {
     open: "Konuşmayı aç",
     unnamed: "Yeni posta geldi",
     unnamedMany: "{{count}} yeni ileti",
+  },
+  silence: {
+    button: "Sessiz",
+    off: "Sessizlik uyarısı kapalı. Açmak için tıklayın.",
+    on: "Sessizlik uyarısı açık. Kapatmak için tıklayın.",
+    minutes: "Etkin bir aracının uyarıdan önce sessiz kalabileceği dakika",
+    unit: "dk",
+    quiet: "{{sender}} {{minutes}} dk sessiz",
+    limit: "Hub'a yalnız bazı olaylar ulaşır: oturumun başlaması ve bitmesi, bir alt aracının başlaması, Claude, Codex, Copilot, Kimi veya Antigravity'den bir istem, model çağrısından önce Antigravity'nin kancası, Cursor'un stop'u, çalışmadan önce bir düzenleme ve touch veya reconcile. Aracının gönderdiği posta da sayılır. Bir alt aracının durması sayılmaz; okumak, aramak ve komut çalıştırmak da sayılmaz. Düzenlemeden ve posta göndermeden okuyan, araştıran veya komut çalıştıran bir aracı sessiz görünür ve takılı bir aracı meşgul görünebilir. Bir kalp atışı veya bir izleme monitörü sayılmaz. Bunlardan hiçbiri henüz gözlemlenmemiş etkin bir oturum, biri gözlemlenene kadar listenin dışında kalır. Gizli bir sekme yaklaşık dakikada bir bakar ve tarayıcı bu bakışı geciktirebilir. Bu bir öğüttür, sağlık denetimi değildir.",
   },
 } satisfies TranslationResource;
 

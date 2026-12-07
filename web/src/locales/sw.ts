@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Ruka hadi maudhui",
   navigation: "Urambazaji mkuu",
-  notificationSoundOn: "Sauti ya arifa imewashwa. Bofya kuizima.",
-  notificationSoundOff: "Sauti ya arifa imezimwa. Bofya kuiwasha.",
+  notificationSoundOff: "Sauti ya arifa imezimwa. Bofya ili kucheza barua kwako.",
+  notificationSoundMine: "Sauti ya arifa hucheza barua kwako. Bofya ili kucheza kila ujumbe.",
+  notificationSoundAll: "Sauti ya arifa hucheza kila ujumbe. Bofya ili kuizima sauti.",
   localePicker: {
     trigger: "Chagua lugha. Lugha ya sasa: {{language}}",
     menu: "Chagua lugha ya kiolesura",
@@ -311,6 +312,15 @@ const translation = {
     open: "Fungua mazungumzo",
     unnamed: "Barua mpya imefika",
     unnamedMany: "Ujumbe {{count}} mpya",
+  },
+  silence: {
+    button: "Kimya",
+    off: "Tahadhari ya kimya imezimwa. Bofya kuiwasha.",
+    on: "Tahadhari ya kimya imewashwa. Bofya kuizima.",
+    minutes: "Dakika ambazo wakala hai anaweza kunyamaa kabla ya tahadhari",
+    unit: "dak",
+    quiet: "{{sender}} amenyamaa kwa dakika {{minutes}}",
+    limit: "Matukio machache tu ndiyo yafikayo kitovu: mwanzo na mwisho wa kikao, kuanzishwa kwa wakala mdogo, ombi kutoka Claude, Codex, Copilot, Kimi au Antigravity, ndoano ya Antigravity kabla ya mwito wa modeli, kusimama kwa Cursor, uhariri kabla haujatekelezwa, na touch au reconcile. Barua aliyotuma wakala huhesabiwa pia. Kusimama kwa wakala mdogo hakuhesabiwi, wala kusoma, kutafuta na kuendesha amri. Wakala anayesoma, anayechunguza au anayeendesha amri bila kuhariri wala kutuma barua anaonekana kimya, na wakala aliyekwama anaweza kuonekana ana shughuli. Mapigo ya moyo au kifuatiliaji cha uangalizi havihesabiwi. Kikao amilifu ambacho hakuna hata moja kati ya haya lililoonekana hubaki nje ya orodha hadi kimoja kionekane. Kichupo kilichofichwa hukagua karibu mara moja kwa dakika, na kivinjari kinaweza kuchelewesha ukaguzi huo. Hii ni ushauri, si ukaguzi wa afya.",
   },
 } satisfies TranslationResource;
 

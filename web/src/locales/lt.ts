@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Pereiti prie turinio",
   navigation: "Pagrindinis naršymas",
-  notificationSoundOn: "Pranešimų garsas įjungtas. Spustelėkite, kad nutildytumėte.",
-  notificationSoundOff: "Pranešimų garsas išjungtas. Spustelėkite, kad įjungtumėte.",
+  notificationSoundOff: "Pranešimų garsas išjungtas. Spustelėkite, kad grotų jums skirtą paštą.",
+  notificationSoundMine: "Pranešimų garsas groja jums skirtą paštą. Spustelėkite, kad grotų kiekvieną žinutę.",
+  notificationSoundAll: "Pranešimų garsas groja kiekvieną žinutę. Spustelėkite, kad išjungtumėte garsą.",
   localePicker: {
     trigger: "Pasirinkite kalbą. Dabartinė kalba: {{language}}",
     menu: "Pasirinkite sąsajos kalbą",
@@ -311,6 +312,15 @@ const translation = {
     open: "Atidaryti pokalbį",
     unnamed: "Atėjo naujas laiškas",
     unnamedMany: "{{count}} naujos žinutės",
+  },
+  silence: {
+    button: "Tylu",
+    off: "Tylos įspėjimas išjungtas. Spustelėkite, kad įjungtumėte.",
+    on: "Tylos įspėjimas įjungtas. Spustelėkite, kad išjungtumėte.",
+    minutes: "Minutės, kurias aktyvus agentas gali tylėti prieš įspėjimą",
+    unit: "min",
+    quiet: "{{sender}} tyli jau {{minutes}} min",
+    limit: "Iki mazgo ateina tik kai kurie įvykiai: seanso pradžia ir pabaiga, subagento startas, užklausa iš Claude, Codex, Copilot, Kimi arba Antigravity, Antigravity kablys prieš modelio iškvietimą, Cursor stop, redagavimas prieš jo vykdymą ir touch arba reconcile. Agento išsiųstas paštas taip pat skaičiuojamas. Subagento sustojimas neskaičiuojamas, kaip ir skaitymas, paieška ir komandų vykdymas. Agentas, kuris skaito, tiria ar vykdo komandas neredaguodamas ir nesiųsdamas pašto, atrodo tylus, o užstrigęs agentas gali atrodyti užsiėmęs. Širdies dūžis ar stebėjimo monitorius neskaičiuojami. Aktyvus seansas, kuriame dar nepastebėta nė vieno iš šių dalykų, lieka už sąrašo, kol vienas pastebimas. Paslėptas skirtukas tikrina maždaug kartą per minutę, ir naršyklė gali tą tikrinimą atidėti. Tai patarimas, ne būsenos patikra.",
   },
 } satisfies TranslationResource;
 

@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Przejdź do treści",
   navigation: "Główna nawigacja",
-  notificationSoundOn: "Dźwięk powiadomień włączony. Kliknij, aby wyciszyć.",
-  notificationSoundOff: "Dźwięk powiadomień wyciszony. Kliknij, aby włączyć.",
+  notificationSoundOff: "Dźwięk powiadomień wyłączony. Kliknij, aby odtworzyć pocztę do ciebie.",
+  notificationSoundMine: "Dźwięk powiadomień odtwarza pocztę do ciebie. Kliknij, aby odtworzyć każdą wiadomość.",
+  notificationSoundAll: "Dźwięk powiadomień odtwarza każdą wiadomość. Kliknij, aby wyłączyć dźwięk.",
   localePicker: {
     trigger: "Wybierz język. Obecny język: {{language}}",
     menu: "Wybierz język interfejsu",
@@ -311,6 +312,15 @@ const translation = {
     open: "Otwórz rozmowę",
     unnamed: "Przyszła nowa poczta",
     unnamedMany: "{{count}} nowych wiadomości",
+  },
+  silence: {
+    button: "Cisza",
+    off: "Alert ciszy wyłączony. Kliknij, aby go włączyć.",
+    on: "Alert ciszy włączony. Kliknij, aby go wyłączyć.",
+    minutes: "Minuty, przez które aktywny agent może milczeć przed alertem",
+    unit: "min",
+    quiet: "{{sender}} milczy od {{minutes}} min",
+    limit: "Do huba docierają tylko niektóre zdarzenia: początek i koniec sesji, start podagenta, polecenie od Claude, Codex, Copilot, Kimi lub Antigravity, hak Antigravity przed wywołaniem modelu, stop Cursora, edycja zanim zostanie wykonana oraz touch lub reconcile. Poczta wysłana przez agenta też się liczy. Zatrzymanie podagenta się nie liczy, podobnie jak czytanie, szukanie i uruchamianie poleceń. Agent, który czyta, bada lub uruchamia polecenia, nie edytując i nie wysyłając poczty, wygląda na cichego, a zawieszony agent może wyglądać na zajętego. Bicie serca ani monitor obserwacji się nie liczą. Aktywna sesja, w której nic z tego jeszcze nie zaobserwowano, zostaje poza listą, aż jedno zostanie zaobserwowane. Ukryta karta sprawdza mniej więcej raz na minutę, a przeglądarka może opóźnić to sprawdzenie. To rada, nie kontrola stanu.",
   },
 } satisfies TranslationResource;
 

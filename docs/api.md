@@ -1051,7 +1051,7 @@ queries remain scoped by current grants in the store transaction.
 ```json
 {"repositories":[{"id":"rp_...","name":"iris","aliases":["..."],"kind":"repository","claim_auto_scope":"repository"}],
  "agents":[{"id":"ag_...","name":"...","client":"claude","host":"...","repository_id":"rp_...",
-            "worktree":"...","branch":"main","state":"active","last_seen":"...","hook_seen":"...","watch_seen":"...","unread":0}],
+            "worktree":"...","branch":"main","state":"active","last_seen":"...","hook_seen":"...","watch_seen":"...","last_sent":"...","unread":0}],
  "claims":[{"fence":1,"repository_id":"rp_...","path":"...","kind":"exact","holder":"...",
             "origin":"auto","expires_at":"...","worktree_path":"...","branch":"main","host":"...",
             "effective_scope":"repository"}],
@@ -1078,15 +1078,33 @@ in the same repository as that person's mailbox. A cross-repository envelope has
 thread id and the sender's hub name alone. Each field is absent when it has no value,
 and `newest_mail` itself is absent when nothing is unread. An older console ignores it.
 
+The overview may also carry `recent_mail`: the newest messages in repositories this
+account can read, at most 32, newest first. A burst larger than that between two
+refetches keeps only the newest. Each row has `id`, `thread_id`, `seq` and `sender`.
+`seq` is the message rowid, so a console can tell a new arrival from older mail that
+a new grant reveals. `sender_id`, `label` and `tone` are included only when they have
+a value and the sender's repository is visible to this account. `sender_id` is also
+omitted for the human mailbox, so that mailbox's agent id is not a tone key. A row
+whose sender is in a repository this account cannot read still has `id`, `thread_id`,
+`seq` and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
+never includes a subject or a body. The list itself is absent when it is empty. An
+older console ignores it. For a member, those rows are the newest message rowids
+that account can read. When little of the mail is in such a repository, finding
+them can walk the whole message table.
+
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
 the fields described under `GET /v1/claims`. The console shows the policy and each claim's
 checkout. It does not change the setting; only the owner token does.
 
 Each agent's `last_seen`, `hook_seen` and `watch_seen` come from its latest Execution on the hub
-(`null` when never observed). The console's Fleet → Agents table shows these per-session liveness
-timestamps under **Session activity**, separately from **Host doctor**, which shows the host's
-last `iris doctor` row for `(host, client)` with its `checked_at` timestamp, >24 h staleness
+(`null` when never observed). `last_sent` is when that agent last sent a message, or `null` when
+it has not. The silence alert reads `hook_seen` and `last_sent` only. A heartbeat refreshes
+`last_seen` and a watch monitor refreshes `watch_seen`; neither counts as work. An active
+session with neither `hook_seen` nor `last_sent` yet is not listed until one is observed.
+There is no wall-clock start on an execution to measure from before that. The console's Fleet →
+Agents table shows the three session times under **Session activity**, separately from **Host doctor**,
+which shows the host's last `iris doctor` row for `(host, client)` with its `checked_at` timestamp, >24 h staleness
 fading, detail tooltip, and a distinct label when `status` is `silent` only because a hook failed
 open in the last 24 h. Host doctor findings (including `needs_human` or 24 h fail-open warnings)
 describe the host's last doctor run, never the live state of an individual running session or
@@ -1243,6 +1261,48 @@ it, including while the tab is hidden, and does not wait for the ten-second gap.
 still waits until the tab is visible. This console ignores a frame kind it does not know. A tab
 still running the previous script treats every non-empty kind as `changed`. Hidden-tab audio is
 best effort: a browser may throttle or drop it. Nothing here says when a tone is heard.
+A `visible_mail` frame means only that a message arrived in a repository this account can
+read. Its cursor is that counter, not the revision, and it carries no message. The console
+refetches the overview for it only while sound is set to every visible message, and not
+while the tab is hidden. That refetch does not start the ten-second gap, so the `changed`
+frame the hub sends next still refreshes the thread list and the fleet at once. It does
+wait when a refresh is already inside that gap. When a `person_mail` frame is already
+refetching that overview, this frame does not ask for a second one. Switching into
+every-message sound refetches the overview and takes that list as the baseline, so mail
+already on screen does not replay.
+
+The console sound control is remembered on this computer and has three states: off, mail
+addressed to the person, and every visible message. Off is the default. Once sound is on,
+mail addressed to the person is the default, and a value of `on` saved by the earlier switch
+means that. Mail addressed to the person plays one tone when `human_unread` grows, the
+sender's tone or the derived default. Every visible message plays a tone for each new
+`recent_mail` row. The tone is the sender's chosen tone when this account can read the
+sender's repository. Otherwise, when `sender_id` is present, it is the stable tone derived
+from that id, including for a retired agent who is no longer on the fleet list. Otherwise
+it is the default chime. The gap between tones is keyed by `sender_id` when the hub sent it
+and otherwise by the hub name. At most one tone plays per sender in five seconds, and at
+least 400 milliseconds pass between any two tones, including a mail tone and a silence tone.
+A tone that does not fit the sender gap is dropped. A message body never selects a tone.
+Tones are synthesised in the browser from the tone name.
+
+The silence alert is off until the reader turns it on. It also remembers a threshold in
+whole minutes, 30 when unset. The number is kept as a draft while it is edited and committed
+when the field loses focus or the reader presses Enter. It names an agent whose `state` is
+`active` when the newest of `hook_seen` and `last_sent` is at least that old, in one polite
+live region: the hub name, the agent label when there is one, and the whole minutes.
+`last_seen` and `watch_seen` do not count. An active session with neither work signal yet
+is not listed. Any other state is not listed. The notice clears when a newer work signal
+arrives or the agent leaves `active`. With sound on, that agent's tone plays once per quiet
+stretch, through the same gaps as message tones. While the alert is on and the tab is
+hidden, the console refetches the overview about once a minute before it would name someone,
+so a hook or a message that arrived in the background is seen first. A browser may delay
+that timer. `hook_seen` moves only when the hub is contacted: session start and end, a
+subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity, Antigravity's
+hook before a model call, Cursor's stop, an edit before it runs, or touch or reconcile.
+A subagent stopping does not, and reading, searching and running commands do not. Mail
+the agent sent counts as well. An agent that reads, researches or runs commands without
+editing or sending mail looks silent, and a hung agent can look busy. A heartbeat or a
+watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 

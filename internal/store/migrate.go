@@ -199,5 +199,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 37 {
+		if _, err := t.exec(visibleMailSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

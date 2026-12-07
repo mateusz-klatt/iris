@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Fara í efni",
   navigation: "Aðalleiðsögn",
-  notificationSoundOn: "Tilkynningahljóð er kveikt. Smelltu til að þagga.",
-  notificationSoundOff: "Tilkynningahljóð er slökkt. Smelltu til að kveikja.",
+  notificationSoundOff: "Tilkynningahljóð er slökkt. Smelltu til að spila póst til þín.",
+  notificationSoundMine: "Tilkynningahljóð spilar póst til þín. Smelltu til að spila hvert skilaboð.",
+  notificationSoundAll: "Tilkynningahljóð spilar hvert skilaboð. Smelltu til að slökkva á hljóðinu.",
   localePicker: {
     trigger: "Veldu tungumál. Núverandi tungumál: {{language}}",
     menu: "Veldu tungumál viðmótsins",
@@ -311,6 +312,15 @@ const translation = {
     open: "Opna samtalið",
     unnamed: "Nýr póstur barst",
     unnamedMany: "{{count}} ný skilaboð",
+  },
+  silence: {
+    button: "Þögn",
+    off: "Þögnarviðvörun er slökkt. Smelltu til að kveikja.",
+    on: "Þögnarviðvörun er kveikt. Smelltu til að slökkva.",
+    minutes: "Mínútur sem virkur fulltrúi má vera þögull áður en viðvörun kemur",
+    unit: "mín",
+    quiet: "{{sender}} hefur verið þögull í {{minutes}} mín",
+    limit: "Aðeins sumir atburðir berast til miðjunnar: upphaf og endir setu, ræsing undirfulltrúa, kvaðning frá Claude, Codex, Copilot, Kimi eða Antigravity, krókur Antigravity fyrir kall á líkan, stopp Cursor, breyting áður en hún keyrir, og touch eða reconcile. Póstur sem fulltrúinn sendi telst líka. Stöðvun undirfulltrúa telst ekki, og ekki heldur lestur, leit og keyrsla skipana. Fulltrúi sem les, rannsakar eða keyrir skipanir án þess að breyta eða senda póst virðist þögull, og fastur fulltrúi getur virst upptekinn. Hjartsláttur eða vaktarmælir telst ekki. Virkt setu þar sem ekkert af þessu hefur enn sést er sleppt af listanum þar til eitt sést. Falin flipi athugar um það bil einu sinni á mínútu og vafrinn getur seinkað þeirri athugun. Þetta er ráð, ekki heilbrigðiseftirlit.",
   },
 } satisfies TranslationResource;
 

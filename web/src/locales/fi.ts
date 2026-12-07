@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Siirry sisältöön",
   navigation: "Ensisijainen navigointi",
-  notificationSoundOn: "Ilmoitusääni käytössä. Mykistä napsauttamalla.",
-  notificationSoundOff: "Ilmoitusääni pois käytöstä. Ota käyttöön napsauttamalla.",
+  notificationSoundOff: "Ilmoitusääni pois käytöstä. Napsauta, niin posti sinulle soi.",
+  notificationSoundMine: "Ilmoitusääni soi postista sinulle. Napsauta, niin jokainen viesti soi.",
+  notificationSoundAll: "Ilmoitusääni soi jokaisesta viestistä. Napsauta, niin ääni sammuu.",
   localePicker: {
     trigger: "Valitse kieli. Nykyinen kieli: {{language}}",
     menu: "Valitse käyttöliittymän kieli",
@@ -311,6 +312,15 @@ const translation = {
     open: "Avaa keskustelu",
     unnamed: "Uutta postia saapui",
     unnamedMany: "{{count}} uutta viestiä",
+  },
+  silence: {
+    button: "Hiljaa",
+    off: "Hiljaisuusvaroitus pois. Ota käyttöön napsauttamalla.",
+    on: "Hiljaisuusvaroitus käytössä. Poista käytöstä napsauttamalla.",
+    minutes: "Minuutit, jotka aktiivinen agentti saa olla hiljaa ennen varoitusta",
+    unit: "min",
+    quiet: "{{sender}} on ollut hiljaa {{minutes}} min",
+    limit: "Vain osa tapahtumista yltää keskukseen: istunnon alku ja loppu, aliagentin käynnistys, kehotus Claudelta, Codexilta, Copilotilta, Kimiltä tai Antigravityltä, Antigravityn koukku ennen mallikutsua, Cursorin stop, muokkaus ennen sen ajoa, sekä touch tai reconcile. Agentin lähettämä posti lasketaan myös. Aliagentin pysähtyminen ei lasketa, eivätkä lukeminen, haku ja komentojen ajo. Agentti, joka lukee, tutkii tai ajaa komentoja muokkaamatta tai lähettämättä postia, näyttää hiljaiselta, ja jumittunut agentti voi näyttää kiireiseltä. Sydämenlyönti tai seurantamonitori ei lasketa. Aktiivinen istunto, jossa mitään näistä ei ole vielä havaittu, pysyy listan ulkopuolella kunnes yksi havaitaan. Piilotettu välilehti tarkistaa noin kerran minuutissa, ja selain voi viivästyttää tarkistusta. Tämä on neuvo, ei kuntotarkistus.",
   },
 } satisfies TranslationResource;
 

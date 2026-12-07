@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Agent } from "./api";
 import i18n, { loadLocale } from "./i18n";
-import { mailArrivalParts, mailArrivalTone } from "./mailArrival";
+import { mailArrivalParts, mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
 import { toneNameForAgent } from "./notificationSound";
 import { sessionOverview } from "./test/server";
 
@@ -30,5 +30,23 @@ describe("mail arrival", () => {
     expect(mailArrivalTone(mail, [{ ...agent, tone: undefined }])).toBe(toneNameForAgent(agent.id));
     expect(mailArrivalTone({ ...mail, sender: "someone-else" }, [agent])).toBe("chime");
     expect(mailArrivalTone(undefined, [agent])).toBe("chime");
+  });
+
+  it("chooses a visible message's tone from the sender and ignores the body", () => {
+    const knock = { ...agent, tone: "knock" as const };
+    const chosen = { sender: "claude-host", tone: "bell", body: "knock" };
+    const bodyOnly = { sender: "claude-host", body: "bell" };
+    const invalid = { sender: "claude-host", tone: "nope", body: "sparkle" };
+    const foreign = { sender: "foreign-agent", body: "bell" };
+    expect(recentMailTone(chosen, [knock])).toBe("bell");
+    expect(recentMailTone(bodyOnly, [knock])).toBe("knock");
+    expect(recentMailTone(invalid, [knock])).toBe("knock");
+    expect(recentMailTone(foreign, [knock])).toBe("chime");
+    expect(recentMailTone({ sender: "claude-host (retired)", sender_id: "ag_claude" }, [knock])).toBe(toneNameForAgent("ag_claude"));
+    expect(recentMailTone({ sender: "foreign-agent", sender_id: "ag_foreign" }, [knock])).toBe(toneNameForAgent("ag_foreign"));
+    expect(recentMailTone({ sender: "human" }, [knock])).toBe("chime");
+    expect(toneSenderKey({ sender: "claude-host", sender_id: "ag_claude" })).toBe("ag_claude");
+    expect(toneSenderKey({ sender: "claude-host", sender_id: "" })).toBe("claude-host");
+    expect(toneSenderKey({ sender: "human" })).toBe("human");
   });
 });

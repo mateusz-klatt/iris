@@ -6,8 +6,11 @@ import {
   playNotificationTone,
   previewNotificationTone,
   resetNotificationAudio,
+  cycleSoundMode,
   setSoundEnabled,
+  setSoundMode,
   soundEnabled,
+  soundMode,
   soundPreferenceKey,
   toneFor,
   toneNameForAgent,
@@ -147,31 +150,69 @@ describe("toneFor", () => {
 });
 
 describe("the sound preference", () => {
-  it("is off until it is explicitly turned on", () => {
+  it("is off until the reader chooses mail to them or every message", () => {
+    expect(soundMode(memoryStorage())).toBe("off");
+    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe("off");
+    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "loud" }))).toBe("off");
     expect(soundEnabled(memoryStorage())).toBe(false);
-    expect(soundEnabled(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe(
-      false,
-    );
-    expect(soundEnabled(memoryStorage({ [soundPreferenceKey]: "on" }))).toBe(
-      true,
-    );
+    expect(soundEnabled(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe(false);
+
+    const legacy = memoryStorage({ [soundPreferenceKey]: "on" });
+    expect(soundMode(legacy)).toBe("mine");
+    expect(legacy.read(soundPreferenceKey)).toBe("mine");
+    expect(soundEnabled(legacy)).toBe(true);
+
+    const mine = memoryStorage({ [soundPreferenceKey]: "mine" });
+    expect(soundMode(mine)).toBe("mine");
+    expect(mine.read(soundPreferenceKey)).toBe("mine");
+    expect(soundEnabled(mine)).toBe(true);
+
+    const all = memoryStorage({ [soundPreferenceKey]: "all" });
+    expect(soundMode(all)).toBe("all");
+    expect(soundEnabled(all)).toBe(true);
   });
 
-  it("round-trips through storage", () => {
+  it("keeps a legacy on setting when the rewrite cannot be stored", () => {
+    const storage = {
+      getItem: () => "on",
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    expect(soundMode(storage)).toBe("mine");
+    expect(soundMode({ getItem: () => "on" })).toBe("mine");
+  });
+
+  it("round-trips through storage and cycles off, mail to me, every message", () => {
     const storage = memoryStorage();
     setSoundEnabled(true, storage);
-    expect(storage.read(soundPreferenceKey)).toBe("on");
+    expect(storage.read(soundPreferenceKey)).toBe("mine");
+    setSoundMode("all", storage);
+    expect(storage.read(soundPreferenceKey)).toBe("all");
     setSoundEnabled(false, storage);
     expect(storage.read(soundPreferenceKey)).toBe("off");
+    expect(cycleSoundMode("off")).toBe("mine");
+    expect(cycleSoundMode("mine")).toBe("all");
+    expect(cycleSoundMode("all")).toBe("off");
   });
 
   it("treats unusable storage as off instead of throwing", () => {
     // Private mode or a blocked origin must not take down a path whose whole
     // job is to be unobtrusive.
     const storage = throwingStorage();
-    expect(() => soundEnabled(storage)).not.toThrow();
+    expect(() => soundMode(storage)).not.toThrow();
+    expect(soundMode(storage)).toBe("off");
     expect(soundEnabled(storage)).toBe(false);
+    expect(() => setSoundMode("all", storage)).not.toThrow();
     expect(() => setSoundEnabled(true, storage)).not.toThrow();
+  });
+
+  it("stays off when this environment has no storage", () => {
+    vi.stubGlobal("localStorage", undefined);
+    expect(soundMode()).toBe("off");
+    expect(soundEnabled()).toBe(false);
+    expect(() => setSoundMode("all")).not.toThrow();
+    expect(() => setSoundEnabled(true)).not.toThrow();
   });
 });
 

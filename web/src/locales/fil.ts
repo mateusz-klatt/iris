@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Lumaktaw papunta sa nilalaman",
   navigation: "Pangunahing nabigasyon",
-  notificationSoundOn: "Naka-on ang tunog ng abiso. I-click para i-mute.",
-  notificationSoundOff: "Naka-off ang tunog ng abiso. I-click para i-unmute.",
+  notificationSoundOff: "Naka-off ang tunog ng abiso. I-click para tumunog ang sulat para sa iyo.",
+  notificationSoundMine: "Tumutunog ang abiso sa sulat para sa iyo. I-click para tumunog ang bawat mensahe.",
+  notificationSoundAll: "Tumutunog ang abiso sa bawat mensahe. I-click para patayin ang tunog.",
   localePicker: {
     trigger: "Pumili ng wika. Kasalukuyang wika: {{language}}",
     menu: "Pumili ng wika ng interface",
@@ -311,6 +312,15 @@ const translation = {
     open: "Buksan ang usapan",
     unnamed: "May dumating na bagong sulat",
     unnamedMany: "{{count}} bagong mensahe",
+  },
+  silence: {
+    button: "Tahimik",
+    off: "Naka-off ang alerto sa katahimikan. I-click para i-on.",
+    on: "Naka-on ang alerto sa katahimikan. I-click para i-off.",
+    minutes: "Mga minuto na maaaring manahimik ang isang aktibong ahente bago ang alerto",
+    unit: "min",
+    quiet: "Tahimik si {{sender}} nang {{minutes}} min",
+    limit: "Iilan lang na pangyayari ang dumarating sa hub: simula at wakas ng sesyon, pagsisimula ng subagent, prompt mula sa Claude, Codex, Copilot, Kimi o Antigravity, hook ng Antigravity bago ang tawag sa modelo, stop ng Cursor, isang pag-edit bago ito tumakbo, at touch o reconcile. Bilang din ang sulat na ipinadala ng ahente. Hindi bilang ang paghinto ng subagent, at hindi rin ang pagbasa, paghahanap at pagpapatakbo ng mga utos. Ang ahenteng nagbabasa, nagsasaliksik o nagpapatakbo ng utos nang hindi nag-e-edit o nagpapadala ng sulat ay mukhang tahimik, at ang ahenteng nakabitin ay maaaring magmukhang abala. Hindi bilang ang heartbeat o ang monitor ng pagmamasid. Ang aktibong sesyon na wala pa sa mga ito ay nananatili sa labas ng listahan hanggang maobserbahan ang isa. Ang nakatagong tab ay tumitingin nang halos isang beses kada minuto, at maaaring maantala ng browser ang tingin na iyon. Payo ito, hindi pagsusuri ng kalusugan.",
   },
 } satisfies TranslationResource;
 

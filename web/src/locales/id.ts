@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Lewati ke konten",
   navigation: "Navigasi utama",
-  notificationSoundOn: "Suara notifikasi aktif. Klik untuk membisukan.",
-  notificationSoundOff: "Suara notifikasi nonaktif. Klik untuk mengaktifkan.",
+  notificationSoundOff: "Suara notifikasi nonaktif. Klik untuk memainkan surat kepada Anda.",
+  notificationSoundMine: "Suara notifikasi memainkan surat kepada Anda. Klik untuk memainkan setiap pesan.",
+  notificationSoundAll: "Suara notifikasi memainkan setiap pesan. Klik untuk mematikan suara.",
   localePicker: {
     trigger: "Pilih bahasa. Bahasa saat ini: {{language}}",
     menu: "Pilih bahasa antarmuka",
@@ -311,6 +312,15 @@ const translation = {
     open: "Buka percakapan",
     unnamed: "Surat baru tiba",
     unnamedMany: "{{count}} pesan baru",
+  },
+  silence: {
+    button: "Hening",
+    off: "Peringatan hening nonaktif. Klik untuk mengaktifkan.",
+    on: "Peringatan hening aktif. Klik untuk menonaktifkan.",
+    minutes: "Menit yang boleh dilewati agen aktif sebelum peringatan",
+    unit: "mnt",
+    quiet: "{{sender}} telah hening selama {{minutes}} mnt",
+    limit: "Hanya sebagian peristiwa yang sampai ke hub: awal dan akhir sesi, mulai subagen, prompt dari Claude, Codex, Copilot, Kimi, atau Antigravity, kait Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum dijalankan, serta touch atau reconcile. Surat yang dikirim agen juga dihitung. Berhentinya subagen tidak dihitung, begitu pula membaca, mencari, dan menjalankan perintah. Agen yang membaca, meneliti, atau menjalankan perintah tanpa menyunting atau mengirim surat tampak diam, dan agen yang macet dapat tampak sibuk. Detak jantung atau pemantau pengawasan tidak dihitung. Sesi aktif yang belum ada satu pun dari ini tetap di luar daftar sampai salah satu teramati. Tab tersembunyi memeriksa kira-kira sekali semenit, dan peramban dapat menunda pemeriksaan itu. Ini nasihat, bukan pemeriksaan kesehatan.",
   },
 } satisfies TranslationResource;
 

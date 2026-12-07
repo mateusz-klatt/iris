@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Gå til indhold",
   navigation: "Primær navigation",
-  notificationSoundOn: "Notifikationslyd til. Klik for at slå fra.",
-  notificationSoundOff: "Notifikationslyd fra. Klik for at slå til.",
+  notificationSoundOff: "Notifikationslyd fra. Klik for at afspille post til dig.",
+  notificationSoundMine: "Notifikationslyd afspiller post til dig. Klik for at afspille hver besked.",
+  notificationSoundAll: "Notifikationslyd afspiller hver besked. Klik for at slå lyden fra.",
   localePicker: {
     trigger: "Vælg sprog. Nuværende sprog: {{language}}",
     menu: "Vælg sprog til brugerfladen",
@@ -311,6 +312,15 @@ const translation = {
     open: "Åbn samtalen",
     unnamed: "Ny post er kommet",
     unnamedMany: "{{count}} nye beskeder",
+  },
+  silence: {
+    button: "Stille",
+    off: "Stilhedsadvarsel fra. Klik for at slå den til.",
+    on: "Stilhedsadvarsel til. Klik for at slå den fra.",
+    minutes: "Minutter en aktiv agent må være stille, før advarslen kommer",
+    unit: "min",
+    quiet: "{{sender}} har været stille i {{minutes}} min",
+    limit: "Kun nogle hændelser når hubben: start og slut på en session, start af en underagent, en prompt fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys krog før et modelkald, Cursors stop, en redigering før den køres, og touch eller reconcile. Post som agenten har sendt tæller også. At en underagent stopper tæller ikke, og læsning, søgning og kørsel af kommandoer tæller ikke. En agent der læser, undersøger eller kører kommandoer uden at redigere eller sende post ser stille ud, og en hængt agent kan se optaget ud. Et hjerteslag eller en overvågningsmonitor tæller ikke. En aktiv session hvor intet af dette er set endnu holdes ude af listen, indtil ét er set. En skjult fane tjekker cirka en gang i minuttet, og browseren kan forsinke det tjek. Det er et råd, ikke et sundhedstjek.",
   },
 } satisfies TranslationResource;
 

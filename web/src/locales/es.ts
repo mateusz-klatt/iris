@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Saltar al contenido",
   navigation: "Navegación principal",
-  notificationSoundOn: "Sonido de notificación activado. Haz clic para silenciar.",
-  notificationSoundOff: "Sonido de notificación desactivado. Haz clic para activar.",
+  notificationSoundOff: "Sonido de notificación desactivado. Haz clic para oír el correo dirigido a ti.",
+  notificationSoundMine: "El sonido de notificación suena para el correo dirigido a ti. Haz clic para oír cada mensaje.",
+  notificationSoundAll: "El sonido de notificación suena para cada mensaje. Haz clic para desactivar el sonido.",
   localePicker: {
     trigger: "Elegir idioma. Idioma actual: {{language}}",
     menu: "Elegir el idioma de la interfaz",
@@ -311,6 +312,15 @@ const translation = {
     open: "Abrir la conversación",
     unnamed: "Llegó correo nuevo",
     unnamedMany: "{{count}} mensajes nuevos",
+  },
+  silence: {
+    button: "Silencio",
+    off: "La alerta de silencio está apagada. Haz clic para activarla.",
+    on: "La alerta de silencio está encendida. Haz clic para apagarla.",
+    minutes: "Minutos que un agente activo puede estar en silencio antes de la alerta",
+    unit: "min",
+    quiet: "{{sender}} lleva {{minutes}} min en silencio",
+    limit: "Solo algunos hechos llegan al concentrador: el inicio y el fin de una sesión, el arranque de un subagente, una indicación de Claude, Codex, Copilot, Kimi o Antigravity, el gancho de Antigravity antes de una llamada al modelo, la parada de Cursor, una edición antes de ejecutarse, y touch o reconcile. El correo que envió el agente también cuenta. Que un subagente se detenga no cuenta, y leer, buscar y ejecutar órdenes tampoco. Un agente que lee, investiga o ejecuta órdenes sin editar ni enviar correo parece en silencio, y un agente colgado puede parecer ocupado. Un latido o un monitor de observación no cuentan. Una sesión activa en la que aún no se ha observado nada de esto queda fuera de la lista hasta que se observe uno. Una pestaña oculta comprueba aproximadamente una vez por minuto, y el navegador puede retrasar esa comprobación. Es un aviso, no una revisión de estado.",
   },
 } satisfies TranslationResource;
 

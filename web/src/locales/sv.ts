@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Gå till innehållet",
   navigation: "Huvudnavigering",
-  notificationSoundOn: "Aviseringsljud på. Klicka för att stänga av.",
-  notificationSoundOff: "Aviseringsljud av. Klicka för att slå på.",
+  notificationSoundOff: "Aviseringsljud av. Klicka för att spela post till dig.",
+  notificationSoundMine: "Aviseringsljud spelar post till dig. Klicka för att spela varje meddelande.",
+  notificationSoundAll: "Aviseringsljud spelar varje meddelande. Klicka för att stänga av ljudet.",
   localePicker: {
     trigger: "Välj språk. Aktuellt språk: {{language}}",
     menu: "Välj gränssnittsspråk",
@@ -311,6 +312,15 @@ const translation = {
     open: "Öppna samtalet",
     unnamed: "Ny post har kommit",
     unnamedMany: "{{count}} nya meddelanden",
+  },
+  silence: {
+    button: "Tyst",
+    off: "Tystnadsvarning av. Klicka för att slå på den.",
+    on: "Tystnadsvarning på. Klicka för att slå av den.",
+    minutes: "Minuter en aktiv agent får vara tyst innan varningen",
+    unit: "min",
+    quiet: "{{sender}} har varit tyst i {{minutes}} min",
+    limit: "Bara vissa händelser når hubben: start och slut av en session, start av en underagent, en prompt från Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys krok före ett modellanrop, Cursors stopp, en redigering innan den körs, och touch eller reconcile. Post som agenten skickade räknas också. Att en underagent stannar räknas inte, och inte heller läsning, sökning och körning av kommandon. En agent som läser, undersöker eller kör kommandon utan att redigera eller skicka post ser tyst ut, och en hängd agent kan se upptagen ut. Ett hjärtslag eller en bevakningsmonitor räknas inte. En aktiv session där inget av detta har setts ännu stannar utanför listan tills ett har setts. En dold flik kontrollerar ungefär en gång i minuten, och webbläsaren kan fördröja den kontrollen. Det är ett råd, inte en hälsokontroll.",
   },
 } satisfies TranslationResource;
 

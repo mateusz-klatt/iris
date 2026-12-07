@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "跳转到内容",
   navigation: "主导航",
-  notificationSoundOn: "通知声音已开启。点击静音。",
-  notificationSoundOff: "通知声音已关闭。点击开启。",
+  notificationSoundOff: "通知声音已关闭。点击以播放发给你的邮件。",
+  notificationSoundMine: "通知声音在发给你的邮件时播放。点击以播放每条消息。",
+  notificationSoundAll: "通知声音在每条消息时播放。点击以关闭声音。",
   localePicker: {
     trigger: "选择语言。当前语言：{{language}}",
     menu: "选择界面语言",
@@ -311,6 +312,15 @@ const translation = {
     open: "打开对话",
     unnamed: "有新邮件",
     unnamedMany: "{{count}} 条新消息",
+  },
+  silence: {
+    button: "安静",
+    off: "安静提醒已关闭。点击开启。",
+    on: "安静提醒已开启。点击关闭。",
+    minutes: "活跃代理在提醒前可以安静的分钟数",
+    unit: "分钟",
+    quiet: "{{sender}} 已安静 {{minutes}} 分钟",
+    limit: "只有一部分事件会到达枢纽：会话开始和结束、子代理启动、来自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、Antigravity 在模型调用之前的钩子、Cursor 的 stop、执行前的编辑，以及 touch 或 reconcile。代理发出的邮件也算。子代理停止不算，读取、搜索和运行命令也不算。只读取、研究或运行命令、却不编辑也不发邮件的代理看起来是安静的，卡住的代理也可能看起来很忙。心跳或观看监视不算。这些都还没被观察到的活动会话先不列入，直到观察到其中一个。隐藏的标签页大约每分钟检查一次，浏览器可能会推迟这次检查。这是建议，不是健康检查。",
   },
 } satisfies TranslationResource;
 

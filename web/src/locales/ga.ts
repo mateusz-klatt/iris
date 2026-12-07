@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Téigh chuig an ábhar",
   navigation: "Príomh-nascleanúint",
-  notificationSoundOn: "Fuaim fógra ann. Cliceáil chun é a bhalbhú.",
-  notificationSoundOff: "Fuaim fógra as. Cliceáil chun é a chur ar siúl.",
+  notificationSoundOff: "Fuaim fógra as. Cliceáil chun post chugat a sheinm.",
+  notificationSoundMine: "Seinneann fuaim fógra an post chugat. Cliceáil chun gach teachtaireacht a sheinm.",
+  notificationSoundAll: "Seinneann fuaim fógra gach teachtaireacht. Cliceáil chun an fhuaim a mhúchadh.",
   localePicker: {
     trigger: "Roghnaigh teanga. Teanga reatha: {{language}}",
     menu: "Roghnaigh teanga an chomhéadain",
@@ -311,6 +312,15 @@ const translation = {
     open: "Oscail an comhrá",
     unnamed: "Tháinig post nua",
     unnamedMany: "{{count}} teachtaireacht nua",
+  },
+  silence: {
+    button: "Ciúin",
+    off: "Foláireamh ciúnais as. Cliceáil chun é a chur ar siúl.",
+    on: "Foláireamh ciúnais ann. Cliceáil chun é a mhúchadh.",
+    minutes: "Nóiméid a fhéadfaidh gníomhaire gníomhach a bheith ciúin roimh an bhfoláireamh",
+    unit: "nóim",
+    quiet: "Tá {{sender}} ciúin le {{minutes}} nóim",
+    limit: "Ní shroicheann ach roinnt teagmhas an mol: tús agus deireadh seisiúin, tús foghníomhaire, leid ó Claude, Codex, Copilot, Kimi nó Antigravity, crúca Antigravity roimh ghlao samhail, stop Cursor, eagar sula ritear é, agus touch nó reconcile. Áirítear post a sheol an gníomhaire freisin. Ní áirítear stop foghníomhaire, ná léamh, cuardach ná orduithe a rith. Is cosúil go bhfuil gníomhaire a léann, a dhéanann taighde nó a ritheann orduithe gan eagar a chur ná post a sheoladh ina thost, agus féadfaidh gníomhaire sáinnithe a bheith gnóthach. Ní áirítear buille croí ná monatóir faire. Fanann seisiún gníomhach nach bhfacthas aon cheann díobh seo fós lasmuigh den liosta go dtí go bhfeictear ceann. Seiceálann cluaisín folaithe thart ar uair sa nóiméad, agus féadfaidh an brabhsálaí an tseiceáil sin a chur ar athló. Comhairle é seo, ní seiceáil sláinte.",
   },
 } satisfies TranslationResource;
 

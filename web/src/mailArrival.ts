@@ -21,6 +21,35 @@ export function mailArrivalTone(mail: NewestMail | undefined, agents: Agent[]): 
 }
 
 /**
+ * The tone for any visible message. Only the sender's chosen tone, or the
+ * sender's stable tone, is used. A message body is not an input.
+ */
+export function recentMailTone(
+  mail: { sender: string; sender_id?: string | null; tone?: string | null },
+  agents: Agent[],
+): string {
+  const fromList = mailArrivalTone(
+    { thread_id: "", sender: mail.sender, tone: mail.tone ?? undefined },
+    agents,
+  );
+  // A retired agent is named "name (retired)" and is no longer on the fleet
+  // list. The hub still sends sender_id when that agent's repository is
+  // visible, and that id keeps the stable tone. A human row has no sender_id.
+  if (isNotificationSoundName(mail.tone) || agents.some((item) => item.name === mail.sender)) {
+    return fromList;
+  }
+  if (mail.sender_id) {
+    return toneNameForAgent(mail.sender_id, null);
+  }
+  return fromList;
+}
+
+/** Throttle by the sender's agent id when the hub revealed it, otherwise by hub name. */
+export function toneSenderKey(mail: { sender: string; sender_id?: string }): string {
+  return mail.sender_id || mail.sender;
+}
+
+/**
  * Splits the translated arrival message around the sender slot so the hub name
  * and self-chosen agent label keep their distinct markup in every word order.
  */

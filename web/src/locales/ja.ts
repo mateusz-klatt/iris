@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "コンテンツへスキップ",
   navigation: "メインナビゲーション",
-  notificationSoundOn: "通知音はオンです。クリックでミュートします。",
-  notificationSoundOff: "通知音はオフです。クリックでオンにします。",
+  notificationSoundOff: "通知音はオフです。自分宛のメールを鳴らすにはクリックします。",
+  notificationSoundMine: "通知音は自分宛のメールで鳴ります。すべてのメッセージを鳴らすにはクリックします。",
+  notificationSoundAll: "通知音はすべてのメッセージで鳴ります。音を切るにはクリックします。",
   localePicker: {
     trigger: "言語を選択してください。現在の言語: {{language}}",
     menu: "インターフェース言語を選択",
@@ -311,6 +312,15 @@ const translation = {
     open: "会話を開く",
     unnamed: "新しいメールが届きました",
     unnamedMany: "新しいメッセージが {{count}} 件",
+  },
+  silence: {
+    button: "沈黙",
+    off: "沈黙の知らせはオフです。オンにするにはクリックします。",
+    on: "沈黙の知らせはオンです。オフにするにはクリックします。",
+    minutes: "知らせが出るまで、稼働中のエージェントが沈黙してよい分数",
+    unit: "分",
+    quiet: "{{sender}} は {{minutes}} 分沈黙しています",
+    limit: "ハブに届くのは一部の出来事だけです。セッションの開始と終了、サブエージェントの開始、Claude、Codex、Copilot、Kimi、Antigravity からのプロンプト、モデル呼び出し前の Antigravity のフック、Cursor の stop、実行前の編集、そして touch または reconcile です。エージェントが送ったメールも数えます。サブエージェントの停止は数えず、読み取り、検索、コマンドの実行も数えません。編集もメール送信もせずに読み、調べ、コマンドを実行するエージェントは静かに見え、止まったエージェントは忙しそうに見えることがあります。ハートビートや監視モニタは数えません。これらのどれもまだ観測されていないアクティブなセッションは、一つが観測されるまで一覧に出ません。隠れたタブはおよそ一分に一度確認し、ブラウザがその確認を遅らせることがあります。これは助言であり、健康診断ではありません。",
   },
 } satisfies TranslationResource;
 

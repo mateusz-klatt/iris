@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Preskoči na sadržaj",
   navigation: "Glavna navigacija",
-  notificationSoundOn: "Zvuk obavijesti uključen. Kliknite za isključivanje.",
-  notificationSoundOff: "Zvuk obavijesti isključen. Kliknite za uključivanje.",
+  notificationSoundOff: "Zvuk obavijesti isključen. Kliknite da svira pošta upućena vama.",
+  notificationSoundMine: "Zvuk obavijesti svira poštu upućenu vama. Kliknite da svira svaku poruku.",
+  notificationSoundAll: "Zvuk obavijesti svira svaku poruku. Kliknite da isključite zvuk.",
   localePicker: {
     trigger: "Odaberite jezik. Trenutačni jezik: {{language}}",
     menu: "Odaberite jezik sučelja",
@@ -311,6 +312,15 @@ const translation = {
     open: "Otvori razgovor",
     unnamed: "Stigla je nova pošta",
     unnamedMany: "{{count}} novih poruka",
+  },
+  silence: {
+    button: "Tiho",
+    off: "Upozorenje na tišinu je isključeno. Kliknite da ga uključite.",
+    on: "Upozorenje na tišinu je uključeno. Kliknite da ga isključite.",
+    minutes: "Minuta koliko aktivan agent smije biti tih prije upozorenja",
+    unit: "min",
+    quiet: "{{sender}} je tih već {{minutes}} min",
+    limit: "Do čvorišta stižu samo neki događaji: početak i kraj sesije, početak podagenta, upit od Claudea, Codexa, Copilota, Kimija ili Antigravityja, Antigravityjeva kuka prije poziva modelu, Cursorov stop, izmjena prije izvršenja te touch ili reconcile. Pošta koju je agent poslao također se računa. Zaustavljanje podagenta se ne računa, a ni čitanje, pretraga i pokretanje naredbi. Agent koji čita, istražuje ili pokreće naredbe, a ne uređuje i ne šalje poštu, izgleda tih, a zaglavljeni agent može izgledati zauzet. Otkucaj srca ili monitor praćenja se ne računaju. Aktivna sesija u kojoj još nije zapaženo ništa od ovoga ostaje izvan popisa dok se jedno ne zapazi. Skrivena kartica provjerava otprilike jednom u minuti, a preglednik tu provjeru može odgoditi. Ovo je savjet, ne provjera zdravlja.",
   },
 } satisfies TranslationResource;
 
