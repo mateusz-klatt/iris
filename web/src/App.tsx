@@ -50,16 +50,13 @@ import {
   playNotificationTone,
   setSoundMode,
   soundMode,
-  toneNameForAgent,
   type SoundMode,
 } from "./notificationSound";
 import {
+  activityMs,
   defaultSilenceMinutes,
   quietAgents,
-  setSilenceEnabled,
   setSilenceMinutes,
-  silenceEnabled,
-  silenceHiddenRefreshMs,
   silenceMinutes,
   type QuietAgent,
 } from "./silenceAlert";
@@ -69,7 +66,7 @@ import Login from "./Login";
 import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
-import { AgentName, MailArrival, QuietNotice } from "./AgentName";
+import { AgentName, MailArrival } from "./AgentName";
 import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
 import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
@@ -289,7 +286,7 @@ function isReportStale(report: DoctorReport): boolean {
   return report.checked_at === null || !(Date.now() - Date.parse(report.checked_at) <= staleAfter);
 }
 
-function SessionActivity({ agent }: { agent: Agent }) {
+function SessionActivity({ agent, quietMinutes }: { agent: Agent; quietMinutes?: number }) {
   const { t, i18n } = useTranslation();
   const parts: string[] = [];
   if (agent.last_seen) {
@@ -301,10 +298,17 @@ function SessionActivity({ agent }: { agent: Agent }) {
   if (agent.watch_seen) {
     parts.push(t("operator.watchSeenAt", { date: formatWhen(agent.watch_seen, i18n.language) }));
   }
-  if (parts.length === 0) {
+  const noSignal = agent.state === "active" && activityMs(agent) === null;
+  if (quietMinutes === undefined && !noSignal && parts.length === 0) {
     return <>{t("operator.noActivity")}</>;
   }
-  return <>{parts.join(" · ")}</>;
+  return (
+    <div className="session-activity">
+      {quietMinutes !== undefined ? <span className="quiet-for">{t("silence.quietFor", { minutes: quietMinutes })}</span> : null}
+      {noSignal ? <span>{t("silence.noSignal")}</span> : null}
+      {parts.length > 0 ? <span>{parts.join(" · ")}</span> : null}
+    </div>
+  );
 }
 
 function HostDoctorCell({ entry }: { entry: { report: DoctorReport; client: DoctorClient } | undefined }) {
@@ -435,15 +439,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
-  const silenceHelpId = useId();
-  const silenceHelpTrigger = useRef<HTMLButtonElement>(null);
+  const quietSettingsId = useId();
+  const quietSettingsButton = useRef<HTMLButtonElement>(null);
   const [inboxSound, setInboxSound] = useState<SoundMode>("off");
-  const [silenceOn, setSilenceOn] = useState(false);
-  const [silenceHelpOpen, setSilenceHelpOpen] = useState(false);
   const [silenceMinutesValue, setSilenceMinutesValue] = useState(defaultSilenceMinutes);
   const [silenceMinutesDraft, setSilenceMinutesDraft] = useState(String(defaultSilenceMinutes));
-  const [quiet, setQuiet] = useState<QuietAgent[]>([]);
-  const silenceEpisodes = useRef(new Map<string, number>());
+  const [quietOnly, setQuietOnly] = useState(false);
+  const [quietSettingsOpen, setQuietSettingsOpen] = useState(false);
+  const [fleetAnnouncement, setFleetAnnouncement] = useState("");
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
   const heardSeq = useRef<number | null>(null);
@@ -488,6 +491,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [listFocusVersion, setListFocusVersion] = useState(0);
   const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
+  const quietById = useMemo(() => {
+    const found = new Map<string, QuietAgent>();
+    if (overview === null) {
+      return found;
+    }
+    for (const agent of quietAgents(overview.agents, Date.now(), silenceMinutesValue)) {
+      found.set(agent.id, agent);
+    }
+    return found;
+  }, [overview, silenceMinutesValue]);
   const replyAgents = member ? sessions : noAgents;
   const replyAgentsRef = useRef(replyAgents);
   replyAgentsRef.current = replyAgents;
@@ -584,9 +597,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }, []);
 
   const scheduleTones = useCallback((requests: { sender: string; tone: string }[]) => {
-    if (inboxSoundRef.current === "off") {
-      return;
-    }
     const now = Date.now();
     const planned = planTones(toneState.current, requests, now);
     toneState.current = planned.state;
@@ -614,13 +624,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   useEffect(() => {
     try {
       setInboxSound(soundMode());
-      setSilenceOn(silenceEnabled());
       setSilenceMinutesValue(silenceMinutes());
       const saved = isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en";
       void loadLocale(saved).then(() => setLocale(saved));
     } catch {
       setInboxSound("off");
-      setSilenceOn(false);
     }
   }, [session]);
 
@@ -647,7 +655,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       });
       // Every-message mode plays this mail from recent_mail when the hub sent
       // that list. An older hub has no list, so the person tone still plays.
-      // Mail-to-me goes through the same gap as a silence tone. Off still calls
+      // Mail addressed to the person goes through the tone gap. Off still calls
       // the player, which itself stays silent, so a missing device is the same path.
       const mode = inboxSoundRef.current;
       const tone = mailArrivalTone(overview.newest_mail, overview.agents);
@@ -685,33 +693,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       tone: recentMailTone(item, overview.agents),
     })));
   }, [overview, scheduleTones]);
-
-  useEffect(() => {
-    if (!silenceOn) {
-      silenceEpisodes.current.clear();
-      setQuiet((current) => current.length === 0 ? current : []);
-      return;
-    }
-    if (overview === null) {
-      return;
-    }
-    const found = quietAgents(overview.agents, Date.now(), silenceMinutesValue);
-    const previous = silenceEpisodes.current;
-    const fresh = found.filter((agent) => previous.get(agent.id) !== agent.activityMs);
-    const next = new Map<string, number>();
-    for (const agent of found) {
-      next.set(agent.id, agent.activityMs);
-    }
-    silenceEpisodes.current = next;
-    setQuiet(found);
-    if (fresh.length === 0) {
-      return;
-    }
-    scheduleTones(fresh.map((agent) => ({
-      sender: agent.id,
-      tone: toneNameForAgent(agent.id, agent.tone),
-    })));
-  }, [overview, scheduleTones, silenceMinutesValue, silenceOn]);
 
   const flushRead = useCallback((deferReload = false) => {
     const rendered = renderedThread.current;
@@ -980,37 +961,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       // The ping is a hint. The next changed frame still reloads the console.
     }
   }, []);
-
-  // A hidden tab receives no changed-frame refresh. While the silence alert is
-  // on, refetch the overview before naming anyone, so a hook or a message that
-  // arrived in the background is seen first. The browser may delay the timer.
-  useEffect(() => {
-    if (!silenceOn) {
-      return;
-    }
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const stopTimer = () => {
-      if (timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-    };
-    const arm = () => {
-      stopTimer();
-      if (document.visibilityState !== "hidden") {
-        return;
-      }
-      timer = setInterval(() => {
-        void reloadOverview();
-      }, silenceHiddenRefreshMs);
-    };
-    arm();
-    document.addEventListener("visibilitychange", arm);
-    return () => {
-      stopTimer();
-      document.removeEventListener("visibilitychange", arm);
-    };
-  }, [reloadOverview, silenceOn]);
 
   useLayoutEffect(() => {
     // Publish the reader only after React commits its DOM. Promise callbacks may
@@ -1446,16 +1396,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const toggleSilence = () => {
-    const next = !silenceOn;
-    setSilenceOn(next);
-    try {
-      setSilenceEnabled(next);
-    } catch {
-      // Storage can be blocked; the button still reflects the choice.
-    }
-  };
-
   const commitSilenceMinutes = () => {
     const next = Number(silenceMinutesDraft);
     if (!Number.isInteger(next) || next < 1) {
@@ -1572,8 +1512,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   for (const { name } of projects) {
     projectNameCounts.set(name, (projectNameCounts.get(name) ?? 0) + 1);
   }
-  const visibleAgents = sessions.filter((item) => (showInactive || item.state === "active") &&
-    `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(agentSearch.toLowerCase().trim()));
+  const listedAgents = (search: string, onlyQuiet: boolean) => sessions.filter((item) => {
+    if (!(showInactive || item.state === "active")) {
+      return false;
+    }
+    if (onlyQuiet && !quietById.has(item.id)) {
+      return false;
+    }
+    const needle = search.toLowerCase().trim();
+    if (needle === "") {
+      return true;
+    }
+    return `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(needle);
+  });
+  const visibleAgents = listedAgents(agentSearch, quietOnly);
   const clearThread = (overrides?: Parameters<typeof mailFiltersFor>[0]) => {
     resetThread();
     window.history.replaceState(null, "", routeToHash("messages", mailScope, mailFiltersFor(overrides)));
@@ -1728,76 +1680,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           >
             {inboxSound === "all" ? "♪♪" : inboxSound === "mine" ? "♪" : "♩"}
           </button>
-          <button
-            type="button"
-            className="sound-toggle"
-            data-on={silenceOn ? "yes" : "no"}
-            aria-pressed={silenceOn}
-            aria-describedby={silenceHelpId}
-            aria-label={t(silenceOn ? "silence.on" : "silence.off")}
-            onClick={toggleSilence}
-          >
-            {t("silence.button")}
-          </button>
-          {silenceOn ? (
-            <label className="silence-control">
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={silenceMinutesDraft}
-                aria-label={t("silence.minutes")}
-                aria-describedby={silenceHelpId}
-                onChange={(event) => setSilenceMinutesDraft(event.target.value)}
-                onBlur={commitSilenceMinutes}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitSilenceMinutes();
-                  }
-                }}
-              />
-              <span aria-hidden="true">{t("silence.unit")}</span>
-            </label>
-          ) : null}
-          <div
-            className="silence-help"
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                setSilenceHelpOpen(false);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") {
-                return;
-              }
-              event.preventDefault();
-              setSilenceHelpOpen(false);
-              silenceHelpTrigger.current!.focus();
-            }}
-          >
-            <button
-              ref={silenceHelpTrigger}
-              type="button"
-              className="silence-help-trigger"
-              aria-expanded={silenceHelpOpen}
-              aria-controls={silenceHelpId}
-              aria-label={t("silence.about")}
-              onClick={(event) => {
-                event.currentTarget.focus();
-                setSilenceHelpOpen((open) => !open);
-              }}
-            >
-              <span aria-hidden="true">?</span>
-            </button>
-            <p
-              id={silenceHelpId}
-              tabIndex={silenceHelpOpen ? 0 : -1}
-              className={silenceHelpOpen ? "silence-limit" : "sr-only"}
-            >
-              {t("silence.limit")}
-            </p>
-          </div>
         </div>
       </header>
       <div className="console-workspace">
@@ -1809,7 +1691,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 {t(member ? "accountUi.messages" : "console.myMessages")}<span className="nav-count">{overview.human_unread}</span>
               </button>
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "all" ? "page" : undefined} onClick={() => openMailbox("all")}>{t("console.allActivity")}</button> : null}
-              <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-count">{activeAgents.length}</span></button>
+              <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} aria-label={quietById.size > 0 ? `${t("console.fleet")} ${activeAgents.length} · ${t("silence.navQuiet", { count: quietById.size })}` : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-trailing"><span className="nav-count">{activeAgents.length}</span>{quietById.size > 0 ? <span className="nav-quiet">{` · ${t("silence.navQuiet", { count: quietById.size })}`}</span> : null}</span></button>
               <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length}</span></button>
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "diagnostics" ? "page" : undefined} onClick={() => chooseView("diagnostics")}>{t("console.diagnostics")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "account" ? "page" : undefined} onClick={() => chooseView("account")}>{t("accountUi.account")}</button>
@@ -1824,13 +1706,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             {arrival.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
-        {quiet.length === 0 ? null : (
-          <div role="status" aria-live="polite">
-            {quiet.map((agent) => (
-              <p key={agent.id}><QuietNotice name={agent.name} label={agent.label} minutes={agent.quietMinutes} /></p>
-            ))}
-          </div>
-        )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
         {phase === "error" ? (
           <div className="state-panel state-error" role="alert">
@@ -1842,10 +1717,59 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ) : null}
         {phase === "ready" && overview !== null ? (
           <>
-            {activeView !== "account" && activeView !== "access" ? <header className="console-heading">
+            {activeView !== "account" && activeView !== "access" ? <header
+              className="console-heading"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !quietSettingsOpen) {
+                  return;
+                }
+                event.preventDefault();
+                setQuietSettingsOpen(false);
+                quietSettingsButton.current?.focus();
+              }}
+            >
               <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" ? t("accountUi.messages") : title}</h1>
                 <p>{activeView === "messages" ? t("accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
               </div>
+              {activeView === "fleet" ? (
+                <>
+                  <button
+                    ref={quietSettingsButton}
+                    type="button"
+                    className="quiet-settings-trigger"
+                    aria-expanded={quietSettingsOpen}
+                    aria-controls={quietSettingsId}
+                    onClick={() => setQuietSettingsOpen((open) => !open)}
+                  >
+                    {t("silence.settings")}
+                  </button>
+                  {quietSettingsOpen ? (
+                    <div id={quietSettingsId} className="quiet-settings-panel">
+                      <label className="quiet-after">
+                        {t("silence.after")}
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={silenceMinutesDraft}
+                          aria-label={t("silence.minutes")}
+                          onChange={(event) => setSilenceMinutesDraft(event.target.value)}
+                          onBlur={commitSilenceMinutes}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              commitSilenceMinutes();
+                            }
+                          }}
+                        />
+                        <span aria-hidden="true">{t("silence.unit")}</span>
+                      </label>
+                      <h2>{t("silence.measures")}</h2>
+                      <p>{t("silence.measuresBody")}</p>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </header> : null}
             <div className="console-notices">
               {member && overview.repositories.length === 0 ? <p role="status">{t("accountUi.noRepositories")}</p> : null}
@@ -2088,10 +2012,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   <h2 id="iris-fleet-agents-title">{t("operator.agents")}</h2>
                 </div>
                 <div className="fleet-toolbar">
-                  <label>{t("console.findAgent")}<input id="iris-fleet-search" name="fleet_search" type="search" value={agentSearch} onChange={(event) => setAgentSearch(event.target.value)} /></label>
+                  <label>{t("console.findAgent")}<input id="iris-fleet-search" name="fleet_search" type="search" value={agentSearch} onChange={(event) => {
+                    const next = event.target.value;
+                    setAgentSearch(next);
+                    setFleetAnnouncement(t("silence.results", { count: listedAgents(next, quietOnly).length }));
+                  }} /></label>
+                  <button type="button" className="quiet-chip" aria-pressed={quietOnly} onClick={() => {
+                    const next = !quietOnly;
+                    setQuietOnly(next);
+                    setFleetAnnouncement(t("silence.results", { count: listedAgents(agentSearch, next).length }));
+                  }}>{t("silence.chip", { count: quietById.size })}</button>
                 </div>
+                {fleetAnnouncement === "" ? null : <p className="sr-only" role="status" aria-live="polite">{fleetAnnouncement}</p>}
                 {visibleAgents.length === 0 ? <p>{t("console.noAgentMatch")}</p> : (
-                  <table className="stack-table">
+                  <table className="stack-table agents-table">
                     <caption className="sr-only">{t("operator.agents")}</caption>
                     <thead>
                       <tr>
@@ -2113,7 +2047,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
-                            <td><SessionActivity agent={item} /></td>
+                            <td><SessionActivity agent={item} quietMinutes={quietById.get(item.id)?.quietMinutes} /></td>
                             {!member ? <HostDoctorCell entry={hostDoctor} /> : null}
                           </tr>
                         );

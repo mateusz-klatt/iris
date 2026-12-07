@@ -398,72 +398,13 @@ html[data-flag-polyfill="true"] select {
   line-height: 1;
 }
 
-.sound-toggle:hover,
-.silence-help-trigger:hover,
-.silence-help-trigger[aria-expanded="true"] {
+.sound-toggle:hover {
   background: rgb(255 255 255 / 12%);
 }
 
 /* Muted is the quieter state visually as well, so the bar reads at a glance. */
 .sound-toggle[data-on="no"] {
   opacity: 0.65;
-}
-
-.silence-control {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: #fff;
-}
-
-.silence-control input {
-  width: 4.5rem;
-  min-height: 44px;
-  border: 1px solid rgb(255 255 255 / 25%);
-  border-radius: 10px;
-  padding: 0.4rem 0.5rem;
-  color: #fff;
-  background: transparent;
-  font: inherit;
-}
-
-.silence-help-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
-  border: 1px solid rgb(255 255 255 / 25%);
-  border-radius: 10px;
-  padding: 0.6rem;
-  color: #fff;
-  background: transparent;
-  cursor: pointer;
-  font-size: 1.05rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-/* Anchored to the top bar, the nearest positioned ancestor, so a wrapped
-   second row cannot slide the panel off the inline start. Closed, the same
-   element stays available to the silence controls through aria-describedby. */
-.silence-limit {
-  position: absolute;
-  z-index: 80;
-  inset-block-start: 100%;
-  inset-inline-end: clamp(1rem, 4vw, 3rem);
-  width: min(28rem, calc(100% - 2rem));
-  max-height: min(50vh, 20rem);
-  margin: 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 0.75rem 0.9rem;
-  color: var(--ink);
-  background: var(--panel);
-  box-shadow: var(--shadow);
-  font-size: 0.85rem;
-  line-height: 1.45;
 }
 
 .read-only-badge,

@@ -248,21 +248,32 @@ test("a busy hub fits the screen", async ({ page }) => {
   await expectLayoutToFit(page);
 });
 
-test("the silence limit sits under the top bar and stays inside the viewport", async ({ page }) => {
+test("quiet settings stay inside the viewport and leave no gap under the top bar", async ({ page }) => {
   await serve(page, {
     repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "rw" }],
-    agents: [],
+    agents: [{
+      id: "ag_claude",
+      name: "claude-host",
+      client: "claude",
+      host: "local",
+      repository_id: "rp_iris",
+      worktree: "/work/iris",
+      branch: "main",
+      state: "active",
+      last_seen: new Date().toISOString(),
+      hook_seen: new Date(Date.now() - 40 * 60_000).toISOString(),
+      unread: 0,
+    }],
     claims: [],
     human_unread: 0,
   }, []);
   await page.goto("/#/messages");
-  await page.getByRole("navigation").getByRole("button", { name: /^My messages/ }).click();
   await expect(page.getByRole("heading", { name: "My messages", exact: true })).toBeVisible();
 
   const measure = () => page.evaluate(() => {
     const header = document.querySelector("header.topbar")!.getBoundingClientRect();
     const workspace = document.querySelector(".console-workspace")!.getBoundingClientRect();
-    const panel = document.querySelector(".silence-limit")?.getBoundingClientRect() ?? null;
+    const panel = document.querySelector(".quiet-settings-panel")?.getBoundingClientRect() ?? null;
     return {
       gap: workspace.top - header.bottom,
       width: document.documentElement.clientWidth,
@@ -270,22 +281,37 @@ test("the silence limit sits under the top bar and stays inside the viewport", a
       panel: panel === null ? null : { left: panel.left, right: panel.right, top: panel.top, bottom: panel.bottom },
     };
   });
+  const sizes = [page.viewportSize()!, { width: 768, height: 900 }, { width: 1024, height: 900 }, { width: 1440, height: 900 }];
+  const directions = ["ltr", "rtl"] as const;
 
-  if ((page.viewportSize()?.width ?? 0) >= 1440) {
-    expect(Math.abs((await measure()).gap)).toBeLessThanOrEqual(1);
+  for (const dir of directions) {
+    await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      const box = await measure();
+      expect(Math.abs(box.gap)).toBeLessThanOrEqual(1);
+      expect(box.panel).toBeNull();
+    }
   }
 
-  await page.getByRole("button", { name: "What the silence alert counts" }).click();
-  const sizes = [page.viewportSize()!, { width: 768, height: 900 }, { width: 1024, height: 900 }];
-  for (const size of sizes) {
-    await page.setViewportSize(size);
-    const box = await measure();
-    expect(Math.abs(box.gap)).toBeLessThanOrEqual(1);
-    expect(box.panel).not.toBeNull();
-    expect(box.panel!.left).toBeGreaterThanOrEqual(-1);
-    expect(box.panel!.right).toBeLessThanOrEqual(box.width + 1);
-    expect(box.panel!.top).toBeGreaterThanOrEqual(-1);
-    expect(box.panel!.bottom).toBeLessThanOrEqual(box.height + 1);
+  await page.getByRole("navigation").getByRole("button", { name: /^Fleet/ }).click();
+  await expect(page.getByRole("heading", { name: "Fleet", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Quiet settings" }).click();
+  await expect(page.getByRole("columnheader", { name: "Session activity" })).toBeVisible();
+  await expect(page.getByText("Quiet for 40 min")).toBeVisible();
+
+  for (const dir of directions) {
+    await page.evaluate((next) => { document.documentElement.dir = next; }, dir);
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      const box = await measure();
+      expect(Math.abs(box.gap)).toBeLessThanOrEqual(1);
+      expect(box.panel).not.toBeNull();
+      expect(box.panel!.left).toBeGreaterThanOrEqual(-1);
+      expect(box.panel!.right).toBeLessThanOrEqual(box.width + 1);
+      expect(box.panel!.top).toBeGreaterThanOrEqual(-1);
+      expect(box.panel!.bottom).toBeLessThanOrEqual(box.height + 1);
+    }
   }
 });
 

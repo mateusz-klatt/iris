@@ -26,18 +26,6 @@ export function AgentName({ name, label }: { name: string; label?: string }) {
   );
 }
 
-export function QuietNotice({ name, label, minutes }: { name: string; label?: string; minutes: number }) {
-  const { t } = useTranslation();
-  const parts = t("silence.quiet", { sender: "\0", minutes }).split("\0");
-  return (
-    <>
-      {parts[0]}
-      <AgentName name={name} label={label} />
-      {parts[1]}
-    </>
-  );
-}
-
 export function MailArrival({ sender, label, count }: { sender: string; label?: string; count: number }) {
   const { t } = useTranslation();
   const parts = mailArrivalParts(sender, count, t);
