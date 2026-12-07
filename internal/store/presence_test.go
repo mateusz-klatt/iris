@@ -229,7 +229,7 @@ func TestPresenceMigrationUpgradesFrom35(t *testing.T) {
 	s, clock, file := testStore(t)
 	req, out := session(t, s, 1)
 	op := createTestConsoleAccount(t, s, "Presence upgrade operator", "operator")
-	if _, err := s.db.Exec(removeAgentPresenceSchema + "PRAGMA user_version=35"); err != nil {
+	if _, err := s.db.Exec(removeVisibleMailSchema + removeAgentPresenceSchema + "PRAGMA user_version=35"); err != nil {
 		t.Fatal(err)
 	}
 	var rewoundVersion, labelCols, mailCols int
@@ -249,8 +249,9 @@ func TestPresenceMigrationUpgradesFrom35(t *testing.T) {
 	defer func() { _ = reopened.Close() }()
 	var version, personMail int
 	var gotLabel, gotTone string
-	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT label FROM Agent WHERE id=?),(SELECT tone FROM Agent WHERE id=?),(SELECT person_mail FROM ConsoleRevision WHERE account_id=?)", out["agent"].(map[string]any)["id"], out["agent"].(map[string]any)["id"], op.ID).Scan(&version, &gotLabel, &gotTone, &personMail); err != nil || version != latestVersion || gotLabel != "" || gotTone != "" || personMail != 0 {
-		t.Fatalf("upgraded migration 036: version=%d label=%q tone=%q person_mail=%d err=%v", version, gotLabel, gotTone, personMail, err)
+	var visibleMail int
+	if err = reopened.db.QueryRow("SELECT (SELECT user_version FROM pragma_user_version),(SELECT label FROM Agent WHERE id=?),(SELECT tone FROM Agent WHERE id=?),(SELECT person_mail FROM ConsoleRevision WHERE account_id=?),(SELECT visible_mail FROM ConsoleRevision WHERE account_id=?)", out["agent"].(map[string]any)["id"], out["agent"].(map[string]any)["id"], op.ID, op.ID).Scan(&version, &gotLabel, &gotTone, &personMail, &visibleMail); err != nil || version != latestVersion || gotLabel != "" || gotTone != "" || personMail != 0 || visibleMail != 0 {
+		t.Fatalf("upgraded migrations 036 and 037: version=%d label=%q tone=%q person_mail=%d visible_mail=%d err=%v", version, gotLabel, gotTone, personMail, visibleMail, err)
 	}
 	beforeRev := consoleRevision(t, reopened, op)
 	call(t, reopened, "heartbeat", Request{ExecutionID: req.ExecutionID, Generation: req.Generation, Source: "shim"})
@@ -260,8 +261,8 @@ func TestPresenceMigrationUpgradesFrom35(t *testing.T) {
 		t.Fatal("upgraded agent update trigger did not advance console revision")
 	}
 	call(t, reopened, "messages", sendTo(req, "upgraded-human", "hello", "human"))
-	if err = reopened.db.QueryRow("SELECT person_mail FROM ConsoleRevision WHERE account_id=?", op.ID).Scan(&personMail); err != nil || personMail != 1 {
-		t.Fatalf("upgraded person_mail trigger did not increment counter: %d %v", personMail, err)
+	if err = reopened.db.QueryRow("SELECT person_mail, visible_mail FROM ConsoleRevision WHERE account_id=?", op.ID).Scan(&personMail, &visibleMail); err != nil || personMail != 1 || visibleMail != 1 {
+		t.Fatalf("upgraded mail triggers did not increment once: person_mail=%d visible_mail=%d err=%v", personMail, visibleMail, err)
 	}
 }
 
