@@ -320,7 +320,7 @@ const translation = {
     minutes: "Dakika ambazo wakala hai anaweza kunyamaa kabla ya tahadhari",
     unit: "dak",
     quiet: "{{sender}} amenyamaa kwa dakika {{minutes}}",
-    limit: "Tahadhari hii huona tu yanayofika kwenye kitovu. Wakala anayefanya kazi bila miito ya zana ilyounganishwa na bila barua anaonekana kimya, na wakala aliyekwama ambaye viunganishi vyake bado vinafanya kazi anaonekana hai. Hii ni ushauri, si ukaguzi wa afya.",
+    limit: "Tahadhari hii hupima miito ya zana iliyounganishwa na barua zinazofika kwenye kitovu. Mapigo ya moyo au kifuatiliaji cha uangalizi havihesabiwi kuwa kazi. Kikao amilifu ambacho bado hakina chochote kati ya hivyo hubaki nje ya orodha hadi kimoja kionekane. Wakala aliyekwama ambaye viunganishi vyake bado vinafanya kazi anaonekana hai. Kichupo kilichofichwa hukagua karibu mara moja kwa dakika, na kivinjari kinaweza kuchelewesha ukaguzi huo. Hii ni ushauri, si ukaguzi wa afya.",
   },
 } satisfies TranslationResource;
 

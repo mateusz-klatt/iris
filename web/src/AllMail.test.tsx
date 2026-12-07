@@ -63,7 +63,7 @@ describe("a tone for every visible message", () => {
       });
     }));
     let onFrame: ((frame: WatchFrame) => void) | undefined;
-    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
 
@@ -160,7 +160,7 @@ describe("a tone for every visible message", () => {
       });
     }));
     let onFrame: ((frame: WatchFrame) => void) | undefined;
-    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
     recent = [mail(2, "claude-host", "knock", "ag_claude"), mail(1, "other", "click", "ag_other")];
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
@@ -200,10 +200,10 @@ describe("a tone for every visible message", () => {
     recent = [mail(2, "codex-sample", "knock", "ag_codex"), mail(1, "claude-host", "click", "ag_claude")];
     const seen = fetches;
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
-    await waitFor(() => expect(fetches).toBeGreaterThan(seen));
     await act(async () => {
       await Promise.resolve();
     });
+    expect(fetches).toBe(seen);
     expect(play).not.toHaveBeenCalled();
 
     unread = 2;
@@ -232,10 +232,10 @@ describe("a tone for every visible message", () => {
     recent = [mail(2, "codex-sample", "knock", "ag_codex")];
     const seen = fetches;
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
-    await waitFor(() => expect(fetches).toBeGreaterThan(seen));
     await act(async () => {
       await Promise.resolve();
     });
+    expect(fetches).toBe(seen);
     expect(play).not.toHaveBeenCalled();
   });
 
@@ -343,5 +343,128 @@ describe("a tone for every visible message", () => {
     await waitFor(() => expect(play).toHaveBeenCalledWith("chime"));
     expect(screen.getByRole("heading", { name: "My messages" })).toBeVisible();
     expect(screen.queryByText("Iris could not load this view.")).toBeNull();
+  });
+
+  it("takes the current list as the baseline when every-message sound is turned on", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "mine");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const user = userEvent.setup();
+    let recent = [mail(1, "claude-host", "click", "ag_claude")];
+    let fetches = 0;
+    server.use(http.get("*/v1/ui/overview", () => {
+      fetches += 1;
+      return HttpResponse.json({ ...sessionOverview, recent_mail: recent });
+    }));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    recent = [mail(2, "codex-sample", "knock", "ag_codex"), mail(1, "claude-host", "click", "ag_claude")];
+    const seen = fetches;
+    await user.click(screen.getByRole("button", {
+      name: "Notification sound plays for mail addressed to you. Click to play every message.",
+    }));
+    await waitFor(() => expect(fetches).toBeGreaterThan(seen));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(play).not.toHaveBeenCalled();
+    recent = [mail(3, "codex-sample", "bell", "ag_codex"), ...recent];
+    act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    expect(play).toHaveBeenCalledWith("bell");
+  });
+
+  it("does not play a queued every-message tone after sound is turned off and back to mail", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const user = userEvent.setup();
+    let recent = [mail(1, "claude-host", "click", "ag_claude")];
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+      ...sessionOverview,
+      recent_mail: recent,
+    })));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    recent = [mail(3, "claude-host", "bell", "ag_claude"), mail(2, "human")];
+    act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", {
+      name: "Notification sound plays for every message. Click to turn sound off.",
+    }));
+    await user.click(screen.getByRole("button", {
+      name: "Notification sound off. Click to play mail addressed to you.",
+    }));
+    await wait(toneGlobalGapMs + 80);
+    expect(play).toHaveBeenNthCalledWith(1, "chime");
+    expect(play).not.toHaveBeenCalledWith("bell");
+    expect(play.mock.calls).toHaveLength(2);
+  });
+
+  it("refetches once when mail to the reader and any visible mail arrive together", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    let fetches = 0;
+    server.use(http.get("*/v1/ui/overview", () => {
+      fetches += 1;
+      return HttpResponse.json(sessionOverview);
+    }));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    const seen = fetches;
+    act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
+    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await waitFor(() => expect(fetches).toBe(seen + 1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetches).toBe(seen + 1);
+  });
+
+  it("waits out the gap before a second visible-mail refetch", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    let fetches = 0;
+    server.use(http.get("*/v1/ui/overview", () => {
+      fetches += 1;
+      return HttpResponse.json(sessionOverview);
+    }));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    const view = render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    const seen = fetches;
+    act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
+    await waitFor(() => expect(fetches).toBe(seen + 1));
+    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetches).toBe(seen + 1);
+    view.unmount();
+  });
+
+  it("does not refetch visible mail while the tab is hidden", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let fetches = 0;
+    server.use(http.get("*/v1/ui/overview", () => {
+      fetches += 1;
+      return HttpResponse.json(sessionOverview);
+    }));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    try {
+      render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
+      expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+      const seen = fetches;
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(fetches).toBe(seen);
+    } finally {
+      visibility.mockRestore();
+    }
   });
 });

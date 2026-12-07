@@ -42,6 +42,9 @@ describe("mail arrival", () => {
     expect(recentMailTone(bodyOnly, [knock])).toBe("knock");
     expect(recentMailTone(invalid, [knock])).toBe("knock");
     expect(recentMailTone(foreign, [knock])).toBe("chime");
+    expect(recentMailTone({ sender: "claude-host (retired)", sender_id: "ag_claude" }, [knock])).toBe(toneNameForAgent("ag_claude"));
+    expect(recentMailTone({ sender: "foreign-agent", sender_id: "ag_foreign" }, [knock])).toBe(toneNameForAgent("ag_foreign"));
+    expect(recentMailTone({ sender: "human" }, [knock])).toBe("chime");
     expect(toneSenderKey({ sender: "claude-host", sender_id: "ag_claude" })).toBe("ag_claude");
     expect(toneSenderKey({ sender: "claude-host", sender_id: "" })).toBe("claude-host");
     expect(toneSenderKey({ sender: "human" })).toBe("human");

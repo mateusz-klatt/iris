@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutės, kurias aktyvus agentas gali tylėti prieš įspėjimą",
     unit: "min",
     quiet: "{{sender}} tyli jau {{minutes}} min",
-    limit: "Šis įspėjimas mato tik tai, kas pasiekia mazgą. Agentas, dirbantis be prijungtų įrankių iškvietimų ir be pašto, atrodo tylus, o užstrigęs agentas, kurio prijungimai vis dar suveikia, atrodo gyvas. Tai patarimas, ne sveikatos patikra.",
+    limit: "Šis įspėjimas matuoja prijungtų įrankių iškvietimus ir paštą, kurie pasiekia mazgą. Širdies dūžis ar stebėjimo monitorius nelaikomi darbu. Aktyvi sesija, kurioje dar nėra nė vieno, lieka už sąrašo, kol vienas bus pastebėtas. Užstrigęs agentas, kurio prijungimai vis dar suveikia, atrodo gyvas. Paslėptas skirtukas tikrina maždaug kartą per minutę, ir naršyklė gali tą tikrinimą atidėti. Tai patarimas, ne sveikatos patikra.",
   },
 } satisfies TranslationResource;
 

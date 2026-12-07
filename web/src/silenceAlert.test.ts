@@ -92,37 +92,40 @@ describe("silence setting", () => {
 });
 
 describe("who has been quiet", () => {
-  it("uses the newest of the four hub signals and ignores anything else on the agent", () => {
+  it("uses the newest work signal and ignores a heartbeat, a watch, and a message body", () => {
     const row = {
-      ...agent({ last_seen: at(90), hook_seen: at(40), watch_seen: at(10), last_sent: at(70) }),
+      ...agent({ last_seen: at(1), hook_seen: at(40), watch_seen: at(1), last_sent: at(70) }),
       body: at(1),
     };
-    expect(activityMs(row)).toBe(now - 10 * minute);
-    expect(activityMs(agent({ last_seen: null, hook_seen: "", watch_seen: "not-a-time", last_sent: at(12) }))).toBe(now - 12 * minute);
-    expect(activityMs({ id: "ag_x", name: "x", state: "active", last_seen: at(3) })).toBe(now - 3 * minute);
-    expect(activityMs(agent({ last_seen: null, hook_seen: null, watch_seen: null, last_sent: null }))).toBeNull();
+    expect(activityMs(row)).toBe(now - 40 * minute);
+    expect(activityMs(agent({ last_seen: at(1), hook_seen: "", watch_seen: "not-a-time", last_sent: at(12) }))).toBe(now - 12 * minute);
+    expect(activityMs(agent({ last_seen: at(1), watch_seen: at(1), hook_seen: "not-a-time", last_sent: "still-not-a-time" }))).toBeNull();
+    expect(activityMs({ id: "ag_x", name: "x", state: "active", last_seen: at(3), hook_seen: at(8) })).toBe(now - 8 * minute);
+    expect(activityMs(agent({ last_seen: at(1), watch_seen: at(1), hook_seen: null, last_sent: null }))).toBeNull();
   });
 
-  it("lists only an active agent whose newest signal is at least the threshold old", () => {
-    const quiet = agent({ id: "ag_quiet", name: "quiet-host", label: "Zebra", tone: "bell", last_seen: at(30), hook_seen: at(90), last_sent: at(80) });
+  it("lists only an active agent whose newest work signal is at least the threshold old", () => {
+    const quiet = agent({ id: "ag_quiet", name: "quiet-host", label: "Zebra", tone: "bell", last_seen: at(1), watch_seen: at(1), hook_seen: at(90), last_sent: at(30) });
     const justInside = agent({ id: "ag_recent", name: "recent-host", last_seen: at(90), hook_seen: new Date(now - 30 * minute + 1).toISOString() });
-    const seen = agent({ id: "ag_seen", name: "seen-host", last_seen: at(5), hook_seen: at(90), last_sent: at(90) });
+    const seen = agent({ id: "ag_seen", name: "seen-host", last_seen: at(90), hook_seen: at(5), last_sent: at(90) });
     const wrote = agent({ id: "ag_wrote", name: "wrote-host", last_seen: at(90), last_sent: at(1) });
-    const watched = agent({ id: "ag_watch", name: "watch-host", last_seen: at(90), watch_seen: at(1) });
-    const ended = agent({ id: "ag_ended", name: "ended-host", state: "ended", last_seen: at(400) });
-    const offline = agent({ id: "ag_off", name: "offline-host", state: "offline", last_seen: at(400) });
-    const lost = agent({ id: "ag_lost", name: "lost-host", state: "lost", last_seen: at(400) });
-    const unmeasured = agent({ id: "ag_none", name: "unmeasured-host", last_seen: null });
+    const watched = agent({ id: "ag_watch", name: "watch-host", last_seen: at(90), watch_seen: at(1), hook_seen: at(40) });
+    const ended = agent({ id: "ag_ended", name: "ended-host", state: "ended", hook_seen: at(400) });
+    const offline = agent({ id: "ag_off", name: "offline-host", state: "offline", hook_seen: at(400) });
+    const lost = agent({ id: "ag_lost", name: "lost-host", state: "lost", last_sent: at(400) });
+    const unmeasured = agent({ id: "ag_none", name: "unmeasured-host", last_seen: at(1), watch_seen: at(1), hook_seen: null, last_sent: null });
     const found = quietAgents([quiet, justInside, seen, wrote, watched, ended, offline, lost, unmeasured], now, 30);
-    expect(found.map((item) => item.id)).toEqual(["ag_quiet"]);
+    expect(found.map((item) => item.id)).toEqual(["ag_quiet", "ag_watch"]);
     expect(found[0]).toMatchObject({ name: "quiet-host", label: "Zebra", tone: "bell", quietMinutes: 30, activityMs: now - 30 * minute });
+    expect(found[1]).toMatchObject({ name: "watch-host", quietMinutes: 40, activityMs: now - 40 * minute });
   });
 
-  it("counts a signal that is exactly the threshold, and whole minutes after that", () => {
-    const exact = agent({ last_seen: new Date(now - 30 * minute).toISOString() });
+  it("counts a work signal that is exactly the threshold, and whole minutes after that", () => {
+    const exact = agent({ hook_seen: new Date(now - 30 * minute).toISOString(), last_seen: at(1) });
     expect(quietAgents([exact], now, 30)).toMatchObject([{ quietMinutes: 30 }]);
-    const later = agent({ last_seen: new Date(now - 31 * minute - 59_000).toISOString() });
+    const later = agent({ last_sent: new Date(now - 31 * minute - 59_000).toISOString(), last_seen: at(1), watch_seen: at(1) });
     expect(quietAgents([later], now, 30)[0]?.quietMinutes).toBe(31);
     expect(quietAgents([exact], now, 31)).toEqual([]);
+    expect(quietAgents([agent({ last_seen: at(40), watch_seen: at(40) })], now, 30)).toEqual([]);
   });
 });

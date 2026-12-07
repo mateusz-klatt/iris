@@ -80,7 +80,7 @@ describe("mail addressed to the person", () => {
     expect(await screen.findByRole("heading", { name: "Rollout check" })).toBeVisible();
   });
 
-  it("fetches only the overview for person mail and any visible mail while hidden, and ignores an unknown kind", async () => {
+  it("fetches only the overview for person mail while hidden, and ignores visible mail and an unknown kind", async () => {
     const tracker = trackRequests();
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     try {
@@ -100,7 +100,10 @@ describe("mail addressed to the person", () => {
         await waitFor(() => expect(tracker.snapshot()).toEqual({ overview: 1, doctor: 0, threads: 0 }));
         tracker.reset();
         act(() => onFrame?.({ cursor: 4, kind: "visible_mail" }));
-        await waitFor(() => expect(tracker.snapshot()).toEqual({ overview: 1, doctor: 0, threads: 0 }));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(tracker.snapshot()).toEqual({ overview: 0, doctor: 0, threads: 0 });
       } finally {
         restore();
       }
@@ -304,10 +307,11 @@ describe("mail addressed to the person", () => {
     act(() => overviews[3]!({
       ...sessionOverview,
       human_unread: 4,
-      newest_mail: { thread_id: "ms_fourth", sender: "claude-host", tone: "sparkle" },
+      newest_mail: { thread_id: "ms_fourth", sender: "codex-sample", tone: "sparkle" },
     }));
     await waitFor(() => expect(document.body.dataset.humanUnread).toBe("4"));
-    expect(play).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    expect(play).toHaveBeenLastCalledWith("sparkle");
 
     act(() => doctors[0]!());
     await act(async () => {

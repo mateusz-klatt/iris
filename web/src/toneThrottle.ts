@@ -38,9 +38,9 @@ export function planTones(
   state: ToneThrottleState,
   requests: readonly ToneRequest[],
   now: number,
-  senderGapMs = toneSenderGapMs,
-  globalGapMs = toneGlobalGapMs,
 ): { state: ToneThrottleState; planned: PlannedTone[] } {
+  const senderGapMs = toneSenderGapMs;
+  const globalGapMs = toneGlobalGapMs;
   const lastBySender = { ...state.lastBySender };
   let lastGlobal = state.lastGlobal;
   let slot = now;

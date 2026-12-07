@@ -320,7 +320,7 @@ const translation = {
     minutes: "Mínútur sem virkur fulltrúi má vera þögull áður en viðvörun kemur",
     unit: "mín",
     quiet: "{{sender}} hefur verið þögull í {{minutes}} mín",
-    limit: "Þessi viðvörun sér aðeins það sem berst til miðjunnar. Fulltrúi sem vinnur án tengdra verkfæra og án póstar virðist þögull, og fastur fulltrúi sem tengingar hans skjóta enn virðist lifandi. Þetta er ráð, ekki heilbrigðiseftirlit.",
+    limit: "Þessi viðvörun mælir tengd verkfæraköll og póst sem berst til miðjunnar. Hjartsláttur eða vaktarmælir telst ekki vinna. Virkt setu sem hefur hvorugt enn er sleppt af listanum þar til annað sést. Fastur fulltrúi sem tengingar hans skjóta enn virðist lifandi. Falin flipi athugar um það bil einu sinni á mínútu og vafrinn getur seinkað þeirri athugun. Þetta er ráð, ekki heilbrigðiseftirlit.",
   },
 } satisfies TranslationResource;
 

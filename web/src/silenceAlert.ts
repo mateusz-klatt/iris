@@ -1,10 +1,15 @@
 /**
  * An opt-in notice when an active agent has been quiet.
  *
- * Quiet means none of the times the hub already records — last seen, hook,
- * watch, or a message the agent sent — is inside the threshold. The console
- * cannot see work that never reaches the hub. This is advice, not a health check.
+ * Quiet is measured from hooked tool calls and mail the agent sent. A heartbeat
+ * refreshes last_seen and a watch monitor refreshes watch_seen; neither is work.
+ * An execution has no wall-clock start, so an active session with neither
+ * signal yet stays off the list until one is observed. This is advice, not a
+ * health check.
  */
+
+/** How often a hidden tab refetches the overview while the alert is on. */
+export const silenceHiddenRefreshMs = 60_000;
 
 export const silencePreferenceKey = "irisSilence";
 export const silenceMinutesKey = "irisSilenceMinutes";
@@ -78,7 +83,7 @@ export interface QuietAgent {
   name: string;
   label?: string;
   tone?: string;
-  /** Whole minutes since the newest hub signal. */
+  /** Whole minutes since the newest work signal. */
   quietMinutes: number;
   activityMs: number;
 }
@@ -91,9 +96,13 @@ function parsedTime(value: string | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** Newest hub signal for the agent, or null when the hub has no time at all. */
+/**
+ * Newest work signal for the agent, or null when none has been observed.
+ * last_seen and watch_seen are ignored: a heartbeat and a monitor refresh them
+ * without any hooked tool call or mail.
+ */
 export function activityMs(agent: SilenceAgent): number | null {
-  const times = [agent.last_seen, agent.hook_seen, agent.watch_seen, agent.last_sent]
+  const times = [agent.hook_seen, agent.last_sent]
     .map(parsedTime)
     .filter((value): value is number => value !== null);
   if (times.length === 0) {
@@ -103,9 +112,9 @@ export function activityMs(agent: SilenceAgent): number | null {
 }
 
 /**
- * Active agents whose newest hub signal is at least `thresholdMinutes` old.
- * Ended, offline and any other state are omitted. An agent with no signal is
- * omitted too: there is no moment to measure the quiet from.
+ * Active agents whose newest work signal is at least `thresholdMinutes` old.
+ * Ended, offline and any other state are omitted. An agent with no hook and
+ * no sent mail is omitted too: there is no moment to measure the quiet from.
  */
 export function quietAgents(
   agents: readonly SilenceAgent[],

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Etkin bir aracının uyarıdan önce sessiz kalabileceği dakika",
     unit: "dk",
     quiet: "{{sender}} {{minutes}} dk sessiz",
-    limit: "Bu uyarı yalnızca hub'a ulaşanı görür. Bağlı araç çağrısı ve posta olmadan çalışan bir aracı sessiz görünür, kancaları hâlâ ateşlenen takılı bir aracı ise canlı görünür. Bu bir öğüttür, sağlık denetimi değildir.",
+    limit: "Bu uyarı hub'a ulaşan bağlı araç çağrılarını ve postayı ölçer. Bir kalp atışı veya bir izleme monitörü iş sayılmaz. Henüz ikisi de gözlemlenmemiş etkin bir oturum, biri gözlemlenene kadar listenin dışında kalır. Kancaları hâlâ ateşlenen takılı bir aracı canlı görünür. Gizli bir sekme yaklaşık dakikada bir bakar ve tarayıcı bu bakışı geciktirebilir. Bu bir öğüttür, sağlık denetimi değildir.",
   },
 } satisfies TranslationResource;
 

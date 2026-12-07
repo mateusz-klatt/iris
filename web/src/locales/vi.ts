@@ -320,7 +320,7 @@ const translation = {
     minutes: "Số phút một tác nhân đang hoạt động được im trước khi cảnh báo",
     unit: "phút",
     quiet: "{{sender}} đã im {{minutes}} phút",
-    limit: "Cảnh báo này chỉ thấy những gì tới được hub. Tác nhân đang làm việc mà không có lệnh công cụ được móc và không có thư trông như im, còn tác nhân bị kẹt mà móc vẫn chạy trông như còn sống. Đây là lời khuyên, không phải kiểm tra sức khỏe.",
+    limit: "Cảnh báo này đo các lệnh công cụ được móc và thư tới được hub. Nhịp tim hoặc bộ theo dõi giám sát không tính là việc làm. Phiên đang hoạt động mà chưa có tín hiệu nào trong hai tín hiệu đó ở ngoài danh sách cho đến khi một tín hiệu được quan sát. Tác nhân bị kẹt mà móc vẫn chạy trông như còn sống. Thẻ ẩn kiểm tra khoảng một lần mỗi phút, và trình duyệt có thể trì hoãn lần kiểm tra đó. Đây là lời khuyên, không phải kiểm tra sức khỏe.",
   },
 } satisfies TranslationResource;
 

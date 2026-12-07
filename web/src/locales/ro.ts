@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minute în care un agent activ poate tăcea înainte de alertă",
     unit: "min",
     quiet: "{{sender}} tace de {{minutes}} min",
-    limit: "Această alertă vede doar ce ajunge la hub. Un agent care lucrează fără apeluri de unelte conectate și fără poștă pare tăcut, iar un agent blocat ale cărui conexiuni încă se declanșează pare viu. Este un sfat, nu o verificare a stării.",
+    limit: "Această alertă măsoară apelurile de unelte conectate și poșta care ajung la hub. O bătaie de inimă sau un monitor de urmărire nu contează ca muncă. O sesiune activă care nu are încă niciuna rămâne în afara listei până când una este observată. Un agent blocat ale cărui conexiuni încă se declanșează pare viu. O filă ascunsă verifică cam o dată pe minut, iar browserul poate întârzia acea verificare. Este un sfat, nu o verificare a stării.",
   },
 } satisfies TranslationResource;
 

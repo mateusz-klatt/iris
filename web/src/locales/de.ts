@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuten, die ein aktiver Agent still sein darf, bevor der Hinweis kommt",
     unit: "Min",
     quiet: "{{sender}} ist seit {{minutes}} Min still",
-    limit: "Dieser Hinweis sieht nur, was den Hub erreicht. Ein arbeitender Agent ohne angebundene Werkzeugaufrufe und ohne Post wirkt still, und ein hängender Agent, dessen Anbindung weiter auslöst, wirkt lebendig. Das ist ein Hinweis, keine Prüfung des Zustands.",
+    limit: "Dieser Hinweis misst angebundene Werkzeugaufrufe und Post, die den Hub erreichen. Ein Herzschlag oder ein Beobachtungsmonitor zählt nicht als Arbeit. Eine aktive Sitzung, bei der noch keines von beiden beobachtet wurde, bleibt außerhalb der Liste, bis eines beobachtet wird. Ein hängender Agent, dessen Anbindung weiter auslöst, wirkt lebendig. Ein ausgeblendeter Tab prüft etwa einmal pro Minute, und der Browser kann diese Prüfung verzögern. Das ist ein Hinweis, keine Prüfung des Zustands.",
   },
 } satisfies TranslationResource;
 

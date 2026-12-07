@@ -1033,6 +1033,7 @@ describe("Iris operator console", () => {
       expect(screen.getByRole("heading", { name: "My messages" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Silence alert on. Click to turn it off." })).toHaveAttribute("aria-pressed", "true");
       fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" }), { target: { value: "15" } });
+      fireEvent.blur(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" }));
       expect(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" })).toHaveValue(15);
     } finally {
       restore();

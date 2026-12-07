@@ -320,7 +320,7 @@ const translation = {
     minutes: "Menit yang boleh dilewati agen aktif sebelum peringatan",
     unit: "mnt",
     quiet: "{{sender}} telah hening selama {{minutes}} mnt",
-    limit: "Peringatan ini hanya melihat apa yang sampai ke hub. Agen yang bekerja tanpa panggilan alat yang terhubung dan tanpa surat tampak hening, dan agen yang macet tetapi kaitnya masih menyala tampak hidup. Ini nasihat, bukan pemeriksaan kesehatan.",
+    limit: "Peringatan ini mengukur panggilan alat yang terhubung dan surat yang sampai ke hub. Detak jantung atau pemantau pengawasan tidak dihitung sebagai kerja. Sesi aktif yang belum punya salah satunya tetap di luar daftar sampai salah satu teramati. Agen yang macet tetapi kaitnya masih menyala tampak hidup. Tab tersembunyi memeriksa kira-kira sekali semenit, dan peramban dapat menunda pemeriksaan itu. Ini nasihat, bukan pemeriksaan kesehatan.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuutit, jotka aktiivinen agentti saa olla hiljaa ennen varoitusta",
     unit: "min",
     quiet: "{{sender}} on ollut hiljaa {{minutes}} min",
-    limit: "Tämä varoitus näkee vain sen, mikä saapuu keskukseen. Agentti, joka työskentelee ilman kytkettyjä työkalukutsuja ja ilman postia, näyttää hiljaiselta, ja jumittunut agentti, jonka kytkennät yhä laukeavat, näyttää elävältä. Tämä on neuvo, ei kuntotarkistus.",
+    limit: "Tämä varoitus mittaa keskukseen saapuvia kytkettyjä työkalukutsuja ja postia. Sydämenlyönti tai seurantamonitori ei ole työtä. Aktiivinen istunto, jolla ei vielä ole kumpaakaan, pysyy listan ulkopuolella kunnes toinen havaitaan. Jumittunut agentti, jonka kytkennät yhä laukeavat, näyttää elävältä. Piilotettu välilehti tarkistaa noin kerran minuutissa, ja selain voi viivästyttää tarkistusta. Tämä on neuvo, ei kuntotarkistus.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuti in cui un agente attivo può restare in silenzio prima dell'avviso",
     unit: "min",
     quiet: "{{sender}} è in silenzio da {{minutes}} min",
-    limit: "Questo avviso vede solo ciò che raggiunge il concentratore. Un agente che lavora senza chiamate di strumenti collegati e senza posta sembra in silenzio, e un agente bloccato i cui collegamenti scattano ancora sembra vivo. È un avviso, non un controllo di salute.",
+    limit: "Questo avviso misura le chiamate di strumenti collegati e la posta che raggiungono il concentratore. Un battito o un monitor di osservazione non contano come lavoro. Una sessione attiva che non ha ancora nessuno dei due resta fuori dall'elenco finché uno non viene osservato. Un agente bloccato i cui collegamenti scattano ancora sembra vivo. Una scheda nascosta controlla circa una volta al minuto e il browser può ritardare quel controllo. È un avviso, non un controllo di salute.",
   },
 } satisfies TranslationResource;
 

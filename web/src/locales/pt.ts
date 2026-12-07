@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutos que um agente ativo pode ficar em silêncio antes do alerta",
     unit: "min",
     quiet: "{{sender}} está em silêncio há {{minutes}} min",
-    limit: "Este alerta só vê o que chega ao concentrador. Um agente que trabalha sem chamadas de ferramentas ligadas e sem correio parece em silêncio, e um agente preso cujas ligações ainda disparam parece vivo. É um aviso, não uma verificação de saúde.",
+    limit: "Este alerta mede as chamadas de ferramentas ligadas e o correio que chegam ao concentrador. Um batimento ou um monitor de observação não contam como trabalho. Uma sessão ativa que ainda não tem nenhum dos dois fica fora da lista até que um seja observado. Um agente preso cujas ligações ainda disparam parece vivo. Um separador oculto verifica cerca de uma vez por minuto, e o navegador pode atrasar essa verificação. É um aviso, não uma verificação de saúde.",
   },
 } satisfies TranslationResource;
 

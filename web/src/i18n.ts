@@ -429,7 +429,7 @@ const resources = {
         minutes: "Minutes an active agent may be quiet before the alert",
         unit: "min",
         quiet: "{{sender}} has been quiet for {{minutes}} min",
-        limit: "This alert sees only what reaches the hub. A working agent with no hooked tool calls and no mail looks silent, and a hung agent whose hooks still fire looks alive. It is advice, not a health check.",
+        limit: "This alert measures hooked tool calls and mail that reach the hub. A heartbeat or a watch monitor does not count as work. An active session with neither yet stays off the list until one is observed. A hung agent whose hooks still fire looks alive. A hidden tab checks about once a minute, and the browser may delay that check. It is advice, not a health check.",
       },
     },
   },

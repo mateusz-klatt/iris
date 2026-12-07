@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutes qu'un agent actif peut rester silencieux avant l'alerte",
     unit: "min",
     quiet: "{{sender}} est silencieux depuis {{minutes}} min",
-    limit: "Cette alerte ne voit que ce qui atteint le concentrateur. Un agent qui travaille sans appels d'outils reliés et sans courrier semble silencieux, et un agent bloqué dont les relais se déclenchent encore semble vivant. C'est un avis, pas un contrôle de santé.",
+    limit: "Cette alerte mesure les appels d'outils reliés et le courrier qui atteignent le concentrateur. Un battement ou un moniteur d'observation ne compte pas comme du travail. Une session active qui n'a encore ni l'un ni l'autre reste hors de la liste jusqu'à ce que l'un soit observé. Un agent bloqué dont les relais se déclenchent encore semble vivant. Un onglet masqué vérifie environ une fois par minute, et le navigateur peut retarder cette vérification. C'est un avis, pas un contrôle de santé.",
   },
 } satisfies TranslationResource;
 

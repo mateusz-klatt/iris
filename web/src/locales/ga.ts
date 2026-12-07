@@ -320,7 +320,7 @@ const translation = {
     minutes: "Nóiméid a fhéadfaidh gníomhaire gníomhach a bheith ciúin roimh an bhfoláireamh",
     unit: "nóim",
     quiet: "Tá {{sender}} ciúin le {{minutes}} nóim",
-    limit: "Ní fheiceann an foláireamh seo ach an méid a shroicheann an mol. Is cosúil go bhfuil gníomhaire a bhíonn ag obair gan glaonna uirlisí nasctha agus gan phost ciúin, agus is cosúil go bhfuil gníomhaire sáinnithe a bhfuil a naisc fós ag lasadh beo. Comhairle é seo, ní seiceáil sláinte.",
+    limit: "Tomhaiseann an foláireamh seo glaonna uirlisí nasctha agus post a shroicheann an mol. Ní obair buille croí ná monatóir faire. Fanann seisiún gníomhach nach bhfuil ceachtar acu fós faoi deara lasmuigh den liosta go dtí go bhfeictear ceann. Is cosúil go bhfuil gníomhaire sáinnithe a bhfuil a naisc fós ag lasadh beo. Seiceálann cluaisín folaithe thart ar uair sa nóiméad, agus féadfaidh an brabhsálaí an tseiceáil sin a chur ar athló. Comhairle é seo, ní seiceáil sláinte.",
   },
 } satisfies TranslationResource;
 

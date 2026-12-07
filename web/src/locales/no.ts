@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutter en aktiv agent kan være stille før varselet",
     unit: "min",
     quiet: "{{sender}} har vært stille i {{minutes}} min",
-    limit: "Dette varselet ser bare det som når huben. En agent som arbeider uten tilkoblede verktøykall og uten post ser stille ut, og en hengt agent der tilkoblingene fortsatt utløses ser levende ut. Dette er et råd, ikke en helsesjekk.",
+    limit: "Dette varselet måler tilkoblede verktøykall og post som når huben. Et hjerteslag eller en overvåkingsmonitor teller ikke som arbeid. En aktiv økt som ennå ikke har noen av delene, holdes utenfor listen til en av dem er sett. En hengt agent der tilkoblingene fortsatt utløses ser levende ut. En skjult fane sjekker omtrent en gang i minuttet, og nettleseren kan utsette den sjekken. Dette er et råd, ikke en helsesjekk.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuty, przez które aktywny agent może milczeć przed alertem",
     unit: "min",
     quiet: "{{sender}} milczy od {{minutes}} min",
-    limit: "Ten alert widzi tylko to, co dociera do huba. Agent, który pracuje bez podpiętych wywołań narzędzi i bez poczty, wygląda na cichego, a zawieszony agent, którego podpięcia wciąż się odpalają, wygląda na żywego. To rada, nie kontrola stanu.",
+    limit: "Ten alert mierzy podpięte wywołania narzędzi i pocztę, które docierają do huba. Bicie serca ani monitor obserwacji nie liczą się jako praca. Aktywna sesja, która nie ma jeszcze żadnego z nich, zostaje poza listą, aż jedno zostanie zaobserwowane. Zawieszony agent, którego podpięcia wciąż się odpalają, wygląda na żywego. Ukryta karta sprawdza mniej więcej raz na minutę, a przeglądarka może opóźnić to sprawdzenie. To rada, nie kontrola stanu.",
   },
 } satisfies TranslationResource;
 

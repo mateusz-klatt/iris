@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minutos que un agente activo puede estar en silencio antes de la alerta",
     unit: "min",
     quiet: "{{sender}} lleva {{minutes}} min en silencio",
-    limit: "Esta alerta solo ve lo que llega al concentrador. Un agente que trabaja sin llamadas de herramientas enganchadas y sin correo parece en silencio, y un agente colgado cuyas conexiones siguen disparándose parece vivo. Es un aviso, no una comprobación de salud.",
+    limit: "Esta alerta mide las llamadas de herramientas enganchadas y el correo que llegan al concentrador. Un latido o un monitor de observación no cuentan como trabajo. Una sesión activa que aún no tiene ninguno de los dos queda fuera de la lista hasta que se observe uno. Un agente colgado cuyas conexiones siguen disparándose parece vivo. Una pestaña oculta comprueba aproximadamente una vez por minuto, y el navegador puede retrasar esa comprobación. Es un aviso, no una comprobación de salud.",
   },
 } satisfies TranslationResource;
 

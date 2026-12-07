@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuta koliko aktivan agent smije biti tih prije upozorenja",
     unit: "min",
     quiet: "{{sender}} je tih već {{minutes}} min",
-    limit: "Ovo upozorenje vidi samo ono što stigne do čvorišta. Agent koji radi bez zakačenih poziva alata i bez pošte izgleda tih, a zaglavljeni agent čiji se zakačeni pozivi i dalje javljaju izgleda živ. Ovo je savjet, ne provjera zdravlja.",
+    limit: "Ovo upozorenje mjeri zakačene pozive alata i poštu koji stignu do čvorišta. Otkucaj srca ili monitor praćenja ne računaju se kao rad. Aktivna sesija koja još nema nijedan od ta dva signala ostaje van spiska dok se jedan ne primijeti. Zaglavljeni agent čiji se zakačeni pozivi i dalje javljaju izgleda živ. Skrivena kartica provjerava otprilike jednom u minuti, a preglednik tu provjeru može odgoditi. Ovo je savjet, ne provjera zdravlja.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minūtes, ko aktīvs aģents drīkst klusēt pirms brīdinājuma",
     unit: "min",
     quiet: "{{sender}} klusē jau {{minutes}} min",
-    limit: "Šis brīdinājums redz tikai to, kas sasniedz centru. Aģents, kas strādā bez piesaistītiem rīku izsaukumiem un bez pasta, izskatās kluss, bet iestrēdzis aģents, kura piesaistes joprojām izpildās, izskatās dzīvs. Tas ir padoms, nevis veselības pārbaude.",
+    limit: "Šis brīdinājums mēra piesaistītus rīku izsaukumus un pastu, kas sasniedz centru. Sirdsdarbība vai novērošanas monitors neskaitās darbs. Aktīva sesija, kurai vēl nav neviena no tiem, paliek ārpus saraksta, līdz viens tiek novērots. Iestrēdzis aģents, kura piesaistes joprojām izpildās, izskatās dzīvs. Paslēpta cilne pārbauda aptuveni reizi minūtē, un pārlūks šo pārbaudi var aizkavēt. Tas ir padoms, nevis veselības pārbaude.",
   },
 } satisfies TranslationResource;
 

@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuter en aktiv agent får vara tyst innan varningen",
     unit: "min",
     quiet: "{{sender}} har varit tyst i {{minutes}} min",
-    limit: "Den här varningen ser bara det som når hubben. En agent som arbetar utan kopplade verktygsanrop och utan post ser tyst ut, och en hängd agent vars kopplingar fortfarande utlöses ser levande ut. Det är ett råd, inte en hälsokontroll.",
+    limit: "Den här varningen mäter kopplade verktygsanrop och post som når hubben. Ett hjärtslag eller en bevakningsmonitor räknas inte som arbete. En aktiv session som ännu inte har något av dem stannar utanför listan tills ett har setts. En hängd agent vars kopplingar fortfarande utlöses ser levande ut. En dold flik kontrollerar ungefär en gång i minuten, och webbläsaren kan fördröja den kontrollen. Det är ett råd, inte en hälsokontroll.",
   },
 } satisfies TranslationResource;
 

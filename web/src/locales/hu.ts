@@ -320,7 +320,7 @@ const translation = {
     minutes: "Perc, ameddig egy aktív ügynök csendben lehet a riasztás előtt",
     unit: "perc",
     quiet: "{{sender}} {{minutes}} perce csendben van",
-    limit: "Ez a riasztás csak azt látja, ami eléri a központot. A dolgozó ügynök kapcsolt eszközhívások és levél nélkül csendesnek tűnik, a beragadt ügynök pedig, amelynek kapcsolatai továbbra is jeleznek, élőnek tűnik. Ez tanács, nem állapotellenőrzés.",
+    limit: "Ez a riasztás a központhoz érkező kapcsolt eszközhívásokat és a levelet méri. A szívverés és a figyelő monitor nem számít munkának. Az aktív munkamenet, amelynél még egyik sem volt megfigyelhető, a lista mellett marad, amíg az egyiket meg nem figyelik. A beragadt ügynök, amelynek kapcsolatai továbbra is jeleznek, élőnek tűnik. A rejtett lap körülbelül percenként egyszer ellenőriz, és a böngésző késleltetheti ezt az ellenőrzést. Ez tanács, nem állapotellenőrzés.",
   },
 } satisfies TranslationResource;
 

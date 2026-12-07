@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minit yang boleh agen aktif berdiam sebelum amaran",
     unit: "min",
     quiet: "{{sender}} telah senyap selama {{minutes}} min",
-    limit: "Amaran ini hanya melihat apa yang sampai ke hab. Agen yang bekerja tanpa panggilan alat yang dipaut dan tanpa mel kelihatan senyap, dan agen yang tergantung tetapi cangkuknya masih menyala kelihatan hidup. Ini nasihat, bukan pemeriksaan kesihatan.",
+    limit: "Amaran ini mengukur panggilan alat yang dipaut dan mel yang sampai ke hab. Degupan jantung atau pemantau pemerhatian tidak dikira sebagai kerja. Sesi aktif yang belum mempunyai mana-mana satu kekal di luar senarai sehingga satu diperhatikan. Agen yang tergantung tetapi cangkuknya masih menyala kelihatan hidup. Tab tersembunyi menyemak kira-kira sekali seminit, dan pelayar boleh melambatkan semakan itu. Ini nasihat, bukan pemeriksaan kesihatan.",
   },
 } satisfies TranslationResource;
 

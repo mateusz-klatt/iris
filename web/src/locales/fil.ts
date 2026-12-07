@@ -320,7 +320,7 @@ const translation = {
     minutes: "Mga minuto na maaaring manahimik ang isang aktibong ahente bago ang alerto",
     unit: "min",
     quiet: "Tahimik si {{sender}} nang {{minutes}} min",
-    limit: "Nakikita lang ng alertong ito ang dumating sa hub. Ang ahenteng gumagawa nang walang naka-hook na tawag sa tool at walang sulat ay mukhang tahimik, at ang ahenteng nakabitin na pumuputok pa rin ang mga hook ay mukhang buhay. Payo ito, hindi pagsusuri ng kalusugan.",
+    limit: "Sinusukat ng alertong ito ang mga naka-hook na tawag sa tool at sulat na dumating sa hub. Hindi bilang trabaho ang heartbeat o ang monitor ng pagmamasid. Ang aktibong sesyon na wala pa ng alinman ay nananatili sa labas ng listahan hanggang maobserbahan ang isa. Ang ahenteng nakabitin na pumuputok pa rin ang mga hook ay mukhang buhay. Ang nakatagong tab ay tumitingin nang halos isang beses kada minuto, at maaaring maantala ng browser ang tingin na iyon. Payo ito, hindi pagsusuri ng kalusugan.",
   },
 } satisfies TranslationResource;
 

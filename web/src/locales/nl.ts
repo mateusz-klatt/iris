@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuten dat een actieve agent stil mag zijn vóór de melding",
     unit: "min",
     quiet: "{{sender}} is al {{minutes}} min stil",
-    limit: "Deze melding ziet alleen wat de hub bereikt. Een agent die werkt zonder gekoppelde toolaanroepen en zonder post lijkt stil, en een vastgelopen agent waarvan de koppelingen nog afgaan lijkt levend. Dit is een advies, geen gezondheidscontrole.",
+    limit: "Deze melding meet gekoppelde toolaanroepen en post die de hub bereiken. Een hartslag of een volgmonitor telt niet als werk. Een actieve sessie die nog geen van beide heeft, blijft van de lijst af tot er een is waargenomen. Een vastgelopen agent waarvan de koppelingen nog afgaan lijkt levend. Een verborgen tabblad controleert ongeveer eens per minuut, en de browser kan die controle vertragen. Dit is een advies, geen gezondheidscontrole.",
   },
 } satisfies TranslationResource;
 

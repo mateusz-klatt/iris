@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuty, po které smí aktivní agent mlčet, než se ozve upozornění",
     unit: "min",
     quiet: "{{sender}} mlčí už {{minutes}} min",
-    limit: "Toto upozornění vidí jen to, co dorazí do hubu. Pracující agent bez zachycených volání nástrojů a bez pošty vypadá tiše a zaseknutý agent, jehož zachycení se dál ozývají, vypadá živě. Je to rada, ne kontrola zdraví.",
+    limit: "Toto upozornění měří zachycená volání nástrojů a poštu, které dorazí do hubu. Tlukot srdce ani monitor sledování se nepočítají jako práce. Aktivní relace, u které zatím není ani jedno, zůstává mimo seznam, dokud se jedno nepozoruje. Zaseknutý agent, jehož zachycení se dál ozývají, vypadá živě. Skrytá karta kontroluje zhruba jednou za minutu a prohlížeč tu kontrolu může zpozdit. Je to rada, ne kontrola zdraví.",
   },
 } satisfies TranslationResource;
 

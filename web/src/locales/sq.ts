@@ -320,7 +320,7 @@ const translation = {
     minutes: "Minuta që një agjent aktiv mund të heshtë para sinjalizimit",
     unit: "min",
     quiet: "{{sender}} hesht prej {{minutes}} min",
-    limit: "Ky sinjalizim sheh vetëm atë që arrin te nyja. Një agjent që punon pa thirrje mjetesh të lidhura dhe pa postë duket i heshtur, dhe një agjent i bllokuar lidhjet e të cilit ende ndizen duket i gjallë. Ky është këshillë, jo kontroll shëndeti.",
+    limit: "Ky sinjalizim mat thirrjet e mjeteve të lidhura dhe postën që arrijnë te nyja. Rrahja e zemrës ose një monitor vëzhgimi nuk numërohen si punë. Një sesion aktiv që ende s'ka asnjërin mbetet jashtë listës derisa të vërehet njëri. Një agjent i bllokuar lidhjet e të cilit ende ndizen duket i gjallë. Një skedë e fshehur kontrollon rreth një herë në minutë dhe shfletuesi mund ta vonojë atë kontroll. Ky është këshillë, jo kontroll shëndeti.",
   },
 } satisfies TranslationResource;
 
