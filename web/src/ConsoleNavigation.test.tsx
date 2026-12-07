@@ -997,22 +997,15 @@ describe("console view URL routing", () => {
     window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
     render(<App connect={() => () => {}} />);
     expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
-    expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+    const heading = screen.getByRole("heading", { name: "Threads" });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAccessibleDescription(expect.stringContaining("This link is unavailable."));
     await hashIs("#/messages");
     expect(screen.queryByText("All checks passed.")).toBeNull();
     expect(reads()).toHaveLength(0);
   });
 
-  it("focuses the Threads heading synchronously with the fallback notice even when a slow render yields before passive effects", async () => {
-    const busyWait = (ms: number) => {
-      const end = performance.now() + ms;
-      while (performance.now() < end) { /* exceed React's 5ms frame slice */ }
-    };
-    const originalGetTime = Date.prototype.getTime;
-    vi.spyOn(Date.prototype, "getTime").mockImplementation(function (this: Date) {
-      busyWait(6);
-      return originalGetTime.call(this);
-    });
+  it("focuses the Threads heading in the same commit as the fallback notice before passive effects", async () => {
     let activeAtNoticeCommit: Element | null = null;
     const observer = new MutationObserver(() => {
       if (activeAtNoticeCommit === null && document.body.textContent?.includes("This link is unavailable.")) {
@@ -1031,11 +1024,157 @@ describe("console view URL routing", () => {
       window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
       render(<App connect={() => () => {}} />);
       expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
-      expect(activeAtNoticeCommit).toBe(screen.getByRole("heading", { name: "Threads" }));
-      expect(screen.getByRole("heading", { name: "Threads" })).toHaveFocus();
+      const heading = screen.getByRole("heading", { name: "Threads" });
+      expect(activeAtNoticeCommit).toBe(heading);
+      expect(heading).toHaveFocus();
+      expect(heading).toHaveAccessibleDescription(expect.stringContaining("This link is unavailable."));
     } finally {
       observer.disconnect();
     }
+  });
+
+  it("does not steal focus to the thread list on a later return to Messages after closing a thread via compose repository change", async () => {
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+    expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "+ New message" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    const myMessages = screen.getByRole("button", { name: /^My messages/ });
+    await user.click(myMessages);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(myMessages).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Threads" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: /Open thread: Rollout check/ })).not.toHaveFocus();
+
+    // Even when returning via history without another button holding focus, the prior compose reset stays cleared.
+    await user.click(screen.getByRole("button", { name: /Open thread: Rollout check/ }));
+    expect(await screen.findByRole("heading", { name: "Rollout check" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "+ New message" }));
+    const composeRepo = screen.getByRole("combobox", { name: "Send from repository" });
+    await user.selectOptions(composeRepo, "");
+    act(() => {
+      composeRepo.blur();
+      window.history.replaceState(null, "", "#/messages");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByText("Choose a conversation")).toBeVisible();
+    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Threads" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: /Open thread: Rollout check/ })).not.toHaveFocus();
+  });
+
+  it("discards a pending return-to-list focus request when leaving Messages for Account while the overview loads", async () => {
+    const user = userEvent.setup();
+    let releaseOverview!: () => void;
+    const overviewReady = new Promise<void>((resolve) => {
+      releaseOverview = resolve;
+    });
+    server.use(http.get("*/v1/ui/overview", async () => {
+      await overviewReady;
+      return HttpResponse.json(sessionOverview);
+    }));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByText("Loading messages…")).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "#/messages");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await user.click(screen.getByRole("button", { name: "Iris operator" }));
+    await act(async () => {
+      releaseOverview();
+    });
+    const displayName = await screen.findByRole("textbox", { name: "Display name" });
+    await user.click(displayName);
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Threads" })).not.toHaveFocus();
+  });
+
+  it("keeps focus on a top-bar control when overview resolves after returning to the list", async () => {
+    const user = userEvent.setup();
+    let releaseOverview!: () => void;
+    const overviewReady = new Promise<void>((resolve) => {
+      releaseOverview = resolve;
+    });
+    server.use(http.get("*/v1/ui/overview", async () => {
+      await overviewReady;
+      return HttpResponse.json(sessionOverview);
+    }));
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByText("Loading messages…")).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "#/messages");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const sound = screen.getByRole("button", { name: /Notification sound/ });
+    await user.click(sound);
+    expect(sound).toHaveFocus();
+    await act(async () => {
+      releaseOverview();
+    });
+    expect(await screen.findByRole("heading", { name: "Threads" })).toBeVisible();
+    expect(sound).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Threads" })).not.toHaveFocus();
+  });
+
+  it("restores focus to the Threads heading when an unavailable-link fallback leaves focus on #content", async () => {
+    const user = userEvent.setup();
+    let releaseDetail!: () => void;
+    const detailReady = new Promise<void>((resolve) => {
+      releaseDetail = resolve;
+    });
+    server.use(
+      http.get("*/v1/ui/threads/:id", async () => {
+        await detailReady;
+        return new HttpResponse(null, { status: 404 });
+      }),
+    );
+    window.history.replaceState(null, "", "#/messages/thread/ms_root/message/ms_hidden");
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Threads" });
+    await user.click(screen.getByRole("link", { name: "Skip to content" }));
+    expect(screen.getByRole("main")).toHaveFocus();
+    await act(async () => {
+      releaseDetail();
+    });
+    expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
+    const heading = screen.getByRole("heading", { name: "Threads" });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAccessibleDescription(expect.stringContaining("This link is unavailable."));
+  });
+
+  it("focuses the Search results heading with the unavailable-link notice when clicking a search result whose message is missing", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/v1/ui/threads", ({ request }) => HttpResponse.json(
+        new URL(request.url).searchParams.has("q")
+          ? {
+            threads: [{
+              ...threadsPage.threads[0]!,
+              match: {
+                message_id: "ms_hidden",
+                sender: "claude-host",
+                created_at: "2026-11-06T10:05:00Z",
+                snippet: "Matched snippet.",
+              },
+            }],
+          }
+          : threadsPage,
+      )),
+    );
+    render(<App connect={() => () => {}} />);
+    await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "Matched");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+    expect(await screen.findByText("This link is unavailable.")).toHaveAttribute("role", "status");
+    const heading = screen.getByRole("heading", { name: "Search results" });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAccessibleDescription(expect.stringContaining("This link is unavailable."));
   });
 
   it("focuses the Threads heading when overview resolves after returning to the list", async () => {

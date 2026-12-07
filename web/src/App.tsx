@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -452,6 +452,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const openingGeneration = useRef(0);
   const readerTitle = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
+  const mainContent = useRef<HTMLElement>(null);
+  const mailboxList = useRef<HTMLDivElement>(null);
+  const noticeId = useId();
   const linkedMessage = useRef<HTMLElement>(null);
   const focusedReader = useRef<{ opening: ThreadOpening; element: HTMLElement | null } | null>(null);
   const returnToList = useRef(false);
@@ -633,8 +636,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     replyReview.stop();
     composeReview.stop();
     cancelThreadRead();
-    if (activeOpening.current !== null) {
+    if (activeOpening.current !== null && activeView === "messages") {
       requestListFocus();
+    } else {
+      returnToList.current = false;
     }
     activeOpening.current = null;
     setOpenedThread(null);
@@ -1183,7 +1188,22 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }, [applyReplySuggestion, member, replyAgents]);
 
   useLayoutEffect(() => {
-    if (activeView !== "messages" || phase !== "ready" || openedThread !== null || !returnToList.current) {
+    if (activeView !== "messages") {
+      returnToList.current = false;
+      return;
+    }
+    if (phase !== "ready" || openedThread !== null || !returnToList.current) {
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== mainContent.current &&
+      !mailboxList.current!.contains(active)
+    ) {
+      returnToList.current = false;
       return;
     }
     // On phones the list is hidden while reading. Restore focus only after React
@@ -1496,7 +1516,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             </nav>
           </aside>
         ) : null}
-      <main id="content" tabIndex={-1} className="content console-content" data-view={activeView}>
+      <main id="content" ref={mainContent} tabIndex={-1} className="content console-content" data-view={activeView}>
         {arrival === null ? null : (
           <div role="status" aria-live="polite">
             <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>
@@ -1521,7 +1541,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             </header> : null}
             <div className="console-notices">
               {member && overview.repositories.length === 0 ? <p role="status">{t("accountUi.noRepositories")}</p> : null}
-              {notice.length > 0 ? <p role="status">{notice}</p> : null}
+              {notice.length > 0 ? <p id={noticeId} role="status">{notice}</p> : null}
               {formError.length > 0 ? <p role="alert">{formError}</p> : null}
             </div>
             <div hidden={activeView !== "messages"} className="console-view">
@@ -1569,8 +1589,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   <button type="submit" className="primary-button">{t("search.submit")}</button>
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
-                  <div className="mailbox-list">
-                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1}>{t(searchFilters !== undefined ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
+                  <div ref={mailboxList} className="mailbox-list">
+                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1} aria-describedby={notice.length > 0 ? noticeId : undefined}>{t(searchFilters !== undefined ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
                     <div className="thread-list" aria-busy={waitingForMailbox && !threadsError} aria-live={searchFilters !== undefined ? "polite" : undefined}>
