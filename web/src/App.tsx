@@ -436,6 +436,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
   const silenceHelpId = useId();
+  const silenceHelpTrigger = useRef<HTMLButtonElement>(null);
   const [inboxSound, setInboxSound] = useState<SoundMode>("off");
   const [silenceOn, setSilenceOn] = useState(false);
   const [silenceHelpOpen, setSilenceHelpOpen] = useState(false);
@@ -1761,29 +1762,38 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           ) : null}
           <div
             className="silence-help"
-            onBlur={() => setSilenceHelpOpen(false)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setSilenceHelpOpen(false);
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Escape") {
                 return;
               }
               event.preventDefault();
               setSilenceHelpOpen(false);
+              silenceHelpTrigger.current!.focus();
             }}
           >
             <button
+              ref={silenceHelpTrigger}
               type="button"
               className="silence-help-trigger"
               aria-expanded={silenceHelpOpen}
               aria-controls={silenceHelpId}
               aria-label={t("silence.about")}
-              onClick={() => setSilenceHelpOpen((open) => !open)}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                setSilenceHelpOpen((open) => !open);
+              }}
             >
               <span aria-hidden="true">?</span>
             </button>
             <p
               id={silenceHelpId}
+              tabIndex={silenceHelpOpen ? 0 : -1}
               className={silenceHelpOpen ? "silence-limit" : "sr-only"}
-              onMouseDown={(event) => event.preventDefault()}
             >
               {t("silence.limit")}
             </p>

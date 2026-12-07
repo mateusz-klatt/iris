@@ -45,6 +45,7 @@ describe("an alert when an active agent has been quiet", () => {
     expect(header?.nextElementSibling).toHaveClass("console-workspace");
     expect(header?.contains(help)).toBe(true);
     expect(help).toHaveClass("sr-only");
+    expect(help).toHaveAttribute("tabindex", "-1");
     expect(help).toHaveTextContent(/advice, not a health check/);
     expect(about).toHaveAttribute("aria-expanded", "false");
     expect(about).toHaveAttribute("aria-controls", help?.id);
@@ -54,25 +55,37 @@ describe("an alert when an active agent has been quiet", () => {
     expect(about).toHaveAttribute("aria-expanded", "false");
 
     await user.click(about);
+    expect(about).toHaveFocus();
     expect(about).toHaveAttribute("aria-expanded", "true");
     expect(help).toHaveClass("silence-limit");
+    expect(help).toHaveAttribute("tabindex", "0");
     expect(help).not.toHaveClass("sr-only");
     expect(header?.nextElementSibling).toHaveClass("console-workspace");
 
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    help!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
     await user.click(help!);
+    expect(help).toHaveFocus();
     expect(about).toHaveAttribute("aria-expanded", "true");
-    await user.click(about);
-    expect(about).toHaveAttribute("aria-expanded", "false");
-    expect(help).toHaveClass("sr-only");
 
-    await user.click(about);
     await user.keyboard("{Escape}");
+    expect(about).toHaveFocus();
     expect(about).toHaveAttribute("aria-expanded", "false");
     expect(help).toHaveClass("sr-only");
+    expect(help).toHaveAttribute("tabindex", "-1");
     expect(header?.nextElementSibling).toHaveClass("console-workspace");
 
     await user.click(about);
     await user.tab();
+    expect(help).toHaveFocus();
+    expect(about).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    expect(help).toHaveClass("sr-only");
+
+    await user.click(about);
+    await user.click(about);
     expect(about).toHaveAttribute("aria-expanded", "false");
     expect(help).toHaveClass("sr-only");
 
