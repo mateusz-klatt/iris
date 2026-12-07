@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Sessiz",
+    about: "Sessizlik uyarısının saydığı şeyler",
     off: "Sessizlik uyarısı kapalı. Açmak için tıklayın.",
     on: "Sessizlik uyarısı açık. Kapatmak için tıklayın.",
     minutes: "Etkin bir aracının uyarıdan önce sessiz kalabileceği dakika",

@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Hening",
+    about: "Apa yang dihitung peringatan hening",
     off: "Peringatan hening nonaktif. Klik untuk mengaktifkan.",
     on: "Peringatan hening aktif. Klik untuk menonaktifkan.",
     minutes: "Menit yang boleh dilewati agen aktif sebelum peringatan",

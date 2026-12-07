@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Heshtje",
+    about: "Çfarë numëron sinjalizimi i heshtjes",
     off: "Sinjalizimi i heshtjes është joaktiv. Klikoni për ta aktivizuar.",
     on: "Sinjalizimi i heshtjes është aktiv. Klikoni për ta çaktivizuar.",
     minutes: "Minuta që një agjent aktiv mund të heshtë para sinjalizimit",

@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Þögn",
+    about: "Hvað þögnarviðvörunin telur",
     off: "Þögnarviðvörun er slökkt. Smelltu til að kveikja.",
     on: "Þögnarviðvörun er kveikt. Smelltu til að slökkva.",
     minutes: "Mínútur sem virkur fulltrúi má vera þögull áður en viðvörun kemur",

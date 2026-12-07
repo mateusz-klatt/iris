@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Cisza",
+    about: "Co liczy alert ciszy",
     off: "Alert ciszy wyłączony. Kliknij, aby go włączyć.",
     on: "Alert ciszy włączony. Kliknij, aby go wyłączyć.",
     minutes: "Minuty, przez które aktywny agent może milczeć przed alertem",

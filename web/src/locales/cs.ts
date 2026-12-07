@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Ticho",
+    about: "Co upozornění na ticho počítá",
     off: "Upozornění na ticho je vypnuté. Klepnutím ho zapnete.",
     on: "Upozornění na ticho je zapnuté. Klepnutím ho vypnete.",
     minutes: "Minuty, po které smí aktivní agent mlčet, než se ozve upozornění",

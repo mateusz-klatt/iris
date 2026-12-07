@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Silence",
+    about: "Ce que compte l'alerte de silence",
     off: "Alerte de silence désactivée. Cliquez pour l'activer.",
     on: "Alerte de silence activée. Cliquez pour la désactiver.",
     minutes: "Minutes qu'un agent actif peut rester silencieux avant l'alerte",

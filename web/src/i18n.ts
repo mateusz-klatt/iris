@@ -424,6 +424,7 @@ const resources = {
       },
       silence: {
         button: "Quiet",
+        about: "What the silence alert counts",
         off: "Silence alert off. Click to turn it on.",
         on: "Silence alert on. Click to turn it off.",
         minutes: "Minutes an active agent may be quiet before the alert",

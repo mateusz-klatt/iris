@@ -731,6 +731,9 @@
 }
 
 @media (min-width: 1101px) {
+  /* Two rows: the top bar, then the workspace. The skip link is fixed, so it
+     is not a grid item. Another child between the bar and the workspace takes
+     the 36rem row and leaves that much empty space above the mailbox. */
   .operator-console:has(.console-content[data-view="messages"]) {
     display: grid;
     height: 100dvh;
@@ -775,7 +778,9 @@
 
 @media (max-width: 700px) {
   .operator-console .topbar {
-    position: static;
+    /* Relative keeps the bar in normal flow. It is also the containing block
+       for the silence limit, which above this width uses the sticky bar. */
+    position: relative;
     min-height: 72px;
     flex-direction: row;
     align-items: center;

@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Tyst",
+    about: "Vad tystnadsvarningen räknar",
     off: "Tystnadsvarning av. Klicka för att slå på den.",
     on: "Tystnadsvarning på. Klicka för att slå av den.",
     minutes: "Minuter en aktiv agent får vara tyst innan varningen",

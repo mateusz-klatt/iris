@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Silenzio",
+    about: "Che cosa conta l'avviso di silenzio",
     off: "Avviso di silenzio disattivato. Fai clic per attivarlo.",
     on: "Avviso di silenzio attivato. Fai clic per disattivarlo.",
     minutes: "Minuti in cui un agente attivo può restare in silenzio prima dell'avviso",

@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Senyap",
+    about: "Apa yang dikira oleh amaran senyap",
     off: "Amaran senyap dimatikan. Klik untuk menghidupkan.",
     on: "Amaran senyap dihidupkan. Klik untuk mematikan.",
     minutes: "Minit yang boleh agen aktif berdiam sebelum amaran",

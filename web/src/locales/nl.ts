@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Stil",
+    about: "Wat de stiltemelding telt",
     off: "Stiltemelding uit. Klik om die aan te zetten.",
     on: "Stiltemelding aan. Klik om die uit te zetten.",
     minutes: "Minuten dat een actieve agent stil mag zijn vóór de melding",

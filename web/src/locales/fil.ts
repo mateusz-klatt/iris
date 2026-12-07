@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Tahimik",
+    about: "Ano ang binibilang ng alerto sa katahimikan",
     off: "Naka-off ang alerto sa katahimikan. I-click para i-on.",
     on: "Naka-on ang alerto sa katahimikan. I-click para i-off.",
     minutes: "Mga minuto na maaaring manahimik ang isang aktibong ahente bago ang alerto",

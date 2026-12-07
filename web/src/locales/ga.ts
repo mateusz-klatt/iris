@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Ciúin",
+    about: "Cad a chomhaireann an foláireamh ciúnais",
     off: "Foláireamh ciúnais as. Cliceáil chun é a chur ar siúl.",
     on: "Foláireamh ciúnais ann. Cliceáil chun é a mhúchadh.",
     minutes: "Nóiméid a fhéadfaidh gníomhaire gníomhach a bheith ciúin roimh an bhfoláireamh",

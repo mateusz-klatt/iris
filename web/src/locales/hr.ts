@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Tiho",
+    about: "Što upozorenje na tišinu broji",
     off: "Upozorenje na tišinu je isključeno. Kliknite da ga uključite.",
     on: "Upozorenje na tišinu je uključeno. Kliknite da ga isključite.",
     minutes: "Minuta koliko aktivan agent smije biti tih prije upozorenja",

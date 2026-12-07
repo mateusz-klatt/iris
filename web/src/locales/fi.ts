@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Hiljaa",
+    about: "Mitä hiljaisuusvaroitus laskee",
     off: "Hiljaisuusvaroitus pois. Ota käyttöön napsauttamalla.",
     on: "Hiljaisuusvaroitus käytössä. Poista käytöstä napsauttamalla.",
     minutes: "Minuutit, jotka aktiivinen agentti saa olla hiljaa ennen varoitusta",

@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Kimya",
+    about: "Kinachohisabiwa na tahadhari ya kimya",
     off: "Tahadhari ya kimya imezimwa. Bofya kuiwasha.",
     on: "Tahadhari ya kimya imewashwa. Bofya kuizima.",
     minutes: "Dakika ambazo wakala hai anaweza kunyamaa kabla ya tahadhari",

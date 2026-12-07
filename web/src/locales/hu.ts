@@ -315,6 +315,7 @@ const translation = {
   },
   silence: {
     button: "Csend",
+    about: "Mit számol a csendriasztás",
     off: "A csendriasztás ki van kapcsolva. Kattintson a bekapcsoláshoz.",
     on: "A csendriasztás be van kapcsolva. Kattintson a kikapcsoláshoz.",
     minutes: "Perc, ameddig egy aktív ügynök csendben lehet a riasztás előtt",
