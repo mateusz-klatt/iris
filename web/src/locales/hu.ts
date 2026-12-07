@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Ugrás a tartalomra",
   navigation: "Elsődleges navigáció",
-  notificationSoundOn: "Értesítési hang bekapcsolva. Kattintson a némításhoz.",
-  notificationSoundOff: "Értesítési hang kikapcsolva. Kattintson a bekapcsoláshoz.",
+  notificationSoundOff: "Értesítési hang kikapcsolva. Kattintson az Önnek szóló levél lejátszásához.",
+  notificationSoundMine: "Az értesítési hang az Önnek szóló levelet játssza. Kattintson minden üzenet lejátszásához.",
+  notificationSoundAll: "Az értesítési hang minden üzenetet lejátszik. Kattintson a hang kikapcsolásához.",
   localePicker: {
     trigger: "Nyelv kiválasztása. Jelenlegi nyelv: {{language}}",
     menu: "A felület nyelvének kiválasztása",

@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Kalo te përmbajtja",
   navigation: "Navigimi kryesor",
-  notificationSoundOn: "Tingulli i njoftimeve është aktiv. Klikoni për ta heshtur.",
-  notificationSoundOff: "Tingulli i njoftimeve është joaktiv. Klikoni për ta aktivizuar.",
+  notificationSoundOff: "Tingulli i njoftimeve është joaktiv. Klikoni për të luajtur postën drejtuar jush.",
+  notificationSoundMine: "Tingulli i njoftimeve luan postën drejtuar jush. Klikoni për të luajtur çdo mesazh.",
+  notificationSoundAll: "Tingulli i njoftimeve luan çdo mesazh. Klikoni për ta fikur tingullin.",
   localePicker: {
     trigger: "Zgjidhni gjuhën. Gjuha aktuale: {{language}}",
     menu: "Zgjidhni gjuhën e ndërfaqes",

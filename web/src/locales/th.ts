@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "ข้ามไปยังเนื้อหา",
   navigation: "การนำทางหลัก",
-  notificationSoundOn: "เปิดเสียงแจ้งเตือนอยู่ คลิกเพื่อปิดเสียง",
-  notificationSoundOff: "ปิดเสียงแจ้งเตือนอยู่ คลิกเพื่อเปิดเสียง",
+  notificationSoundOff: "ปิดเสียงแจ้งเตือนอยู่ คลิกเพื่อเล่นจดหมายถึงคุณ",
+  notificationSoundMine: "เสียงแจ้งเตือนเล่นจดหมายถึงคุณ คลิกเพื่อเล่นทุกข้อความ",
+  notificationSoundAll: "เสียงแจ้งเตือนเล่นทุกข้อความ คลิกเพื่อปิดเสียง",
   localePicker: {
     trigger: "เลือกภาษา ภาษาปัจจุบัน: {{language}}",
     menu: "เลือกภาษาของส่วนติดต่อ",

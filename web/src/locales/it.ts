@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Vai al contenuto",
   navigation: "Navigazione principale",
-  notificationSoundOn: "Suono di notifica attivo. Fai clic per disattivare.",
-  notificationSoundOff: "Suono di notifica disattivato. Fai clic per attivare.",
+  notificationSoundOff: "Suono di notifica disattivato. Fai clic per riprodurre la posta a te indirizzata.",
+  notificationSoundMine: "Il suono di notifica riproduce la posta a te indirizzata. Fai clic per riprodurre ogni messaggio.",
+  notificationSoundAll: "Il suono di notifica riproduce ogni messaggio. Fai clic per disattivare il suono.",
   localePicker: {
     trigger: "Scegli la lingua. Lingua attuale: {{language}}",
     menu: "Scegli la lingua dell’interfaccia",

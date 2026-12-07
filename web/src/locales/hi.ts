@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "मुख्य सामग्री पर जाएँ",
   navigation: "मुख्य नेविगेशन",
-  notificationSoundOn: "सूचना ध्वनि चालू है. म्यूट करने के लिए क्लिक करें.",
-  notificationSoundOff: "सूचना ध्वनि बंद है. चालू करने के लिए क्लिक करें.",
+  notificationSoundOff: "सूचना ध्वनि बंद है. आपको लिखे पत्र के लिए चालू करने हेतु क्लिक करें.",
+  notificationSoundMine: "सूचना ध्वनि आपको लिखे पत्र पर बजती है. हर संदेश पर बजाने के लिए क्लिक करें.",
+  notificationSoundAll: "सूचना ध्वनि हर संदेश पर बजती है. बंद करने के लिए क्लिक करें.",
   localePicker: {
     trigger: "भाषा चुनें। वर्तमान भाषा: {{language}}",
     menu: "इंटरफ़ेस की भाषा चुनें",

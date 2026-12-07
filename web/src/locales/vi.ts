@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Chuyển đến nội dung",
   navigation: "Điều hướng chính",
-  notificationSoundOn: "Âm thanh thông báo đang bật. Nhấp để tắt tiếng.",
-  notificationSoundOff: "Âm thanh thông báo đang tắt. Nhấp để bật.",
+  notificationSoundOff: "Âm thanh thông báo đang tắt. Nhấp để phát thư gửi cho bạn.",
+  notificationSoundMine: "Âm thanh thông báo phát thư gửi cho bạn. Nhấp để phát mọi tin nhắn.",
+  notificationSoundAll: "Âm thanh thông báo phát mọi tin nhắn. Nhấp để tắt âm thanh.",
   localePicker: {
     trigger: "Chọn ngôn ngữ. Ngôn ngữ hiện tại: {{language}}",
     menu: "Chọn ngôn ngữ giao diện",

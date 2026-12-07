@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Sari la conținut",
   navigation: "Navigare principală",
-  notificationSoundOn: "Sunetul notificărilor este activat. Faceți clic pentru a dezactiva.",
-  notificationSoundOff: "Sunetul notificărilor este dezactivat. Faceți clic pentru a activa.",
+  notificationSoundOff: "Sunetul notificărilor este dezactivat. Faceți clic pentru a reda poșta adresată dvs.",
+  notificationSoundMine: "Sunetul notificărilor redă poșta adresată dvs. Faceți clic pentru a reda fiecare mesaj.",
+  notificationSoundAll: "Sunetul notificărilor redă fiecare mesaj. Faceți clic pentru a opri sunetul.",
   localePicker: {
     trigger: "Alege limba. Limba actuală: {{language}}",
     menu: "Alege limba interfeței",

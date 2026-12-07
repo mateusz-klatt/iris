@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Langkau ke kandungan",
   navigation: "Navigasi utama",
-  notificationSoundOn: "Bunyi pemberitahuan dihidupkan. Klik untuk membisukan.",
-  notificationSoundOff: "Bunyi pemberitahuan dimatikan. Klik untuk menghidupkan.",
+  notificationSoundOff: "Bunyi pemberitahuan dimatikan. Klik untuk memainkan mel kepada anda.",
+  notificationSoundMine: "Bunyi pemberitahuan memainkan mel kepada anda. Klik untuk memainkan setiap mesej.",
+  notificationSoundAll: "Bunyi pemberitahuan memainkan setiap mesej. Klik untuk mematikan bunyi.",
   localePicker: {
     trigger: "Pilih bahasa. Bahasa semasa: {{language}}",
     menu: "Pilih bahasa antara muka",

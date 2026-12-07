@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Pereiti prie turinio",
   navigation: "Pagrindinis naršymas",
-  notificationSoundOn: "Pranešimų garsas įjungtas. Spustelėkite, kad nutildytumėte.",
-  notificationSoundOff: "Pranešimų garsas išjungtas. Spustelėkite, kad įjungtumėte.",
+  notificationSoundOff: "Pranešimų garsas išjungtas. Spustelėkite, kad grotų jums skirtą paštą.",
+  notificationSoundMine: "Pranešimų garsas groja jums skirtą paštą. Spustelėkite, kad grotų kiekvieną žinutę.",
+  notificationSoundAll: "Pranešimų garsas groja kiekvieną žinutę. Spustelėkite, kad išjungtumėte garsą.",
   localePicker: {
     trigger: "Pasirinkite kalbą. Dabartinė kalba: {{language}}",
     menu: "Pasirinkite sąsajos kalbą",

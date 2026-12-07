@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "İçeriğe geç",
   navigation: "Ana gezinme",
-  notificationSoundOn: "Bildirim sesi açık. Sessize almak için tıklayın.",
-  notificationSoundOff: "Bildirim sesi kapalı. Açmak için tıklayın.",
+  notificationSoundOff: "Bildirim sesi kapalı. Size gelen postayı çalmak için tıklayın.",
+  notificationSoundMine: "Bildirim sesi size gelen postada çalar. Her ileti için tıklayın.",
+  notificationSoundAll: "Bildirim sesi her iletide çalar. Sesi kapatmak için tıklayın.",
   localePicker: {
     trigger: "Dil seçin. Geçerli dil: {{language}}",
     menu: "Arayüz dilini seçin",

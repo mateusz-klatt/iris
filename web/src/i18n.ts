@@ -116,8 +116,9 @@ const resources = {
       appName: "Iris",
       skipToContent: "Skip to content",
       navigation: "Primary navigation",
-      notificationSoundOn: "Notification sound on. Click to mute.",
-      notificationSoundOff: "Notification sound off. Click to unmute.",
+      notificationSoundOff: "Notification sound off. Click to play mail addressed to you.",
+      notificationSoundMine: "Notification sound plays for mail addressed to you. Click to play every message.",
+      notificationSoundAll: "Notification sound plays for every message. Click to turn sound off.",
       localePicker: {
         trigger: "Choose language. Current language: {{language}}",
         menu: "Choose interface language",

@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "コンテンツへスキップ",
   navigation: "メインナビゲーション",
-  notificationSoundOn: "通知音はオンです。クリックでミュートします。",
-  notificationSoundOff: "通知音はオフです。クリックでオンにします。",
+  notificationSoundOff: "通知音はオフです。自分宛のメールを鳴らすにはクリックします。",
+  notificationSoundMine: "通知音は自分宛のメールで鳴ります。すべてのメッセージを鳴らすにはクリックします。",
+  notificationSoundAll: "通知音はすべてのメッセージで鳴ります。音を切るにはクリックします。",
   localePicker: {
     trigger: "言語を選択してください。現在の言語: {{language}}",
     menu: "インターフェース言語を選択",

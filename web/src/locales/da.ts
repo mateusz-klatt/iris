@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Gå til indhold",
   navigation: "Primær navigation",
-  notificationSoundOn: "Notifikationslyd til. Klik for at slå fra.",
-  notificationSoundOff: "Notifikationslyd fra. Klik for at slå til.",
+  notificationSoundOff: "Notifikationslyd fra. Klik for at afspille post til dig.",
+  notificationSoundMine: "Notifikationslyd afspiller post til dig. Klik for at afspille hver besked.",
+  notificationSoundAll: "Notifikationslyd afspiller hver besked. Klik for at slå lyden fra.",
   localePicker: {
     trigger: "Vælg sprog. Nuværende sprog: {{language}}",
     menu: "Vælg sprog til brugerfladen",

@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Téigh chuig an ábhar",
   navigation: "Príomh-nascleanúint",
-  notificationSoundOn: "Fuaim fógra ann. Cliceáil chun é a bhalbhú.",
-  notificationSoundOff: "Fuaim fógra as. Cliceáil chun é a chur ar siúl.",
+  notificationSoundOff: "Fuaim fógra as. Cliceáil chun post chugat a sheinm.",
+  notificationSoundMine: "Seinneann fuaim fógra an post chugat. Cliceáil chun gach teachtaireacht a sheinm.",
+  notificationSoundAll: "Seinneann fuaim fógra gach teachtaireacht. Cliceáil chun an fhuaim a mhúchadh.",
   localePicker: {
     trigger: "Roghnaigh teanga. Teanga reatha: {{language}}",
     menu: "Roghnaigh teanga an chomhéadain",

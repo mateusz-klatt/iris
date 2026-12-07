@@ -60,6 +60,22 @@ export interface Claim {
   effective_scope?: string;
 }
 
+/**
+ * One new message the account can see. The hub never puts a subject or body
+ * here. Label, tone and sender id are present only when the sender's repository
+ * is visible to this account.
+ */
+export interface RecentMail {
+  id: string;
+  thread_id: string;
+  /** Message rowid. The console plays tones for rows newer than the last one it saw. */
+  seq: number;
+  sender: string;
+  sender_id?: string;
+  label?: string;
+  tone?: string;
+}
+
 /** The newest unread message addressed to the person. Absent when there is none. */
 export interface NewestMail {
   thread_id: string;
@@ -76,6 +92,8 @@ export interface Overview {
   claims: Claim[];
   human_unread: number;
   newest_mail?: NewestMail;
+  /** Newest visible messages, newest first. Absent on a hub that does not report them. */
+  recent_mail?: RecentMail[];
 }
 
 export interface ThreadMatch extends MessageAuthor {

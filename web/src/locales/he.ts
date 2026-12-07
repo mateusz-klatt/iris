@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "דילוג לתוכן",
   navigation: "ניווט ראשי",
-  notificationSoundOn: "צליל התראה מופעל. לחץ להשתקה.",
-  notificationSoundOff: "צליל התראה מושתק. לחץ להפעלה.",
+  notificationSoundOff: "צליל התראה מושתק. לחץ כדי לנגן דואר אליך.",
+  notificationSoundMine: "צליל ההתראה מנגן דואר אליך. לחץ כדי לנגן כל הודעה.",
+  notificationSoundAll: "צליל ההתראה מנגן כל הודעה. לחץ כדי לכבות את הצליל.",
   localePicker: {
     trigger: "בחירת שפה. השפה הנוכחית: {{language}}",
     menu: "בחירת שפת הממשק",

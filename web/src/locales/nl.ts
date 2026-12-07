@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Naar inhoud gaan",
   navigation: "Hoofdnavigatie",
-  notificationSoundOn: "Meldingsgeluid aan. Klik om te dempen.",
-  notificationSoundOff: "Meldingsgeluid uit. Klik om aan te zetten.",
+  notificationSoundOff: "Meldingsgeluid uit. Klik om post aan u af te spelen.",
+  notificationSoundMine: "Meldingsgeluid speelt post aan u. Klik om elk bericht af te spelen.",
+  notificationSoundAll: "Meldingsgeluid speelt elk bericht. Klik om het geluid uit te zetten.",
   localePicker: {
     trigger: "Kies een taal. Huidige taal: {{language}}",
     menu: "Kies de interfacetaal",

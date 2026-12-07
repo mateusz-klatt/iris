@@ -8,6 +8,7 @@ import * as api from "./api";
 import type { WatchFrame, WatchStatus } from "./api";
 import i18n, { englishTranslation } from "./i18n";
 import { reviewAndSend } from "./test/send";
+import * as sounds from "./notificationSound";
 import { soundPreferenceKey } from "./notificationSound";
 import { uiLocalePreferenceKey } from "./preferences";
 import {
@@ -969,18 +970,29 @@ describe("Iris operator console", () => {
     render(<App connect={() => () => {}} />);
     await screen.findByRole("heading", { name: "My messages" });
 
-    await user.click(
-      screen.getByRole("button", { name: "Notification sound off. Click to unmute." }),
-    );
-    expect(stored.read(soundPreferenceKey)).toBe("on");
-    await user.click(
-      screen.getByRole("button", { name: "Notification sound on. Click to mute." }),
-    );
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const off = "Notification sound off. Click to play mail addressed to you.";
+    const mine = "Notification sound plays for mail addressed to you. Click to play every message.";
+    const all = "Notification sound plays for every message. Click to turn sound off.";
+    expect(screen.getByRole("button", { name: off })).toHaveTextContent("♩");
+    await user.click(screen.getByRole("button", { name: off }));
+    expect(stored.read(soundPreferenceKey)).toBe("mine");
+    expect(play).toHaveBeenCalledTimes(1);
+    const mineButton = screen.getByRole("button", { name: mine });
+    expect(mineButton).toHaveAttribute("aria-pressed", "true");
+    expect(mineButton).toHaveAttribute("data-on", "yes");
+    expect(mineButton).toHaveTextContent("♪");
+    await user.click(mineButton);
+    expect(stored.read(soundPreferenceKey)).toBe("all");
+    expect(play).toHaveBeenCalledTimes(1);
+    const allButton = screen.getByRole("button", { name: all });
+    expect(allButton).toHaveAttribute("data-mode", "all");
+    expect(allButton).toHaveTextContent("♪♪");
+    await user.click(allButton);
     expect(stored.read(soundPreferenceKey)).toBe("off");
-    expect(screen.getByRole("button", { name: "Notification sound off. Click to unmute." })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: off })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: off })).toHaveAttribute("data-on", "no");
 
     await user.click(screen.getByRole("button", { name: /Choose language/ }));
     await user.click(screen.getByRole("option", { name: "Use Polski" }));
@@ -1009,9 +1021,13 @@ describe("Iris operator console", () => {
     try {
       render(<App connect={() => () => {}} />);
       expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+      const sound = screen.getAllByRole("button", { name: "Notification sound off. Click to play mail addressed to you." }).at(-1);
+      expect(sound).toHaveAttribute("aria-pressed", "false");
+      await userEvent.setup().click(sound!);
+      expect(screen.getByRole("heading", { name: "My messages" })).toBeVisible();
       expect(
-        screen.getAllByRole("button", { name: "Notification sound off. Click to unmute." }).at(-1),
-      ).toHaveAttribute("aria-pressed", "false");
+        screen.getAllByRole("button", { name: "Notification sound plays for mail addressed to you. Click to play every message." }).at(-1),
+      ).toHaveAttribute("aria-pressed", "true");
     } finally {
       restore();
       await i18n.changeLanguage("en");

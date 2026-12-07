@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Siirry sisältöön",
   navigation: "Ensisijainen navigointi",
-  notificationSoundOn: "Ilmoitusääni käytössä. Mykistä napsauttamalla.",
-  notificationSoundOff: "Ilmoitusääni pois käytöstä. Ota käyttöön napsauttamalla.",
+  notificationSoundOff: "Ilmoitusääni pois käytöstä. Napsauta, niin posti sinulle soi.",
+  notificationSoundMine: "Ilmoitusääni soi postista sinulle. Napsauta, niin jokainen viesti soi.",
+  notificationSoundAll: "Ilmoitusääni soi jokaisesta viestistä. Napsauta, niin ääni sammuu.",
   localePicker: {
     trigger: "Valitse kieli. Nykyinen kieli: {{language}}",
     menu: "Valitse käyttöliittymän kieli",

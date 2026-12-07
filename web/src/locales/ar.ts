@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "انتقل إلى المحتوى",
   navigation: "التنقل الرئيسي",
-  notificationSoundOn: "صوت الإشعارات مفعَّل. انقر للكتم.",
-  notificationSoundOff: "صوت الإشعارات مكتوم. انقر لإلغاء الكتم.",
+  notificationSoundOff: "صوت الإشعارات مكتوم. انقر لتشغيل البريد الموجه إليك.",
+  notificationSoundMine: "صوت الإشعارات يشغّل البريد الموجه إليك. انقر لتشغيل كل رسالة.",
+  notificationSoundAll: "صوت الإشعارات يشغّل كل رسالة. انقر لإيقاف الصوت.",
   localePicker: {
     trigger: "اختر اللغة. اللغة الحالية: {{language}}",
     menu: "اختر لغة الواجهة",

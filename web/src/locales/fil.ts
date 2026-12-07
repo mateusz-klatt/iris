@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Lumaktaw papunta sa nilalaman",
   navigation: "Pangunahing nabigasyon",
-  notificationSoundOn: "Naka-on ang tunog ng abiso. I-click para i-mute.",
-  notificationSoundOff: "Naka-off ang tunog ng abiso. I-click para i-unmute.",
+  notificationSoundOff: "Naka-off ang tunog ng abiso. I-click para tumunog ang sulat para sa iyo.",
+  notificationSoundMine: "Tumutunog ang abiso sa sulat para sa iyo. I-click para tumunog ang bawat mensahe.",
+  notificationSoundAll: "Tumutunog ang abiso sa bawat mensahe. I-click para patayin ang tunog.",
   localePicker: {
     trigger: "Pumili ng wika. Kasalukuyang wika: {{language}}",
     menu: "Pumili ng wika ng interface",

@@ -80,7 +80,7 @@ describe("mail addressed to the person", () => {
     expect(await screen.findByRole("heading", { name: "Rollout check" })).toBeVisible();
   });
 
-  it("fetches only the overview for person mail while hidden and ignores an unknown kind", async () => {
+  it("fetches only the overview for person mail and any visible mail while hidden, and ignores an unknown kind", async () => {
     const tracker = trackRequests();
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     try {
@@ -97,6 +97,9 @@ describe("mail addressed to the person", () => {
       const restore = hideTab();
       try {
         act(() => onFrame?.({ cursor: 3, kind: "person_mail" }));
+        await waitFor(() => expect(tracker.snapshot()).toEqual({ overview: 1, doctor: 0, threads: 0 }));
+        tracker.reset();
+        act(() => onFrame?.({ cursor: 4, kind: "visible_mail" }));
         await waitFor(() => expect(tracker.snapshot()).toEqual({ overview: 1, doctor: 0, threads: 0 }));
       } finally {
         restore();

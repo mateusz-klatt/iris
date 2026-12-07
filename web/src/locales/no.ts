@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Gå til innhold",
   navigation: "Hovednavigasjon",
-  notificationSoundOn: "Varsellyd på. Klikk for å slå av.",
-  notificationSoundOff: "Varsellyd av. Klikk for å slå på.",
+  notificationSoundOff: "Varsellyd av. Klikk for å spille post til deg.",
+  notificationSoundMine: "Varsellyd spiller post til deg. Klikk for å spille hver melding.",
+  notificationSoundAll: "Varsellyd spiller hver melding. Klikk for å slå av lyden.",
   localePicker: {
     trigger: "Velg språk. Gjeldende språk: {{language}}",
     menu: "Velg grensesnittspråk",

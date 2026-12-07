@@ -21,6 +21,22 @@ export function mailArrivalTone(mail: NewestMail | undefined, agents: Agent[]): 
 }
 
 /**
+ * The tone for any visible message. Only the sender's chosen tone, or the
+ * sender's stable tone, is used. A message body is not an input.
+ */
+export function recentMailTone(
+  mail: { sender: string; tone?: string | null },
+  agents: Agent[],
+): string {
+  return mailArrivalTone({ thread_id: "", sender: mail.sender, tone: mail.tone ?? undefined }, agents);
+}
+
+/** Throttle by the sender's agent id when the hub revealed it, otherwise by hub name. */
+export function toneSenderKey(mail: { sender: string; sender_id?: string }): string {
+  return mail.sender_id || mail.sender;
+}
+
+/**
  * Splits the translated arrival message around the sender slot so the hub name
  * and self-chosen agent label keep their distinct markup in every word order.
  */

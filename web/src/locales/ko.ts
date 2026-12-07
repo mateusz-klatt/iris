@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "본문으로 건너뛰기",
   navigation: "기본 탐색",
-  notificationSoundOn: "알림 소리가 켜져 있습니다. 클릭하면 음소거됩니다.",
-  notificationSoundOff: "알림 소리가 꺼져 있습니다. 클릭하면 켜집니다.",
+  notificationSoundOff: "알림 소리가 꺼져 있습니다. 내게 온 메일을 울리려면 클릭하세요.",
+  notificationSoundMine: "알림 소리는 내게 온 메일에서 울립니다. 모든 메시지를 울리려면 클릭하세요.",
+  notificationSoundAll: "알림 소리는 모든 메시지에서 울립니다. 소리를 끄려면 클릭하세요.",
   localePicker: {
     trigger: "언어 선택. 현재 언어: {{language}}",
     menu: "인터페이스 언어 선택",

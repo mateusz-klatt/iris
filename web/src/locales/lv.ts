@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Pāriet uz saturu",
   navigation: "Galvenā navigācija",
-  notificationSoundOn: "Paziņojumu skaņa ieslēgta. Noklikšķiniet, lai izslēgtu.",
-  notificationSoundOff: "Paziņojumu skaņa izslēgta. Noklikšķiniet, lai ieslēgtu.",
+  notificationSoundOff: "Paziņojumu skaņa izslēgta. Noklikšķiniet, lai atskaņotu jums adresētu pastu.",
+  notificationSoundMine: "Paziņojumu skaņa atskaņo jums adresētu pastu. Noklikšķiniet, lai atskaņotu katru ziņu.",
+  notificationSoundAll: "Paziņojumu skaņa atskaņo katru ziņu. Noklikšķiniet, lai izslēgtu skaņu.",
   localePicker: {
     trigger: "Izvēlieties valodu. Pašreizējā valoda: {{language}}",
     menu: "Izvēlieties saskarnes valodu",

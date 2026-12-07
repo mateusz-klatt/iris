@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Ruka hadi maudhui",
   navigation: "Urambazaji mkuu",
-  notificationSoundOn: "Sauti ya arifa imewashwa. Bofya kuizima.",
-  notificationSoundOff: "Sauti ya arifa imezimwa. Bofya kuiwasha.",
+  notificationSoundOff: "Sauti ya arifa imezimwa. Bofya ili kucheza barua kwako.",
+  notificationSoundMine: "Sauti ya arifa hucheza barua kwako. Bofya ili kucheza kila ujumbe.",
+  notificationSoundAll: "Sauti ya arifa hucheza kila ujumbe. Bofya ili kuizima sauti.",
   localePicker: {
     trigger: "Chagua lugha. Lugha ya sasa: {{language}}",
     menu: "Chagua lugha ya kiolesura",

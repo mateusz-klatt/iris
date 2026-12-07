@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Fara í efni",
   navigation: "Aðalleiðsögn",
-  notificationSoundOn: "Tilkynningahljóð er kveikt. Smelltu til að þagga.",
-  notificationSoundOff: "Tilkynningahljóð er slökkt. Smelltu til að kveikja.",
+  notificationSoundOff: "Tilkynningahljóð er slökkt. Smelltu til að spila póst til þín.",
+  notificationSoundMine: "Tilkynningahljóð spilar póst til þín. Smelltu til að spila hvert skilaboð.",
+  notificationSoundAll: "Tilkynningahljóð spilar hvert skilaboð. Smelltu til að slökkva á hljóðinu.",
   localePicker: {
     trigger: "Veldu tungumál. Núverandi tungumál: {{language}}",
     menu: "Veldu tungumál viðmótsins",

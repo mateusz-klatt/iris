@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Перейти до вмісту",
   navigation: "Основна навігація",
-  notificationSoundOn: "Звук сповіщень увімкнено. Натисніть, щоб вимкнути.",
-  notificationSoundOff: "Звук сповіщень вимкнено. Натисніть, щоб увімкнути.",
+  notificationSoundOff: "Звук сповіщень вимкнено. Натисніть, щоб звучала пошта вам.",
+  notificationSoundMine: "Звук сповіщень звучить для пошти вам. Натисніть, щоб звучало кожне повідомлення.",
+  notificationSoundAll: "Звук сповіщень звучить для кожного повідомлення. Натисніть, щоб вимкнути звук.",
   localePicker: {
     trigger: "Вибрати мову. Поточна мова: {{language}}",
     menu: "Вибрати мову інтерфейсу",

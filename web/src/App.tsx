@@ -46,9 +46,11 @@ import {
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
 import {
+  cycleSoundMode,
   playNotificationTone,
-  setSoundEnabled,
-  soundEnabled,
+  setSoundMode,
+  soundMode,
+  type SoundMode,
 } from "./notificationSound";
 import { clearUiLocale, isSupportedLocale } from "./preferences";
 import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProfile, type AccountSession } from "./accountApi";
@@ -57,7 +59,8 @@ import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
 import { AgentName, MailArrival } from "./AgentName";
-import { mailArrivalTone } from "./mailArrival";
+import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
+import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -421,7 +424,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
-  const [soundOn, setSoundOn] = useState(false);
+  const [inboxSound, setInboxSound] = useState<SoundMode>("off");
+  const inboxSoundRef = useRef<SoundMode>("off");
+  inboxSoundRef.current = inboxSound;
+  const heardSeq = useRef<number | null>(null);
+  const toneState = useRef(emptyToneThrottle());
+  const toneTimers = useRef<number[]>([]);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
@@ -551,13 +559,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
 
   useEffect(() => {
     try {
-      setSoundOn(soundEnabled());
+      setInboxSound(soundMode());
       const saved = isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en";
       void loadLocale(saved).then(() => setLocale(saved));
     } catch {
-      setSoundOn(false);
+      setInboxSound("off");
     }
   }, [session]);
+
+  useEffect(() => () => {
+    for (const id of toneTimers.current) {
+      window.clearTimeout(id);
+    }
+    toneTimers.current = [];
+  }, []);
 
   useEffect(() => {
     if (overview === null) {
@@ -572,13 +587,59 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         count: arrived,
         threadId: overview.newest_mail?.thread_id,
       });
-      try {
-        playNotificationTone(mailArrivalTone(overview.newest_mail, overview.agents));
-      } catch {
-        // A missing audio device never blocks the refresh.
+      // Every-message mode plays this mail from recent_mail when the hub sent
+      // that list. An older hub has no list, so the person tone still plays.
+      if (!(inboxSoundRef.current === "all" && Array.isArray(overview.recent_mail))) {
+        try {
+          playNotificationTone(mailArrivalTone(overview.newest_mail, overview.agents));
+        } catch {
+          // A missing audio device never blocks the refresh.
+        }
       }
     }
     document.body.dataset.humanUnread = String(overview.human_unread);
+  }, [overview]);
+
+  useEffect(() => {
+    if (overview === null) {
+      return;
+    }
+    const recent = overview.recent_mail ?? [];
+    const maxSeq = recent.reduce((max, item) => Math.max(max, item.seq), 0);
+    const heard = heardSeq.current;
+    if (heard === null) {
+      heardSeq.current = maxSeq;
+      return;
+    }
+    const fresh = recent.filter((item) => item.seq > heard).sort((a, b) => a.seq - b.seq);
+    heardSeq.current = Math.max(heard, maxSeq);
+    if (inboxSoundRef.current !== "all" || fresh.length === 0) {
+      return;
+    }
+    const now = Date.now();
+    const planned = planTones(toneState.current, fresh.map((item) => ({
+      sender: toneSenderKey(item),
+      tone: recentMailTone(item, overview.agents),
+    })), now);
+    toneState.current = planned.state;
+    for (const tone of planned.planned) {
+      const delay = tone.at - now;
+      const play = () => {
+        if (inboxSoundRef.current === "off") {
+          return;
+        }
+        try {
+          playNotificationTone(tone.tone);
+        } catch {
+          // A missing audio device never blocks the refresh.
+        }
+      };
+      if (delay === 0) {
+        play();
+      } else {
+        toneTimers.current.push(window.setTimeout(play, delay));
+      }
+    }
   }, [overview]);
 
   const flushRead = useCallback((deferReload = false) => {
@@ -833,7 +894,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   }, [member]);
 
-  // Mail for the person refetches the overview only. It does not cancel a full
+  // A mail frame refetches the overview only. It does not cancel a full
   // reload, and a failure leaves the console where it is.
   const reloadOverview = useCallback(async () => {
     const order = ++overviewOrder.current;
@@ -1013,9 +1074,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // paint and initial view latch succeed; follow-up polling and fallback remain paused until visible.
     runRefresh(false, false);
     const stop = connect((frame: WatchFrame) => {
-      // Mail for the person refetches the overview immediately, even while hidden.
-      // A kind this script does not know is ignored. An empty kind is one of those.
-      if (frame.kind === "person_mail") {
+      // Mail the account can see refetches the overview immediately, even while hidden.
+      // person_mail is mail to the person. visible_mail is any message in a granted
+      // repository. A kind this script does not know is ignored. An empty kind is one of those.
+      if (frame.kind === "person_mail" || frame.kind === "visible_mail") {
         void reloadOverview();
         return;
       }
@@ -1254,11 +1316,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   };
 
   const toggleSound = () => {
-    const next = !soundOn;
-    setSoundOn(next);
+    const previous = inboxSoundRef.current;
+    const next = cycleSoundMode(previous);
+    setInboxSound(next);
     try {
-      setSoundEnabled(next);
-      if (next) {
+      setSoundMode(next);
+      // The click that leaves silence is the gesture that unlocks audio.
+      if (previous === "off") {
         playNotificationTone();
       }
     } catch {
@@ -1490,12 +1554,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <button
             type="button"
             className="sound-toggle"
-            data-on={soundOn ? "yes" : "no"}
-            aria-pressed={soundOn}
-            aria-label={t(soundOn ? "notificationSoundOn" : "notificationSoundOff")}
+            data-on={inboxSound === "off" ? "no" : "yes"}
+            data-mode={inboxSound}
+            aria-pressed={inboxSound !== "off"}
+            aria-label={t(inboxSound === "off" ? "notificationSoundOff" : inboxSound === "mine" ? "notificationSoundMine" : "notificationSoundAll")}
             onClick={toggleSound}
           >
-            {soundOn ? "♪" : "♩"}
+            {inboxSound === "all" ? "♪♪" : inboxSound === "mine" ? "♪" : "♩"}
           </button>
         </div>
       </header>

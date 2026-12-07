@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "အကြောင်းအရာသို့ ကျော်သွားရန်",
   navigation: "အဓိက လမ်းညွှန်",
-  notificationSoundOn: "အသိပေးချက်အသံ ဖွင့်ထားသည်။ ပိတ်ရန် နှိပ်ပါ။",
-  notificationSoundOff: "အသိပေးချက်အသံ ပိတ်ထားသည်။ ဖွင့်ရန် နှိပ်ပါ။",
+  notificationSoundOff: "အသိပေးချက်အသံ ပိတ်ထားသည်။ သင့်ထံစာအတွက် ဖွင့်ရန် နှိပ်ပါ။",
+  notificationSoundMine: "အသိပေးချက်အသံသည် သင့်ထံစာအတွက် မြည်သည်။ မက်ဆေ့ချ်တိုင်းအတွက် နှိပ်ပါ။",
+  notificationSoundAll: "အသိပေးချက်အသံသည် မက်ဆေ့ချ်တိုင်းအတွက် မြည်သည်။ ပိတ်ရန် နှိပ်ပါ။",
   localePicker: {
     trigger: "ဘာသာစကား ရွေးပါ။ လက်ရှိဘာသာစကား: {{language}}",
     menu: "အင်တာဖေ့စ် ဘာသာစကား ရွေးပါ",

@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Preskoči na sadržaj",
   navigation: "Glavna navigacija",
-  notificationSoundOn: "Zvuk obavijesti uključen. Kliknite za isključivanje.",
-  notificationSoundOff: "Zvuk obavijesti isključen. Kliknite za uključivanje.",
+  notificationSoundOff: "Zvuk obavijesti isključen. Kliknite da svira pošta upućena vama.",
+  notificationSoundMine: "Zvuk obavijesti svira poštu upućenu vama. Kliknite da svira svaku poruku.",
+  notificationSoundAll: "Zvuk obavijesti svira svaku poruku. Kliknite da isključite zvuk.",
   localePicker: {
     trigger: "Odaberite jezik. Trenutačni jezik: {{language}}",
     menu: "Odaberite jezik sučelja",

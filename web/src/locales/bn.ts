@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "মূল বিষয়বস্তুতে যান",
   navigation: "প্রধান নেভিগেশন",
-  notificationSoundOn: "বিজ্ঞপ্তির শব্দ চালু। নিঃশব্দ করতে ক্লিক করুন।",
-  notificationSoundOff: "বিজ্ঞপ্তির শব্দ বন্ধ। চালু করতে ক্লিক করুন।",
+  notificationSoundOff: "বিজ্ঞপ্তির শব্দ বন্ধ। আপনাকে লেখা চিঠি চালাতে ক্লিক করুন।",
+  notificationSoundMine: "বিজ্ঞপ্তির শব্দ আপনাকে লেখা চিঠিতে বাজে। প্রতিটি বার্তায় বাজাতে ক্লিক করুন।",
+  notificationSoundAll: "বিজ্ঞপ্তির শব্দ প্রতিটি বার্তায় বাজে। বন্ধ করতে ক্লিক করুন।",
   localePicker: {
     trigger: "ভাষা বেছে নিন। বর্তমান ভাষা: {{language}}",
     menu: "ইন্টারফেসের ভাষা বেছে নিন",

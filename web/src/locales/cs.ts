@@ -4,8 +4,9 @@ const translation = {
   appName: "Iris",
   skipToContent: "Přejít na obsah",
   navigation: "Hlavní navigace",
-  notificationSoundOn: "Zvuk oznámení je zapnutý. Klepnutím jej ztlumíte.",
-  notificationSoundOff: "Zvuk oznámení je vypnutý. Klepnutím jej zapnete.",
+  notificationSoundOff: "Zvuk oznámení je vypnutý. Klepnutím přehrajete poštu určenou vám.",
+  notificationSoundMine: "Zvuk oznámení přehrává poštu určenou vám. Klepnutím přehrajete každou zprávu.",
+  notificationSoundAll: "Zvuk oznámení přehrává každou zprávu. Klepnutím zvuk vypnete.",
   localePicker: {
     trigger: "Zvolte jazyk. Aktuální jazyk: {{language}}",
     menu: "Zvolte jazyk rozhraní",
