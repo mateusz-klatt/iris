@@ -313,6 +313,15 @@ const translation = {
     unnamed: "有新郵件",
     unnamedMany: "{{count}} 則新訊息",
   },
+  silence: {
+    button: "安靜",
+    off: "安靜提醒已關閉。點擊開啟。",
+    on: "安靜提醒已開啟。點擊關閉。",
+    minutes: "活躍代理在提醒前可以安靜的分鐘數",
+    unit: "分鐘",
+    quiet: "{{sender}} 已安靜 {{minutes}} 分鐘",
+    limit: "這則提醒只看見到達樞紐的事情。沒有掛接的工具呼叫、也沒有郵件的工作中代理看起來是安靜的，而鉤子仍在觸發的卡住的代理看起來是活的。這是建議，不是健康檢查。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

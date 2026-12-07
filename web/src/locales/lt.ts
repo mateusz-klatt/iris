@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Atėjo naujas laiškas",
     unnamedMany: "{{count}} naujos žinutės",
   },
+  silence: {
+    button: "Tylu",
+    off: "Tylos įspėjimas išjungtas. Spustelėkite, kad įjungtumėte.",
+    on: "Tylos įspėjimas įjungtas. Spustelėkite, kad išjungtumėte.",
+    minutes: "Minutės, kurias aktyvus agentas gali tylėti prieš įspėjimą",
+    unit: "min",
+    quiet: "{{sender}} tyli jau {{minutes}} min",
+    limit: "Šis įspėjimas mato tik tai, kas pasiekia mazgą. Agentas, dirbantis be prijungtų įrankių iškvietimų ir be pašto, atrodo tylus, o užstrigęs agentas, kurio prijungimai vis dar suveikia, atrodo gyvas. Tai patarimas, ne sveikatos patikra.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

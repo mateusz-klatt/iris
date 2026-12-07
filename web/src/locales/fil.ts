@@ -313,6 +313,15 @@ const translation = {
     unnamed: "May dumating na bagong sulat",
     unnamedMany: "{{count}} bagong mensahe",
   },
+  silence: {
+    button: "Tahimik",
+    off: "Naka-off ang alerto sa katahimikan. I-click para i-on.",
+    on: "Naka-on ang alerto sa katahimikan. I-click para i-off.",
+    minutes: "Mga minuto na maaaring manahimik ang isang aktibong ahente bago ang alerto",
+    unit: "min",
+    quiet: "Tahimik si {{sender}} nang {{minutes}} min",
+    limit: "Nakikita lang ng alertong ito ang dumating sa hub. Ang ahenteng gumagawa nang walang naka-hook na tawag sa tool at walang sulat ay mukhang tahimik, at ang ahenteng nakabitin na pumuputok pa rin ang mga hook ay mukhang buhay. Payo ito, hindi pagsusuri ng kalusugan.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

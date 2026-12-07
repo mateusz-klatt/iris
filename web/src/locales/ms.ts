@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Surat baharu tiba",
     unnamedMany: "{{count}} mesej baharu",
   },
+  silence: {
+    button: "Senyap",
+    off: "Amaran senyap dimatikan. Klik untuk menghidupkan.",
+    on: "Amaran senyap dihidupkan. Klik untuk mematikan.",
+    minutes: "Minit yang boleh agen aktif berdiam sebelum amaran",
+    unit: "min",
+    quiet: "{{sender}} telah senyap selama {{minutes}} min",
+    limit: "Amaran ini hanya melihat apa yang sampai ke hab. Agen yang bekerja tanpa panggilan alat yang dipaut dan tanpa mel kelihatan senyap, dan agen yang tergantung tetapi cangkuknya masih menyala kelihatan hidup. Ini nasihat, bukan pemeriksaan kesihatan.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

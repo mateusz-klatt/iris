@@ -422,6 +422,15 @@ const resources = {
         unnamed: "New mail arrived",
         unnamedMany: "{{count}} new messages",
       },
+      silence: {
+        button: "Quiet",
+        off: "Silence alert off. Click to turn it on.",
+        on: "Silence alert on. Click to turn it off.",
+        minutes: "Minutes an active agent may be quiet before the alert",
+        unit: "min",
+        quiet: "{{sender}} has been quiet for {{minutes}} min",
+        limit: "This alert sees only what reaches the hub. A working agent with no hooked tool calls and no mail looks silent, and a hung agent whose hooks still fire looks alive. It is advice, not a health check.",
+      },
     },
   },
 } as const;

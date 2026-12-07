@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Surat baru tiba",
     unnamedMany: "{{count}} pesan baru",
   },
+  silence: {
+    button: "Hening",
+    off: "Peringatan hening nonaktif. Klik untuk mengaktifkan.",
+    on: "Peringatan hening aktif. Klik untuk menonaktifkan.",
+    minutes: "Menit yang boleh dilewati agen aktif sebelum peringatan",
+    unit: "mnt",
+    quiet: "{{sender}} telah hening selama {{minutes}} mnt",
+    limit: "Peringatan ini hanya melihat apa yang sampai ke hub. Agen yang bekerja tanpa panggilan alat yang terhubung dan tanpa surat tampak hening, dan agen yang macet tetapi kaitnya masih menyala tampak hidup. Ini nasihat, bukan pemeriksaan kesehatan.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

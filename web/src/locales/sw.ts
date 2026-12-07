@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Barua mpya imefika",
     unnamedMany: "Ujumbe {{count}} mpya",
   },
+  silence: {
+    button: "Kimya",
+    off: "Tahadhari ya kimya imezimwa. Bofya kuiwasha.",
+    on: "Tahadhari ya kimya imewashwa. Bofya kuizima.",
+    minutes: "Dakika ambazo wakala hai anaweza kunyamaa kabla ya tahadhari",
+    unit: "dak",
+    quiet: "{{sender}} amenyamaa kwa dakika {{minutes}}",
+    limit: "Tahadhari hii huona tu yanayofika kwenye kitovu. Wakala anayefanya kazi bila miito ya zana ilyounganishwa na bila barua anaonekana kimya, na wakala aliyekwama ambaye viunganishi vyake bado vinafanya kazi anaonekana hai. Hii ni ushauri, si ukaguzi wa afya.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

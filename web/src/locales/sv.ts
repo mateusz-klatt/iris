@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Ny post har kommit",
     unnamedMany: "{{count}} nya meddelanden",
   },
+  silence: {
+    button: "Tyst",
+    off: "Tystnadsvarning av. Klicka för att slå på den.",
+    on: "Tystnadsvarning på. Klicka för att slå av den.",
+    minutes: "Minuter en aktiv agent får vara tyst innan varningen",
+    unit: "min",
+    quiet: "{{sender}} har varit tyst i {{minutes}} min",
+    limit: "Den här varningen ser bara det som når hubben. En agent som arbetar utan kopplade verktygsanrop och utan post ser tyst ut, och en hängd agent vars kopplingar fortfarande utlöses ser levande ut. Det är ett råd, inte en hälsokontroll.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

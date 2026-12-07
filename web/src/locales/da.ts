@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Ny post er kommet",
     unnamedMany: "{{count}} nye beskeder",
   },
+  silence: {
+    button: "Stille",
+    off: "Stilhedsadvarsel fra. Klik for at slå den til.",
+    on: "Stilhedsadvarsel til. Klik for at slå den fra.",
+    minutes: "Minutter en aktiv agent må være stille, før advarslen kommer",
+    unit: "min",
+    quiet: "{{sender}} har været stille i {{minutes}} min",
+    limit: "Denne advarsel ser kun det, der når hubben. En agent, der arbejder uden tilkoblede værktøjskald og uden post, ser stille ud, og en hængt agent, hvis tilkoblinger stadig udløses, ser levende ud. Det er et råd, ikke et sundhedstjek.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

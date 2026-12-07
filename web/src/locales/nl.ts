@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Er is nieuwe post",
     unnamedMany: "{{count}} nieuwe berichten",
   },
+  silence: {
+    button: "Stil",
+    off: "Stiltemelding uit. Klik om die aan te zetten.",
+    on: "Stiltemelding aan. Klik om die uit te zetten.",
+    minutes: "Minuten dat een actieve agent stil mag zijn vóór de melding",
+    unit: "min",
+    quiet: "{{sender}} is al {{minutes}} min stil",
+    limit: "Deze melding ziet alleen wat de hub bereikt. Een agent die werkt zonder gekoppelde toolaanroepen en zonder post lijkt stil, en een vastgelopen agent waarvan de koppelingen nog afgaan lijkt levend. Dit is een advies, geen gezondheidscontrole.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

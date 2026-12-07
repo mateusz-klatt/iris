@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Stigla je nova pošta",
     unnamedMany: "{{count}} novih poruka",
   },
+  silence: {
+    button: "Tiho",
+    off: "Upozorenje na tišinu je isključeno. Kliknite da ga uključite.",
+    on: "Upozorenje na tišinu je uključeno. Kliknite da ga isključite.",
+    minutes: "Minuta koliko aktivan agent smije biti tih prije upozorenja",
+    unit: "min",
+    quiet: "{{sender}} je tih već {{minutes}} min",
+    limit: "Ovo upozorenje vidi samo ono što stigne do čvorišta. Agent koji radi bez zakačenih poziva alata i bez pošte izgleda tih, a zaglavljeni agent čiji se zakačeni pozivi i dalje javljaju izgleda živ. Ovo je savjet, ne provjera zdravlja.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

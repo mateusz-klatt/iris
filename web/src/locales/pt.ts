@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Chegou correio novo",
     unnamedMany: "{{count}} mensagens novas",
   },
+  silence: {
+    button: "Silêncio",
+    off: "Alerta de silêncio desligado. Clique para o ligar.",
+    on: "Alerta de silêncio ligado. Clique para o desligar.",
+    minutes: "Minutos que um agente ativo pode ficar em silêncio antes do alerta",
+    unit: "min",
+    quiet: "{{sender}} está em silêncio há {{minutes}} min",
+    limit: "Este alerta só vê o que chega ao concentrador. Um agente que trabalha sem chamadas de ferramentas ligadas e sem correio parece em silêncio, e um agente preso cujas ligações ainda disparam parece vivo. É um aviso, não uma verificação de saúde.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

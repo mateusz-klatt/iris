@@ -50,15 +50,25 @@ import {
   playNotificationTone,
   setSoundMode,
   soundMode,
+  toneNameForAgent,
   type SoundMode,
 } from "./notificationSound";
+import {
+  defaultSilenceMinutes,
+  quietAgents,
+  setSilenceEnabled,
+  setSilenceMinutes,
+  silenceEnabled,
+  silenceMinutes,
+  type QuietAgent,
+} from "./silenceAlert";
 import { clearUiLocale, isSupportedLocale } from "./preferences";
 import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProfile, type AccountSession } from "./accountApi";
 import Login from "./Login";
 import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
-import { AgentName, MailArrival } from "./AgentName";
+import { AgentName, MailArrival, QuietNotice } from "./AgentName";
 import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
 import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
@@ -424,7 +434,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
+  const silenceHelpId = useId();
   const [inboxSound, setInboxSound] = useState<SoundMode>("off");
+  const [silenceOn, setSilenceOn] = useState(false);
+  const [silenceMinutesValue, setSilenceMinutesValue] = useState(defaultSilenceMinutes);
+  const [quiet, setQuiet] = useState<QuietAgent[]>([]);
+  const silenceEpisodes = useRef(new Map<string, number>());
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
   const heardSeq = useRef<number | null>(null);
@@ -557,13 +572,43 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     previousPermissions.current = permissions;
   }, [member, permissions, t]);
 
+  const scheduleTones = useCallback((requests: { sender: string; tone: string }[]) => {
+    if (inboxSoundRef.current === "off") {
+      return;
+    }
+    const now = Date.now();
+    const planned = planTones(toneState.current, requests, now);
+    toneState.current = planned.state;
+    for (const tone of planned.planned) {
+      const delay = tone.at - now;
+      const play = () => {
+        if (inboxSoundRef.current === "off") {
+          return;
+        }
+        try {
+          playNotificationTone(tone.tone);
+        } catch {
+          // A missing audio device never blocks the refresh.
+        }
+      };
+      if (delay === 0) {
+        play();
+      } else {
+        toneTimers.current.push(window.setTimeout(play, delay));
+      }
+    }
+  }, []);
+
   useEffect(() => {
     try {
       setInboxSound(soundMode());
+      setSilenceOn(silenceEnabled());
+      setSilenceMinutesValue(silenceMinutes());
       const saved = isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en";
       void loadLocale(saved).then(() => setLocale(saved));
     } catch {
       setInboxSound("off");
+      setSilenceOn(false);
     }
   }, [session]);
 
@@ -616,31 +661,38 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (inboxSoundRef.current !== "all" || fresh.length === 0) {
       return;
     }
-    const now = Date.now();
-    const planned = planTones(toneState.current, fresh.map((item) => ({
+    scheduleTones(fresh.map((item) => ({
       sender: toneSenderKey(item),
       tone: recentMailTone(item, overview.agents),
-    })), now);
-    toneState.current = planned.state;
-    for (const tone of planned.planned) {
-      const delay = tone.at - now;
-      const play = () => {
-        if (inboxSoundRef.current === "off") {
-          return;
-        }
-        try {
-          playNotificationTone(tone.tone);
-        } catch {
-          // A missing audio device never blocks the refresh.
-        }
-      };
-      if (delay === 0) {
-        play();
-      } else {
-        toneTimers.current.push(window.setTimeout(play, delay));
-      }
+    })));
+  }, [overview, scheduleTones]);
+
+  useEffect(() => {
+    if (!silenceOn) {
+      silenceEpisodes.current.clear();
+      setQuiet((current) => current.length === 0 ? current : []);
+      return;
     }
-  }, [overview]);
+    if (overview === null) {
+      return;
+    }
+    const found = quietAgents(overview.agents, Date.now(), silenceMinutesValue);
+    const previous = silenceEpisodes.current;
+    const fresh = found.filter((agent) => previous.get(agent.id) !== agent.activityMs);
+    const next = new Map<string, number>();
+    for (const agent of found) {
+      next.set(agent.id, agent.activityMs);
+    }
+    silenceEpisodes.current = next;
+    setQuiet(found);
+    if (fresh.length === 0) {
+      return;
+    }
+    scheduleTones(fresh.map((agent) => ({
+      sender: agent.id,
+      tone: toneNameForAgent(agent.id, agent.tone),
+    })));
+  }, [overview, scheduleTones, silenceMinutesValue, silenceOn]);
 
   const flushRead = useCallback((deferReload = false) => {
     const rendered = renderedThread.current;
@@ -1315,6 +1367,29 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
+  const toggleSilence = () => {
+    const next = !silenceOn;
+    setSilenceOn(next);
+    try {
+      setSilenceEnabled(next);
+    } catch {
+      // Storage can be blocked; the button still reflects the choice.
+    }
+  };
+
+  const changeSilenceMinutes = (value: string) => {
+    const next = Number(value);
+    if (!Number.isInteger(next) || next < 1) {
+      return;
+    }
+    setSilenceMinutesValue(next);
+    try {
+      setSilenceMinutes(next);
+    } catch {
+      // The number stays on screen even when storage rejects it.
+    }
+  };
+
   const toggleSound = () => {
     const previous = inboxSoundRef.current;
     const next = cycleSoundMode(previous);
@@ -1562,8 +1637,34 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           >
             {inboxSound === "all" ? "♪♪" : inboxSound === "mine" ? "♪" : "♩"}
           </button>
+          <button
+            type="button"
+            className="sound-toggle"
+            data-on={silenceOn ? "yes" : "no"}
+            aria-pressed={silenceOn}
+            aria-describedby={silenceHelpId}
+            aria-label={t(silenceOn ? "silence.on" : "silence.off")}
+            onClick={toggleSilence}
+          >
+            {t("silence.button")}
+          </button>
+          {silenceOn ? (
+            <label className="silence-control">
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={silenceMinutesValue}
+                aria-label={t("silence.minutes")}
+                aria-describedby={silenceHelpId}
+                onChange={(event) => changeSilenceMinutes(event.target.value)}
+              />
+              <span aria-hidden="true">{t("silence.unit")}</span>
+            </label>
+          ) : null}
         </div>
       </header>
+      <p id={silenceHelpId} className="silence-limit">{t("silence.limit")}</p>
       <div className="console-workspace">
         {phase === "ready" && overview !== null ? (
           <aside className="console-sidebar">
@@ -1586,6 +1687,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <div role="status" aria-live="polite">
             <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>
             {arrival.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+          </div>
+        )}
+        {quiet.length === 0 ? null : (
+          <div role="status" aria-live="polite">
+            {quiet.map((agent) => (
+              <p key={agent.id}><QuietNotice name={agent.name} label={agent.label} minutes={agent.quietMinutes} /></p>
+            ))}
           </div>
         )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}

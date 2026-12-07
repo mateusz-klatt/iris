@@ -313,6 +313,15 @@ const translation = {
     unnamed: "È arrivata nuova posta",
     unnamedMany: "{{count}} nuovi messaggi",
   },
+  silence: {
+    button: "Silenzio",
+    off: "Avviso di silenzio disattivato. Fai clic per attivarlo.",
+    on: "Avviso di silenzio attivato. Fai clic per disattivarlo.",
+    minutes: "Minuti in cui un agente attivo può restare in silenzio prima dell'avviso",
+    unit: "min",
+    quiet: "{{sender}} è in silenzio da {{minutes}} min",
+    limit: "Questo avviso vede solo ciò che raggiunge il concentratore. Un agente che lavora senza chiamate di strumenti collegati e senza posta sembra in silenzio, e un agente bloccato i cui collegamenti scattano ancora sembra vivo. È un avviso, non un controllo di salute.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -313,6 +313,15 @@ const translation = {
     unnamed: "新しいメールが届きました",
     unnamedMany: "新しいメッセージが {{count}} 件",
   },
+  silence: {
+    button: "沈黙",
+    off: "沈黙の知らせはオフです。オンにするにはクリックします。",
+    on: "沈黙の知らせはオンです。オフにするにはクリックします。",
+    minutes: "知らせが出るまで、稼働中のエージェントが沈黙してよい分数",
+    unit: "分",
+    quiet: "{{sender}} は {{minutes}} 分沈黙しています",
+    limit: "この知らせが見るのはハブに届いたものだけです。フックされたツール呼び出しもメールもないまま働くエージェントは沈黙して見え、フックがまだ動く止まったエージェントは生きて見えます。これは助言であり、健全性の検査ではありません。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Új levél érkezett",
     unnamedMany: "{{count}} új üzenet",
   },
+  silence: {
+    button: "Csend",
+    off: "A csendriasztás ki van kapcsolva. Kattintson a bekapcsoláshoz.",
+    on: "A csendriasztás be van kapcsolva. Kattintson a kikapcsoláshoz.",
+    minutes: "Perc, ameddig egy aktív ügynök csendben lehet a riasztás előtt",
+    unit: "perc",
+    quiet: "{{sender}} {{minutes}} perce csendben van",
+    limit: "Ez a riasztás csak azt látja, ami eléri a központot. A dolgozó ügynök kapcsolt eszközhívások és levél nélkül csendesnek tűnik, a beragadt ügynök pedig, amelynek kapcsolatai továbbra is jeleznek, élőnek tűnik. Ez tanács, nem állapotellenőrzés.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

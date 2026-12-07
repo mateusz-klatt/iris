@@ -313,6 +313,15 @@ const translation = {
     unnamed: "A sosit poștă nouă",
     unnamedMany: "{{count}} mesaje noi",
   },
+  silence: {
+    button: "Liniște",
+    off: "Alerta de liniște este oprită. Faceți clic pentru a o porni.",
+    on: "Alerta de liniște este pornită. Faceți clic pentru a o opri.",
+    minutes: "Minute în care un agent activ poate tăcea înainte de alertă",
+    unit: "min",
+    quiet: "{{sender}} tace de {{minutes}} min",
+    limit: "Această alertă vede doar ce ajunge la hub. Un agent care lucrează fără apeluri de unelte conectate și fără poștă pare tăcut, iar un agent blocat ale cărui conexiuni încă se declanșează pare viu. Este un sfat, nu o verificare a stării.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

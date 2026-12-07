@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Pienāca jauns pasts",
     unnamedMany: "{{count}} jauni ziņojumi",
   },
+  silence: {
+    button: "Klusums",
+    off: "Klusuma brīdinājums ir izslēgts. Noklikšķiniet, lai ieslēgtu.",
+    on: "Klusuma brīdinājums ir ieslēgts. Noklikšķiniet, lai izslēgtu.",
+    minutes: "Minūtes, ko aktīvs aģents drīkst klusēt pirms brīdinājuma",
+    unit: "min",
+    quiet: "{{sender}} klusē jau {{minutes}} min",
+    limit: "Šis brīdinājums redz tikai to, kas sasniedz centru. Aģents, kas strādā bez piesaistītiem rīku izsaukumiem un bez pasta, izskatās kluss, bet iestrēdzis aģents, kura piesaistes joprojām izpildās, izskatās dzīvs. Tas ir padoms, nevis veselības pārbaude.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

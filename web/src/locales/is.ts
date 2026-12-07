@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Nýr póstur barst",
     unnamedMany: "{{count}} ný skilaboð",
   },
+  silence: {
+    button: "Þögn",
+    off: "Þögnarviðvörun er slökkt. Smelltu til að kveikja.",
+    on: "Þögnarviðvörun er kveikt. Smelltu til að slökkva.",
+    minutes: "Mínútur sem virkur fulltrúi má vera þögull áður en viðvörun kemur",
+    unit: "mín",
+    quiet: "{{sender}} hefur verið þögull í {{minutes}} mín",
+    limit: "Þessi viðvörun sér aðeins það sem berst til miðjunnar. Fulltrúi sem vinnur án tengdra verkfæra og án póstar virðist þögull, og fastur fulltrúi sem tengingar hans skjóta enn virðist lifandi. Þetta er ráð, ekki heilbrigðiseftirlit.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

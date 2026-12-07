@@ -33,6 +33,8 @@ export interface Agent {
   last_seen: string | null;
   hook_seen?: string | null;
   watch_seen?: string | null;
+  /** When this agent last sent a message. Absent when it has not. */
+  last_sent?: string | null;
   unread: number;
   /** Plain-text console label. Omitted when the agent has not set one. */
   label?: string;

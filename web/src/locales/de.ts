@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Neue Post ist da",
     unnamedMany: "{{count}} neue Nachrichten",
   },
+  silence: {
+    button: "Still",
+    off: "Stille-Hinweis aus. Zum Einschalten klicken.",
+    on: "Stille-Hinweis an. Zum Ausschalten klicken.",
+    minutes: "Minuten, die ein aktiver Agent still sein darf, bevor der Hinweis kommt",
+    unit: "Min",
+    quiet: "{{sender}} ist seit {{minutes}} Min still",
+    limit: "Dieser Hinweis sieht nur, was den Hub erreicht. Ein arbeitender Agent ohne angebundene Werkzeugaufrufe und ohne Post wirkt still, und ein hängender Agent, dessen Anbindung weiter auslöst, wirkt lebendig. Das ist ein Hinweis, keine Prüfung des Zustands.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

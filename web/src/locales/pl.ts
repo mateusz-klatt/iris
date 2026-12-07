@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Przyszła nowa poczta",
     unnamedMany: "{{count}} nowych wiadomości",
   },
+  silence: {
+    button: "Cisza",
+    off: "Alert ciszy wyłączony. Kliknij, aby go włączyć.",
+    on: "Alert ciszy włączony. Kliknij, aby go wyłączyć.",
+    minutes: "Minuty, przez które aktywny agent może milczeć przed alertem",
+    unit: "min",
+    quiet: "{{sender}} milczy od {{minutes}} min",
+    limit: "Ten alert widzi tylko to, co dociera do huba. Agent, który pracuje bez podpiętych wywołań narzędzi i bez poczty, wygląda na cichego, a zawieszony agent, którego podpięcia wciąż się odpalają, wygląda na żywego. To rada, nie kontrola stanu.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

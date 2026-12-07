@@ -1028,6 +1028,12 @@ describe("Iris operator console", () => {
       expect(
         screen.getAllByRole("button", { name: "Notification sound plays for mail addressed to you. Click to play every message." }).at(-1),
       ).toHaveAttribute("aria-pressed", "true");
+      const quiet = screen.getByRole("button", { name: "Silence alert off. Click to turn it on." });
+      await userEvent.setup().click(quiet);
+      expect(screen.getByRole("heading", { name: "My messages" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Silence alert on. Click to turn it off." })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" }), { target: { value: "15" } });
+      expect(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" })).toHaveValue(15);
     } finally {
       restore();
       await i18n.changeLanguage("en");

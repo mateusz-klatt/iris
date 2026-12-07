@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Erdhi postë e re",
     unnamedMany: "{{count}} mesazhe të reja",
   },
+  silence: {
+    button: "Heshtje",
+    off: "Sinjalizimi i heshtjes është joaktiv. Klikoni për ta aktivizuar.",
+    on: "Sinjalizimi i heshtjes është aktiv. Klikoni për ta çaktivizuar.",
+    minutes: "Minuta që një agjent aktiv mund të heshtë para sinjalizimit",
+    unit: "min",
+    quiet: "{{sender}} hesht prej {{minutes}} min",
+    limit: "Ky sinjalizim sheh vetëm atë që arrin te nyja. Një agjent që punon pa thirrje mjetesh të lidhura dhe pa postë duket i heshtur, dhe një agjent i bllokuar lidhjet e të cilit ende ndizen duket i gjallë. Ky është këshillë, jo kontroll shëndeti.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

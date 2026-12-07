@@ -313,6 +313,15 @@ const translation = {
     unnamed: "새 편지가 도착했습니다",
     unnamedMany: "새 메시지 {{count}}개",
   },
+  silence: {
+    button: "조용",
+    off: "침묵 알림이 꺼져 있습니다. 켜려면 클릭하세요.",
+    on: "침묵 알림이 켜져 있습니다. 끄려면 클릭하세요.",
+    minutes: "알림 전에 활성 에이전트가 조용해도 되는 분",
+    unit: "분",
+    quiet: "{{sender}} 가 {{minutes}} 분 동안 조용합니다",
+    limit: "이 알림은 허브에 도달한 것만 봅니다. 연결된 도구 호출도 편지도 없이 일하는 에이전트는 조용해 보이고, 훅이 계속 실행되는 멈춘 에이전트는 살아 보입니다. 이것은 조언이며 상태 검사가 아닙니다.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

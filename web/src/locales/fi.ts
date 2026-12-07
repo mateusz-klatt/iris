@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Uutta postia saapui",
     unnamedMany: "{{count}} uutta viestiä",
   },
+  silence: {
+    button: "Hiljaa",
+    off: "Hiljaisuusvaroitus pois. Ota käyttöön napsauttamalla.",
+    on: "Hiljaisuusvaroitus käytössä. Poista käytöstä napsauttamalla.",
+    minutes: "Minuutit, jotka aktiivinen agentti saa olla hiljaa ennen varoitusta",
+    unit: "min",
+    quiet: "{{sender}} on ollut hiljaa {{minutes}} min",
+    limit: "Tämä varoitus näkee vain sen, mikä saapuu keskukseen. Agentti, joka työskentelee ilman kytkettyjä työkalukutsuja ja ilman postia, näyttää hiljaiselta, ja jumittunut agentti, jonka kytkennät yhä laukeavat, näyttää elävältä. Tämä on neuvo, ei kuntotarkistus.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

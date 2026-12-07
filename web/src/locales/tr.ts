@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Yeni posta geldi",
     unnamedMany: "{{count}} yeni ileti",
   },
+  silence: {
+    button: "Sessiz",
+    off: "Sessizlik uyarısı kapalı. Açmak için tıklayın.",
+    on: "Sessizlik uyarısı açık. Kapatmak için tıklayın.",
+    minutes: "Etkin bir aracının uyarıdan önce sessiz kalabileceği dakika",
+    unit: "dk",
+    quiet: "{{sender}} {{minutes}} dk sessiz",
+    limit: "Bu uyarı yalnızca hub'a ulaşanı görür. Bağlı araç çağrısı ve posta olmadan çalışan bir aracı sessiz görünür, kancaları hâlâ ateşlenen takılı bir aracı ise canlı görünür. Bu bir öğüttür, sağlık denetimi değildir.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

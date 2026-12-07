@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Tháinig post nua",
     unnamedMany: "{{count}} teachtaireacht nua",
   },
+  silence: {
+    button: "Ciúin",
+    off: "Foláireamh ciúnais as. Cliceáil chun é a chur ar siúl.",
+    on: "Foláireamh ciúnais ann. Cliceáil chun é a mhúchadh.",
+    minutes: "Nóiméid a fhéadfaidh gníomhaire gníomhach a bheith ciúin roimh an bhfoláireamh",
+    unit: "nóim",
+    quiet: "Tá {{sender}} ciúin le {{minutes}} nóim",
+    limit: "Ní fheiceann an foláireamh seo ach an méid a shroicheann an mol. Is cosúil go bhfuil gníomhaire a bhíonn ag obair gan glaonna uirlisí nasctha agus gan phost ciúin, agus is cosúil go bhfuil gníomhaire sáinnithe a bhfuil a naisc fós ag lasadh beo. Comhairle é seo, ní seiceáil sláinte.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

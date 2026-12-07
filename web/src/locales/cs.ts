@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Přišla nová zpráva",
     unnamedMany: "{{count}} nových zpráv",
   },
+  silence: {
+    button: "Ticho",
+    off: "Upozornění na ticho je vypnuté. Klepnutím ho zapnete.",
+    on: "Upozornění na ticho je zapnuté. Klepnutím ho vypnete.",
+    minutes: "Minuty, po které smí aktivní agent mlčet, než se ozve upozornění",
+    unit: "min",
+    quiet: "{{sender}} mlčí už {{minutes}} min",
+    limit: "Toto upozornění vidí jen to, co dorazí do hubu. Pracující agent bez zachycených volání nástrojů a bez pošty vypadá tiše a zaseknutý agent, jehož zachycení se dál ozývají, vypadá živě. Je to rada, ne kontrola zdraví.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

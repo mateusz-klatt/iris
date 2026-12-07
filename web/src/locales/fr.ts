@@ -313,6 +313,15 @@ const translation = {
     unnamed: "Du courrier est arrivé",
     unnamedMany: "{{count}} nouveaux messages",
   },
+  silence: {
+    button: "Silence",
+    off: "Alerte de silence désactivée. Cliquez pour l'activer.",
+    on: "Alerte de silence activée. Cliquez pour la désactiver.",
+    minutes: "Minutes qu'un agent actif peut rester silencieux avant l'alerte",
+    unit: "min",
+    quiet: "{{sender}} est silencieux depuis {{minutes}} min",
+    limit: "Cette alerte ne voit que ce qui atteint le concentrateur. Un agent qui travaille sans appels d'outils reliés et sans courrier semble silencieux, et un agent bloqué dont les relais se déclenchent encore semble vivant. C'est un avis, pas un contrôle de santé.",
+  },
 } satisfies TranslationResource;
 
 export default translation;
