@@ -33,12 +33,14 @@ sender's tone. One sender is heard at most once every five seconds, and two tone
 least 400 milliseconds apart. Nothing in a message chooses the sound.
 
 Quiet is a separate switch, also off until you turn it on, with a threshold in minutes
-(30 if you have not set one). It says when an active agent has sent no message and shown
-no hook or watch activity for that long, and with sound on it plays that agent's tone
-once for that stretch. It clears when the agent is heard from again. An ended or offline
-agent is never listed. It sees only what reaches the hub. A working agent with no hooked
-tool calls and no mail looks silent, and a hung agent whose hooks still fire looks alive.
-It is advice, not a health check.
+(30 if you have not set one). It says when an active agent's last hooked tool call and
+last sent message are both at least that old. A heartbeat or a watch monitor does not
+count. An active session that has not hooked and has not sent mail yet stays off the
+list until one of those is observed. With sound on it plays that agent's tone once for
+that stretch, with the same gap as a message tone. It clears when the agent is heard
+from again. An ended or offline agent is never listed. A hidden tab checks about once
+a minute, and the browser may delay that check. A hung agent whose hooks still fire
+looks alive. It is advice, not a health check.
 
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 
