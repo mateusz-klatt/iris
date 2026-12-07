@@ -223,3 +223,85 @@ func TestAgentHistoryOutputUnchangedByConsoleThreadSearch(t *testing.T) {
 	}
 	_ = ar
 }
+
+func TestConsoleThreadSearchMatchCarriesCorrespondenceLocale(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, info := session(t, s, 1)
+	repo := info["repository_id"].(string)
+	targetID := info["agent"].(map[string]any)["id"].(string)
+	targetName := agentName(info)
+
+	author := operationAccount(t, s, "LocaleAuthor")
+	grantNamed(t, s, author, repo, "rw")
+	labeled, err := s.UpdateConsoleProfile(t.Context(), author.ID, author.EditRevision, "Author PL", "en", "pl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := createTestConsoleAccount(t, s, "Locale search reader", "member")
+	giveReadGrant(t, s, reader, repo, "ro")
+	principal := readConsolePrincipal(t, s, reader)
+
+	sentLabeled := mustNamedSend(t, s, labeled, Request{
+		RepositoryID: repo, Key: "search-locale-pl", To: []string{targetID},
+		Subject: "Labeled search hit", Body: "searchneedle polish correspondence",
+	})
+	// Updating or clearing the sender's profile afterwards must not alter the
+	// frozen locale on existing search matches, while new unlabeled mail omits it.
+	cleared, err := s.UpdateConsoleProfile(t.Context(), labeled.ID, labeled.EditRevision, "Author Renamed", "de", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentUnlabeled := mustNamedSend(t, s, cleared, Request{
+		RepositoryID: repo, Key: "search-locale-empty", To: []string{targetID},
+		Subject: "Unlabeled search hit", Body: "searchneedle unlabeled correspondence",
+	})
+	sentAgent := call(t, s, "messages", sendTo(sender, "search-locale-agent", "searchneedle agent correspondence", targetName))
+
+	for _, sortMode := range []string{"", "relevance"} {
+		out := accountRead(t, s, principal, "ui_threads", Request{Q: "searchneedle", Sort: sortMode})
+		threads := out["threads"].([]map[string]any)
+		byThread := make(map[string]map[string]any, len(threads))
+		for _, th := range threads {
+			byThread[th["id"].(string)] = th["match"].(map[string]any)
+		}
+		if len(byThread) != 3 {
+			t.Fatalf("sort=%q expected 3 matching threads, got %+v", sortMode, threads)
+		}
+
+		labeledMatch := byThread[sentLabeled["thread_id"].(string)]
+		if labeledMatch["message_id"] != sentLabeled["message_id"] ||
+			labeledMatch["sender"] != "human" ||
+			labeledMatch["sender_account_id"] != labeled.ID ||
+			labeledMatch["sender_username"] != labeled.Username ||
+			labeledMatch["sender_display_name"] != "Author PL" ||
+			labeledMatch["sender_correspondence_locale"] != "pl" {
+			t.Fatalf("sort=%q labeled search match lost frozen correspondence locale: %+v", sortMode, labeledMatch)
+		}
+		for _, field := range []string{"role", "password_hash", "ui_locale", "correspondence_locale", "login_key"} {
+			if _, ok := labeledMatch[field]; ok {
+				t.Fatalf("sort=%q search match exposed private profile field %q: %+v", sortMode, field, labeledMatch)
+			}
+		}
+
+		unlabeledMatch := byThread[sentUnlabeled["thread_id"].(string)]
+		if _, hasLocale := unlabeledMatch["sender_correspondence_locale"]; hasLocale ||
+			unlabeledMatch["message_id"] != sentUnlabeled["message_id"] ||
+			unlabeledMatch["sender"] != "human" ||
+			unlabeledMatch["sender_account_id"] != cleared.ID ||
+			unlabeledMatch["sender_username"] != cleared.Username ||
+			unlabeledMatch["sender_display_name"] != "Author Renamed" {
+			t.Fatalf("sort=%q unlabeled person search match emitted correspondence locale or changed author: %+v", sortMode, unlabeledMatch)
+		}
+
+		agentMatch := byThread[sentAgent["thread_id"].(string)]
+		if agentMatch["message_id"] != sentAgent["message_id"] || agentMatch["sender"] != targetName {
+			t.Fatalf("sort=%q unexpected agent search match identity: %+v", sortMode, agentMatch)
+		}
+		if _, hasLocale := agentMatch["sender_correspondence_locale"]; hasLocale {
+			t.Fatalf("sort=%q agent search match unexpectedly carried correspondence locale: %+v", sortMode, agentMatch)
+		}
+		if _, hasAccount := agentMatch["sender_account_id"]; hasAccount {
+			t.Fatalf("sort=%q agent search match unexpectedly carried person attribution: %+v", sortMode, agentMatch)
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/tone"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -82,11 +83,6 @@ func writes(destructive, idempotent bool) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: idempotent, OpenWorldHint: new(bool)}
 }
 
-var agentPresenceTones = []string{
-	"chime", "low", "high", "soft", "click", "double",
-	"rising", "falling", "knock", "pulse", "bell", "sparkle",
-}
-
 type options struct {
 	clientVersion func(string)
 }
@@ -125,6 +121,7 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 	if o.clientVersion != nil {
 		server.AddReceivingMiddleware(requestClientVersion(o.clientVersion))
 	}
+	presenceTones := tone.Names()
 	specs := []struct {
 		name, description string
 		fields            map[string]string
@@ -173,9 +170,9 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 		{"watch_ticket", "Get a short-lived single-use attention socket ticket.", nil, nil, nil, nil, nil, writes(false, false)},
 		{"set_agent_presence", "Set or clear this agent's console label and tone; an empty string clears that value.", map[string]string{"label": "string", "tone": "string"}, map[string]string{
 			"label": "Single-line plain-text display name for the console (at most 40 Unicode characters), or \"\" to clear.",
-			"tone":  "Console notification tone (" + strings.Join(agentPresenceTones, ", ") + "), or \"\" to clear.",
+			"tone":  "Console notification tone (" + strings.Join(presenceTones, ", ") + "), or \"\" to clear.",
 		}, map[string][]string{
-			"tone": append([]string{""}, agentPresenceTones...),
+			"tone": append([]string{""}, presenceTones...),
 		}, nil, nil, writes(false, true)},
 	}
 	for _, spec := range specs {
