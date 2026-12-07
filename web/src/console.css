@@ -778,7 +778,9 @@
 
 @media (max-width: 700px) {
   .operator-console .topbar {
-    position: static;
+    /* Relative keeps the bar in normal flow. It is also the containing block
+       for the silence limit, which above this width uses the sticky bar. */
+    position: relative;
     min-height: 72px;
     flex-direction: row;
     align-items: center;

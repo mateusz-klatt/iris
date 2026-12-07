@@ -427,10 +427,6 @@ html[data-flag-polyfill="true"] select {
   font: inherit;
 }
 
-.silence-help {
-  position: relative;
-}
-
 .silence-help-trigger {
   display: inline-flex;
   align-items: center;
@@ -448,15 +444,15 @@ html[data-flag-polyfill="true"] select {
   line-height: 1;
 }
 
-/* Same overlay as the language menu: open or closed, it is not a grid row
-   between the top bar and the workspace. Closed, the text stays available
-   to the silence controls through aria-describedby. */
+/* Anchored to the top bar, the nearest positioned ancestor, so a wrapped
+   second row cannot slide the panel off the inline start. Closed, the same
+   element stays available to the silence controls through aria-describedby. */
 .silence-limit {
   position: absolute;
   z-index: 80;
-  inset-block-start: calc(100% + 0.4rem);
-  inset-inline-end: 0;
-  width: min(28rem, calc(100vw - 2rem));
+  inset-block-start: 100%;
+  inset-inline-end: clamp(1rem, 4vw, 3rem);
+  width: min(28rem, calc(100% - 2rem));
   max-height: min(50vh, 20rem);
   margin: 0;
   overflow: auto;
