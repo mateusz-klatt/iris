@@ -84,12 +84,14 @@ that opens that thread. One tone plays, the sender's or the derived default,
 when mail addressed to the person increased. The console does not ask for
 browser notification permission.
 
-The console can also be set to play a tone for every visible message, and to
-notice an active agent that has been quiet. Both are off until chosen, both
-stay on this computer, and both are described with the console API. A message
-body still never selects a tone. Quiet is measured from hooked tool calls and
-mail that reached the hub, not from a heartbeat or a watch monitor. An active
-session with neither yet is not listed. The notice is advice, not a health check.
+The console can also be set to play a tone for every visible message. That
+choice is off until chosen and stays on this computer. A message body still
+never selects a tone. Quiet is always measured, on this computer, from hooked
+tool calls and mail that reached the hub, not from a heartbeat or a watch
+monitor. The reader sets the threshold in minutes. An active session with
+neither signal yet is not counted as quiet. Fleet can filter to the quiet
+agents. Quiet does not play a tone and does not place a notice on other views.
+It is advice, not a health check.
 
 ## Consequences
 

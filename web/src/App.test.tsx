@@ -1028,13 +1028,9 @@ describe("Iris operator console", () => {
       expect(
         screen.getAllByRole("button", { name: "Notification sound plays for mail addressed to you. Click to play every message." }).at(-1),
       ).toHaveAttribute("aria-pressed", "true");
-      const quiet = screen.getByRole("button", { name: "Silence alert off. Click to turn it on." });
-      await userEvent.setup().click(quiet);
-      expect(screen.getByRole("heading", { name: "My messages" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Silence alert on. Click to turn it off." })).toHaveAttribute("aria-pressed", "true");
-      fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" }), { target: { value: "15" } });
-      fireEvent.blur(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" }));
-      expect(screen.getByRole("spinbutton", { name: "Minutes an active agent may be quiet before the alert" })).toHaveValue(15);
+      expect(screen.queryByRole("button", { name: /Silence alert/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "What the silence alert counts" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Quiet settings" })).toBeNull();
     } finally {
       restore();
       await i18n.changeLanguage("en");

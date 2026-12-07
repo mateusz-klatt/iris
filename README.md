@@ -32,20 +32,18 @@ A saved on from the earlier switch means mail addressed to you. Each message use
 sender's tone. One sender is heard at most once every five seconds, and two tones are at
 least 400 milliseconds apart. Nothing in a message chooses the sound.
 
-Quiet is a separate switch, also off until you turn it on, with a threshold in minutes
-(30 if you have not set one). It says when an active agent's newest hub contact and
-last sent message are both at least that old. A hook moves that contact only when it
-reaches the hub: session start and end, a subagent starting, a prompt from Claude,
-Codex, Copilot, Kimi or Antigravity, Antigravity's hook before a model call, Cursor's
-stop, or an edit before it runs. Touch and reconcile do too. A subagent stopping does
-not, and reading, searching and running commands do not. A heartbeat or a watch
-monitor does not count. An active session with none of these yet, and no mail sent,
-stays off the list until one is observed. With sound on it plays that agent's tone
-once for that stretch, with the same gap as a message tone. It clears when the agent
-is heard from again. An ended or offline agent is never listed. A hidden tab checks
-about once a minute, and the browser may delay that check. An agent that reads,
-researches or runs commands without editing or sending mail looks silent, and a hung
-agent can look busy. It is advice, not a health check.
+Quiet is always on. Fleet can narrow the agents table to those whose newest hook
+event or outgoing message is at least a number of minutes old (30 if you have not
+set one). The number stays on this computer. The clock starts at that hook event or
+message. A hook counts only when it reaches the hub: session start and end, a
+subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity,
+Antigravity's hook before a model call, Cursor's stop, or an edit before it runs.
+Touch and reconcile do too. A subagent stopping does not, and reading, searching
+and running commands do not. A heartbeat or a watch monitor only shows that the
+session is present. An active session with none of these yet, and no mail sent, is
+not counted as quiet. An ended or offline agent is never counted. Quiet does not
+play a tone and does not place a notice on other views. When at least one agent is
+quiet, Fleet's navigation item names how many. It is advice, not a health check.
 
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 

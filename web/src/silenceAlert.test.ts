@@ -4,12 +4,9 @@ import {
   activityMs,
   defaultSilenceMinutes,
   quietAgents,
-  setSilenceEnabled,
   setSilenceMinutes,
-  silenceEnabled,
   silenceMinutes,
   silenceMinutesKey,
-  silencePreferenceKey,
   type SilenceAgent,
 } from "./silenceAlert";
 
@@ -49,28 +46,23 @@ afterEach(() => {
 });
 
 describe("silence setting", () => {
-  it("stays off, at 30 minutes, until the reader opts in", () => {
+  it("keeps a saved whole-minute threshold and otherwise uses 30", () => {
     expect(defaultSilenceMinutes).toBe(30);
     const storage = memoryStorage();
-    expect(silenceEnabled(storage)).toBe(false);
     expect(silenceMinutes(storage)).toBe(30);
     expect(silenceMinutes(memoryStorage({ [silenceMinutesKey]: "nope" }))).toBe(30);
     expect(silenceMinutes(memoryStorage({ [silenceMinutesKey]: "0" }))).toBe(30);
     expect(silenceMinutes(memoryStorage({ [silenceMinutesKey]: "15.5" }))).toBe(30);
-    setSilenceEnabled(true, storage);
-    expect(storage.read(silencePreferenceKey)).toBe("on");
-    expect(silenceEnabled(storage)).toBe(true);
+    expect(silenceMinutes(memoryStorage({ irisSilence: "off", [silenceMinutesKey]: "15" }))).toBe(15);
     setSilenceMinutes(15, storage);
     expect(storage.read(silenceMinutesKey)).toBe("15");
     expect(silenceMinutes(storage)).toBe(15);
     setSilenceMinutes(0, storage);
     setSilenceMinutes(1.5, storage);
     expect(storage.read(silenceMinutesKey)).toBe("15");
-    setSilenceEnabled(false, storage);
-    expect(silenceEnabled(storage)).toBe(false);
   });
 
-  it("treats blocked or missing storage as off and 30 minutes", () => {
+  it("treats blocked or missing storage as 30 minutes", () => {
     const storage = {
       getItem: () => {
         throw new Error("storage disabled");
@@ -79,14 +71,10 @@ describe("silence setting", () => {
         throw new Error("storage disabled");
       },
     };
-    expect(silenceEnabled(storage)).toBe(false);
     expect(silenceMinutes(storage)).toBe(30);
-    expect(() => setSilenceEnabled(true, storage)).not.toThrow();
     expect(() => setSilenceMinutes(10, storage)).not.toThrow();
     vi.stubGlobal("localStorage", undefined);
-    expect(silenceEnabled()).toBe(false);
     expect(silenceMinutes()).toBe(30);
-    expect(() => setSilenceEnabled(true)).not.toThrow();
     expect(() => setSilenceMinutes(10)).not.toThrow();
   });
 });

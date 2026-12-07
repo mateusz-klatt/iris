@@ -1,42 +1,18 @@
 /**
- * An opt-in notice when an active agent has been quiet.
+ * How long an active agent has been quiet.
  *
  * Quiet is measured from hooked tool calls and mail the agent sent. A heartbeat
  * refreshes last_seen and a watch monitor refreshes watch_seen; neither is work.
  * An execution has no wall-clock start, so an active session with neither
- * signal yet stays off the list until one is observed. This is advice, not a
- * health check.
+ * signal yet has nothing to measure. This is advice, not a health check.
+ * The on/off switch from the earlier alert is ignored; the threshold key remains.
  */
 
-/** How often a hidden tab refetches the overview while the alert is on. */
-export const silenceHiddenRefreshMs = 60_000;
-
-export const silencePreferenceKey = "irisSilence";
+/** Whole minutes saved by the earlier silence alert. */
 export const silenceMinutesKey = "irisSilenceMinutes";
 export const defaultSilenceMinutes = 30;
 
 type SilenceStorage = Pick<Storage, "getItem"> & Partial<Pick<Storage, "setItem">>;
-
-export function silenceEnabled(
-  storage: SilenceStorage | undefined = globalThis.localStorage,
-): boolean {
-  try {
-    return storage?.getItem(silencePreferenceKey) === "on";
-  } catch {
-    return false;
-  }
-}
-
-export function setSilenceEnabled(
-  on: boolean,
-  storage: SilenceStorage | undefined = globalThis.localStorage,
-): void {
-  try {
-    storage?.setItem?.(silencePreferenceKey, on ? "on" : "off");
-  } catch {
-    // The button still shows the choice for this visit.
-  }
-}
 
 export function silenceMinutes(
   storage: SilenceStorage | undefined = globalThis.localStorage,
