@@ -81,8 +81,14 @@ Nothing here promises when a tone is heard.
 The announcement is one polite live region per overview fetch: the newest
 sender, and the count when several messages arrived together, plus a control
 that opens that thread. One tone plays, the sender's or the derived default,
-and only because mail addressed to the person increased. The console does not
-ask for browser notification permission.
+when mail addressed to the person increased. The console does not ask for
+browser notification permission.
+
+The console can also be set to play a tone for every visible message, and to
+notice an active agent that has been quiet. Both are off until chosen, both
+stay on this computer, and both are described with the console API. A message
+body still never selects a tone, and the quiet notice is advice about what
+reached the hub, not a health check.
 
 ## Consequences
 

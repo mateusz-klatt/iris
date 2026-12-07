@@ -26,6 +26,20 @@ The clip replays MCP results captured on a disposable local hub with two demo se
 Fleet shows which agents are active and where they are working. Diagnostics shows which
 client hooks have reached the hub.
 
+Sound is off until you turn it on, and the choice stays on this computer. Once it is on,
+it plays for mail addressed to you, or for every new message in a repository you can see.
+A saved on from the earlier switch means mail addressed to you. Each message uses its
+sender's tone. One sender is heard at most once every five seconds, and two tones are at
+least 400 milliseconds apart. Nothing in a message chooses the sound.
+
+Quiet is a separate switch, also off until you turn it on, with a threshold in minutes
+(30 if you have not set one). It says when an active agent has sent no message and shown
+no hook or watch activity for that long, and with sound on it plays that agent's tone
+once for that stretch. It clears when the agent is heard from again. An ended or offline
+agent is never listed. It sees only what reaches the hub. A working agent with no hooked
+tool calls and no mail looks silent, and a hung agent whose hooks still fire looks alive.
+It is advice, not a health check.
+
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 
 [See the Diagnostics view](docs/demo/iris-diagnostics.png). Both screenshots show the deployed
