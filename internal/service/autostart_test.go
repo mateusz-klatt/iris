@@ -35,9 +35,11 @@ type memoryProcess struct {
 	up            bool
 	starts, stops int
 	err           error
+	note          string
 }
 
 func (p *memoryProcess) Responds(context.Context) bool { return p.up }
+func (p *memoryProcess) ReadinessNote() string         { return p.note }
 func (p *memoryProcess) Start(context.Context) error   { p.starts++; p.up = p.err == nil; return p.err }
 func (p *memoryProcess) Stop(context.Context) error    { p.stops++; p.up = false; return p.err }
 func TestAutostartLifecycle(t *testing.T) {
@@ -136,6 +138,16 @@ func TestOldTaskThatCannotBeRemovedIsReported(t *testing.T) {
 	}
 	if !errors.Is(m.Uninstall(context.Background()), denied) {
 		t.Fatal("uninstall hid the task")
+	}
+}
+
+func TestStatusReportsAnUnprobedListen(t *testing.T) {
+	const note = "the saved listen address is not valid; readiness not probed"
+	process := &memoryProcess{note: note}
+	m := autostartManager{&memoryValue{text: "iris service start --listen secret"}, "iris service start --listen secret", process, &memoryTask{}}
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || st.Active || st.Detail != note || strings.Contains(st.Detail, "secret") {
+		t.Fatalf("%+v %v", st, err)
 	}
 }
 

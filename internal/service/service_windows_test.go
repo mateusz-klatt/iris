@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -279,6 +280,85 @@ func TestResponds(t *testing.T) {
 	}
 	if (detachedHub{url: "http://127.0.0.1:1/"}).Responds(ctx) {
 		t.Fatal("closed port")
+	}
+}
+
+// countingTrip records every request. An invalid listen must leave calls at zero.
+type countingTrip struct {
+	calls int
+	fn    func(*http.Request) (*http.Response, error)
+}
+
+func (c *countingTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.calls++
+	return c.fn(r)
+}
+
+func useProbeTransport(t *testing.T, rt http.RoundTripper) {
+	t.Helper()
+	prev := probeTransport
+	probeTransport = rt
+	t.Cleanup(func() { probeTransport = prev })
+}
+
+func TestInvalidListenIsNotProbed(t *testing.T) {
+	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
+		t.Errorf("probed %s", r.URL.Redacted())
+		return nil, errors.New("probed")
+	}}
+	useProbeTransport(t, trip)
+	db := filepath.Join(t.TempDir(), "hub.db")
+	for _, listen := range []string{
+		"user:s3cret@127.0.0.1:7878",
+		"https://user:s3cret@hub.example/",
+	} {
+		m := Host("", "", []string{`C:\iris.exe`, "serve", "--listen", listen, "--db", db}).(autostartManager)
+		hub := m.process.(detachedHub)
+		if hub.Responds(context.Background()) {
+			t.Fatal("invalid listen counted as up")
+		}
+		note := hub.ReadinessNote()
+		if note != readinessNotProbed || strings.Contains(note, "s3cret") || strings.Contains(note, "user:") {
+			t.Fatalf("note %q", note)
+		}
+		saved := &memoryValue{text: "iris service start"}
+		task := &memoryTask{}
+		managed := autostartManager{value: saved, command: saved.text, process: hub, legacy: task}
+		st, err := managed.Status(context.Background())
+		if err != nil || st.Active || st.Detail != readinessNotProbed || strings.Contains(st.Detail, "s3cret") {
+			t.Fatalf("%+v %v", st, err)
+		}
+		if err := managed.Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := managed.Uninstall(context.Background()); err != nil || saved.text != "" || task.removed != 1 {
+			t.Fatalf("uninstall %v value %q removed %d", err, saved.text, task.removed)
+		}
+	}
+	if trip.calls != 0 {
+		t.Fatalf("requests %d", trip.calls)
+	}
+}
+
+func TestProbeDoesNotFollowARedirect(t *testing.T) {
+	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
+		if r.URL.User != nil {
+			t.Error("request carried userinfo")
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {"http://user:s3cret@127.0.0.1:9/stolen"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    r,
+		}, nil
+	}}
+	useProbeTransport(t, trip)
+	hub := detachedHub{url: "http://127.0.0.1:7878/v1/status"}
+	if hub.ReadinessNote() != "" {
+		t.Fatal("valid listen was refused")
+	}
+	if hub.Responds(context.Background()) || trip.calls != 1 {
+		t.Fatalf("redirect followed or counted as ready, calls %d", trip.calls)
 	}
 }
 

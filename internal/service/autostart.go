@@ -19,6 +19,9 @@ type background interface {
 	Start(context.Context) error
 	Stop(context.Context) error
 	Responds(context.Context) bool
+	// ReadinessNote is empty when a probe may run. Otherwise it is fixed text,
+	// with no address in it, and status shows that instead of the saved command.
+	ReadinessNote() string
 }
 
 // retired is autostart registered by an earlier release.
@@ -70,7 +73,11 @@ func (m autostartManager) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	return Status{Installed: value != "", Active: m.process.Responds(ctx), Detail: value}, nil
+	detail := value
+	if note := m.process.ReadinessNote(); note != "" {
+		detail = note
+	}
+	return Status{Installed: value != "", Active: m.process.Responds(ctx), Detail: detail}, nil
 }
 
 // scheduledTask is the logon task from before ADR 001. Upgrading leaves it behind, and

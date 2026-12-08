@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,14 +133,56 @@ func (p detachedHub) record(process *os.Process, created func(*os.Process) (uint
 	}
 	return err
 }
+
+// readinessNotProbed is the only text status shows when the listen address cannot
+// be probed. It does not include that address, which may carry credentials.
+const readinessNotProbed = "the saved listen address is not valid; readiness not probed"
+
+// probeTransport is nil outside tests, so the probe uses the default transport.
+// A test sets it to observe whether a request is made.
+var probeTransport http.RoundTripper
+
+// readinessClient does not follow redirects. A Location can carry credentials,
+// and the probe only needs the status of the first response.
+func readinessClient() *http.Client {
+	return &http.Client{
+		Transport: probeTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// probeURL accepts only http://host:port, with no userinfo. Anything else is
+// refused before a request exists, so credentials cannot be sent as Basic auth.
+func probeURL(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Scheme != "http" || u.Host == "" {
+		return nil, false
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	if err != nil || host == "" || port == "" {
+		return nil, false
+	}
+	return u, true
+}
+
+func (p detachedHub) ReadinessNote() string {
+	if _, ok := probeURL(p.url); ok {
+		return ""
+	}
+	return readinessNotProbed
+}
+
 func (p detachedHub) Responds(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
-	if err != nil {
+	u, ok := probeURL(p.url)
+	if !ok {
 		return false
 	}
-	res, err := http.DefaultClient.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	req := (&http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: make(http.Header)}).WithContext(ctx)
+	res, err := readinessClient().Do(req)
 	if err != nil {
 		return false
 	}
