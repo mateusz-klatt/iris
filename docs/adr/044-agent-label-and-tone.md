@@ -90,7 +90,8 @@ never selects a tone. Quiet is always measured, on this computer, from hooked
 tool calls and mail that reached the hub, not from a heartbeat or a watch
 monitor. The reader sets the threshold in minutes. An active session with
 neither signal yet is not counted as quiet. Fleet can filter to the quiet
-agents. Quiet does not play a tone and does not place a notice on other views.
+agents. Quiet agents appear only on that view. The menu shows no quiet count.
+Quiet does not play a tone and does not place a notice on other views.
 It is advice, not a health check.
 
 ## Consequences

@@ -321,7 +321,6 @@ const translation = {
     unit: "分鐘",
     quietFor: "已安靜 {{minutes}} 分鐘",
     noSignal: "還沒有活動訊號",
-    navQuiet: "{{count}} 個安靜",
     results: "{{count}} 個代理",
     measures: "安靜量的是什麼",
     measuresBody: "計時從代理最近的鉤子事件或寄出的 Iris 郵件開始。到達樞紐的鉤子事件包括工作階段開始和結束、子代理啟動、來自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、模型呼叫前 Antigravity 的鉤子、Cursor 的停止、執行前的編輯，以及 touch 或 reconcile。子代理停止不算。心跳和 watch 簽到只表示在場。Iris 看不到讀取、搜尋和命令。沒有任何一種訊號的活躍代理不算安靜。",

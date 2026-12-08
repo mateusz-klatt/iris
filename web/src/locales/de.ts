@@ -321,7 +321,6 @@ const translation = {
     unit: "Min",
     quietFor: "Still seit {{minutes}} Min",
     noSignal: "Noch kein Aktivitätssignal",
-    navQuiet: "{{count}} still",
     results: "{{count}} Agenten",
     measures: "Was Stille misst",
     measuresBody: "Die Uhr beginnt beim letzten Hook-Ereignis des Agenten oder bei ausgehender Iris-Post. Hook-Ereignisse, die den Hub erreichen, sind Beginn und Ende einer Sitzung, der Start eines Unteragenten, eine Eingabe von Claude, Codex, Copilot, Kimi oder Antigravity, der Hook von Antigravity vor einem Modellaufruf, der Stopp von Cursor, eine Bearbeitung bevor sie läuft, sowie touch oder reconcile. Das Ende eines Unteragenten zählt nicht. Herzschläge und Watch-Kontrollen zeigen nur Anwesenheit. Iris sieht Lesezugriffe, Suchen und Befehle nicht. Ein aktiver Agent ohne eines der beiden Signale zählt nicht als still.",

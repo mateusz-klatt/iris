@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Tylu {{minutes}} min",
     noSignal: "Veiklos signalo dar nėra",
-    navQuiet: "{{count}} tylu",
     results: "{{count}} agentai",
     measures: "Ką matuoja tyla",
     measuresBody: "Laikrodis prasideda nuo vėliausio agento hook įvykio arba išsiųsto Iris laiško. Hook įvykiai, kurie pasiekia hub, yra seanso pradžia ir pabaiga, subagento paleidimas, raginimas iš Claude, Codex, Copilot, Kimi ar Antigravity, Antigravity hook prieš modelio iškvietą, Cursor stop, redagavimas prieš jo vykdymą ir touch arba reconcile. Subagento sustojimas neskaičiuojamas. Širdies dūžiai ir watch patikros rodo tik buvimą. Iris nemato skaitymų, paieškų ir komandų. Aktyvus agentas be nė vieno signalo neskaičiuojamas tyliu.",

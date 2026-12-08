@@ -430,7 +430,6 @@ const resources = {
         unit: "min",
         quietFor: "Quiet for {{minutes}} min",
         noSignal: "No activity signal yet",
-        navQuiet: "{{count}} quiet",
         results: "{{count}} agents",
         measures: "What Quiet measures",
         measuresBody: "The clock starts at the agent's latest hook event or outgoing Iris mail. Hook events that reach the hub are session start and end, a subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity, Antigravity's hook before a model call, Cursor's stop, an edit before it runs, and touch or reconcile. A subagent stopping does not. Heartbeats and watch check-ins only show presence. Iris misses reads, searches and commands. An active agent with neither signal is not counted as quiet.",

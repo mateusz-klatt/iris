@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Tiho {{minutes}} min",
     noSignal: "Još nema signala aktivnosti",
-    navQuiet: "{{count}} tiho",
     results: "{{count}} agenata",
     measures: "Što tišina mjeri",
     measuresBody: "Sat počinje na posljednjem hook događaju agenta ili na odlaznoj Iris pošti. Hook događaji koji stižu do huba su početak i kraj sesije, start podagenta, upit od Claudea, Codexa, Copilota, Kimija ili Antigravityja, hook Antigravityja prije poziva modela, Cursorov stop, izmjena prije izvršenja te touch ili reconcile. Zaustavljanje podagenta se ne broji. Otkucaji srca i watch prijave pokazuju samo prisutnost. Iris ne vidi čitanja, pretrage i naredbe. Aktivni agent bez ijednog signala ne broji se tihim.",

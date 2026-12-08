@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Stille i {{minutes}} min",
     noSignal: "Ingen aktivitetssignal ennå",
-    navQuiet: "{{count}} stille",
     results: "{{count}} agenter",
     measures: "Hva stillhet måler",
     measuresBody: "Klokken starter ved agentens siste hook-hendelse eller utgående Iris-post. Hook-hendelser som når huben er start og slutt på økten, en underagent som starter, en ledetekst fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys hook før et modellkall, Cursors stopp, en redigering før den kjører, og touch eller reconcile. At en underagent stopper teller ikke. Hjerteslag og watch-sjekker viser bare tilstedeværelse. Iris ser ikke lesing, søk og kommandoer. En aktiv agent uten noen av signalene regnes ikke som stille.",

@@ -321,7 +321,6 @@ const translation = {
     unit: "mín",
     quietFor: "Þögn í {{minutes}} mín",
     noSignal: "Ekkert virknimerki enn",
-    navQuiet: "{{count}} þögn",
     results: "{{count}} umboðsmenn",
     measures: "Hvað þögn mælir",
     measuresBody: "Klukkan byrjar við síðasta hook-atvik umboðsmannsins eða útsendan Iris-póst. Hook-atvik sem ná til miðstöðvarinnar eru upphaf og endir lotu, ræsing undirumboðsmanns, kvaðning frá Claude, Codex, Copilot, Kimi eða Antigravity, hook Antigravity fyrir kall á líkan, stopp Cursor, breyting áður en hún keyrir, og touch eða reconcile. Stöðvun undirumboðsmanns telur ekki. Hjartsláttur og watch-athuganir sýna aðeins viðveru. Iris sér ekki lestur, leit né skipanir. Virkur umboðsmaður án hvors merkisins sem er telst ekki þögull.",

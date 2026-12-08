@@ -321,7 +321,6 @@ const translation = {
     unit: "dak",
     quietFor: "Kimya kwa dakika {{minutes}}",
     noSignal: "Bado hakuna ishara ya shughuli",
-    navQuiet: "{{count}} kimya",
     results: "{{count}} mawakala",
     measures: "Kimya hupima nini",
     measuresBody: "Saa huanza kwenye tukio la hivi karibuni la hook la wakala au barua ya Iris iliyotumwa. Matukio ya hook yanayofika kwenye kitovu ni kuanza na kuisha kwa kipindi, kuanza kwa wakala mdogo, ombi kutoka Claude, Codex, Copilot, Kimi au Antigravity, hook ya Antigravity kabla ya mwito wa modeli, kusimama kwa Cursor, uhariri kabla haujatekelezwa, na touch au reconcile. Kusimama kwa wakala mdogo hakuhesabiwi. Mapigo ya moyo na ukaguzi wa watch huonyesha uwepo tu. Iris haoni usomaji, utafutaji na amri. Wakala anayefanya kazi bila ishara yoyote haihesabiwi kimya.",

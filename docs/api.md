@@ -1294,9 +1294,10 @@ that old: the session activity cell says how many whole minutes, above the times
 `last_seen` and `watch_seen` do not start the clock. An active session with neither work
 signal yet says that no activity signal has been seen, and is not counted. Any other state
 is not counted. A Quiet chip on the agents table narrows that table to the quiet agents and
-combines with the search. The Fleet navigation item adds the quiet count when it is above
-zero. The active-agent count stays the whole active set. Quiet does not play a tone and
-does not place a notice outside that table. `hook_seen` moves only when the hub is contacted:
+combines with the search. The Fleet navigation item shows the active-agent count and
+no quiet count. That count stays the whole active set. Quiet agents appear only on
+the Fleet view. Quiet does not play a tone and does not place a notice outside that
+table. `hook_seen` moves only when the hub is contacted:
 session start and end, a subagent starting, a prompt from Claude, Codex, Copilot, Kimi or
 Antigravity, Antigravity's hook before a model call, Cursor's stop, an edit before it runs,
 or touch or reconcile. A subagent stopping does not, and reading, searching and running

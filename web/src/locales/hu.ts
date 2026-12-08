@@ -321,7 +321,6 @@ const translation = {
     unit: "perc",
     quietFor: "Csendes {{minutes}} perce",
     noSignal: "Még nincs tevékenységjel",
-    navQuiet: "{{count}} csendes",
     results: "{{count}} ügynök",
     measures: "Mit mér a csend",
     measuresBody: "Az óra az ügynök legutóbbi hook eseményénél vagy a kimenő Iris-postánál indul. A hubot elérő hook események a munkamenet kezdete és vége, egy alügynök indulása, egy prompt a Claude-tól, a Codextől, a Copilottól, a Kimitől vagy az Antigravitytől, az Antigravity hookja modellhívás előtt, a Cursor stopja, egy szerkesztés a futása előtt, valamint a touch vagy a reconcile. Az alügynök megállása nem számít. A szívverések és a watch-ellenőrzések csak a jelenlétet mutatják. Az Iris nem látja az olvasásokat, a kereséseket és a parancsokat. Az az aktív ügynök, amelyiknél egyik jel sincs meg, nem számít csendesnek.",

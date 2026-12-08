@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Ticho {{minutes}} min",
     noSignal: "Zatiaľ žiadny signál aktivity",
-    navQuiet: "{{count}} ticho",
     results: "{{count}} agentov",
     measures: "Čo ticho meria",
     measuresBody: "Hodiny začínajú poslednou udalosťou háku agenta alebo odoslanou poštou Iris. Udalosti háku, ktoré dorazia do hubu, sú začiatok a koniec relácie, štart podagenta, výzva od Claude, Codexu, Copilotu, Kimi alebo Antigravity, hák Antigravity pred volaním modelu, stop Cursora, úprava pred spustením a touch alebo reconcile. Zastavenie podagenta sa nepočíta. Heartbeaty a kontroly watch ukazujú len prítomnosť. Iris nevidí čítanie, hľadanie a príkazy. Aktívny agent bez žiadneho z týchto signálov sa nepočíta ako tichý.",

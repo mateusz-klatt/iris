@@ -321,7 +321,6 @@ const translation = {
     unit: "mnt",
     quietFor: "Senyap selama {{minutes}} mnt",
     noSignal: "Belum ada sinyal aktivitas",
-    navQuiet: "{{count}} senyap",
     results: "{{count}} agen",
     measures: "Apa yang diukur Senyap",
     measuresBody: "Jam mulai pada peristiwa hook terbaru agen atau surat Iris yang dikirim. Peristiwa hook yang sampai ke hub adalah mulai dan akhir sesi, subagen yang mulai, prompt dari Claude, Codex, Copilot, Kimi, atau Antigravity, hook Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum dijalankan, serta touch atau reconcile. Berhentinya subagen tidak dihitung. Detak jantung dan check-in watch hanya menunjukkan kehadiran. Iris tidak melihat pembacaan, pencarian, dan perintah. Agen aktif yang tidak punya salah satu sinyal itu tidak dihitung senyap.",

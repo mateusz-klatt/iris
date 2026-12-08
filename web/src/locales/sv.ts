@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Tyst i {{minutes}} min",
     noSignal: "Ingen aktivitetssignal ännu",
-    navQuiet: "{{count}} tysta",
     results: "{{count}} agenter",
     measures: "Vad tystnad mäter",
     measuresBody: "Klockan startar vid agentens senaste hook-händelse eller utgående Iris-post. Hook-händelser som når hubben är sessionens start och slut, en underagent som startar, en prompt från Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys hook före ett modellanrop, Cursors stopp, en redigering innan den körs, samt touch eller reconcile. Att en underagent stannar räknas inte. Hjärtslag och watch-kontroller visar bara närvaro. Iris ser inte läsningar, sökningar och kommandon. En aktiv agent utan något av signalerna räknas inte som tyst.",

@@ -321,7 +321,6 @@ const translation = {
     unit: "min",
     quietFor: "Silencieux depuis {{minutes}} min",
     noSignal: "Pas encore de signal d'activité",
-    navQuiet: "{{count}} silencieux",
     results: "{{count}} agents",
     measures: "Ce que le silence mesure",
     measuresBody: "L'horloge part du dernier événement de hook de l'agent ou d'un message Iris qu'il a envoyé. Les événements de hook qui atteignent le hub sont le début et la fin de session, le démarrage d'un sous-agent, une invite de Claude, Codex, Copilot, Kimi ou Antigravity, le hook d'Antigravity avant un appel au modèle, l'arrêt de Cursor, une modification avant son exécution, et touch ou reconcile. L'arrêt d'un sous-agent ne compte pas. Les battements de cœur et les contrôles watch ne montrent que la présence. Iris ne voit pas les lectures, les recherches ni les commandes. Un agent actif sans aucun de ces deux signaux n'est pas compté comme silencieux.",

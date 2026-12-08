@@ -321,7 +321,6 @@ const translation = {
     unit: "nóim",
     quietFor: "Ciúin le {{minutes}} nóim",
     noSignal: "Gan comhartha gníomhaíochta fós",
-    navQuiet: "{{count}} ciúin",
     results: "{{count}} gníomhaire",
     measures: "Cad a thomhaiseann Ciúin",
     measuresBody: "Tosaíonn an clog ag an teagmhas hook is déanaí den ghníomhaire nó ag post Iris amach. Is iad na teagmhais hook a shroicheann an mol tús agus deireadh an tseisiúin, fo-ghníomhaire ag tosú, leid ó Claude, Codex, Copilot, Kimi nó Antigravity, hook Antigravity roimh ghlao samhail, stop Cursor, eagarthóireacht sula ritheann sí, agus touch nó reconcile. Ní áirítear fo-ghníomhaire ag stopadh. Ní léiríonn buillí croí agus seiceálacha watch ach láithreacht. Ní fheiceann Iris léamha, cuardaigh ná orduithe. Ní áirítear gníomhaire gníomhach gan ceachtar den dá chomhartha mar chiúin.",

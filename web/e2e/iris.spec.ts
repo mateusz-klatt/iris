@@ -269,6 +269,10 @@ test("quiet settings stay inside the viewport and leave no gap under the top bar
   }, []);
   await page.goto("/#/messages");
   await expect(page.getByRole("heading", { name: "My messages", exact: true })).toBeVisible();
+  const fleet = page.getByRole("navigation").getByRole("button", { name: /^Fleet\s*1$/ });
+  await expect(fleet).toBeVisible();
+  await expect(fleet).not.toContainText(/quiet/i);
+  await expect(page.getByRole("navigation")).not.toContainText(/quiet/i);
 
   const measure = () => page.evaluate(() => {
     const header = document.querySelector("header.topbar")!.getBoundingClientRect();
@@ -294,8 +298,10 @@ test("quiet settings stay inside the viewport and leave no gap under the top bar
     }
   }
 
-  await page.getByRole("navigation").getByRole("button", { name: /^Fleet/ }).click();
+  await fleet.click();
   await expect(page.getByRole("heading", { name: "Fleet", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quiet (1)", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation")).not.toContainText(/quiet/i);
   await page.getByRole("button", { name: "Quiet settings" }).click();
   await expect(page.getByRole("columnheader", { name: "Session activity" })).toBeVisible();
   await expect(page.getByText("Quiet for 40 min")).toBeVisible();

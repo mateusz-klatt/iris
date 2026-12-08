@@ -321,7 +321,6 @@ const translation = {
     unit: "分",
     quietFor: "{{minutes}} 分静寂",
     noSignal: "活動の合図はまだありません",
-    navQuiet: "{{count}} 静寂",
     results: "{{count}} エージェント",
     measures: "静寂が測るもの",
     measuresBody: "時計は、エージェントの最新のフック事象か、送信した Iris の郵便から始まります。ハブに届くフック事象は、セッションの開始と終了、サブエージェントの開始、Claude、Codex、Copilot、Kimi、Antigravity からのプロンプト、モデル呼び出し前の Antigravity のフック、Cursor の stop、実行前の編集、そして touch または reconcile です。サブエージェントの停止は数えません。ハートビートと watch の確認は在席だけを示します。Iris は読み取り、検索、コマンドを見ません。どちらの合図もない稼働中のエージェントは静寂に数えません。",

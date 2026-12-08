@@ -321,7 +321,6 @@ const translation = {
     unit: "דק'",
     quietFor: "שקט כבר {{minutes}} דק'",
     noSignal: "עדיין אין אות פעילות",
-    navQuiet: "{{count}} שקטים",
     results: "{{count}} סוכנים",
     measures: "מה השקט מודד",
     measuresBody: "השעון מתחיל באירוע ה-hook האחרון של הסוכן או בדואר Iris יוצא. אירועי hook שמגיעים למרכז הם התחלה וסיום של הפעלה, התחלת תת-סוכן, הנחיה מ-Claude, Codex, Copilot, Kimi או Antigravity, ה-hook של Antigravity לפני קריאה למודל, העצירה של Cursor, עריכה לפני שהיא רצה, ו-touch או reconcile. עצירת תת-סוכן אינה נספרת. פעימות לב ובדיקות watch מראות רק נוכחות. Iris אינו רואה קריאות, חיפושים ופקודות. סוכן פעיל בלי אף אחד משני האותות אינו נספר כשקט.",
