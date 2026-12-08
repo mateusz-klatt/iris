@@ -334,6 +334,19 @@ var fixtureWant = map[string]decoded{
 	"antigravity/stop_piped.json":       {kind: KindStop, session: "f3172ef0-c7f6-4f31-9901-fec18a1237d5", cwd: proj},
 	"antigravity/stop_print.json":       {kind: KindStop, session: "c10f13b7-426e-4437-ae0c-1ef852cecae8", cwd: proj},
 
+	"claude/PreToolUse-askuserquestion-2.1.339.json": {
+		kind: KindPreTool, session: "00000000-0000-4000-8000-000000000608", cwd: proj,
+		tool: "AskUserQuestion", class: ClassOther, call: "toolu_000000000000000000000608",
+	},
+	"codex/PreToolUse-request_user_input_async-0.174.0.json": {
+		kind: KindPreTool, session: "00000000-0000-7000-8000-000000000608", cwd: proj,
+		tool: "request_user_input_async", class: ClassOther, call: "call_00000000000000000000000000000608",
+	},
+	"codex/PostToolUse-request_user_input_async-0.174.0.json": {
+		kind: KindPostTool, session: "00000000-0000-7000-8000-000000000608", cwd: proj,
+		tool: "request_user_input_async", class: ClassOther, call: "call_00000000000000000000000000000608",
+	},
+
 	"claude/PostToolUse-bash.json":                   {kind: KindPostTool, session: claudeSession, cwd: proj, tool: "Bash", class: ClassShell, command: "printf shell_ok", call: "toolu_01ECwF1dVgjgN9pZRc5Veud4"},
 	"claude/PostToolUse-mcp__iris_probe__probe.json": {kind: KindPostTool, session: claudeSession, cwd: proj, tool: "mcp__iris-probe__probe", class: ClassMCP, call: "toolu_01VZQc8PJf7R4RUQzfncvpbL"},
 	"claude/PostToolUse-toolsearch.json":             {kind: KindPostTool, session: claudeSession, cwd: proj, tool: "ToolSearch", class: ClassOther, call: "toolu_013NVHcqMWYvDzyw35RYC4o1"},

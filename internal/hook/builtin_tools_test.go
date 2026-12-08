@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 // The built-in tools covered by this test were once logged as unknown on a real host and are
@@ -21,8 +23,7 @@ import (
 // "collaborationspawn_agent". Claude Code's names are backed by captures in testdata/claude from
 // 2.1.319 on Windows and 2.1.331 on Linux/WSL, which the golden test decodes. Antigravity 1.5.16
 // and Kimi Code 2.7.3 names are backed by Linux/WSL captures from 2026-11-25. Grok's captures are
-// from 1.0.92 on macOS. No Codex payload captures exist yet: Codex runs a new hook only after a
-// person has trusted it.
+// from 1.0.92 on macOS. The Codex clock, collaboration and web names here have no captures.
 func TestBuiltinToolsAreKnown(t *testing.T) {
 	for client, tools := range map[Client]map[string]ToolClass{
 		ClientCodex: {
@@ -77,35 +78,63 @@ func TestBuiltinToolsAreKnown(t *testing.T) {
 // The captured non-writing built-ins allow the event, touch no hub and add nothing to the
 // observation log doctor reads. The golden expectations also require no extracted paths, including
 // SendUserFile's files array.
-func TestClaudeBuiltinsAllowWithoutObservation(t *testing.T) {
-	for _, tool := range []string{"agent", "pushnotification", "senduserfile"} {
-		for _, event := range []string{"PreToolUse", "PostToolUse"} {
-			name := event + "-" + tool
-			t.Run(name, func(t *testing.T) {
-				payload, err := os.ReadFile("testdata/claude/" + name + ".json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				env := failureEnv(t)
-				calls := 0
-				out := Runner{
-					ClientName: "claude",
-					EventName:  event,
-					Stdin:      strings.NewReader(string(payload)),
-					Getenv:     env,
-					Hub:        &countingHub{fn: func() { calls++ }},
-					after:      never,
-					logAfter:   never,
-				}.Run()
-				assertAllow(t, ClientClaude, out)
-				if len(out.Stderr) != 0 || calls != 0 {
-					t.Fatalf("stderr %q, hub calls %d", out.Stderr, calls)
-				}
-				observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
-				if err != nil || len(observations) != 0 {
-					t.Fatalf("observations %v: %v", observations, err)
-				}
-			})
+func TestClaudeAndCodexBuiltinsAllowWithoutObservation(t *testing.T) {
+	for _, fixture := range []string{
+		"claude/PreToolUse-agent.json",
+		"claude/PostToolUse-agent.json",
+		"claude/PreToolUse-pushnotification.json",
+		"claude/PostToolUse-pushnotification.json",
+		"claude/PreToolUse-senduserfile.json",
+		"claude/PostToolUse-senduserfile.json",
+		"claude/PreToolUse-askuserquestion-2.1.339.json",
+		"codex/PreToolUse-request_user_input_async-0.174.0.json",
+		"codex/PostToolUse-request_user_input_async-0.174.0.json",
+	} {
+		t.Run(fixture, func(t *testing.T) {
+			client, file, _ := strings.Cut(fixture, "/")
+			event := argvEvent(client, file)
+			payload, err := os.ReadFile(filepath.Join("testdata", fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := failureEnv(t)
+			calls := 0
+			out := Runner{
+				ClientName: client,
+				EventName:  event,
+				Stdin:      bytes.NewReader(payload),
+				Getenv:     env,
+				Find:       func(dir string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: dir}, nil },
+				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{Name: client}, nil },
+				Hub:        &countingHub{fn: func() { calls++ }},
+				after:      never,
+				logAfter:   never,
+			}.Run()
+			assertToolEventAllow(t, Canonical(client), event, out)
+			if len(out.Stderr) != 0 || calls != 0 {
+				t.Fatalf("stderr %q, hub calls %d", out.Stderr, calls)
+			}
+			observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
+			if err != nil || len(observations) != 0 {
+				t.Fatalf("observations %v: %v", observations, err)
+			}
+		})
+	}
+}
+
+func TestQuestionToolNamesStayUnknownForOtherClients(t *testing.T) {
+	for owner, tool := range map[Client]string{
+		ClientClaude: "AskUserQuestion",
+		ClientCodex:  "request_user_input_async",
+	} {
+		for _, client := range Clients {
+			if client == owner {
+				continue
+			}
+			class, unknown := classifyTool(client, tool, false)
+			if class != ClassOther || !unknown {
+				t.Errorf("%s/%s: class %q, unknown %v; want other and unknown", client, tool, class, unknown)
+			}
 		}
 	}
 }

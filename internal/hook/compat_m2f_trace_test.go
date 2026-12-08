@@ -78,7 +78,7 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 141, 77)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 144, 77)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
@@ -552,9 +552,13 @@ func assertReplayCounts(t *testing.T, client string, results []replayHookResult,
 	}
 }
 
-// Only captures identified in the independent built-in classification changes
-// 4b0332d, 94c76c2 and 5b0fad3 (#518) may differ in stderr.
+// Only captures identified in the independent built-in classification changes may differ in
+// stderr. Each entry checks the exact legacy warning and its removal.
 var replayV0115UnknownTools = map[string]string{
+	"claude/PreToolUse-askuserquestion-2.1.339.json":          "AskUserQuestion",
+	"codex/PreToolUse-request_user_input_async-0.174.0.json":  "request_user_input_async",
+	"codex/PostToolUse-request_user_input_async-0.174.0.json": "request_user_input_async",
+
 	"antigravity/pre_tool_use_call_mcp_tool.json":      "call_mcp_tool",
 	"antigravity/post_tool_use_call_mcp_tool.json":     "call_mcp_tool",
 	"antigravity/pre_tool_use_read_file.json":          "read_file",

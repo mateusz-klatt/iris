@@ -1,0 +1,22 @@
+{
+  "session_id": "00000000-0000-7000-8000-000000000608",
+  "turn_id": "00000000-0000-7000-8000-000000000609",
+  "transcript_path": null,
+  "cwd": "/workspace/project",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "request_user_input_async",
+  "tool_input": {
+    "questions": [
+      {
+        "title": "Which drink would you like?",
+        "options": [
+          "Tea",
+          "Coffee"
+        ]
+      }
+    ]
+  },
+  "tool_use_id": "call_00000000000000000000000000000608"
+}
