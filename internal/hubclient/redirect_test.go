@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -34,6 +36,46 @@ func TestTheTokenNeverFollowsARedirect(t *testing.T) {
 	}
 	if reached.Load() != 0 {
 		t.Fatalf("the redirect target was called %d times", reached.Load())
+	}
+}
+
+// A Location is copied into the client error, and a malformed one is quoted
+// before the redirect policy runs. Neither the credential nor any request
+// may reach the target.
+func TestRedirectErrorsOmitTheLocation(t *testing.T) {
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Add(1)
+	}))
+	defer target.Close()
+	cred, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.User = url.UserPassword("user", "s3cret")
+	malformed := "https://us%zzer:p@ss w0rd@" + target.Listener.Addr().String() + "/"
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loc := cred.String()
+		if r.URL.Path == "/bad" {
+			loc = malformed
+		}
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer hub.Close()
+	c := &Client{Config: staticConfig{url: hub.URL, token: "secret"}}
+	err = c.Do(context.Background(), http.MethodGet, "/cred", nil, nil)
+	if !errors.Is(err, ErrRedirect) || secretFragment(err.Error()) || reached.Load() != 0 {
+		t.Fatalf("credential location: hits %d: %v", reached.Load(), err)
+	}
+	reached.Store(0)
+	err = c.Do(context.Background(), http.MethodGet, "/bad", nil, nil)
+	if err == nil || errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "could not be read") || secretFragment(err.Error()) || reached.Load() != 0 {
+		t.Fatalf("malformed location: hits %d: %v", reached.Load(), err)
+	}
+	plain := errors.New("plain failure")
+	if safeHTTPError(plain) != plain {
+		t.Fatal("a non-url error was rewritten")
 	}
 }
 

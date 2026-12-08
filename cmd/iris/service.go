@@ -6,11 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -25,6 +27,7 @@ var absPath = filepath.Abs
 
 var (
 	errMalformedServiceSettings   = errors.New("invalid service settings")
+	errListenAddress              = errors.New("listen address must be host:port")
 	errServiceInstallRecovery     = errors.New("managed service install needs a retry")
 	errServiceSettingsUnpublished = errors.New("service installed but its settings could not be published")
 	createServiceSettingsTemp     = os.CreateTemp
@@ -286,6 +289,9 @@ func setupServiceSettings(listen, clientTokenFile, database string) (setupServic
 // installUserServiceSettings takes a resolved command while the caller holds
 // the settings lock. Publication follows a successful manager install.
 func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
+	if err := validateListen(settings.Listen); err != nil {
+		return err
+	}
 	path, staged, err := stageServiceSettings(settings)
 	if err != nil {
 		return err
@@ -365,7 +371,24 @@ func serviceServeArgs(settings serviceSettings) []string {
 	return argv
 }
 
+// validateListen rejects a value that is not host:port before it can be staged
+// or handed to the service manager. The error does not include the input: a
+// hub URL pasted into --listen would otherwise be written into the unit and
+// repeated in the recovery command.
+func validateListen(listen string) error {
+	if strings.Contains(listen, "@") || strings.Contains(listen, "://") || strings.ContainsAny(listen, " \t\r\n/") {
+		return errListenAddress
+	}
+	if _, _, err := net.SplitHostPort(listen); err != nil {
+		return errListenAddress
+	}
+	return nil
+}
+
 func userServiceWithSettings(settings serviceSettings) (service.Manager, error) {
+	if err := validateListen(settings.Listen); err != nil {
+		return nil, err
+	}
 	bin, err := serviceBinary(exec.LookPath, os.Executable)
 	home, homeErr := serviceHomeDir()
 	if err = errors.Join(err, homeErr); err != nil {

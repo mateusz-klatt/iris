@@ -956,7 +956,8 @@ type hubProbe struct {
 // for the literal hosts 127.0.0.1 and ::1, and never a URL that carries
 // credentials). Anything else is refused before
 // the header is set and before the client runs. The check cannot see a
-// redirect a transport might apply later; NoRedirects refuses every redirect.
+// redirect a transport might apply later; Exchange refuses every redirect
+// and returns an error that does not include the Location.
 // It cannot catch a bearer attached anywhere else, and a refusal does not
 // recall a token that has already left the machine.
 func hubRequest(ctx context.Context, method, target, token string, body io.Reader, hc *http.Client) (*http.Response, error) {
@@ -976,7 +977,7 @@ func hubRequest(ctx context.Context, method, target, token string, body io.Reade
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// The token must not follow a redirect to another scheme, host or port.
-	return hubclient.NoRedirects(hc).Do(req)
+	return hubclient.Exchange(hc, req)
 }
 
 func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc *http.Client) hubProbe {

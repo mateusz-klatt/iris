@@ -103,6 +103,16 @@ func TestStatusOutputOmitsHubURLCredentials(t *testing.T) {
 			t.Fatalf("status printed hub credentials: exit %d", code)
 		}
 	}
+	for _, cfg := range []statusConfig{
+		{url: "https://us%zzer:p@ss w0rd@hub.example/", token: "t"},
+		{url: "https://user:s3cret@hub.example/"},
+	} {
+		code, out, errOut := statusRun(t, cfg, "--json")
+		text := out + errOut
+		if code != 1 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(out, `"code":"config"`) {
+			t.Fatalf("status leaked a hub url: exit %d\n%s", code, text)
+		}
+	}
 }
 
 func TestStatusUsage(t *testing.T) {

@@ -802,7 +802,7 @@ func TestServiceCommandsWithoutAHome(t *testing.T) {
 	original := serviceHomeDir
 	serviceHomeDir = func() (string, error) { return "", missing }
 	t.Cleanup(func() { serviceHomeDir = original })
-	if _, err := userServiceWithSettings(serviceSettings{}); !errors.Is(err, missing) {
+	if _, err := userServiceWithSettings(serviceSettings{Listen: "127.0.0.1:1"}); !errors.Is(err, missing) {
 		t.Fatalf("described a service without a home: %v", err)
 	}
 	dir := t.TempDir()
@@ -897,5 +897,62 @@ func TestPublishServiceSettingsReplacesTheFile(t *testing.T) {
 	}
 	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged file left behind: %v", err)
+	}
+}
+
+func listenSecret(text string) bool {
+	for _, frag := range []string{"us%zz", "p@ss", "w0rd", "zzer", "s3cret"} {
+		if strings.Contains(text, frag) {
+			return true
+		}
+	}
+	return false
+}
+
+// A URL pasted into --listen is refused before settings are staged or the
+// service manager is called. The error does not repeat the value.
+func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
+	argv := serviceSandbox(t)
+	const pasted = "https://us%zzer:p@ss w0rd@127.0.0.1:7878/"
+	dir := t.TempDir()
+	settings := serviceSettings{Listen: pasted, TokenFile: filepath.Join(dir, "owner.token"), Database: filepath.Join(dir, "hub.db")}
+	createServiceSettingsTemp = func(string, string) (*os.File, error) {
+		t.Error("settings were staged")
+		return nil, errors.New("staged")
+	}
+	err := installUserServiceSettings(context.Background(), settings)
+	if !errors.Is(err, errListenAddress) || listenSecret(err.Error()) {
+		t.Fatal(err)
+	}
+	if len(*argv) != 0 {
+		t.Fatalf("manager was called: %v", *argv)
+	}
+	if _, err := userServiceWithSettings(settings); !errors.Is(err, errListenAddress) || listenSecret(err.Error()) {
+		t.Fatal(err)
+	}
+	if err := validateListen("127.0.0.1"); !errors.Is(err, errListenAddress) || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatal(err)
+	}
+	if err := validateListen("[::1]:7878"); err != nil {
+		t.Fatal(err)
+	}
+	path, pathErr := serviceSettingsPath()
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
+	if raw, readErr := os.ReadFile(path); !errors.Is(readErr, os.ErrNotExist) {
+		t.Fatalf("settings published: %v %q", readErr, raw)
+	}
+	unit := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "systemd", "user", "iris.service")
+	if raw, readErr := os.ReadFile(unit); !errors.Is(readErr, os.ErrNotExist) {
+		t.Fatalf("unit written: %v %q", readErr, raw)
+	}
+	stdout, stderr := capture(t, func() {
+		if code := runService([]string{"install", "--listen", pasted, "--token-file", settings.TokenFile, "--db", settings.Database, "--require-host-tokens"}); code != 1 {
+			t.Fatalf("install exit %d", code)
+		}
+	})
+	if listenSecret(stdout+stderr) || !strings.Contains(stderr, errListenAddress.Error()) || strings.Contains(stderr, "Retry") {
+		t.Fatalf("stdout %q stderr %q", stdout, stderr)
 	}
 }

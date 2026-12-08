@@ -697,6 +697,45 @@ func TestSetupRefusesHubURLCredentialsBeforeStoring(t *testing.T) {
 	if !strings.Contains(string(stored), "https://hub.example") {
 		t.Fatal("setup did not store the flag hub")
 	}
+
+	out.Reset()
+	errOut.Reset()
+	code = setup([]string{"--yes", "--hub-url", "https://us%zzer:p@ss w0rd@hub.example/"}, setupEnv{
+		out:    &out,
+		errw:   &errOut,
+		getenv: func(string) string { return "" },
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			t.Fatal("doctor ran")
+			return doctor.Result{}, nil
+		},
+		tokenFile: token,
+	})
+	text = out.String() + errOut.String()
+	if code != 2 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(errOut.String(), "hub url is not valid") {
+		t.Fatal("setup printed an unparseable hub url")
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+		out:  &out,
+		errw: &errOut,
+		getenv: func(key string) string {
+			return map[string]string{"IRIS_HUB_URL": "https://us%zzer:p@ss w0rd@other.example/"}[key]
+		},
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+		tokenFile: token,
+	})
+	text = out.String() + errOut.String()
+	if code != 0 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(text, "(hub URL not shown: it does not parse)") {
+		t.Fatal("setup printed an unparseable environment hub url")
+	}
 }
 
 func TestSetupWarnsWhenTheEnvironmentOverridesTheChosenHub(t *testing.T) {

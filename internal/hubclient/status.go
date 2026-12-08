@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"regexp"
 	"time"
 )
 
@@ -35,7 +34,6 @@ func Status(ctx context.Context, cfg Config) StatusReport {
 	report := StatusReport{Hub: RedactURL(hub)}
 	doc, failure := status(ctx, cfg, hub)
 	if failure != nil {
-		failure.Message = scrub(failure.Message)
 		report.Error = failure
 	} else {
 		report.Status = doc
@@ -51,6 +49,9 @@ func status(ctx context.Context, cfg Config, hub string) (map[string]any, *Statu
 	if hub == "" {
 		return nil, &StatusFailure{"config", "no hub URL is configured"}
 	}
+	if err := ValidateURL(hub); err != nil {
+		return nil, &StatusFailure{"config", err.Error()}
+	}
 	if token == "" {
 		return nil, &StatusFailure{"no_token", "no token is configured, and without one the hub says only that it is up"}
 	}
@@ -62,8 +63,6 @@ func status(ctx context.Context, cfg Config, hub string) (map[string]any, *Statu
 	switch {
 	case errors.As(err, &transport):
 		return nil, &StatusFailure{"unreachable", err.Error()}
-	case err != nil && ValidateURL(hub) != nil:
-		return nil, &StatusFailure{"config", err.Error()}
 	case err != nil: // an error status, an answer too large, or one that is not JSON
 		return nil, &StatusFailure{"hub_error", err.Error()}
 	case doc["stream"] == nil:
@@ -72,12 +71,17 @@ func status(ctx context.Context, cfg Config, hub string) (map[string]any, *Statu
 	return doc, nil
 }
 
-// RedactURL returns hub with any user name and password removed. A value that is not a
-// URL has the same userinfo pattern removed, and nothing else.
+// unparsedHubURL is what a report shows instead of a hub URL that does not parse.
+// The input is omitted: a bad escape or a space in the userinfo would otherwise
+// survive a pattern that only strips //user:password@.
+const unparsedHubURL = "(hub URL not shown: it does not parse)"
+
+// RedactURL returns hub with any user name and password removed. A value that
+// does not parse is replaced with unparsedHubURL, and none of it is shown.
 func RedactURL(hub string) string {
 	u, err := url.Parse(hub)
 	if err != nil {
-		return scrub(hub)
+		return unparsedHubURL
 	}
 	if u.User != nil {
 		u.User = nil
@@ -85,10 +89,3 @@ func RedactURL(hub string) string {
 	}
 	return hub
 }
-
-// userinfo is the user name and password of a URL quoted in a message, which net/http writes
-// with the password masked but the user name kept.
-var userinfo = regexp.MustCompile(`//[^/@\s"]*@`)
-
-// scrub removes the user name and password from every URL in a message.
-func scrub(message string) string { return userinfo.ReplaceAllString(message, "//") }

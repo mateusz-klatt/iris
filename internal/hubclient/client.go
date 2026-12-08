@@ -377,7 +377,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := NoRedirects(c.HTTP).Do(req)
+	res, err := Exchange(c.HTTP, req)
 	if err != nil {
 		return err
 	}
@@ -459,6 +459,39 @@ func NoRedirects(hc *http.Client) *http.Client {
 	return &refusing
 }
 
+// Exchange sends req through a client that refuses redirects. Go's client copies
+// the request URL, and a Location, into the error it returns. The error handed
+// back names the operation and a reason, and neither of those URLs.
+func Exchange(hc *http.Client, req *http.Request) (*http.Response, error) {
+	res, err := NoRedirects(hc).Do(req)
+	if err != nil {
+		return nil, safeHTTPError(err)
+	}
+	return res, nil
+}
+
+// safeHTTPError drops the URL from a client error. A redirect is the fixed
+// refusal. An error that quotes a URL, which a malformed Location does before
+// the redirect policy runs, becomes a fixed reason.
+func safeHTTPError(err error) error {
+	var uerr *url.Error
+	if !errors.As(err, &uerr) {
+		return err
+	}
+	cause := uerr.Err
+	if errors.Is(cause, ErrRedirect) {
+		cause = ErrRedirect
+	} else if cause != nil && errorQuotesURL(cause) {
+		cause = errors.New("the hub's redirect could not be read")
+	}
+	return &url.Error{Op: uerr.Op, Err: cause}
+}
+
+func errorQuotesURL(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "://") || strings.Contains(msg, "@")
+}
+
 // ValidateURL accepts https, and http only for the literal hosts 127.0.0.1 and ::1.
 // localhost is refused: it is not literally loopback. A user name or password in the
 // URL is refused. The error names that problem and at most the host: the input is not
@@ -466,12 +499,8 @@ func NoRedirects(hc *http.Client) *http.Client {
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		reason := "not valid"
-		var parsed *url.Error
-		if errors.As(err, &parsed) && parsed.Err != nil {
-			reason = parsed.Err.Error()
-		}
-		return fmt.Errorf("hub url is not valid: %s", reason)
+		// The parse error quotes the input, including a bad escape in the userinfo.
+		return errors.New("hub url is not valid")
 	}
 	if u.User != nil {
 		if host := u.Hostname(); host != "" {

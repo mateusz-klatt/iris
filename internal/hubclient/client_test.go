@@ -41,14 +41,23 @@ func TestValidateURLRejectsCredentials(t *testing.T) {
 	if err := ValidateURL("https://user:s3cret@"); err == nil || err.Error() != "hub url must not contain credentials" {
 		t.Fatal("credentials without a host were accepted or the error quoted them")
 	}
-	broken := "https://user:s3cret@hub.example/%zz"
+	broken := "https://us%zzer:p@ss w0rd@hub.example/"
 	err := ValidateURL(broken)
-	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") || !strings.Contains(err.Error(), "not valid") {
+	if err == nil || err.Error() != "hub url is not valid" || secretFragment(err.Error()) {
 		t.Fatal("a malformed hub url echoed its credentials")
 	}
-	if got := RedactURL(broken); strings.Contains(got, "s3cret") || strings.Contains(got, "user:") {
+	if got := RedactURL(broken); got != unparsedHubURL || secretFragment(got) {
 		t.Fatal("redaction left credentials in an unparsable hub url")
 	}
+}
+
+func secretFragment(text string) bool {
+	for _, frag := range []string{"s3cret", "user:", "us%zz", "p@ss", "w0rd", "zzer"} {
+		if strings.Contains(text, frag) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestEnvConfig(t *testing.T) {

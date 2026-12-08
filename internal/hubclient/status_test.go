@@ -61,7 +61,8 @@ func TestStatusNamesEachFailure(t *testing.T) {
 		{"unreadable config", statusConfig{url: broken.URL, err: errors.New("read client.json: bad")}, "config", "client.json"},
 		{"no hub URL", statusConfig{token: "t"}, "config", "no hub URL"},
 		{"cleartext remote hub", statusConfig{url: "http://hub.example", token: "t"}, "config", "refusing cleartext"},
-		{"hub not listening", statusConfig{url: deadURL, token: "t"}, "unreachable", "/v1/status"},
+		{"hub not listening", statusConfig{url: deadURL, token: "t"}, "unreachable", "connection refused"},
+		{"credentials and no token", statusConfig{url: "https://user:s3cret@hub.example/"}, "config", "must not contain credentials"},
 		{"hub error", statusConfig{url: broken.URL, token: "envelope"}, "hub_error", "database is locked"},
 		{"not JSON", statusConfig{url: broken.URL, token: "t"}, "hub_error", "invalid character"},
 	}
@@ -87,11 +88,14 @@ func TestStatusNeverShowsCredentialsInTheHubURL(t *testing.T) {
 	if strings.Contains(got.Error.Message, "s3cret") || strings.Contains(got.Error.Message, "user:") || !strings.Contains(got.Error.Message, "hub.example") {
 		t.Fatalf("message leaked or omitted the host")
 	}
-	if RedactURL("://bad") != "://bad" {
-		t.Fatal("an unparsable URL was changed")
+	const broken = "https://us%zzer:p@ss w0rd@hub.example/"
+	hidden := Status(context.Background(), statusConfig{url: broken, token: "t"})
+	if hidden.Hub != unparsedHubURL || hidden.Error == nil || hidden.Error.Code != "config" || hidden.Error.Message != "hub url is not valid" || secretFragment(hidden.Hub) || secretFragment(hidden.Error.Message) {
+		t.Fatalf("unparseable hub leaked: %+v", hidden)
 	}
-	if scrub(`Get "https://user:s3cret@hub.example/v1/status": refused`) != `Get "https://hub.example/v1/status": refused` {
-		t.Fatal("a quoted userinfo survived")
+	tokenless := Status(context.Background(), statusConfig{url: "https://user:s3cret@hub.example/"})
+	if tokenless.Error == nil || tokenless.Error.Code != "config" || secretFragment(tokenless.Error.Message) || secretFragment(tokenless.Hub) {
+		t.Fatalf("tokenless credential url was not a config failure: %+v", tokenless)
 	}
 	err := (&Client{Config: statusConfig{url: secretURL, token: "t"}, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		requested = append(requested, r.URL.String())

@@ -328,8 +328,9 @@ is still one object on stdout. The codes are:
   that is not a status document.
 
 The token is never printed. A hub URL that contains a user name or password is refused, so it is
-not requested. The address in the report has those credentials removed, and the error does not
-include them.
+not requested. When that URL parses, the address in the report has the credentials removed. When
+it does not parse, the report omits it. The error names the problem and does not quote the URL.
+A redirect is not followed, and its Location is not included in the error.
 
 `client.json` beside `hub.token` also holds the optional `session_succession` boolean, which defaults
 to `false`. `iris setup` leaves that key untouched unless told to change it, reading the current
