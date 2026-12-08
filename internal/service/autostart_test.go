@@ -51,7 +51,7 @@ func TestAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail != m.command {
+	if err != nil || !st.Installed || !st.Active || st.Detail != "registered: yes\nC:\\Program Files\\Iris\\iris.exe" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if err := m.Start(ctx); err != nil || process.starts != 1 {
@@ -67,7 +67,7 @@ func TestAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err = m.Status(ctx)
-	if err != nil || st.Installed || st.Active || process.stops != 2 {
+	if err != nil || st.Installed || st.Active || process.stops != 2 || st.Detail != "" {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
@@ -146,8 +146,52 @@ func TestStatusReportsAnUnprobedListen(t *testing.T) {
 	process := &memoryProcess{note: note}
 	m := autostartManager{&memoryValue{text: "iris service start --listen secret"}, "iris service start --listen secret", process, &memoryTask{}}
 	st, err := m.Status(context.Background())
-	if err != nil || !st.Installed || st.Active || st.Detail != note || strings.Contains(st.Detail, "secret") {
+	want := "registered: yes\niris\n" + note
+	if err != nil || !st.Installed || st.Active || st.Detail != want || strings.Contains(st.Detail, "secret") {
 		t.Fatalf("%+v %v", st, err)
+	}
+	unregistered := autostartManager{&memoryValue{}, "", process, &memoryTask{}}
+	st, err = unregistered.Status(context.Background())
+	if err != nil || st.Installed || st.Active || st.Detail != note {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
+func TestStatusHidesRegistrationArguments(t *testing.T) {
+	const secret = "s3cret"
+	cases := []struct {
+		command string
+		detail  string
+	}{
+		{
+			`"C:\Program Files\Iris\iris.exe" service start --listen user:` + secret + `@127.0.0.1:7878 --db C:\Data\hub.db`,
+			"registered: yes\nC:\\Program Files\\Iris\\iris.exe",
+		},
+		{
+			`iris service start --listen user:` + secret + `@127.0.0.1:7878`,
+			"registered: yes\niris",
+		},
+		{`iris`, "registered: yes\niris"},
+		{
+			`  "C:\iris.exe" --listen user:` + secret,
+			"registered: yes\nC:\\iris.exe",
+		},
+		{
+			`"C:\Program Files\Iris\"iris.exe" service start --listen user:` + secret + `@127.0.0.1:9`,
+			"registered: yes\nC:\\Program Files\\Iris\"iris.exe",
+		},
+		{
+			`"C:\unclosed service start --listen user:` + secret,
+			"registered: yes",
+		},
+		{"   \t", "registered: yes"},
+	}
+	for _, c := range cases {
+		m := autostartManager{&memoryValue{text: c.command}, c.command, &memoryProcess{up: true}, &memoryTask{}}
+		st, err := m.Status(context.Background())
+		if err != nil || !st.Installed || !st.Active || st.Detail != c.detail || strings.Contains(st.Detail, secret) || strings.Contains(st.Detail, "--listen") || strings.Contains(st.Detail, "--db") {
+			t.Fatalf("detail %q %v", st.Detail, err)
+		}
 	}
 }
 

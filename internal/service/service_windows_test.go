@@ -238,7 +238,7 @@ func TestRealAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail != "iris service start" {
+	if err != nil || !st.Installed || !st.Active || st.Detail != "registered: yes\niris" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	raw, err := os.ReadFile(hub.path(".pid"))
@@ -278,7 +278,7 @@ func TestResponds(t *testing.T) {
 	if (detachedHub{url: "http://%zz"}).Responds(ctx) {
 		t.Fatal("unparseable address")
 	}
-	if (detachedHub{url: "http://127.0.0.1:1/"}).Responds(ctx) {
+	if (detachedHub{url: "http://127.0.0.1:1/v1/status"}).Responds(ctx) {
 		t.Fatal("closed port")
 	}
 }
@@ -325,7 +325,8 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 		task := &memoryTask{}
 		managed := autostartManager{value: saved, command: saved.text, process: hub, legacy: task}
 		st, err := managed.Status(context.Background())
-		if err != nil || st.Active || st.Detail != readinessNotProbed || strings.Contains(st.Detail, "s3cret") {
+		want := "registered: yes\niris\n" + readinessNotProbed
+		if err != nil || st.Active || st.Detail != want || strings.Contains(st.Detail, "s3cret") {
 			t.Fatalf("%+v %v", st, err)
 		}
 		if err := managed.Stop(context.Background()); err != nil {

@@ -20,7 +20,7 @@ type background interface {
 	Stop(context.Context) error
 	Responds(context.Context) bool
 	// ReadinessNote is empty when a probe may run. Otherwise it is fixed text,
-	// with no address in it, and status shows that instead of the saved command.
+	// with no address in it, and status adds it after the registration summary.
 	ReadinessNote() string
 }
 
@@ -73,11 +73,82 @@ func (m autostartManager) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	detail := value
+	// The saved command can carry an old --listen value with credentials.
+	// Status never prints that command: only whether it is registered, and
+	// the executable path when that path is one closed argument.
+	var detail string
+	if value != "" {
+		detail = registrationDetail(value)
+	}
 	if note := m.process.ReadinessNote(); note != "" {
-		detail = note
+		if detail != "" {
+			detail += "\n"
+		}
+		detail += note
 	}
 	return Status{Installed: value != "", Active: m.process.Responds(ctx), Detail: detail}, nil
+}
+
+// registrationDetail is the only registration text status prints.
+func registrationDetail(command string) string {
+	detail := "registered: yes"
+	if exe := executablePath(command); exe != "" {
+		detail += "\n" + exe
+	}
+	return detail
+}
+
+// executablePath returns the first argument of a Windows command line.
+// An argument that does not end is omitted, so the rest of the command
+// cannot be printed in its place.
+func executablePath(command string) string {
+	i := 0
+	n := len(command)
+	for i < n && (command[i] == ' ' || command[i] == '\t') {
+		i++
+	}
+	if i >= n {
+		return ""
+	}
+	if command[i] != '"' {
+		start := i
+		for i < n && command[i] != ' ' && command[i] != '\t' {
+			i++
+		}
+		return command[start:i]
+	}
+	var path strings.Builder
+	i++
+	for i < n {
+		switch command[i] {
+		case '"':
+			return path.String()
+		case '\\':
+			slashes := 0
+			for i < n && command[i] == '\\' {
+				slashes++
+				i++
+			}
+			if i < n && command[i] == '"' {
+				for range slashes / 2 {
+					path.WriteByte('\\')
+				}
+				if slashes%2 == 1 {
+					path.WriteByte('"')
+					i++
+					continue
+				}
+				return path.String()
+			}
+			for range slashes {
+				path.WriteByte('\\')
+			}
+		default:
+			path.WriteByte(command[i])
+			i++
+		}
+	}
+	return ""
 }
 
 // scheduledTask is the logon task from before ADR 001. Upgrading leaves it behind, and

@@ -80,7 +80,7 @@ func Host(_, _ string, argv []string) Manager {
 	return autostartManager{
 		value:   registryValue{runKey, "Iris"},
 		command: strings.Join(parts, " "),
-		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), url: "http://" + listen + "/v1/status"},
+		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), url: listenProbeURL(listen)},
 		legacy:  scheduledTask{ExecRunner{}},
 	}
 }
@@ -153,11 +153,40 @@ func readinessClient() *http.Client {
 	}
 }
 
-// probeURL accepts only http://host:port, with no userinfo. Anything else is
-// refused before a request exists, so credentials cannot be sent as Basic auth.
+// listenProbeURL builds the readiness URL only from an exact host:port.
+// A path, query, fragment or userinfo is not given to the probe.
+func listenProbeURL(listen string) string {
+	if !validListen(listen) {
+		return ""
+	}
+	return "http://" + listen + "/v1/status"
+}
+
+func validListen(listen string) bool {
+	if strings.ContainsAny(listen, "/?#@ \t\r\n") {
+		return false
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || host == "" || port == "" {
+		return false
+	}
+	for _, c := range port {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// probeURL accepts only the URL listenProbeURL builds, or an http://host:port
+// with no path. Userinfo, a query, a fragment or any other path is refused
+// before a request exists.
 func probeURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Opaque != "" || u.Scheme != "http" || u.Host == "" {
+	if err != nil || u.User != nil || u.Opaque != "" || u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, false
+	}
+	if u.Path != "" && u.Path != "/v1/status" {
 		return nil, false
 	}
 	host, port, err := net.SplitHostPort(u.Host)
