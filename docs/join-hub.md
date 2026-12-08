@@ -327,12 +327,11 @@ is still one object on stdout. The codes are:
 - `hub_error`: the hub, or a proxy in front of it, answered with an error status, or with something
   that is not a status document.
 
-The token is never printed. A hub URL that contains a user name or password is refused, so it is
-not requested. When that URL parses and has an authority, the address in the report has the
-credentials removed. When it does not parse, or has no authority, the report shows a fixed note
-instead of the URL. The error names the problem and does not quote the URL. A redirect is not
-followed, and the error does not include the Location. A message Iris renders from the hub or
-the transport has userinfo removed from URL tokens. What this cannot do: Iris does not control
+The token is never printed. A hub URL with credentials is refused before it is stored or
+requested, and Iris never prints the configured hub URL's credentials. Iris does not follow
+a redirect, and never quotes a redirect target. Error text supplied by a hub or a proxy is
+passed through a best-effort filter for URLs with credentials. That filter is not a
+guarantee, and MCP tool errors are not filtered. What this cannot do: Iris does not control
 what a proxy logs.
 
 `client.json` beside `hub.token` also holds the optional `session_succession` boolean, which defaults

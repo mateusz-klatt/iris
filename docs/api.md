@@ -807,11 +807,12 @@ Each accepts an optional `execution` handle (D6).
 
 `--hub-url` and `--token-file` behave like `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, taking precedence
 over those environment variables and `client.json` (`Source` is `flag (--hub-url)`). A hub URL
-must not carry credentials. Clients refuse a user name or password in it before a request, and
-they do not print or store that userinfo. The refusal names the problem and at most the host.
-A hub URL that does not parse, or that has no authority, is not printed. A redirect is refused
-with fixed text that does not include the Location. Rendered diagnostics have userinfo removed
-from URL tokens. What these clients cannot do: they do not control what a proxy logs.
+with credentials is refused before it is stored or requested. Iris never prints the
+configured hub URL's credentials. The refusal names the problem and at most the host.
+Iris does not follow a redirect, and never quotes a redirect target. Error text supplied by
+a hub or a proxy is passed through a best-effort filter for URLs with credentials. That
+filter is not a guarantee, and MCP tool errors are not filtered. What these clients cannot
+do: they do not control what a proxy logs.
 Use them when
 a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and
 needs a non-default hub or token. What these flags cannot do: they configure only that `iris mcp`
