@@ -36,9 +36,12 @@ configured URL. The token must never travel in the clear, so clients refuse an `
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
 address without a certificate. A remote hub therefore means TLS or an SSH tunnel. A hub URL
 must not carry a user name or password. Iris refuses one: the error names that problem and at
-most the host, and those credentials are not printed, stored or sent. A hub URL that does not
-parse is omitted from reports and diagnostics, and a redirect's Location is not included in
-the error. The database
+most the host, and those credentials are not printed, stored or sent. A URL that does not
+parse, or that has no authority, is replaced in reports by a fixed note and is not quoted.
+Iris does not follow a redirect: the refusal is fixed text and does not include the Location.
+Diagnostics Iris renders from a hub response or a transport failure have userinfo removed from
+URL tokens. What this cannot do: Iris does not control records kept by a proxy, the hub, or
+the operating system. The database
 stays on a local disk of the hub, never a network or `drvfs` mount, because WAL does not work
 across those.
 

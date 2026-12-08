@@ -3,8 +3,12 @@ package hubclient
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // StatusTimeout bounds the one request Status makes.
@@ -30,9 +34,13 @@ type StatusReport struct {
 // "stream" after a token was sent is read as a rejected token. The token is never part of the
 // report, and neither are credentials written into the hub URL.
 func Status(ctx context.Context, cfg Config) StatusReport {
+	return statusReport(ctx, cfg, nil)
+}
+
+func statusReport(ctx context.Context, cfg Config, hc *http.Client) StatusReport {
 	hub := cfg.HubURL()
 	report := StatusReport{Hub: RedactURL(hub)}
-	doc, failure := status(ctx, cfg, hub)
+	doc, failure := status(ctx, cfg, hub, hc)
 	if failure != nil {
 		report.Error = failure
 	} else {
@@ -41,7 +49,7 @@ func Status(ctx context.Context, cfg Config) StatusReport {
 	return report
 }
 
-func status(ctx context.Context, cfg Config, hub string) (map[string]any, *StatusFailure) {
+func status(ctx context.Context, cfg Config, hub string, hc *http.Client) (map[string]any, *StatusFailure) {
 	token, err := cfg.Token()
 	if err != nil {
 		return nil, &StatusFailure{"config", err.Error()}
@@ -58,29 +66,28 @@ func status(ctx context.Context, cfg Config, hub string) (map[string]any, *Statu
 	ctx, cancel := context.WithTimeout(ctx, StatusTimeout)
 	defer cancel()
 	var doc map[string]any
-	err = (&Client{Config: cfg}).Do(ctx, "GET", "/v1/status", nil, &doc)
+	err = (&Client{Config: cfg, HTTP: hc}).Do(ctx, "GET", "/v1/status", nil, &doc)
 	var transport *url.Error
 	switch {
 	case errors.As(err, &transport):
-		return nil, &StatusFailure{"unreachable", err.Error()}
+		return nil, &StatusFailure{"unreachable", Sanitize(err.Error())}
 	case err != nil: // an error status, an answer too large, or one that is not JSON
-		return nil, &StatusFailure{"hub_error", err.Error()}
+		return nil, &StatusFailure{"hub_error", Sanitize(err.Error())}
 	case doc["stream"] == nil:
 		return nil, &StatusFailure{"token_rejected", "the hub is up but did not accept the token"}
 	}
 	return doc, nil
 }
 
-// unparsedHubURL is what a report shows instead of a hub URL that does not parse.
-// The input is omitted: a bad escape or a space in the userinfo would otherwise
-// survive a pattern that only strips //user:password@.
-const unparsedHubURL = "(hub URL not shown: it does not parse)"
+// unparsedHubURL is what a report shows instead of a hub URL that does not parse
+// or has no authority. The input is omitted.
+const unparsedHubURL = "(hub URL not shown)"
 
 // RedactURL returns hub with any user name and password removed. A value that
-// does not parse is replaced with unparsedHubURL, and none of it is shown.
+// does not parse, or that has no authority, is replaced with unparsedHubURL.
 func RedactURL(hub string) string {
 	u, err := url.Parse(hub)
-	if err != nil {
+	if err != nil || u.Host == "" || u.Opaque != "" {
 		return unparsedHubURL
 	}
 	if u.User != nil {
@@ -88,4 +95,67 @@ func RedactURL(hub string) string {
 		return u.String()
 	}
 	return hub
+}
+
+// Sanitize removes userinfo from URL tokens in a diagnostic. Status, doctor and
+// setup run rendered response and transport text through it. A token that is not
+// a URL, or a URL with no userinfo, is kept, including a dial error that merely
+// contains "@" or "://".
+func Sanitize(message string) string {
+	var b strings.Builder
+	start := 0
+	for i, r := range message {
+		if !isURLSeparator(r) {
+			continue
+		}
+		if i > start {
+			b.WriteString(sanitizeToken(message[start:i]))
+		}
+		b.WriteRune(r)
+		start = i + utf8.RuneLen(r)
+	}
+	if start < len(message) {
+		b.WriteString(sanitizeToken(message[start:]))
+	}
+	return b.String()
+}
+
+func isURLSeparator(r rune) bool {
+	return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '<' || r == '>'
+}
+
+func sanitizeToken(token string) string {
+	prefix, core, suffix := trimURLDecor(token)
+	if core == "" {
+		return token
+	}
+	u, err := url.Parse(core)
+	if err != nil || !carriesUserinfo(u) {
+		return token
+	}
+	if u.Host == "" || u.Opaque != "" {
+		return prefix + unparsedHubURL + suffix
+	}
+	u.User = nil
+	return prefix + u.String() + suffix
+}
+
+func carriesUserinfo(u *url.URL) bool {
+	if u.User != nil {
+		return true
+	}
+	return u.Opaque != "" && strings.Contains(u.Opaque, "@")
+}
+
+func trimURLDecor(token string) (prefix, core, suffix string) {
+	core = token
+	for len(core) > 0 && strings.ContainsRune("([", rune(core[0])) {
+		prefix += core[:1]
+		core = core[1:]
+	}
+	for len(core) > 0 && strings.ContainsRune(".,;:)]", rune(core[len(core)-1])) {
+		suffix = core[len(core)-1:] + suffix
+		core = core[:len(core)-1]
+	}
+	return prefix, core, suffix
 }

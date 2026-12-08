@@ -53,36 +53,54 @@ func TestRedirectErrorsOmitTheLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred.User = url.UserPassword("user", "s3cret")
-	malformed := "https://us%zzer:p@ss w0rd@" + target.Listener.Addr().String() + "/"
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		loc := cred.String()
 		if r.URL.Path == "/bad" {
-			loc = malformed
+			loc = "/%zz"
 		}
 		w.Header().Set("Location", loc)
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer hub.Close()
 	c := &Client{Config: staticConfig{url: hub.URL, token: "secret"}}
-	err = c.Do(context.Background(), http.MethodGet, "/cred", nil, nil)
-	if !errors.Is(err, ErrRedirect) || secretFragment(err.Error()) || reached.Load() != 0 {
-		t.Fatalf("credential location: hits %d: %v", reached.Load(), err)
+	for _, path := range []string{"/cred", "/bad"} {
+		reached.Store(0)
+		err = c.Do(context.Background(), http.MethodGet, path, nil, nil)
+		if err == nil || err.Error() != ErrRedirect.Error() || secretFragment(err.Error()) || strings.Contains(err.Error(), "%zz") || reached.Load() != 0 {
+			t.Fatalf("%s hits %d: %v", path, reached.Load(), err)
+		}
 	}
-	reached.Store(0)
-	err = c.Do(context.Background(), http.MethodGet, "/bad", nil, nil)
-	if err == nil || errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "could not be read") || secretFragment(err.Error()) || reached.Load() != 0 {
-		t.Fatalf("malformed location: hits %d: %v", reached.Load(), err)
+	cause := errors.New("dial tcp: user@gateway via https://hub.example: i/o timeout")
+	c.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	})}
+	err = c.Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	if errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "user@gateway") || !strings.Contains(err.Error(), "https://hub.example") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("dial error was relabelled: %v", err)
 	}
-	plain := errors.New("plain failure")
-	if safeHTTPError(plain) != plain {
-		t.Fatal("a non-url error was rewritten")
+}
+
+func TestStopRedirectsIgnoresABodylessRedirect(t *testing.T) {
+	rt := stopRedirects{base: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusFound}, nil
+	})}
+	res, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
+	if res != nil || !errors.Is(err, ErrRedirect) {
+		t.Fatalf("res %v err %v", res, err)
 	}
 }
 
 func TestNoRedirectsLeavesTheCallersClientAlone(t *testing.T) {
 	custom := &http.Client{}
-	if NoRedirects(custom).CheckRedirect == nil || custom.CheckRedirect != nil {
+	copied := NoRedirects(custom)
+	if copied.CheckRedirect == nil || custom.CheckRedirect != nil || custom.Transport != nil {
 		t.Fatal("the copy refuses redirects and the original is unchanged")
+	}
+	if err := copied.CheckRedirect(nil, nil); !errors.Is(err, ErrRedirect) {
+		t.Fatal(err)
+	}
+	if _, ok := copied.Transport.(stopRedirects); !ok {
+		t.Fatal("the copy does not intercept a redirect response")
 	}
 	if NoRedirects(nil).CheckRedirect == nil || http.DefaultClient.CheckRedirect != nil {
 		t.Fatal("the default client was changed")

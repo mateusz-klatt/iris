@@ -257,10 +257,45 @@ func TestHubSourceNeverFollowsRedirectsOrLeaksAuthentication(t *testing.T) {
 	_, bindErr := source.HookSeen(t.Context(), hubAdapterTarget())
 	_, readErr := source.Attention(t.Context(), hubAdapterTarget(), 0, "")
 	_, dialErr := source.Connect(t.Context(), hubAdapterTarget(), 0, "")
-	if !errors.Is(bindErr, hubclient.ErrRedirect) || !errors.Is(readErr, hubclient.ErrRedirect) || !errors.Is(dialErr, hubclient.ErrRedirect) || destination.Load() != 0 {
+	if bindErr == nil || bindErr.Error() != hubclient.ErrRedirect.Error() || readErr == nil || readErr.Error() != hubclient.ErrRedirect.Error() || dialErr == nil || dialErr.Error() != hubclient.ErrRedirect.Error() || destination.Load() != 0 {
 		t.Fatalf("redirect refusal = %v, %v, %v; destination requests %d", bindErr, readErr, dialErr, destination.Load())
 	}
 }
+
+func TestWakeDialOmitsLocationAndKeepsDialErrors(t *testing.T) {
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer target.Close()
+	cred, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.User = url.UserPassword("u", "s3cret")
+	for _, loc := range []string{cred.String(), "/%zz"} {
+		reached.Store(0)
+		source := hubAdapterSource(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusFound)
+		}))
+		_, err = source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+		if err == nil || err.Error() != hubclient.ErrRedirect.Error() || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "%zz") || reached.Load() != 0 {
+			t.Fatalf("location %q hits %d: %v", loc, reached.Load(), err)
+		}
+	}
+	cause := errors.New("dial tcp: user@gateway via https://hub.example: i/o timeout")
+	source := hubSource{client: &hubclient.Client{
+		Config: hubAdapterConfig{url: "http://127.0.0.1:9", token: hubAdapterToken},
+		HTTP:   &http.Client{Transport: wakeTrip{err: cause}},
+	}}
+	_, err = source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+	if errors.Is(err, hubclient.ErrRedirect) || err == nil || !strings.Contains(err.Error(), "user@gateway") || !strings.Contains(err.Error(), "https://hub.example") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("dial error was relabelled: %v", err)
+	}
+}
+
+type wakeTrip struct{ err error }
+
+func (w wakeTrip) RoundTrip(*http.Request) (*http.Response, error) { return nil, w.err }
 
 func TestHubSourceReadRejectsMalformedAndOversizedFrames(t *testing.T) {
 	for name, body := range map[string]string{

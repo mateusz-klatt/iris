@@ -49,9 +49,6 @@ func TestStatusNamesEachFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`not json`))
 	}))
 	defer broken.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
 	cases := []struct {
 		name       string
 		cfg        statusConfig
@@ -61,7 +58,6 @@ func TestStatusNamesEachFailure(t *testing.T) {
 		{"unreadable config", statusConfig{url: broken.URL, err: errors.New("read client.json: bad")}, "config", "client.json"},
 		{"no hub URL", statusConfig{token: "t"}, "config", "no hub URL"},
 		{"cleartext remote hub", statusConfig{url: "http://hub.example", token: "t"}, "config", "refusing cleartext"},
-		{"hub not listening", statusConfig{url: deadURL, token: "t"}, "unreachable", "connection refused"},
 		{"credentials and no token", statusConfig{url: "https://user:s3cret@hub.example/"}, "config", "must not contain credentials"},
 		{"hub error", statusConfig{url: broken.URL, token: "envelope"}, "hub_error", "database is locked"},
 		{"not JSON", statusConfig{url: broken.URL, token: "t"}, "hub_error", "invalid character"},
@@ -103,6 +99,35 @@ func TestStatusNeverShowsCredentialsInTheHubURL(t *testing.T) {
 	})}}).Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
 	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") || len(requested) != 0 {
 		t.Fatalf("request %v error leaked", requested)
+	}
+}
+
+// A hub error body is a diagnostic. Userinfo in it is removed before either
+// status rendering, and a dial error that merely mentions @ or :// stays a
+// transport failure.
+func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"see (https://u:s3cret@x/)."}}`))
+	}))
+	defer srv.Close()
+	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
+	if got.Error == nil || got.Error.Code != "hub_error" || secretFragment(got.Error.Message) || !strings.Contains(got.Error.Message, "see (https://x/).") {
+		t.Fatalf("%+v", got.Error)
+	}
+	opaque := Sanitize("see https:u:s3cret@host")
+	if secretFragment(opaque) || !strings.Contains(opaque, unparsedHubURL) {
+		t.Fatal(opaque)
+	}
+	const cause = "dial tcp: user@gateway via https://hub.example: i/o timeout"
+	dialed := statusReport(context.Background(), statusConfig{url: "http://127.0.0.1:9", token: "t"}, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New(cause)
+	})})
+	if dialed.Error == nil || dialed.Error.Code != "unreachable" || !strings.Contains(dialed.Error.Message, "user@gateway") || !strings.Contains(dialed.Error.Message, "https://hub.example") || !strings.Contains(dialed.Error.Message, "i/o timeout") || strings.Contains(dialed.Error.Message, "does not follow") {
+		t.Fatalf("%+v", dialed.Error)
+	}
+	if Sanitize(".") != "." {
+		t.Fatal(Sanitize("."))
 	}
 }
 

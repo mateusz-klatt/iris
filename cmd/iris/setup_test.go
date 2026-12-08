@@ -733,8 +733,28 @@ func TestSetupRefusesHubURLCredentialsBeforeStoring(t *testing.T) {
 		tokenFile: token,
 	})
 	text = out.String() + errOut.String()
-	if code != 0 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(text, "(hub URL not shown: it does not parse)") {
+	if code != 0 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(text, "(hub URL not shown)") {
 		t.Fatal("setup printed an unparseable environment hub url")
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+		out:  &out,
+		errw: &errOut,
+		getenv: func(key string) string {
+			return map[string]string{"IRIS_HUB_URL": "https:u:s3cret@other"}[key]
+		},
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+		tokenFile: token,
+	})
+	text = out.String() + errOut.String()
+	if code != 0 || strings.Contains(text, "s3cret") || strings.Contains(text, "u:s3cret") || !strings.Contains(text, "(hub URL not shown)") {
+		t.Fatal("setup printed an opaque environment hub url")
 	}
 }
 

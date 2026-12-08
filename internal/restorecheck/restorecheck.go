@@ -352,9 +352,9 @@ func call(ctx context.Context, base, token, method, path string, status int, bod
 	req, _ := http.NewRequestWithContext(ctx, method, base+path, reader) // method and URL are this package's own
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := httpClient.Do(req)
+	res, err := hubclient.NoRedirects(httpClient).Do(req)
 	if err != nil {
-		return err
+		return hubclient.RedirectError(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != status {
@@ -411,7 +411,7 @@ func resets(ctx context.Context, base, token, execution string) bool {
 	url := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?execution_id=" + execution + "&after=1000000000&stream=from-before-the-restore"
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
+	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPClient: hubclient.NoRedirects(httpClient), HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
 	if err != nil {
 		return false
 	}

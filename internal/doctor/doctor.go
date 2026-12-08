@@ -395,7 +395,7 @@ func (r Result) Format() string {
 	} else if r.StoreError != "" {
 		fmt.Fprintf(&b, "stored: no (%s)\n", r.StoreError)
 	}
-	return b.String()
+	return hubclient.Sanitize(b.String())
 }
 
 func checkClient(ctx context.Context, opt Options, c integrate.Client) (row ClientReport) {

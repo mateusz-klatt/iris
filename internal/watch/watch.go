@@ -418,6 +418,9 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	conn, resp, err := websocket.Dial(dial, u.String(), &websocket.DialOptions{HTTPClient: hubclient.NoRedirects(h.HTTP), HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
 	cancel()
+	if errors.Is(err, hubclient.ErrRedirect) {
+		return hubclient.RedirectError(err)
+	}
 	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
 		return &hubclient.Error{Code: "unauthorized", Message: "the hub rejected the watch stream's token"}
 	}

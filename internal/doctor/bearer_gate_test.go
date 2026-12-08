@@ -87,6 +87,7 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 		{name: "https without a host", hubURL: "https://", source: "command line"},
 		{name: "command line credentials", hubURL: "https://user:s3cret@hub.example/", source: "command line"},
 		{name: "unparseable userinfo", hubURL: "https://us%zzer:p@ss w0rd@hub.example/", source: "command line"},
+		{name: "opaque userinfo", hubURL: "https:u:s3cret@host", source: "command line"},
 		{
 			name:   "environment credentials",
 			source: "environment (IRIS_HUB_URL)",
@@ -118,7 +119,7 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 			if secretLeaked(text) || secretLeaked(res.HubDetail) {
 				t.Fatal("the report echoed hub credentials")
 			}
-			if strings.Contains(raw, "us%zz") && !strings.Contains(text, "(hub URL not shown: it does not parse)") {
+			if (strings.Contains(raw, "us%zz") || strings.Contains(raw, "https:u:")) && !strings.Contains(text, "(hub URL not shown)") {
 				t.Fatal("an unparseable hub url was shown")
 			}
 			if res.Stored || res.StoreError != "" {
@@ -424,7 +425,7 @@ func TestHubRequestRedirectOmitsTheLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred.User = url.UserPassword("user", "s3cret")
-	malformed := "https://us%zzer:p@ss w0rd@" + target.Listener.Addr().String() + "/"
+	malformed := "/%zz"
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		loc := cred.String()
 		if r.URL.Path == "/bad" {
@@ -447,8 +448,12 @@ func TestHubRequestRedirectOmitsTheLocation(t *testing.T) {
 		if path == "/cred" && !errors.Is(err, hubclient.ErrRedirect) {
 			t.Fatal(err)
 		}
-		if path == "/bad" && !strings.Contains(err.Error(), "could not be read") {
+		if err.Error() != hubclient.ErrRedirect.Error() || strings.Contains(err.Error(), "%zz") {
 			t.Fatal(err)
 		}
+	}
+	rendered := Result{StoreError: "see https://u:s3cret@x/"}.Format()
+	if secretLeaked(rendered) || !strings.Contains(rendered, "https://x/") {
+		t.Fatal(rendered)
 	}
 }

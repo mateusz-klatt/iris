@@ -927,9 +927,6 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 	if len(*argv) != 0 {
 		t.Fatalf("manager was called: %v", *argv)
 	}
-	if _, err := userServiceWithSettings(settings); !errors.Is(err, errListenAddress) || listenSecret(err.Error()) {
-		t.Fatal(err)
-	}
 	if err := validateListen("127.0.0.1"); !errors.Is(err, errListenAddress) || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatal(err)
 	}
@@ -954,5 +951,40 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 	})
 	if listenSecret(stdout+stderr) || !strings.Contains(stderr, errListenAddress.Error()) || strings.Contains(stderr, "Retry") {
 		t.Fatalf("stdout %q stderr %q", stdout, stderr)
+	}
+}
+
+// Stop, status and uninstall name the installed service. An old listen value
+// that is not an address must not block them. Start still refuses it.
+func TestStopStatusAndUninstallIgnoreAnInvalidSavedListen(t *testing.T) {
+	argv := serviceSandbox(t)
+	const pasted = "https://us%zzer:p@ss w0rd@127.0.0.1:7878/"
+	dir := t.TempDir()
+	settings := serviceSettings{Listen: pasted, TokenFile: filepath.Join(dir, "owner.token"), Database: filepath.Join(dir, "hub.db")}
+	if err := saveServiceSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"stop", "status", "uninstall"} {
+		*argv = nil
+		stdout, stderr := capture(t, func() {
+			if code := runService([]string{verb}); code != 0 {
+				t.Fatalf("%s exit %d", verb, code)
+			}
+		})
+		if listenSecret(stdout+stderr) || len(*argv) == 0 {
+			t.Fatalf("%s argv %v stdout %q stderr %q", verb, *argv, stdout, stderr)
+		}
+	}
+	if err := saveServiceSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	*argv = nil
+	stdout, stderr := capture(t, func() {
+		if code := runService([]string{"start"}); code != 1 {
+			t.Fatalf("start exit %d", code)
+		}
+	})
+	if listenSecret(stdout+stderr) || len(*argv) != 0 || !strings.Contains(stderr, errListenAddress.Error()) {
+		t.Fatalf("start argv %v stdout %q stderr %q", *argv, stdout, stderr)
 	}
 }

@@ -379,7 +379,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	}
 	res, err := Exchange(c.HTTP, req)
 	if err != nil {
-		return err
+		return RedirectError(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	// One byte past the limit is read, so a response that does not fit is told apart from one
@@ -443,53 +443,68 @@ var ErrNoExecution = errors.New("hub returned no execution id")
 var ErrNoAction = errors.New("hub returned no action")
 
 // ErrRedirect is a hub answer that tried to send the request elsewhere.
-var ErrRedirect = errors.New("the hub answered with a redirect, which Iris does not follow: set the hub URL to the final address")
+// Its text is fixed. A client error that wraps it also quotes the request URL
+// or the Location, so callers render ErrRedirect itself via RedirectError.
+var ErrRedirect = errors.New("hub answered with a redirect; Iris does not follow redirects")
+
+// stopRedirects turns a 3xx into ErrRedirect before net/http reads Location.
+// A malformed Location is quoted by the client before CheckRedirect runs, so
+// the status is the boundary, not the header text.
+type stopRedirects struct{ base http.RoundTripper }
+
+func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := s.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < 300 || res.StatusCode >= 400 {
+		return res, nil
+	}
+	if res.Body != nil {
+		_ = res.Body.Close()
+	}
+	return nil, ErrRedirect
+}
 
 // NoRedirects returns a copy of hc, or of the default client, that refuses every
 // redirect. Every hub request carries the bearer token, and Go keeps that header
 // across a redirect to the same host, including one from https to http, so only
 // the first URL is ever validated (ValidateURL). The hub never redirects an API
-// call, so refusing all of them costs nothing.
+// call, so refusing all of them costs nothing. CheckRedirect is the same refusal
+// if a transport returns the 3xx anyway.
 func NoRedirects(hc *http.Client) *http.Client {
 	if hc == nil {
 		hc = defaultClient
 	}
 	refusing := *hc
+	base := refusing.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if _, wrapped := base.(stopRedirects); !wrapped {
+		base = stopRedirects{base: base}
+	}
+	refusing.Transport = base
 	refusing.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrRedirect }
 	return &refusing
 }
 
-// Exchange sends req through a client that refuses redirects. Go's client copies
-// the request URL, and a Location, into the error it returns. The error handed
-// back names the operation and a reason, and neither of those URLs.
+// RedirectError returns ErrRedirect when err is that refusal, and err otherwise.
+// It does not include err's text: Go copies a Location into the client error.
+func RedirectError(err error) error {
+	if errors.Is(err, ErrRedirect) {
+		return ErrRedirect
+	}
+	return err
+}
+
+// Exchange sends req through a client that refuses redirects.
 func Exchange(hc *http.Client, req *http.Request) (*http.Response, error) {
 	res, err := NoRedirects(hc).Do(req)
 	if err != nil {
-		return nil, safeHTTPError(err)
+		return nil, RedirectError(err)
 	}
 	return res, nil
-}
-
-// safeHTTPError drops the URL from a client error. A redirect is the fixed
-// refusal. An error that quotes a URL, which a malformed Location does before
-// the redirect policy runs, becomes a fixed reason.
-func safeHTTPError(err error) error {
-	var uerr *url.Error
-	if !errors.As(err, &uerr) {
-		return err
-	}
-	cause := uerr.Err
-	if errors.Is(cause, ErrRedirect) {
-		cause = ErrRedirect
-	} else if cause != nil && errorQuotesURL(cause) {
-		cause = errors.New("the hub's redirect could not be read")
-	}
-	return &url.Error{Op: uerr.Op, Err: cause}
-}
-
-func errorQuotesURL(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "://") || strings.Contains(msg, "@")
 }
 
 // ValidateURL accepts https, and http only for the literal hosts 127.0.0.1 and ::1.
@@ -500,6 +515,10 @@ func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		// The parse error quotes the input, including a bad escape in the userinfo.
+		return errors.New("hub url is not valid")
+	}
+	// https:user:password@host has no authority: the credentials sit in Opaque and User is nil.
+	if u.Opaque != "" {
 		return errors.New("hub url is not valid")
 	}
 	if u.User != nil {

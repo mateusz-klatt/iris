@@ -328,9 +328,12 @@ is still one object on stdout. The codes are:
   that is not a status document.
 
 The token is never printed. A hub URL that contains a user name or password is refused, so it is
-not requested. When that URL parses, the address in the report has the credentials removed. When
-it does not parse, the report omits it. The error names the problem and does not quote the URL.
-A redirect is not followed, and its Location is not included in the error.
+not requested. When that URL parses and has an authority, the address in the report has the
+credentials removed. When it does not parse, or has no authority, the report shows a fixed note
+instead of the URL. The error names the problem and does not quote the URL. A redirect is not
+followed, and the error does not include the Location. A message Iris renders from the hub or
+the transport has userinfo removed from URL tokens. What this cannot do: Iris does not control
+what a proxy logs.
 
 `client.json` beside `hub.token` also holds the optional `session_succession` boolean, which defaults
 to `false`. `iris setup` leaves that key untouched unless told to change it, reading the current

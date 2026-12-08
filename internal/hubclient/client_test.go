@@ -49,6 +49,13 @@ func TestValidateURLRejectsCredentials(t *testing.T) {
 	if got := RedactURL(broken); got != unparsedHubURL || secretFragment(got) {
 		t.Fatal("redaction left credentials in an unparsable hub url")
 	}
+	opaque := "https:u:s3cret@host"
+	if err := ValidateURL(opaque); err == nil || err.Error() != "hub url is not valid" || secretFragment(err.Error()) {
+		t.Fatal("an opaque hub url was accepted or quoted")
+	}
+	if got := RedactURL(opaque); got != unparsedHubURL || secretFragment(got) {
+		t.Fatalf("opaque url displayed as %q", got)
+	}
 }
 
 func secretFragment(text string) bool {

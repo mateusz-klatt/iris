@@ -226,8 +226,15 @@ func TestDoctorOutputOmitsHubURLCredentials(t *testing.T) {
 	errOut.Reset()
 	code = runDoctorIO(context.Background(), []string{"--hub-url", "https://us%zzer:p@ss w0rd@hub.example/"}, strings.NewReader(""), &out, &errOut, never)
 	text = out.String() + errOut.String()
-	if code != 1 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(out.String(), "(hub URL not shown: it does not parse)") {
+	if code != 1 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || !strings.Contains(out.String(), "(hub URL not shown)") {
 		t.Fatal("doctor printed an unparseable hub url")
+	}
+	out.Reset()
+	errOut.Reset()
+	code = runDoctorIO(context.Background(), []string{"--hub-url", "https:u:s3cret@host"}, strings.NewReader(""), &out, &errOut, never)
+	text = out.String() + errOut.String()
+	if code != 1 || strings.Contains(text, "s3cret") || strings.Contains(text, "u:s3cret") || !strings.Contains(out.String(), "(hub URL not shown)") {
+		t.Fatal("doctor printed an opaque hub url")
 	}
 }
 
