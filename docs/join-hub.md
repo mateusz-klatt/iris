@@ -318,7 +318,7 @@ hub's document as `key: value` lines. `iris status --json` prints one object:
 is still one object on stdout. The codes are:
 
 - `config`: the client configuration could not be read, names no hub, or names a hub Iris refuses,
-  such as cleartext HTTP to another machine.
+  such as cleartext HTTP to another machine, or a URL that contains a user name or password.
 - `no_token`: no token is configured, and without one the hub says only that it is up.
 - `unreachable`: the request got no answer within 10 seconds.
 - `token_rejected`: the hub answered without `stream`. A hub answers a wrong token with
@@ -327,8 +327,9 @@ is still one object on stdout. The codes are:
 - `hub_error`: the hub, or a proxy in front of it, answered with an error status, or with something
   that is not a status document.
 
-The token is never printed. A user name or password written into the hub URL is removed from `hub`
-and from every message.
+The token is never printed. A hub URL that contains a user name or password is refused, so it is
+not requested. The address in the report has those credentials removed, and the error does not
+include them.
 
 `client.json` beside `hub.token` also holds the optional `session_succession` boolean, which defaults
 to `false`. `iris setup` leaves that key untouched unless told to change it, reading the current

@@ -75,21 +75,30 @@ func TestStatusNamesEachFailure(t *testing.T) {
 	}
 }
 
-// Credentials written into the hub URL appear neither in the report's hub nor in an error
-// message that quotes the URL.
+// Credentials written into the hub URL are refused before a request. They appear neither in the
+// report's hub nor in the error, which names the problem and the host.
 func TestStatusNeverShowsCredentialsInTheHubURL(t *testing.T) {
-	dead := httptest.NewServer(http.NotFoundHandler())
-	host := strings.TrimPrefix(dead.URL, "http://")
-	dead.Close()
-	got := Status(context.Background(), statusConfig{url: "http://user:secret@" + host + "/", token: "t"})
-	if got.Hub != "http://"+host+"/" || got.Error == nil || got.Error.Code != "unreachable" {
-		t.Fatalf("%+v %+v", got, got.Error)
+	const secretURL = "https://user:s3cret@hub.example/"
+	var requested []string
+	got := Status(context.Background(), statusConfig{url: secretURL, token: "t"})
+	if got.Hub != "https://hub.example/" || got.Error == nil || got.Error.Code != "config" {
+		t.Fatalf("hub %q code %v", got.Hub, got.Error)
 	}
-	if strings.Contains(got.Error.Message, "secret") || strings.Contains(got.Error.Message, "user") || !strings.Contains(got.Error.Message, host) {
-		t.Fatalf("message: %s", got.Error.Message)
+	if strings.Contains(got.Error.Message, "s3cret") || strings.Contains(got.Error.Message, "user:") || !strings.Contains(got.Error.Message, "hub.example") {
+		t.Fatalf("message leaked or omitted the host")
 	}
-	if redact("://bad") != "://bad" {
+	if RedactURL("://bad") != "://bad" {
 		t.Fatal("an unparsable URL was changed")
+	}
+	if scrub(`Get "https://user:s3cret@hub.example/v1/status": refused`) != `Get "https://hub.example/v1/status": refused` {
+		t.Fatal("a quoted userinfo survived")
+	}
+	err := (&Client{Config: statusConfig{url: secretURL, token: "t"}, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		return nil, errors.New("sent")
+	})}}).Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") || len(requested) != 0 {
+		t.Fatalf("request %v error leaked", requested)
 	}
 }
 

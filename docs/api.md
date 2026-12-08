@@ -806,7 +806,10 @@ occurs. Ticket expiry cannot limit that socket's lifetime.
 Each accepts an optional `execution` handle (D6).
 
 `--hub-url` and `--token-file` behave like `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`, taking precedence
-over those environment variables and `client.json` (`Source` is `flag (--hub-url)`). Use them when
+over those environment variables and `client.json` (`Source` is `flag (--hub-url)`). A hub URL
+must not carry credentials. Clients refuse a user name or password in it before a request, and
+they do not print or store that userinfo. The refusal names the problem and at most the host.
+Use them when
 a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and
 needs a non-default hub or token. What these flags cannot do: they configure only that `iris mcp`
 process; hooks, `iris watch`, and other processes still read `IRIS_HUB_URL`, `IRIS_TOKEN_FILE`, or

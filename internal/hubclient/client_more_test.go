@@ -113,6 +113,21 @@ func TestValidateURLRejectsABlankHTTPSHost(t *testing.T) {
 	}
 }
 
+func TestWriteConfigRefusesCredentialsBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	const secretURL = "https://user:s3cret@hub.example/"
+	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
+		err := write(path, FileConfig{Hub: secretURL, TokenFile: "hub.token"})
+		if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
+			t.Fatal("credentials were stored or echoed")
+		}
+		if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatal("config was written", statErr)
+		}
+	}
+}
+
 func TestLoadAndWriteConfigFailures(t *testing.T) {
 	dir := t.TempDir()
 	token := filepath.Join(dir, "hub.token")

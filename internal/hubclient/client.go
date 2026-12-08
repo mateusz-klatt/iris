@@ -460,11 +460,24 @@ func NoRedirects(hc *http.Client) *http.Client {
 }
 
 // ValidateURL accepts https, and http only for the literal hosts 127.0.0.1 and ::1.
-// localhost is refused: it is not literally loopback.
+// localhost is refused: it is not literally loopback. A user name or password in the
+// URL is refused. The error names that problem and at most the host: the input is not
+// quoted, because a parse failure would otherwise repeat the credentials.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("hub url: %w", err)
+		reason := "not valid"
+		var parsed *url.Error
+		if errors.As(err, &parsed) && parsed.Err != nil {
+			reason = parsed.Err.Error()
+		}
+		return fmt.Errorf("hub url is not valid: %s", reason)
+	}
+	if u.User != nil {
+		if host := u.Hostname(); host != "" {
+			return fmt.Errorf("hub url must not contain credentials (host %s)", host)
+		}
+		return errors.New("hub url must not contain credentials")
 	}
 	switch u.Scheme {
 	case "https":

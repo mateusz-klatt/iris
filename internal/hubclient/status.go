@@ -32,7 +32,7 @@ type StatusReport struct {
 // report, and neither are credentials written into the hub URL.
 func Status(ctx context.Context, cfg Config) StatusReport {
 	hub := cfg.HubURL()
-	report := StatusReport{Hub: redact(hub)}
+	report := StatusReport{Hub: RedactURL(hub)}
 	doc, failure := status(ctx, cfg, hub)
 	if failure != nil {
 		failure.Message = scrub(failure.Message)
@@ -72,9 +72,14 @@ func status(ctx context.Context, cfg Config, hub string) (map[string]any, *Statu
 	return doc, nil
 }
 
-// redact removes the user name and password from a hub URL.
-func redact(hub string) string {
-	if u, err := url.Parse(hub); err == nil && u.User != nil {
+// RedactURL returns hub with any user name and password removed. A value that is not a
+// URL has the same userinfo pattern removed, and nothing else.
+func RedactURL(hub string) string {
+	u, err := url.Parse(hub)
+	if err != nil {
+		return scrub(hub)
+	}
+	if u.User != nil {
 		u.User = nil
 		return u.String()
 	}

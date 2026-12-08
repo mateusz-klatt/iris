@@ -126,7 +126,7 @@ func setup(args []string, env setupEnv) int {
 	listen, local := loopbackListen(hubURL)
 	var localService setupServicePlan
 	var serviceCommand string
-	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubURL)
+	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubclient.RedactURL(hubURL))
 	if local {
 		settings, err := setupServiceSettings(listen, tokenFile, "")
 		if err != nil {
@@ -150,7 +150,7 @@ func setup(args []string, env setupEnv) int {
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
-		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
+		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", hubclient.RedactURL(override), hubclient.RedactURL(hubURL))
 	}
 	if !local && tokenMissing(tokenFile) {
 		_, _ = fmt.Fprintf(env.out, "Place the hub bearer token in %s (setup cannot fetch it).\n", tokenFile)

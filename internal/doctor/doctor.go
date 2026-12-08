@@ -302,7 +302,7 @@ func (r Result) ExitCode() int {
 func (r Result) Format() string {
 	var b strings.Builder
 	if r.HubURL != "" {
-		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", r.HubURL, r.HubSource)
+		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
 	}
 	state := "unreachable"
 	if r.HubUp {
@@ -953,7 +953,8 @@ type hubProbe struct {
 // doctor attaches one: the scope probe, the stored report, last-hook times
 // and the case warning. The target must pass
 // hubclient.ValidateURL first, the same rule as the probe (https, or http only
-// for the literal hosts 127.0.0.1 and ::1). Anything else is refused before
+// for the literal hosts 127.0.0.1 and ::1, and never a URL that carries
+// credentials). Anything else is refused before
 // the header is set and before the client runs. The check cannot see a
 // redirect a transport might apply later; NoRedirects refuses every redirect.
 // It cannot catch a bearer attached anywhere else, and a refusal does not

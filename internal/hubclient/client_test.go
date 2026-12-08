@@ -28,6 +28,29 @@ func TestValidateURL(t *testing.T) {
 	}
 }
 
+// A hub URL that carries credentials is refused. The error names the problem and at most the
+// host, including when the URL does not parse.
+func TestValidateURLRejectsCredentials(t *testing.T) {
+	withHost := ValidateURL("https://user:s3cret@hub.example/")
+	if withHost == nil || withHost.Error() != "hub url must not contain credentials (host hub.example)" {
+		t.Fatal("credentials with a host were accepted or the error quoted them")
+	}
+	if err := ValidateURL("http://user:s3cret@127.0.0.1:7878/"); err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
+		t.Fatal("loopback http did not refuse credentials")
+	}
+	if err := ValidateURL("https://user:s3cret@"); err == nil || err.Error() != "hub url must not contain credentials" {
+		t.Fatal("credentials without a host were accepted or the error quoted them")
+	}
+	broken := "https://user:s3cret@hub.example/%zz"
+	err := ValidateURL(broken)
+	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") || !strings.Contains(err.Error(), "not valid") {
+		t.Fatal("a malformed hub url echoed its credentials")
+	}
+	if got := RedactURL(broken); strings.Contains(got, "s3cret") || strings.Contains(got, "user:") {
+		t.Fatal("redaction left credentials in an unparsable hub url")
+	}
+}
+
 func TestEnvConfig(t *testing.T) {
 	cfg := EnvConfig{Getenv: func(k string) string {
 		switch k {

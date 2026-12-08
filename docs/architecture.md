@@ -34,7 +34,9 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A remote hub therefore means TLS or an SSH tunnel. The database
+address without a certificate. A remote hub therefore means TLS or an SSH tunnel. A hub URL
+must not carry a user name or password. Iris refuses one: the error names that problem and at
+most the host, and those credentials are not printed, stored or sent. The database
 stays on a local disk of the hub, never a network or `drvfs` mount, because WAL does not work
 across those.
 

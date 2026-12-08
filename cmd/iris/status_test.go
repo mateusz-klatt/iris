@@ -94,6 +94,17 @@ func TestStatusFailureInBothModes(t *testing.T) {
 	}
 }
 
+func TestStatusOutputOmitsHubURLCredentials(t *testing.T) {
+	cfg := statusConfig{url: "https://user:s3cret@hub.example/", token: "t"}
+	for _, args := range [][]string{nil, {"--json"}} {
+		code, out, errOut := statusRun(t, cfg, args...)
+		text := out + errOut
+		if code != 1 || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(text, "hub.example") {
+			t.Fatalf("status printed hub credentials: exit %d", code)
+		}
+	}
+}
+
 func TestStatusUsage(t *testing.T) {
 	if code, _, errOut := statusRun(t, statusConfig{}, "extra"); code != 2 || !strings.Contains(errOut, "usage: iris status") {
 		t.Fatal(code, errOut)

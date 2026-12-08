@@ -621,6 +621,84 @@ func TestSetupClientsStillRefuseAnUnknownName(t *testing.T) {
 	}
 }
 
+func TestSetupRefusesHubURLCredentialsBeforeStoring(t *testing.T) {
+	const secretURL = "https://user:s3cret@hub.example/"
+	home := t.TempDir()
+	token := filepath.Join(home, "hub.token")
+	configPath := filepath.Join(home, "client.json")
+	var out, errOut bytes.Buffer
+	code := setup([]string{"--yes", "--hub-url", secretURL}, setupEnv{
+		out:  &out,
+		errw: &errOut,
+		getenv: func(string) string {
+			return ""
+		},
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			t.Fatal("doctor ran")
+			return doctor.Result{}, nil
+		},
+		tokenFile: token,
+	})
+	text := out.String() + errOut.String()
+	if code != 2 || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(errOut.String(), "must not contain credentials") {
+		t.Fatal("setup printed hub credentials or stored them")
+	}
+	if _, err := os.Stat(configPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("setup wrote client.json", err)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = setup([]string{"--yes"}, setupEnv{
+		out:    &out,
+		errw:   &errOut,
+		getenv: func(key string) string { return map[string]string{"IRIS_HUB_URL": secretURL}[key] },
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			t.Fatal("doctor ran")
+			return doctor.Result{}, nil
+		},
+		tokenFile: token,
+	})
+	text = out.String() + errOut.String()
+	if code != 2 || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") {
+		t.Fatal("setup printed credentials from the environment")
+	}
+	if _, err := os.Stat(configPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("setup wrote client.json from the environment", err)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+		out:  &out,
+		errw: &errOut,
+		getenv: func(key string) string {
+			return map[string]string{"IRIS_HUB_URL": "https://user:s3cret@other.example/"}[key]
+		},
+		layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+		tokenFile: token,
+	})
+	text = out.String() + errOut.String()
+	stored, readErr := os.ReadFile(configPath)
+	if code != 0 || readErr != nil || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || strings.Contains(string(stored), "s3cret") || strings.Contains(string(stored), "user:") {
+		t.Fatal("setup stored or printed the environment credentials")
+	}
+	if !strings.Contains(text, "https://other.example") {
+		t.Fatal("setup dropped the override host")
+	}
+	if !strings.Contains(string(stored), "https://hub.example") {
+		t.Fatal("setup did not store the flag hub")
+	}
+}
+
 func TestSetupWarnsWhenTheEnvironmentOverridesTheChosenHub(t *testing.T) {
 	vars := map[string]string{"IRIS_HUB_URL": "https://other.example"}
 	text, _ := declinedSetup(t, []string{"--hub-url", hubclient.DefaultHubURL}, nil, vars)

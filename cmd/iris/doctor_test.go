@@ -211,6 +211,19 @@ func TestLiveStageAsksBeforeSpending(t *testing.T) {
 	}
 }
 
+func TestDoctorOutputOmitsHubURLCredentials(t *testing.T) {
+	var out, errOut bytes.Buffer
+	never := func(context.Context, doctor.LiveOptions, doctor.LivePlan) doctor.LiveResult {
+		t.Fatal("live ran")
+		return doctor.LiveResult{}
+	}
+	code := runDoctorIO(context.Background(), []string{"--hub-url", "https://user:s3cret@hub.example/"}, strings.NewReader(""), &out, &errOut, never)
+	text := out.String() + errOut.String()
+	if code != 1 || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(out.String(), "https://hub.example/") {
+		t.Fatal("doctor printed hub credentials or accepted the url")
+	}
+}
+
 func TestDoctorWithoutLiveNeverOffersToSpend(t *testing.T) {
 	var out, errOut bytes.Buffer
 	never := func(context.Context, doctor.LiveOptions, doctor.LivePlan) doctor.LiveResult {

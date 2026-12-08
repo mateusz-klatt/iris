@@ -80,6 +80,17 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 		{name: "localhost is not literal loopback", hubURL: "http://localhost:9", source: "command line"},
 		{name: "unsupported scheme", hubURL: "ftp://hub.example", source: "command line"},
 		{name: "https without a host", hubURL: "https://", source: "command line"},
+		{name: "command line credentials", hubURL: "https://user:s3cret@hub.example/", source: "command line"},
+		{
+			name:   "environment credentials",
+			source: "environment (IRIS_HUB_URL)",
+			getenv: func(key string) string {
+				if key == "IRIS_HUB_URL" {
+					return "https://user:s3cret@hub.example/"
+				}
+				return ""
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := tc.hubURL
@@ -94,13 +105,52 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 			if res.HubUp || res.TokenOK || res.ExitCode() != 1 || res.HubSource != tc.source || res.HubDetail != want.Error() {
 				t.Fatalf("source=%s detail=%s up=%v token=%v exit=%d", res.HubSource, res.HubDetail, res.HubUp, res.TokenOK, res.ExitCode())
 			}
-			if !strings.Contains(res.Format(), "hub: unreachable ("+want.Error()+")") {
-				t.Fatal(res.Format())
+			text := res.Format()
+			if !strings.Contains(text, "hub: unreachable ("+want.Error()+")") {
+				t.Fatal("report omitted the refusal")
+			}
+			if strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || strings.Contains(res.HubDetail, "s3cret") || strings.Contains(res.HubDetail, "user:") {
+				t.Fatal("the report echoed hub credentials")
 			}
 			if res.Stored || res.StoreError != "" {
 				t.Fatalf("stored=%v %s", res.Stored, res.StoreError)
 			}
 		})
+	}
+}
+
+// A hub URL stored in client.json is reported without its credentials and is not requested.
+func TestDoctorFileHubURLWithCredentialsIsNotPrintedOrSent(t *testing.T) {
+	layout := emptyLayout(t)
+	token := filepath.Join(layout.Home, "hub.token")
+	layout.Getenv = func(key string) string {
+		if key == "IRIS_TOKEN_FILE" {
+			return token
+		}
+		return ""
+	}
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(layout.Home, "client.json")
+	original := []byte(`{"hub_url":"https://user:s3cret@hub.example/"}`)
+	if err := os.WriteFile(configPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), Options{Layout: layout, Dir: gitRepoFolding(t, "false"), HTTP: trapHub(t), Host: "this-host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := res.Format()
+	if res.HubSource != "file ("+configPath+")" || res.HubUp || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || strings.Contains(res.HubDetail, "s3cret") || strings.Contains(res.HubDetail, "user:") {
+		t.Fatal("a configured hub url was sent or echoed")
+	}
+	if !strings.Contains(text, "https://hub.example/") || !strings.Contains(text, "must not contain credentials") {
+		t.Fatal("the report omitted the host or the refusal")
+	}
+	stored, err := os.ReadFile(configPath)
+	if err != nil || string(stored) != string(original) {
+		t.Fatal("doctor rewrote client.json")
 	}
 }
 
