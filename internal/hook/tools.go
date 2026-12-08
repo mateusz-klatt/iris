@@ -21,6 +21,12 @@ func classifyTool(client Client, name string, mcp bool) (ToolClass, bool) {
 	}
 	// Capture-backed aliases apply only to their own client. Elsewhere they stay unknown so doctor
 	// still reports a custom tool or client drift.
+	// Claude Code 2.1.339 and Codex 0.174.0 captures show these tools carrying questions
+	// and answer options without writing to the workspace.
+	if (client == ClientClaude && low == "askuserquestion") ||
+		(client == ClientCodex && low == "request_user_input_async") {
+		return ClassOther, false
+	}
 	if client == ClientAntigravity {
 		switch low {
 		// Antigravity 1.5.16's call_mcp_tool is its generic MCP dispatcher: the capture in

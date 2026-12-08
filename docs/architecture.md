@@ -67,6 +67,18 @@ docs, so the captured fixtures in `internal/hook/testdata/` are the contract. Ad
 only a session id and tolerate everything else. Unknown tools pass through, and the hook
 reports their names so that `iris doctor` can show drift after a client update.
 
+Claude Code's `AskUserQuestion` and Codex's `request_user_input_async` carry questions and answer
+options. The hook allows them without calling the hub or recording an unknown tool. Each name is
+known only to the adapter for the client that produced its capture.
+
+- Claude Code 2.1.339 ran `claude -p` with Haiku and a scratch MCP permission host to make
+  `AskUserQuestion` available. The project-scoped hook saved `PreToolUse` and deferred the question,
+  so there was no `PostToolUse` event.
+- Codex CLI 0.174.0 ran `codex exec` with GPT-6 Luna and
+  `tools.experimental_request_user_input.enabled=true`. The project-scoped hooks captured
+  `PreToolUse` and `PostToolUse`. The tool response was an acknowledgement that Codex accepted the
+  question for delivery.
+
 Hard rules for `iris hook`, because failure semantics differ between clients:
 
 | Client | Hook exits 1 | Timeout | Measured deny |
@@ -1950,8 +1962,7 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 - The guard's refusal names a claim's holder, but not the holder's branch or worktree, so the
   person in another checkout cannot tell where to ask. Same owner as the item above.
 - Codex's built-in clock, collaboration and web tools are classified by the names iris hook
-  logged as unknown on a real host. No payload capture backs those names yet. Codex runs a new
-  hook only after a person trusts it in `/hooks`, so the capture waits for one. Claude Code's
+  logged as unknown on a real host. No payload capture backs those names yet. Claude Code's
   Monitor, TaskStop and ScheduleWakeup are backed by captures from 2.1.319 on Windows; Agent,
   PushNotification and SendUserFile are backed by captures from 2.1.331 on Linux/WSL. CronCreate
   and CronDelete also have 2.1.331 captures, but they remain unknown because durable jobs write
