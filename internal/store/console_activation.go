@@ -50,7 +50,7 @@ func (s *Store) RecordConsoleActivationPrepared(ctx context.Context, accountID s
 // PrepareConsoleActivation is a trusted owner setup primitive. The hub must
 // authenticate the owner and verify before's password outside the store lock
 // before calling it. This transaction rechecks the verified snapshot and enabled
-// operator role, clears every console session, and records verification.
+// operator role, clears every console session and connector grant, and records verification.
 // The audit record does not claim that subsequent key creation or activation
 // succeeded. No browser session is issued and account credentials never escape
 // through its result, including when a read, write or commit fails.
@@ -69,6 +69,10 @@ func (s *Store) PrepareConsoleActivation(ctx context.Context, before ConsoleAcco
 			return fail("unauthorized", "enabled console operator required")
 		}
 		if _, err = t.exec("DELETE FROM ConsoleSession"); err != nil {
+			return err
+		}
+		// Every connector was approved through the browser authority this resets (ADR 045).
+		if err = t.revokeConnectorGrants("1=1"); err != nil {
 			return err
 		}
 		if err = t.consoleOwnerAction(account.ID, "activation_verified"); err != nil {

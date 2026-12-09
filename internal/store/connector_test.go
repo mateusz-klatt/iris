@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -249,18 +250,43 @@ func TestConnectorPendingRequestsExpireAndAreBounded(t *testing.T) {
 	consoleError(t, err, "not_found")
 	_, err = f.s.ApproveConnectorRequest(t.Context(), f.person, first)
 	consoleError(t, err, "not_found")
+	// A full client refuses the next request and keeps every pending one, so a flood cannot
+	// push out the request a person is about to approve.
 	var requests []string
-	for range MaxConnectorRequests + 1 {
+	for range MaxConnectorRequests {
 		f.clock.advance(time.Millisecond)
 		requests = append(requests, f.request(t, "iris.read", 1))
 	}
+	_, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 1))
+	consoleError(t, err, "temporarily_unavailable")
 	if connectorRows(t, f.s, "ConnectorRequest") != MaxConnectorRequests {
 		t.Fatalf("pending requests were not bounded: %d", connectorRows(t, f.s, "ConnectorRequest"))
 	}
-	_, err = f.s.ConnectorConsentRequest(t.Context(), f.person, requests[0])
-	consoleError(t, err, "not_found")
-	if _, err = f.s.ConnectorConsentRequest(t.Context(), f.person, requests[MaxConnectorRequests]); err != nil {
+	if _, err = f.s.ConnectorConsentRequest(t.Context(), f.person, requests[0]); err != nil {
+		t.Fatal("the oldest pending request was dropped", err)
+	}
+	// Another client has its own bound.
+	other, _, err := f.s.AddConnectorClient(t.Context(), "Other", []string{connectorTestRedirect}, "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	in := f.authorization("iris.read", 1)
+	in.ClientID = other.ID
+	if _, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in); err != nil {
+		t.Fatal("one client's flood blocked another", err)
+	}
+	// Deciding a request frees its place.
+	if _, err = f.s.DenyConnectorRequest(t.Context(), f.person, requests[0]); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "iris.read", 1)
+	_, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 1))
+	consoleError(t, err, "temporarily_unavailable")
+	// Expired requests are purged before the bound is checked.
+	f.clock.advance(ConnectorRequestLifetime)
+	f.request(t, "iris.read", 1)
+	if connectorRows(t, f.s, "ConnectorRequest") != 1 {
+		t.Fatalf("expired requests remain: %d", connectorRows(t, f.s, "ConnectorRequest"))
 	}
 }
 
@@ -321,7 +347,7 @@ func TestConnectorCodeExchangeIssuesTokensOnce(t *testing.T) {
 	consoleError(t, err, "invalid_grant")
 }
 
-func TestConnectorCodeExchangeRefusalsSpendTheCode(t *testing.T) {
+func TestConnectorCodeExchangeRefusalsRevokeTheGrant(t *testing.T) {
 	f := newConnectorFixture(t)
 	for _, tc := range []struct {
 		code   string
@@ -337,12 +363,12 @@ func TestConnectorCodeExchangeRefusalsSpendTheCode(t *testing.T) {
 		tc.change(&bad)
 		_, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, bad)
 		consoleError(t, err, tc.code)
-		// The code is spent, so even the right exchange now revokes the grant.
+		// The refusal revokes the grant at once, so nothing lingers and the code is unknown.
+		if connectorRows(t, f.s, "ConnectorGrant") != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 {
+			t.Fatal("a refused exchange left its grant")
+		}
 		_, err = f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
 		consoleError(t, err, "invalid_grant")
-		if connectorRows(t, f.s, "ConnectorGrant") != 0 {
-			t.Fatal("a refused exchange left a usable grant")
-		}
 	}
 	exchange := f.code(t, "iris.read", 1)
 	f.clock.advance(ConnectorCodeLifetime - time.Millisecond)
@@ -544,8 +570,18 @@ func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	if err != nil || sent["sender_account_id"] != f.account.ID {
 		t.Fatalf("send %v, %v", sent, err)
 	}
+	// A read-only connector opens the thread it is shown, with its message and author.
+	thread, err := f.s.CallAuthorized(t.Context(), reader, "ui_thread", Request{Key: sent["thread_id"].(string), RepositoryID: f.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if messages, _ := thread["messages"].([]map[string]any); len(messages) != 1 || messages[0]["body"] != "from the person" || messages[0]["sender_account_id"] != f.account.ID {
+		t.Fatalf("thread %v", thread)
+	}
 	// The account's own repository grants still decide what a connector can reach.
 	_, err = f.s.CallAuthorized(t.Context(), reader, "ui_threads", Request{RepositoryID: "rp_unknown"})
+	consoleError(t, err, "not_found")
+	_, err = f.s.CallAuthorized(t.Context(), reader, "ui_thread", Request{Key: sent["thread_id"].(string), RepositoryID: "rp_unknown"})
 	consoleError(t, err, "not_found")
 	for _, p := range []Principal{
 		{Kind: ConnectorPrincipal},
@@ -866,5 +902,242 @@ func TestConnectorReuseRevocationIsAtomic(t *testing.T) {
 				t.Fatal("reuse did not revoke exactly its own grant")
 			}
 		})
+	}
+}
+
+// tokensFor has the person p signs in as approve a new request, and redeems its code.
+func (f *connectorFixture) tokensFor(t *testing.T, p Principal, scope string, n byte) ConnectorTokens {
+	t.Helper()
+	approved, err := f.s.ApproveConnectorRequest(t.Context(), p, f.request(t, scope, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, _ := pkcePair(n)
+	tokens, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: connectorTestResource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens
+}
+
+func (f *connectorFixture) revoked(t *testing.T, tokens ConnectorTokens) {
+	t.Helper()
+	_, err := f.s.AuthenticateConnectorToken(t.Context(), tokens.AccessToken)
+	consoleError(t, err, "unauthorized")
+	_, err = f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(tokens.RefreshToken))
+	consoleError(t, err, "invalid_grant")
+}
+
+func (f *connectorFixture) current(t *testing.T) ConsoleAccount {
+	t.Helper()
+	account, err := f.s.GetConsoleAccount(t.Context(), f.account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return account
+}
+
+// A new password, an owner recovery and an owner activation each end what the old browser
+// authority approved, in the same transaction that ends its sessions.
+func TestPasswordChangeRecoveryAndActivationRevokeConnectors(t *testing.T) {
+	f := newConnectorFixture(t)
+	other := newSessionAccount(t, f.s, "other person", "member")
+	otherTokens := f.tokensFor(t, issueTestSession(t, f.s, other, 2), "iris.read offline_access", 2)
+	otherAlive := func(when string) {
+		t.Helper()
+		if _, err := f.s.AuthenticateConnectorToken(t.Context(), otherTokens.AccessToken); err != nil {
+			t.Fatalf("%s revoked another account's grant: %v", when, err)
+		}
+	}
+
+	tokens := f.tokens(t, "iris.read offline_access", 1)
+	if err := f.s.ChangeConsolePassword(t.Context(), f.person, f.current(t), consoleOtherArgonTestHash); err != nil {
+		t.Fatal(err)
+	}
+	f.revoked(t, tokens)
+	otherAlive("a password change")
+
+	f.person = issueTestSession(t, f.s, f.current(t), 3)
+	tokens = f.tokens(t, "iris.read offline_access", 4)
+	if _, err := f.s.RecoverConsoleOperator(t.Context(), f.current(t), consoleArgonTestHash); err != nil {
+		t.Fatal(err)
+	}
+	f.revoked(t, tokens)
+	otherAlive("an owner recovery")
+
+	// The recovered account is an enabled operator, so the owner can activate the console with it.
+	f.person = issueTestSession(t, f.s, f.current(t), 5)
+	tokens = f.tokens(t, "iris.read offline_access", 6)
+	if _, err := f.s.PrepareConsoleActivation(t.Context(), f.current(t)); err != nil {
+		t.Fatal(err)
+	}
+	f.revoked(t, tokens)
+	f.revoked(t, otherTokens)
+	if connectorRows(t, f.s, "ConnectorGrant") != 0 || connectorRows(t, f.s, "ConnectorClient") != 1 {
+		t.Fatal("activation kept a grant or removed a client")
+	}
+}
+
+// Code reuse, refresh-token reuse and an RFC 7009 revocation each leave one audit record of
+// the account the grant acted as. The record holds no credential: only the action's name.
+func TestConnectorReuseAndRevocationAreAudited(t *testing.T) {
+	f := newConnectorFixture(t)
+	exchange := f.code(t, "iris.read", 1)
+	if _, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
+	consoleError(t, err, "invalid_grant")
+	tokens := f.tokens(t, "iris.read offline_access", 2)
+	if _, err = f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(tokens.RefreshToken)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(tokens.RefreshToken))
+	consoleError(t, err, "invalid_grant")
+	revoking := f.tokens(t, "iris.read", 3)
+	if err = f.s.RevokeConnectorToken(t.Context(), f.auth, revoking.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	// Revoking a token that names nothing records nothing.
+	if err = f.s.RevokeConnectorToken(t.Context(), f.auth, revoking.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.s.db.Query(`SELECT actor_kind,actor_account_id,target_account_id,action,outcome FROM ConsoleAction
+ WHERE action LIKE 'connector_%' AND action<>'connector_approve' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var kind, actor, target, action, outcome string
+		if err = rows.Scan(&kind, &actor, &target, &action, &outcome); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, strings.Join([]string{kind, actor, target, action, outcome}, " "))
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "account " + f.account.ID + " " + f.account.ID + " "
+	want := []string{prefix + "connector_code_reuse accepted", prefix + "connector_refresh_reuse accepted", prefix + "connector_token_revoke accepted"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("audit %q, want %q", got, want)
+	}
+}
+
+// A grant that no credential can use again is deleted, so the client list, an operator's grant
+// list and the restore check count only grants that can still act.
+func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
+	f := newConnectorFixture(t)
+	count := func() int {
+		t.Helper()
+		listed, err := f.s.ListConnectorClients(t.Context())
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("listed %+v, %v", listed, err)
+		}
+		return listed[0].Grants
+	}
+	// A code nobody redeemed keeps its grant only while the code lives.
+	f.code(t, "iris.read", 1)
+	if count() != 1 {
+		t.Fatal("a pending code's grant was not counted")
+	}
+	f.clock.advance(ConnectorCodeLifetime)
+	operator := newSessionAccount(t, f.s, "operator", "operator")
+	grants, err := f.s.ListConnectorGrants(t.Context(), issueTestSession(t, f.s, operator, 9), f.account.ID)
+	if err != nil || len(grants) != 0 || count() != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 {
+		t.Fatalf("an unredeemed expired code left its grant: %+v, %v", grants, err)
+	}
+	// A used code replayed after it expired is unknown and revokes nothing.
+	exchange := f.code(t, "iris.read", 2)
+	tokens, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(ConnectorCodeLifetime)
+	_, err = f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
+	consoleError(t, err, "invalid_grant")
+	if _, err = f.s.AuthenticateConnectorToken(t.Context(), tokens.AccessToken); err != nil || count() != 1 {
+		t.Fatal("an expired code's replay revoked its grant", err)
+	}
+	// Without offline_access the grant ends with its access token.
+	f.clock.advance(ConnectorAccessLifetime - ConnectorCodeLifetime)
+	if count() != 0 {
+		t.Fatal("a grant without a live credential was counted")
+	}
+	// A refresh token keeps its grant after the access token expires, until it expires too.
+	offline := f.tokens(t, "iris.read offline_access", 3)
+	f.clock.advance(ConnectorAccessLifetime)
+	if count() != 1 {
+		t.Fatal("a grant with a live refresh token was swept")
+	}
+	if _, err = f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(offline.RefreshToken)); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(ConnectorRefreshLifetime)
+	if count() != 0 || connectorRows(t, f.s, "ConnectorRefresh") != 0 {
+		t.Fatal("an expired refresh token kept its grant")
+	}
+}
+
+// A row the lists cannot read fails the whole call: it is never shown as empty or skipped.
+func TestConnectorListsRefuseRowsTheyCannotRead(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read", 1)
+	operator := newSessionAccount(t, f.s, "operator", "operator")
+	op := issueTestSession(t, f.s, operator, 9)
+	corrupt := func(query string) {
+		t.Helper()
+		if _, err := f.s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	corrupt("UPDATE ConnectorGrant SET created_ms='later'")
+	if grants, err := f.s.ListConnectorGrants(t.Context(), op, f.account.ID); err == nil || grants != nil {
+		t.Fatalf("an unreadable grant listed as %+v, %v", grants, err)
+	}
+	corrupt("UPDATE ConnectorGrant SET created_ms=1")
+	corrupt("UPDATE ConnectorClient SET redirect_uris='not json'")
+	if clients, err := f.s.ListConnectorClients(t.Context()); err == nil || clients != nil {
+		t.Fatalf("an unreadable client listed as %+v, %v", clients, err)
+	}
+	// An authorization request fails as a storage error, not as an OAuth refusal a client sees.
+	_, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 2))
+	if err == nil || errors.As(err, new(*Error)) {
+		t.Fatalf("an unreadable client gave %v", err)
+	}
+	corrupt("UPDATE ConnectorClient SET redirect_uris='[]',created_ms='later'")
+	if clients, err := f.s.ListConnectorClients(t.Context()); err == nil || clients != nil {
+		t.Fatalf("an unreadable client listed as %+v, %v", clients, err)
+	}
+}
+
+// Two refreshes with one token race. The store serializes them: one rotates, and the other
+// sees a spent token and revokes the grant, so even the winner's new tokens stop. A client
+// that lost the first response and retried is treated the same way.
+func TestParallelRefreshesWithOneTokenRevokeTheGrant(t *testing.T) {
+	f := newConnectorFixture(t)
+	tokens := f.tokens(t, "iris.read offline_access", 1)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make([]ConnectorTokens, 2)
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = f.s.RefreshConnectorToken(context.Background(), f.auth, f.refresh(tokens.RefreshToken))
+		})
+	}
+	close(start)
+	wg.Wait()
+	winner := slices.IndexFunc(errs, func(err error) bool { return err == nil })
+	if winner < 0 {
+		t.Fatalf("no refresh succeeded: %v", errs)
+	}
+	consoleError(t, errs[1-winner], "invalid_grant")
+	f.revoked(t, results[winner])
+	if connectorRows(t, f.s, "ConnectorGrant") != 0 || connectorRows(t, f.s, "ConnectorRefresh") != 0 {
+		t.Fatal("a raced refresh left the grant")
 	}
 }

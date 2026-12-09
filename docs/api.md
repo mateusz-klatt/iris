@@ -1505,8 +1505,10 @@ lock. When that work is at capacity, the request returns `429 rate_limited`. Any
 input returns `400 bad_request`.
 
 `GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
-`auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of grants the client holds.
-The response never contains a secret or its record.
+`auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
+still hold a live access token, refresh token or unused code. The listing deletes grants that hold
+none. The response never contains a secret or its record. A stored row the hub cannot read fails
+the request rather than being skipped.
 
 `DELETE /v1/connector/clients/{id}` removes the client, its pending authorization requests and
 every grant it holds, with their codes and tokens. The response is `{"removed":"<id>"}`. An unknown

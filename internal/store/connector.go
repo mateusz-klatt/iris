@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,7 +30,8 @@ const (
 	ConnectorCodeLifetime    = 2 * time.Minute
 	ConnectorRequestLifetime = 5 * time.Minute
 	ConnectorRefreshLifetime = 90 * 24 * time.Hour
-	// MaxConnectorRequests bounds one client's pending requests. The oldest goes first.
+	// MaxConnectorRequests bounds one client's pending requests. A request over it is refused
+	// until one expires or is decided, so a flood cannot push out a person's pending consent.
 	MaxConnectorRequests = 32
 	// MaxConnectorRedirects bounds one client's registered redirect URIs.
 	MaxConnectorRedirects = 8
@@ -237,10 +239,14 @@ func (s *Store) AddConnectorClient(ctx context.Context, name string, redirects [
 	return client, secret, nil
 }
 
-// ListConnectorClients lists every client with its number of grants. No secret is read.
+// ListConnectorClients lists every client with its number of grants that still hold a live
+// credential. No secret is read. A row that cannot be read fails the whole list.
 func (s *Store) ListConnectorClients(ctx context.Context) ([]ConnectorClient, error) {
 	clients := []ConnectorClient{}
-	err := s.readTransact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, func(t *transaction) error {
+		if err := t.sweepConnectors(); err != nil {
+			return err
+		}
 		rows, err := t.rows(`SELECT c.id,c.name,c.auth_method,c.redirect_uris,c.created_ms,
  (SELECT COUNT(*) FROM ConnectorGrant g WHERE g.client_id=c.id) FROM ConnectorClient c ORDER BY c.created_ms,c.id`)
 		if err != nil {
@@ -251,12 +257,26 @@ func (s *Store) ListConnectorClients(ctx context.Context) ([]ConnectorClient, er
 			var c ConnectorClient
 			var uris string
 			rows.Scan(&c.ID, &c.Name, &c.AuthMethod, &uris, &c.CreatedMS, &c.Grants)
-			_ = json.Unmarshal([]byte(uris), &c.RedirectURIs) // AddConnectorClient wrote it
+			if err := decodeRedirects(uris, &c); err != nil {
+				return err
+			}
 			clients = append(clients, c)
 		}
 		return rows.Err()
 	})
-	return clients, err
+	if err != nil {
+		return nil, err
+	}
+	return clients, nil
+}
+
+// decodeRedirects reads a client's stored redirect URIs. AddConnectorClient writes them, so
+// a failure means the row was changed outside Iris, and nothing may treat it as empty.
+func decodeRedirects(uris string, c *ConnectorClient) error {
+	if err := json.Unmarshal([]byte(uris), &c.RedirectURIs); err != nil {
+		return fmt.Errorf("read connector client %s redirect URIs: %w", c.ID, err)
+	}
+	return nil
 }
 
 // RemoveConnectorClient removes a client with its pending requests and every grant it holds.
@@ -280,7 +300,8 @@ func (s *Store) RemoveConnectorClient(ctx context.Context, clientID string) erro
 }
 
 // revokeConnectorGrants deletes the grants that where selects, with their codes and refresh
-// tokens. A revoked credential is then unknown. where must not read those two tables.
+// tokens. A revoked credential is then unknown. Deleting the codes and refresh tokens of the
+// selected grants must not change which grants where selects.
 func (t *transaction) revokeConnectorGrants(where string, args ...any) error {
 	grants := "SELECT id FROM ConnectorGrant WHERE " + where
 	for _, query := range []string{
@@ -289,6 +310,39 @@ func (t *transaction) revokeConnectorGrants(where string, args ...any) error {
 		"DELETE FROM ConnectorGrant WHERE " + where,
 	} {
 		if _, err := t.execQuiet(query, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// revokeConnectorGrantAudited revokes one grant for a reason the account's audit trail keeps.
+// The record names the action only, never a credential.
+func (t *transaction) revokeConnectorGrantAudited(grant, account, action string) error {
+	if err := t.revokeConnectorGrants("id=?", grant); err != nil {
+		return err
+	}
+	return t.consoleAction(account, account, action)
+}
+
+// staleConnectorGrant selects a grant that holds no live credential: no unexpired access token,
+// no unspent unexpired refresh token and no unused unexpired code. Nothing can use such a grant
+// again. Its spent credentials are deleted with it, so they are never live and the selection
+// does not change while the grant is revoked. Each ? is the current time.
+const staleConnectorGrant = `COALESCE(access_expires_ms,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?)`
+
+// sweepConnectors deletes grants that hold no live credential, and expired requests, codes and
+// refresh tokens, so counts of grants show only those that can still act. Each connector
+// operation that writes runs it first.
+func (t *transaction) sweepConnectors() error {
+	now := t.s.clock.Now().UnixMilli()
+	if err := t.revokeConnectorGrants(staleConnectorGrant, now, now, now); err != nil {
+		return err
+	}
+	for _, table := range []string{"ConnectorRequest", "ConnectorCode", "ConnectorRefresh"} {
+		if _, err := t.execQuiet("DELETE FROM "+table+" WHERE expires_ms<=?", now); err != nil {
 			return err
 		}
 	}
@@ -309,8 +363,7 @@ func (t *transaction) connectorClient(clientID string) (ConnectorClient, error) 
 	if err != nil {
 		return c, absent(err, "invalid_client", "unknown connector client")
 	}
-	_ = json.Unmarshal([]byte(uris), &c.RedirectURIs) // AddConnectorClient wrote it
-	return c, nil
+	return c, decodeRedirects(uris, &c)
 }
 
 // RequestConnectorAuthorization stores a valid authorization request as pending and returns
@@ -340,14 +393,19 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 		if in.Resource != resource {
 			return fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
 		}
+		if err = t.sweepConnectors(); err != nil {
+			return err
+		}
+		// A full client refuses new requests rather than dropping a pending one: whoever can
+		// reach the authorize endpoint could otherwise push out a person's pending consent.
+		var pending int
+		if err = t.row("SELECT COUNT(*) FROM ConnectorRequest WHERE client_id=?", client.ID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending >= MaxConnectorRequests {
+			return fail("temporarily_unavailable", "too many authorization requests are pending for this client; try again in a few minutes")
+		}
 		now := t.s.clock.Now().UnixMilli()
-		if _, err = t.execQuiet("DELETE FROM ConnectorRequest WHERE expires_ms<=?", now); err != nil {
-			return err
-		}
-		if _, err = t.execQuiet(`DELETE FROM ConnectorRequest WHERE digest IN (SELECT digest FROM ConnectorRequest WHERE client_id=?
- ORDER BY created_ms DESC,digest DESC LIMIT -1 OFFSET ?)`, client.ID, MaxConnectorRequests-1); err != nil {
-			return err
-		}
 		var digest []byte
 		token, digest = connectorToken()
 		_, err = t.execQuiet(`INSERT INTO ConnectorRequest(digest,client_id,redirect_uri,code_challenge,state,scopes,resource,created_ms,expires_ms)
@@ -418,6 +476,9 @@ func (s *Store) decideConnectorRequest(ctx context.Context, p Principal, request
 		if err != nil {
 			return err
 		}
+		if err = t.sweepConnectors(); err != nil {
+			return err
+		}
 		r, err := t.pendingConnectorRequest(request)
 		if err != nil {
 			return err
@@ -433,9 +494,6 @@ func (s *Store) decideConnectorRequest(ctx context.Context, p Principal, request
 		grant := id("cg_")
 		if _, err = t.execQuiet("INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms) VALUES(?,?,?,?,?,?)",
 			grant, r.clientID, account.ID, r.scopes, r.resource, now); err != nil {
-			return err
-		}
-		if _, err = t.execQuiet("DELETE FROM ConnectorCode WHERE expires_ms<=?", now); err != nil {
 			return err
 		}
 		code, digest := connectorToken()
@@ -502,6 +560,9 @@ func (s *Store) connectorTokenCall(ctx context.Context, auth ConnectorClientAuth
 		if err := t.connectorClientCurrent(auth.ID, hash); err != nil {
 			return err
 		}
+		if err := t.sweepConnectors(); err != nil {
+			return err
+		}
 		var err error
 		out, err = f(t, func(e error) { refusal = e })
 		return err
@@ -515,34 +576,30 @@ func (s *Store) connectorTokenCall(ctx context.Context, auth ConnectorClientAuth
 	return out, nil
 }
 
-// ExchangeConnectorCode redeems a code once. The first redemption spends it, whether or not it
-// succeeds; a second revokes the grant it was issued for.
+// ExchangeConnectorCode redeems a code once. A refused redemption revokes the grant, which then
+// has no other credential; a second redemption of a used code revokes the grant it issued. An
+// expired code is unknown, used or not, so its replay revokes nothing. RFC 6749 makes that
+// revocation a SHOULD, and the code lives two minutes.
 func (s *Store) ExchangeConnectorCode(ctx context.Context, auth ConnectorClientAuth, in ConnectorExchange) (ConnectorTokens, error) {
 	return s.connectorTokenCall(ctx, auth, func(t *transaction, refuse func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(in.Code)
-		var grant, redirect, challenge, client, scopes, resource string
-		var expires int64
+		now := t.s.clock.Now().UnixMilli()
+		var grant, account, redirect, challenge, client, scopes, resource string
 		var used sql.NullInt64
-		err := t.row(`SELECT c.grant_id,c.redirect_uri,c.code_challenge,c.expires_ms,c.used_ms,g.client_id,g.scopes,g.resource
- FROM ConnectorCode c JOIN ConnectorGrant g ON g.id=c.grant_id WHERE c.digest=?`, digest).Scan(&grant, &redirect, &challenge, &expires, &used, &client, &scopes, &resource)
+		err := t.row(`SELECT c.grant_id,g.account_id,c.redirect_uri,c.code_challenge,c.used_ms,g.client_id,g.scopes,g.resource
+ FROM ConnectorCode c JOIN ConnectorGrant g ON g.id=c.grant_id WHERE c.digest=? AND c.expires_ms>?`, digest, now).Scan(&grant, &account, &redirect, &challenge, &used, &client, &scopes, &resource)
 		if err != nil {
-			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown authorization code")
+			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown or expired authorization code")
 		}
 		if client != auth.ID {
 			return ConnectorTokens{}, fail("invalid_grant", "the authorization code was issued to another client")
 		}
 		if used.Valid {
 			refuse(fail("invalid_grant", "the authorization code was already used; its grant is revoked"))
-			return ConnectorTokens{}, t.revokeConnectorGrants("id=?", grant)
-		}
-		now := t.s.clock.Now().UnixMilli()
-		if _, err = t.execQuiet("UPDATE ConnectorCode SET used_ms=? WHERE digest=?", now, digest); err != nil {
-			return ConnectorTokens{}, err
+			return ConnectorTokens{}, t.revokeConnectorGrantAudited(grant, account, "connector_code_reuse")
 		}
 		var refusal error
 		switch {
-		case expires <= now:
-			refusal = fail("invalid_grant", "the authorization code expired")
 		case in.RedirectURI != redirect:
 			refusal = fail("invalid_grant", "the redirect URI does not match the authorization request")
 		case in.Resource != resource:
@@ -551,8 +608,12 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, auth ConnectorClientA
 			refusal = fail("invalid_grant", "the PKCE code verifier does not match")
 		}
 		if refusal != nil {
+			// The code is spent and the grant has nothing else, so neither may linger.
 			refuse(refusal)
-			return ConnectorTokens{}, nil
+			return ConnectorTokens{}, t.revokeConnectorGrants("id=?", grant)
+		}
+		if _, err = t.execQuiet("UPDATE ConnectorCode SET used_ms=? WHERE digest=?", now, digest); err != nil {
+			return ConnectorTokens{}, err
 		}
 		return t.issueConnectorTokens(grant, scopes, scopes, now, now+ConnectorRefreshLifetime.Milliseconds())
 	})
@@ -564,28 +625,27 @@ func pkceMatches(verifier, challenge string) bool {
 }
 
 // RefreshConnectorToken rotates a refresh token. Its successor expires when it would have, so
-// a chain of refreshes never outlives the first token. Using a spent token revokes the grant.
+// a chain of refreshes never outlives the first token. Using a spent token revokes the grant,
+// even when it is the same client retrying after it lost the response. An expired token is
+// unknown.
 func (s *Store) RefreshConnectorToken(ctx context.Context, auth ConnectorClientAuth, in ConnectorRefreshRequest) (ConnectorTokens, error) {
 	return s.connectorTokenCall(ctx, auth, func(t *transaction, refuse func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(in.RefreshToken)
-		var grant, client, scopes, resource string
+		now := t.s.clock.Now().UnixMilli()
+		var grant, account, client, scopes, resource string
 		var expires int64
 		var spent sql.NullInt64
-		err := t.row(`SELECT r.grant_id,r.expires_ms,r.spent_ms,g.client_id,g.scopes,g.resource
- FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id WHERE r.digest=?`, digest).Scan(&grant, &expires, &spent, &client, &scopes, &resource)
+		err := t.row(`SELECT r.grant_id,g.account_id,r.expires_ms,r.spent_ms,g.client_id,g.scopes,g.resource
+ FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id WHERE r.digest=? AND r.expires_ms>?`, digest, now).Scan(&grant, &account, &expires, &spent, &client, &scopes, &resource)
 		if err != nil {
-			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown refresh token")
+			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown or expired refresh token")
 		}
 		if client != auth.ID {
 			return ConnectorTokens{}, fail("invalid_grant", "the refresh token was issued to another client")
 		}
 		if spent.Valid {
 			refuse(fail("invalid_grant", "the refresh token was already used; its grant is revoked"))
-			return ConnectorTokens{}, t.revokeConnectorGrants("id=?", grant)
-		}
-		now := t.s.clock.Now().UnixMilli()
-		if expires <= now {
-			return ConnectorTokens{}, fail("invalid_grant", "the refresh token expired")
+			return ConnectorTokens{}, t.revokeConnectorGrantAudited(grant, account, "connector_refresh_reuse")
 		}
 		if in.Resource != resource {
 			return ConnectorTokens{}, fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
@@ -620,9 +680,6 @@ func (t *transaction) issueConnectorTokens(grant, scopes, access string, now, re
 	if !scopeHas(scopes, ConnectorScopeOffline) {
 		return out, nil
 	}
-	if _, err := t.execQuiet("DELETE FROM ConnectorRefresh WHERE expires_ms<=?", now); err != nil {
-		return ConnectorTokens{}, err
-	}
 	refresh, refreshDigest := connectorToken()
 	if _, err := t.execQuiet("INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms) VALUES(?,?,?,?)", refreshDigest, grant, now, refreshExpires); err != nil {
 		return ConnectorTokens{}, err
@@ -637,16 +694,16 @@ func (t *transaction) issueConnectorTokens(grant, scopes, access string, now, re
 func (s *Store) RevokeConnectorToken(ctx context.Context, auth ConnectorClientAuth, token string) error {
 	_, err := s.connectorTokenCall(ctx, auth, func(t *transaction, _ func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(token)
-		var grant string
-		err := t.row(`SELECT id FROM ConnectorGrant WHERE client_id=? AND (access_digest=?
- OR id IN (SELECT grant_id FROM ConnectorRefresh WHERE digest=?))`, auth.ID, digest, digest).Scan(&grant)
+		var grant, account string
+		err := t.row(`SELECT id,account_id FROM ConnectorGrant WHERE client_id=? AND (access_digest=?
+ OR id IN (SELECT grant_id FROM ConnectorRefresh WHERE digest=?))`, auth.ID, digest, digest).Scan(&grant, &account)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ConnectorTokens{}, nil
 		}
 		if err != nil {
 			return ConnectorTokens{}, err
 		}
-		return ConnectorTokens{}, t.revokeConnectorGrants("id=?", grant)
+		return ConnectorTokens{}, t.revokeConnectorGrantAudited(grant, account, "connector_token_revoke")
 	})
 	return err
 }
@@ -718,11 +775,14 @@ func (t *transaction) authorizeConnector(p Principal, operation string, r Reques
 	return t.authorizeConsoleAccount(a.account, operation, r)
 }
 
-// ListConnectorGrants is an operator's view of one account's grants.
+// ListConnectorGrants is an operator's view of one account's grants that can still act.
 func (s *Store) ListConnectorGrants(ctx context.Context, p Principal, accountID string) ([]ConnectorGrant, error) {
 	grants := []ConnectorGrant{}
-	err := s.readTransact(ctx, func(t *transaction) error {
+	err := s.transact(ctx, func(t *transaction) error {
 		if err := t.authorize(p, "ui_accounts", Request{}); err != nil {
+			return err
+		}
+		if err := t.sweepConnectors(); err != nil {
 			return err
 		}
 		rows, err := t.rows(`SELECT g.id,g.client_id,c.name,g.scopes,g.resource,g.created_ms FROM ConnectorGrant g
@@ -740,7 +800,10 @@ func (s *Store) ListConnectorGrants(ctx context.Context, p Principal, accountID 
 		}
 		return rows.Err()
 	})
-	return grants, err
+	if err != nil {
+		return nil, err
+	}
+	return grants, nil
 }
 
 // RevokeConnectorGrant lets an operator revoke one grant.

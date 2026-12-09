@@ -1380,8 +1380,16 @@ do this either. The owner registers confidential clients. Their secrets are Argo
 verified outside the store lock and rechecked in the token transaction. Codes, access tokens,
 refresh tokens and pending requests are stored only as SHA-256 digests. A code and each refresh
 token are single use. A refresh token's successor never outlives it. Reusing either one revokes
-the grant. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
-is simply unknown. Disabling an account and removing a client revoke their grants. A restored
+the grant, and so does a retry with a refresh token whose response was lost. A refused code
+exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
+nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
+is simply unknown. A grant left with no live credential is deleted the next time a connector
+operation writes, so counts show only grants that can still act. Disabling an account, changing
+its password and an owner recovery revoke its grants in the transaction that ends its sessions.
+An owner console activation revokes every grant, and removing a client revokes its grants. A
+client's pending requests are bounded: a request over the bound is refused and never displaces
+a pending one. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+actions without credential material. A restored
 database cannot know which grants were revoked after its backup. So the first start that consumes
 a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
 refresh token and pending request. The registered clients remain. A copy started without a
@@ -2037,7 +2045,8 @@ On `modernc.org/sqlite`, with real concurrency:
 - A failed transaction exposes nothing.
 - A connector token acts only as its approving console account, rechecked on each call. Its
   scopes narrow the console matrix. Reusing a code or a spent refresh token revokes the grant.
-  Disabling the account or consuming a restore marker leaves no connector grant usable (ADR 045).
+  Disabling the account, changing its password, an owner recovery or activation, and consuming
+  a restore marker each leave no connector grant of it usable (ADR 045).
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is
