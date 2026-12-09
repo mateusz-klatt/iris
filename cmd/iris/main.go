@@ -80,6 +80,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "token" {
 		return runToken(args[1:])
 	}
+	if len(args) > 0 && args[0] == "connector" {
+		return runConnector(args[1:])
+	}
 	if len(args) > 0 && args[0] == "guard" {
 		return runGuard(args[1:])
 	}
@@ -94,7 +97,7 @@ func run(args []string) error {
 		return nil
 	}
 	if len(args) == 0 || args[0] != "serve" {
-		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] [--require-host-tokens] [--host-token-marker path] | setup | doctor | status | healthcheck | service | token | admin | guard | hook | mcp | watch | integrate | version")
+		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] [--require-host-tokens] [--host-token-marker path] | setup | doctor | status | healthcheck | service | token | connector | admin | guard | hook | mcp | watch | integrate | version")
 	}
 	cfg, err := config.Default()
 	if err != nil {

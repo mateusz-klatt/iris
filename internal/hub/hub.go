@@ -112,6 +112,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 		writeError(w, &store.Error{Code: "not_found", Message: "unknown API route"})
 	})
 	h.tokenRoutes()
+	h.connectorRoutes()
 	h.ownerAccountsRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)

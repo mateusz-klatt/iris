@@ -136,6 +136,14 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	} else {
 		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `iris admin mark-restored` on the copy you restore, before its first start.")
 	}
+	// A copy cannot know which connector grants were revoked after the backup. A marked or
+	// enforced restore drops them all, so each person approves their connectors again (ADR 045).
+	grants, _ := scalar(db, "SELECT COUNT(*) FROM ConnectorGrant") // the copy is migrated now
+	if marked || enforced {
+		c.check(grants == 0, "no connector grant copied from the backup is still active")
+	} else if grants > 0 {
+		c.line("warn the copy keeps %d connector grants because it has no restore marker; one revoked after the backup would work again. Run `iris admin mark-restored` on the copy you restore.", grants)
+	}
 
 	floor := hubclient.SessionRequest{Client: "codex", Host: "restore-check", SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
 	// The probes act as machines. Under enforcement the owner bearer cannot, so they use

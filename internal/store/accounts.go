@@ -274,6 +274,12 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 	if _, err = t.exec("DELETE FROM ConsoleSession WHERE account_id=?", accountID); err != nil {
 		return ConsoleAccount{}, err
 	}
+	// A disabled account's connectors stop now and stay stopped if it is enabled again (ADR 045).
+	if disabled {
+		if err = t.revokeConnectorGrants("account_id=?", accountID); err != nil {
+			return ConsoleAccount{}, err
+		}
+	}
 	t.notify = true
 	return t.consoleAccount("id", accountID)
 }

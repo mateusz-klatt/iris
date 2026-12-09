@@ -1483,6 +1483,35 @@ An Execution in a host's context of sessions outside git takes no claim: `POST /
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
 
+## Remote connector clients
+
+A remote MCP connector for claude.ai or ChatGPT acts as the console account that approves it
+([ADR 045](adr/045-remote-mcp-connector.md)). Its OAuth clients are pre-registered by the owner.
+Only the bearer configured on the hub may manage them; a named host bearer gets `403 forbidden`.
+This release stores clients, grants and tokens. The OAuth endpoints and `/mcp` are not served yet.
+`iris connector [--owner-token-file PATH] client add --name NAME --redirect-uri URI
+[--redirect-uri URI]... [--auth-method client_secret_basic|client_secret_post]`, `client list` and
+`client remove ID` call the routes below. `add` prints the client ID and secret once.
+
+`POST /v1/connector/clients` takes
+`{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
+and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes of printable
+UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
+host, without userinfo or a fragment, and appears once. The hub stores the URIs and compares them
+byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
+when empty or omitted, or `client_secret_post`. The random 256-bit secret is returned only in this
+response. The database stores an Argon2id record of it, and the hash work runs outside the store
+lock. When that work is at capacity, the request returns `429 rate_limited`. Any other invalid
+input returns `400 bad_request`.
+
+`GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
+`auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of grants the client holds.
+The response never contains a secret or its record.
+
+`DELETE /v1/connector/clients/{id}` removes the client, its pending authorization requests and
+every grant it holds, with their codes and tokens. The response is `{"removed":"<id>"}`. An unknown
+ID returns `404 not_found`.
+
 ## Claim scope
 
 `POST /v1/admin/policy` takes `{"repository_id":"...","claim_auto_scope":"repository"}` or
