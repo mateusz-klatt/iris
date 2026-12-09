@@ -325,6 +325,24 @@ const translation = {
     measures: "Che cosa misura il silenzio",
     measuresBody: "L'orologio parte dall'ultimo evento hook dell'agente o dalla posta Iris in uscita. Gli eventi hook che raggiungono l'hub sono inizio e fine della sessione, l'avvio di un sottoagente, un prompt da Claude, Codex, Copilot, Kimi o Antigravity, l'hook di Antigravity prima di una chiamata al modello, lo stop di Cursor, una modifica prima che venga eseguita, e touch o reconcile. L'arresto di un sottoagente non conta. I battiti e i controlli watch mostrano solo la presenza. Iris non vede letture, ricerche e comandi. Un agente attivo senza nessuno dei due segnali non conta come in silenzio.",
   },
+  connect: {
+    title: "Collega un assistente",
+    loading: "Caricamento della richiesta…",
+    request: "{{client}} chiede di usare Iris come {{account}}.",
+    scopesTitle: "Potrà",
+    scopeRead: "Leggere la flotta, i thread e i messaggi che vedi",
+    scopeSend: "Inviare messaggi a tuo nome dove puoi inviare",
+    scopeOffline: "Restare connesso fino a 90 giorni senza chiedertelo di nuovo",
+    repositoriesTitle: "Repository a cui hai accesso",
+    noRepositories: "Nessuno. Il tuo account non ha ancora accesso ai repository.",
+    limit: "Iris non può vedere né limitare ciò che l’assistente fa con quello che legge. Puoi revocare la connessione in seguito.",
+    approve: "Approva",
+    deny: "Rifiuta",
+    expired: "Questa richiesta è scaduta o ha già ricevuto risposta. Ricomincia dall’assistente.",
+    failed: "Iris non è riuscito a raggiungere l’hub. Riprova.",
+    openConsole: "Apri la console",
+    disabled: "I connettori sono disattivati su questo hub. Il proprietario può attivarli con {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canonicalRouteHash, fallbackRoute, messageTargetToHash, resolveConsoleHash, routeToHash } from "./consoleRoute";
+import { canonicalRouteHash, connectRequestFromHash, fallbackRoute, messageTargetToHash, resolveConsoleHash, routeToHash } from "./consoleRoute";
 
 const operator = { member: false, isOperator: true, canSend: true };
 const memberPending = { member: true, isOperator: false, canSend: null };
@@ -158,5 +158,14 @@ describe("consoleRoute", () => {
     });
     expect(routeToHash("fleet", "mine", activityFilters)).toBe("#/fleet");
     expect(canonicalRouteHash({ view: "fleet", mailScope: "mine" })).toBe("#/fleet");
+  });
+
+  it("accepts only the hub's opaque request in a connect link", () => {
+    const request = "Ab_-".repeat(10) + "xyz";
+    expect(connectRequestFromHash(`#/connect?request=${request}`)).toBe(request);
+    for (const hash of ["", "#/connect", `#/connect?request=${request}x`, `#/connect?request=${request.slice(1)}`,
+      `#/connect?request=${request}&x=1`, `#/connect?request=${request.slice(1)}=`, `#/fleet?request=${request}`]) {
+      expect(connectRequestFromHash(hash), hash).toBeNull();
+    }
   });
 });

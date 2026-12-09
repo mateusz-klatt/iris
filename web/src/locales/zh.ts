@@ -325,6 +325,24 @@ const translation = {
     measures: "安静量的是什么",
     measuresBody: "计时从代理最近的钩子事件或发出的 Iris 邮件开始。到达枢纽的钩子事件包括会话开始和结束、子代理启动、来自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、模型调用前 Antigravity 的钩子、Cursor 的停止、运行前的编辑，以及 touch 或 reconcile。子代理停止不算。心跳和 watch 签到只表示在场。Iris 看不到读取、搜索和命令。没有任何一种信号的活跃代理不算安静。",
   },
+  connect: {
+    title: "连接助手",
+    loading: "正在加载请求…",
+    request: "{{client}} 请求以 {{account}} 的身份使用 Iris。",
+    scopesTitle: "它将能够",
+    scopeRead: "读取你能看到的集群、会话和消息",
+    scopeSend: "在你可以发送的地方以你的名义发送消息",
+    scopeOffline: "最多保持连接 90 天，期间不再询问",
+    repositoriesTitle: "你可以访问的仓库",
+    noRepositories: "无。你的账户尚未获得任何仓库访问权限。",
+    limit: "Iris 无法看到或限制助手如何处理它读到的内容。你之后可以撤销此连接。",
+    approve: "批准",
+    deny: "拒绝",
+    expired: "此请求已过期或已答复。请从助手重新开始。",
+    failed: "Iris 无法连接到中心。请重试。",
+    openConsole: "打开控制台",
+    disabled: "此中心已关闭连接器。所有者可以使用 {{command}} 开启。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

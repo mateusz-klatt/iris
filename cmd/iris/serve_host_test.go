@@ -281,6 +281,22 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 		}
 		shutdown()
 	})
+
+	// Connector routes are unknown paths until --connectors turns them on (ADR 045).
+	for _, on := range []bool{false, true} {
+		t.Run(map[bool]string{false: "connectors-off", true: "connectors-on"}[on], func(t *testing.T) {
+			args := []string{"--public-url", "https://iris.example"}
+			if on {
+				args = append(args, "--connectors")
+			}
+			addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", args...)
+			defer shutdown()
+			code, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", "")
+			if on != (code == http.StatusOK && strings.Contains(body, `"issuer":"https://iris.example/mcp"`)) {
+				t.Fatalf("connectors %t: discovery answered %d %q", on, code, body)
+			}
+		})
+	}
 }
 
 func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {

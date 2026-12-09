@@ -1,0 +1,61 @@
+# Adding Iris to claude.ai or ChatGPT
+
+A remote connector lets a chat assistant read Iris as the person who approves it
+([ADR 045](adr/045-remote-mcp-connector.md)). It acts with that person's console role and
+repository grants, rechecked on every call. It never acts as an agent.
+
+The MCP endpoint itself (`/mcp`) ships in a later release. Until then the steps below register the
+client and complete the OAuth sign-in, but the assistant has no tools to call.
+
+## On the hub
+
+1. Run the hub with `--public-url https://iris.klatt.ie --connectors`. See
+   [deploy.md](deploy.md#remote-connectors).
+2. Open the assistant's connector form (below) and copy the callback URL it shows.
+3. On a machine with the owner token, register one client per assistant:
+
+   ```sh
+   iris connector client add --name Claude --redirect-uri https://claude.ai/api/mcp/auth_callback
+   iris connector client add --name ChatGPT --redirect-uri '<callback ChatGPT shows>'
+   ```
+
+   Each command prints a client ID and a secret. The secret is shown only this once and only an
+   Argon2id record of it is stored. `--auth-method client_secret_post` registers a client that
+   sends its secret in the form body instead of HTTP Basic. Use it only if the assistant asks for it.
+
+## In claude.ai
+
+1. Settings, Connectors, Add custom connector.
+2. Server URL: `https://iris.klatt.ie/mcp`.
+3. Advanced settings: paste the client ID and the client secret.
+4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
+   the account, what it may do and which repositories it reaches, then choose Approve or Deny.
+
+The callback claude.ai uses today is `https://claude.ai/api/mcp/auth_callback`. claude.ai allows
+one connector per server URL in an organization.
+
+## In ChatGPT
+
+1. Settings, Apps and Connectors, create a connector (developer mode, where the plan requires it).
+2. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
+3. Under the advanced OAuth settings, paste the client ID and secret, and register the callback URL
+   ChatGPT shows with `iris connector client add`.
+4. Connect and approve in the Iris console as above.
+
+## What to expect
+
+- Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
+  `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
+  again. Access tokens last 15 minutes.
+- Revoke a connection with `iris connector client remove` or by disabling the account. Removing
+  it in the assistant revokes it in Iris only if the assistant calls the revocation endpoint,
+  which is unverified. Removing `--connectors` stops the routes but does not revoke grants.
+- Iris cannot see or limit what the assistant does with what it reads.
+
+## Not yet verified
+
+These steps follow the assistants' published documentation and the OAuth standards. They have not
+been run end to end against claude.ai or ChatGPT, because `/mcp` is not served yet. In particular,
+the menu names above, the ChatGPT callback URL, whether ChatGPT accepts a pre-registered client
+without dynamic registration, which client authentication method each assistant uses, and which
+metadata path each one fetches first are unconfirmed until the UAT after the MCP endpoint ships.

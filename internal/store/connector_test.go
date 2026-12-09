@@ -217,6 +217,13 @@ func TestConnectorAuthorizationRequestChecksEveryParameter(t *testing.T) {
 		tc.change(&in)
 		_, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in)
 		consoleError(t, err, tc.code)
+		// The redirect check alone refuses only what makes the redirect URI untrusted.
+		err = f.s.CheckConnectorRedirect(t.Context(), in.ClientID, in.RedirectURI)
+		if tc.code == "invalid_client" || tc.code == "invalid_redirect_uri" {
+			consoleError(t, err, tc.code)
+		} else if err != nil {
+			t.Fatalf("%s: the redirect check refused a registered redirect: %v", tc.code, err)
+		}
 	}
 	if connectorRows(t, f.s, "ConnectorRequest") != 0 {
 		t.Fatal("a refused request was stored")

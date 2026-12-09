@@ -325,6 +325,24 @@ const translation = {
     measures: "Ce măsoară liniștea",
     measuresBody: "Ceasul pornește de la ultimul eveniment hook al agentului sau de la poșta Iris trimisă. Evenimentele hook care ajung la hub sunt începutul și sfârșitul sesiunii, pornirea unui subagent, un prompt de la Claude, Codex, Copilot, Kimi sau Antigravity, hook-ul Antigravity înainte de un apel de model, stopul Cursor, o editare înainte să ruleze, și touch sau reconcile. Oprirea unui subagent nu contează. Bătăile și verificările watch arată doar prezența. Iris nu vede citirile, căutările și comenzile. Un agent activ fără niciunul dintre semnale nu este numărat ca liniștit.",
   },
+  connect: {
+    title: "Conectați un asistent",
+    loading: "Se încarcă cererea…",
+    request: "{{client}} cere să folosească Iris ca {{account}}.",
+    scopesTitle: "Va putea",
+    scopeRead: "Să citească flota, firele și mesajele pe care le vedeți",
+    scopeSend: "Să trimită mesaje în numele dvs. acolo unde puteți trimite",
+    scopeOffline: "Să rămână conectat până la 90 de zile fără să vă mai întrebe",
+    repositoriesTitle: "Depozite la care aveți acces",
+    noRepositories: "Niciunul. Contul dvs. nu are încă acces la depozite.",
+    limit: "Iris nu poate vedea și nici limita ce face asistentul cu ceea ce citește. Puteți revoca conexiunea mai târziu.",
+    approve: "Aprobă",
+    deny: "Refuză",
+    expired: "Această cerere a expirat sau a primit deja răspuns. Reîncepeți din asistent.",
+    failed: "Iris nu a putut contacta hubul. Încercați din nou.",
+    openConsole: "Deschide consola",
+    disabled: "Conectorii sunt dezactivați pe acest hub. Proprietarul îi poate activa cu {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

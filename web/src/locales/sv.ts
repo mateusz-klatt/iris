@@ -325,6 +325,24 @@ const translation = {
     measures: "Vad tystnad mäter",
     measuresBody: "Klockan startar vid agentens senaste hook-händelse eller utgående Iris-post. Hook-händelser som når hubben är sessionens start och slut, en underagent som startar, en prompt från Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys hook före ett modellanrop, Cursors stopp, en redigering innan den körs, samt touch eller reconcile. Att en underagent stannar räknas inte. Hjärtslag och watch-kontroller visar bara närvaro. Iris ser inte läsningar, sökningar och kommandon. En aktiv agent utan något av signalerna räknas inte som tyst.",
   },
+  connect: {
+    title: "Anslut en assistent",
+    loading: "Läser in begäran…",
+    request: "{{client}} ber om att få använda Iris som {{account}}.",
+    scopesTitle: "Den kommer att kunna",
+    scopeRead: "Läsa flottan, trådar och meddelanden som du ser",
+    scopeSend: "Skicka meddelanden som du där du får skicka",
+    scopeOffline: "Förbli ansluten i upp till 90 dagar utan att fråga igen",
+    repositoriesTitle: "Repositorier som du har åtkomst till",
+    noRepositories: "Inga. Ditt konto har ännu ingen åtkomst till repositorier.",
+    limit: "Iris kan inte se eller begränsa vad assistenten gör med det den läser. Du kan återkalla anslutningen senare.",
+    approve: "Godkänn",
+    deny: "Neka",
+    expired: "Den här begäran har gått ut eller redan besvarats. Börja om från assistenten.",
+    failed: "Iris kunde inte nå hubben. Försök igen.",
+    openConsole: "Öppna konsolen",
+    disabled: "Anslutningar är avstängda på den här hubben. Ägaren kan slå på dem med {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

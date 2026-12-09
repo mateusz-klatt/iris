@@ -325,6 +325,24 @@ const translation = {
     measures: "Qué mide el silencio",
     measuresBody: "El reloj empieza en el último evento de gancho del agente o en el correo saliente de Iris. Los eventos de gancho que llegan al hub son el inicio y el fin de la sesión, el arranque de un subagente, una instrucción de Claude, Codex, Copilot, Kimi o Antigravity, el gancho de Antigravity antes de una llamada al modelo, la parada de Cursor, una edición antes de ejecutarse, y touch o reconcile. Que un subagente se detenga no cuenta. Los latidos y los controles de watch solo muestran presencia. Iris no ve lecturas, búsquedas ni órdenes. Un agente activo sin ninguna de las dos señales no cuenta como en silencio.",
   },
+  connect: {
+    title: "Conectar un asistente",
+    loading: "Cargando la solicitud…",
+    request: "{{client}} pide usar Iris como {{account}}.",
+    scopesTitle: "Podrá",
+    scopeRead: "Leer la flota, los hilos y los mensajes que usted ve",
+    scopeSend: "Enviar mensajes en su nombre donde usted puede enviar",
+    scopeOffline: "Seguir conectado hasta 90 días sin volver a preguntar",
+    repositoriesTitle: "Repositorios a los que tiene acceso",
+    noRepositories: "Ninguno. Su cuenta aún no tiene acceso a repositorios.",
+    limit: "Iris no puede ver ni limitar lo que el asistente hace con lo que lee. Puede revocar la conexión más tarde.",
+    approve: "Aprobar",
+    deny: "Rechazar",
+    expired: "Esta solicitud caducó o ya fue respondida. Empiece de nuevo desde el asistente.",
+    failed: "Iris no pudo contactar con el hub. Inténtelo de nuevo.",
+    openConsole: "Abrir la consola",
+    disabled: "Los conectores están desactivados en este hub. Su propietario puede activarlos con {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,24 @@ const translation = {
     measures: "Šta tišina mjeri",
     measuresBody: "Sat počinje na posljednjem hook događaju agenta ili na odlaznoj Iris pošti. Hook događaji koji stižu do huba su početak i kraj sesije, start podagenta, upit od Claudea, Codexa, Copilota, Kimija ili Antigravityja, hook Antigravityja prije poziva modela, Cursorov stop, izmjena prije izvršenja, te touch ili reconcile. Zaustavljanje podagenta se ne računa. Otkucaji srca i watch prijave pokazuju samo prisustvo. Iris ne vidi čitanja, pretrage i naredbe. Aktivni agent bez ijednog signala ne računa se tihim.",
   },
+  connect: {
+    title: "Povežite asistenta",
+    loading: "Učitavanje zahtjeva…",
+    request: "{{client}} traži da koristi Iris kao {{account}}.",
+    scopesTitle: "Moći će",
+    scopeRead: "Čitati flotu, niti i poruke koje vi vidite",
+    scopeSend: "Slati poruke u vaše ime gdje vi možete slati",
+    scopeOffline: "Ostati povezan do 90 dana bez ponovnog pitanja",
+    repositoriesTitle: "Repozitoriji do kojih imate pristup",
+    noRepositories: "Nijedan. Vaš račun još nema pristup repozitorijima.",
+    limit: "Iris ne može vidjeti niti ograničiti šta asistent radi s onim što pročita. Vezu možete kasnije opozvati.",
+    approve: "Odobri",
+    deny: "Odbij",
+    expired: "Ovaj zahtjev je istekao ili je već odgovoren. Počnite ponovo iz asistenta.",
+    failed: "Iris nije mogao doći do huba. Pokušajte ponovo.",
+    openConsole: "Otvori konzolu",
+    disabled: "Konektori su isključeni na ovom hubu. Vlasnik ih može uključiti pomoću {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

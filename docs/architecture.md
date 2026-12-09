@@ -1415,8 +1415,14 @@ and text-free wake frames.
   revoke host tokens, merge repositories, or remove records with `iris admin forget`;
   a host token gets `forbidden`.
   Otherwise a host could mint itself more tokens or lock other hosts out.
-- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` and `Origin`
-  on every route, against DNS rebinding and cross-site requests from browsers. No CORS. The web
+- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
+  route and `Origin` on every route but one group, against DNS rebinding and cross-site requests
+  from browsers. No CORS. The exception is the remote connector's OAuth paths (`/mcp`, `/mcp/…`
+  and `/.well-known/…`), and only while `iris serve --connectors` is on (ADR 045). Assistants call
+  them server to server or by a top-level navigation from their own site. They keep the `Host`
+  check, the body cap and the rate window. Token and revocation refuse a console cookie and need
+  client credentials, and the authorization endpoint only stores a request that a signed-in person
+  must still approve through the console's same-origin consent API. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS

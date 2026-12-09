@@ -64,8 +64,11 @@ The hub is both the authorization server and the protected resource.
 - **Discovery:**
   - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
   - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
-  - Both also answer at their root forms.
+  - Both also answer at their root forms, `/mcp/.well-known/…` and `/.well-known/…` without a
+    suffix.
   - OpenID discovery returns `404`.
+  - `iris.send` is not in `scopes_supported` until a tool uses it, and a request without a scope
+    gets `iris.read offline_access` (RFC 6749 3.3).
 - **401 challenge:** a `401` from `/mcp` carries
   `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
   returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
@@ -134,7 +137,8 @@ The hub is both the authorization server and the protected resource.
    server log.
 4. The console shows its normal login if needed, then a consent screen: the client name,
    the account, the scopes, and the repositories the account can reach.
-5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. The
+5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
+   the request is a POST too, so the request value never appears in a URL the hub or a proxy logs. The
    response carries the callback URL, and the page navigates to it. This keeps the CSP
    `form-action 'none'` unchanged.
 
@@ -161,6 +165,18 @@ copy started without a marker keeps its grants, and restore-check warns about th
 - Iris cannot see or limit what the assistant does with the mail it reads. Scopes bound
   what the hub returns, not what the model does next.
 - claude.ai allows one connector per URL in an organization.
+- Connectors are off unless the hub runs with `--connectors`, which needs `--public-url`. Turning
+  the flag off hides the routes, but it does not revoke grants. A client removal or a disabled
+  account does.
+- While connectors are on, the OAuth paths skip the same-origin `Origin` check. What protects them
+  is client authentication at the token and revocation endpoints, and the person's approval in the
+  same-origin console. The authorization endpoint itself is open to any site: it can make the hub
+  store a pending request, bounded per client, but it cannot approve one.
+- The consent page shows the client name the owner registered. Iris cannot prove which assistant
+  holds a client's secret, so whoever has the secret and a registered callback can ask for consent
+  under that name.
+- A person who approves while signed in to the console approves for the account the browser is
+  signed in as, not for one the assistant chose.
 
 ## Rollout
 
@@ -171,7 +187,9 @@ together with working authorize and token endpoints, never as a stub.
    - the migration;
    - `iris connector client add|list|remove` (owner only);
    - token issuance, rotation and revocation in the store.
-2. HTTP: the authorization server, discovery, the challenge, and the console consent page.
+2. HTTP: the authorization server, discovery and the console consent page, all behind
+   `iris serve --connectors`, off by default. The `401` challenge belongs to `/mcp` responses and
+   ships with slice 3.
 3. `/mcp` with the read tools.
 4. `send` behind `iris.send`.
 

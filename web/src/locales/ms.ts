@@ -325,6 +325,24 @@ const translation = {
     measures: "Apa yang Senyap ukur",
     measuresBody: "Jam bermula pada peristiwa hook terbaru ejen atau mel keluar Iris. Peristiwa hook yang sampai ke hub ialah mula dan tamat sesi, subejen bermula, gesaan daripada Claude, Codex, Copilot, Kimi atau Antigravity, hook Antigravity sebelum panggilan model, henti Cursor, suntingan sebelum ia dijalankan, serta touch atau reconcile. Subejen berhenti tidak dikira. Degupan jantung dan semakan watch hanya menunjukkan kehadiran. Iris tidak melihat bacaan, carian dan perintah. Ejen aktif yang tiada salah satu isyarat itu tidak dikira senyap.",
   },
+  connect: {
+    title: "Sambungkan pembantu",
+    loading: "Memuatkan permintaan…",
+    request: "{{client}} meminta untuk menggunakan Iris sebagai {{account}}.",
+    scopesTitle: "Ia akan dapat",
+    scopeRead: "Membaca armada, bebenang dan mesej yang anda boleh lihat",
+    scopeSend: "Menghantar mesej sebagai anda di tempat anda boleh menghantar",
+    scopeOffline: "Kekal bersambung sehingga 90 hari tanpa bertanya lagi",
+    repositoriesTitle: "Repositori yang boleh anda capai",
+    noRepositories: "Tiada. Akaun anda belum mempunyai akses repositori.",
+    limit: "Iris tidak dapat melihat atau mengehadkan apa yang dilakukan pembantu dengan apa yang dibacanya. Anda boleh membatalkan sambungan kemudian.",
+    approve: "Luluskan",
+    deny: "Tolak",
+    expired: "Permintaan ini telah tamat tempoh atau sudah dijawab. Mulakan semula dari pembantu.",
+    failed: "Iris tidak dapat mencapai hab. Cuba lagi.",
+    openConsole: "Buka konsol",
+    disabled: "Penyambung dimatikan pada hab ini. Pemiliknya boleh menghidupkannya dengan {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

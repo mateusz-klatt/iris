@@ -325,6 +325,24 @@ const translation = {
     measures: "Co mierzy cisza",
     measuresBody: "Zegar zaczyna się od ostatniego zdarzenia hook agenta albo od wysłanej poczty Iris. Zdarzenia hook, które docierają do huba, to początek i koniec sesji, start podagenta, polecenie od Claude, Codex, Copilot, Kimi lub Antigravity, hook Antigravity przed wywołaniem modelu, stop Cursora, edycja zanim się wykona, oraz touch lub reconcile. Zatrzymanie podagenta się nie liczy. Uderzenia serca i sprawdzenia watch pokazują tylko obecność. Iris nie widzi odczytów, wyszukiwań i poleceń. Aktywny agent bez żadnego z tych sygnałów nie liczy się jako cichy.",
   },
+  connect: {
+    title: "Połącz asystenta",
+    loading: "Wczytywanie żądania…",
+    request: "{{client}} prosi o użycie Iris jako {{account}}.",
+    scopesTitle: "Będzie mógł",
+    scopeRead: "Czytać flotę, wątki i wiadomości, które widzisz",
+    scopeSend: "Wysyłać wiadomości w Twoim imieniu tam, gdzie możesz wysyłać",
+    scopeOffline: "Pozostać połączony do 90 dni bez ponownego pytania",
+    repositoriesTitle: "Repozytoria, do których masz dostęp",
+    noRepositories: "Brak. Twoje konto nie ma jeszcze dostępu do repozytoriów.",
+    limit: "Iris nie widzi i nie ogranicza, co asystent robi z tym, co przeczyta. Połączenie możesz później cofnąć.",
+    approve: "Zatwierdź",
+    deny: "Odmów",
+    expired: "To żądanie wygasło albo już na nie odpowiedziano. Zacznij od nowa w asystencie.",
+    failed: "Iris nie może połączyć się z hubem. Spróbuj ponownie.",
+    openConsole: "Otwórz konsolę",
+    disabled: "Konektory są wyłączone na tym hubie. Właściciel może je włączyć poleceniem {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

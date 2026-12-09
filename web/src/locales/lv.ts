@@ -325,6 +325,24 @@ const translation = {
     measures: "Ko klusums mēra",
     measuresBody: "Pulkstenis sākas aģenta jaunākajā hook notikumā vai izejošajā Iris pastā. Hook notikumi, kas sasniedz hub, ir sesijas sākums un beigas, apakšaģenta starts, uzvedne no Claude, Codex, Copilot, Kimi vai Antigravity, Antigravity hook pirms modeļa izsaukuma, Cursor stop, labojums pirms tā izpildes un touch vai reconcile. Apakšaģenta apstāšanās neskaitās. Sirdspuksti un watch pārbaudes rāda tikai klātbūtni. Iris neredz lasījumus, meklēšanu un komandas. Aktīvs aģents bez neviena signāla netiek skaitīts kā kluss.",
   },
+  connect: {
+    title: "Savienot asistentu",
+    loading: "Ielādē pieprasījumu…",
+    request: "{{client}} lūdz izmantot Iris kā {{account}}.",
+    scopesTitle: "Tas varēs",
+    scopeRead: "Lasīt floti, pavedienus un ziņas, ko redzat jūs",
+    scopeSend: "Sūtīt ziņas jūsu vārdā tur, kur jūs varat sūtīt",
+    scopeOffline: "Palikt savienots līdz 90 dienām, nejautājot vēlreiz",
+    repositoriesTitle: "Repozitoriji, kuriem varat piekļūt",
+    noRepositories: "Neviena. Jūsu kontam vēl nav piekļuves repozitorijiem.",
+    limit: "Iris nevar redzēt vai ierobežot, ko asistents dara ar izlasīto. Savienojumu varat atsaukt vēlāk.",
+    approve: "Apstiprināt",
+    deny: "Noraidīt",
+    expired: "Šī pieprasījuma derīgums ir beidzies vai uz to jau atbildēts. Sāciet no jauna asistentā.",
+    failed: "Iris nevarēja sasniegt centrmezglu. Mēģiniet vēlreiz.",
+    openConsole: "Atvērt konsoli",
+    disabled: "Šajā centrmezglā savienotāji ir izslēgti. Īpašnieks tos var ieslēgt ar {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -366,6 +366,24 @@ func (t *transaction) connectorClient(clientID string) (ConnectorClient, error) 
 	return c, decodeRedirects(uris, &c)
 }
 
+// connectorRedirect is the client, if it registered this redirect URI byte for byte.
+func (t *transaction) connectorRedirect(clientID, redirectURI string) (ConnectorClient, error) {
+	client, err := t.connectorClient(clientID)
+	if err == nil && !slices.Contains(client.RedirectURIs, redirectURI) {
+		err = fail("invalid_redirect_uri", "the redirect URI is not registered for this client")
+	}
+	return client, err
+}
+
+// CheckConnectorRedirect reports whether a client exists and registered this redirect URI.
+// Until both hold, the authorization endpoint must not send an error to the redirect URI.
+func (s *Store) CheckConnectorRedirect(ctx context.Context, clientID, redirectURI string) error {
+	return s.readTransact(ctx, func(t *transaction) error {
+		_, err := t.connectorRedirect(clientID, redirectURI)
+		return err
+	})
+}
+
 // RequestConnectorAuthorization stores a valid authorization request as pending and returns
 // the opaque value the console's consent page carries. resource is the hub's own resource,
 // which the request must name byte for byte. The client and its redirect URI are checked
@@ -373,12 +391,9 @@ func (t *transaction) connectorClient(clientID string) (ConnectorClient, error) 
 func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource string, in ConnectorAuthorization) (string, error) {
 	var token string
 	err := s.transact(ctx, func(t *transaction) error {
-		client, err := t.connectorClient(in.ClientID)
+		client, err := t.connectorRedirect(in.ClientID, in.RedirectURI)
 		if err != nil {
 			return err
-		}
-		if !slices.Contains(client.RedirectURIs, in.RedirectURI) {
-			return fail("invalid_redirect_uri", "the redirect URI is not registered for this client")
 		}
 		if in.CodeChallengeMethod != "S256" || !pkceChallenge.MatchString(in.CodeChallenge) {
 			return fail("invalid_request", "a PKCE S256 code challenge is required")

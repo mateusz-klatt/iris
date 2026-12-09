@@ -156,6 +156,14 @@ function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): 
   }
 }
 
+// The hub sends a person to #/connect?request=<value> to approve a connector (ADR 045). The
+// value is the hub's opaque 256-bit request, so anything else is not a connect link.
+const connectHash = /^#\/connect\?request=([A-Za-z0-9_-]{43})$/;
+
+export function connectRequestFromHash(hash: string): string | null {
+  return connectHash.exec(hash)?.[1] ?? null;
+}
+
 export type HashResolution =
   | { kind: "none" }
   | { kind: "pending"; route: ConsoleRoute }

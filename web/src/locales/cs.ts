@@ -325,6 +325,24 @@ const translation = {
     measures: "Co ticho měří",
     measuresBody: "Hodiny začínají poslední událostí háku agenta nebo odchozí poštou Iris. Události háku, které dorazí do hubu, jsou začátek a konec relace, start podagenta, výzva od Claude, Codexu, Copilotu, Kimi nebo Antigravity, hák Antigravity před voláním modelu, stop Cursoru, úprava před spuštěním a touch nebo reconcile. Zastavení podagenta se nepočítá. Heartbeaty a kontroly watch ukazují jen přítomnost. Iris nevidí čtení, hledání a příkazy. Aktivní agent bez žádného z těchto signálů se nepočítá jako tichý.",
   },
+  connect: {
+    title: "Připojit asistenta",
+    loading: "Načítání požadavku…",
+    request: "{{client}} žádá o použití Iris jako {{account}}.",
+    scopesTitle: "Bude moci",
+    scopeRead: "Číst flotilu, vlákna a zprávy, které vidíte",
+    scopeSend: "Posílat zprávy vaším jménem tam, kam můžete posílat",
+    scopeOffline: "Zůstat připojen až 90 dní, aniž by se znovu ptal",
+    repositoriesTitle: "Repozitáře, ke kterým máte přístup",
+    noRepositories: "Žádné. Váš účet zatím nemá přístup k repozitářům.",
+    limit: "Iris nevidí ani neomezuje, co asistent udělá s tím, co přečte. Připojení můžete později odvolat.",
+    approve: "Schválit",
+    deny: "Zamítnout",
+    expired: "Platnost požadavku vypršela nebo už byl zodpovězen. Začněte znovu v asistentovi.",
+    failed: "Iris se nepodařilo spojit s hubem. Zkuste to znovu.",
+    openConsole: "Otevřít konzoli",
+    disabled: "Konektory jsou na tomto hubu vypnuté. Vlastník je může zapnout pomocí {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;
