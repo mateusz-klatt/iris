@@ -119,39 +119,62 @@ func TestSetupReconfirmsAChangedHostID(t *testing.T) {
 	}
 }
 
-// A concurrent writer that saves the very ID the user approved leaves nothing new to confirm.
+// A concurrent writer that saves the very ID the user approved leaves nothing new to confirm,
+// unless it also changed the connection settings that setup resolved before the prompt. Then
+// writing the previewed token path would pair the approved ID with a bearer nobody chose for it,
+// so setup stops and leaves the writer's settings in place.
 func TestSetupDoesNotReconfirmTheApprovedHostID(t *testing.T) {
-	home := t.TempDir()
-	token := filepath.Join(home, "hub.token")
-	path := filepath.Join(home, "client.json")
-	if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
-		t.Fatal(err)
-	}
-	cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
-	var out bytes.Buffer
-	prompts, doctorCalls := 0, 0
-	code := setup([]string{"--host-id", "proposed"}, setupEnv{
-		in: strings.NewReader("y\n"), errw: &out,
-		out: setupPromptWriter{Writer: &out, onPrompt: func() {
-			prompts++
-			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "proposed", TokenFile: "other.token"}); err != nil {
+	for _, tc := range []struct {
+		name, hub, token string
+		changed          bool
+	}{
+		{"same connection settings", "https://hub.example", "", false},
+		{"another token path", "https://hub.example", "other.token", true},
+		{"another hub", "https://other.example", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			token := filepath.Join(home, "hub.token")
+			path := filepath.Join(home, "client.json")
+			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
 				t.Fatal(err)
 			}
-		}},
-		getenv: cfg.Getenv, tokenFile: token,
-		detect: func(func(string) (string, error)) []string { return nil },
-		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
-			doctorCalls++
-			return doctor.Result{HubUp: true, TokenOK: true}, nil
-		},
-	})
-	loaded := cfg.Load()
-	host, err := loaded.EffectiveHost(nil)
-	printed := out.String()
-	if code != 0 || prompts != 1 || doctorCalls != 1 || err != nil || host != "proposed" || loaded.TokenFile != token ||
-		strings.Contains(printed, "changed while setup was waiting") {
-		t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q (%v), token=%q:\n%s",
-			code, prompts, doctorCalls, host, err, loaded.TokenFile, printed)
+			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
+			var out bytes.Buffer
+			prompts, doctorCalls := 0, 0
+			code := setup([]string{"--host-id", "proposed"}, setupEnv{
+				in: strings.NewReader("y\n"), errw: &out,
+				out: setupPromptWriter{Writer: &out, onPrompt: func() {
+					prompts++
+					if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "proposed", TokenFile: tc.token}); err != nil {
+						t.Fatal(err)
+					}
+				}},
+				getenv: cfg.Getenv, tokenFile: token,
+				detect: func(func(string) (string, error)) []string { return nil },
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					doctorCalls++
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+			})
+			loaded := cfg.Load()
+			host, err := loaded.EffectiveHost(nil)
+			printed := out.String()
+			wantCode, wantDoctor, wantToken := 0, 1, token
+			if tc.changed {
+				wantCode, wantDoctor = 1, 0
+				if tc.token != "" {
+					wantToken = filepath.Join(home, tc.token)
+				}
+			}
+			stopped := strings.Contains(printed, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
+			if code != wantCode || prompts != 1 || doctorCalls != wantDoctor || err != nil || host != "proposed" ||
+				loaded.TokenFile != wantToken || loaded.HubURL() != tc.hub || stopped != tc.changed ||
+				strings.Contains(printed, "saved host_id changed while setup was waiting") {
+				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q (%v), token=%q, hub=%q:\n%s",
+					code, prompts, doctorCalls, host, err, loaded.TokenFile, loaded.HubURL(), printed)
+			}
+		})
 	}
 }
 

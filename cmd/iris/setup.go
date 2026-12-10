@@ -221,6 +221,14 @@ func setup(args []string, env setupEnv) int {
 			unlockService()
 			unlockService = nil
 		}
+		// The token path and an implicit hub were resolved before the prompt. The writer that
+		// changed host_id may have saved them too, and writing the previewed values would pair
+		// the saved ID with a bearer the owner did not choose for it.
+		current := (hubclient.EnvConfig{Getenv: env.getenv, DefaultTokenFile: env.tokenFile}).Load()
+		if current.TokenFile != tokenFile || (strings.TrimSpace(hubFlag) == "" && current.HubURL() != hubURL) {
+			_, _ = fmt.Fprintln(env.out, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
+			return 1
+		}
 		previewedHostID = changed.Current
 		if changed.Current == *hostIDFlag {
 			// A concurrent writer saved the ID that was already approved: nothing new to confirm.
