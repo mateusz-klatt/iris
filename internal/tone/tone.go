@@ -1,8 +1,8 @@
 // Package tone holds the console tone names that an agent may choose (ADR 044). The hub
 // stores a tone by name only, never as a URL or audio, and the console synthesises the sound.
-// The hub's validator and the MCP tool schema both read this list, and a test keeps it equal,
-// name for name and in order, to the tones web/src/notificationSound.ts defines. Migration 036
-// carries the same names in its CHECK constraint.
+// The hub's validator and the MCP tool schema both read this list. Tests hold it and the
+// console's playable tones (web/src/notificationSound.ts) to names.json, name for name and in
+// order. Migration 036 carries the same names in its CHECK constraint.
 package tone
 
 import "slices"
