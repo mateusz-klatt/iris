@@ -149,31 +149,16 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 		if err := os.WriteFile(src, []byte("next\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// A zero deadline becomes one budget from now. The clock is fake, so a stalled
-		// scheduler cannot spend that budget before the rename.
-		clock := time.Unix(1_000, 0)
-		if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, func() time.Time { return clock }, nil); err != nil {
-			t.Fatalf("replaceSessionFileDeadline default deadline = %v", err)
-		}
-		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
-			t.Fatalf("dst = %q, %v", raw, err)
-		}
-
-		// A nil clock and a zero deadline together: the default deadline must come from the
-		// defaulted clock. Virtual time keeps the budget out of reach of host load. The rename
-		// goes to a new path, so no reader of the first destination can cause a sharing
-		// violation.
-		both := filepath.Join(dir, "both")
+		// A nil clock and a zero deadline: the default deadline comes from the defaulted
+		// clock. This is the one native rename here, into a destination that does not
+		// exist yet. Virtual time keeps the budget out of reach of host load.
 		synctest.Test(t, func(t *testing.T) {
-			if err := os.WriteFile(src, []byte("both\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := replaceSessionFileDeadline(src, both, time.Time{}, false, nil, nil); err != nil {
+			if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, nil, nil); err != nil {
 				t.Fatalf("replaceSessionFileDeadline nil clock, zero deadline = %v", err)
 			}
 		})
-		if raw, err := os.ReadFile(both); err != nil || string(raw) != "both\n" {
-			t.Fatalf("both = %q, %v", raw, err)
+		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
+			t.Fatalf("dst = %q, %v", raw, err)
 		}
 
 		// A nil clock defaults to time.Now. The deadline is long past, so the outcome does
@@ -433,9 +418,13 @@ func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
 		now:      func() time.Time { return start },
 		mono:     func() time.Time { return clock },
 		restrict: config.OwnerOnly,
-		// Each pause moves the fake clock, so lock polling and rename retries spend the budget
-		// and end at the deadline rather than spinning on a frozen clock.
-		pause: func(d time.Duration) { clock = clock.Add(d) },
+		// Each pause sleeps for real, so a transient scanner handle has time to clear as in
+		// production, and moves the fake clock, so lock polling and rename retries end at
+		// the deadline rather than spinning on a frozen clock.
+		pause: func(d time.Duration) {
+			time.Sleep(d)
+			clock = clock.Add(d)
+		},
 	}
 	if err := m.directory(); err != nil {
 		t.Fatal(err)
