@@ -800,12 +800,13 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		// file outlives its removal and shows that nothing was written: a later guard would
 		// return the same error, so the error alone cannot prove the pre-write guard held.
 		var probe *os.File
+		var probeErr error
 		createAntigravityTemp = func(dir, pattern string) (*os.File, error) {
 			f, err := origCreate(dir, pattern)
 			if err == nil {
 				// OpenGenerationFile shares delete access, so the writer can still remove
 				// the temp file while the probe holds it open.
-				probe, err = OpenGenerationFile(f.Name())
+				probe, probeErr = OpenGenerationFile(f.Name())
 			}
 			clock = deadline
 			return f, err
@@ -815,7 +816,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}
 		createAntigravityTemp = origCreate
 		if probe == nil {
-			t.Fatal("createAntigravityTemp did not run")
+			t.Fatalf("temp file not probed: %v", probeErr)
 		}
 		info, err := probe.Stat()
 		_ = probe.Close()
@@ -1777,14 +1778,13 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 						return info, err
 					}
 				case "post-cleanup reread":
+					// Report every removal as done without touching the file, so that a
+					// scanner holding one cannot end the cleanup before the marker.
 					removeSessionFile = func(path string) error {
-						err := origRemove(path)
-						// A scanner holding the marker can fail the removal; the reread
-						// and its deadline check follow either way.
 						if path == marker {
 							expire()
 						}
-						return err
+						return nil
 					}
 				case "execution read":
 					afterSessionFileRead(t, prefix2, expire)
