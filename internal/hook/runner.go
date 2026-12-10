@@ -75,6 +75,8 @@ type Runner struct {
 	IrisPath          func() string
 	PinnedConfigDir   func() (string, error)
 	Deadline          time.Duration
+	// SuccessionEnabled overrides the session_succession setting of the run's profile. Nil reads
+	// it from the profile's one client.json read.
 	SuccessionEnabled func(context.Context) bool
 	profile           *hookProfile
 	// Memory keeps each session's generation between hook processes. Nil means a file
@@ -98,7 +100,8 @@ type Runner struct {
 	openLog func(string, int, os.FileMode) (logFile, error)
 	// configAfter starts the failure recorder's client.json read budget. Nil means time.After.
 	configAfter func(time.Duration) <-chan time.Time
-	// readConfig reads client.json for the failure recorder. Nil means os.ReadFile.
+	// readConfig reads client.json for a profile taken from the Runner's environment, which the
+	// failure recorder shares, and for a recorder outside a run. Nil means the default reader.
 	readConfig func(string) ([]byte, error)
 	// logged runs once the failure write has finished, even after Run has returned.
 	logged func()
@@ -118,8 +121,39 @@ type Runner struct {
 // hookProfile takes one lazy snapshot of the profile used for hub requests and
 // the session files beside its token. The token contents can still change.
 type hookProfile struct {
+	config       hubclient.EnvConfig
 	load         func() hubclient.Resolved
 	tokenFromEnv func() string
+}
+
+// successionEnabled reads session_succession from the snapshot. A stalled read is bounded by
+// the run's deadline, after which the hook has already allowed. A finished context reads off.
+func (p *hookProfile) successionEnabled(ctx context.Context) bool {
+	return ctx.Err() == nil && p.load().SnapshotSuccession()
+}
+
+// boundedTokenFile is the failure recorder's token path. An explicit path needs no client.json.
+// Otherwise it waits up to budget for the snapshot, which a run has usually loaded already, and
+// then falls back to the default token path. A load that panics also falls back.
+func (p *hookProfile) boundedTokenFile(budget time.Duration, after func(time.Duration) <-chan time.Time) (string, error) {
+	fallback, fromEnv, err := p.config.BaseTokenPath()
+	if err != nil || fromEnv {
+		return fallback, err
+	}
+	ch := make(chan string, 1)
+	go func() {
+		defer func() { _ = recover() }()
+		ch <- p.load().TokenFile
+	}()
+	if after == nil {
+		after = time.After
+	}
+	select {
+	case path := <-ch:
+		return path, nil
+	case <-after(budget):
+		return fallback, nil
+	}
 }
 
 func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
@@ -153,7 +187,7 @@ func (r Runner) withHubProfile() Runner {
 		if r.Getenv == nil {
 			return r
 		}
-		config = hubclient.EnvConfig{Getenv: r.Getenv}
+		config = hubclient.EnvConfig{Getenv: r.Getenv, ReadFile: r.readConfig}
 	}
 	getenv := config.Getenv
 	if getenv == nil {
@@ -166,7 +200,7 @@ func (r Runner) withHubProfile() Runner {
 		}
 		return getenv(key)
 	}
-	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
+	r.profile = &hookProfile{config: config, load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
 	if !fromHub {
 		return r
 	}
@@ -184,6 +218,9 @@ func (r Runner) Run() Output {
 	var failure error
 	var failureStage string
 	var observations []string
+	// The run and its failure recorder share one profile snapshot, so a failure is logged beside
+	// the token the run used without reading client.json again. Taking it reads nothing.
+	r = r.withHubProfile()
 	defer func() {
 		var entries []Failure
 		for _, obs := range observations {
@@ -225,7 +262,7 @@ func (r Runner) Run() Output {
 				ch <- allow
 			}
 		}()
-		ch <- r.withHubProfile().execute(ctx, state)
+		ch <- r.execute(ctx, state)
 	}()
 	select {
 	case out := <-ch:

@@ -430,8 +430,12 @@ func (r Runner) recordFailure(stage string, err error, shape *PayloadShape) {
 // so client.json is not read when it is set. Otherwise client.json may relocate token_file,
 // so it is read within failureConfigBudget; if that stalls, logging falls back to the
 // default token directory. When client.json is unreadable or stalled, an entry lands beside
-// the default token path rather than any relocated token_file inside it.
+// the default token path rather than any relocated token_file inside it. Within a run, the
+// read is the run's own profile snapshot, so client.json is read at most once per run.
 func (r Runner) logTokenPath() (string, error) {
+	if r.profile != nil {
+		return r.profile.boundedTokenFile(failureConfigBudget, r.configAfter)
+	}
 	return (hubclient.EnvConfig{Getenv: r.Getenv, ReadFile: r.readConfig}).BoundedTokenPath(failureConfigBudget, r.configAfter)
 }
 

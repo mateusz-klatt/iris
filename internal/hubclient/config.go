@@ -80,6 +80,19 @@ func (e EnvConfig) readFile(path string) ([]byte, error) {
 	}
 	return os.ReadFile(path)
 }
+// readClientConfig reads client.json once. regular reports whether the default reader found a
+// regular file that is not a link, as session_succession requires of a file read the bounded
+// way. A custom reader is trusted, as readSessionSuccession trusts it.
+func (e EnvConfig) readClientConfig(path string) ([]byte, bool, error) {
+	if e.ReadFile != nil {
+		raw, err := e.ReadFile(path)
+		return raw, true, err
+	}
+	info, statErr := os.Lstat(path)
+	raw, err := os.ReadFile(path)
+	return raw, statErr == nil && info.Mode().IsRegular(), err
+}
+
 func (e EnvConfig) defaultTokenPath() (string, error) {
 	if e.DefaultTokenFile != "" {
 		return e.DefaultTokenFile, nil
@@ -97,6 +110,7 @@ type Resolved struct {
 	err                                error
 	hostID                             string
 	hostErr                            error
+	succession                         bool
 	readFile                           func(string) ([]byte, error)
 	configReadFile                     func(string) ([]byte, error)
 	explicitToken                      bool
@@ -115,7 +129,7 @@ func (e EnvConfig) Load() Resolved {
 		}
 	}
 	r.ConfigFile = filepath.Join(filepath.Dir(r.TokenFile), "client.json")
-	raw, err := e.readFile(r.ConfigFile)
+	raw, regular, err := e.readClientConfig(r.ConfigFile)
 	if err == nil {
 		var fs fileStrings
 		if len(raw) > maxConfigBytes {
@@ -128,6 +142,8 @@ func (e EnvConfig) Load() Resolved {
 			return r
 		}
 		r.hostID, r.hostErr = parseHostID(fs.HostID)
+		succession, ok := parseSessionSuccession(raw)
+		r.succession = regular && ok && succession != nil && *succession
 		if v := strings.TrimSpace(fs.Hub); v != "" {
 			r.URL = v
 			r.Source = "file (" + r.ConfigFile + ")"
@@ -301,6 +317,12 @@ func (e EnvConfig) BoundedTokenPath(budget time.Duration, after func(time.Durati
 }
 
 func (e EnvConfig) Token() (string, error) { return e.Load().Token() }
+
+// SnapshotSuccession reports session_succession from the client.json read Load already made,
+// so one run never reads the file twice. It fails off as SuccessionEnabledContext does: on a
+// missing, unreadable, oversized, malformed or non-regular file, or a value that is not a JSON
+// boolean. A bad value never changes the hub URL or token. A caller bounds a stalled read.
+func (r Resolved) SnapshotSuccession() bool { return r.succession }
 
 // SuccessionEnabled reloads client.json within a bounded deadline and returns whether
 // session_succession is explicitly enabled, failing OFF on missing, bad, or stalled configs.
