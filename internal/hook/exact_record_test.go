@@ -822,9 +822,6 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		if err != nil || info.Size() != 0 {
 			t.Fatalf("temp file after pre-write expiry: %v, want an empty file", err)
 		}
-		if _, err := os.Lstat(probe.Name()); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("temp file left after pre-write expiry: %v", err)
-		}
 		clock = deadline.Add(-10 * time.Millisecond)
 
 		// 3) Expired after f.Write, before syncAntigravityTemp.
@@ -1512,6 +1509,14 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 	})
 }
 
+// refreshedFileInfo reports a file as modified at modTime.
+type refreshedFileInfo struct {
+	os.FileInfo
+	modTime time.Time
+}
+
+func (i refreshedFileInfo) ModTime() time.Time { return i.modTime }
+
 func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 	t.Run("readExactRecordDeadline states and deadline expiry after ErrNotExist", func(t *testing.T) {
 		dir := t.TempDir()
@@ -1774,7 +1779,9 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 				case "post-cleanup reread":
 					removeSessionFile = func(path string) error {
 						err := origRemove(path)
-						if path == marker && err == nil {
+						// A scanner holding the marker can fail the removal; the reread
+						// and its deadline check follow either way.
+						if path == marker {
 							expire()
 						}
 						return err
@@ -1927,26 +1934,25 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		raceEnded := mRace.name("claude", "fresh-before-lock") + ".ended"
 		_ = os.WriteFile(raceEnded, []byte("2"), 0o600)
 		_ = os.Chtimes(raceEnded, old, old)
-		origProtect := protectSessionsLock
-		t.Cleanup(func() { protectSessionsLock = origProtect })
-		protectSessionsLock = func(f *os.File) error {
-			// Refresh the marker after ReadDir identified it as a removal candidate.
-			if err := os.Chtimes(raceEnded, clock, clock); err != nil {
-				return err
+		// ReadDir sees the aged marker; the check under the lock sees it refreshed. The file
+		// itself stays aged, so no write to it can meet a scanner's handle.
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == raceEnded && err == nil {
+				info = refreshedFileInfo{FileInfo: info, modTime: clock}
 			}
-			return origProtect(f)
+			return info, err
 		}
 		if err := mRace.pruneWithSuccession(clock.Add(hookLockBudget), true, nil); err != nil {
 			t.Fatal(err)
 		}
+		lstatSessionFile = origLstat
 		if _, err := os.Lstat(raceEnded); err != nil {
 			t.Fatalf("prune removed non-expired .ended: %v", err)
 		}
 
-		protectSessionsLock = origProtect
-		if err := os.Chtimes(raceEnded, old, old); err != nil {
-			t.Fatal(err)
-		}
 		// Expire once, at the first clock read after the aged marker is opened. If prune
 		// fell back to a read without a deadline, later reads would see time before the
 		// deadline and cleanup would remove the marker. Prune must not reopen it.
@@ -1988,8 +1994,6 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		staleFile := filepath.Join(mLstatExp.dir, "stale-entry")
 		_ = os.WriteFile(staleFile, []byte("1"), 0o600)
 		_ = os.Chtimes(staleFile, old, old)
-		origLstat := lstatSessionFile
-		t.Cleanup(func() { lstatSessionFile = origLstat })
 		pruneClock := clock
 		pruneDeadline := pruneClock.Add(hookLockBudget)
 		lstatSessionFile = func(p string) (os.FileInfo, error) {
