@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -92,6 +93,9 @@ func TestNoConsoleLeavesAUnixCommandAsItIs(t *testing.T) {
 
 func TestUnixSleepHelper(t *testing.T) {
 	if os.Getenv("IRIS_PROC_UNIX_SLEEP") == "1" {
-		select {}
+		// Keep a timer pending so the runtime leaves the child alive until it is signaled.
+		for {
+			time.Sleep(time.Hour)
+		}
 	}
 }
