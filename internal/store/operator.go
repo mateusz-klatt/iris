@@ -469,6 +469,11 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	if r.Sort != "" && r.Sort != "newest" && r.Sort != "relevance" {
 		return nil, fail("bad_request", "invalid thread sort")
 	}
+	// FTS5's BM25 uses corpus-wide statistics, even when SQL filters its results.
+	canRank := t.console == nil || t.console.Role == "operator"
+	if !canRank {
+		r.Sort = "newest"
+	}
 	if err := t.validateConsoleThreadFilters(r); err != nil {
 		return nil, err
 	}
@@ -575,13 +580,18 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
-		var subject string
+		var subject, sender, accountID, username, displayName, correspondence string
 		// A thread is titled by its earliest message visible here, because its first message
 		// may belong to another repository's view, or have been removed by forget.
-		if err := t.row(`SELECT m.subject FROM Message m WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).Scan(&subject); err != nil {
+		if err := t.row(`SELECT m.subject,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+ FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
+ WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).
+			Scan(&subject, &sender, &accountID, &username, &displayName, &correspondence); err != nil {
 			return nil, err
 		}
 		th["subject"] = subject
+		th["sender"] = sender
+		messageAttribution(accountID, username, displayName, correspondence, th)
 		names := []string{}
 		participantLabels := map[string]string{}
 		// Participants of the messages visible here only, not of the whole thread.
@@ -619,7 +629,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if match != "" {
-			if err = t.threadMatch(th, match, r.RepositoryID); err != nil {
+			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
 				return nil, err
 			}
 		}
@@ -687,12 +697,16 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-func (t *transaction) threadMatch(thread map[string]any, match, repo string) error {
+func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
 	search, searchArgs := t.consoleMatchIn("ms", repo)
+	order := "ms.created_ms DESC,ms.id DESC"
+	if canRank {
+		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+	}
 	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,'')` +
 		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
 		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
-		` ORDER BY bm25(MessageSearch,2.0,1.0) ASC,ms.created_ms DESC,ms.id DESC LIMIT 1`
+		` ORDER BY ` + order + ` LIMIT 1`
 	args := append([]any{match, thread["id"]}, searchArgs...)
 	var messageID, sender, snippet, accountID, username, displayName, correspondence string
 	var created int64
