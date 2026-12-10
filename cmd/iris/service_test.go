@@ -920,9 +920,15 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 		t.Error("settings were staged")
 		return nil, errors.New("staged")
 	}
-	err := installUserServiceSettings(context.Background(), settings)
-	if !errors.Is(err, config.ErrListen) || listenSecret(err.Error()) {
-		t.Fatal(err)
+	for _, listen := range []string{pasted, "127.0.0.1:7878%40us%zzer:w0rd", "[s3cret]:7878"} {
+		stdout, stderr := capture(t, func() {
+			if code := runService([]string{"install", "--listen", listen, "--token-file", settings.TokenFile, "--db", settings.Database, "--require-host-tokens"}); code != 1 {
+				t.Fatalf("install exit %d", code)
+			}
+		})
+		if listenSecret(stdout+stderr) || !strings.Contains(stderr, config.ErrListen.Error()) || strings.Contains(stderr, "Retry") {
+			t.Fatalf("stdout %q stderr %q", stdout, stderr)
+		}
 	}
 	if len(*argv) != 0 {
 		t.Fatalf("manager was called: %v", *argv)
@@ -937,14 +943,6 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 	unit := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "systemd", "user", "iris.service")
 	if raw, readErr := os.ReadFile(unit); !errors.Is(readErr, os.ErrNotExist) {
 		t.Fatalf("unit written: %v %q", readErr, raw)
-	}
-	stdout, stderr := capture(t, func() {
-		if code := runService([]string{"install", "--listen", pasted, "--token-file", settings.TokenFile, "--db", settings.Database, "--require-host-tokens"}); code != 1 {
-			t.Fatalf("install exit %d", code)
-		}
-	})
-	if listenSecret(stdout+stderr) || !strings.Contains(stderr, config.ErrListen.Error()) || strings.Contains(stderr, "Retry") {
-		t.Fatalf("stdout %q stderr %q", stdout, stderr)
 	}
 }
 

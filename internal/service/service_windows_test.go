@@ -319,6 +319,8 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 		"127.0.0.1",
 		":7878",
 		"127.0.0.1:",
+		"127.0.0.1:7878%40user:s3cret",
+		"[s3cret]:7878",
 	} {
 		m := Host("", "", []string{`C:\iris.exe`, "serve", "--listen", listen, "--db", db}).(autostartManager)
 		hub := m.process.(detachedHub)

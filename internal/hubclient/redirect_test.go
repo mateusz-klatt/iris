@@ -93,16 +93,13 @@ func TestStopRedirectsIgnoresABodylessRedirect(t *testing.T) {
 func TestNoRedirectsLeavesTheCallersClientAlone(t *testing.T) {
 	custom := &http.Client{}
 	copied := NoRedirects(custom)
-	if copied.CheckRedirect == nil || custom.CheckRedirect != nil || custom.Transport != nil {
-		t.Fatal("the copy refuses redirects and the original is unchanged")
-	}
-	if err := copied.CheckRedirect(nil, nil); !errors.Is(err, ErrRedirect) {
-		t.Fatal(err)
+	if custom.Transport != nil {
+		t.Fatal("the original client was changed")
 	}
 	if _, ok := copied.Transport.(stopRedirects); !ok {
 		t.Fatal("the copy does not intercept a redirect response")
 	}
-	if NoRedirects(nil).CheckRedirect == nil || http.DefaultClient.CheckRedirect != nil {
-		t.Fatal("the default client was changed")
+	if _, ok := NoRedirects(nil).Transport.(stopRedirects); !ok || defaultClient.Transport == NoRedirects(nil).Transport {
+		t.Fatal("the default client was changed or not wrapped")
 	}
 }

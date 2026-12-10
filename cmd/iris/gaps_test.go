@@ -56,7 +56,7 @@ func TestServeRejectsATokenThatIsNotAFile(t *testing.T) {
 // and nothing is created first.
 func TestServeRefusesACredentialListenWithoutQuotingIt(t *testing.T) {
 	dir := t.TempDir()
-	for _, listen := range []string{"user:s3cret@127.0.0.1:7878", "s3cret@127.0.0.1:0"} {
+	for _, listen := range []string{"user:s3cret@127.0.0.1:7878", "s3cret@127.0.0.1:0", "127.0.0.1:7878%40user:s3cret", "[s3cret]:7878"} {
 		err := run([]string{"serve", "--listen", listen, "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "hub.token")})
 		if !errors.Is(err, config.ErrListen) || strings.Contains(err.Error(), "s3cret") {
 			t.Fatalf("%q: %v", listen, err)

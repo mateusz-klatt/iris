@@ -45,6 +45,28 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:7878#" + secret,
 		"127.0.0.1 " + secret + ":7878",
 		"127.0.0.1",
+		// A port is decimal and in range; net.Listen would quote anything else.
+		"127.0.0.1:7878%40user:" + secret,
+		"127.0.0.1:" + secret,
+		"127.0.0.1:65536",
+		"127.0.0.1:123456",
+		"127.0.0.1:+80",
+		"127.0.0.1:",
+		// Brackets hold an IPv6 address, with at most an interface zone.
+		"[" + secret + "]:7878",
+		"[127.0.0.1]:7878",
+		"[]:7878",
+		"[fe80::1%" + secret + "@x]:7878",
+		"[fe80::1%eth0 " + secret + "]:7878",
+		// A host is a DNS name or IPv4 address, with no other text.
+		"127.0.0.1%40" + secret + ":7878",
+		"host\v" + secret + ":7878",
+		"host " + secret + ":7878",
+		"-" + secret + ".example:7878",
+		secret + "-.example:7878",
+		secret + "..example:7878",
+		strings.Repeat("a", 64) + ".example:7878",
+		strings.Repeat("a.", 127) + "ab:7878",
 	} {
 		for _, c := range []Config{{Listen: listen}, {Listen: listen, TLSCert: "cert", TLSKey: "key"}} {
 			err := c.Validate()
@@ -53,7 +75,11 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 			}
 		}
 	}
-	for _, listen := range []string{"127.0.0.1:7878", "[::1]:0", ":443", "127.0.0.1:"} {
+	for _, listen := range []string{
+		"127.0.0.1:7878", "[::1]:0", ":443", ":0", "0.0.0.0:7878", "[::]:7878", "127.0.0.1:65535",
+		"[fe80::1%eth0]:7878", "[fe80::1%12]:7878", "hub-1.example.internal:443", "localhost:7878",
+		strings.Repeat("a", 63) + ".example:7878",
+	} {
 		if err := CheckListen(listen); err != nil {
 			t.Fatalf("%q: %v", listen, err)
 		}

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -39,16 +41,51 @@ func Default() (Config, error) {
 // a user name and password.
 var ErrListen = errors.New("listen address must be host:port")
 
-// CheckListen accepts host:port and nothing else. A user name, password, scheme,
-// path, query, fragment or white space is refused, so no later error can quote one.
+// CheckListen accepts host:port and nothing else. The host is empty (every
+// address), a DNS name or IPv4 address, or a bracketed IPv6 address whose zone,
+// if any, is an interface name or index. The port is decimal, 0 to 65535. Any
+// other text, such as a user name, password, scheme, path or space, is refused,
+// so no later error, such as a failed lookup or bind, can quote it.
 func CheckListen(listen string) error {
-	if strings.ContainsAny(listen, "@/?# \t\r\n") {
-		return ErrListen
-	}
-	if _, _, err := net.SplitHostPort(listen); err != nil {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || !listenPort(port) || !listenHost(host, strings.HasPrefix(listen, "[")) {
 		return ErrListen
 	}
 	return nil
+}
+
+func listenPort(port string) bool {
+	if port == "" || len(port) > 5 || strings.Trim(port, digits) != "" {
+		return false
+	}
+	n, _ := strconv.Atoi(port)
+	return n <= 65535
+}
+
+const (
+	digits    = "0123456789"
+	nameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" + digits + "-"
+	zoneChars = nameChars + "._"
+)
+
+func listenHost(host string, bracketed bool) bool {
+	if bracketed {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is6() && strings.Trim(addr.Zone(), zoneChars) == ""
+	}
+	if host == "" {
+		return true
+	}
+	if len(host) > 253 {
+		return false
+	}
+	// A DNS name. An IPv4 address is one too, as far as its characters go.
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.Trim(label, nameChars) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Config) Validate() error {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -110,7 +112,7 @@ func TestHealthcheckFailures(t *testing.T) {
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, "/other", http.StatusFound)
 			},
-			wantErr: "HTTP 302",
+			wantErr: "does not follow redirects",
 		},
 		{
 			name: "status not ok",
@@ -187,6 +189,44 @@ func TestHealthcheckFailures(t *testing.T) {
 			t.Fatalf("timeout code=%d stderr=%q", code, errOut.String())
 		}
 	})
+}
+
+type countingHealthTrip struct{ calls int }
+
+func (c *countingHealthTrip) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, errors.New("sent")
+}
+
+// A user name and password in --url would go out as Basic auth, and a dial error
+// would quote the user name. The URL is refused before any request exists.
+func TestHealthcheckRefusesCredentialsBeforeSending(t *testing.T) {
+	for _, target := range []string{
+		"http://user:s3cret@127.0.0.1:7878/v1/status",
+		"https://s3cret@hub.example/v1/status",
+	} {
+		trip := &countingHealthTrip{}
+		var errOut bytes.Buffer
+		code := runHealthcheckIO(t.Context(), []string{"--url", target}, time.Second, &http.Client{Transport: trip}, &errOut)
+		if code != 2 || trip.calls != 0 || strings.Contains(errOut.String(), "s3cret") || !strings.Contains(errOut.String(), "user name or password") {
+			t.Fatalf("%q: code=%d calls=%d stderr=%q", target, code, trip.calls, errOut.String())
+		}
+	}
+}
+
+// net/http quotes a malformed Location before CheckRedirect runs. The redirect is
+// stopped on its status, so the target never reaches stderr.
+func TestHealthcheckDoesNotQuoteAMalformedRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://user:s3cret@[::1%zz/")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	var errOut bytes.Buffer
+	code := runHealthcheckIO(t.Context(), []string{"--url", srv.URL + "/v1/status"}, time.Second, nil, &errOut)
+	if code != 1 || strings.Contains(errOut.String(), "s3cret") || !strings.Contains(errOut.String(), hubclient.ErrRedirect.Error()) {
+		t.Fatalf("code=%d stderr=%q", code, errOut.String())
+	}
 }
 
 func TestHealthcheckUsage(t *testing.T) {

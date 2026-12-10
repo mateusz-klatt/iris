@@ -470,8 +470,8 @@ func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 // redirect. Every hub request carries the bearer token, and Go keeps that header
 // across a redirect to the same host, including one from https to http, so only
 // the first URL is ever validated (ValidateURL). The hub never redirects an API
-// call, so refusing all of them costs nothing. CheckRedirect is the same refusal
-// if a transport returns the 3xx anyway.
+// call, so refusing all of them costs nothing. The refusal is in the transport,
+// so the client never reaches its redirect handling or parses a Location.
 func NoRedirects(hc *http.Client) *http.Client {
 	if hc == nil {
 		hc = defaultClient
@@ -485,7 +485,6 @@ func NoRedirects(hc *http.Client) *http.Client {
 		base = stopRedirects{base: base}
 	}
 	refusing.Transport = base
-	refusing.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrRedirect }
 	return &refusing
 }
 

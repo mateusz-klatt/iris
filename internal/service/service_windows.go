@@ -155,16 +155,15 @@ func readinessClient() *http.Client {
 	}
 }
 
-// probeAddress is the saved listen string itself when it is exactly host:port with
-// both parts present, and empty otherwise. The probe URL is built from it as a
+// probeAddress is the saved listen string itself when config.CheckListen accepts
+// it and it names a host, and empty otherwise. The probe URL is built from it as a
 // struct, never parsed from text, so it has no userinfo, query or other path, and
 // an older install's credential-bearing --listen is never sent anywhere.
 func probeAddress(listen string) string {
 	if config.CheckListen(listen) != nil {
 		return ""
 	}
-	host, port, _ := net.SplitHostPort(listen)
-	if host == "" || port == "" {
+	if host, _, _ := net.SplitHostPort(listen); host == "" {
 		return ""
 	}
 	return listen

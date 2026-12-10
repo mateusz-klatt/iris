@@ -294,9 +294,6 @@ func setupServiceSettings(listen, clientTokenFile, database string) (setupServic
 // installUserServiceSettings takes a resolved command while the caller holds
 // the settings lock. Publication follows a successful manager install.
 func installUserServiceSettings(ctx context.Context, settings serviceSettings) error {
-	if err := config.CheckListen(settings.Listen); err != nil {
-		return err
-	}
 	path, staged, err := stageServiceSettings(settings)
 	if err != nil {
 		return err
