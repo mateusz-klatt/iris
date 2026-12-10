@@ -492,11 +492,12 @@ func TestConnectorRejectedTrafficNeverReachesTheWriter(t *testing.T) {
 	call("GET", "/mcp/authorize", "", "Bearer unknown", 400, "invalid_request")
 	call("POST", "/mcp/token", "", "Bearer unknown", 401, "invalid_client")
 	call("POST", "/mcp/revoke", "token=unknown&client_id=unknown&client_secret=synthetic", "", 401, "invalid_client")
-	call("POST", "/mcp", "", "Bearer unknown", 404, "not_found")
+	call("POST", "/mcp", "", "Bearer unknown", 401, "invalid_token")
 	call("GET", "/.well-known/oauth-protected-resource", "", "Bearer unknown", 200, "")
 	call("GET", "/mcp/authorize", "", "Bearer test-secret", 400, "invalid_request")
 	call("POST", "/mcp/token", "", "Bearer unknown", 429, "temporarily_unavailable")
 	call("POST", "/mcp/revoke", "", "Bearer test-secret", 429, "temporarily_unavailable")
+	call("POST", "/mcp", "", "Bearer unknown", 429, "temporarily_unavailable")
 	call("GET", "/", "", "", 200, "")
 	if writes != 0 {
 		t.Fatalf("connector traffic entered the writer %d times", writes)

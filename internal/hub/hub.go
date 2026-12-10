@@ -60,6 +60,7 @@ type Hub struct {
 	mcpEndpoint   http.Handler
 	mcpDeadline   time.Duration
 	mcpAuthSlots  chan struct{}
+	mcpToolCounts map[string]int
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store
@@ -148,7 +149,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "the path contains a control character")
 			return
 		}
-		if r.URL.EscapedPath() == connectorResourcePath && r.Host == h.publicURL.Host {
+		if r.URL.EscapedPath() == connectorResourcePath && r.Host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
 			h.connectorMCP(w, r)
 			return
 		}
@@ -219,9 +220,6 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 	if r.ContentLength > limit {
 		refuse(w, requestBodyTooLarge("request body exceeds limit"))
 		return nil, false
-	}
-	if r.Body == nil {
-		return nil, true
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {

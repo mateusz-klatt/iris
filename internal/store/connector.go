@@ -837,6 +837,7 @@ func (t *transaction) authorizeConnector(p Principal, operation string, r Reques
 	if !connectorOperation(a.scopes, operation) {
 		return fail("insufficient_scope", "the connector's scopes do not allow this")
 	}
+	t.connector = &a
 	return t.authorizeConsoleAccount(a.account, operation, r)
 }
 

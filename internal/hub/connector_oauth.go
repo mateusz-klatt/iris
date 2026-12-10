@@ -37,6 +37,7 @@ func (h *Hub) EnableConnectors() error {
 	}
 	h.connectors = true
 	h.mcpAuthSlots = make(chan struct{}, 2)
+	h.mcpToolCounts = make(map[string]int)
 	h.mcpEndpoint = h.connectorMCPHandler()
 	return nil
 }

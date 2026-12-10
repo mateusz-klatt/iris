@@ -216,6 +216,8 @@ type Store struct {
 type transaction struct {
 	// console is set only after transactional account/session authorization.
 	console *ConsoleAccount
+	// connector is set after live access-token and scope checks in this snapshot.
+	connector *connectorAccess
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	conn      *sql.Conn

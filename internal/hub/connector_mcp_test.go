@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,6 +209,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 		arguments map[string]any
 		want      string
 	}{
+		{"thread", map[string]any{"thread_id": "missing"}, "not_found"},
 		{"thread", map[string]any{"thread_id": thread, "repository_id": fromRepo}, "not_found"},
 		{"threads", map[string]any{"sort": "oldest"}, "sort"},
 		{"threads", map[string]any{"limit": 101}, "limit"},
@@ -576,7 +579,7 @@ func TestConnectorMCPRequiresCanonicalPathAndAllowedOrigin(t *testing.T) {
 	consoleAccount(t, h, "Person", "member")
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 	list := mcpRequest("tools/list", 1, nil)
-	for _, path := range []string{"/mcp/", "/%6dcp"} {
+	for _, path := range []string{"/mcp/", "/%6dcp", "/mcp?", "/mcp?alias=1"} {
 		if w := connectorCall(h, "POST", path, list, mcpHeader(access)); w.Code != 404 || w.Header().Get("WWW-Authenticate") != "" {
 			t.Errorf("%s: status %d, challenge %q", path, w.Code, w.Header().Get("WWW-Authenticate"))
 		}
@@ -638,6 +641,126 @@ func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
 	}
 	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, map[string]any{}), mcpHeader(access)); w.Code != 500 || strings.Contains(w.Body.String(), "sql") {
 		t.Fatal("closed store", w.Code, w.Body.String())
+	}
+}
+
+func TestConnectorMCPBoundsConcurrentToolWorkPerGrant(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	other, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.mcpDeadline = 5 * time.Second
+	started := make(chan struct{}, 3)
+	release := make(chan struct{})
+	var entered atomic.Int32
+	h.call = func(ctx context.Context, op string, req store.Request) (map[string]any, error) {
+		entered.Add(1)
+		if req.Q == "hold" {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return h.store.Call(ctx, op, req)
+	}
+	hold := mcpRequest("tools/call", 11, map[string]any{"name": "threads", "arguments": map[string]any{"q": "hold"}})
+	held := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { held <- connectorCall(h, "POST", "/mcp", hold, mcpHeader(access)) }()
+	}
+	var once sync.Once
+	releaseTools := func() { once.Do(func() { close(release) }) }
+	defer releaseTools()
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("tool did not enter the store")
+		}
+	}
+	_, resultText, result := mcpTool(t, h, access, "fleet", nil)
+	if result["isError"] != true || !strings.Contains(resultText, "rate_limited") || entered.Load() != 2 {
+		t.Fatal("third call entered a busy grant")
+	}
+	if _, _, result := mcpTool(t, h, other, "fleet", nil); result["isError"] == true {
+		t.Fatal("a separate grant could not use the store")
+	}
+	releaseTools()
+	for range 2 {
+		w := <-held
+		result, _ := connectorJSON(t, w)["result"].(map[string]any)
+		if w.Code != 200 || result == nil || result["isError"] == true {
+			t.Fatal("an admitted tool did not finish")
+		}
+	}
+	if _, _, result := mcpTool(t, h, access, "fleet", nil); result["isError"] == true {
+		t.Fatal("completed tools did not release their slots")
+	}
+}
+
+func TestConnectorMCPBoundsEncodedResponse(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		// JSON escaping and the text copy make this substantially larger on the wire.
+		return map[string]any{"agents": []map[string]any{{"name": strings.Repeat("\x00", 400000)}}}, nil
+	}
+	raw := mcpRequest("tools/call", 12, map[string]any{"name": "fleet"})
+	w := connectorCall(h, "POST", "/mcp", raw, mcpHeader(access))
+	if w.Body.Len() > 4<<20 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("oversized MCP wire response: %d bytes", w.Body.Len())
+	}
+	out := connectorJSON(t, w)
+	failure, _ := out["error"].(map[string]any)
+	if out["id"] != float64(12) || w.Code != 200 || failure["code"] != float64(-32000) {
+		t.Fatal("response did not report the encoded size limit")
+	}
+	for _, tc := range []struct{ field, code string }{
+		{strings.Repeat("\x00", 800000), "response_too_large"},
+		{"\xff", "unavailable"},
+	} {
+		h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+			return map[string]any{"agents": []map[string]any{{"name": tc.field}}}, nil
+		}
+		_, text, result := mcpTool(t, h, access, "fleet", nil)
+		if result["isError"] != true || !strings.Contains(text, tc.code) {
+			t.Fatalf("invalid result was emitted, expected %s", tc.code)
+		}
+	}
+}
+
+func TestConnectorMCPRejectsOversizedRequestBodies(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.MaxRequestBytes = 256
+	body := mcpRequest("tools/call", 13, map[string]any{"name": "threads", "arguments": map[string]any{"q": strings.Repeat("x", 400)}})
+	for _, length := range []int64{int64(len(body)), -1} {
+		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(body))
+		r.ContentLength = length
+		r.Header = mcpHeader(access)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 413 || connectorJSON(t, w)["error"] != "invalid_request" {
+			t.Fatalf("content length %d: status %d", length, w.Code)
+		}
+	}
+}
+
+func TestConnectorBufferDiscardsAllWritesAfterOverflow(t *testing.T) {
+	var b connectorBuffer
+	p := make([]byte, connectorResponseLimit)
+	if n, err := b.Write(p); n != len(p) || err != nil {
+		t.Fatal("size limit was not inclusive")
+	}
+	if n, err := b.Write([]byte("extra")); n != 0 || !errors.Is(err, errConnectorResponseLimit) {
+		t.Fatal("write crossing the limit was stored")
+	}
+	if n, err := b.Write(nil); n != 0 || !errors.Is(err, errConnectorResponseLimit) || b.Len() != len(p) {
+		t.Fatal("buffer accepted a write after overflow")
 	}
 }
 
