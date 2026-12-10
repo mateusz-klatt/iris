@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -137,8 +138,9 @@ func (p detachedHub) record(process *os.Process, created func(*os.Process) (uint
 }
 
 // readinessNotProbed is the only text status shows when the listen address cannot
-// be probed. It does not include that address, which may carry credentials.
-const readinessNotProbed = "the saved listen address is not valid; readiness not probed"
+// be probed: it is not valid, or it names no fixed host and port. It does not
+// include that address, which may carry credentials.
+const readinessNotProbed = "the saved listen address is not a valid fixed host and port; readiness not probed"
 
 // probeTransport is nil outside tests, so the probe uses the default transport.
 // A test sets it to observe whether a request is made.
@@ -155,18 +157,24 @@ func readinessClient() *http.Client {
 	}
 }
 
-// probeAddress is the saved listen string itself when config.CheckListen accepts
-// it and it names a host, and empty otherwise. The probe URL is built from it as a
-// struct, never parsed from text, so it has no userinfo, query or other path, and
-// an older install's credential-bearing --listen is never sent anywhere.
+// probeAddress is the saved listen address, rebuilt from its host and decimal
+// port, when config.CheckListen accepts it and it names both a host and a fixed
+// port. It is empty otherwise: an empty or zero port asks for a free port, which
+// the probe cannot know, and the transport would send a request for an empty
+// port to port 80, where another server could pass for Iris. Rebuilding drops
+// the brackets around an IPv4 literal and leading zeros in the port. The probe
+// URL is built from the result as a struct, never parsed from text, so it has no
+// userinfo, query or other path, and an older install's credential-bearing
+// --listen is never sent anywhere.
 func probeAddress(listen string) string {
 	if config.CheckListen(listen) != nil {
 		return ""
 	}
-	if host, _, _ := net.SplitHostPort(listen); host == "" {
+	host, port, _ := net.SplitHostPort(listen)
+	if n, _ := strconv.ParseUint(port, 10, 16); host == "" || n == 0 {
 		return ""
 	}
-	return listen
+	return net.JoinHostPort(host, strconv.FormatUint(n, 10))
 }
 
 func (p detachedHub) ReadinessNote() string {

@@ -147,15 +147,15 @@ func carriesUserinfo(u *url.URL) bool {
 	return u.Opaque != "" && strings.Contains(u.Opaque, "@")
 }
 
+// trimURLDecor splits brackets and punctuation around a URL from it. It moves
+// offsets and slices once, so a long run of decoration costs linear time.
 func trimURLDecor(token string) (prefix, core, suffix string) {
-	core = token
-	for len(core) > 0 && strings.ContainsRune("([", rune(core[0])) {
-		prefix += core[:1]
-		core = core[1:]
+	start, end := 0, len(token)
+	for start < end && strings.IndexByte("([", token[start]) >= 0 {
+		start++
 	}
-	for len(core) > 0 && strings.ContainsRune(".,;:)]", rune(core[len(core)-1])) {
-		suffix = core[len(core)-1:] + suffix
-		core = core[:len(core)-1]
+	for end > start && strings.IndexByte(".,;:)]", token[end-1]) >= 0 {
+		end--
 	}
-	return prefix, core, suffix
+	return token[:start], token[start:end], token[end:]
 }

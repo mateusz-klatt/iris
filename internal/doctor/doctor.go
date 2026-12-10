@@ -988,6 +988,10 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 	}
 	root := strings.TrimRight(base, "/")
 	res, err := hubRequest(ctx, http.MethodGet, root+"/v1/status", "", nil, hc)
+	if errors.Is(err, hubclient.ErrRedirect) {
+		probe.detail = err.Error()
+		return probe
+	}
 	if err != nil {
 		probe.detail = "hub unreachable"
 		return probe

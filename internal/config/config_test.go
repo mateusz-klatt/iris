@@ -56,9 +56,10 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		// net.Listen would look a named port up in the services database.
 		"127.0.0.1:http",
 		"iris_hub:" + secret,
-		// Brackets hold an IPv6 address, with at most an interface zone.
+		// Brackets hold an IP address. Only IPv6 may add an interface zone.
 		"[" + secret + "]:7878",
-		"[127.0.0.1]:7878",
+		"[127.0.0.1%" + secret + "]:7878",
+		"[localhost]:7878",
 		"[]:7878",
 		"[fe80::1%" + secret + "@x]:7878",
 		"[fe80::1%eth0 " + secret + "]:7878",
@@ -92,10 +93,16 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:", ":", "[::1]:",
 		// Docker Compose service names may contain underscores.
 		"iris_hub:7878", "_iris.example:7878", "stack_iris_hub_1.internal:443",
+		// net.Listen accepts a bracketed IPv4 literal, and earlier releases did too.
+		"[127.0.0.1]:7878", "[0.0.0.0]:",
 	} {
 		if err := CheckListen(listen); err != nil {
 			t.Fatalf("%q: %v", listen, err)
 		}
+	}
+	// A bracketed loopback literal is still loopback, so it needs no TLS.
+	if err := (Config{Listen: "[127.0.0.1]:7878"}).Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 func TestOwnerOnlyStableToken(t *testing.T) {

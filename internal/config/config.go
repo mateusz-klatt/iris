@@ -42,7 +42,8 @@ func Default() (Config, error) {
 var ErrListen = errors.New("listen address must be host:port")
 
 // CheckListen accepts host:port and nothing else. The host is empty (every
-// address), a hostname or IPv4 address, or a bracketed IPv6 address. Hostname
+// address), a hostname or IPv4 address, or a bracketed IP address. net.Listen
+// accepts a bracketed IPv4 address such as [127.0.0.1], so it is kept. Hostname
 // labels may contain ASCII letters, digits, underscores and hyphens, so container
 // service names such as iris_hub work. A zone may also contain dots. The port is
 // decimal, 0 to 65535, or empty, which like 0 asks the system for a free port.
@@ -70,7 +71,7 @@ const (
 func listenHost(host string, bracketed bool) bool {
 	if bracketed {
 		addr, err := netip.ParseAddr(host)
-		return err == nil && addr.Is6() && strings.Trim(addr.Zone(), zoneChars) == ""
+		return err == nil && (addr.Is4() || addr.Is6() && strings.Trim(addr.Zone(), zoneChars) == "")
 	}
 	if host == "" {
 		return true

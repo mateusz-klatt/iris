@@ -142,7 +142,7 @@ func TestOldTaskThatCannotBeRemovedIsReported(t *testing.T) {
 }
 
 func TestStatusReportsAnUnprobedListen(t *testing.T) {
-	const note = "the saved listen address is not valid; readiness not probed"
+	const note = "the saved listen address is not a valid fixed host and port; readiness not probed"
 	process := &memoryProcess{note: note}
 	m := autostartManager{&memoryValue{text: "iris service start --listen secret"}, "iris service start --listen secret", process, &memoryTask{}}
 	st, err := m.Status(context.Background())

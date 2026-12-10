@@ -379,7 +379,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	}
 	res, err := Exchange(c.HTTP, req)
 	if err != nil {
-		return RedirectError(err)
+		return err
 	}
 	defer func() { _ = res.Body.Close() }()
 	// One byte past the limit is read, so a response that does not fit is told apart from one
@@ -481,10 +481,7 @@ func NoRedirects(hc *http.Client) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	if _, wrapped := base.(stopRedirects); !wrapped {
-		base = stopRedirects{base: base}
-	}
-	refusing.Transport = base
+	refusing.Transport = stopRedirects{base: base}
 	return &refusing
 }
 
@@ -497,11 +494,32 @@ func RedirectError(err error) error {
 	return err
 }
 
-// Exchange sends req through a client that refuses redirects.
+// TransportError is a request that got no usable HTTP response: the connection
+// failed or timed out, or the answer was not valid HTTP. Its text is fixed,
+// because net/http quotes a malformed status or header line in its error, and a
+// Location in that line can carry a user name and password. Unwrap keeps the
+// cause for errors.Is and errors.As; the cause's own text is never rendered here.
+type TransportError struct{ cause error }
+
+func (e *TransportError) Error() string {
+	var timeout interface{ Timeout() bool }
+	if errors.As(e.cause, &timeout) && timeout.Timeout() {
+		return "hub request timed out"
+	}
+	return "hub unreachable, or its answer was not valid HTTP"
+}
+
+func (e *TransportError) Unwrap() error { return e.cause }
+
+// Exchange sends req through a client that refuses redirects. Its errors are
+// ErrRedirect or a TransportError, both fixed text.
 func Exchange(hc *http.Client, req *http.Request) (*http.Response, error) {
 	res, err := NoRedirects(hc).Do(req)
-	if err != nil {
-		return nil, RedirectError(err)
+	switch {
+	case errors.Is(err, ErrRedirect):
+		return nil, ErrRedirect
+	case err != nil:
+		return nil, &TransportError{cause: err}
 	}
 	return res, nil
 }
