@@ -42,24 +42,18 @@ func Default() (Config, error) {
 var ErrListen = errors.New("listen address must be host:port")
 
 // CheckListen accepts host:port and nothing else. The host is empty (every
-// address), a DNS name or IPv4 address, or a bracketed IPv6 address whose zone,
-// if any, is an interface name or index. The port is decimal, 0 to 65535. Any
-// other text, such as a user name, password, scheme, path or space, is refused,
-// so no later error, such as a failed lookup or bind, can quote it.
+// address), a DNS hostname or IPv4 address, or a bracketed IPv6 address. A zone
+// may contain ASCII letters, digits, dots, underscores and hyphens. The port is
+// decimal, 0 to 65535. Refusals use a fixed error before lookup or bind.
 func CheckListen(listen string) error {
 	host, port, err := net.SplitHostPort(listen)
-	if err != nil || !listenPort(port) || !listenHost(host, strings.HasPrefix(listen, "[")) {
+	if err != nil {
+		return ErrListen
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil || !listenHost(host, strings.HasPrefix(listen, "[")) {
 		return ErrListen
 	}
 	return nil
-}
-
-func listenPort(port string) bool {
-	if port == "" || len(port) > 5 || strings.Trim(port, digits) != "" {
-		return false
-	}
-	n, _ := strconv.Atoi(port)
-	return n <= 65535
 }
 
 const (
@@ -76,11 +70,15 @@ func listenHost(host string, bracketed bool) bool {
 	if host == "" {
 		return true
 	}
-	if len(host) > 253 {
+	if strings.Trim(host, digits+".") == "" {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is4()
+	}
+	name := strings.TrimSuffix(host, ".")
+	if len(name) > 253 {
 		return false
 	}
-	// A DNS name. An IPv4 address is one too, as far as its characters go.
-	for _, label := range strings.Split(host, ".") {
+	for label := range strings.SplitSeq(name, ".") {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.Trim(label, nameChars) != "" {
 			return false
 		}

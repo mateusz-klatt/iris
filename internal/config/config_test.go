@@ -51,6 +51,8 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:65536",
 		"127.0.0.1:123456",
 		"127.0.0.1:+80",
+		"127.0.0.1:-1",
+		"127.0.0.1:6_553",
 		"127.0.0.1:",
 		// Brackets hold an IPv6 address, with at most an interface zone.
 		"[" + secret + "]:7878",
@@ -58,7 +60,11 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"[]:7878",
 		"[fe80::1%" + secret + "@x]:7878",
 		"[fe80::1%eth0 " + secret + "]:7878",
+		"[fe80::1%eth0%other]:7878",
+		"[fe80::1%]:7878",
 		// A host is a DNS name or IPv4 address, with no other text.
+		"256.0.0.1:7878",
+		"::1:7878",
 		"127.0.0.1%40" + secret + ":7878",
 		"host\v" + secret + ":7878",
 		"host " + secret + ":7878",
@@ -78,6 +84,7 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 	for _, listen := range []string{
 		"127.0.0.1:7878", "[::1]:0", ":443", ":0", "0.0.0.0:7878", "[::]:7878", "127.0.0.1:65535",
 		"[fe80::1%eth0]:7878", "[fe80::1%12]:7878", "hub-1.example.internal:443", "localhost:7878",
+		"[fe80::1%veth_0.1-2]:7878", "hub.example.:443", "127.0.0.1:00007878",
 		strings.Repeat("a", 63) + ".example:7878",
 	} {
 		if err := CheckListen(listen); err != nil {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -618,6 +619,27 @@ func TestSetupClientsStillRefuseAnUnknownName(t *testing.T) {
 	text, code := declinedSetup(t, []string{"--clients", "emacs"}, nil, nil)
 	if code != 2 || !strings.Contains(text, `unknown client "emacs"`) {
 		t.Fatalf("code %d\n%s", code, text)
+	}
+}
+
+func TestSetupRefusesAnInvalidLocalListenBeforePlanning(t *testing.T) {
+	home := t.TempDir()
+	var out, errOut bytes.Buffer
+	code := setup([]string{"--yes", "--hub-url", "http://127.0.0.1:65536"}, setupEnv{
+		out:       &out,
+		errw:      &errOut,
+		getenv:    func(string) string { return "" },
+		tokenFile: filepath.Join(home, "hub.token"),
+		detect: func(func(string) (string, error)) []string {
+			t.Fatal("setup began planning a service with an invalid address")
+			return nil
+		},
+	})
+	if code != 2 || out.Len() != 0 || errOut.String() != config.ErrListen.Error()+"\n" {
+		t.Fatal("setup did not report the fixed listen error")
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("setup wrote files: %v %v", entries, err)
 	}
 }
 

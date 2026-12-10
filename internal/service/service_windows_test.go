@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,8 +309,8 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 	}}
 	useProbeTransport(t, trip)
 	db := filepath.Join(t.TempDir(), "hub.db")
-	// Only an exact host:port with both parts is probed. A path, query or fragment
-	// after the port is not dropped and probed anyway: the whole value is refused.
+	// Probing requires a valid listen address with a host. Invalid saved values
+	// are neither sent nor included in the status.
 	for _, listen := range []string{
 		"user:s3cret@127.0.0.1:7878",
 		"https://user:s3cret@hub.example/",
@@ -319,6 +320,7 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 		"127.0.0.1",
 		":7878",
 		"127.0.0.1:",
+		"127.0.0.1:65536",
 		"127.0.0.1:7878%40user:s3cret",
 		"[s3cret]:7878",
 	} {
@@ -359,13 +361,14 @@ func TestValidListenIsProbedAsSaved(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 	}}
 	useProbeTransport(t, trip)
-	for _, listen := range []string{"127.0.0.1:7878", "[::1]:7879"} {
+	for _, listen := range []string{"127.0.0.1:7878", "[::1]:7879", "[fe80::1%12]:7880"} {
 		hub := Host("", "", []string{`C:\iris.exe`, "serve", "--listen", listen}).(autostartManager).process.(detachedHub)
 		if hub.addr != listen || hub.ReadinessNote() != "" || !hub.Responds(context.Background()) {
 			t.Fatalf("%q: %+v", listen, hub)
 		}
 	}
-	if len(got) != 2 || got[0] != "http://127.0.0.1:7878/v1/status" || got[1] != "http://[::1]:7879/v1/status" {
+	want := []string{"http://127.0.0.1:7878/v1/status", "http://[::1]:7879/v1/status", "http://[fe80::1%2512]:7880/v1/status"}
+	if !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
 }

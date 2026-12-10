@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,18 +199,20 @@ func (c *countingHealthTrip) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("sent")
 }
 
-// A user name and password in --url would go out as Basic auth, and a dial error
-// would quote the user name. The URL is refused before any request exists.
+// Refusing userinfo before the transport keeps both valid and malformed
+// credential URLs out of the request and its diagnostics.
 func TestHealthcheckRefusesCredentialsBeforeSending(t *testing.T) {
-	for _, target := range []string{
-		"http://user:s3cret@127.0.0.1:7878/v1/status",
-		"https://s3cret@hub.example/v1/status",
+	const refusal = "iris healthcheck: the url must not contain a user name or password\n"
+	for _, tc := range []struct{ target, want string }{
+		{"http://user:s3cret@127.0.0.1:7878/v1/status", refusal},
+		{"https://s3cret@hub.example/v1/status", refusal},
+		{"http://s3cret%zz@127.0.0.1:7878/v1/status", healthcheckUsage + "\n"},
 	} {
 		trip := &countingHealthTrip{}
 		var errOut bytes.Buffer
-		code := runHealthcheckIO(t.Context(), []string{"--url", target}, time.Second, &http.Client{Transport: trip}, &errOut)
-		if code != 2 || trip.calls != 0 || strings.Contains(errOut.String(), "s3cret") || !strings.Contains(errOut.String(), "user name or password") {
-			t.Fatalf("%q: code=%d calls=%d stderr=%q", target, code, trip.calls, errOut.String())
+		code := runHealthcheckIO(t.Context(), []string{"--url", tc.target}, time.Second, &http.Client{Transport: trip}, &errOut)
+		if code != 2 || trip.calls != 0 || errOut.String() != tc.want {
+			t.Fatalf("exit %d, transport calls %d, expected fixed stderr", code, trip.calls)
 		}
 	}
 }
@@ -217,15 +220,17 @@ func TestHealthcheckRefusesCredentialsBeforeSending(t *testing.T) {
 // net/http quotes a malformed Location before CheckRedirect runs. The redirect is
 // stopped on its status, so the target never reaches stderr.
 func TestHealthcheckDoesNotQuoteAMalformedRedirect(t *testing.T) {
+	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		w.Header().Set("Location", "http://user:s3cret@[::1%zz/")
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
 	var errOut bytes.Buffer
 	code := runHealthcheckIO(t.Context(), []string{"--url", srv.URL + "/v1/status"}, time.Second, nil, &errOut)
-	if code != 1 || strings.Contains(errOut.String(), "s3cret") || !strings.Contains(errOut.String(), hubclient.ErrRedirect.Error()) {
-		t.Fatalf("code=%d stderr=%q", code, errOut.String())
+	if code != 1 || requests.Load() != 1 || errOut.String() != "iris healthcheck: "+hubclient.ErrRedirect.Error()+"\n" {
+		t.Fatalf("exit %d, requests %d, expected fixed redirect error", code, requests.Load())
 	}
 }
 

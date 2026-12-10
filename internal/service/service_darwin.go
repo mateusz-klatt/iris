@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -115,19 +116,22 @@ func (m launchdManager) Status(ctx context.Context) (Status, error) {
 	return Status{Installed: installed, Active: installed && runErr == nil && running(out), Detail: jobSummary(out)}, nil
 }
 
-// jobKeys are the launchctl print lines status shows: the job's own state, not
-// its configuration.
-var jobKeys = []string{"state", "pid", "runs", "last exit code"}
-
-// jobSummary keeps only the job's top-level jobKeys lines. The rest of launchctl
-// print lists the program's arguments, and a release that did not check --listen
-// may have saved one with credentials in the plist.
+// jobSummary renders recognized states and numbers from launchctl print.
+// A legacy multiline argument can imitate the indentation and key of a job
+// field, so the prefix alone cannot make its value safe to print.
 func jobSummary(out string) string {
 	var kept []string
-	for _, line := range strings.Split(out, "\n") {
-		for _, key := range jobKeys {
-			if strings.HasPrefix(line, "\t"+key+" = ") {
-				kept = append(kept, line[1:])
+	for line := range strings.SplitSeq(out, "\n") {
+		key, value, _ := strings.Cut(line, " = ")
+		switch key {
+		case "\tstate":
+			switch value {
+			case "running", "not running", "spawn scheduled":
+				kept = append(kept, "state = "+value)
+			}
+		case "\tpid", "\truns", "\tlast exit code":
+			if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+				kept = append(kept, key[1:]+" = "+strconv.FormatInt(n, 10))
 			}
 		}
 	}

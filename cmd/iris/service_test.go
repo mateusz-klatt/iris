@@ -915,19 +915,19 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 	argv := serviceSandbox(t)
 	const pasted = "https://us%zzer:p@ss w0rd@127.0.0.1:7878/"
 	dir := t.TempDir()
-	settings := serviceSettings{Listen: pasted, TokenFile: filepath.Join(dir, "owner.token"), Database: filepath.Join(dir, "hub.db")}
+	tokenFile, db := filepath.Join(dir, "owner.token"), filepath.Join(dir, "hub.db")
 	createServiceSettingsTemp = func(string, string) (*os.File, error) {
 		t.Error("settings were staged")
 		return nil, errors.New("staged")
 	}
-	for _, listen := range []string{pasted, "127.0.0.1:7878%40us%zzer:w0rd", "[s3cret]:7878"} {
+	for _, listen := range []string{pasted, "127.0.0.1:7878%40us%zzer:w0rd", "[s3cret]:7878", "127.0.0.1:65536"} {
 		stdout, stderr := capture(t, func() {
-			if code := runService([]string{"install", "--listen", listen, "--token-file", settings.TokenFile, "--db", settings.Database, "--require-host-tokens"}); code != 1 {
+			if code := dispatch([]string{"service", "install", "--listen", listen, "--token-file", tokenFile, "--db", db, "--require-host-tokens"}); code != 1 {
 				t.Fatalf("install exit %d", code)
 			}
 		})
-		if listenSecret(stdout+stderr) || !strings.Contains(stderr, config.ErrListen.Error()) || strings.Contains(stderr, "Retry") {
-			t.Fatalf("stdout %q stderr %q", stdout, stderr)
+		if stdout != "" || stderr != config.ErrListen.Error()+"\n" {
+			t.Fatal("install did not report the fixed listen error")
 		}
 	}
 	if len(*argv) != 0 {

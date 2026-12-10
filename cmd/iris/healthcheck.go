@@ -47,8 +47,8 @@ func runHealthcheckIO(ctx context.Context, args []string, timeout time.Duration,
 		_, _ = fmt.Fprintln(stderr, healthcheckUsage)
 		return 2
 	}
-	// Go would send a user name and password as Basic auth, and a dial error
-	// would quote the user name. The URL is refused before any request exists.
+	// Refuse userinfo before the transport can send it as Basic auth or a
+	// transport error can quote the user name.
 	if req.URL.User != nil {
 		_, _ = fmt.Fprintln(stderr, "iris healthcheck: the url must not contain a user name or password")
 		return 2

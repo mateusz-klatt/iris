@@ -443,8 +443,8 @@ var ErrNoExecution = errors.New("hub returned no execution id")
 var ErrNoAction = errors.New("hub returned no action")
 
 // ErrRedirect is a hub answer that tried to send the request elsewhere.
-// Its text is fixed. A client error that wraps it also quotes the request URL
-// or the Location, so callers render ErrRedirect itself via RedirectError.
+// Its text is fixed. An HTTP client error can wrap it with the original
+// request URL, so callers render ErrRedirect itself via RedirectError.
 var ErrRedirect = errors.New("hub answered with a redirect; Iris does not follow redirects")
 
 // stopRedirects turns a 3xx into ErrRedirect before net/http reads Location.
@@ -488,8 +488,8 @@ func NoRedirects(hc *http.Client) *http.Client {
 	return &refusing
 }
 
-// RedirectError returns ErrRedirect when err is that refusal, and err otherwise.
-// It does not include err's text: Go copies a Location into the client error.
+// RedirectError returns ErrRedirect when err wraps the transport's refusal,
+// discarding the HTTP client's diagnostic context. Other errors pass through.
 func RedirectError(err error) error {
 	if errors.Is(err, ErrRedirect) {
 		return ErrRedirect

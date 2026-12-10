@@ -54,7 +54,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 		t.Fatalf("%s %v", body, err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail == "" {
+	if err != nil || !st.Installed || !st.Active || st.Detail != "state = running\npid = 23019" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if err := m.Start(ctx); err != nil {
@@ -197,22 +197,42 @@ func TestLaunchdStatusReadsTheJobStateNotTheLoad(t *testing.T) {
 	m := launchManager(t.TempDir(), &launchRun{print: printCrashed})
 	writePlist(t, m)
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || st.Active || !strings.Contains(st.Detail, "last exit code = 1") {
+	if err != nil || !st.Installed || st.Active || st.Detail != "state = spawn scheduled\nruns = 2\nlast exit code = 1" {
 		t.Fatalf("a hub that keeps exiting is not active: %+v %v", st, err)
 	}
 }
 
-// launchctl print lists the saved arguments. Status shows only the job's state,
-// so an old plist's --listen with credentials is never printed.
+// A legacy multiline --listen argument can imitate top-level job fields.
+// Status omits each of those values, along with nested fields and raw arguments.
 func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
-	const secret = "s3cret"
-	out := "gui/501/iris = {\n\tactive count = 1\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /opt/iris\n\targuments = {\n\t\t/opt/iris\n\t\tserve\n\t\t--listen\n\t\tuser:" + secret + "@127.0.0.1:7878\n\t}\n\n\tpid = 23019\n\truns = 3\n\tlast exit code = (never exited)\n\tendpoints = {\n\t\tstate = active\n\t}\n}"
+	const out = `gui/501/iris = {
+	active count = 1
+	type = LaunchAgent
+	state = running
+	program = /opt/iris
+	arguments = {
+		/opt/iris
+		serve
+		--listen
+		user:s3cret@127.0.0.1:7878
+	state = running s3cret
+	pid = 42 s3cret
+	runs = 3 s3cret
+	last exit code = -1 s3cret
+	}
+	pid = 023019
+	runs = 3
+	last exit code = -1
+	endpoints = {
+		state = active
+	}
+}`
 	m := launchManager(t.TempDir(), &launchRun{print: out})
 	writePlist(t, m)
 	st, err := m.Status(context.Background())
-	want := "state = running\npid = 23019\nruns = 3\nlast exit code = (never exited)"
-	if err != nil || !st.Installed || !st.Active || st.Detail != want || strings.Contains(st.Detail, secret) {
-		t.Fatalf("%q %v", st.Detail, err)
+	want := "state = running\npid = 23019\nruns = 3\nlast exit code = -1"
+	if err != nil || !st.Installed || !st.Active || st.Detail != want {
+		t.Fatal("status did not render only recognized states and parsed numbers")
 	}
 }
 

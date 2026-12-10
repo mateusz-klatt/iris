@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -87,6 +88,13 @@ func setup(args []string, env setupEnv) int {
 		_, _ = fmt.Fprintln(env.errw, err)
 		return 2
 	}
+	listen, local := loopbackListen(hubURL)
+	if local {
+		if err := config.CheckListen(listen); err != nil {
+			_, _ = fmt.Fprintln(env.errw, err)
+			return 2
+		}
+	}
 	layout := env.layout
 	found := env.detect(layout.LookPath)
 	if strings.TrimSpace(*clientsFlag) != "" {
@@ -123,7 +131,6 @@ func setup(args []string, env setupEnv) int {
 		}
 		files = append(files, list...)
 	}
-	listen, local := loopbackListen(hubURL)
 	var localService setupServicePlan
 	var serviceCommand string
 	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubclient.RedactURL(hubURL))

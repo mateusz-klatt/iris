@@ -34,15 +34,15 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A remote hub therefore means TLS or an SSH tunnel. A hub URL
-with credentials is refused before it is stored or requested. Iris never prints the
-configured hub URL's credentials. Iris does not follow a redirect, and never quotes a
-redirect target. Error text supplied by a hub or a proxy is passed through a best-effort
-filter for URLs with credentials. That filter is not a guarantee, and MCP tool errors are
-not filtered. What this cannot do: Iris does not control records kept by a proxy, the hub,
-or the operating system. The database
-stays on a local disk of the hub, never a network or `drvfs` mount, because WAL does not work
-across those.
+address without a certificate. A remote hub therefore means TLS or an SSH tunnel. Hub URL
+validation refuses userinfo before saving the configuration or sending a request. The
+unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
+before sending a request. Hub API calls and healthcheck refuse 3xx responses before parsing
+the `Location` header and report a fixed redirect error. Some client diagnostics apply a
+best-effort filter for URLs with credentials in errors from a hub or proxy. MCP tool errors
+are not filtered. Iris does not control records kept by a proxy, the hub, or the operating
+system. The database stays on a local disk of the hub, because WAL does not work across
+network or `drvfs` mounts.
 
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
 per-session `iris mcp` and `iris watch` processes.
@@ -1487,15 +1487,17 @@ Start is a no-op if the hub responds, and the database OS lock still guards agai
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,
-and 1 when the state cannot be read. A listen address must be exactly `host:port`: `iris serve`
-and `iris service install` and `start` refuse anything else with fixed text, so a user name or
-password pasted into it is never quoted. An earlier release did not check it, so a saved Run
-command, plist or unit can still hold one. Status therefore never prints it: on Windows it shows a
-fixed registration line, on macOS only the job's state, pid, runs and last exit code from
-`launchctl print`, and on Linux the `systemctl is-active` result. The Windows readiness probe asks
-only a saved address that is exactly `host:port`. What this cannot do: Iris does not rewrite or
-scrub those saved files. Reinstalling replaces them, and the operating system's own tools still
-show them.
+and 1 when the state cannot be read. A listen address has a DNS hostname, an IPv4 address, a
+bracketed IPv6 address, or an empty host for a wildcard bind. An optional IPv6 zone can contain
+ASCII letters, digits, dots, underscores and hyphens. The decimal port ranges from 0 to 65535,
+with 0 requesting an ephemeral port. `iris serve`, local `iris setup`, and `iris service install`
+and `start` refuse invalid addresses with fixed text. The Windows readiness probe also requires
+an address that passes this check and has a nonempty host. Older Run commands, plists and units
+can still hold an invalid address with credentials. Status shows a fixed registration line on
+Windows and the `systemctl is-active` result on Linux. On macOS it reads `launchctl print` and
+renders recognized state values and parsed integers for pid, runs and last exit code. Reinstalling
+replaces saved service definitions. The operating system's own tools can still show their contents
+until then.
 
 Writes are idempotent, backed up and validated before saving, which matters because Kimi drops
 its entire hooks section over one bad key (measured).

@@ -91,15 +91,27 @@ func TestStopRedirectsIgnoresABodylessRedirect(t *testing.T) {
 }
 
 func TestNoRedirectsLeavesTheCallersClientAlone(t *testing.T) {
-	custom := &http.Client{}
-	copied := NoRedirects(custom)
-	if custom.Transport != nil {
-		t.Fatal("the original client was changed")
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(hub.Close)
+
+	var redirects int
+	custom := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		redirects++
+		return http.ErrUseLastResponse
+	}}
+	res, err := NoRedirects(custom).Get(hub.URL)
+	if !errors.Is(err, ErrRedirect) || res != nil || redirects != 0 {
+		t.Fatal("the transport did not intercept the redirect before the policy callback")
 	}
-	if _, ok := copied.Transport.(stopRedirects); !ok {
-		t.Fatal("the copy does not intercept a redirect response")
+
+	res, err = custom.Get(hub.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := NoRedirects(nil).Transport.(stopRedirects); !ok || defaultClient.Transport == NoRedirects(nil).Transport {
-		t.Fatal("the default client was changed or not wrapped")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusFound || redirects != 1 {
+		t.Fatal("the original client did not apply its redirect policy")
 	}
 }
