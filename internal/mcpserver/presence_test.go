@@ -3,8 +3,10 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"github.com/mateusz-klatt/iris/internal/tone"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,7 +162,7 @@ func TestSetAgentPresenceExposesValidTonesOnlyInItsSchemaAndValidationError(t *t
 	}
 	t.Cleanup(func() { _ = session.Close() })
 
-	wantTones := []string{"chime", "low", "high", "soft", "click", "double", "rising", "falling", "knock", "pulse", "bell", "sparkle"}
+	wantTones := tone.Names()
 	list, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +226,13 @@ func TestSetAgentPresenceExposesValidTonesOnlyInItsSchemaAndValidationError(t *t
 		}
 	}
 	if !hasEmpty || len(enumValues) != len(wantTones)+1 {
-		t.Fatalf("tone enum must contain empty clear value plus 12 tones, got %v", enumValues)
+		t.Fatalf("tone enum must contain empty clear value plus %d tones, got %v", len(wantTones), enumValues)
+	}
+	if !slices.Equal(enumValues, append([]string{""}, wantTones...)) {
+		t.Fatalf("tone enum order %v != %v", enumValues, append([]string{""}, wantTones...))
+	}
+	if !strings.Contains(toneDesc, strings.Join(wantTones, ", ")) {
+		t.Fatalf("tone description %q does not preserve canonical order %v", toneDesc, wantTones)
 	}
 
 	// Store a secret label and valid tone first, then send an invalid tone:

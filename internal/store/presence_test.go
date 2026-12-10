@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"github.com/mateusz-klatt/iris/internal/tone"
 	"strings"
 	"testing"
 )
@@ -392,5 +393,20 @@ func TestCrossRepositoryClaimHolderLabelRespectsRepositoryVisibility(t *testing.
 	}
 	if !sawUnlabeled {
 		t.Fatalf("sample-only member missed the cross-repository claim row: %v", scopedOverview["claims"])
+	}
+}
+
+// Every tone the console offers passes the hub's validation and migration 036's CHECK
+// constraint on the Agent table.
+func TestEveryConsoleToneIsStored(t *testing.T) {
+	s, _, _ := testStore(t)
+	req, info := session(t, s, 1)
+	agentID := info["agent"].(map[string]any)["id"].(string)
+	for _, name := range tone.Names() {
+		call(t, s, "agent_presence", Request{ExecutionID: req.ExecutionID, Generation: req.Generation, Tone: &name})
+		var stored string
+		if err := s.db.QueryRow("SELECT tone FROM Agent WHERE id=?", agentID).Scan(&stored); err != nil || stored != name {
+			t.Fatalf("stored tone %q != %q (err=%v)", stored, name, err)
+		}
 	}
 }

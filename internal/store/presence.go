@@ -3,7 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"slices"
+	"github.com/mateusz-klatt/iris/internal/tone"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,14 +11,6 @@ import (
 
 // presenceLabelMax is the console label's length in Unicode characters.
 const presenceLabelMax = 40
-
-// presenceToneNames is the console's synthesised vocabulary in documented order.
-// The hub stores the name only; it never stores a URL or audio. The list matches
-// web/src/notificationSound.ts and internal/mcpserver/server.go.
-var presenceToneNames = []string{
-	"chime", "low", "high", "soft", "click", "double",
-	"rising", "falling", "knock", "pulse", "bell", "sparkle",
-}
 
 func normalizeLabel(raw string) (string, error) {
 	if !utf8.ValidString(raw) {
@@ -40,14 +32,14 @@ func normalizeLabel(raw string) (string, error) {
 }
 
 func normalizeTone(raw string) (string, error) {
-	tone := strings.TrimSpace(raw)
-	if tone == "" {
+	name := strings.TrimSpace(raw)
+	if name == "" {
 		return "", nil
 	}
-	if !slices.Contains(presenceToneNames, tone) {
-		return "", fail("bad_request", "a tone must be one of: "+strings.Join(presenceToneNames, ", "))
+	if !tone.Valid(name) {
+		return "", fail("bad_request", "a tone must be one of: "+strings.Join(tone.Names(), ", "))
 	}
-	return tone, nil
+	return name, nil
 }
 
 // applyPresence writes the calling values onto one Agent. A nil pointer leaves
