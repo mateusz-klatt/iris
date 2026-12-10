@@ -58,6 +58,7 @@ type Hub struct {
 	publicURL     *url.URL
 	connectors    bool
 	mcpEndpoint   http.Handler
+	mcpDeadline   time.Duration
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store

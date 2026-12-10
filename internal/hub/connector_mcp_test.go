@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
@@ -341,6 +342,69 @@ func TestConnectorMCPIsAbsentWhileConnectorsAreOff(t *testing.T) {
 		w := connectorCall(h, "POST", path, mcpRequest("tools/list", 1, map[string]any{}), mcpHeader("anything"))
 		if w.Code != 404 || connectorJSON(t, w)["error"].(map[string]any)["code"] != "not_found" || w.Header().Get("WWW-Authenticate") != "" || w.Header().Get("Referrer-Policy") != "" {
 			t.Fatal(path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestConnectorMCPNeverHoldsAStreamOpen(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	rpc := func(w *httptest.ResponseRecorder, status int, id any, code float64) {
+		t.Helper()
+		response := connectorJSON(t, w)
+		failure, _ := response["error"].(map[string]any)
+		if w.Code != status || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" ||
+			response["jsonrpc"] != "2.0" || response["id"] != id || failure["code"] != code {
+			t.Fatal(w.Code, w.Header(), w.Body.String())
+		}
+	}
+	// The SDK always streams subscriptions/listen and holds it open, so it never reaches the SDK,
+	// in any protocol version, and neither does a batch that could carry it.
+	listen := mcpRequest("subscriptions/listen", 5, map[string]any{"notifications": map[string]any{"toolsListChanged": true}})
+	for _, version := range []string{"", "2025-11-25", "2026-07-28"} {
+		header := mcpHeader(access)
+		if version != "" {
+			header.Set("Mcp-Protocol-Version", version)
+		}
+		rpc(connectorCall(h, "POST", "/mcp", listen, header), 200, float64(5), -32601)
+	}
+	rpc(connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","method":"subscriptions/listen"}`, mcpHeader(access)), 200, nil, -32601)
+	rpc(connectorCall(h, "POST", "/mcp", " ["+listen+"]", mcpHeader(access)), 400, nil, -32600)
+
+	// A tool that would wait forever ends at the deadline with a tool error, in the protocol that
+	// ties the tool to its HTTP request and in the one that runs it apart.
+	h.mcpDeadline = 50 * time.Millisecond
+	h.call = func(ctx context.Context, _ string, _ store.Request) (map[string]any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	for _, version := range []string{"", "2026-07-28"} {
+		header := mcpHeader(access)
+		params := map[string]any{"name": "fleet", "arguments": map[string]any{}}
+		if version != "" {
+			header.Set("Mcp-Protocol-Version", version)
+			header.Set("Mcp-Method", "tools/call")
+			header.Set("Mcp-Name", "fleet")
+			params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientInfo": map[string]any{"name": "t", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}
+		}
+		start := time.Now()
+		w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/call", 9, params), header)
+		result, _ := connectorJSON(t, w)["result"].(map[string]any)
+		if time.Since(start) > 5*time.Second || w.Code != 200 || result["isError"] != true || !strings.Contains(w.Body.String(), "unavailable") {
+			t.Fatal(version, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestConnectorSecuritySchemesLeaveOtherShapesAlone(t *testing.T) {
+	for in, want := range map[string]string{
+		`not json`:                      `not json`,
+		`{"result":{"tools":"x"}}`:      `{"result":{"tools":"x"}}`,
+		`{"id":1,"result":{"tools":["a",{"name":"b"},{"_meta":{"securitySchemes":[1]},"name":"c"}]}}`: `{"id":1,"result":{"tools":["a",{"name":"b"},{"_meta":{"securitySchemes":[1]},"name":"c","securitySchemes":[1]}]}}`,
+	} {
+		if got := string(withSecuritySchemes([]byte(in))); got != want {
+			t.Fatalf("%s: %s", in, got)
 		}
 	}
 }

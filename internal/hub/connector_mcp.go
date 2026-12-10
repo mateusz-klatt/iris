@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -41,7 +42,7 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "iris", Version: buildinfo.String()}, &mcp.ServerOptions{Instructions: connectorInstructions})
 	h.connectorTools(server)
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, PropagateRequestCancellation: true})
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity := auth.TokenInfoFromContext(r.Context()).Extra["identity"].(store.ConnectorIdentity)
 		limit := h.Limits.TokenPerMinute
@@ -53,7 +54,7 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 			writeOAuthRefusal(w, rateLimitedError())
 			return
 		}
-		withSecuritySchemes(streamable).ServeHTTP(w, r)
+		h.connectorMessages(streamable).ServeHTTP(w, r)
 	})
 	return auth.RequireBearerToken(h.verifyConnectorToken, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: h.connectorMetadataURL(),
@@ -106,40 +107,90 @@ type bufferedResponse struct {
 func (b *bufferedResponse) WriteHeader(status int)      { b.status = status }
 func (b *bufferedResponse) Write(p []byte) (int, error) { return b.body.Write(p) }
 
-// withSecuritySchemes holds each response until it is complete, which JSON responses allow,
-// and sends it with Cache-Control: no-store in place of the SDK's no-cache. In the answer to a
-// single tools/list request it also copies each tool's _meta securitySchemes to the top level
-// of the tool: ChatGPT reads them there, and the SDK's Tool type has no such field. A
-// tools/list answer that is not a JSON result is sent unchanged.
-func withSecuritySchemes(next http.Handler) http.Handler {
+// connectorDeadline bounds every /mcp request. Each tool is one read transaction, so this is
+// only a backstop against a request the SDK would otherwise hold open.
+const defaultConnectorDeadline = 30 * time.Second
+
+func (h *Hub) connectorDeadline() time.Duration {
+	if h.mcpDeadline == 0 {
+		return defaultConnectorDeadline
+	}
+	return h.mcpDeadline
+}
+
+// rpcError answers a JSON-RPC message the hub refuses before the SDK sees it. id is the raw
+// id of the request, or empty when it has none.
+func rpcError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+}
+
+// connectorMessages holds each response until it is complete and sends it with
+// Cache-Control: no-store in place of the SDK's no-cache. That works only because every answer
+// is a JSON response, so it refuses first what would make the SDK answer with an event stream:
+// a batch, which may hold subscriptions/listen, and subscriptions/listen itself, which the SDK
+// always streams and holds open until the client leaves. Every request also gets a deadline.
+// In the answer to tools/list it adds the tools' top-level securitySchemes.
+func (h *Hub) connectorMessages(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body) // ServeHTTP already read and bounded the body
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+			rpcError(w, http.StatusBadRequest, nil, -32600, "JSON-RPC batches are not supported")
+			return
+		}
 		var probe struct {
-			Method string `json:"method"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
 		}
 		_ = json.Unmarshal(body, &probe)
+		if probe.Method == "subscriptions/listen" {
+			rpcError(w, http.StatusOK, probe.ID, -32601, "subscriptions/listen is not supported: the connector keeps no stream open")
+			return
+		}
+		// A tool's own deadline is the same and starts later, so a tool that runs out still answers
+		// with its error first. This one ends whatever the SDK would otherwise hold open.
+		ctx, cancel := context.WithTimeout(r.Context(), h.connectorDeadline()+time.Second)
+		defer cancel()
 		buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(buffered, r)
+		next.ServeHTTP(buffered, r.WithContext(ctx))
 		out := buffered.body.Bytes()
-		decoder := json.NewDecoder(bytes.NewReader(out))
-		decoder.UseNumber()
-		var response map[string]any
-		if probe.Method == "tools/list" && decoder.Decode(&response) == nil {
-			result, _ := response["result"].(map[string]any)
-			tools, _ := result["tools"].([]any)
-			for _, item := range tools {
-				tool := item.(map[string]any)
-				meta, _ := tool["_meta"].(map[string]any)
-				tool["securitySchemes"] = meta["securitySchemes"]
-			}
-			out, _ = json.Marshal(response)
+		if probe.Method == "tools/list" {
+			out = withSecuritySchemes(out)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 		w.WriteHeader(buffered.status)
 		_, _ = w.Write(out)
 	})
+}
+
+// withSecuritySchemes copies each tool's _meta securitySchemes to the top level of the tool in
+// a tools/list answer. ChatGPT reads them there, and the SDK's Tool type has no such field. An
+// answer or a tool of any other shape is left as it is.
+func withSecuritySchemes(out []byte) []byte {
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	decoder.UseNumber()
+	var response map[string]any
+	if decoder.Decode(&response) != nil {
+		return out
+	}
+	result, _ := response["result"].(map[string]any)
+	tools, _ := result["tools"].([]any)
+	for _, item := range tools {
+		tool, _ := item.(map[string]any)
+		meta, _ := tool["_meta"].(map[string]any)
+		if schemes, ok := meta["securitySchemes"]; ok {
+			tool["securitySchemes"] = schemes
+		}
+	}
+	rewritten, _ := json.Marshal(response)
+	return rewritten
 }
 
 // Tool inputs mirror the console API's query parameters for the same operations, bounded.
@@ -270,6 +321,10 @@ func (h *Hub) connectorTools(server *mcp.Server) {
 // result as plain JSON values.
 func (h *Hub) connectorCall(ctx context.Context, req *mcp.CallToolRequest, operation string, r store.Request) (map[string]any, error) {
 	identity := req.Extra.TokenInfo.Extra["identity"].(store.ConnectorIdentity)
+	// Before protocol 2026-07-28 the SDK runs a tool apart from its HTTP request, so the request's
+	// deadline does not reach it. The call has the same deadline of its own.
+	ctx, cancel := context.WithTimeout(ctx, h.connectorDeadline())
+	defer cancel()
 	out, err := h.call(store.WithAuthorization(ctx, identity.Principal), operation, r)
 	if err != nil {
 		return nil, err
