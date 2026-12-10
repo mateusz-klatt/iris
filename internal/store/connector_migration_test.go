@@ -114,7 +114,7 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 		sql, index string
 		args       []any
 	}{
-		{"SELECT id FROM ConnectorGrant WHERE " + staleConnectorGrant, "connector_refresh_unspent_grant", []any{now, now, now}},
+		{deleteStaleConnectorGrants, "connector_refresh_unspent_grant", []any{now, now, now}},
 		{"DELETE FROM ConnectorRefresh WHERE expires_ms<=?", "connector_refresh_expiry", []any{now}},
 		{"DELETE FROM ConnectorCode WHERE expires_ms<=?", "connector_code_expiry", []any{now}},
 		{"DELETE FROM ConnectorRequestUsed WHERE expires_ms<=?", "connector_request_used_expiry", []any{now}},

@@ -150,6 +150,7 @@ export interface ConnectorConsent {
   client_name: string;
   scopes: string[];
   expires_ms: number;
+  redirect_uri: string;
 }
 
 export function getConnectorRequest(request: string, signal?: AbortSignal): Promise<ConnectorConsent> {

@@ -350,6 +350,12 @@ func TestConnectorDenialAndCallbackQuery(t *testing.T) {
 	client, _ := addConnectorClient(t, h, callback, "client_secret_post")
 	b := connectorBrowser(t, h, "Person")
 	request := pendingRequest(t, h, client.ID, func(q url.Values) { q.Set("redirect_uri", callback); q.Del("state") })
+	t.Run("consent details preserve the registered redirect URI", func(t *testing.T) {
+		w := b.consent(h, "request", request)
+		if got := connectorJSON(t, w)["redirect_uri"]; w.Code != http.StatusOK || got != callback {
+			t.Fatalf("consent details returned %d and redirect_uri %v, want %q", w.Code, got, callback)
+		}
+	})
 	w := b.consent(h, "deny", request)
 	if w.Code != 200 || connectorJSON(t, w)["redirect_to"] != callback+"&error=access_denied&iss="+url.QueryEscape(connectorIssuer) {
 		t.Fatal("deny", w.Code, w.Body.String())
