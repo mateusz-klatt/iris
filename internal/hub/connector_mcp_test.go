@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -630,12 +631,14 @@ func TestConnectorMCPRequiresCanonicalPathAndAllowedOrigin(t *testing.T) {
 	if w.Code != 200 || connectorJSON(t, w)["result"] == nil {
 		t.Errorf("case variant of the configured Host: status %d", w.Code)
 	}
-	for _, origin := range [][]string{nil, {connectorOrigin}, {"https://chatgpt.com"}, {"https://claude.ai"}, {"null"}, {""},
-		{"https://unrelated.example"}, {"https://claude.ai/"}, {"http://chatgpt.com"}, {connectorOrigin, "https://claude.ai"}} {
+	allowed := []string{connectorOrigin, "https://chatgpt.com", "https://claude.ai", "https://gemini.google.com"}
+	for _, origin := range [][]string{nil, {connectorOrigin}, {"https://chatgpt.com"}, {"https://claude.ai"}, {"https://gemini.google.com"}, {"null"}, {""},
+		{"https://unrelated.example"}, {"https://claude.ai/"}, {"http://chatgpt.com"}, {"https://google.com"}, {"http://gemini.google.com"},
+		{connectorOrigin, "https://claude.ai"}} {
 		header := mcpHeader(access)
 		header["Origin"] = origin
 		want := 403
-		if len(origin) == 0 || (len(origin) == 1 && (origin[0] == connectorOrigin || origin[0] == "https://chatgpt.com" || origin[0] == "https://claude.ai")) {
+		if len(origin) == 0 || (len(origin) == 1 && slices.Contains(allowed, origin[0])) {
 			want = 200
 		}
 		if w := connectorCall(h, "POST", "/mcp", list, header); w.Code != want {
@@ -915,27 +918,54 @@ func TestConnectorPreBodyRefusalsDoNotWaitForTheBody(t *testing.T) {
 		if tc.name == "token" {
 			h.sharedRate("oauth") // spend the OAuth window, so the token request is refused before its body
 		}
-		conn, err := net.Dial("tcp", server.Listener.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-		if _, err := conn.Write([]byte(tc.head + "Content-Length: 1000\r\n\r\n")); err != nil {
-			t.Fatal(err)
-		}
-		reader := bufio.NewReader(conn)
-		response, err := http.ReadResponse(reader, nil)
-		if err != nil {
-			t.Fatalf("%s: no reply while the body was withheld: %v", tc.name, err)
-		}
-		if response.StatusCode != http.StatusTooManyRequests || !response.Close {
-			t.Errorf("%s: status %d, close %t; want a 429 that closes the connection", tc.name, response.StatusCode, response.Close)
-		}
-		_, _ = io.Copy(io.Discard, response.Body)
-		if _, err := reader.ReadByte(); err != io.EOF {
-			t.Errorf("%s: the hub kept the connection open to read the body: %v", tc.name, err)
-		}
-		_ = conn.Close()
+		withholdBody(t, server, tc.name, tc.head, 1000, http.StatusTooManyRequests)
+	}
+}
+
+// withholdBody declares a body of length bytes and never sends it. The hub must answer with
+// want at once and close the connection.
+func withholdBody(t *testing.T, server *httptest.Server, name, head string, length, want int) {
+	t.Helper()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(conn, "%sContent-Length: %d\r\n\r\n", head, length); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("%s: no reply while the body was withheld: %v", name, err)
+	}
+	if response.StatusCode != want || !response.Close {
+		t.Errorf("%s: status %d, close %t; want a %d that closes the connection", name, response.StatusCode, response.Close, want)
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Errorf("%s: the hub kept the connection open to read the body: %v", name, err)
+	}
+}
+
+// net/http reads up to 256 KiB of an unread body, so a declared size between the hub's 64 KiB
+// limit and that one is where a refusal could wait for it.
+func TestConnectorOversizedRefusalsDoNotWaitForTheBody(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, clientID, secret := connectorAccessToken(t, h, "Person")
+	server := httptest.NewServer(h)
+	defer server.Close()
+	for _, tc := range []struct{ name, head string }{
+		{"mcp", "POST /mcp HTTP/1.1\r\nHost: iris.example\r\nAuthorization: Bearer " + access + "\r\nContent-Type: application/json\r\n"},
+		{"token", "POST /mcp/token HTTP/1.1\r\nHost: iris.example\r\n" + "Authorization: " + basicAuth(clientID, secret).Get("Authorization") + "\r\nContent-Type: application/x-www-form-urlencoded\r\n"},
+	} {
+		withholdBody(t, server, tc.name, tc.head, 100<<10, http.StatusRequestEntityTooLarge)
+	}
+	// A body within the limit keeps the connection open for the next request.
+	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(access)); w.Code != http.StatusOK || w.Header().Get("Connection") != "" {
+		t.Errorf("an ordinary request got %d with Connection %q", w.Code, w.Header().Get("Connection"))
 	}
 }
 

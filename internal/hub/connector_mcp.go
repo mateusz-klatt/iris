@@ -81,17 +81,16 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 	// deadlines; in-memory writers may omit them.
 	deadline := time.Now().Add(h.connectorDeadline() + time.Second)
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
-	// Until a response slot admits the request, the hub will not read its body.
-	admitted := false
+	// A refusal before the whole body is read closes the connection.
+	read := false
 	w.Header().Set("Connection", "close")
 	defer func() {
-		if !admitted {
+		if !read {
 			abandonUnreadBody(w)
 		}
 	}()
 	origins := r.Header.Values("Origin")
-	if len(origins) > 1 || (len(origins) == 1 && origins[0] != "https://"+h.publicURL.Host &&
-		origins[0] != "https://claude.ai" && origins[0] != "https://chatgpt.com") {
+	if len(origins) > 1 || (len(origins) == 1 && !h.connectorOrigin(origins[0])) {
 		oauthError(w, http.StatusForbidden, "invalid_request", "Origin is not allowed")
 		return
 	}
@@ -123,11 +122,25 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.releaseConnectorResponse(identity.GrantID)
-	admitted = true
+	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
+	if !ok {
+		return
+	}
+	read = true
 	w.Header().Del("Connection")
 	ctx := context.WithValue(r.Context(), connectorIdentityKey{}, identity)
 	ctx = context.WithValue(ctx, connectorReplyKey{}, w)
-	h.connectorMessage(w, r.WithContext(ctx), deadline)
+	h.connectorMessage(w, r.WithContext(ctx), body, deadline)
+}
+
+// connectorOrigin allows the hub's own origin and those of the assistants. Their servers call
+// /mcp without an Origin, so this matters only if an assistant's page calls it from a browser.
+func (h *Hub) connectorOrigin(origin string) bool {
+	switch origin {
+	case "https://" + h.publicURL.Host, "https://claude.ai", "https://chatgpt.com", "https://gemini.google.com":
+		return true
+	}
+	return false
 }
 
 // A connector refusal sent before the body is read must not wait for the body. On a
@@ -326,11 +339,7 @@ func (m connectorRPC) valid() bool {
 // dispatch. The same parsed method controls stream refusal and the tools/list rewrite. The
 // caller holds the grant's response slot and has set the write deadline, so both cover the
 // body read and every reply. The server's read timeout bounds the body read.
-func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, deadline time.Time) {
-	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
-	if !ok {
-		return
-	}
+func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []byte, deadline time.Time) {
 	var message connectorRPC
 	if err := jsonv2.Unmarshal(body, &message, jsonv2.RejectUnknownMembers(true)); err != nil || !message.valid() {
 		rpcError(w, http.StatusBadRequest, nil, -32600, "expected one JSON-RPC request or notification")

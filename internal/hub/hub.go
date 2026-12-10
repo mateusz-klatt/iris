@@ -230,13 +230,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wsOrigin = "wss://" + h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	body, ok := h.readRequestBody(w, r, refuse)
+	if !ok {
+		return // a connector's body is still unread, in whole or in part
+	}
 	if connector {
 		unread = false
 		w.Header().Del("Connection")
-	}
-	body, ok := h.readRequestBody(w, r, refuse)
-	if !ok {
-		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
