@@ -95,7 +95,32 @@ func TestUnixSleepHelper(t *testing.T) {
 	if os.Getenv("IRIS_PROC_UNIX_SLEEP") == "1" {
 		// A pending timer keeps the runtime from treating the child as deadlocked until the
 		// test signals it. The bound ends a child whose test was interrupted before cleanup.
-		time.Sleep(2 * time.Minute)
+		bound := 2 * time.Minute
+		if d, err := time.ParseDuration(os.Getenv("IRIS_PROC_UNIX_SLEEP_FOR")); err == nil {
+			bound = d
+		}
+		time.Sleep(bound)
 		os.Exit(0)
+	}
+}
+
+// The sleep helper ends by itself at its bound, without a signal, so a child whose test was
+// interrupted before cleanup does not outlive it.
+func TestUnixSleepHelperEndsAtItsBound(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnixSleepHelper$")
+	cmd.Env = append(os.Environ(), "IRIS_PROC_UNIX_SLEEP=1", "IRIS_PROC_UNIX_SLEEP_FOR=50ms")
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("helper did not exit cleanly at its bound: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("helper outlived its bound")
 	}
 }

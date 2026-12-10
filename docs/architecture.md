@@ -1306,8 +1306,9 @@ explicit claims, null-key claims and a committing checkout without a key still r
 same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
 own-session submodule refusal is lifted when the claim and commit are in the same submodule
 checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
-A refusal names a worktree and branch for the claim, explains the possible own-session case and
-gives the fence to release from the holding session before retrying. When the claim records no
+A refusal names a worktree for the claim, and its branch when known (a detached HEAD has none),
+explains the possible own-session case and gives the fence to release from the holding session
+before retrying. When the claim records no
 single checkout, the worktree named is the holding session's, which may not be where the path was
 claimed. It is the strongest
 check Iris has, and it is cooperative. The check response always includes `claim_auto_scope`
@@ -1997,9 +1998,10 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 
 ## 4. Known gaps
 
-- The test suite passes on Windows and macOS in CI, but no real client has run there yet. Hook
-  spawn cost under Defender, `cmd /c` quoting, and whether fail-open holds on those systems all
-  need real runs before any claim of support.
+- The test suite passes on Windows and macOS in CI, and some real clients have been measured
+  there (Claude Code on Windows, Grok on macOS), but not every client on every system. For the
+  combinations not yet measured, hook spawn cost under Defender, `cmd /c` quoting, and whether
+  fail-open holds need real runs before any claim of support.
 - Whether plugin monitors survive `--resume` and `/clear`, and at what rate monitors are stopped.
 - Grok's SessionStart `systemMessage` is kept as a hook annotation and does not enter the saved
   system prompt or chat history (measured on 1.0.77). The native skill carries what a
