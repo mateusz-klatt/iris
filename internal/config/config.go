@@ -33,11 +33,29 @@ func Default() (Config, error) {
 	dir = filepath.Join(dir, "iris")
 	return Config{Listen: "127.0.0.1:7878", Database: filepath.Join(dir, "hub.db"), TokenFile: filepath.Join(dir, "hub.token")}, nil
 }
+
+// ErrListen is the only text a refused listen address produces. It does not quote
+// the value: a hub URL pasted as the address, perhaps by an older install, can carry
+// a user name and password.
+var ErrListen = errors.New("listen address must be host:port")
+
+// CheckListen accepts host:port and nothing else. A user name, password, scheme,
+// path, query, fragment or white space is refused, so no later error can quote one.
+func CheckListen(listen string) error {
+	if strings.ContainsAny(listen, "@/?# \t\r\n") {
+		return ErrListen
+	}
+	if _, _, err := net.SplitHostPort(listen); err != nil {
+		return ErrListen
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
-	host, _, err := net.SplitHostPort(c.Listen)
-	if err != nil {
+	if err := CheckListen(c.Listen); err != nil {
 		return err
 	}
+	host, _, _ := net.SplitHostPort(c.Listen)
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("both TLS certificate and key are required")
 	}

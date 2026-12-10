@@ -80,7 +80,7 @@ func Host(_, _ string, argv []string) Manager {
 	return autostartManager{
 		value:   registryValue{runKey, "Iris"},
 		command: strings.Join(parts, " "),
-		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), url: listenProbeURL(listen)},
+		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), addr: probeAddress(listen)},
 		legacy:  scheduledTask{ExecRunner{}},
 	}
 }
@@ -96,9 +96,11 @@ func hubStem(db string) string {
 	return base + ".hub"
 }
 
+// detachedHub is a hub this user started. addr is the host:port the readiness probe
+// asks, or empty when the saved listen address may not be probed.
 type detachedHub struct {
-	argv           []string
-	dir, stem, url string
+	argv            []string
+	dir, stem, addr string
 }
 type processIdentity struct {
 	PID     uint32
@@ -153,63 +155,35 @@ func readinessClient() *http.Client {
 	}
 }
 
-// listenProbeURL builds the readiness URL only from an exact host:port.
-// A path, query, fragment or userinfo is not given to the probe.
-func listenProbeURL(listen string) string {
-	if !validListen(listen) {
+// probeAddress is the saved listen string itself when it is exactly host:port with
+// both parts present, and empty otherwise. The probe URL is built from it as a
+// struct, never parsed from text, so it has no userinfo, query or other path, and
+// an older install's credential-bearing --listen is never sent anywhere.
+func probeAddress(listen string) string {
+	if config.CheckListen(listen) != nil {
 		return ""
 	}
-	return "http://" + listen + "/v1/status"
-}
-
-func validListen(listen string) bool {
-	if strings.ContainsAny(listen, "/?#@ \t\r\n") {
-		return false
+	host, port, _ := net.SplitHostPort(listen)
+	if host == "" || port == "" {
+		return ""
 	}
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil || host == "" || port == "" {
-		return false
-	}
-	for _, c := range port {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// probeURL accepts only the URL listenProbeURL builds, or an http://host:port
-// with no path. Userinfo, a query, a fragment or any other path is refused
-// before a request exists.
-func probeURL(raw string) (*url.URL, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Opaque != "" || u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, false
-	}
-	if u.Path != "" && u.Path != "/v1/status" {
-		return nil, false
-	}
-	host, port, err := net.SplitHostPort(u.Host)
-	if err != nil || host == "" || port == "" {
-		return nil, false
-	}
-	return u, true
+	return listen
 }
 
 func (p detachedHub) ReadinessNote() string {
-	if _, ok := probeURL(p.url); ok {
+	if p.addr != "" {
 		return ""
 	}
 	return readinessNotProbed
 }
 
 func (p detachedHub) Responds(ctx context.Context) bool {
-	u, ok := probeURL(p.url)
-	if !ok {
+	if p.addr == "" {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
+	u := &url.URL{Scheme: "http", Host: p.addr, Path: "/v1/status"}
 	req := (&http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: make(http.Header)}).WithContext(ctx)
 	res, err := readinessClient().Do(req)
 	if err != nil {

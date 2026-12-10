@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/integrate"
 	"github.com/mateusz-klatt/iris/internal/service"
@@ -47,6 +48,22 @@ func TestServeRejectsATokenThatIsNotAFile(t *testing.T) {
 	err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", token})
 	if err == nil || !strings.Contains(err.Error(), "token") {
 		t.Fatal(err)
+	}
+}
+
+// An older service install may start serve with a hub URL saved as its listen
+// address. Serve refuses it with fixed text, so the hub log never holds the value,
+// and nothing is created first.
+func TestServeRefusesACredentialListenWithoutQuotingIt(t *testing.T) {
+	dir := t.TempDir()
+	for _, listen := range []string{"user:s3cret@127.0.0.1:7878", "s3cret@127.0.0.1:0"} {
+		err := run([]string{"serve", "--listen", listen, "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "hub.token")})
+		if !errors.Is(err, config.ErrListen) || strings.Contains(err.Error(), "s3cret") {
+			t.Fatalf("%q: %v", listen, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("%v %v", entries, err)
 	}
 }
 

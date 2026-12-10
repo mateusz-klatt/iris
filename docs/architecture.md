@@ -1487,7 +1487,15 @@ Start is a no-op if the hub responds, and the database OS lock still guards agai
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,
-and 1 when the state cannot be read.
+and 1 when the state cannot be read. A listen address must be exactly `host:port`: `iris serve`
+and `iris service install` and `start` refuse anything else with fixed text, so a user name or
+password pasted into it is never quoted. An earlier release did not check it, so a saved Run
+command, plist or unit can still hold one. Status therefore never prints it: on Windows it shows a
+fixed registration line, on macOS only the job's state, pid, runs and last exit code from
+`launchctl print`, and on Linux the `systemctl is-active` result. The Windows readiness probe asks
+only a saved address that is exactly `host:port`. What this cannot do: Iris does not rewrite or
+scrub those saved files. Reinstalling replaces them, and the operating system's own tools still
+show them.
 
 Writes are idempotent, backed up and validated before saving, which matters because Kimi drops
 its entire hooks section over one bad key (measured).

@@ -112,7 +112,26 @@ func (m launchdManager) Status(ctx context.Context) (Status, error) {
 	_, err := os.Stat(m.plist)
 	installed := err == nil
 	out, runErr := m.run.Run(ctx, "launchctl", "print", m.target())
-	return Status{Installed: installed, Active: installed && runErr == nil && running(out), Detail: out}, nil
+	return Status{Installed: installed, Active: installed && runErr == nil && running(out), Detail: jobSummary(out)}, nil
+}
+
+// jobKeys are the launchctl print lines status shows: the job's own state, not
+// its configuration.
+var jobKeys = []string{"state", "pid", "runs", "last exit code"}
+
+// jobSummary keeps only the job's top-level jobKeys lines. The rest of launchctl
+// print lists the program's arguments, and a release that did not check --listen
+// may have saved one with credentials in the plist.
+func jobSummary(out string) string {
+	var kept []string
+	for _, line := range strings.Split(out, "\n") {
+		for _, key := range jobKeys {
+			if strings.HasPrefix(line, "\t"+key+" = ") {
+				kept = append(kept, line[1:])
+			}
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 func (m launchdManager) Start(ctx context.Context) error {

@@ -202,6 +202,20 @@ func TestLaunchdStatusReadsTheJobStateNotTheLoad(t *testing.T) {
 	}
 }
 
+// launchctl print lists the saved arguments. Status shows only the job's state,
+// so an old plist's --listen with credentials is never printed.
+func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
+	const secret = "s3cret"
+	out := "gui/501/iris = {\n\tactive count = 1\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /opt/iris\n\targuments = {\n\t\t/opt/iris\n\t\tserve\n\t\t--listen\n\t\tuser:" + secret + "@127.0.0.1:7878\n\t}\n\n\tpid = 23019\n\truns = 3\n\tlast exit code = (never exited)\n\tendpoints = {\n\t\tstate = active\n\t}\n}"
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	want := "state = running\npid = 23019\nruns = 3\nlast exit code = (never exited)"
+	if err != nil || !st.Installed || !st.Active || st.Detail != want || strings.Contains(st.Detail, secret) {
+		t.Fatalf("%q %v", st.Detail, err)
+	}
+}
+
 func TestLaunchdInstallReplacesALoadedJob(t *testing.T) {
 	run := &launchRun{}
 	m := launchManager(t.TempDir(), run)

@@ -31,6 +31,34 @@ func TestTLSRequiredOutsideLiteralLoopback(t *testing.T) {
 		t.Fatal("incomplete TLS accepted")
 	}
 }
+
+// A listen value that is not exactly host:port is refused with fixed text, so
+// credentials pasted into it never reach an error, a log or a listener.
+func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
+	const secret = "s3cret"
+	for _, listen := range []string{
+		"user:" + secret + "@127.0.0.1:7878",
+		"u" + secret + "@127.0.0.1:7878",
+		"http://127.0.0.1:7878",
+		"127.0.0.1:7878/" + secret,
+		"127.0.0.1:7878?" + secret,
+		"127.0.0.1:7878#" + secret,
+		"127.0.0.1 " + secret + ":7878",
+		"127.0.0.1",
+	} {
+		for _, c := range []Config{{Listen: listen}, {Listen: listen, TLSCert: "cert", TLSKey: "key"}} {
+			err := c.Validate()
+			if !errors.Is(err, ErrListen) || err.Error() != ErrListen.Error() || strings.Contains(err.Error(), secret) {
+				t.Fatalf("%q: %v", listen, err)
+			}
+		}
+	}
+	for _, listen := range []string{"127.0.0.1:7878", "[::1]:0", ":443", "127.0.0.1:"} {
+		if err := CheckListen(listen); err != nil {
+			t.Fatalf("%q: %v", listen, err)
+		}
+	}
+}
 func TestOwnerOnlyStableToken(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "token")
 	a, err := Token(p)

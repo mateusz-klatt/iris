@@ -921,17 +921,11 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 		return nil, errors.New("staged")
 	}
 	err := installUserServiceSettings(context.Background(), settings)
-	if !errors.Is(err, errListenAddress) || listenSecret(err.Error()) {
+	if !errors.Is(err, config.ErrListen) || listenSecret(err.Error()) {
 		t.Fatal(err)
 	}
 	if len(*argv) != 0 {
 		t.Fatalf("manager was called: %v", *argv)
-	}
-	if err := validateListen("127.0.0.1"); !errors.Is(err, errListenAddress) || strings.Contains(err.Error(), "127.0.0.1") {
-		t.Fatal(err)
-	}
-	if err := validateListen("[::1]:7878"); err != nil {
-		t.Fatal(err)
 	}
 	path, pathErr := serviceSettingsPath()
 	if pathErr != nil {
@@ -949,7 +943,7 @@ func TestServiceInstallRefusesAURLPastedAsListen(t *testing.T) {
 			t.Fatalf("install exit %d", code)
 		}
 	})
-	if listenSecret(stdout+stderr) || !strings.Contains(stderr, errListenAddress.Error()) || strings.Contains(stderr, "Retry") {
+	if listenSecret(stdout+stderr) || !strings.Contains(stderr, config.ErrListen.Error()) || strings.Contains(stderr, "Retry") {
 		t.Fatalf("stdout %q stderr %q", stdout, stderr)
 	}
 }
@@ -984,7 +978,7 @@ func TestStopStatusAndUninstallIgnoreAnInvalidSavedListen(t *testing.T) {
 			t.Fatalf("start exit %d", code)
 		}
 	})
-	if listenSecret(stdout+stderr) || len(*argv) != 0 || !strings.Contains(stderr, errListenAddress.Error()) {
+	if listenSecret(stdout+stderr) || len(*argv) != 0 || !strings.Contains(stderr, config.ErrListen.Error()) {
 		t.Fatalf("start argv %v stdout %q stderr %q", *argv, stdout, stderr)
 	}
 }
