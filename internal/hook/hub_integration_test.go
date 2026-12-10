@@ -367,7 +367,8 @@ func assertRealDeny(t *testing.T, client Client, out Output, path, holder string
 // A logical host change leaves a client session's local proof in place, because the proof is
 // named by client and session alone. A session resumed across the change sends that generation
 // under the new host ID, where the hub has no such session, so the hub refuses it and the hook
-// gives no handle. A fresh client session registers under the new ID. deploy.md tells operators
+// gives no handle. A fresh client session, or a resumed one that never saved proof, registers
+// under the new ID. deploy.md tells operators
 // to start fresh sessions after the change for this reason.
 func TestHostIDCutoverRefusesAResumedSessionAndAdmitsAFreshOne(t *testing.T) {
 	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
@@ -430,5 +431,10 @@ func TestHostIDCutoverRefusesAResumedSessionAndAdmitsAFreshOne(t *testing.T) {
 
 	if out := start("fresh", "startup"); !strings.Contains(string(out.Stdout), "Iris handle:") || !strings.Contains(string(out.Stdout), "-new-host-") {
 		t.Fatalf("fresh SessionStart under the new ID: %s", out.Stdout)
+	}
+	// The refusal rests on the saved proof. A session resumed without one sends no generation
+	// and registers under the new ID as a new session.
+	if out := start("unproven", "resume"); !strings.Contains(string(out.Stdout), "Iris handle:") || !strings.Contains(string(out.Stdout), "-new-host-") {
+		t.Fatalf("resumed SessionStart without saved proof under the new ID: %s", out.Stdout)
 	}
 }

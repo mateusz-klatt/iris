@@ -772,11 +772,13 @@ host that `iris doctor` reports.
 Before the change, read and handle the mail of the sessions on this host. Sessions under the new
 ID are new sessions with new handles, and nothing moves mail or claims from the old ones. After
 the change, start fresh client sessions. A client session that continues across the change, or
-is resumed later, keeps its native session ID, so its local session proof stays under the same
-name and still holds a generation from the old ID. Its hooks send that generation under the new
-ID, the hub has no such session there, and it refuses the registration: the hook records the
+is resumed later, keeps its native session ID, so any local session proof it saved stays under the
+same name and still holds a generation from the old ID. Its hooks send that generation under the
+new ID, the hub has no such session there, and it refuses the registration: the hook records the
 refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
-`iris watch` does not clear that proof. Setup does not detect or end such sessions.
+`iris watch` does not clear that proof. The refusal depends on that proof: a resumed session whose
+hooks never saved one sends no generation and registers under the new ID as a new session, with
+none of the old session's mail or claims. Setup does not detect or end such sessions.
 
 A local hub needs one more step first: see
 [Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub).

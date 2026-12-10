@@ -113,7 +113,7 @@ func TestSetupReconfirmsAChangedHostID(t *testing.T) {
 				!strings.Contains(printed, "This replaces host_id previewed.") ||
 				!strings.Contains(printed, "This replaces host_id concurrent.") ||
 				!strings.Contains(printed, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.") ||
-				!strings.Contains(printed, "Handle this host's mail before saving, and start fresh client sessions afterwards: the hub refuses hooks from a session resumed across the change.") {
+				!strings.Contains(printed, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks. One that saved none registers under the new ID as a new session.") {
 				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q:\n%s", code, prompts, doctorCalls, saved(), printed)
 			}
 		})
