@@ -111,7 +111,8 @@ type ConnectorExchange struct {
 }
 
 // ConnectorRefreshRequest is a token request with grant_type=refresh_token. An empty Scope
-// asks for the grant's scopes.
+// asks for the grant's scopes. An empty Resource is absent: the refresh stays bound to the
+// resource the grant was made for.
 type ConnectorRefreshRequest struct {
 	RefreshToken, Scope, Resource string
 }
@@ -966,7 +967,7 @@ func (t *transaction) connectorRefresh(digest []byte, clientID, configuredResour
 	if r.spent = spent.Valid; r.spent {
 		return r, nil
 	}
-	if r.resource != configuredResource || in.Resource != configuredResource {
+	if r.resource != configuredResource || (in.Resource != "" && in.Resource != configuredResource) {
 		return r, fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
 	}
 	r.access = r.scopes

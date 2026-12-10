@@ -1047,7 +1047,6 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 		code   string
 		change func(*ConnectorRefreshRequest)
 	}{
-		{"invalid_target", func(r *ConnectorRefreshRequest) { r.Resource = "" }},
 		{"invalid_target", func(r *ConnectorRefreshRequest) { r.Resource = connectorTestResource + "/" }},
 		{"invalid_scope", func(r *ConnectorRefreshRequest) { r.Scope = "iris.read iris.send" }},
 		{"invalid_scope", func(r *ConnectorRefreshRequest) { r.Scope = "offline_access" }},

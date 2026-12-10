@@ -581,6 +581,29 @@ func TestConnectorCodeExchangeMayOmitRedirectURI(t *testing.T) {
 	}
 }
 
+func TestConnectorRefreshMayOmitResource(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	_, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer + "/other"}}
+	// A resource that is sent must match, and refusing another one spends nothing.
+	w := connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(clientID, secret))
+	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
+		t.Fatalf("a refresh for another resource got %d %s", w.Code, w.Body.String())
+	}
+	form.Del("resource")
+	w = connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(clientID, secret))
+	if w.Code != http.StatusOK {
+		t.Fatalf("a refresh without resource got %d %s", w.Code, w.Body.String())
+	}
+	// The new token is still bound to the grant's resource.
+	access := connectorJSON(t, w)["access_token"].(string)
+	mcpTool(t, h, access, "whoami", nil)
+	if _, err := h.store.AuthenticateConnectorToken(t.Context(), access, connectorIssuer+"/other"); err == nil {
+		t.Fatal("the new token authenticated for another resource")
+	}
+}
+
 func TestConnectorFloodBoundsAccessLogVolume(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")
@@ -782,8 +805,11 @@ func TestConnectorCredentialsAreBoundToTheCurrentPublicOrigin(t *testing.T) {
 	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
 		t.Errorf("code for the former origin: %d", w.Code)
 	}
-	for _, resource := range []string{connectorIssuer, nextOrigin + "/mcp"} {
+	for _, resource := range []string{connectorIssuer, nextOrigin + "/mcp", "absent"} {
 		refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "resource": {resource}}
+		if resource == "absent" {
+			refresh.Del("resource")
+		}
 		w = atNextOrigin("POST", "/mcp/token", refresh.Encode(), header, nil)
 		if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
 			t.Errorf("refresh for resource %s: %d", resource, w.Code)
@@ -940,7 +966,8 @@ func TestConnectorTokenRequestShape(t *testing.T) {
 		"no grant type":      {"/mcp/token", "resource=x", withBasic(nil), false, 400, "invalid_request"},
 		"password grant":     {"/mcp/token", "grant_type=password", withBasic(nil), false, 400, "unsupported_grant_type"},
 		"no verifier":        {"/mcp/token", "grant_type=authorization_code&code=x&redirect_uri=y&resource=z", withBasic(nil), false, 400, "invalid_request"},
-		"no resource":        {"/mcp/token", "grant_type=refresh_token&refresh_token=x", withBasic(nil), false, 400, "invalid_request"},
+		"no resource":        {"/mcp/token", "grant_type=authorization_code&code=x&code_verifier=y", withBasic(nil), false, 400, "invalid_request"},
+		"empty resource":     {"/mcp/token", "grant_type=refresh_token&refresh_token=x&resource=", withBasic(nil), false, 400, "invalid_target"},
 		"unknown refresh":    {"/mcp/token", grant.Encode() + "&client_id=" + client.ID, withBasic(nil), false, 400, "invalid_grant"},
 		"revoke no token":    {"/mcp/revoke", "token_type_hint=refresh_token", withBasic(nil), false, 400, "invalid_request"},
 		"revoke no client":   {"/mcp/revoke", "token=x", formHeader(), false, 401, "invalid_client"},

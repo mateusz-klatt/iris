@@ -376,7 +376,12 @@ func (h *Hub) connectorToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "refresh_token":
-		required = []string{"refresh_token", "resource"}
+		// RFC 8707 lets a client omit resource here, and Gemini may. The grant keeps its own.
+		required = []string{"refresh_token"}
+		if form.Has("resource") && form.Get("resource") == "" {
+			oauthError(w, http.StatusBadRequest, "invalid_target", "resource must not be empty when sent")
+			return
+		}
 	case "":
 		oauthError(w, http.StatusBadRequest, "invalid_request", "grant_type is required")
 		return
