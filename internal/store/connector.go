@@ -395,22 +395,33 @@ func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) 
 	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
 		return 0, err
 	}
-	live := liveConnectorGrant
+	var err error
 	if version >= 40 {
-		live = liveConnectorGrantAt("MAX(?1,(SELECT floor_ms FROM ConnectorRequestExpiry WHERE id=1))")
+		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromFloor, now.UnixMilli()).Scan(&count)
+	} else {
+		err = db.QueryRowContext(ctx, countLiveConnectorGrants, now.UnixMilli()).Scan(&count)
 	}
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE `+connectorAccountEligibleSQL+` AND `+live, now.UnixMilli()).Scan(&count)
 	return count, err
 }
 
-// liveConnectorGrantAt selects grants that hold a credential still live at the time now names.
-func liveConnectorGrantAt(now string) string {
-	return `(g.access_expires_ms>` + now + ` OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>` + now + `)
- OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>` + now + `))`
-}
+const (
+	// liveConnectorGrant selects grants that hold a credential still live at ?1.
+	liveConnectorGrant = `(g.access_expires_ms>?1
+ OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>?1)
+ OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>?1))`
 
-var liveConnectorGrant = liveConnectorGrantAt("?1")
+	countLiveConnectorGrants = `SELECT COUNT(*) FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
+ WHERE a.disabled=0 AND a.role IN ('operator','member') AND (g.access_expires_ms>?1
+ OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>?1)
+ OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>?1))`
+
+	// countLiveConnectorGrantsFromFloor counts at the later of ?1 and the persisted clock floor.
+	countLiveConnectorGrantsFromFloor = `WITH at(ms) AS (SELECT MAX(?1,floor_ms) FROM ConnectorRequestExpiry WHERE id=1)
+ SELECT COUNT(*) FROM at JOIN ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
+ WHERE a.disabled=0 AND a.role IN ('operator','member') AND (g.access_expires_ms>at.ms
+ OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>at.ms)
+ OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>at.ms))`
+)
 
 const (
 	connectorSweepBatch = 256
@@ -422,16 +433,27 @@ const (
 // connectorGrantCursor orders grants as the expiry index does: by access expiry, then rowid.
 type connectorGrantCursor struct{ expiresMS, rowid int64 }
 
-// connectorGrantCandidates examines at most ?4 grants whose access token has expired by ?1,
-// in index order after the cursor (?2, ?3), and reports whether each has no credential left.
-// A grant that still holds a refresh token is examined once per pass, not on every batch.
-const connectorGrantCandidates = `SELECT g.rowid,COALESCE(g.access_expires_ms,0),g.id,
+// The two cleanup scans read grants in expiry-index order after the cursor and report whether
+// each has no credential left. A grant that still holds a refresh token is examined once per
+// pass, not on every batch. SQLite seeks to a rowid only under an equal expiry, so the grants
+// tied with the cursor (those awaiting redemption all share expiry 0) and the later ones are
+// separate queries. One query over both would walk every earlier tied grant in every batch.
+const (
+	// connectorGrantsTied reads at most ?3 grants of expiry ?1 after rowid ?2.
+	connectorGrantsTied = `SELECT g.rowid,COALESCE(g.access_expires_ms,0),g.id,
  NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id)
  AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id)
  AND NOT EXISTS(SELECT 1 FROM ConnectorAccessHistory a WHERE a.grant_id=g.id)
- FROM ConnectorGrant g WHERE COALESCE(g.access_expires_ms,0) BETWEEN ?2 AND ?1
- AND NOT (COALESCE(g.access_expires_ms,0)=?2 AND g.rowid<=?3)
- ORDER BY COALESCE(g.access_expires_ms,0),g.rowid LIMIT ?4`
+ FROM ConnectorGrant g WHERE COALESCE(g.access_expires_ms,0)=?1 AND g.rowid>?2
+ ORDER BY g.rowid LIMIT ?3`
+	// connectorGrantsLater reads at most ?3 grants that expired after ?1 and by ?2.
+	connectorGrantsLater = `SELECT g.rowid,COALESCE(g.access_expires_ms,0),g.id,
+ NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorAccessHistory a WHERE a.grant_id=g.id)
+ FROM ConnectorGrant g WHERE COALESCE(g.access_expires_ms,0)>?1 AND COALESCE(g.access_expires_ms,0)<=?2
+ ORDER BY COALESCE(g.access_expires_ms,0),g.rowid LIMIT ?3`
+)
 
 func expiredConnectorBatch(table string) string {
 	return "DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + " WHERE expires_ms<=? ORDER BY expires_ms LIMIT ?)"
@@ -484,26 +506,16 @@ func (t *transaction) sweepConnectorBatch() (bool, error) {
 // end, and the next one starts again from the beginning.
 func (t *transaction) sweepConnectorGrants(now int64, batch int) (int, error) {
 	cursor := t.s.connectorGrantCursor
-	rows, err := t.rows(connectorGrantCandidates, now, cursor.expiresMS, cursor.rowid, batch)
+	stale := []string{}
+	scanned, err := t.scanConnectorGrants(&cursor, &stale, connectorGrantsTied, cursor.expiresMS, cursor.rowid, batch)
+	if err == nil && scanned < batch {
+		var later int
+		later, err = t.scanConnectorGrants(&cursor, &stale, connectorGrantsLater, cursor.expiresMS, now, batch-scanned)
+		scanned += later
+	}
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = rows.Close() }()
-	stale := []string{}
-	scanned := 0
-	for rows.Next() {
-		var grant string
-		var gone bool
-		rows.Scan(&cursor.rowid, &cursor.expiresMS, &grant, &gone)
-		if gone {
-			stale = append(stale, grant)
-		}
-		scanned++
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	_ = rows.Close()
 	if scanned < batch {
 		cursor = connectorGrantCursor{}
 	}
@@ -511,6 +523,27 @@ func (t *transaction) sweepConnectorGrants(now int64, batch int) (int, error) {
 	ids, _ := json.Marshal(stale) // a []string always encodes
 	_, err = t.deleteConnectorGrants("id IN (SELECT value FROM json_each(?))", string(ids))
 	return scanned, err
+}
+
+// scanConnectorGrants runs one cleanup scan. It moves the cursor to the last grant it read,
+// adds each grant without a credential to stale and reports how many it read.
+func (t *transaction) scanConnectorGrants(cursor *connectorGrantCursor, stale *[]string, query string, args ...any) (int, error) {
+	rows, err := t.rows(query, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	scanned := 0
+	for rows.Next() {
+		var grant string
+		var gone bool
+		rows.Scan(&cursor.rowid, &cursor.expiresMS, &grant, &gone)
+		if gone {
+			*stale = append(*stale, grant)
+		}
+		scanned++
+	}
+	return scanned, rows.Err()
 }
 
 // revokeAllConnectorGrantsSQL forgets every connector credential. A restored database runs it:

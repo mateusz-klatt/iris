@@ -116,7 +116,8 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 	}{
 		{"SELECT g.id FROM ConnectorGrant g WHERE " + liveConnectorGrant, "connector_refresh_unspent_grant", []any{now}},
 		{"SELECT MAX(spent_ms) FROM ConnectorRefresh WHERE grant_id=? AND spent_ms IS NOT NULL", "connector_refresh_grant_spent", []any{"cg_spent"}},
-		{connectorGrantCandidates, "connector_grant_expiry", []any{now, 0, 0, connectorSweepBatch}},
+		{connectorGrantsTied, "connector_grant_expiry", []any{0, 0, connectorSweepBatch}},
+		{connectorGrantsLater, "connector_grant_expiry", []any{0, now, connectorSweepBatch}},
 		{expiredConnectorBatch("ConnectorRefresh"), "connector_refresh_expiry", []any{now, connectorSweepBatch}},
 		{expiredConnectorBatch("ConnectorCode"), "connector_code_expiry", []any{now, connectorSweepBatch}},
 		{expiredConnectorBatch("ConnectorRequestUsed"), "connector_request_used_expiry", []any{now, connectorSweepBatch}},

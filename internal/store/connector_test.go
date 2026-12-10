@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 const (
@@ -485,22 +487,30 @@ func TestConnectorGrantCleanupResumesABoundedScan(t *testing.T) {
 			}
 		}
 	}
-	rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+connectorGrantCandidates, now, 0, 0, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var details []string
-	for rows.Next() {
-		var id, parent, reserved int
-		var detail string
-		if err := rows.Scan(&id, &parent, &reserved, &detail); err != nil {
+	for _, scan := range []struct {
+		sql, seek string
+		args      []any
+	}{
+		{connectorGrantsTied, "connector_grant_expiry (<expr>=? AND rowid>?)", []any{0, 0, 2}},
+		{connectorGrantsLater, "connector_grant_expiry (<expr>>? AND <expr><?)", []any{0, now, 2}},
+	} {
+		rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+scan.sql, scan.args...)
+		if err != nil {
 			t.Fatal(err)
 		}
-		details = append(details, detail)
-	}
-	_ = rows.Close()
-	if joined := strings.Join(details, "\n"); !strings.Contains(joined, "connector_grant_expiry") || strings.Contains(joined, "TEMP B-TREE") {
-		t.Fatalf("the candidate scan does not walk the expiry index in order: %v", details)
+		var details []string
+		for rows.Next() {
+			var id, parent, reserved int
+			var detail string
+			if err := rows.Scan(&id, &parent, &reserved, &detail); err != nil {
+				t.Fatal(err)
+			}
+			details = append(details, detail)
+		}
+		_ = rows.Close()
+		if joined := strings.Join(details, "\n"); !strings.Contains(joined, scan.seek) || strings.Contains(joined, "TEMP B-TREE") {
+			t.Fatalf("the scan does not seek to %s in index order: %v", scan.seek, details)
+		}
 	}
 	f.s.connectorSweepBatch, f.s.connectorSweepBatches = 2, 1
 	stale := func() int { return rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorGrant WHERE id='cg_scan4'") }
@@ -517,6 +527,82 @@ func TestConnectorGrantCleanupResumesABoundedScan(t *testing.T) {
 	}
 	if connectorRows(t, f.s, "ConnectorGrant") != 4 {
 		t.Fatal("cleanup removed a grant that still holds a refresh token")
+	}
+}
+
+// Grants awaiting redemption all share expiry 0. A batch deep among them reads no more pages
+// than the first one does, and successive batches examine each of them once.
+func TestConnectorGrantCleanupSeeksPastTiedExpiries(t *testing.T) {
+	f := newConnectorFixture(t)
+	const grants = 20_000
+	if _, err := f.s.db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms)
+ SELECT printf('cg_tied%06d',n),?,?,'iris.read',?,1 FROM seq`, grants, f.client.ID, f.account.ID, connectorTestResource); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec(`INSERT INTO ConnectorCode(digest,grant_id,redirect_uri,code_challenge,created_ms,expires_ms)
+ SELECT randomblob(32),id,'','',1,? FROM ConnectorGrant`, f.clock.Now().Add(ConnectorCodeLifetime).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// batch cleans up one batch of two and returns the pages SQLite fetched for it.
+	batch := func() int {
+		t.Helper()
+		var pages int
+		err := f.s.transact(t.Context(), func(tx *transaction) error {
+			fetched := func() (total int, err error) {
+				err = tx.conn.Raw(func(dc any) error {
+					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+						n, _, err := dc.(sqlite.DBStatus).Status(op, true)
+						if err != nil {
+							return err
+						}
+						total += n
+					}
+					return nil
+				})
+				return total, err
+			}
+			if _, err := fetched(); err != nil { // resets the counters
+				return err
+			}
+			if _, err := tx.sweepConnectorGrants(f.s.connectorNow(), 2); err != nil {
+				return err
+			}
+			var err error
+			pages, err = fetched()
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pages
+	}
+	row := func(n int) int64 {
+		t.Helper()
+		var rowid int64
+		if err := f.s.db.QueryRow("SELECT rowid FROM ConnectorGrant WHERE id=?", fmt.Sprintf("cg_tied%06d", n)).Scan(&rowid); err != nil {
+			t.Fatal(err)
+		}
+		return rowid
+	}
+	batch() // warms the page cache and the schema
+	f.s.connectorGrantCursor = connectorGrantCursor{}
+	first := batch()
+	if f.s.connectorGrantCursor != (connectorGrantCursor{rowid: row(2)}) {
+		t.Fatalf("the first batch left the cursor at %+v", f.s.connectorGrantCursor)
+	}
+	f.s.connectorGrantCursor.rowid = row(grants - 4)
+	if deep := batch(); deep > first+10 {
+		t.Fatalf("a batch behind %d tied grants fetched %d pages, and the first one %d", grants-4, deep, first)
+	}
+	if f.s.connectorGrantCursor.rowid != row(grants-2) {
+		t.Fatalf("a deep batch left the cursor at %+v", f.s.connectorGrantCursor)
+	}
+	// The last tied grants fill the batch. The next one finds nothing left and starts again.
+	batch()
+	batch()
+	if f.s.connectorGrantCursor != (connectorGrantCursor{}) || connectorRows(t, f.s, "ConnectorGrant") != grants {
+		t.Fatalf("the pass ended at %+v", f.s.connectorGrantCursor)
 	}
 }
 
