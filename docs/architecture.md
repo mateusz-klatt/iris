@@ -34,16 +34,23 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A listen address takes a decimal port or an empty one, which
-like 0 asks for a free port; a named port such as `http` is refused. A remote hub therefore
-means TLS or an SSH tunnel. Hub URL
-validation refuses userinfo before saving the configuration or sending a request. The
+address without a certificate. A listen address is a host and a port. The host is empty, a hostname, an IPv4 address or a
+bracketed IPv4 or IPv6 address. The port is decimal or empty, which like 0 asks for a free
+port; a named port such as `http` is refused. A refused listen address is not quoted, and on
+Windows, where status probes the saved address, only a fixed host and port is probed: any other
+saved value gets a fixed note instead. A remote hub therefore means TLS or an SSH tunnel.
+
+Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
-before sending a request. Hub API calls and healthcheck refuse 3xx responses before parsing
-the `Location` header and report a fixed redirect error. Some client diagnostics apply a
-best-effort filter for URLs with credentials in errors from a hub or proxy. MCP tool errors
-are not filtered. Iris does not control records kept by a proxy, the hub, or the operating
-system. The database stays on a local disk of the hub, because WAL does not work across
+before sending a request. Every hub request, including `iris status`, healthcheck, doctor and
+the watch and wake stream handshakes, refuses a 3xx response in the transport, before the
+`Location` header is parsed, and reports a fixed redirect error. A request with no usable
+response (a failed or timed-out connection, or a status or header line that is not valid HTTP)
+is reported as fixed text, because the HTTP client's own error quotes the request URL and the
+malformed line, and a `Location` in that line can carry credentials. Some client diagnostics
+apply a best-effort filter for URLs with credentials in error messages that a hub or proxy
+sends. Those messages are not filtered in MCP tool results. Iris does not control records kept
+by a proxy, the hub, or the operating system. The database stays on a local disk of the hub, because WAL does not work across
 network or `drvfs` mounts.
 
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the

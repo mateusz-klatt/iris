@@ -1,9 +1,11 @@
 package watch
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,7 +35,9 @@ func TestTheWatchHandshakeDoesNotFollowARedirect(t *testing.T) {
 	}
 }
 
-func TestWatchDialOmitsLocationAndKeepsDialErrors(t *testing.T) {
+// A redirect, with a credential or a malformed Location, is the fixed redirect
+// error, and a dial failure is fixed transport text that keeps its cause.
+func TestWatchDialShowsOnlyFixedErrors(t *testing.T) {
 	var reached atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
 	defer target.Close()
@@ -65,8 +69,55 @@ func TestWatchDialOmitsLocationAndKeepsDialErrors(t *testing.T) {
 		HTTP:   &http.Client{Transport: watchTrip{err: cause}},
 	}}}
 	err = r.connect(context.Background(), binding.Bound{ExecutionID: "ex"}, &cursor, &stream, &Coalescer{Output: &out})
-	if errors.Is(err, hubclient.ErrRedirect) || err == nil || !strings.Contains(err.Error(), "user@gateway") || !strings.Contains(err.Error(), "https://hub.example") || !strings.Contains(err.Error(), "i/o timeout") {
-		t.Fatalf("dial error was relabelled: %v", err)
+	if errors.Is(err, hubclient.ErrRedirect) || !errors.Is(err, cause) || err.Error() != fixedTransportText {
+		t.Fatalf("dial error was not fixed text that keeps its cause: %v", err)
+	}
+}
+
+const fixedTransportText = "hub unreachable, or its answer was not valid HTTP"
+
+// The handshake goes through net/http, which quotes a header line with a
+// forbidden byte before the redirect is stopped. The watch, whose errors reach
+// the model, shows only fixed text.
+func TestWatchDialDoesNotQuoteAnInvalidHeaderLine(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// Reading the whole request first means closing sends no reset.
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = conn.Write([]byte("HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	var out bytes.Buffer
+	cursor, stream := int64(0), ""
+	r := &Runner{Resolver: &binding.Resolver{Hub: &hubclient.Client{Config: testConfig{url: "http://" + ln.Addr().String()}}}}
+	err = r.connect(context.Background(), binding.Bound{ExecutionID: "ex"}, &cursor, &stream, &Coalescer{Output: &out})
+	if err == nil || err.Error() != fixedTransportText || strings.Contains(out.String(), "s3cret") {
+		t.Fatalf("%v; output %q", err, out.String())
+	}
+}
+
+// A handshake answered with neither 101 nor 401 names only its status.
+func TestWatchDialNamesAnUnexpectedStatus(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("upstream body https://user:s3cret@x/"))
+	}))
+	defer hub.Close()
+	var out bytes.Buffer
+	cursor, stream := int64(0), ""
+	r := &Runner{Resolver: &binding.Resolver{Hub: &hubclient.Client{Config: testConfig{url: hub.URL}}}}
+	err := r.connect(context.Background(), binding.Bound{ExecutionID: "ex"}, &cursor, &stream, &Coalescer{Output: &out})
+	var status *hubclient.StatusError
+	if !errors.As(err, &status) || status.Path != "/v1/watch" || status.Code != http.StatusServiceUnavailable || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("%v", err)
 	}
 }
 

@@ -202,8 +202,9 @@ func TestLaunchdStatusReadsTheJobStateNotTheLoad(t *testing.T) {
 	}
 }
 
-// A legacy multiline --listen argument can imitate top-level job fields.
-// Status omits each of those values, along with nested fields and raw arguments.
+// A legacy multiline --listen argument can imitate top-level job fields. Its raw lines are
+// not indented as arguments, so every field after the arguments block is of unknown origin:
+// status keeps only the state, which launchctl prints before any argument.
 func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
 	const out = `gui/501/iris = {
 	active count = 1
@@ -230,8 +231,7 @@ func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
 	m := launchManager(t.TempDir(), &launchRun{print: out})
 	writePlist(t, m)
 	st, err := m.Status(context.Background())
-	want := "state = running\npid = 23019\nruns = 3\nlast exit code = -1"
-	if err != nil || !st.Installed || !st.Active || st.Detail != want {
+	if err != nil || !st.Installed || !st.Active || st.Detail != "state = running" {
 		t.Fatal("status did not render only recognized states and parsed numbers")
 	}
 }
@@ -261,11 +261,39 @@ func TestLaunchdStatusIgnoresAStateInsideTheArguments(t *testing.T) {
 	if err != nil || !st.Installed || st.Active {
 		t.Fatalf("a stopped hub was reported as running: %+v %v", st, err)
 	}
-	if want := "state = not running\nruns = 1\nlast exit code = 0"; st.Detail != want {
+	if st.Detail != "state = not running" {
 		t.Fatalf("%q", st.Detail)
 	}
-	if strings.Contains(st.Detail, "42") {
-		t.Fatal("a line inside the arguments block was rendered")
+}
+
+// launchctl prints pid, runs and the last exit code after the arguments block. They are shown
+// only when every line fits the structure and no key repeats; the state counts only before
+// the first nested block. Each case is the summary and whether the hub is running.
+func TestLaunchdSummaryTrustsOnlyTheStructure(t *testing.T) {
+	const head = "gui/501/iris = {\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /opt/iris\n\targuments = {\n\t\t/opt/iris\n\t\tserve\n"
+	for _, tc := range []struct {
+		name, out, want string
+		running         bool
+	}{
+		{"numbers after the arguments", head + "\t}\n\n\tpid = 23019\n\truns = 4\n\tlast exit code = (never exited)\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n", "state = running\npid = 23019\nruns = 4", true},
+		// The argument "user:s3cret@x\n\t}\n\tpid = 42\n\truns = 9" closes the block early. The
+		// real closer that follows is a stray one at the top level, so no later line counts.
+		{"an early closer in an argument", head + "\t\tuser:s3cret@x\n\t}\n\tpid = 42\n\truns = 9\n\t}\n\tpid = 23019\n\truns = 4\n}", "state = running", true},
+		{"a repeated key", head + "\t}\n\tpid = 23019\n\truns = 4\n\truns = 9\n}", "state = running\npid = 23019", true},
+		{"a state after a nested block", "gui/501/iris = {\n\targuments = {\n\t\t/opt/iris\n\t}\n\tstate = running\n\tpid = 7\n}", "pid = 7", false},
+		{"an argument that opens a block", head + "\t\tx = {\n\t}\n\tpid = 42\n}", "state = running", true},
+		{"a top-level line that is not a field", head + "\t}\n\tpid = 42\n\tuser:s3cret@x\n}", "state = running", true},
+		{"an unindented top-level field", head + "\t}\npid = 42\n}", "state = running", true},
+		{"a doubly indented top-level field", head + "\t}\n\t\tpid = 42\n}", "state = running", true},
+		{"text after the job", head + "\t}\n\tpid = 42\n}\n\tpid = 43", "state = running", true},
+		{"a job that never closes", head + "\t}\n\tpid = 42", "state = running", true},
+		{"no job block", "\tstate = running\n\tpid = 42", "", false},
+		{"no output", "", "", false},
+	} {
+		fields := jobFields(tc.out)
+		if got := jobSummary(fields); got != tc.want || (fields["state"] == "running") != tc.running {
+			t.Errorf("%s: %q, running %v", tc.name, got, fields["state"] == "running")
+		}
 	}
 }
 

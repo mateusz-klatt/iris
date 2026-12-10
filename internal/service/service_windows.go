@@ -171,7 +171,8 @@ func probeAddress(listen string) string {
 		return ""
 	}
 	host, port, _ := net.SplitHostPort(listen)
-	if n, _ := strconv.ParseUint(port, 10, 16); host == "" || n == 0 {
+	n, _ := strconv.ParseUint(port, 10, 16)
+	if host == "" || n == 0 {
 		return ""
 	}
 	return net.JoinHostPort(host, strconv.FormatUint(n, 10))

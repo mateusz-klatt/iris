@@ -90,16 +90,15 @@ func (s hubSource) Connect(ctx context.Context, target binding.WakeTarget, after
 		HTTPClient: hubclient.NoRedirects(s.client.HTTP), HTTPHeader: headers, Subprotocols: []string{"iris.v1"},
 	})
 	if err != nil {
-		if errors.Is(err, hubclient.ErrRedirect) {
-			return nil, hubclient.RedirectError(err)
-		}
 		if response != nil && response.StatusCode == http.StatusUnauthorized {
 			return nil, &hubclient.Error{Code: "unauthorized", Message: "the hub rejected the wake stream's token"}
 		}
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
 			return nil, &hubclient.StatusError{Path: "/v1/watch", Code: response.StatusCode, Status: response.Status}
 		}
-		return nil, err
+		// A redirect is refused with no response. The dial error quotes the URL and
+		// any malformed header line, so RequestError shows fixed text instead.
+		return nil, hubclient.RequestError(err)
 	}
 	conn.SetReadLimit(4 << 10)
 	return &hubConnection{conn: conn}, nil

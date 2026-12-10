@@ -67,10 +67,10 @@ func status(ctx context.Context, cfg Config, hub string, hc *http.Client) (map[s
 	defer cancel()
 	var doc map[string]any
 	err = (&Client{Config: cfg, HTTP: hc}).Do(ctx, "GET", "/v1/status", nil, &doc)
-	var transport *url.Error
+	var transport *TransportError
 	switch {
 	case errors.As(err, &transport):
-		return nil, &StatusFailure{"unreachable", Sanitize(err.Error())}
+		return nil, &StatusFailure{"unreachable", err.Error()}
 	case err != nil: // an error status, an answer too large, or one that is not JSON
 		return nil, &StatusFailure{"hub_error", Sanitize(err.Error())}
 	case doc["stream"] == nil:

@@ -103,8 +103,8 @@ func TestStatusNeverShowsCredentialsInTheHubURL(t *testing.T) {
 }
 
 // A hub error body is a diagnostic. Userinfo in it is removed before either
-// status rendering, and a dial error that merely mentions @ or :// stays a
-// transport failure.
+// status rendering. A dial error is a transport failure shown as fixed text,
+// whatever its own text says.
 func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -123,11 +123,35 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 	dialed := statusReport(context.Background(), statusConfig{url: "http://127.0.0.1:9", token: "t"}, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New(cause)
 	})})
-	if dialed.Error == nil || dialed.Error.Code != "unreachable" || !strings.Contains(dialed.Error.Message, "user@gateway") || !strings.Contains(dialed.Error.Message, "https://hub.example") || !strings.Contains(dialed.Error.Message, "i/o timeout") || strings.Contains(dialed.Error.Message, "does not follow") {
+	if dialed.Error == nil || dialed.Error.Code != "unreachable" || dialed.Error.Message != "hub unreachable, or its answer was not valid HTTP" {
 		t.Fatalf("%+v", dialed.Error)
 	}
 	if Sanitize(".") != "." {
 		t.Fatal(Sanitize("."))
+	}
+}
+
+// Decoration around a URL is split off by offsets. A token of a million opening
+// brackets and as many closing ones is a few megabytes, which a quadratic split
+// would copy about a million times; the linear one finishes well inside a second
+// even under the race detector.
+func TestTrimURLDecorIsLinear(t *testing.T) {
+	const n = 1 << 20
+	token := strings.Repeat("(", n) + "https://u:s3cret@x/" + strings.Repeat(")", n)
+	start := time.Now()
+	prefix, core, suffix := trimURLDecor(token)
+	if len(prefix) != n || core != "https://u:s3cret@x/" || len(suffix) != n {
+		t.Fatalf("split %d, %q, %d", len(prefix), core, len(suffix))
+	}
+	got := Sanitize("see " + token)
+	if secretFragment(got) || got != "see "+strings.Repeat("(", n)+"https://x/"+strings.Repeat(")", n) {
+		t.Fatal("the decorated URL kept its userinfo or lost its decoration")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("trimming took %v", elapsed)
+	}
+	if p, c, s := trimURLDecor("(["); p != "([" || c != "" || s != "" {
+		t.Fatalf("%q %q %q", p, c, s)
 	}
 }
 
@@ -141,7 +165,7 @@ func TestStatusGivesUpOnASilentHub(t *testing.T) {
 	StatusTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { StatusTimeout = old })
 	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
-	if got.Error == nil || got.Error.Code != "unreachable" || !strings.Contains(got.Error.Message, "deadline exceeded") {
+	if got.Error == nil || got.Error.Code != "unreachable" || got.Error.Message != "hub request timed out" {
 		t.Fatalf("%+v", got.Error)
 	}
 }

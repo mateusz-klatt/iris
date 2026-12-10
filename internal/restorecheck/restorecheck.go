@@ -384,7 +384,7 @@ func call(ctx context.Context, base, token, method, path string, status int, bod
 	req.Header.Set("Content-Type", "application/json")
 	res, err := hubclient.NoRedirects(httpClient).Do(req)
 	if err != nil {
-		return hubclient.RedirectError(err)
+		return hubclient.RequestError(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != status {

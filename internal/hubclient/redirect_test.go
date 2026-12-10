@@ -1,8 +1,10 @@
 package hubclient
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -75,9 +77,58 @@ func TestRedirectErrorsOmitTheLocation(t *testing.T) {
 		return nil, cause
 	})}
 	err = c.Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
-	if errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "user@gateway") || !strings.Contains(err.Error(), "https://hub.example") || !strings.Contains(err.Error(), "i/o timeout") {
-		t.Fatalf("dial error was relabelled: %v", err)
+	var transport *TransportError
+	if errors.Is(err, ErrRedirect) || !errors.As(err, &transport) || !errors.Is(err, cause) || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("dial error was not fixed text that keeps its cause: %v", err)
 	}
+}
+
+// net/http quotes a malformed header line in its error before the transport sees
+// the status, so a 302 whose Location carries a credential and a forbidden byte
+// is a transport failure, shown only as fixed text.
+func TestMalformedRedirectLocationIsNeverQuoted(t *testing.T) {
+	// The forbidden byte is \x01, not NUL: some Windows network filters strip NUL
+	// from loopback HTTP, and the redirect would then parse.
+	hub := rawHub(t, "HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n")
+	c := &Client{Config: staticConfig{url: hub, token: "secret"}}
+	err := c.Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	var transport *TransportError
+	if !errors.As(err, &transport) || err.Error() != "hub unreachable, or its answer was not valid HTTP" || secretFragment(err.Error()) {
+		t.Fatalf("%v", err)
+	}
+	got := Status(context.Background(), statusConfig{url: hub, token: "t"})
+	if got.Error == nil || got.Error.Code != "unreachable" || got.Error.Message != err.Error() {
+		t.Fatalf("%+v", got.Error)
+	}
+	// The cause still holds the quoted line, which is why its text is never rendered.
+	if !strings.Contains(transport.Unwrap().Error(), "s3cret") {
+		t.Fatalf("the cause did not quote the line, so this test proves nothing: %v", transport.Unwrap())
+	}
+}
+
+// rawHub answers every connection with response, byte for byte, and returns its
+// base URL. httptest cannot write a header that net/http itself would reject.
+func rawHub(t *testing.T, response string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// The request has no body, so it ends at the first empty line. Reading it
+			// all first means closing sends no reset that could discard the answer.
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
+			_, _ = conn.Write([]byte(response))
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + ln.Addr().String()
 }
 
 func TestStopRedirectsIgnoresABodylessRedirect(t *testing.T) {

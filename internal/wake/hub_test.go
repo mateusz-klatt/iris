@@ -1,9 +1,11 @@
 package wake
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -262,7 +264,9 @@ func TestHubSourceNeverFollowsRedirectsOrLeaksAuthentication(t *testing.T) {
 	}
 }
 
-func TestWakeDialOmitsLocationAndKeepsDialErrors(t *testing.T) {
+// A redirect, with a credential or a malformed Location, is the fixed redirect
+// error, and a dial failure is fixed transport text that keeps its cause.
+func TestWakeDialShowsOnlyFixedErrors(t *testing.T) {
 	var reached atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
 	defer target.Close()
@@ -288,8 +292,34 @@ func TestWakeDialOmitsLocationAndKeepsDialErrors(t *testing.T) {
 		HTTP:   &http.Client{Transport: wakeTrip{err: cause}},
 	}}
 	_, err = source.Connect(t.Context(), hubAdapterTarget(), 0, "")
-	if errors.Is(err, hubclient.ErrRedirect) || err == nil || !strings.Contains(err.Error(), "user@gateway") || !strings.Contains(err.Error(), "https://hub.example") || !strings.Contains(err.Error(), "i/o timeout") {
-		t.Fatalf("dial error was relabelled: %v", err)
+	if errors.Is(err, hubclient.ErrRedirect) || !errors.Is(err, cause) || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("dial error was not fixed text that keeps its cause: %v", err)
+	}
+}
+
+// The handshake goes through net/http, which quotes a header line with a
+// forbidden byte before the redirect is stopped. The wake stream shows only
+// fixed text.
+func TestWakeDialDoesNotQuoteAnInvalidHeaderLine(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// Reading the whole request first means closing sends no reset.
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = conn.Write([]byte("HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	source := hubSource{client: &hubclient.Client{Config: hubAdapterConfig{url: "http://" + ln.Addr().String(), token: hubAdapterToken}}}
+	conn, err := source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+	if conn != nil || err == nil || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("%v", err)
 	}
 }
 

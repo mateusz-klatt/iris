@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,7 +176,7 @@ func TestHealthcheckFailures(t *testing.T) {
 		deadURL := dead.URL
 		dead.Close()
 		var errOut bytes.Buffer
-		if code := runHealthcheckIO(t.Context(), []string{"--url", deadURL + "/v1/status"}, time.Second, nil, &errOut); code != 1 || errOut.Len() == 0 {
+		if code := runHealthcheckIO(t.Context(), []string{"--url", deadURL + "/v1/status"}, time.Second, nil, &errOut); code != 1 || !slices.Contains(fixedTransportLines, errOut.String()) {
 			t.Fatalf("unreachable code=%d stderr=%q", code, errOut.String())
 		}
 	})
@@ -186,10 +189,18 @@ func TestHealthcheckFailures(t *testing.T) {
 		t.Cleanup(srv.Close)
 		t.Cleanup(func() { close(release) })
 		var errOut bytes.Buffer
-		if code := runHealthcheckIO(t.Context(), []string{"--url", srv.URL + "/v1/status"}, 20*time.Millisecond, nil, &errOut); code != 1 || !strings.Contains(errOut.String(), "deadline exceeded") {
+		if code := runHealthcheckIO(t.Context(), []string{"--url", srv.URL + "/v1/status"}, 20*time.Millisecond, nil, &errOut); code != 1 || errOut.String() != "iris healthcheck: hub request timed out\n" {
 			t.Fatalf("timeout code=%d stderr=%q", code, errOut.String())
 		}
 	})
+}
+
+// fixedTransportLines are the only lines a failed connection prints. Windows
+// retries a refused loopback connection for about two seconds, so a closed port
+// may end as a timeout there.
+var fixedTransportLines = []string{
+	"iris healthcheck: hub unreachable, or its answer was not valid HTTP\n",
+	"iris healthcheck: hub request timed out\n",
 }
 
 type countingHealthTrip struct{ calls int }
@@ -231,6 +242,32 @@ func TestHealthcheckDoesNotQuoteAMalformedRedirect(t *testing.T) {
 	code := runHealthcheckIO(t.Context(), []string{"--url", srv.URL + "/v1/status"}, time.Second, nil, &errOut)
 	if code != 1 || requests.Load() != 1 || errOut.String() != "iris healthcheck: "+hubclient.ErrRedirect.Error()+"\n" {
 		t.Fatalf("exit %d, requests %d, expected fixed redirect error", code, requests.Load())
+	}
+}
+
+// A forbidden byte in a credential-bearing Location makes net/http fail while it
+// reads the header, before the redirect is stopped, and its error quotes the
+// line. Healthcheck prints only the fixed transport text.
+func TestHealthcheckDoesNotQuoteAnInvalidHeaderLine(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// Reading the whole request first means closing sends no reset.
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = conn.Write([]byte("HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	var errOut bytes.Buffer
+	code := runHealthcheckIO(t.Context(), []string{"--url", "http://" + ln.Addr().String() + "/v1/status"}, 5*time.Second, nil, &errOut)
+	if code != 1 || errOut.String() != "iris healthcheck: hub unreachable, or its answer was not valid HTTP\n" || strings.Contains(errOut.String(), "s3cret") {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
 	}
 }
 

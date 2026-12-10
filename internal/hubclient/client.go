@@ -444,7 +444,7 @@ var ErrNoAction = errors.New("hub returned no action")
 
 // ErrRedirect is a hub answer that tried to send the request elsewhere.
 // Its text is fixed. An HTTP client error can wrap it with the original
-// request URL, so callers render ErrRedirect itself via RedirectError.
+// request URL, so callers render ErrRedirect itself via RequestError.
 var ErrRedirect = errors.New("hub answered with a redirect; Iris does not follow redirects")
 
 // stopRedirects turns a 3xx into ErrRedirect before net/http reads Location.
@@ -485,13 +485,16 @@ func NoRedirects(hc *http.Client) *http.Client {
 	return &refusing
 }
 
-// RedirectError returns ErrRedirect when err wraps the transport's refusal,
-// discarding the HTTP client's diagnostic context. Other errors pass through.
-func RedirectError(err error) error {
+// RequestError renders a non-nil error from a client made by NoRedirects with
+// fixed text: ErrRedirect when it wraps the transport's refusal, and a
+// TransportError otherwise. The HTTP client's own text, which quotes the request
+// URL and any malformed status or header line, is never shown. The websocket
+// handshakes use it too, because they go through the same transport.
+func RequestError(err error) error {
 	if errors.Is(err, ErrRedirect) {
 		return ErrRedirect
 	}
-	return err
+	return &TransportError{cause: err}
 }
 
 // TransportError is a request that got no usable HTTP response: the connection
@@ -515,11 +518,8 @@ func (e *TransportError) Unwrap() error { return e.cause }
 // ErrRedirect or a TransportError, both fixed text.
 func Exchange(hc *http.Client, req *http.Request) (*http.Response, error) {
 	res, err := NoRedirects(hc).Do(req)
-	switch {
-	case errors.Is(err, ErrRedirect):
-		return nil, ErrRedirect
-	case err != nil:
-		return nil, &TransportError{cause: err}
+	if err != nil {
+		return nil, RequestError(err)
 	}
 	return res, nil
 }
