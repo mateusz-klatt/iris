@@ -768,6 +768,15 @@ invocation. Running `iris mcp` and `iris watch` processes switch IDs when they r
 matching token at the configured path during the cutover, restart those processes, and check the
 host that `iris doctor` reports.
 
+Before the change, read and handle the mail of the sessions on this host. Sessions under the new
+ID are new sessions with new handles, and nothing moves mail or claims from the old ones. After
+the change, start fresh client sessions. A client session that continues across the change, or
+is resumed later, keeps its native session ID, so its local session proof stays under the same
+name and still holds a generation from the old ID. Its hooks send that generation under the new
+ID, the hub has no such session there, and it refuses the registration: the hook records the
+refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
+`iris watch` does not clear that proof. Setup does not detect or end such sessions.
+
 A local hub needs one more step first. Unless the service was installed with another
 `--token-file`, `iris setup` gives the service the client token path, so the service and the
 client share one `hub.token`. The service reads that file as its owner credential when it starts.

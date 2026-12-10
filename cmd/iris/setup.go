@@ -336,6 +336,7 @@ func printHostIDPlan(out io.Writer, configured, proposed string) {
 	}
 	if configured != proposed {
 		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
+		_, _ = fmt.Fprintln(out, "Handle this host's mail before saving, and start fresh client sessions afterwards: the hub refuses hooks from a session resumed across the change.")
 	}
 }
 

@@ -363,3 +363,72 @@ func assertRealDeny(t *testing.T, client Client, out Output, path, holder string
 		t.Fatalf("%s real deny missing: %s", client, out.Stdout)
 	}
 }
+
+// A logical host change leaves a client session's local proof in place, because the proof is
+// named by client and session alone. A session resumed across the change sends that generation
+// under the new host ID, where the hub has no such session, so the hub refuses it and the hook
+// gives no handle. A fresh client session registers under the new ID. deploy.md tells operators
+// to start fresh sessions after the change for this reason.
+func TestHostIDCutoverRefusesAResumedSessionAndAdmitsAFreshOne(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+	server.Start()
+	defer server.Close()
+	token := tokenFile(t)
+	getenv := func(key string) string {
+		switch key {
+		case "IRIS_TOKEN_FILE":
+			return token
+		case "IRIS_HUB_URL":
+			return server.URL
+		}
+		return ""
+	}
+	clientJSON := filepath.Join(filepath.Dir(token), "client.json")
+	saveHost := func(host string) {
+		t.Helper()
+		if err := hubclient.UpdateConfig(clientJSON, hubclient.FileConfig{Hub: server.URL, TokenFile: token, HostID: host}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := gitRepo(t)
+	start := func(session, source string) Output {
+		t.Helper()
+		return Runner{
+			ClientName: "claude", EventName: "SessionStart", Getenv: getenv,
+			Stdin:    strings.NewReader(`{"session_id":` + quote(session) + `,"cwd":` + quote(root) + `,"hook_event_name":"SessionStart","source":` + quote(source) + `}`),
+			Hub:      &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}},
+			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:    never, logAfter: never,
+		}.Run()
+	}
+	mem := sessionsFor(getenv)
+
+	saveHost("old-host")
+	if out := start("resumed", "startup"); !strings.Contains(string(out.Stdout), "Iris handle:") || !strings.Contains(string(out.Stdout), "-old-host-") {
+		t.Fatalf("SessionStart under the old ID: %s", out.Stdout)
+	}
+	if got := mem.Recall("claude", "resumed"); got != 1 {
+		t.Fatalf("local proof after the first SessionStart = G%d, want G1", got)
+	}
+
+	saveHost("new-host")
+	out := start("resumed", "resume")
+	fails, err := ReadRecentFailures(token, 10)
+	if err != nil || out.Exit != 0 || strings.Contains(string(out.Stdout), "Iris handle:") ||
+		len(fails) != 1 || fails[0].Stage != "session" || fails[0].Error != "restore_floor_refused" {
+		t.Fatalf("resumed session under the new ID: exit %d, stdout %s, failures %+v (%v)", out.Exit, out.Stdout, fails, err)
+	}
+	if got := mem.Recall("claude", "resumed"); got != 1 {
+		t.Fatalf("the refusal changed the resumed session's local proof to G%d, want G1 kept", got)
+	}
+
+	if out := start("fresh", "startup"); !strings.Contains(string(out.Stdout), "Iris handle:") || !strings.Contains(string(out.Stdout), "-new-host-") {
+		t.Fatalf("fresh SessionStart under the new ID: %s", out.Stdout)
+	}
+}
