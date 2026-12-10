@@ -804,7 +804,9 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		createAntigravityTemp = func(dir, pattern string) (*os.File, error) {
 			f, err := origCreate(dir, pattern)
 			if err == nil {
-				probe, err = os.Open(f.Name())
+				// OpenGenerationFile shares delete access, so the writer can still remove
+				// the temp file while the probe holds it open.
+				probe, err = OpenGenerationFile(f.Name())
 			}
 			clock = deadline
 			return f, err
@@ -821,8 +823,9 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		if err != nil || info.Size() != 0 {
 			t.Fatalf("temp file after pre-write expiry: %v, want an empty file", err)
 		}
-		// On Windows the probe's handle blocks the writer's own cleanup of this one file.
-		_ = os.Remove(probe.Name())
+		if _, err := os.Lstat(probe.Name()); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temp file left after pre-write expiry: %v", err)
+		}
 		clock = deadline.Add(-10 * time.Millisecond)
 
 		// 3) Expired after f.Write, before syncAntigravityTemp.
@@ -1419,7 +1422,23 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 					lstatSessionFile = origLstat
 					removeSessionFile = origRemove
 				})
-				expire := func() { clock = deadline }
+				// Expiry is one-shot: only the first clock read after the named step sees the
+				// deadline. If the guard there were missing, later guards would see time before
+				// the deadline and cleanup would succeed, failing the test.
+				expireNext, fired := false, false
+				expire := func() {
+					if !fired {
+						fired, expireNext = true, true
+					}
+				}
+				mc := m
+				mc.mono = func() time.Time {
+					if expireNext {
+						expireNext = false
+						return deadline
+					}
+					return start
+				}
 				switch {
 				case tc.expireAfterStat:
 					lstatSessionFile = func(path string) (os.FileInfo, error) {
@@ -1440,8 +1459,8 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 				default:
 					afterSessionFileRead(t, prefix, expire)
 				}
-				if ok, err := m.cleanupExpiredEnd(prefix, 2, deadline, tc.succession); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-					t.Fatalf("cleanup at %s deadline = (%v, %v)", tc.name, ok, err)
+				if ok, err := mc.cleanupExpiredEnd(prefix, 2, deadline, tc.succession); ok || !errors.Is(err, os.ErrDeadlineExceeded) || !fired {
+					t.Fatalf("cleanup at %s deadline = (%v, %v), step reached = %v", tc.name, ok, err, fired)
 				}
 				// Each guard stops the removal right after it, so later files survive.
 				for _, path := range tc.kept {

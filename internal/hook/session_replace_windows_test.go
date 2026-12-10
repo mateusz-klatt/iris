@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -158,6 +159,20 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("dst = %q, %v", raw, err)
 		}
 
+		// A nil clock and a zero deadline together: the default deadline must come from the
+		// defaulted clock. Virtual time keeps the budget out of reach of host load.
+		synctest.Test(t, func(t *testing.T) {
+			if err := os.WriteFile(src, []byte("both\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, nil, nil); err != nil {
+				t.Fatalf("replaceSessionFileDeadline nil clock, zero deadline = %v", err)
+			}
+		})
+		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "both\n" {
+			t.Fatalf("dst = %q, %v", raw, err)
+		}
+
 		// A nil clock defaults to time.Now. The deadline is long past, so the outcome does
 		// not depend on how fast the real clock runs.
 		if err := os.WriteFile(src, []byte("later\n"), 0o600); err != nil {
@@ -166,7 +181,7 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 		if err := replaceSessionFileDeadline(src, dst, time.Unix(1, 0), false, nil, nil); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("replaceSessionFileDeadline nil clock past deadline = %v, want ErrDeadlineExceeded", err)
 		}
-		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
+		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "both\n" {
 			t.Fatalf("dst after expired replace = %q, %v", raw, err)
 		}
 	})
