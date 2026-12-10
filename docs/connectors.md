@@ -51,9 +51,14 @@ one connector per server URL in an organization.
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes.
+- Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
+  in the assistant and approve a new connection.
 - Revoke a connection with `iris connector client remove` or by disabling the account. Removing
   it in the assistant revokes it in Iris only if the assistant calls the revocation endpoint,
   which is unverified. Removing `--connectors` stops the routes but does not revoke grants.
+- Before starting an unmarked database restore, run `iris admin mark-restored` on the copy.
+  Host-token enforcement alone leaves connector grants in place. Restore-check reports the
+  grants that can survive production startup before it cleans up the rehearsal.
 - Iris cannot see or limit what the assistant does with what it reads.
 
 ## Not yet verified

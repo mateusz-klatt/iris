@@ -146,13 +146,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p := h.authenticate(r)
-	h.logPrincipal(r, p)
+	var p principal
 	retry := 0
-	if p.name == "" {
-		retry = h.anonymousRate()
+	if connector {
+		retry = h.sharedRate("oauth")
 	} else {
-		retry = h.tokenRate(p)
+		p = h.authenticate(r)
+		h.logPrincipal(r, p)
+		if p.name == "" {
+			retry = h.sharedRate("anonymous")
+		} else {
+			retry = h.tokenRate(p)
+		}
 	}
 	if retry > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
@@ -203,7 +208,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.serveConsole(w, r) {
+	if !connector && h.serveConsole(w, r) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/watch" && !h.authorized(r) {

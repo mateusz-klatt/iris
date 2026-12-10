@@ -330,6 +330,20 @@ const staleConnectorGrant = `COALESCE(access_expires_ms,0)<=?
  AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
  AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?)`
 
+// CountCopiedConnectorGrants counts grants that could act after an unmarked
+// snapshot starts, without migrating or scrubbing the copy. Migration 039 removes
+// every grant from an older snapshot.
+func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
+	var version, count int
+	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
+		return 0, err
+	}
+	ms := now.UnixMilli()
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ConnectorGrant JOIN ConsoleAccount a ON a.id=ConnectorGrant.account_id
+ WHERE a.disabled=0 AND a.role IN ('operator','member') AND NOT (`+staleConnectorGrant+`)`, ms, ms, ms).Scan(&count)
+	return count, err
+}
+
 // sweepConnectors deletes grants that hold no live credential, and expired decided-request
 // nonces, codes, refresh tokens and replaced access tokens, so counts of grants show only those that can still act. A
 // nonce can go once its request has expired: the signed value itself is refused from then on.
@@ -477,7 +491,7 @@ func (t *transaction) connectorPerson(p Principal) (ConsoleAccount, error) {
 // A value that is malformed, signed under another key, expired or already decided is unknown.
 // The client and its redirect URI are looked up again, so removing a client or a redirect URI
 // refuses its requests at once.
-func (t *transaction) connectorRequest(value string) (connectorRequest, ConnectorClient, error) {
+func (t *transaction) connectorRequest(value, resource string) (connectorRequest, ConnectorClient, error) {
 	var r connectorRequest
 	key, err := t.connectorKey()
 	if err != nil {
@@ -486,7 +500,7 @@ func (t *transaction) connectorRequest(value string) (connectorRequest, Connecto
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(value)
 	body := len(raw) - sha256.Size
 	if decodeErr != nil || body < 0 || !hmac.Equal(raw[body:], connectorRequestMAC(key, raw[:body])) ||
-		json.Unmarshal(raw[:body], &r) != nil || r.ExpiresMS <= t.s.clock.Now().UnixMilli() {
+		json.Unmarshal(raw[:body], &r) != nil || r.ExpiresMS <= t.s.clock.Now().UnixMilli() || r.Resource != resource {
 		return r, ConnectorClient{}, fail("not_found", "unknown or expired connector request")
 	}
 	var used bool
@@ -501,13 +515,13 @@ func (t *transaction) connectorRequest(value string) (connectorRequest, Connecto
 }
 
 // ConnectorConsentRequest shows a signed-in person what a signed request asks for.
-func (s *Store) ConnectorConsentRequest(ctx context.Context, p Principal, request string) (ConnectorConsent, error) {
+func (s *Store) ConnectorConsentRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorConsent, error) {
 	var consent ConnectorConsent
 	err := s.readTransact(ctx, func(t *transaction) error {
 		if _, err := t.connectorPerson(p); err != nil {
 			return err
 		}
-		r, client, err := t.connectorRequest(request)
+		r, client, err := t.connectorRequest(request, resource)
 		consent = ConnectorConsent{ClientName: client.Name, Scopes: strings.Split(r.Scopes, " "), ExpiresMS: r.ExpiresMS}
 		return err
 	})
@@ -519,16 +533,16 @@ func (s *Store) ConnectorConsentRequest(ctx context.Context, p Principal, reques
 
 // ApproveConnectorRequest makes the signed-in person's grant for a signed request and returns
 // its single-use code. The request cannot be decided again.
-func (s *Store) ApproveConnectorRequest(ctx context.Context, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, p, request, true)
+func (s *Store) ApproveConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
+	return s.decideConnectorRequest(ctx, resource, p, request, true)
 }
 
 // DenyConnectorRequest answers a signed request without a grant. It cannot be decided again.
-func (s *Store) DenyConnectorRequest(ctx context.Context, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, p, request, false)
+func (s *Store) DenyConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
+	return s.decideConnectorRequest(ctx, resource, p, request, false)
 }
 
-func (s *Store) decideConnectorRequest(ctx context.Context, p Principal, request string, approve bool) (ConnectorRedirect, error) {
+func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve bool) (ConnectorRedirect, error) {
 	var out ConnectorRedirect
 	err := s.transact(ctx, func(t *transaction) error {
 		account, err := t.connectorPerson(p)
@@ -538,7 +552,7 @@ func (s *Store) decideConnectorRequest(ctx context.Context, p Principal, request
 		if err = t.sweepConnectors(); err != nil {
 			return err
 		}
-		r, client, err := t.connectorRequest(request)
+		r, client, err := t.connectorRequest(request, resource)
 		if err != nil {
 			return err
 		}
@@ -586,10 +600,15 @@ func (t *transaction) authenticateConnectorClient(auth ConnectorClientAuth) erro
 	return nil
 }
 
-// connectorTokenCall authenticates the client and runs f in the same transaction. A refusal f
-// returns through refuse still commits what f wrote, such as the revocation a reused
-// credential causes.
+// connectorTokenCall rejects invalid client credentials in a read transaction, then
+// rechecks authentication in the write transaction that runs f. A refusal through
+// refuse still commits what f wrote, such as the revocation a reused credential causes.
 func (s *Store) connectorTokenCall(ctx context.Context, auth ConnectorClientAuth, f func(t *transaction, refuse func(error)) (ConnectorTokens, error)) (ConnectorTokens, error) {
+	if err := s.readTransact(ctx, func(t *transaction) error {
+		return t.authenticateConnectorClient(auth)
+	}); err != nil {
+		return ConnectorTokens{}, err
+	}
 	var out ConnectorTokens
 	var refusal error
 	err := s.transact(ctx, func(t *transaction) error {
@@ -616,7 +635,7 @@ func (s *Store) connectorTokenCall(ctx context.Context, auth ConnectorClientAuth
 // has no other credential; a second redemption of a used code revokes the grant it issued. An
 // expired code is unknown, used or not, so its replay revokes nothing. RFC 6749 makes that
 // revocation a SHOULD, and the code lives two minutes.
-func (s *Store) ExchangeConnectorCode(ctx context.Context, auth ConnectorClientAuth, in ConnectorExchange) (ConnectorTokens, error) {
+func (s *Store) ExchangeConnectorCode(ctx context.Context, configuredResource string, auth ConnectorClientAuth, in ConnectorExchange) (ConnectorTokens, error) {
 	return s.connectorTokenCall(ctx, auth, func(t *transaction, refuse func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(in.Code)
 		now := t.s.clock.Now().UnixMilli()
@@ -638,7 +657,7 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, auth ConnectorClientA
 		switch {
 		case in.RedirectURI != redirect:
 			refusal = fail("invalid_grant", "the redirect URI does not match the authorization request")
-		case in.Resource != resource:
+		case resource != configuredResource || in.Resource != configuredResource:
 			refusal = fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
 		case !pkceVerifier.MatchString(in.CodeVerifier) || !pkceMatches(in.CodeVerifier, challenge):
 			refusal = fail("invalid_grant", "the PKCE code verifier does not match")
@@ -664,7 +683,7 @@ func pkceMatches(verifier, challenge string) bool {
 // a chain of refreshes never outlives the first token. Using a spent token revokes the grant,
 // even when it is the same client retrying after it lost the response. An expired token is
 // unknown.
-func (s *Store) RefreshConnectorToken(ctx context.Context, auth ConnectorClientAuth, in ConnectorRefreshRequest) (ConnectorTokens, error) {
+func (s *Store) RefreshConnectorToken(ctx context.Context, configuredResource string, auth ConnectorClientAuth, in ConnectorRefreshRequest) (ConnectorTokens, error) {
 	return s.connectorTokenCall(ctx, auth, func(t *transaction, refuse func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(in.RefreshToken)
 		now := t.s.clock.Now().UnixMilli()
@@ -683,7 +702,7 @@ func (s *Store) RefreshConnectorToken(ctx context.Context, auth ConnectorClientA
 			refuse(fail("invalid_grant", "the refresh token was already used; its grant is revoked"))
 			return ConnectorTokens{}, t.revokeConnectorGrantAudited(grant, account, "connector_refresh_reuse")
 		}
-		if in.Resource != resource {
+		if resource != configuredResource || in.Resource != configuredResource {
 			return ConnectorTokens{}, fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
 		}
 		access := scopes
@@ -757,12 +776,12 @@ type connectorAccess struct {
 
 // connectorAccess resolves an access token to its grant and account as they are now. An
 // expired token, a revoked grant and a disabled account are all unauthorized.
-func (t *transaction) connectorAccess(digest []byte) (connectorAccess, error) {
+func (t *transaction) connectorAccess(digest []byte, resource string) (connectorAccess, error) {
 	var a connectorAccess
 	var account string
 	err := t.row(`SELECT g.id,g.client_id,g.access_scopes,g.account_id FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE g.access_digest=? AND g.access_expires_ms>? AND a.disabled=0 AND a.role IN ('operator','member')`,
-		digest, t.s.clock.Now().UnixMilli()).Scan(&a.grant, &a.client, &a.scopes, &account)
+ WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND a.disabled=0 AND a.role IN ('operator','member')`,
+		digest, t.s.clock.Now().UnixMilli(), resource).Scan(&a.grant, &a.client, &a.scopes, &account)
 	if err != nil {
 		return a, absent(err, "unauthorized", "the connector access token is not valid")
 	}
@@ -772,16 +791,16 @@ func (t *transaction) connectorAccess(digest []byte) (connectorAccess, error) {
 
 // ConnectorPrincipalFor is the principal an access token presents. It proves nothing by
 // itself: every authorized call resolves it again in its own transaction.
-func ConnectorPrincipalFor(token string) Principal {
-	return Principal{Kind: ConnectorPrincipal, CredentialDigest: connectorDigest(token)}
+func ConnectorPrincipalFor(token, resource string) Principal {
+	return Principal{Kind: ConnectorPrincipal, CredentialDigest: connectorDigest(token), ConnectorResource: resource}
 }
 
-// AuthenticateConnectorToken reports who an access token acts as now.
-func (s *Store) AuthenticateConnectorToken(ctx context.Context, token string) (ConnectorIdentity, error) {
-	p := ConnectorPrincipalFor(token)
+// AuthenticateConnectorToken reports who an access token acts as on the configured resource.
+func (s *Store) AuthenticateConnectorToken(ctx context.Context, token, resource string) (ConnectorIdentity, error) {
+	p := ConnectorPrincipalFor(token, resource)
 	var identity ConnectorIdentity
 	err := s.readTransact(ctx, func(t *transaction) error {
-		a, err := t.connectorAccess(p.CredentialDigest)
+		a, err := t.connectorAccess(p.CredentialDigest, p.ConnectorResource)
 		a.account.PasswordHash, a.account.LoginKey = "", ""
 		identity = ConnectorIdentity{Principal: p, Account: a.account, GrantID: a.grant, ClientID: a.client, Scopes: strings.Split(a.scopes, " ")}
 		return err
@@ -807,7 +826,7 @@ func (t *transaction) authorizeConnector(p Principal, operation string, r Reques
 	if len(p.SessionDigest) != 0 || len(p.CredentialDigest) != sha256.Size {
 		return fail("unauthorized", "a connector access token is required")
 	}
-	a, err := t.connectorAccess(p.CredentialDigest)
+	a, err := t.connectorAccess(p.CredentialDigest, p.ConnectorResource)
 	if err != nil {
 		return err
 	}

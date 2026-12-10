@@ -16,7 +16,7 @@ type Limits struct{ TokenPerMinute, AddressPerMinute, WebSockets int }
 func RateLimitFlags(flags *flag.FlagSet) *Limits {
 	limits := &Limits{}
 	flags.IntVar(&limits.TokenPerMinute, "token-rate", 6000, "requests per minute per bearer token")
-	flags.IntVar(&limits.AddressPerMinute, "address-rate", 12000, "requests per minute for all requests without a valid bearer token (forwarded headers ignored)")
+	flags.IntVar(&limits.AddressPerMinute, "address-rate", 12000, "requests per minute in each of the anonymous and connector OAuth buckets (forwarded headers ignored)")
 	flags.IntVar(&limits.WebSockets, "token-websockets", 100, "concurrent WebSockets per bearer token")
 	return limits
 }
@@ -42,8 +42,7 @@ func (h *Hub) allowRate(key string, limit int) (retry int) {
 	if !now.Before(bucket.start.Add(time.Minute)) {
 		bucket = window{start: now}
 	}
-	// Bound credential cardinality. Anonymous traffic uses one fixed key and
-	// cannot create entries or consume any authenticated credential quota.
+	// Bound credential cardinality. Anonymous and OAuth traffic each use one fixed key.
 	if bucket.count == 0 && len(h.rates) >= 10000 {
 		for k, b := range h.rates {
 			if !now.Before(b.start.Add(time.Minute)) {
@@ -72,12 +71,12 @@ func rateLimited(w http.ResponseWriter, retry int) {
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	writeError(w, rateLimitedError())
 }
-func (h *Hub) anonymousRate() int {
+func (h *Hub) sharedRate(key string) int {
 	limit := h.Limits.AddressPerMinute
 	if limit == 0 {
 		limit = 12000
 	}
-	return h.allowRate("anonymous", limit)
+	return h.allowRate(key, limit)
 }
 func (h *Hub) tokenRate(p principal) int {
 	limit := h.Limits.TokenPerMinute

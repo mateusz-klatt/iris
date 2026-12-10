@@ -81,7 +81,9 @@ The hub is both the authorization server and the protected resource.
   returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request, the code exchange
-  and every refresh, and must equal the resource byte for byte (`invalid_target`).
+  and every refresh, and must equal the currently configured resource byte for byte
+  (`invalid_target`). Consent, code exchange, refresh and access-token resolution also
+  require the stored resource to match the current configuration.
   `iss` is returned on the authorization response (RFC 9207).
 - **Clients:** pre-registered confidential clients only, with no dynamic registration and
   no client ID metadata documents. The owner runs
@@ -95,8 +97,9 @@ The hub is both the authorization server and the protected resource.
   host tokens. Client secrets are too. A secret is 384 random bits that the hub generates, so it
   cannot be guessed and a slow hash protects nothing. Argon2id would only let anyone who can reach
   `/mcp/token` fill the console's password work pool and lock people out of signing in. The digest
-  is compared in constant time. An unknown client ID costs the same lookup and comparison as a
-  known one.
+  is compared in constant time. Client authentication reads first and is rechecked in the
+  transaction that modifies grants. An unknown client ID costs the same initial lookup and
+  comparison as a known one.
 
   | Item | Lifetime | Rule |
   |---|---|---|
@@ -188,7 +191,8 @@ grants were revoked after its backup. So the first start that consumes a restore
 `mark-restored --require-host-tokens`, forget every grant, code, refresh token, replaced access-token
 digest, decided nonce and the signing key. A request signed before the backup cannot be decided on the
 copy. The registered clients remain, and each person approves their connectors again. A
-copy started without a marker keeps its grants, and restore-check warns about them.
+copy started without a marker keeps its grants even under host-token enforcement.
+Restore-check reports that production exposure before preparing the scratch rehearsal.
 
 ## What this cannot do
 
@@ -206,8 +210,9 @@ copy started without a marker keeps its grants, and restore-check warns about th
   and cannot approve anything: it only signs a request that a signed-in person must still approve.
 - Anyone who reads the database can sign requests. Such a request still needs a registered client
   and redirect URI, and a signed-in person's approval.
-- The token and revocation endpoints share the hub's anonymous quota with every other request
-  without a bearer. A flood there is refused with `429` and does not reach the store.
+- Connector routes share one OAuth quota independent of the console's anonymous quota.
+  They skip machine authentication, and requests over the quota are refused with `429`
+  before reaching the store. A flood can still exhaust the OAuth quota itself.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.

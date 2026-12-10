@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -243,11 +244,11 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	var logs bytes.Buffer
 	h.Log, h.AccessLog = log.New(&logs, "", 0), true
 
-	// A navigation from the assistant's site carries its Origin and an owner bearer is only
-	// logged by path: neither the Origin check nor the access log sees the request.
+	// A navigation from the assistant's site can carry its Origin. An owner bearer has
+	// no role here, so the machine access log stays empty.
 	w := connectorCall(h, "GET", authorizeQuery(client.ID, nil), "", http.Header{"Origin": {"https://claude.ai"}, "Authorization": {"Bearer test-secret"}})
-	if w.Code != http.StatusFound || strings.Contains(logs.String(), "opaque") || strings.Contains(logs.String(), "code_challenge") || !strings.Contains(logs.String(), `path="/mcp/authorize"`) {
-		t.Fatalf("authorize %d, log %q", w.Code, logs.String())
+	if w.Code != http.StatusFound || logs.Len() != 0 {
+		t.Fatalf("authorize %d, machine log written: %t", w.Code, logs.Len() != 0)
 	}
 	request := pendingRequest(t, h, client.ID, nil)
 
@@ -295,7 +296,7 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 		tokens["access_token"] == "" || tokens["refresh_token"] == "" || w.Header().Get("Pragma") != "no-cache" {
 		t.Fatalf("token %d %v", w.Code, tokens)
 	}
-	identity, err := h.store.AuthenticateConnectorToken(t.Context(), tokens["access_token"].(string))
+	identity, err := h.store.AuthenticateConnectorToken(t.Context(), tokens["access_token"].(string), connectorIssuer)
 	if err != nil || identity.Account.Username != "Person" || identity.ClientID != client.ID {
 		t.Fatal("the access token does not act as the approving person", err)
 	}
@@ -325,14 +326,19 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	}
 
 	// Revocation answers 200 for a token it does not know and revokes the grant of one it does.
-	for _, token := range []string{"unknown", rotated["refresh_token"].(string)} {
+	for _, token := range []string{"unknown", tokens["access_token"].(string)} {
 		w := connectorCall(h, "POST", "/mcp/revoke", url.Values{"token": {token}}.Encode(), basicAuth(client.ID, secret))
 		if w.Code != 200 || w.Body.String() != "{}\n" {
 			t.Fatal("revoke", w.Code, w.Body.String())
 		}
 	}
-	if _, err := h.store.AuthenticateConnectorToken(t.Context(), rotated["access_token"].(string)); err == nil {
+	if _, err := h.store.AuthenticateConnectorToken(t.Context(), rotated["access_token"].(string), connectorIssuer); err == nil {
 		t.Fatal("a revoked grant still authenticates")
+	}
+	refresh.Set("refresh_token", rotated["refresh_token"].(string))
+	w = connectorCall(h, "POST", "/mcp/token", refresh.Encode(), header)
+	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_grant" {
+		t.Fatal("a revoked grant still refreshes")
 	}
 }
 
@@ -374,11 +380,124 @@ func TestConnectorCallbackURL(t *testing.T) {
 		"https://a.example/cb?":        "https://a.example/cb?code=c+d",
 		"https://a.example/cb?x=%7e1":  "https://a.example/cb?x=%7e1&code=c+d",
 		"https://a.example/cb?x=1&":    "https://a.example/cb?x=1&code=c+d",
+		"https://a.example/cb?x=?":     "https://a.example/cb?x=?&code=c+d",
 		"https://a.example/cb?x=a?b=c": "https://a.example/cb?x=a?b=c&code=c+d",
 	} {
 		if got := callbackURL(registered, params); got != want {
 			t.Fatalf("%s: %s", registered, got)
 		}
+	}
+}
+
+func TestConnectorCredentialsAreBoundToTheCurrentPublicOrigin(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	client, secret := addConnectorClient(t, h, connectorCallback, "")
+	b := connectorBrowser(t, h, "Person")
+	pending := pendingRequest(t, h, client.ID, nil)
+	exchange := func() url.Values {
+		t.Helper()
+		w := b.consent(h, "approve", pendingRequest(t, h, client.ID, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("approve at the original origin: %d", w.Code)
+		}
+		callback, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+		if err != nil {
+			t.Fatal("invalid callback after approval")
+		}
+		return url.Values{"grant_type": {"authorization_code"}, "code": {callback.Query().Get("code")},
+			"code_verifier": {connectorVerifier}, "redirect_uri": {connectorCallback}, "resource": {connectorIssuer}}
+	}
+	header := basicAuth(client.ID, secret)
+	w := connectorCall(h, "POST", "/mcp/token", exchange().Encode(), header)
+	if w.Code != http.StatusOK {
+		t.Fatalf("exchange at the original origin: %d", w.Code)
+	}
+	tokens := connectorJSON(t, w)
+	code := exchange()
+
+	const nextOrigin = "https://other.example"
+	next := New(h.store, "test-secret", nil)
+	next.console = h.console
+	if err := next.SetPublicURL(nextOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	atNextOrigin := func(method, path, body string, headers http.Header, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, nextOrigin+path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header = headers.Clone()
+		r.Header.Set("X-Forwarded-Proto", "https")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		next.ServeHTTP(w, r)
+		return w
+	}
+	session := atNextOrigin("GET", "/v1/ui/session", "", http.Header{}, b.cookie)
+	if session.Code != http.StatusOK {
+		t.Fatalf("the console session did not survive changing the origin: %d", session.Code)
+	}
+	for _, action := range []string{"request", "approve", "deny"} {
+		w := atNextOrigin("POST", "/v1/ui/connector/"+action, `{"request":"`+pending+`"}`,
+			http.Header{"Origin": {nextOrigin}, "X-Iris-Csrf": {b.csrf}}, b.cookie)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s accepted a request signed for the former origin: %d", action, w.Code)
+		}
+	}
+	w = atNextOrigin("POST", "/mcp/token", code.Encode(), header, nil)
+	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
+		t.Errorf("code for the former origin: %d", w.Code)
+	}
+	for _, resource := range []string{connectorIssuer, nextOrigin + "/mcp"} {
+		refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "resource": {resource}}
+		w = atNextOrigin("POST", "/mcp/token", refresh.Encode(), header, nil)
+		if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
+			t.Errorf("refresh for resource %s: %d", resource, w.Code)
+		}
+	}
+	access := tokens["access_token"].(string)
+	if _, err := next.store.AuthenticateConnectorToken(t.Context(), access, next.connectorIssuer()); err == nil {
+		t.Fatal("the access token authenticated on the new origin")
+	}
+	if _, err := next.store.CallAuthorized(t.Context(), store.ConnectorPrincipalFor(access, next.connectorIssuer()), "ui_overview", store.Request{}); err == nil {
+		t.Fatal("the connector performed an operation on the new origin")
+	}
+	if _, err := h.store.AuthenticateConnectorToken(t.Context(), access, connectorIssuer); err != nil {
+		t.Fatalf("the resource mismatch changed the old grant: %v", err)
+	}
+}
+
+func TestConnectorRejectedTrafficNeverReachesTheWriter(t *testing.T) {
+	h, _ := connectorSetup(t)
+	h.Limits.AddressPerMinute = 6
+	writes := 0
+	ctx := store.WithLockObserver(t.Context(), func(_, _ time.Duration) { writes++ })
+	call := func(method, path, body, authorization string, status int, code string) {
+		t.Helper()
+		r := httptest.NewRequest(method, connectorOrigin+path, strings.NewReader(body)).WithContext(ctx)
+		r.Header.Set("Authorization", authorization)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status || code != "" && connectorJSON(t, w)["error"] != code {
+			t.Errorf("%s %s: status %d, want %d %s", method, path, w.Code, status, code)
+		}
+	}
+	call("GET", "/mcp/authorize", "", "Bearer unknown", 400, "invalid_request")
+	call("POST", "/mcp/token", "", "Bearer unknown", 401, "invalid_client")
+	call("POST", "/mcp/revoke", "token=unknown&client_id=unknown&client_secret=synthetic", "", 401, "invalid_client")
+	call("POST", "/mcp", "", "Bearer unknown", 404, "not_found")
+	call("GET", "/.well-known/oauth-protected-resource", "", "Bearer unknown", 200, "")
+	call("GET", "/mcp/authorize", "", "Bearer test-secret", 400, "invalid_request")
+	call("POST", "/mcp/token", "", "Bearer unknown", 429, "temporarily_unavailable")
+	call("POST", "/mcp/revoke", "", "Bearer test-secret", 429, "temporarily_unavailable")
+	call("GET", "/", "", "", 200, "")
+	if writes != 0 {
+		t.Fatalf("connector traffic entered the writer %d times", writes)
 	}
 }
 
@@ -476,6 +595,7 @@ func TestConnectorTokenRequestShape(t *testing.T) {
 		code       string
 	}{
 		"console cookie":     {"/mcp/token", grant.Encode() + "&client_id=" + client.ID + "&client_secret=" + secret, formHeader(), true, 400, "invalid_request"},
+		"console and basic":  {"/mcp/token", grant.Encode(), withBasic(nil), true, 400, "invalid_request"},
 		"JSON body":          {"/mcp/token", `{"grant_type":"refresh_token"}`, withBasic(http.Header{"Content-Type": {"application/json"}}), false, 400, "invalid_request"},
 		"query string":       {"/mcp/token?code=x", grant.Encode(), withBasic(nil), false, 400, "invalid_request"},
 		"malformed form":     {"/mcp/token", "grant_type=%zz", withBasic(nil), false, 400, "invalid_request"},
@@ -541,7 +661,7 @@ func TestConnectorPathsRefuseInTheOAuthShape(t *testing.T) {
 		t.Fatal("a hub route lost its error shape", w.Code, w.Body.String())
 	}
 
-	// Client credentials are not a bearer, so the token endpoint counts in the anonymous window.
+	// OAuth uses a separate window with the same configured limit as anonymous traffic.
 	h.MaxRequestBytes = 0
 	h.Limits.AddressPerMinute = 1
 	h.rates = map[string]window{}
@@ -553,6 +673,9 @@ func TestConnectorPathsRefuseInTheOAuthShape(t *testing.T) {
 	if body := connectorJSON(t, w); w.Code != 429 || body["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") == "" ||
 		w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("over quota", w.Code, w.Header(), w.Body.String())
+	}
+	if w := connectorCall(h, "GET", "/", "", nil); w.Code != 200 {
+		t.Fatal("the OAuth quota exhausted the console's quota", w.Code)
 	}
 	if w := connectorCall(h, "GET", "/v1/status", "", nil); w.Code != 429 || connectorJSON(t, w)["error"].(map[string]any)["code"] != "rate_limited" || w.Header().Get("Retry-After") == "" {
 		t.Fatal("a hub route lost its quota shape", w.Code, w.Body.String())
