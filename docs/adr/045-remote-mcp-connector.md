@@ -51,10 +51,12 @@ restricted further by the grant's scopes.
   grant's turn and then for a lookup within one budget of 200 ms, or until its context ends.
   When the budget runs out it receives `429`.
   SQLite rechecks every admitted request. Each grant admits at most two concurrent tool calls.
-  Four hub-wide response slots each cover dispatch and writing a buffered response. One grant
-  can occupy at most three. The write
-  deadline is the earlier of the request deadline and the 30-second tool budget plus one second
-  for the transport. The request body cap is 64 KiB,
+  Four hub-wide response slots each cover reading the request body, dispatch and writing the
+  reply, including a refusal the hub answers before dispatch. One grant can occupy at most
+  three, so a grant that sends bodies slowly holds no more than that. The server's 10-second
+  read timeout bounds each body read. The write deadline is set before the body is read and
+  applies to every reply. It is the earlier of the request deadline and the 30-second tool
+  budget plus one second for the transport. The request body cap is 64 KiB,
   the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
   cap is 4 MiB.
 
@@ -127,7 +129,14 @@ The hub is both the authorization server and the protected resource.
   is compared in constant time. Client authentication reads first and is rechecked in the
   transaction that modifies grants. An unknown client ID costs the same initial lookup and
   comparison as a known one. Each authenticated client can have two requests using or waiting for
-  the writer. Unknown, expired and foreign tokens sent to revocation finish in the read transaction.
+  the writer. Requests the store can refuse without writing finish in the read transaction:
+  - an unknown, expired or foreign code or refresh token;
+  - a refresh for another resource or an added scope;
+  - a rotation before the interval;
+  - an unknown, expired or foreign token sent to revocation.
+
+  Only a redemption, a rotation, a reuse that revokes its grant and a revocation take the
+  writer, and the write transaction checks the credential again.
 
   | Item | Lifetime | Rule |
   |---|---|---|
@@ -144,7 +153,9 @@ The hub is both the authorization server and the protected resource.
   code for it, but the refused refresh token stays unspent and the access token stays valid, so
   the grant survives. The codes 5.2 does define would each tell the client the grant or request
   is bad. The interval bounds a grant's history to 25,920 spent refresh tokens over a 90-day
-  chain and three superseded access digests.
+  chain and three unexpired superseded access digests. Expired digests stay until retention
+  removes them. Migration 040 keeps the history that grants built up before the interval
+  existed, so such a grant can hold more until its rows expire and retention prunes them.
   Reuse detection runs before the interval check. Rotation cannot
   tell a thief from the client itself. A client that loses a refresh
   response and retries with the same token reuses a spent token, and that revokes the grant,
@@ -154,10 +165,24 @@ The hub is both the authorization server and the protected resource.
   revokes nothing. RFC 6749 makes revocation on code reuse a SHOULD, and a code lives two
   minutes. Another client's authorization code or refresh token gets the same `invalid_grant`
   response as an unknown one. Lists and counts select grants that still have a live credential.
-  Retention runs at startup and hourly, pruning up to 256 expired rows per connector table and
-  up to 256 grants whose credentials are gone. A grant rotating at the floor adds 12 access
-  digests an hour, so one sweep keeps pace with 21 such grants. Expired rows the sweep has not
-  reached yet are never accepted, because every lookup compares expiry. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
+  Retention runs at startup and hourly. Connector cleanup follows the coordination sweep in short
+  transactions, each pruning up to 256 expired rows per connector table and up to 256 grants
+  whose credentials are gone. A full batch signals a backlog, so cleanup runs another
+  transaction, up to 64 in one run, and releases the writer between them. One run removes up to
+  16,384 rows per table. A grant rotating at the interval adds 12 spent refresh tokens and 12
+  access digests an hour, so one run keeps pace with about 1,365 such grants, and a full 90-day
+  chain clears in two runs. Expired rows cleanup has not reached yet are never accepted, because
+  every lookup compares expiry.
+- **Clock rollback:** each cleanup transaction advances a persisted, nondecreasing floor
+  (`ConnectorRequestExpiry`) to the time it ran. The connector clock is the later of the wall
+  clock and that floor. Consent, code exchange, refresh, revocation, access-token admission,
+  lists, startup indexing and the restore check's grant count all compare expiry against it, and
+  issue and spent times use it. A wall clock that steps back, including across a restart,
+  therefore cannot revive a credential that had expired when cleanup last ran, even one whose
+  spent predecessor cleanup already removed. A credential that expired after the last cleanup can
+  work again until the wall clock passes its expiry once more, so the exposure is at most one
+  retention interval.
+- **Audit:** code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
@@ -173,9 +198,13 @@ The hub is both the authorization server and the protected resource.
   grant, because every call rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
   `Referrer-Policy: no-referrer`. After the Host check, the hub logs a fixed method and route label and
-  HTTP status or `panic`. It logs at most one HTTP error response per minute across connector
-  routes, and that line carries `suppressed=N`, the error responses left out since the previous
-  one. The access line excludes request paths, query strings, headers and bodies. A path with control
+  HTTP status or `panic`. It logs at most one refusal per minute across connector routes, and
+  that line carries `suppressed=N`, the refusals left out since the previous one. A refusal is
+  an HTTP error response, an OAuth error redirected to the callback (`302`) or the
+  `subscriptions/listen` refusal (`200`). The bare `/.well-known` belongs to the connector like
+  the paths under it, so a wrong Host there is refused without a log line. Every other response
+  logs one line. The rate windows bound those lines, not the sampler. The access line excludes
+  request paths, query strings, headers and bodies. A path with control
   characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
   before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
@@ -203,9 +232,10 @@ The hub is both the authorization server and the protected resource.
    database, is never logged, and a restore forgets it, so the next start makes a new one.
    The consent API checks the MAC in constant time, then the expiry. It also looks the client and
    its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
-   record the nonce until the value expires, so one value is decided once. Retention advances a
-   persisted expiry floor in the same transaction that prunes expired nonces. Consent checks
-   expiry against both the wall clock and that floor, including after a restart.
+   record the nonce until the value expires, so one value is decided once. Cleanup advances the
+   persisted connector clock floor in the same transaction that prunes expired nonces. Consent
+   checks expiry against the connector clock, so a pruned nonce stays decided after a rollback,
+   including after a restart.
 4. The console shows its normal login if needed. The consent screen shows the client name,
    the account's display name and username, the scopes, and the repositories the account can
    reach.
@@ -225,7 +255,8 @@ The connector uses these tables:
 - `ConnectorAccessHistory`, the replaced access-token digests until their original expiry
 - `ConnectorKey`, the one request signing key
 - `ConnectorRequestUsed`, the nonces of decided requests until they expire
-- `ConnectorRequestExpiry`, the nondecreasing consent expiry floor
+- `ConnectorRequestExpiry`, the nondecreasing connector clock floor that every connector expiry
+  check uses
 
 Migration 039 removes schema 038's Argon2id clients and their grants, codes, refresh tokens
 and pending requests. The old records cannot yield a SHA-256 digest of the original secret.
@@ -265,8 +296,10 @@ Restore-check reports that production exposure before preparing the scratch rehe
   refresh capacity. Holders of live tokens for multiple grants can still occupy both MCP lookup slots.
 - The connector write deadline covers the hub's connection to its proxy or client. A proxy
   can keep buffering a response after the hub has finished writing it.
-- A large backward clock correction can temporarily refuse newly signed consent requests.
-  Their five-minute expiry must fall after the persisted floor.
+- A backward clock correction holds the connector clock at the persisted floor until the wall
+  clock catches up, so new requests, codes and tokens expire as if it had not happened. A
+  credential that expired after the last cleanup can work again for up to one retention interval
+  (see Clock rollback).
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.

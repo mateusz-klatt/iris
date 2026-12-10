@@ -465,6 +465,54 @@ func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
 	}
 }
 
+// A refusal that answers below 400, and the bare discovery root, share the refusal sampler.
+func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, clientID, _ := connectorAccessToken(t, h, "Person")
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	for range 24 {
+		r := httptest.NewRequest("GET", "http://wrong.example/.well-known", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized || !reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
+			t.Fatalf("the discovery root with a wrong Host returned %d %q, want a 401 OAuth refusal", w.Code, w.Body.String())
+		}
+	}
+	if logs.Len() != 0 {
+		t.Errorf("the discovery root's Host refusals wrote %q", logs.String())
+	}
+	refusedAuthorize := authorizeQuery(clientID, func(q url.Values) { q.Del("response_type") })
+	listen := mcpRequest("subscriptions/listen", 1, nil)
+	const flood = 12
+	suppressed := 0
+	for _, tc := range []struct {
+		method, route string
+		status        int
+		send          func() *httptest.ResponseRecorder
+	}{
+		{"GET", "unknown", http.StatusNotFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", "/.well-known", "", nil) }},
+		{"GET", "authorize", http.StatusFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", refusedAuthorize, "", nil) }},
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder { return connectorCall(h, "POST", "/mcp", listen, mcpHeader(access)) }},
+	} {
+		logs.Reset()
+		for range flood {
+			if w := tc.send(); w.Code != tc.status {
+				t.Fatalf("%s refusal returned %d, want %d", tc.route, w.Code, tc.status)
+			}
+		}
+		want := fmt.Sprintf("connector access: method=%q route=%q status=%d suppressed=%d\n", tc.method, tc.route, tc.status, suppressed)
+		if logs.String() != want {
+			t.Errorf("a %s refusal flood logged %q, want one sampled line", tc.route, logs.String())
+		}
+		suppressed = flood - 1
+		now = now.Add(time.Minute)
+	}
+}
+
 func TestConnectorFloodBoundsAccessLogVolume(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")

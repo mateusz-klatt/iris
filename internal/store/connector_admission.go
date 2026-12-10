@@ -17,16 +17,30 @@ func (s *Store) ConnectorTokenCandidate(token, resource string) string {
 	s.connectorAccessMu.RLock()
 	candidate, ok := s.connectorAccessByDigest[digest]
 	s.connectorAccessMu.RUnlock()
-	if ok && candidate.resource == resource && candidate.expiresMS > s.clock.Now().UnixMilli() {
+	if ok && candidate.resource == resource && candidate.expiresMS > max(s.clock.Now().UnixMilli(), s.connectorFloor.Load()) {
 		return candidate.grantID
 	}
 	return ""
 }
 
+// RetainConnectorAccess forgets every admission entry for another resource. The hub calls it
+// when it enables connectors: tokens of a former public URL can never be accepted again, and
+// new tokens are issued only for the configured resource, so they need no memory.
+func (s *Store) RetainConnectorAccess(resource string) {
+	s.connectorAccessMu.Lock()
+	defer s.connectorAccessMu.Unlock()
+	for digest, candidate := range s.connectorAccessByDigest {
+		if candidate.resource != resource {
+			delete(s.connectorAccessByDigest, digest)
+			delete(s.connectorAccessByGrant, candidate.grantID)
+		}
+	}
+}
+
 // loadConnectorAccess seeds admission after migration and any restore revocation.
 func (t *transaction) loadConnectorAccess() error {
 	rows, err := t.rows(`SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant g
- JOIN ConsoleAccount a ON a.id=g.account_id WHERE g.access_expires_ms>? AND `+connectorAccountEligibleSQL, t.s.clock.Now().UnixMilli())
+ JOIN ConsoleAccount a ON a.id=g.account_id WHERE g.access_expires_ms>? AND `+connectorAccountEligibleSQL, t.connectorNow())
 	if err != nil {
 		return err
 	}

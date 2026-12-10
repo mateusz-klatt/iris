@@ -794,8 +794,8 @@ func TestConnectorMCPAuthFloodLeavesASlotForAnotherGrant(t *testing.T) {
 
 // connectorAuthUsers counts the requests holding or waiting for a grant's authentication turn.
 func connectorAuthUsers(h *Hub) (grants, users int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	for _, gate := range h.mcpAuthenticating {
 		users += gate.users
 	}
@@ -832,6 +832,164 @@ func startPausedConnectorAuth(t *testing.T, h *Hub, token string, release chan s
 		t.Fatal("the first request never held an authentication slot")
 	}
 	return done
+}
+
+// A wait that has already expired never starts a SQLite lookup, even when its select finds
+// the grant's turn and a hub-wide slot ready at the same moment.
+func TestConnectorMCPExpiredAuthWaitNeverStartsALookup(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.mcpAuthWait = 0
+	before := h.store.TransactionCount()
+	list := mcpRequest("tools/list", 1, nil)
+	for i := range 64 {
+		w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access))
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+			t.Fatalf("request %d with an expired wait got %d", i, w.Code)
+		}
+	}
+	if got := h.store.TransactionCount() - before; got != 0 {
+		t.Errorf("expired waits started %d SQLite lookups", got)
+	}
+	if grants, users := connectorAuthUsers(h); grants != 0 || users != 0 || len(h.mcpAuthSlots) != 0 {
+		t.Error("expired waits kept their gate or slot")
+	}
+}
+
+// Other routes hold Hub.mu across store calls, so the grant gate keeps its own lock.
+func TestConnectorAuthGateDoesNotWaitForHubMutex(t *testing.T) {
+	h, _ := connectorSetup(t)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		gate := h.enterConnectorAuthGate("cg_synthetic")
+		h.leaveConnectorAuthGate("cg_synthetic", gate)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the grant gate waited for Hub.mu")
+	}
+}
+
+// blockingBody is a request body that arrives only when release closes.
+type blockingBody struct {
+	reading chan struct{}
+	release chan struct{}
+	body    *strings.Reader
+	once    sync.Once
+}
+
+func (b *blockingBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.reading) })
+	<-b.release
+	return b.body.Read(p)
+}
+
+func TestConnectorMCPSlowBodiesHoldOnlyTheGrantsSlots(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	other, _, _, _ := connectorAccessToken(t, h, "Person")
+	list := mcpRequest("tools/list", 1, nil)
+	release := make(chan struct{})
+	var requests sync.WaitGroup
+	defer func() {
+		close(release)
+		requests.Wait()
+	}()
+	statuses := make(chan int, connectorResponsesPerGrant)
+	for range connectorResponsesPerGrant {
+		body := &blockingBody{reading: make(chan struct{}), release: release, body: strings.NewReader(list)}
+		r := httptest.NewRequest("POST", connectorIssuer, body)
+		r.Header = mcpHeader(access)
+		requests.Go(func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			statuses <- w.Code
+		})
+		select {
+		case <-body.reading:
+		case <-time.After(3 * time.Second):
+			t.Fatal("a slow body was never read")
+		}
+	}
+	// The flooding grant's next request is refused before its body is read.
+	body := &blockingBody{reading: make(chan struct{}), release: release, body: strings.NewReader(list)}
+	r := httptest.NewRequest("POST", connectorIssuer, body)
+	r.Header = mcpHeader(access)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	select {
+	case <-body.reading:
+		t.Error("a grant read a body beyond its response slots")
+	default:
+	}
+	if w.Code != http.StatusTooManyRequests {
+		t.Errorf("a grant holding every slot of its own got %d, want 429", w.Code)
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(other)); w.Code != http.StatusOK {
+		t.Errorf("another grant got %d while slow bodies held the first grant's slots", w.Code)
+	}
+	close(release)
+	release = make(chan struct{})
+	for range connectorResponsesPerGrant {
+		if code := <-statuses; code != http.StatusOK {
+			t.Errorf("a slow body that arrived got %d", code)
+		}
+	}
+}
+
+func TestConnectorEarlyReplyToASlowReaderReleasesOnTheDeadline(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.mcpDeadline = 50 * time.Millisecond
+	// The refusal echoes a request-sized id.
+	listen := `{"jsonrpc":"2.0","id":"` + strings.Repeat("i", 60<<10) + `","method":"subscriptions/listen"}`
+	sender, receiver := net.Pipe()
+	defer func() {
+		_ = sender.Close()
+		_ = receiver.Close()
+	}()
+	w := &slowConnectorResponse{ResponseRecorder: httptest.NewRecorder(), conn: sender, writing: make(chan struct{}), result: make(chan error, 1)}
+	r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(listen))
+	r.Header = mcpHeader(access)
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(w, r)
+		close(done)
+	}()
+	select {
+	case <-w.writing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the refusal never reached the slow reader")
+	}
+	h.connectorMu.Lock()
+	held := h.mcpResponses
+	h.connectorMu.Unlock()
+	if held != 1 {
+		t.Errorf("the refusal was written while holding %d response slots, want 1", held)
+	}
+	select {
+	case err := <-w.result:
+		var deadline net.Error
+		if !errors.As(err, &deadline) || !deadline.Timeout() {
+			t.Error("the refusal's write did not expire at the connector deadline", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the refusal kept a blocked writer beyond its deadline")
+	}
+	<-done
+	h.connectorMu.Lock()
+	held = h.mcpResponses
+	h.connectorMu.Unlock()
+	if held != 0 {
+		t.Error("the refusal did not release its response slot")
+	}
 }
 
 func TestConnectorMCPParallelCallsOnOneGrantBothSucceed(t *testing.T) {
@@ -1353,9 +1511,24 @@ func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
 	consoleAccount(t, h, "Person", "member")
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 	mcpTool(t, h, access, "whoami", nil)
-
-	// A restart with a new --public-url keeps the database, but has a new audience.
 	const newOrigin = "https://new-iris.example"
+
+	// Change the grant after HTTP authentication and before the tool transaction.
+	call := h.call
+	h.call = func(ctx context.Context, op string, req store.Request) (map[string]any, error) {
+		consoleDB(t, file, "UPDATE ConnectorGrant SET resource=?", newOrigin+"/mcp")
+		return h.store.Call(ctx, op, req)
+	}
+	_, text, result := mcpTool(t, h, access, "whoami", nil)
+	if result["isError"] != true || !strings.Contains(text, "unauthorized") {
+		t.Fatal("tool accepted a grant for another audience")
+	}
+	consoleDB(t, file, "UPDATE ConnectorGrant SET resource=?", connectorIssuer)
+	h.call = call
+	mcpTool(t, h, access, "whoami", nil)
+
+	// A restart with a new --public-url keeps the database, but has a new audience, and
+	// admission forgets the former one.
 	restarted := New(h.store, "test-secret", nil)
 	if err := restarted.SetPublicURL(newOrigin); err != nil {
 		t.Fatal(err)
@@ -1378,15 +1551,8 @@ func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
 	if h.store.TransactionCount() != before {
 		t.Fatal("an old audience reached SQLite")
 	}
-
-	// Change the grant after HTTP authentication and before the tool transaction.
-	h.call = func(ctx context.Context, op string, req store.Request) (map[string]any, error) {
-		consoleDB(t, file, "UPDATE ConnectorGrant SET resource=?", newOrigin+"/mcp")
-		return h.store.Call(ctx, op, req)
-	}
-	_, text, result := mcpTool(t, h, access, "whoami", nil)
-	if result["isError"] != true || !strings.Contains(text, "unauthorized") {
-		t.Fatal("tool accepted a grant for another audience")
+	if h.store.ConnectorTokenCandidate(access, connectorIssuer) != "" {
+		t.Fatal("enabling connectors on a new public URL kept the former audience's digest")
 	}
 }
 

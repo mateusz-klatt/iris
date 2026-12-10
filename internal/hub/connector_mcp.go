@@ -125,7 +125,7 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 		return store.ConnectorIdentity{}, false
 	}
 	// One budget covers both waits: for the grant's turn, then for a hub-wide slot.
-	wait, cancelWait := context.WithTimeout(ctx, connectorAuthWait)
+	wait, cancelWait := context.WithTimeout(ctx, h.mcpAuthWait)
 	defer cancelWait()
 	gate := h.enterConnectorAuthGate(grantID)
 	defer h.leaveConnectorAuthGate(grantID, gate)
@@ -140,6 +140,12 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 	case h.mcpAuthSlots <- struct{}{}:
 		defer func() { <-h.mcpAuthSlots }()
 	case <-wait.Done():
+		connectorRateLimited(w, 1)
+		return store.ConnectorIdentity{}, false
+	}
+	// A select whose cases are ready together picks one at random, so it can take the slot
+	// after the wait has ended. An ended wait never starts a lookup.
+	if wait.Err() != nil {
 		connectorRateLimited(w, 1)
 		return store.ConnectorIdentity{}, false
 	}
@@ -169,12 +175,12 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 // so a replacement bearer shares the gate.
 type connectorAuthGate struct {
 	turn  chan struct{}
-	users int // requests holding or waiting for the turn; guarded by Hub.mu
+	users int // requests holding or waiting for the turn; guarded by Hub.connectorMu
 }
 
 func (h *Hub) enterConnectorAuthGate(grantID string) *connectorAuthGate {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	gate := h.mcpAuthenticating[grantID]
 	if gate == nil {
 		gate = &connectorAuthGate{turn: make(chan struct{}, 1)}
@@ -187,8 +193,8 @@ func (h *Hub) enterConnectorAuthGate(grantID string) *connectorAuthGate {
 // leaveConnectorAuthGate forgets the gate once no request holds or waits for it, so
 // idle grants keep no state.
 func (h *Hub) leaveConnectorAuthGate(grantID string, gate *connectorAuthGate) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	if gate.users--; gate.users == 0 {
 		delete(h.mcpAuthenticating, grantID)
 	}
@@ -281,8 +287,19 @@ func (m connectorRPC) valid() bool {
 }
 
 // connectorMessage validates one complete, unambiguous request or notification before
-// dispatch. The same parsed method controls stream refusal and the tools/list rewrite.
+// dispatch. The same parsed method controls stream refusal and the tools/list rewrite. The
+// grant's response slot covers the body read and every reply, early refusals included, and
+// the write deadline applies to all of them. The server's read timeout bounds the body read.
 func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID string) {
+	// Give the tool's own deadline time to return its error before closing the transport.
+	deadline := time.Now().Add(h.connectorDeadline() + time.Second)
+	// The net/http writer supports deadlines. In-memory writers may omit them.
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	if !h.reserveConnectorResponse(grantID) {
+		connectorRateLimited(w, 1)
+		return
+	}
+	defer h.releaseConnectorResponse(grantID)
 	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
 	if !ok {
 		return
@@ -293,21 +310,13 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID s
 		return
 	}
 	if message.Method == "subscriptions/listen" {
+		markConnectorRefusal(w)
 		rpcError(w, http.StatusOK, json.RawMessage(message.ID), -32601, "subscriptions/listen is not supported: the connector keeps no stream open")
 		return
 	}
-	if !h.reserveConnectorResponse(grantID) {
-		connectorRateLimited(w, 1)
-		return
-	}
-	defer h.releaseConnectorResponse(grantID)
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	// Give the tool's own deadline time to return its error before closing the transport.
-	ctx, cancel := context.WithTimeout(r.Context(), h.connectorDeadline()+time.Second)
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	deadline, _ := ctx.Deadline()
-	// The net/http writer supports deadlines. In-memory writers may omit them.
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK, body: connectorBuffer{limit: connectorResponseLimit}}
 	h.mcpEndpoint.ServeHTTP(buffered, r.WithContext(ctx))
 	if buffered.body.overflow {
@@ -326,8 +335,8 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID s
 }
 
 func (h *Hub) reserveConnectorResponse(grantID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	if h.mcpResponses >= connectorResponses || h.mcpResponsesByGrant[grantID] >= connectorResponsesPerGrant {
 		return false
 	}
@@ -337,8 +346,8 @@ func (h *Hub) reserveConnectorResponse(grantID string) bool {
 }
 
 func (h *Hub) releaseConnectorResponse(grantID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	h.mcpResponses--
 	h.mcpResponsesByGrant[grantID]--
 	if h.mcpResponsesByGrant[grantID] == 0 {
@@ -453,8 +462,8 @@ func (h *Hub) connectorTools(server *mcp.Server) {
 }
 
 func (h *Hub) reserveConnectorTool(grantID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	if h.mcpToolCounts[grantID] >= 2 {
 		return false
 	}
@@ -463,8 +472,8 @@ func (h *Hub) reserveConnectorTool(grantID string) bool {
 }
 
 func (h *Hub) releaseConnectorTool(grantID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	h.mcpToolCounts[grantID]--
 	if h.mcpToolCounts[grantID] == 0 {
 		delete(h.mcpToolCounts, grantID)

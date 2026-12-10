@@ -190,6 +190,13 @@ type Store struct {
 	connectorAccessByGrant  map[string][32]byte
 	connectorWriterMu       sync.Mutex
 	connectorWriters        map[string]int
+	// connectorFloor is the committed connector clock floor (ConnectorRequestExpiry), in
+	// milliseconds. Connector expiry checks never use an earlier time than this.
+	connectorFloor atomic.Int64
+	// Connector cleanup deletes up to connectorSweepBatch rows per table in each short
+	// transaction, and at most connectorSweepBatches of them in one retention run.
+	connectorSweepBatch   int
+	connectorSweepBatches int
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
 	// onto readWG. Close waits out the reads it cancelled before it closes either
 	// pool or releases the database lock: sql.DB.Close does not wait for a Conn
@@ -231,6 +238,9 @@ type transaction struct {
 	// Publish these changes only if the write transaction commits. A nil entry
 	// forgets the grant's current digest.
 	connectorAccessChanges map[string]*connectorAccessCandidate
+	// connectorFloor is a connector clock floor this transaction read or wrote. A write
+	// transaction publishes it after COMMIT.
+	connectorFloor int64
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	conn      *sql.Conn
@@ -379,6 +389,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
 	s.connectorAccessByGrant = make(map[string][32]byte)
 	s.connectorWriters = make(map[string]int)
+	s.connectorSweepBatch, s.connectorSweepBatches = connectorSweepBatch, connectorSweepBatches
 	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
@@ -457,13 +468,15 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if _, err := t.execQuiet(ensureConnectorKeySQL, newConnectorKey()); err != nil {
 			return err
 		}
-		if err := t.loadConnectorAccess(); err != nil {
-			return err
-		}
 		if _, err := t.exec("UPDATE Meta SET boot_epoch=boot_epoch+1 WHERE id=1"); err != nil {
 			return err
 		}
-		if err := t.row("SELECT stream_id,boot_epoch FROM Meta WHERE id=1").Scan(&s.stream, &s.epoch); err != nil {
+		// The connector clock floor survives restarts, so a clock that went back while the hub
+		// was down cannot revive a connector credential that had expired (ADR 045).
+		if err := t.row("SELECT m.stream_id,m.boot_epoch,e.floor_ms FROM Meta m JOIN ConnectorRequestExpiry e ON e.id=1 WHERE m.id=1").Scan(&s.stream, &s.epoch, &t.connectorFloor); err != nil {
+			return err
+		}
+		if err := t.loadConnectorAccess(); err != nil {
 			return err
 		}
 		if _, err := t.exec("UPDATE Execution SET recovery_deadline=? WHERE state='active' AND recovery_deadline IS NULL", clock.Now().Add(120*time.Second).UnixMilli()); err != nil {
@@ -769,6 +782,9 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)
+	if tx.connectorFloor > s.connectorFloor.Load() {
+		s.connectorFloor.Store(tx.connectorFloor) // the writer is held, so nothing races this
+	}
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
 	}

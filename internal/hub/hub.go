@@ -52,15 +52,19 @@ type Hub struct {
 	// start is logged; authentication failures are logged either way.
 	AccessLog bool
 	// Log receives the hub's log lines; nil uses the standard logger.
-	Log                      *log.Logger
-	usedMu                   sync.Mutex
-	used                     map[string]bool
-	publicURL                *url.URL
-	connectors               bool
+	Log        *log.Logger
+	usedMu     sync.Mutex
+	used       map[string]bool
+	publicURL  *url.URL
+	connectors bool
+	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across
+	// store calls, so the connector never waits for it here.
+	connectorMu              sync.Mutex
 	connectorRefusalLogUntil time.Time
 	connectorRefusalsDropped int
 	mcpEndpoint              http.Handler
 	mcpDeadline              time.Duration
+	mcpAuthWait              time.Duration
 	mcpAuthSlots             chan struct{}
 	mcpResponses             int
 	mcpResponsesByGrant      map[string]int
@@ -160,7 +164,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.logger().Printf("connector access: method=%q route=%q status=panic", method, route)
 				panic(cause) // net/http still owns connection teardown
 			}
-			if response.status < http.StatusBadRequest {
+			if response.status < http.StatusBadRequest && !response.refused {
 				h.logger().Printf("connector access: method=%q route=%q status=%d", method, route, response.status)
 			} else if suppressed, sampled := h.sampleConnectorRefusal(); sampled {
 				h.logger().Printf("connector access: method=%q route=%q status=%d suppressed=%d", method, route, response.status, suppressed)

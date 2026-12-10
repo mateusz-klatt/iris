@@ -1540,10 +1540,12 @@ authentication and use a separate OAuth rate window. Their responses
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
 with a control character gets `400 invalid_request` before routing. After the Host check,
 connector access lines record a fixed method and route label with the HTTP status or `panic`.
-The hub samples HTTP error responses once per minute across connector routes. A sampled line ends
-with `suppressed=N`, the number of error responses left out since the previous sampled line. A Host
-refusal comes before the access log and is neither logged nor counted. The lines omit
-request paths, query strings, headers and bodies.
+The hub samples refusals once per minute across connector routes: HTTP error responses, OAuth
+errors redirected to the callback (`302`) and the `subscriptions/listen` refusal (`200`). A
+sampled line ends with `suppressed=N`, the number of refusals left out since the previous sampled
+line. Every other response logs one line, so the rate windows bound them. A Host refusal,
+including one for the bare `/.well-known`, comes before the access log and is neither logged nor
+counted. The lines omit request paths, query strings, headers and bodies.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
 these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
@@ -1566,7 +1568,8 @@ these paths: a Host outside the allow-list is `401 invalid_request`, an exhauste
   `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`
   `["client_secret_basic","client_secret_post"]`, the same `scopes_supported`, and
   `authorization_response_iss_parameter_supported` `true`.
-- OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So does
+- OpenID discovery, the bare `/.well-known` and every other path under `/.well-known/` return
+  `404 not_found`. So does
   every path under `/mcp/` that is not listed in this section. That includes the root
   `/.well-known/oauth-authorization-server`: RFC 8414 section 3.3 requires the issuer to match the
   one the URL was built from, and the root form would build it from the bare origin. The protected
@@ -1614,8 +1617,9 @@ Each route checks the value's MAC in constant time, its expiry and its resource 
 currently configured MCP endpoint. An invalid, expired or previously decided value is
 `404 not_found`. A value whose client or redirect URI was removed
 since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
-until it expires. Retention advances a persisted expiry floor when it prunes nonces. The floor
-keeps previously decided values expired after a clock rollback or restart. The page parses `redirect_to` and navigates to it
+until it expires. Each retention cleanup batch advances a persisted connector clock floor, and
+every connector expiry check uses the later of the wall clock and that floor. The floor keeps
+previously decided values, codes and tokens expired after a clock rollback or restart. The page parses `redirect_to` and navigates to it
 only when it uses `https:` and its origin and pathname exactly match those of the parsed
 `redirect_uri` from the request details. Otherwise the page shows the bad-callback message.
 The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
@@ -1636,9 +1640,11 @@ authenticates with exactly one method, which must be the one it registered:
 A request carrying a console session cookie is `400 invalid_request`. Failed client
 authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`. The hub
 compares the SHA-256 digest of the presented secret with the stored one in constant time.
-Invalid clients are refused in a read transaction. The hub rechecks authentication in the
-transaction that modifies grants. Each authenticated client has at most two requests in or
-waiting for the writer. Additional requests get `429 temporarily_unavailable` with `Retry-After`.
+Invalid clients are refused in a read transaction. So are an unknown, expired or foreign code
+or refresh token, a refresh for another resource or an added scope, and a rotation before the
+five-minute interval. The hub rechecks authentication in the transaction that modifies grants.
+Each authenticated client has at most two requests in or waiting for the writer. Additional
+requests get `429 temporarily_unavailable` with `Retry-After`.
 
 The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
 `redirect_uri` and `resource`, or `grant_type=refresh_token` with `refresh_token`, `resource` and
@@ -1689,7 +1695,7 @@ database lookup. The index supplies a candidate's own `--token-rate` window. An 
 candidate never takes a lookup slot. Requests for one grant take turns: one at a time queues for
 one of two read-only SQLite lookups, each with a one-second deadline. A request waits up to 200 ms
 within the request's deadline for both its grant's turn and a lookup slot, so parallel tool calls
-on one grant wait for each other instead of failing.
+on one grant wait for each other instead of failing. A wait that has ended never starts a lookup.
 An exhausted window or slot wait returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
@@ -1699,9 +1705,10 @@ Malformed, ambiguous, duplicate-key, trailing-data and batch inputs return HTTP 
 JSON-RPC error `-32600`. `subscriptions/listen` returns HTTP 200 with `-32601`. Tools
 have a 30-second deadline and return `unavailable` if they run out. Tool text over 1,984 KiB
 after JSON escaping returns a `response_too_large` tool error. The whole response has a 4 MiB
-cap enforced with JSON-RPC error `-32000`. Four response slots cover dispatch and writing, with
-at most three per grant. When either limit is reached, the hub returns `429` with `Retry-After`. The hub sets a write
-deadline no later than 31 seconds after dispatch starts.
+cap enforced with JSON-RPC error `-32000`. Four response slots cover reading the body, dispatch and
+writing, early refusals such as `-32600` and `subscriptions/listen` included, with at most three
+per grant. When either limit is reached, the hub returns `429` with `Retry-After` before reading
+the body. Before it reads the body, the hub sets a write deadline 31 seconds ahead for every reply.
 
 All tools require `iris.read` and recheck the approving account and repository grants in
 the read transaction.

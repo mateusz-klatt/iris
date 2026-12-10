@@ -37,6 +37,9 @@ func (h *Hub) EnableConnectors() error {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
 	h.connectors = true
+	// Tokens of a former public URL can never be accepted, so admission forgets them.
+	h.store.RetainConnectorAccess(h.connectorIssuer())
+	h.mcpAuthWait = connectorAuthWait
 	h.mcpAuthSlots = make(chan struct{}, 2)
 	h.mcpResponsesByGrant = make(map[string]int)
 	h.mcpAuthenticating = make(map[string]*connectorAuthGate)
@@ -46,19 +49,30 @@ func (h *Hub) EnableConnectors() error {
 	return nil
 }
 
-// connectorPath is a path an enabled connector owns. These paths skip the same-origin Origin
-// check and refuse control characters before routing. While connectors are off they are
-// ordinary unknown paths.
+// connectorPath is a path an enabled connector owns, the bare discovery root included, as the
+// router registers it. These paths skip the same-origin Origin check and refuse control
+// characters before routing. While connectors are off they are ordinary unknown paths.
 func (h *Hub) connectorPath(path string) bool {
-	return h.connectors && (path == connectorResourcePath || strings.HasPrefix(path, connectorResourcePath+"/") || strings.HasPrefix(path, "/.well-known/"))
+	return h.connectors && (path == connectorResourcePath || strings.HasPrefix(path, connectorResourcePath+"/") ||
+		path == "/.well-known" || strings.HasPrefix(path, "/.well-known/"))
 }
 
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
-// connectorAccessResponse records the status for the connector's access log.
+// connectorAccessResponse records the status for the connector's access log. refused marks a
+// refusal answered below 400, such as an OAuth error redirected to the callback, so the access
+// log samples it with the other refusals.
 type connectorAccessResponse struct {
 	http.ResponseWriter
-	status int
+	status  int
+	refused bool
+}
+
+// markConnectorRefusal records that w answers a refusal whatever its HTTP status.
+func markConnectorRefusal(w http.ResponseWriter) {
+	if observed, ok := w.(*connectorAccessResponse); ok {
+		observed.refused = true
+	}
 }
 
 func (w *connectorAccessResponse) WriteHeader(status int) {
@@ -92,8 +106,8 @@ func connectorRouteLabel(path string) string {
 // line carries the number of refusals left out since the previous one, so a flood
 // stays visible while the log stays bounded.
 func (h *Hub) sampleConnectorRefusal() (suppressed int, sampled bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
 	now := h.now()
 	if now.Before(h.connectorRefusalLogUntil) {
 		h.connectorRefusalsDropped++
@@ -119,6 +133,7 @@ func (h *Hub) connectorOAuthRoutes() {
 	// OpenID discovery, every other well-known path and every unknown path under /mcp/ are
 	// absent. Without these the console's static handler would answer them.
 	// ServeHTTP handles the canonical /mcp URL before routing.
+	h.mux.HandleFunc("/.well-known", notFound)
 	h.mux.HandleFunc("/.well-known/", notFound)
 	h.mux.HandleFunc(connectorResourcePath, notFound)
 	h.mux.HandleFunc(connectorResourcePath+"/", notFound)
@@ -218,6 +233,7 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	issuer := h.connectorIssuer()
 	refuse := func(code, description string) {
+		markConnectorRefusal(w)
 		params := withState(url.Values{"error": {code}, "error_description": {description}, "iss": {issuer}}, values.Get("state"))
 		w.Header().Set("Location", callbackURL(redirect, params))
 		w.WriteHeader(http.StatusFound)

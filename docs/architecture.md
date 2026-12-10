@@ -1395,8 +1395,11 @@ original expiry. Reusing a code or a spent refresh token revokes
 the grant, and so does a retry with a refresh token whose response was lost. A refused code
 exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
 nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
-is simply unknown. A grant left with no live credential is deleted the next time a connector
-operation writes, so counts show only grants that can still act. Disabling an account, changing
+is simply unknown. Lists and counts show only grants that still hold a live credential. The
+startup and hourly retention sweep deletes expired credentials and grants left with none, in
+short batched transactions, and each batch advances a persisted clock floor. Every connector
+expiry check uses the later of the wall clock and that floor, so a clock that steps back cannot
+revive a credential that had expired by the last cleanup. Disabling an account, changing
 its password and an owner recovery revoke its grants in the transaction that ends its sessions.
 An owner console activation revokes every grant, and removing a client revokes its grants and
 refuses its signed requests. Approving or denying a signed request records its nonce until it

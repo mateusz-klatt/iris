@@ -154,7 +154,7 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 	}
 	var count, expired int
 	err = f.s.db.QueryRow("SELECT COUNT(*),SUM(expires_ms<=?) FROM ConnectorRefresh", now).Scan(&count, &expired)
-	if err != nil || count != 6001-connectorSweepBatch || expired != 3000-connectorSweepBatch {
+	if err != nil || count != 6001-3000 || expired != 0 {
 		t.Fatalf("sweep kept %d rows including %d expired: %v", count, expired, err)
 	}
 }
