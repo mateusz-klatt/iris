@@ -766,7 +766,23 @@ field by hand first. Before saving a different host ID, have a token bound to th
 Mint it on the hub with `iris token add --host-id ID NAME`. Hooks pick up the saved ID on the next
 invocation. Running `iris mcp` and `iris watch` processes switch IDs when they restart. Place the
 matching token at the configured path during the cutover, restart those processes, and check the
-host that `iris doctor` reports. An environment override wins per field. GUI and IDE sessions
+host that `iris doctor` reports.
+
+A local hub needs one more step first. Unless the service was installed with another
+`--token-file`, `iris setup` gives the service the client token path, so the service and the
+client share one `hub.token`. The service reads that file as its owner credential when it starts.
+A host token installed there becomes the owner credential at the next service restart, and the
+previous owner token stops working. Setup warns when the service and the client token name the
+same file, but it does not move the owner token, and nothing stops a host token from being
+written there. Migrate first, as ADR 040 describes: copy the current owner token to a separate
+private file (0600 on Unix or an owner-only DACL on Windows), run
+`iris service install --token-file OWNER-PATH`, and check owner access there with
+`iris token --owner-token-file OWNER-PATH list`. Then mint the host token with
+`iris token --owner-token-file OWNER-PATH add --host-id ID NAME` and install it at the client
+path. ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
+in the client file until now.
+
+An environment override wins per field. GUI and IDE sessions
 read the saved file without shell-profile exports.
 Malformed files fail explicitly; hooks still follow their fail-open contract, while bad or
 stalled `session_succession` reads fail off without invalidating `hub_url` or `token_file`.

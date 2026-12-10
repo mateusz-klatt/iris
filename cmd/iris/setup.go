@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -159,8 +160,14 @@ func setup(args []string, env setupEnv) int {
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
 	// ConfigErr passed above, so this reports only a host_id already in client.json.
 	previewedHostID, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
-	if hostIDGiven {
+	planHostID := func() {
 		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
+		if local && previewedHostID != *hostIDFlag && sameFile(localService.settings.TokenFile, tokenFile) {
+			printSharedOwnerToken(env.out, tokenFile)
+		}
+	}
+	if hostIDGiven {
+		planHostID()
 	}
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
@@ -236,7 +243,7 @@ func setup(args []string, env setupEnv) int {
 		}
 		confirmed = false
 		_, _ = fmt.Fprintln(env.out, changed)
-		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
+		planHostID()
 	}
 	code := 0
 	var serviceErr error
@@ -330,6 +337,27 @@ func printHostIDPlan(out io.Writer, configured, proposed string) {
 	if configured != proposed {
 		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
 	}
+}
+
+// printSharedOwnerToken warns that the local service and the client share one bearer file. The
+// service reads that file as its owner credential when it starts, so a host token installed there
+// would replace the owner token at the next restart. Setup does not separate the files itself.
+func printSharedOwnerToken(out io.Writer, path string) {
+	_, _ = fmt.Fprintf(out, "Warning: the local service reads its owner token from the client token file %s. "+
+		"Do not install the host token there: when the service restarts it would read the host token as its owner token, "+
+		"and the current owner token would stop working. Setup does not move the owner token. "+
+		"First copy it to a separate private file, run iris service install --token-file with that path, "+
+		"and check owner access through it (ADR 040).\n", path)
+}
+
+// sameFile reports whether two paths name one file, by path or, when both exist, by identity.
+func sameFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)

@@ -220,3 +220,77 @@ func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
 		t.Errorf("token path = %q (%v), want %q", gotToken, err, token)
 	}
 }
+
+// A loopback setup can leave the service reading its owner token from the client token file.
+// Enrolling a new host ID then needs a host token at the client path, which the service would
+// read as its owner token on its next restart. Setup warns until the service has its own owner
+// file (ADR 040). After that migration, enrollment keeps the service on the owner file and the
+// client on its own path.
+func TestSetupWarnsWhenTheHostTokenWouldReplaceTheOwnerToken(t *testing.T) {
+	const warning = "Warning: the local service reads its owner token from the client token file"
+	for _, tc := range []struct {
+		name string
+		// owner prepares the service's saved owner path. Empty means no saved service.
+		owner func(t *testing.T, client, dir string) string
+		warn  bool
+	}{
+		{"new service on the client file", func(*testing.T, string, string) string { return "" }, true},
+		{"saved service on the client file", func(_ *testing.T, client, _ string) string { return client }, true},
+		{"owner file linked to the client file", func(t *testing.T, client, dir string) string {
+			owner := filepath.Join(dir, "owner.token")
+			if err := os.Link(client, owner); err != nil {
+				t.Fatal(err)
+			}
+			return owner
+		}, true},
+		{"separate owner file", func(t *testing.T, _, dir string) string {
+			owner := filepath.Join(dir, "owner.token")
+			if err := os.WriteFile(owner, []byte("owner-secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return owner
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serviceSandbox(t)
+			home := t.TempDir()
+			client := filepath.Join(home, "hub.token")
+			if err := os.WriteFile(client, []byte("owner-secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			owner := tc.owner(t, client, t.TempDir())
+			if owner != "" {
+				err := saveServiceSettings(serviceSettings{Listen: "127.0.0.1:9983", TokenFile: owner, Database: filepath.Join(home, "iris.db")})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: client}
+			var out bytes.Buffer
+			var installed serviceSettings
+			code := setup([]string{"--yes", "--hub", "http://127.0.0.1:9983", "--host-id", "desk"}, setupEnv{
+				out: &out, errw: &out, getenv: cfg.Getenv, tokenFile: client,
+				detect: func(func(string) (string, error)) []string { return nil },
+				installService: func(s serviceSettings) error {
+					installed = s
+					return nil
+				},
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+			})
+			loaded := cfg.Load()
+			host, err := loaded.EffectiveHost(nil)
+			printed := out.String()
+			wantService := owner
+			if owner == "" {
+				wantService = client
+			}
+			if code != 0 || err != nil || host != "desk" || loaded.TokenFile != client ||
+				installed.TokenFile != wantService || strings.Contains(printed, warning) != tc.warn {
+				t.Fatalf("setup returned %d, host=%q (%v), client token=%q, service token=%q, warned=%v:\n%s",
+					code, host, err, loaded.TokenFile, installed.TokenFile, strings.Contains(printed, warning), printed)
+			}
+		})
+	}
+}
