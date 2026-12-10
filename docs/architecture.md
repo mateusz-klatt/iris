@@ -52,8 +52,11 @@ error. An error status is shown as its number and Go's own phrase for it, never 
 reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
 header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
 fixed text, because the HTTP client's own error quotes the request URL and the malformed
-line, and a `Location` in that line can carry credentials. Hub clients keep no connection
-alive, so Go never reads an idle connection and logs what arrives on it.
+line, and a `Location` in that line can carry credentials. net/http also logs, quoted, bytes a peer sends when no request
+is waiting for them. Hub clients keep no connection alive, which leaves only the moment
+before a fresh connection's first request is registered, and the `iris` process replaces
+that log line with fixed text. The filter matches Go's wording of the message, so a Go
+release that rewords it would pass it through.
 
 The guarantee does not cover free-form text inside a response body: a hub error message, or
 a status field that healthcheck prints. Some client diagnostics pass that text through a

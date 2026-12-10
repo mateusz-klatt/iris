@@ -173,8 +173,10 @@ func probeAddress(listen string) string {
 		return ""
 	}
 	host, port, _ := net.SplitHostPort(listen)
-	n, _ := strconv.ParseUint(port, 10, 16)
-	if host == "" || n == 0 {
+	// A failed parse can still return a number: 65535 for an out-of-range port
+	// such as "65536http", which is a service name, not a port.
+	n, err := strconv.ParseUint(port, 10, 16)
+	if host == "" || err != nil || n == 0 {
 		return ""
 	}
 	return net.JoinHostPort(host, strconv.FormatUint(n, 10))

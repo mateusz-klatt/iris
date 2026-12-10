@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -185,6 +186,84 @@ func TestBytesAfterAResponseAreNeverLogged(t *testing.T) {
 	defer mu.Unlock()
 	if logged.Len() != 0 {
 		t.Fatalf("logged %q", logged.String())
+	}
+}
+
+// A fresh connection's reader starts before its first request is registered, so
+// bytes a peer sends at once can be logged as unsolicited, quoted. The filter iris
+// installs on the standard logger replaces that line with fixed text.
+func TestUnsolicitedBytesAreLoggedOnlyAsFixedText(t *testing.T) {
+	var logged bytes.Buffer
+	var mu sync.Mutex
+	log.SetOutput(IdleLogFilter{W: writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logged.Write(p)
+	})})
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	const leak = "HTTP/1.1 200 OK\r\nX-Where: http://user:s3cret@elsewhere.example/\r\nContent-Length: 0\r\n\r\n"
+	serve := func(answerFirst bool) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer func() { _ = conn.Close() }()
+					if answerFirst {
+						_, _ = http.ReadRequest(bufio.NewReader(conn))
+						_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"))
+						time.Sleep(50 * time.Millisecond)
+					}
+					// Sent before the request is read, or after the answer: either way
+					// no request is waiting for it.
+					_, _ = conn.Write([]byte(leak))
+					time.Sleep(time.Second)
+				}()
+			}
+		}()
+		return "http://" + ln.Addr().String()
+	}
+	// Whether bytes sent on accept arrive before the first request is registered is
+	// a race, so this part only checks that nothing is ever quoted.
+	hub := serve(false)
+	for range 20 {
+		_ = (&Client{Config: staticConfig{url: hub, token: "t"}}).Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	}
+	// A kept-alive connection logs bytes that follow the answer every time, so this
+	// part shows the filter at work on Go's own message.
+	keptAlive := &http.Client{Transport: &http.Transport{}}
+	res, err := keptAlive.Get(serve(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		mu.Lock()
+		seen := strings.Contains(logged.String(), "hub sent an unexpected response")
+		mu.Unlock()
+		if seen {
+			break
+		}
+	}
+	log.Print("an unrelated line")
+	mu.Lock()
+	defer mu.Unlock()
+	text := logged.String()
+	if secretFragment(text) || !strings.Contains(text, "hub sent an unexpected response\n") || !strings.Contains(text, "an unrelated line\n") {
+		t.Fatalf("logged %q", text)
+	}
+	for line := range strings.Lines(text) {
+		if !strings.HasSuffix(line, "hub sent an unexpected response\n") && !strings.HasSuffix(line, "an unrelated line\n") {
+			t.Fatalf("unexpected log line %q", line)
+		}
 	}
 }
 
