@@ -329,6 +329,7 @@ const translation = {
     title: "Sambungkan pembantu",
     loading: "Memuatkan permintaan…",
     request: "{{client}} meminta untuk menggunakan Iris sebagai {{account}}.",
+    callback: "Jawapan anda akan dihantar ke {{host}}.",
     scopesTitle: "Ia akan dapat",
     scopeRead: "Membaca armada, bebenang dan mesej yang anda boleh lihat",
     scopeSend: "Menghantar mesej sebagai anda di tempat anda boleh menghantar",

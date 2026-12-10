@@ -329,6 +329,7 @@ const translation = {
     title: "连接助手",
     loading: "正在加载请求…",
     request: "{{client}} 请求以 {{account}} 的身份使用 Iris。",
+    callback: "您的回复将发送至 {{host}}。",
     scopesTitle: "它将能够",
     scopeRead: "读取你能看到的集群、会话和消息",
     scopeSend: "在你可以发送的地方以你的名义发送消息",

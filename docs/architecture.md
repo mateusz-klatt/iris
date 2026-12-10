@@ -1404,7 +1404,7 @@ Across a restart, a revived credential works for at most its own lifetime (ADR 0
 its password and an owner recovery revoke its grants in the transaction that ends its sessions.
 An owner console activation revokes every grant, and removing a client revokes its grants and
 refuses its signed requests. Approving or denying a signed request records its nonce until it
-expires, so it is decided once. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+expires, so it is decided once. A restart ends the undecided ones. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
 actions without credential material. A restored
 database cannot know which grants were revoked after its backup. So the first start that consumes
 a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
@@ -1439,7 +1439,8 @@ and text-free wake frames.
   `--connectors` is on. Token and revocation require client credentials and refuse console
   cookies. Authorization signs a request that a signed-in person approves in the same-origin
   console. The canonical `POST /mcp` route accepts an absent `Origin` and validates a supplied
-  one against the public origin, `https://claude.ai` and `https://chatgpt.com`. A non-browser
+  one against the public origin, `https://claude.ai`, `https://chatgpt.com` and
+  `https://gemini.google.com`. A non-browser
   client can omit or forge it. MCP requires a connector bearer and refuses console cookies. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication

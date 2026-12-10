@@ -329,6 +329,7 @@ const translation = {
     title: "Ceangail cúntóir",
     loading: "An t-iarratas á lódáil…",
     request: "Iarrann {{client}} Iris a úsáid mar {{account}}.",
+    callback: "Seolfar do fhreagra chuig {{host}}.",
     scopesTitle: "Beidh sé in ann",
     scopeRead: "An cabhlach, na snáitheanna agus na teachtaireachtaí a fheiceann tú a léamh",
     scopeSend: "Teachtaireachtaí a sheoladh thar do cheann san áit ar féidir leat seoladh",

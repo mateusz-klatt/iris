@@ -329,6 +329,7 @@ const translation = {
     title: "Unganisha msaidizi",
     loading: "Inapakia ombi…",
     request: "{{client}} inaomba kutumia Iris kama {{account}}.",
+    callback: "Jibu lako litatumwa kwa {{host}}.",
     scopesTitle: "Itaweza",
     scopeRead: "Kusoma kundi, mazungumzo na ujumbe unaoweza kuona",
     scopeSend: "Kutuma ujumbe kwa niaba yako pale unapoweza kutuma",

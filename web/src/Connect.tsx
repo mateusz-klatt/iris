@@ -24,6 +24,15 @@ function failure(error: unknown): Loaded {
   return error instanceof ApiError && error.status === 404 ? { kind: "expired" } : { kind: "failed" };
 }
 
+/** The host a decision returns to, in its ASCII form, or the whole address if the browser cannot read it. */
+function callbackHost(redirectURI: string): string {
+  try {
+    return new URL(redirectURI).host;
+  } catch {
+    return redirectURI;
+  }
+}
+
 /**
  * The consent page for a remote MCP connector (ADR 045). Approve and Deny are console API calls,
  * and the page then navigates to the callback URL the hub returns, so the console's CSP keeps
@@ -94,6 +103,7 @@ export default function Connect({ request, session, onDone }: { request: string;
       </> : null}
       {loaded.kind === "ready" ? <>
         <p>{t("connect.request", { client: loaded.consent.client_name, account })}</p>
+        <p>{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         <h2>{t("connect.repositoriesTitle")}</h2>

@@ -1548,8 +1548,8 @@ sampled line ends with `suppressed=N`, the number of refusals left out since the
 line. Every other response logs one line, so the rate windows bound them. A Host refusal,
 including one for the bare `/.well-known`, comes before the access log and is neither logged nor
 counted. The lines omit request paths, query strings, headers and bodies.
-A connector refusal sent before the body is read carries `Connection: close`, and the hub
-closes the connection without reading the body.
+A connector refusal sent before the whole body is read, including a `413`, carries
+`Connection: close`, and the hub closes the connection without reading the rest.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
 these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
@@ -1605,7 +1605,7 @@ so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothi
 database.
 
 The console reads the value once and removes it from the address bar. It signs the person in if
-needed and shows their display name and username on the consent page. Each console route needs
+needed and shows the callback's host and the person's display name and username on the consent page. Each console route needs
 a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
 `{"request":"<value>"}`:
 
@@ -1617,9 +1617,10 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
-Each route checks the value's MAC in constant time, its expiry and its resource against the
-currently configured MCP endpoint. An invalid, expired or previously decided value is
-`404 not_found`. A value whose client or redirect URI was removed
+Each route checks the value's MAC in constant time, that the hub has not restarted since it
+signed the value, its expiry and its resource against the
+currently configured MCP endpoint. An invalid, expired or previously decided value, or one from
+before a restart, is `404 not_found`. A value whose client or redirect URI was removed
 since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
 until it expires. Every connector expiry check uses the connector clock, which follows
 monotonic time while the hub runs and never goes back. Each connector write and retention
@@ -1653,14 +1654,15 @@ requests get `429 temporarily_unavailable` with `Retry-After`.
 
 The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
 `resource` and an optional `redirect_uri`, or `grant_type=refresh_token` with `refresh_token`,
-`resource` and an optional narrower `scope`. Without `redirect_uri` the code stays bound to the
+an optional `resource` and an optional narrower `scope`. Without `resource` the refresh stays
+bound to the grant's resource, and an empty one is `invalid_target`. Without `redirect_uri` the code stays bound to the
 redirect URI it was issued for (OAuth 2.1). A sent `redirect_uri` must match that URI byte for
 byte (`invalid_grant`), and an empty one is `invalid_request`. A missing parameter is `invalid_request` and another grant type is
 `unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
 `invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
-`refresh_token` is present only for a grant with `offline_access`. Both the requested and stored
-resource must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
+`refresh_token` is present only for a grant with `offline_access`. The stored resource, and any
+requested one, must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
 Foreign and unknown codes and refresh tokens receive the same `invalid_grant` body. The first
 refresh can happen immediately. Each grant receives `429 temporarily_unavailable` with
 `Retry-After` if it attempts another rotation within five minutes. That refusal leaves the refresh
@@ -1683,7 +1685,8 @@ Send `Content-Type: application/json` and list both `application/json` and
 list change notifications.
 
 A supplied `Origin` must exactly match the configured public origin,
-`https://claude.ai` or `https://chatgpt.com`. Other supplied values return `403`.
+`https://claude.ai`, `https://chatgpt.com` or `https://gemini.google.com`. Other supplied values
+return `403`.
 Server-to-server requests may omit the header. The check cannot stop a non-browser client
 from omitting or forging it.
 

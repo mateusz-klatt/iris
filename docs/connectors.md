@@ -1,4 +1,4 @@
-# Adding Iris to claude.ai or ChatGPT
+# Adding Iris to claude.ai, ChatGPT or Gemini
 
 A remote connector lets a chat assistant read Iris as the person who approves it
 ([ADR 045](adr/045-remote-mcp-connector.md)). It acts with that person's console role and
@@ -19,6 +19,7 @@ mail and the Fleet the person sees in the console, and nothing else.
    ```sh
    iris connector client add --name Claude --redirect-uri https://claude.ai/api/mcp/auth_callback
    iris connector client add --name ChatGPT --redirect-uri '<callback ChatGPT shows>'
+   iris connector client add --name Gemini --redirect-uri '<callback Gemini shows>'
    ```
 
    Each command prints a client ID and a secret. The secret is shown only this once and only its
@@ -31,7 +32,7 @@ mail and the Fleet the person sees in the console, and nothing else.
 2. Server URL: `https://iris.klatt.ie/mcp`.
 3. Advanced settings: paste the client ID and the client secret.
 4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
-   the account, what it may do and which repositories it reaches, then choose Approve or Deny.
+   the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it reaches, then choose Approve or Deny.
 
 The callback claude.ai uses today is `https://claude.ai/api/mcp/auth_callback`. claude.ai allows
 one connector per server URL in an organization.
@@ -42,7 +43,22 @@ one connector per server URL in an organization.
 2. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
 3. Under the advanced OAuth settings, paste the client ID and secret, and register the callback URL
    ChatGPT shows with `iris connector client add`.
-4. Connect and approve in the Iris console as above.
+4. Connect and approve in the Iris console as above. The host should be the one in the callback
+   ChatGPT showed.
+
+## In Gemini
+
+1. In the Gemini web app, open Settings, Connectors, and add a custom MCP server.
+2. Server URL: `https://iris.klatt.ie/mcp`.
+3. Copy the redirect URI Gemini shows, register it with `iris connector client add`, and paste the
+   client ID and secret.
+4. Connect and approve in the Iris console as above. The host should be the one in that redirect
+   URI.
+
+Gemini's refresh behaviour is unverified until a live test. Iris replaces the refresh token on
+every refresh, and using an old one revokes the grant. If Gemini keeps its first refresh token, as
+Google's account linking expects elsewhere, its second refresh disconnects it, and you have to
+approve it again.
 
 ## Tools
 
@@ -69,8 +85,8 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
 - A long thread comes back in pages of at most 50 messages and 256 KiB, and the assistant has to
   ask for each next page. An assistant may still cut a page it finds too long.
 - The endpoint accepts requests without an `Origin` header for server-to-server use. Browsers
-  sending one must use the public origin, `https://claude.ai` or `https://chatgpt.com`. This
-  check cannot stop a non-browser client that omits or forges the header.
+  sending one must use the public origin, `https://claude.ai`, `https://chatgpt.com` or
+  `https://gemini.google.com`. This check cannot stop a non-browser client that omits or forges the header.
 
 ## What to expect
 
@@ -80,6 +96,7 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
   Each person approves the new client in the console.
 - Migration 040 keeps registered clients and issued grants. It invalidates pending consent
   links, so start a fresh authorization from the assistant if a consent page was already open.
+- A hub restart also ends a consent page left open. Start again from the assistant.
 - Set up a fresh connection after changing `--public-url`. The old access token and grant
   are bound to the former MCP resource.
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
@@ -99,9 +116,10 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
 ## Not yet verified
 
 These steps follow the assistants' published documentation and the OAuth and MCP standards. They
-have been tested against the hub's own HTTP handler, not yet end to end against claude.ai or
-ChatGPT. In particular, the menu names above, the ChatGPT callback URL, whether ChatGPT accepts a
-pre-registered client without dynamic registration, which client authentication method each
+have been tested against the hub's own HTTP handler, not yet end to end against claude.ai,
+ChatGPT or Gemini. In particular, the menu names above, the ChatGPT callback URL, whether ChatGPT
+accepts a pre-registered client without dynamic registration, whether Gemini sends the required
+`resource` when it asks for approval and redeems the code, which `Origin` each one sends, if any, which client authentication method each
 assistant uses, which metadata path each one fetches first, and whether ChatGPT honours the tools'
 `securitySchemes` and the `insufficient_scope` challenge are unconfirmed until the UAT after this
 release is deployed.

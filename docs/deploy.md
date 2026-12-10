@@ -813,8 +813,9 @@ connector history in short transactions of up to 256 rows per table, repeating w
 full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub
 runs, so a wall clock that steps back revives nothing. Each connector write and cleanup persists
 that clock. After a restart with the wall clock set back, a credential that expired after the
-last persisted time can work again for at most its own lifetime (ADR 045, Clock rollback). Refusals sent before the
-body is read close the connection without waiting for the body.
+last persisted time can work again for at most its own lifetime (ADR 045, Clock rollback). A
+restart ends any consent page left open. Refusals sent before the
+whole body is read close the connection without waiting for the rest.
 The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in

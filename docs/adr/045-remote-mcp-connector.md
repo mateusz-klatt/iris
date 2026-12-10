@@ -36,8 +36,8 @@ restricted further by the grant's scopes.
   dispatch. It refuses batches, duplicate or incorrectly cased envelope keys, trailing data and
   `subscriptions/listen`. The server does not advertise tool list change notifications.
 - A request may omit `Origin`. A supplied value must be the configured public origin,
-  `https://claude.ai` or `https://chatgpt.com`. This check rejects requests from other browser
-  origins. A non-browser client can omit or forge the header, so access still requires a valid
+  `https://claude.ai`, `https://chatgpt.com` or `https://gemini.google.com`. This check rejects
+  requests from other browser origins. A non-browser client can omit or forge the header, so access still requires a valid
   bearer. The endpoint refuses console cookies.
 - The hub skips machine authentication. It checks token shape and a memory index of committed
   access-token digests before taking an authentication slot. Missing, malformed, expired or
@@ -107,9 +107,9 @@ The hub is both the authorization server and the protected resource.
   returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
   It includes an `error_description`, `resource_metadata` and the required scope.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
-  `resource` parameter (RFC 8707) is required on the authorize request, the code exchange
-  and every refresh, and must equal the currently configured resource byte for byte
-  (`invalid_target`). Consent, code exchange, refresh and access-token resolution also
+  `resource` parameter (RFC 8707) is required on the authorize request and the code exchange.
+  A refresh may omit it and stays bound to the resource of its grant. A value that is sent must
+  equal the currently configured resource byte for byte (`invalid_target`). Consent, code exchange, refresh and access-token resolution also
   require the stored resource to match the current configuration. The code exchange may omit
   `redirect_uri`, as OAuth 2.1 does. The code stays bound to the redirect URI it was issued
   for, and one that is sent must match it byte for byte (`invalid_grant`); an empty one is
@@ -191,9 +191,10 @@ The hub is both the authorization server and the protected resource.
   the persisted floor, the connector clock resumes from the floor. A credential that expired after
   the last persisted write or cleanup works again until the clock passes its expiry. Each issue
   persists the clock, so a token is revived for at most its own lifetime after the restart: 15
-  minutes for an access token, 2 for a code, 5 for a signed request. A credential that had
+  minutes for an access token and 2 for a code. A credential that had
   expired by the last persisted time stays dead, including one whose spent predecessor cleanup
-  already removed.
+  already removed. A signed request persists nothing when it is issued, so it is bound to the
+  hub start that signed it instead, and a restart ends it.
 - **Audit:** code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
@@ -225,8 +226,9 @@ The hub is both the authorization server and the protected resource.
     has no code for it;
   - an oversized or unreadable body is `413` or `400` with `invalid_request`.
 
-  A refusal sent before the hub reads the request body carries `Connection: close`. The hub then
-  closes the connection without reading the body, so a client that withholds its body still gets
+  A refusal sent before the hub has read the whole request body, including a `413`, carries
+  `Connection: close`. The hub then
+  closes the connection without reading the rest, so a client that withholds its body still gets
   the refusal at once and holds no connection. Rate windows and connector bookkeeping have
   locks of their own. A connector request never waits for the hub-wide lock that other routes
   hold across store calls.
@@ -243,21 +245,24 @@ The hub is both the authorization server and the protected resource.
    - the client ID and redirect URI;
    - the code challenge, scopes, resource and state;
    - an expiry five minutes ahead;
-   - a random 128-bit nonce.
+   - a random 128-bit nonce;
+   - a random 128-bit value that the hub makes at each start and keeps only in memory.
 
    The hub encodes the JSON and MAC as unpadded base64url, with a limit of 32,768 characters.
    It then redirects to the console at `/#/connect?request=<value>`. The value travels in
    the fragment, so it never reaches a server log. `GET` and `HEAD` on the endpoint write nothing.
    The key is made with Go's `crypto/rand` when the hub starts without one. It lives in the
    database, is never logged, and a restore forgets it, so the next start makes a new one.
-   The consent API checks the MAC in constant time, then the expiry. It also looks the client and
+   The consent API checks the MAC in constant time, then that this start of the hub signed the
+   value, then the expiry. A restart therefore ends every undecided request, and the person
+   starts again from the assistant. It also looks the client and
    its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
    record the nonce until the value expires, so one value is decided once. Cleanup advances the
    persisted connector clock floor in the same transaction that prunes expired nonces. Consent
    checks expiry against the connector clock, so a pruned nonce stays decided after a rollback,
    including after a restart.
 4. The console shows its normal login if needed. The consent screen shows the client name,
-   the account's display name and username, the scopes, and the repositories the account can
+   the host of the callback the answer goes to, the account's display name and username, the scopes, and the repositories the account can
    reach.
 5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
    the request is a POST too, so the request value never appears in a URL the hub or a proxy logs. The
@@ -285,7 +290,9 @@ them again. Expiry indexes support credential cleanup, and a partial index finds
 refresh tokens by grant without scanning spent-token history.
 
 Migration 040 rotates the signing key because earlier hubs may have pruned nonces without
-recording a floor. It preserves registered clients and issued grants.
+recording a floor. It preserves registered clients and issued grants. The floor starts at the
+latest time a retained row proves has passed: an approval, or the issue or use of a token or
+code.
 
 Restore checks treat them as credentials (D13). A restored database cannot know which
 grants were revoked after its backup. So the first start that consumes a restore marker, and
@@ -321,7 +328,10 @@ Restore-check reports that production exposure before preparing the scratch rehe
   connector write or cleanup can work again for at most its own lifetime: 15 minutes for an
   access token (see Clock rollback). A forward jump of the wall clock is kept. Access tokens,
   codes and requests issued before it expire early, and refresh tokens lose that time.
-- The consent page shows the client name the owner registered. Iris cannot prove which assistant
+- Iris requires rotation. An assistant that keeps presenting one refresh token reuses a spent
+  one, which revokes its grant, and a person must approve it again. Whether Gemini rotates is
+  unverified until a live test.
+- The consent page shows the client name the owner registered and the callback's host. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.
 - A person who approves while signed in to the console approves for the account the browser is

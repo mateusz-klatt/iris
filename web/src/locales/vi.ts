@@ -329,6 +329,7 @@ const translation = {
     title: "Kết nối trợ lý",
     loading: "Đang tải yêu cầu…",
     request: "{{client}} yêu cầu dùng Iris với tư cách {{account}}.",
+    callback: "Câu trả lời của bạn sẽ được gửi đến {{host}}.",
     scopesTitle: "Trợ lý sẽ có thể",
     scopeRead: "Đọc đội tác nhân, luồng và tin nhắn mà bạn thấy",
     scopeSend: "Gửi tin nhắn thay bạn ở nơi bạn được gửi",

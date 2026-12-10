@@ -329,6 +329,7 @@ const translation = {
     title: "Tengja aðstoðarmann",
     loading: "Hleð beiðninni…",
     request: "{{client}} biður um að nota Iris sem {{account}}.",
+    callback: "Svarið þitt verður sent til {{host}}.",
     scopesTitle: "Hann mun geta",
     scopeRead: "Lesið flotann, þræði og skilaboð sem þú sérð",
     scopeSend: "Sent skilaboð fyrir þína hönd þar sem þú mátt senda",
