@@ -1489,7 +1489,7 @@ An Execution in a host's context of sessions outside git takes no claim: `POST /
 A remote MCP connector for claude.ai or ChatGPT acts as the console account that approves it
 ([ADR 045](adr/045-remote-mcp-connector.md)). Its OAuth clients are pre-registered by the owner.
 Only the bearer configured on the hub may manage them; a named host bearer gets `403 forbidden`.
-The OAuth endpoints and consent API are below. `/mcp` itself is not served yet.
+The OAuth endpoints, the consent API and the MCP endpoint are below.
 `iris connector [--owner-token-file PATH] client add --name NAME --redirect-uri URI
 [--redirect-uri URI]... [--auth-method client_secret_basic|client_secret_post]`, `client list` and
 `client remove ID` call the routes below. `add` prints the client ID and secret once.
@@ -1552,8 +1552,8 @@ of any request, these included. OAuth errors use the RFC 6749 shape
   `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`
   `["client_secret_basic","client_secret_post"]`, the same `scopes_supported`, and
   `authorization_response_iss_parameter_supported` `true`.
-- OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So do `/mcp`
-  and other paths under `/mcp/` until the MCP endpoint ships.
+- OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So does
+  every path under `/mcp/` that is not listed in this section.
 
 `iris.send` is accepted in a request but not advertised until a tool uses it.
 
@@ -1615,6 +1615,59 @@ is `500 server_error`. Success returns
 The revocation endpoint (RFC 7009) takes `token`, an access or refresh token, and ignores
 `token_type_hint`. It revokes the whole grant and returns `200 {}`, also for a token it does not
 know or one issued to another client.
+
+### MCP endpoint
+
+`POST /mcp` and `POST /mcp/` (neither redirects) serve MCP over Streamable HTTP, stateless, with
+`application/json` responses and no session ID. The request needs `Content-Type:
+application/json` and an `Accept` naming both `application/json` and `text/event-stream`. Any
+other method is `405` with `Allow: POST`, before authentication. Responses carry
+`Cache-Control: no-store` and the headers of the OAuth paths above.
+
+Only a connector access token authenticates, as `Authorization: Bearer <token>`:
+
+- No bearer: `401` with `WWW-Authenticate: Bearer resource_metadata="<public-url>/.well-known/oauth-protected-resource/mcp"`.
+- An unknown, expired or revoked token, a refresh token, a host or owner token, or the token of a
+  disabled account: `401` with
+  `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`.
+- A console session cookie: `400 invalid_request`, and `403 forbidden` beside a bearer. Two
+  `Authorization` headers: `400 invalid_request`.
+- A storage failure while checking the token: `500`, without the error.
+
+Each grant has its own rate window of `--token-rate` requests a minute (`429 rate_limited`), on
+top of the anonymous window every OAuth path counts against.
+
+The tools are read-only and need `iris.read`. Each runs one console operation as the approving
+person, with that person's role and repository grants, and the grant and account are rechecked in
+the operation's transaction:
+
+| Tool | Arguments | Console operation |
+|---|---|---|
+| `whoami` | none | `ui_overview`, reduced to `account` (`id`, `username`, `display_name`, `role`), the grant's `scopes` and `repositories` (`id`, `name`, `kind`, `access`) |
+| `fleet` | none | `ui_overview`, as `GET /v1/ui/overview` returns it |
+| `threads` | `repository_id`, `q`, `sort` (`newest` or `relevance`), `agent`, `before`, `limit` | `ui_threads`, as `GET /v1/ui/threads` |
+| `thread` | `thread_id` (required), `repository_id` | `ui_thread`, as `GET /v1/ui/threads/{id}` |
+| `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | `ui_message_search`, as `GET /v1/ui/message-search` |
+
+Arguments are bounded: identifiers and `agent` at most 128 characters, `q` 512, `before` 1024, and
+`limit` 1 to 100. Unknown arguments are refused. Reading a thread marks nothing read.
+
+Each tool has `annotations.readOnlyHint: true` and the security scheme
+`[{"type":"oauth2","scopes":["iris.read"]}]` both in `_meta.securitySchemes` and as
+`securitySchemes` at the top level of the tool in `tools/list`. The SDK's tool type has no such
+field, so the hub adds it to the `tools/list` response.
+
+In `threads`, `thread` and `search`, every `subject`, `body` and `snippet` and a person sender's
+`sender_account_id`, `sender_username`, `sender_display_name` and `sender_correspondence_locale`
+move into `untrusted_data`, with the `sender` and the stdio server's per-message notice. The result
+text leads with the stdio server's `notice`, as `iris mcp`'s inbox does. `whoami` and `fleet` carry
+no message text. Agent labels in `fleet` are text the agents chose.
+
+A refusal is a tool result with `isError: true` and the text
+`{"error":{"code":"...","message":"..."}}`. A call outside the grant's scopes is
+`insufficient_scope` and also carries
+`_meta["mcp/www_authenticate"]: ["Bearer error=\"insufficient_scope\", resource_metadata=\"...\", scope=\"iris.read\""]`.
+An error the store does not name is `unavailable`, without its text.
 
 ## Claim scope
 

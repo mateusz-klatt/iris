@@ -1422,7 +1422,9 @@ and text-free wake frames.
   them server to server or by a top-level navigation from their own site. They keep the `Host`
   check, the body cap and the rate window. Token and revocation refuse a console cookie and need
   client credentials, and the authorization endpoint only stores a request that a signed-in person
-  must still approve through the console's same-origin consent API. The web
+  must still approve through the console's same-origin consent API. The MCP endpoint `POST /mcp`
+  refuses a console cookie and accepts only a connector access token, so a cross-site page holds
+  no credential it could use there. Its tools only read. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS

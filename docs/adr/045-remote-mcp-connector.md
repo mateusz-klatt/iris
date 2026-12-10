@@ -190,7 +190,20 @@ together with working authorize and token endpoints, never as a stub.
 2. HTTP: the authorization server, discovery and the console consent page, all behind
    `iris serve --connectors`, off by default. The `401` challenge belongs to `/mcp` responses and
    ships with slice 3.
-3. `/mcp` with the read tools.
+3. `/mcp` with the read tools. Implemented as decided, with these details:
+   - `whoami` reports the account and scopes the access token resolved to when the request was
+     authenticated, and its repositories come from `ui_overview`, so the scope and the live
+     account checks of that operation apply to it too.
+   - The SDK's tool type has no `securitySchemes` field, so the hub copies `_meta.securitySchemes`
+     to the top level of each tool in the `tools/list` response. It also replaces the SDK's
+     `Cache-Control: no-cache` with `no-store` on every `/mcp` response.
+   - The SDK's own loopback `Host` check is off, because the hub's `Host` allow-list already
+     applies and the TLS proxy reaches the hub over loopback with the public host name.
+   - A method other than `POST` gets `405` before authentication, so `GET` never gets a `401`.
+   - A grant's rate window is added to the anonymous window that every connector path counts
+     against, since a connector token is not a host token.
+   - A thread is returned whole, without the stdio server's 32 KiB body budget, because the
+     connector has no `read` tool to fetch the rest.
 4. `send` behind `iris.send`.
 
 After slice 3 is deployed, run UAT by adding the connector in claude.ai and in ChatGPT.
