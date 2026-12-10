@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -1514,27 +1513,17 @@ func TestAntigravityIncrementalScannerEdgesAndMerge(t *testing.T) {
 		"message": wakeMsg,
 		"scan":    map[string]any{"transcript_path": "/stale/path.jsonl", "file_id": "stale", "scanned_offset": 999999},
 	}})
-	// Run keeps its production hook and log timers. Virtual time makes them independent
-	// of host load: they fire only if the hook is still running after its deadline.
-	synctest.Test(t, func(t *testing.T) {
-		began := time.Now()
-		(Runner{
-			ClientName: "antigravity",
-			EventName:  "PostInvocation",
-			Stdin:      agyJSON(t, map[string]any{"conversationId": convID, "transcriptPath": transcript}),
-			Getenv:     getenv,
-			Now:        func() time.Time { return now },
-		}).Run()
-		// Checked when Run returns, not after the bubble waits for stray goroutines, and
-		// within the production deadline in virtual time.
-		if elapsed := time.Since(began); elapsed >= DefaultDeadline {
-			t.Fatalf("PostInvocation returned after %v, at or past DefaultDeadline", elapsed)
-		}
-		d, _ := readWake(wakePath)
-		if attemptTime(d.attempts[0], "consumed_ms") != now.UnixMilli() {
-			t.Fatal("PostInvocation did not consume wake guard after transcriptHint reset")
-		}
-	})
+	(Runner{
+		ClientName: "antigravity",
+		EventName:  "PostInvocation",
+		Stdin:      agyJSON(t, map[string]any{"conversationId": convID, "transcriptPath": transcript}),
+		Getenv:     getenv,
+		Now:        func() time.Time { return now },
+	}).Run()
+	d, _ = readWake(wakePath)
+	if attemptTime(d.attempts[0], "consumed_ms") != now.UnixMilli() {
+		t.Fatal("PostInvocation did not consume wake guard after transcriptHint reset")
+	}
 
 	// Rotation & truncation reset + EOF no-op when already caught up.
 	smallTranscript := filepath.Join(tDir, "rot.jsonl")

@@ -306,19 +306,24 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("required pauses = %v, want [%v, 400µs]", pauses, sessionFileRenamePause)
 		}
 
-		// Required write with pause == nil defaults to time.Sleep on retry. The clock is fake
-		// and fixed, so the real sleep cannot use up the budget when the scheduler is slow.
-		clock = time.Unix(1_000, 0)
-		retryCalls := 0
-		if err := replaceSessionFileWithOpsDeadline("old", "new", clock.Add(hookLockBudget), true, func() time.Time { return clock }, nil, func(string, string, time.Time, func() time.Time) error {
-			retryCalls++
-			if retryCalls == 1 {
-				return &os.LinkError{Op: "rename", Err: windows.ERROR_SHARING_VIOLATION}
+		// Required write with pause == nil defaults to time.Sleep on retry. Virtual time
+		// keeps host load out, and the gap between attempts must be the configured pause:
+		// a longer default sleep would spend the budget before the second attempt.
+		synctest.Test(t, func(t *testing.T) {
+			var attempts []time.Time
+			if err := replaceSessionFileWithOpsDeadline("old", "new", time.Now().Add(hookLockBudget), true, time.Now, nil, func(string, string, time.Time, func() time.Time) error {
+				attempts = append(attempts, time.Now())
+				if len(attempts) == 1 {
+					return &os.LinkError{Op: "rename", Err: windows.ERROR_SHARING_VIOLATION}
+				}
+				return nil
+			}, os.Rename); err != nil || len(attempts) != 2 {
+				t.Fatalf("default pause retry = %v after %d calls", err, len(attempts))
 			}
-			return nil
-		}, os.Rename); err != nil || retryCalls != 2 {
-			t.Fatalf("default pause retry = %v after %d calls", err, retryCalls)
-		}
+			if gap := attempts[1].Sub(attempts[0]); gap != sessionFileRenamePause {
+				t.Fatalf("default pause = %v, want %v", gap, sessionFileRenamePause)
+			}
+		})
 
 		// Required write hitting rem <= 0 immediately after rename returns without sleeping.
 		clock = time.Unix(1_000, 0)

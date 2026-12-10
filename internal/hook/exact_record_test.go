@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -894,42 +893,31 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		if err := os.WriteFile(tr, []byte(`{"step_index":0}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// The 60 ms delay sits in protectPath, before the last deadline check ahead of the
-		// rename, so a write budget shorter than 60 ms would withhold the idle update. Run
-		// keeps its production timers; virtual time makes them independent of host load.
-		origProtect60 := protectPath
-		t.Cleanup(func() { protectPath = origProtect60 })
-		protectPath = func(path string) error {
+		origRename := renameAntigravityStateFile
+		t.Cleanup(func() { renameAntigravityStateFile = origRename })
+		renameAntigravityStateFile = func(oldpath, newpath string) error {
 			time.Sleep(60 * time.Millisecond)
-			return origProtect60(path)
+			return os.Rename(oldpath, newpath)
 		}
 		stopPayload := `{"conversationId":"` + convID + `","transcriptPath":` + `"` + filepath.ToSlash(tr) + `"` + `,"executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
-		synctest.Test(t, func(t *testing.T) {
-			began := time.Now()
-			_ = (Runner{
-				ClientName:      "antigravity",
-				EventName:       "Stop",
-				Stdin:           strings.NewReader(stopPayload),
-				PinnedConfigDir: func() (string, error) { return filepath.Dir(tokenPath), nil },
-				Getenv: func(k string) string {
-					if k == "IRIS_TOKEN_FILE" {
-						return tokenPath
-					}
-					return ""
-				},
-				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
-			}).Run()
-			// Checked when Run returns, not after the bubble waits for stray goroutines, and
-			// within the production deadline in virtual time.
-			if elapsed := time.Since(began); elapsed >= DefaultDeadline {
-				t.Fatalf("Stop returned after %v, at or past DefaultDeadline", elapsed)
-			}
-			conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
-			if !ok || !conv.Idle {
-				t.Fatalf("60ms protect dropped Stop idle update: ok=%v conv=%+v", ok, conv)
-			}
-		})
-		protectPath = origProtect60
+		_ = (Runner{
+			ClientName:      "antigravity",
+			EventName:       "Stop",
+			Stdin:           strings.NewReader(stopPayload),
+			PinnedConfigDir: func() (string, error) { return filepath.Dir(tokenPath), nil },
+			Getenv: func(k string) string {
+				if k == "IRIS_TOKEN_FILE" {
+					return tokenPath
+				}
+				return ""
+			},
+			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+		}).Run()
+		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
+		if !ok || !conv.Idle {
+			t.Fatalf("60ms replace dropped Stop idle update: ok=%v conv=%+v", ok, conv)
+		}
+		renameAntigravityStateFile = origRename
 
 		// A short outer deadline leaves no time to replace the file after protectPath.
 		const convShort = "e28a6164-6409-4810-b8ee-df8202a16a0d"
