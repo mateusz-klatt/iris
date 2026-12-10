@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -152,10 +155,16 @@ describe("toneFor", () => {
 describe("the sound preference", () => {
   it("is off until the reader chooses mail to them or every message", () => {
     expect(soundMode(memoryStorage())).toBe("off");
-    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe("off");
-    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "loud" }))).toBe("off");
+    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe(
+      "off",
+    );
+    expect(soundMode(memoryStorage({ [soundPreferenceKey]: "loud" }))).toBe(
+      "off",
+    );
     expect(soundEnabled(memoryStorage())).toBe(false);
-    expect(soundEnabled(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe(false);
+    expect(soundEnabled(memoryStorage({ [soundPreferenceKey]: "off" }))).toBe(
+      false,
+    );
 
     const legacy = memoryStorage({ [soundPreferenceKey]: "on" });
     expect(soundMode(legacy)).toBe("mine");
@@ -230,7 +239,10 @@ describe("playNotificationTone", () => {
   it("plays the sender's tone", () => {
     const { oscillators } = audioStub();
 
-    playNotificationTone("click", memoryStorage({ [soundPreferenceKey]: "on" }));
+    playNotificationTone(
+      "click",
+      memoryStorage({ [soundPreferenceKey]: "on" }),
+    );
 
     expect(oscillators).toHaveLength(1);
     expect(oscillators[0]!.frequency).toEqual({
@@ -328,9 +340,15 @@ describe("playNotificationTone", () => {
     expect(toneNameForAgent("ag_claude")).toBe(toneNameForAgent("ag_claude"));
     expect(notificationSoundNames).toContain(toneNameForAgent("ag_claude"));
     expect(toneNameForAgent("ag_claude", "bell")).toBe("bell");
-    expect(toneNameForAgent("ag_claude", "  bell")).toBe(toneNameForAgent("ag_claude"));
-    expect(toneNameForAgent("ag_claude", "")).toBe(toneNameForAgent("ag_claude"));
-    expect(toneNameForAgent("ag_claude", null)).toBe(toneNameForAgent("ag_claude"));
+    expect(toneNameForAgent("ag_claude", "  bell")).toBe(
+      toneNameForAgent("ag_claude"),
+    );
+    expect(toneNameForAgent("ag_claude", "")).toBe(
+      toneNameForAgent("ag_claude"),
+    );
+    expect(toneNameForAgent("ag_claude", null)).toBe(
+      toneNameForAgent("ag_claude"),
+    );
     expect(notificationSoundNames).toContain(toneNameForAgent("ag_other"));
   });
 
@@ -344,5 +362,21 @@ describe("playNotificationTone", () => {
     const storage = memoryStorage({ [soundPreferenceKey]: "on" });
 
     expect(() => playNotificationTone("chime", storage)).not.toThrow();
+  });
+});
+
+// The hub validates tones against internal/tone, whose Go test holds it to names.json. Here
+// the tones this console can actually play, by their runtime keys, are held to the same file,
+// so a tone added on either side alone fails one of the two tests.
+describe("tone vocabulary", () => {
+  it("plays exactly the tones the hub accepts, in the same order", () => {
+    const shared: unknown = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), "../internal/tone/names.json"),
+        "utf8",
+      ),
+    );
+    expect(Object.keys(tones)).toEqual(shared);
+    expect([...notificationSoundNames]).toEqual(shared);
   });
 });
