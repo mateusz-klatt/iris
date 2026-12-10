@@ -1086,6 +1086,50 @@ func TestConnectorEarlyReplyToASlowReaderReleasesOnTheDeadline(t *testing.T) {
 	}
 }
 
+// A body that arrives after every deadline counted from the request's start would have passed
+// leaves the tool its whole budget, and a tool that runs out of it still gets its reply sent.
+func TestConnectorSlowBodyLeavesTheToolItsBudget(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.mcpDeadline = 400 * time.Millisecond
+	budget := make(chan time.Duration, 1)
+	h.call = func(ctx context.Context, _ string, _ store.Request) (map[string]any, error) {
+		deadline, _ := ctx.Deadline()
+		budget <- time.Until(deadline)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	body := mcpRequest("tools/call", 9, map[string]any{"name": "fleet", "arguments": map[string]any{}})
+	if _, err := fmt.Fprintf(conn, "POST /mcp HTTP/1.1\r\nHost: iris.example\r\nAuthorization: Bearer %s\r\n"+
+		"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: %d\r\n\r\n", access, len(body)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(h.mcpDeadline + connectorGrace + 100*time.Millisecond)
+	if _, err := io.WriteString(conn, body); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal("no reply after a slow body", err)
+	}
+	reply, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(reply), "unavailable") {
+		t.Fatalf("a timed-out tool after a slow body got %d %s, %v", response.StatusCode, reply, err)
+	}
+	if got := <-budget; got < h.mcpDeadline/2 {
+		t.Errorf("a slow body left the tool %v of its %v", got, h.mcpDeadline)
+	}
+}
+
 func TestConnectorMCPParallelCallsOnOneGrantBothSucceed(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")

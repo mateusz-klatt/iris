@@ -1718,7 +1718,8 @@ after JSON escaping returns a `response_too_large` tool error. The whole respons
 cap enforced with JSON-RPC error `-32000`. Four response slots cover reading the body, dispatch and
 writing, early refusals such as `-32600` and `subscriptions/listen` included, with at most three
 per grant. When either limit is reached, the hub returns `429` with `Retry-After` before reading
-the body. Before it reads the body, the hub sets a write deadline 31 seconds ahead for every reply.
+the body. The write deadline is 31 seconds after the request starts, and moves to 32 seconds after
+the body is read. A slow upload does not shorten a tool's deadline.
 
 All tools require `iris.read` and recheck the approving account and repository grants in
 the read transaction.

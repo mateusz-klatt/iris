@@ -54,9 +54,10 @@ restricted further by the grant's scopes.
   Four hub-wide response slots each cover reading the request body, dispatch and writing the
   reply, including a refusal the hub answers before dispatch. One grant can occupy at most
   three, so a grant that sends bodies slowly holds no more than that. The server's 10-second
-  read timeout bounds each body read. The write deadline is set before the body is read and
-  applies to every reply. It is the earlier of the request deadline and the 30-second tool
-  budget plus one second for the transport. The request body cap is 64 KiB,
+  read timeout bounds each body read. A refusal before the body is read has 31 seconds to be
+  written. The 30-second tool budget starts after the body is read, so a slow upload does not
+  shorten it. Dispatch ends one second after that budget, and the write deadline is one second
+  later. The request body cap is 64 KiB,
   the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
   cap is 4 MiB.
 

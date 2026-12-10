@@ -76,11 +76,9 @@ var connectorBearerShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 // connectorMCP owns the canonical /mcp URL. Unknown tokens use the OAuth quota
 // without competing for the read snapshots that authenticate candidate tokens.
 func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
-	// Give the tool's own deadline time to return its error before closing the transport. The
-	// write deadline covers every reply, refusals included. The net/http writer supports
-	// deadlines; in-memory writers may omit them.
-	deadline := time.Now().Add(h.connectorDeadline() + time.Second)
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	// This write deadline covers the refusals sent before the body is read. connectorMessage
+	// sets a later one. The net/http writer supports deadlines; in-memory writers may omit them.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.connectorDeadline() + connectorGrace))
 	// A refusal before the whole body is read closes the connection.
 	read := false
 	w.Header().Set("Connection", "close")
@@ -130,7 +128,7 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Del("Connection")
 	ctx := context.WithValue(r.Context(), connectorIdentityKey{}, identity)
 	ctx = context.WithValue(ctx, connectorReplyKey{}, w)
-	h.connectorMessage(w, r.WithContext(ctx), body, deadline)
+	h.connectorMessage(w, r.WithContext(ctx), body)
 }
 
 // connectorOrigin allows the hub's own origin and those of the assistants. Their servers call
@@ -290,9 +288,12 @@ func (b *bufferedResponse) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// connectorDeadline bounds every /mcp request. Each tool is one read transaction, so this is
+// connectorDeadline bounds every /mcp tool call. Each tool is one read transaction, so this is
 // only a backstop against a request the SDK would otherwise hold open.
 const defaultConnectorDeadline = 30 * time.Second
+
+// connectorGrace separates the tool, dispatch and write deadlines (connectorMessage).
+const connectorGrace = time.Second
 
 func (h *Hub) connectorDeadline() time.Duration {
 	if h.mcpDeadline == 0 {
@@ -337,9 +338,13 @@ func (m connectorRPC) valid() bool {
 
 // connectorMessage validates one complete, unambiguous request or notification before
 // dispatch. The same parsed method controls stream refusal and the tools/list rewrite. The
-// caller holds the grant's response slot and has set the write deadline, so both cover the
-// body read and every reply. The server's read timeout bounds the body read.
-func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []byte, deadline time.Time) {
+// caller holds the grant's response slot and has read the body within the server's read
+// timeout. The deadlines start here, so a slow upload takes nothing from the tool. The tool's
+// own deadline comes first, then the dispatch ends a grace later, so the tool can return its
+// error, and the write deadline another grace later, so the reply can be sent.
+func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []byte) {
+	dispatch := time.Now().Add(h.connectorDeadline() + connectorGrace)
+	_ = http.NewResponseController(w).SetWriteDeadline(dispatch.Add(connectorGrace))
 	var message connectorRPC
 	if err := jsonv2.Unmarshal(body, &message, jsonv2.RejectUnknownMembers(true)); err != nil || !message.valid() {
 		rpcError(w, http.StatusBadRequest, nil, -32600, "expected one JSON-RPC request or notification")
@@ -351,7 +356,7 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []by
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	ctx, cancel := context.WithDeadline(r.Context(), dispatch)
 	defer cancel()
 	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK, body: connectorBuffer{limit: connectorResponseLimit}}
 	h.mcpEndpoint.ServeHTTP(buffered, r.WithContext(ctx))
