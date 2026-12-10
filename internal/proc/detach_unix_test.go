@@ -93,9 +93,9 @@ func TestNoConsoleLeavesAUnixCommandAsItIs(t *testing.T) {
 
 func TestUnixSleepHelper(t *testing.T) {
 	if os.Getenv("IRIS_PROC_UNIX_SLEEP") == "1" {
-		// Keep a timer pending so the runtime leaves the child alive until it is signaled.
-		for {
-			time.Sleep(time.Hour)
-		}
+		// A pending timer keeps the runtime from treating the child as deadlocked until the
+		// test signals it. The bound ends a child whose test was interrupted before cleanup.
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
 	}
 }

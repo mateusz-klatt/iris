@@ -1306,8 +1306,10 @@ explicit claims, null-key claims and a committing checkout without a key still r
 same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
 own-session submodule refusal is lifted when the claim and commit are in the same submodule
 checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
-A refusal names the claim's worktree and its branch when known, explains the possible own-session
-case and gives the fence to release from the holding session before retrying. It is the strongest
+A refusal names a worktree and branch for the claim, explains the possible own-session case and
+gives the fence to release from the holding session before retrying. When the claim records no
+single checkout, the worktree named is the holding session's, which may not be where the path was
+claimed. It is the strongest
 check Iris has, and it is cooperative. The check response always includes `claim_auto_scope`
 (`repository` or `worktree`). When the only overlaps
 are exempt, `message` stays empty and `advisories` names each one by path, holder, worktree,
