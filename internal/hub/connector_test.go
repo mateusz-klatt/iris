@@ -38,7 +38,8 @@ func TestConnectorClientsAreTheOwnersOnly(t *testing.T) {
 	added := request(t, s, "POST", "/v1/connector/clients", map[string]any{"name": "ChatGPT", "redirect_uris": []string{"https://chatgpt.com/cb"}, "auth_method": "client_secret_post"}, 200)
 	client := added["client"].(map[string]any)
 	secret, _ := added["client_secret"].(string)
-	if len(secret) != 43 || client["auth_method"] != "client_secret_post" || client["name"] != "ChatGPT" {
+	// 384 random bits in unpadded base64url.
+	if len(secret) != 64 || client["auth_method"] != "client_secret_post" || client["name"] != "ChatGPT" {
 		t.Fatalf("unexpected registration %v", added)
 	}
 	listed := request(t, s, "GET", "/v1/connector/clients", nil, 200)["clients"].([]any)

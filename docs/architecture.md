@@ -1376,24 +1376,32 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`
 `ui_message_search`, `iris.send` adds `ui_messages`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
-do this either. The owner registers confidential clients. Their secrets are Argon2id records,
-verified outside the store lock and rechecked in the token transaction. Codes, access tokens,
-refresh tokens and pending requests are stored only as SHA-256 digests. A code and each refresh
-token are single use. A refresh token's successor never outlives it. Reusing either one revokes
+do this either. The owner registers confidential clients. Their secrets are 384 random bits that
+the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
+then rechecks the credential in the token transaction. A slow hash would let callers of the
+token endpoint fill the console's password work pool. The authorization endpoint stores nothing: it signs the request
+with HMAC-SHA256 under a key the hub makes at start, and the consent page sends the signed value
+back. A code and each refresh
+token are single use. A refresh token's successor never outlives it. Refresh replaces the
+access token immediately and retains its previous digest only for revocation until its
+original expiry. Reusing a code or a spent refresh token revokes
 the grant, and so does a retry with a refresh token whose response was lost. A refused code
 exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
 nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
 is simply unknown. A grant left with no live credential is deleted the next time a connector
 operation writes, so counts show only grants that can still act. Disabling an account, changing
 its password and an owner recovery revoke its grants in the transaction that ends its sessions.
-An owner console activation revokes every grant, and removing a client revokes its grants. A
-client's pending requests are bounded: a request over the bound is refused and never displaces
-a pending one. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+An owner console activation revokes every grant, and removing a client revokes its grants and
+refuses its signed requests. Approving or denying a signed request records its nonce until it
+expires, so it is decided once. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
 actions without credential material. A restored
 database cannot know which grants were revoked after its backup. So the first start that consumes
 a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
-refresh token and pending request. The registered clients remain. A copy started without a
-marker keeps its grants, and restore-check warns about them. Scopes limit what the hub returns.
+refresh token, replaced access-token digest, decided nonce and the request signing key.
+The registered clients remain. An unmarked copy keeps its grants under either host-token
+policy. Restore-check reports that production exposure before the scratch rehearsal revokes
+credentials. Scopes limit what the hub returns.
 They cannot limit what the assistant's model does with that data afterwards.
 
 The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
@@ -1415,8 +1423,15 @@ and text-free wake frames.
   revoke host tokens, merge repositories, or remove records with `iris admin forget`;
   a host token gets `forbidden`.
   Otherwise a host could mint itself more tokens or lock other hosts out.
-- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` and `Origin`
-  on every route, against DNS rebinding and cross-site requests from browsers. No CORS. The web
+- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
+  route and `Origin` on every route but one group, against DNS rebinding and cross-site requests
+  from browsers. No CORS. The exception is the remote connector's OAuth paths (`/mcp`, `/mcp/…`
+  and `/.well-known/…`), and only while `iris serve --connectors` is on (ADR 045). Assistants call
+  them server to server or by a top-level navigation from their own site. They keep the `Host`
+  check and the body cap, skip machine authentication, and share a rate window independent of
+  the console's anonymous window. Token and revocation refuse a console cookie and need
+  client credentials. The authorization endpoint signs a request that a signed-in person
+  must still approve through the console's same-origin consent API. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS
@@ -2044,7 +2059,10 @@ On `modernc.org/sqlite`, with real concurrency:
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
 - A connector token acts only as its approving console account, rechecked on each call. Its
-  scopes narrow the console matrix. Reusing a code or a spent refresh token revokes the grant.
+  scopes narrow the console matrix. Consent, exchange, refresh and connector calls require the
+  resource recorded at authorization to match the current public MCP URL. Reusing a code or a
+  spent refresh token revokes the grant. Revoking a replaced access token before its original
+  expiry revokes the whole grant.
   Disabling the account, changing its password, an owner recovery or activation, and consuming
   a restore marker each leave no connector grant of it usable (ADR 045).
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.

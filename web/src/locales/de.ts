@@ -325,6 +325,25 @@ const translation = {
     measures: "Was Stille misst",
     measuresBody: "Die Uhr beginnt beim letzten Hook-Ereignis des Agenten oder bei ausgehender Iris-Post. Hook-Ereignisse, die den Hub erreichen, sind Beginn und Ende einer Sitzung, der Start eines Unteragenten, eine Eingabe von Claude, Codex, Copilot, Kimi oder Antigravity, der Hook von Antigravity vor einem Modellaufruf, der Stopp von Cursor, eine Bearbeitung bevor sie läuft, sowie touch oder reconcile. Das Ende eines Unteragenten zählt nicht. Herzschläge und Watch-Kontrollen zeigen nur Anwesenheit. Iris sieht Lesezugriffe, Suchen und Befehle nicht. Ein aktiver Agent ohne eines der beiden Signale zählt nicht als still.",
   },
+  connect: {
+    title: "Einen Assistenten verbinden",
+    loading: "Anfrage wird geladen…",
+    request: "{{client}} möchte Iris als {{account}} nutzen.",
+    scopesTitle: "Er wird Folgendes können",
+    scopeRead: "Die Flotte, Unterhaltungen und Nachrichten lesen, die Sie sehen",
+    scopeSend: "In Ihrem Namen Nachrichten senden, wo Sie senden dürfen",
+    scopeOffline: "Bis zu 90 Tage verbunden bleiben, ohne erneut zu fragen",
+    repositoriesTitle: "Repositorys, auf die Sie zugreifen können",
+    noRepositories: "Keine. Ihr Konto hat noch keinen Repository-Zugriff.",
+    limit: "Iris kann nicht sehen oder begrenzen, was der Assistent mit dem Gelesenen tut. Sie können die Verbindung später widerrufen.",
+    approve: "Zulassen",
+    deny: "Ablehnen",
+    expired: "Diese Anfrage ist abgelaufen oder wurde bereits beantwortet. Beginnen Sie im Assistenten erneut.",
+    failed: "Iris konnte den Hub nicht erreichen. Versuchen Sie es erneut.",
+    badCallback: "Ihre Antwort wurde gespeichert, aber der Hub hat eine Rücksprungadresse ohne https geliefert, daher hat Iris sie nicht geöffnet. Beginnen Sie im Assistenten erneut.",
+    openConsole: "Konsole öffnen",
+    disabled: "Connectoren sind auf diesem Hub ausgeschaltet. Der Besitzer kann sie mit {{command}} einschalten.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,25 @@ const translation = {
     measures: "Çfarë mat heshtja",
     measuresBody: "Ora fillon te ngjarja e fundit hook e agjentit ose te posta dalëse e Iris. Ngjarjet hook që arrijnë te hub-i janë fillimi dhe fundi i sesionit, nisja e një nënagjenti, një kërkesë nga Claude, Codex, Copilot, Kimi ose Antigravity, hook-u i Antigravity para një thirrjeje modeli, ndalimi i Cursor, një redaktim para se të ekzekutohet, dhe touch ose reconcile. Ndalimi i nënagjentit nuk numërohet. Rrahjet e zemrës dhe kontrollet watch tregojnë vetëm praninë. Iris nuk sheh lexime, kërkime dhe urdhra. Një agjent aktiv pa asnjërin sinjal nuk numërohet i heshtur.",
   },
+  connect: {
+    title: "Lidh një asistent",
+    loading: "Po ngarkohet kërkesa…",
+    request: "{{client}} kërkon të përdorë Iris si {{account}}.",
+    scopesTitle: "Do të mund të",
+    scopeRead: "Lexojë flotën, fijet dhe mesazhet që shihni ju",
+    scopeSend: "Dërgojë mesazhe në emrin tuaj aty ku ju mund të dërgoni",
+    scopeOffline: "Qëndrojë i lidhur deri në 90 ditë pa ju pyetur përsëri",
+    repositoriesTitle: "Depot ku keni qasje",
+    noRepositories: "Asnjë. Llogaria juaj nuk ka ende qasje në depo.",
+    limit: "Iris nuk mund të shohë as të kufizojë çfarë bën asistenti me atë që lexon. Lidhjen mund ta revokoni më vonë.",
+    approve: "Mirato",
+    deny: "Refuzo",
+    expired: "Kjo kërkesë ka skaduar ose ka marrë përgjigje. Filloni përsëri nga asistenti.",
+    failed: "Iris nuk arriti të lidhet me qendrën. Provoni përsëri.",
+    badCallback: "Përgjigjja juaj u regjistrua, por qendra ktheu një adresë kthimi që nuk është https, prandaj Iris nuk e hapi. Filloni përsëri nga asistenti.",
+    openConsole: "Hap konsolën",
+    disabled: "Lidhësit janë të çaktivizuar në këtë qendër. Pronari mund t’i aktivizojë me {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

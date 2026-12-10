@@ -325,6 +325,25 @@ const translation = {
     measures: "Kimya hupima nini",
     measuresBody: "Saa huanza kwenye tukio la hivi karibuni la hook la wakala au barua ya Iris iliyotumwa. Matukio ya hook yanayofika kwenye kitovu ni kuanza na kuisha kwa kipindi, kuanza kwa wakala mdogo, ombi kutoka Claude, Codex, Copilot, Kimi au Antigravity, hook ya Antigravity kabla ya mwito wa modeli, kusimama kwa Cursor, uhariri kabla haujatekelezwa, na touch au reconcile. Kusimama kwa wakala mdogo hakuhesabiwi. Mapigo ya moyo na ukaguzi wa watch huonyesha uwepo tu. Iris haoni usomaji, utafutaji na amri. Wakala anayefanya kazi bila ishara yoyote haihesabiwi kimya.",
   },
+  connect: {
+    title: "Unganisha msaidizi",
+    loading: "Inapakia ombi…",
+    request: "{{client}} inaomba kutumia Iris kama {{account}}.",
+    scopesTitle: "Itaweza",
+    scopeRead: "Kusoma kundi, mazungumzo na ujumbe unaoweza kuona",
+    scopeSend: "Kutuma ujumbe kwa niaba yako pale unapoweza kutuma",
+    scopeOffline: "Kubaki imeunganishwa hadi siku 90 bila kukuuliza tena",
+    repositoriesTitle: "Hazina unazoweza kufikia",
+    noRepositories: "Hakuna. Akaunti yako bado haina ufikiaji wa hazina.",
+    limit: "Iris haiwezi kuona wala kuzuia kile msaidizi anachofanya na anachosoma. Unaweza kubatilisha muunganisho baadaye.",
+    approve: "Idhinisha",
+    deny: "Kataa",
+    expired: "Ombi hili limeisha muda au tayari limejibiwa. Anza tena kutoka kwa msaidizi.",
+    failed: "Iris haikuweza kufikia kitovu. Jaribu tena.",
+    badCallback: "Jibu lako limerekodiwa, lakini kitovu kilirudisha anwani ya kurudi ambayo si https, kwa hiyo Iris haikuifungua. Anza tena kutoka kwa msaidizi.",
+    openConsole: "Fungua dashibodi",
+    disabled: "Viunganishi vimezimwa kwenye kitovu hiki. Mmiliki anaweza kuviwasha kwa {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,25 @@ const translation = {
     measures: "Ce que le silence mesure",
     measuresBody: "L'horloge part du dernier événement de hook de l'agent ou d'un message Iris qu'il a envoyé. Les événements de hook qui atteignent le hub sont le début et la fin de session, le démarrage d'un sous-agent, une invite de Claude, Codex, Copilot, Kimi ou Antigravity, le hook d'Antigravity avant un appel au modèle, l'arrêt de Cursor, une modification avant son exécution, et touch ou reconcile. L'arrêt d'un sous-agent ne compte pas. Les battements de cœur et les contrôles watch ne montrent que la présence. Iris ne voit pas les lectures, les recherches ni les commandes. Un agent actif sans aucun de ces deux signaux n'est pas compté comme silencieux.",
   },
+  connect: {
+    title: "Connecter un assistant",
+    loading: "Chargement de la demande…",
+    request: "{{client}} demande à utiliser Iris en tant que {{account}}.",
+    scopesTitle: "Il pourra",
+    scopeRead: "Lire la flotte, les fils et les messages que vous voyez",
+    scopeSend: "Envoyer des messages en votre nom là où vous pouvez envoyer",
+    scopeOffline: "Rester connecté jusqu’à 90 jours sans vous redemander",
+    repositoriesTitle: "Dépôts auxquels vous avez accès",
+    noRepositories: "Aucun. Votre compte n’a encore accès à aucun dépôt.",
+    limit: "Iris ne peut ni voir ni limiter ce que l’assistant fait de ce qu’il lit. Vous pourrez révoquer la connexion plus tard.",
+    approve: "Approuver",
+    deny: "Refuser",
+    expired: "Cette demande a expiré ou a déjà reçu une réponse. Recommencez depuis l’assistant.",
+    failed: "Iris n’a pas pu joindre le hub. Réessayez.",
+    badCallback: "Votre réponse a été enregistrée, mais le hub a renvoyé une adresse de retour qui n’est pas en https, donc Iris ne l’a pas ouverte. Recommencez depuis l’assistant.",
+    openConsole: "Ouvrir la console",
+    disabled: "Les connecteurs sont désactivés sur ce hub. Son propriétaire peut les activer avec {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,25 @@ const translation = {
     measures: "Hva stillhet måler",
     measuresBody: "Klokken starter ved agentens siste hook-hendelse eller utgående Iris-post. Hook-hendelser som når huben er start og slutt på økten, en underagent som starter, en ledetekst fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys hook før et modellkall, Cursors stopp, en redigering før den kjører, og touch eller reconcile. At en underagent stopper teller ikke. Hjerteslag og watch-sjekker viser bare tilstedeværelse. Iris ser ikke lesing, søk og kommandoer. En aktiv agent uten noen av signalene regnes ikke som stille.",
   },
+  connect: {
+    title: "Koble til en assistent",
+    loading: "Laster forespørselen…",
+    request: "{{client}} ber om å bruke Iris som {{account}}.",
+    scopesTitle: "Den vil kunne",
+    scopeRead: "Lese flåten, tråder og meldinger du kan se",
+    scopeSend: "Sende meldinger som deg der du kan sende",
+    scopeOffline: "Forbli tilkoblet i opptil 90 dager uten å spørre igjen",
+    repositoriesTitle: "Repositorier du har tilgang til",
+    noRepositories: "Ingen. Kontoen din har ennå ikke tilgang til noen repositorier.",
+    limit: "Iris kan ikke se eller begrense hva assistenten gjør med det den leser. Du kan trekke tilbake tilkoblingen senere.",
+    approve: "Godkjenn",
+    deny: "Avslå",
+    expired: "Denne forespørselen er utløpt eller allerede besvart. Start på nytt fra assistenten.",
+    failed: "Iris kunne ikke nå huben. Prøv igjen.",
+    badCallback: "Svaret ditt er registrert, men huben returnerte en returadresse som ikke er https, så Iris åpnet den ikke. Start på nytt fra assistenten.",
+    openConsole: "Åpne konsollen",
+    disabled: "Koblinger er slått av på denne huben. Eieren kan slå dem på med {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,25 @@ const translation = {
     measures: "安靜量的是什麼",
     measuresBody: "計時從代理最近的鉤子事件或寄出的 Iris 郵件開始。到達樞紐的鉤子事件包括工作階段開始和結束、子代理啟動、來自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、模型呼叫前 Antigravity 的鉤子、Cursor 的停止、執行前的編輯，以及 touch 或 reconcile。子代理停止不算。心跳和 watch 簽到只表示在場。Iris 看不到讀取、搜尋和命令。沒有任何一種訊號的活躍代理不算安靜。",
   },
+  connect: {
+    title: "連接助理",
+    loading: "正在載入請求…",
+    request: "{{client}} 要求以 {{account}} 的身分使用 Iris。",
+    scopesTitle: "它將能夠",
+    scopeRead: "讀取您能看到的機群、討論串與訊息",
+    scopeSend: "在您可以傳送的地方以您的名義傳送訊息",
+    scopeOffline: "最多保持連線 90 天，期間不再詢問",
+    repositoriesTitle: "您可以存取的儲存庫",
+    noRepositories: "無。您的帳戶尚未取得任何儲存庫存取權。",
+    limit: "Iris 無法看到或限制助理如何處理它讀到的內容。您之後可以撤銷這個連線。",
+    approve: "核准",
+    deny: "拒絕",
+    expired: "此請求已過期或已回覆。請從助理重新開始。",
+    failed: "Iris 無法連上中樞。請再試一次。",
+    badCallback: "已記錄你的回覆，但中樞傳回的返回位址不是 https，因此 Iris 沒有開啟它。請從助理重新開始。",
+    openConsole: "開啟主控台",
+    disabled: "此中樞已關閉連接器。擁有者可以使用 {{command}} 開啟。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

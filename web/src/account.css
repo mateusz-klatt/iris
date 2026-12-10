@@ -16,3 +16,20 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.iris-connect {
+  width: min(calc(100% - 2rem), 34rem);
+  margin: clamp(1rem, 5vw, 4rem) auto;
+  overflow-wrap: anywhere;
+}
+
+.iris-connect h1 {
+  margin-top: 0;
+}
+
+.iris-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}

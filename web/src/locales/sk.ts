@@ -325,6 +325,25 @@ const translation = {
     measures: "Čo ticho meria",
     measuresBody: "Hodiny začínajú poslednou udalosťou háku agenta alebo odoslanou poštou Iris. Udalosti háku, ktoré dorazia do hubu, sú začiatok a koniec relácie, štart podagenta, výzva od Claude, Codexu, Copilotu, Kimi alebo Antigravity, hák Antigravity pred volaním modelu, stop Cursora, úprava pred spustením a touch alebo reconcile. Zastavenie podagenta sa nepočíta. Heartbeaty a kontroly watch ukazujú len prítomnosť. Iris nevidí čítanie, hľadanie a príkazy. Aktívny agent bez žiadneho z týchto signálov sa nepočíta ako tichý.",
   },
+  connect: {
+    title: "Pripojiť asistenta",
+    loading: "Načítava sa požiadavka…",
+    request: "{{client}} žiada o používanie Iris ako {{account}}.",
+    scopesTitle: "Bude môcť",
+    scopeRead: "Čítať flotilu, vlákna a správy, ktoré vidíte",
+    scopeSend: "Posielať správy vaším menom tam, kam môžete posielať",
+    scopeOffline: "Zostať pripojený až 90 dní bez opätovného pýtania",
+    repositoriesTitle: "Repozitáre, ku ktorým máte prístup",
+    noRepositories: "Žiadne. Váš účet zatiaľ nemá prístup k repozitárom.",
+    limit: "Iris nevidí ani neobmedzuje, čo asistent urobí s tým, čo prečíta. Pripojenie môžete neskôr odvolať.",
+    approve: "Schváliť",
+    deny: "Zamietnuť",
+    expired: "Platnosť požiadavky vypršala alebo už bola zodpovedaná. Začnite znova v asistentovi.",
+    failed: "Iris sa nepodarilo spojiť s hubom. Skúste to znova.",
+    badCallback: "Vaša odpoveď bola zaznamenaná, ale hub vrátil návratovú adresu, ktorá nie je https, preto ju Iris neotvoril. Začnite znova v asistentovi.",
+    openConsole: "Otvoriť konzolu",
+    disabled: "Konektory sú na tomto hube vypnuté. Vlastník ich môže zapnúť pomocou {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

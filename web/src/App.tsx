@@ -33,6 +33,7 @@ import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
 import {
   canonicalRouteHash,
+  connectRequestFromHash,
   messageTargetToHash,
   resolveConsoleHash,
   routeToHash,
@@ -63,6 +64,7 @@ import {
 import { clearUiLocale, isSupportedLocale } from "./preferences";
 import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProfile, type AccountSession } from "./accountApi";
 import Login from "./Login";
+import Connect from "./Connect";
 import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
@@ -383,6 +385,12 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const [session, setSession] = useState<AccountSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  // A connector consent link is read once. The page keeps the request in memory and removes
+  // it from the address bar, so it is not in history or a copied link (ADR 045).
+  const [connectRequest, setConnectRequest] = useState(() => connectRequestFromHash(window.location.hash));
+  useEffect(() => {
+    if (connectRequest !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  }, [connectRequest]);
   const sessionGeneration = useRef(0);
   const signedOut = useCallback((changed = false) => {
     sessionGeneration.current++;
@@ -423,6 +431,9 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const endSession = useCallback((changed?: boolean) => {
     if (currentGeneration === sessionGeneration.current) signedOut(changed);
   }, [currentGeneration, signedOut]);
+  if (session !== null && connectRequest !== null) {
+    return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
+  }
   if (session !== null) {
     return <Console key={session.account.id} connect={connect} refreshGap={refreshGap} session={session} onSession={updateSession} onSignedOut={endSession} />;
   }

@@ -325,6 +325,25 @@ const translation = {
     measures: "Sessizliğin ölçtüğü",
     measuresBody: "Saat, aracının son kanca olayında veya gönderdiği Iris postasında başlar. Merkeze ulaşan kanca olayları oturumun başlaması ve bitmesi, bir alt aracının başlaması, Claude, Codex, Copilot, Kimi veya Antigravity'den bir istem, model çağrısından önce Antigravity'nin kancası, Cursor'un durması, çalışmadan önce bir düzenleme ve touch veya reconcile'dır. Bir alt aracının durması sayılmaz. Kalp atışları ve watch yoklamaları yalnızca varlığı gösterir. Iris okumaları, aramaları ve komutları görmez. İki sinyalden hiçbiri olmayan etkin bir aracı sessiz sayılmaz.",
   },
+  connect: {
+    title: "Bir asistan bağlayın",
+    loading: "İstek yükleniyor…",
+    request: "{{client}}, Iris’i {{account}} olarak kullanmak istiyor.",
+    scopesTitle: "Şunları yapabilecek",
+    scopeRead: "Görebildiğiniz filoyu, konuları ve mesajları okumak",
+    scopeSend: "Gönderebildiğiniz yerlerde sizin adınıza mesaj göndermek",
+    scopeOffline: "Yeniden sormadan 90 güne kadar bağlı kalmak",
+    repositoriesTitle: "Erişebildiğiniz depolar",
+    noRepositories: "Yok. Hesabınızın henüz depo erişimi yok.",
+    limit: "Iris, asistanın okuduklarıyla ne yaptığını göremez ve sınırlayamaz. Bağlantıyı daha sonra iptal edebilirsiniz.",
+    approve: "Onayla",
+    deny: "Reddet",
+    expired: "Bu isteğin süresi doldu veya zaten yanıtlandı. Asistandan yeniden başlayın.",
+    failed: "Iris merkeze ulaşamadı. Yeniden deneyin.",
+    badCallback: "Yanıtınız kaydedildi, ancak merkez https olmayan bir dönüş adresi döndürdü, bu yüzden Iris onu açmadı. Asistandan yeniden başlayın.",
+    openConsole: "Konsolu aç",
+    disabled: "Bu merkezde bağlayıcılar kapalı. Sahibi bunları {{command}} ile açabilir.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

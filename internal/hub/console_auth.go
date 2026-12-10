@@ -222,7 +222,7 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		if err != nil {
 			writeError(w, err)
 		} else {
-			writeJSON(w, map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token)})
+			writeJSON(w, map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token), "connectors": h.connectors})
 		}
 	case "POST /v1/ui/password":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
@@ -240,6 +240,12 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		} else {
 			writeJSON(w, map[string]any{"accounts": accounts})
 		}
+	case "POST /v1/ui/connector/request":
+		h.connectorConsent(w, r, p, "request")
+	case "POST /v1/ui/connector/approve":
+		h.connectorConsent(w, r, p, "approve")
+	case "POST /v1/ui/connector/deny":
+		h.connectorConsent(w, r, p, "deny")
 	case "GET /v1/ui/watch":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
 		if err != nil {

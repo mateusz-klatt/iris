@@ -325,6 +325,25 @@ const translation = {
     measures: "Hvað þögn mælir",
     measuresBody: "Klukkan byrjar við síðasta hook-atvik umboðsmannsins eða útsendan Iris-póst. Hook-atvik sem ná til miðstöðvarinnar eru upphaf og endir lotu, ræsing undirumboðsmanns, kvaðning frá Claude, Codex, Copilot, Kimi eða Antigravity, hook Antigravity fyrir kall á líkan, stopp Cursor, breyting áður en hún keyrir, og touch eða reconcile. Stöðvun undirumboðsmanns telur ekki. Hjartsláttur og watch-athuganir sýna aðeins viðveru. Iris sér ekki lestur, leit né skipanir. Virkur umboðsmaður án hvors merkisins sem er telst ekki þögull.",
   },
+  connect: {
+    title: "Tengja aðstoðarmann",
+    loading: "Hleð beiðninni…",
+    request: "{{client}} biður um að nota Iris sem {{account}}.",
+    scopesTitle: "Hann mun geta",
+    scopeRead: "Lesið flotann, þræði og skilaboð sem þú sérð",
+    scopeSend: "Sent skilaboð fyrir þína hönd þar sem þú mátt senda",
+    scopeOffline: "Haldist tengdur í allt að 90 daga án þess að spyrja aftur",
+    repositoriesTitle: "Gagnasöfn sem þú hefur aðgang að",
+    noRepositories: "Engin. Aðgangurinn þinn hefur enn engan aðgang að gagnasöfnum.",
+    limit: "Iris getur hvorki séð né takmarkað hvað aðstoðarmaðurinn gerir við það sem hann les. Þú getur afturkallað tenginguna síðar.",
+    approve: "Samþykkja",
+    deny: "Hafna",
+    expired: "Þessi beiðni er útrunnin eða þegar svarað. Byrjaðu aftur í aðstoðarmanninum.",
+    failed: "Iris náði ekki sambandi við miðstöðina. Reyndu aftur.",
+    badCallback: "Svarið þitt var skráð, en miðstöðin skilaði vefslóð til baka sem er ekki https, svo Iris opnaði hana ekki. Byrjaðu aftur í aðstoðarmanninum.",
+    openConsole: "Opna stjórnborðið",
+    disabled: "Slökkt er á tengjum í þessari miðstöð. Eigandinn getur kveikt á þeim með {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

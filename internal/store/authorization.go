@@ -11,6 +11,8 @@ type Principal struct {
 	Kind             PrincipalKind
 	SessionDigest    []byte
 	CredentialDigest []byte
+	// ConnectorResource is the transport's configured MCP resource.
+	ConnectorResource string
 }
 
 type PrincipalKind string

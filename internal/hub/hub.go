@@ -56,6 +56,7 @@ type Hub struct {
 	usedMu        sync.Mutex
 	used          map[string]bool
 	publicURL     *url.URL
+	connectors    bool
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store
@@ -104,20 +105,25 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	} {
 		h.mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) { h.api(w, r, operation) })
 	}
-	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if h.ui != nil && !strings.HasPrefix(r.URL.Path, "/v1/") {
-			h.ui.ServeHTTP(w, r)
-			return
-		}
-		writeError(w, &store.Error{Code: "not_found", Message: "unknown API route"})
-	})
+	h.mux.HandleFunc("/", h.unknownRoute)
 	h.tokenRoutes()
 	h.connectorRoutes()
+	h.connectorOAuthRoutes()
 	h.ownerAccountsRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)
 	return h
 }
+
+// unknownRoute answers a path no route claims: the console's static files outside /v1/.
+func (h *Hub) unknownRoute(w http.ResponseWriter, r *http.Request) {
+	if h.ui != nil && !strings.HasPrefix(r.URL.Path, "/v1/") {
+		h.ui.ServeHTTP(w, r)
+		return
+	}
+	writeError(w, &store.Error{Code: "not_found", Message: "unknown API route"})
+}
+
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -125,13 +131,37 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, "Host is not allowed")
 		return
 	}
-	p := h.authenticate(r)
-	h.logPrincipal(r, p)
-	if p.name == "" {
-		if !h.anonymousRate(w) {
+	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
+	// them in a Referer (ADR 045).
+	connector := h.connectorPath(r.URL.Path)
+	// refuse answers what the hub refuses before routing. OAuth clients parse the RFC 6749 5.2
+	// shape, so the connector's paths answer in it.
+	refuse := func(w http.ResponseWriter, err *store.Error) { writeError(w, err) }
+	if connector {
+		refuse = writeOAuthRefusal
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if hasControl(r.URL.Path) {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "the path contains a control character")
 			return
 		}
-	} else if !h.tokenRate(w, p) {
+	}
+	var p principal
+	retry := 0
+	if connector {
+		retry = h.sharedRate("oauth")
+	} else {
+		p = h.authenticate(r)
+		h.logPrincipal(r, p)
+		if p.name == "" {
+			retry = h.sharedRate("anonymous")
+		} else {
+			retry = h.tokenRate(p)
+		}
+	}
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		refuse(w, rateLimitedError())
 		return
 	}
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
@@ -148,7 +178,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = 64 << 10
 	}
 	if r.ContentLength > limit {
-		writeError(w, requestBodyTooLarge("request body exceeds limit"))
+		refuse(w, requestBodyTooLarge("request body exceeds limit"))
 		return
 	}
 	if r.Body != nil {
@@ -156,15 +186,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var large *http.MaxBytesError
 			if errors.As(err, &large) {
-				writeError(w, requestBodyTooLarge("invalid or oversized request body"))
+				refuse(w, requestBodyTooLarge("invalid or oversized request body"))
 				return
 			}
-			writeError(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
+			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
+	// The connector's OAuth routes are called server to server and by top-level navigation from
+	// the assistant's site, so they skip the same-origin check. They never accept a console
+	// cookie, and the console's own consent routes under /v1/ui/ keep the check.
+	if origin := r.Header.Get("Origin"); origin != "" && !connector {
 		u, err := url.Parse(origin)
 		scheme := "http"
 		if r.TLS != nil || (h.publicURL != nil && r.Host == h.publicURL.Host) {
@@ -175,7 +208,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.serveConsole(w, r) {
+	if !connector && h.serveConsole(w, r) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/watch" && !h.authorized(r) {
@@ -371,8 +404,30 @@ func writeError(w http.ResponseWriter, err error) {
 	if !errors.As(err, &domain) {
 		domain = &store.Error{Code: "bad_request", Message: "hub operation failed", Details: map[string]any{}}
 	}
+	if domain.Details == nil {
+		domain.Details = map[string]any{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(errorStatus(domain.Code))
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": domain})
+}
+
+// writeOAuthRefusal answers a refusal the hub makes before routing a connector path, in the
+// RFC 6749 5.2 shape with the hub's own status. RFC 6749 has no code for a quota, so a 429
+// carries temporarily_unavailable and its Retry-After. Every other refusal here concerns the
+// request itself and is invalid_request.
+func writeOAuthRefusal(w http.ResponseWriter, domain *store.Error) {
+	code := "invalid_request"
+	if domain.Code == "rate_limited" {
+		code = "temporarily_unavailable"
+	}
+	oauthError(w, errorStatus(domain.Code), code, domain.Message)
+}
+
+// errorStatus is the HTTP status of a domain error code.
+func errorStatus(code string) int {
 	status := http.StatusBadRequest
-	switch domain.Code {
+	switch code {
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "forbidden":
@@ -386,12 +441,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case "too_large":
 		status = http.StatusRequestEntityTooLarge
 	}
-	if domain.Details == nil {
-		domain.Details = map[string]any{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": domain})
+	return status
 }
 func (h *Hub) wakeTicket(w http.ResponseWriter, r *http.Request) {
 	req, err := decode(w, r)
@@ -560,8 +610,11 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 			waiting = saved["pending"].(int) > 0
 		}
 	}
-	if ticketKey != "" && !h.tokenRate(w, p) {
-		return
+	if ticketKey != "" {
+		if retry := h.tokenRate(p); retry > 0 {
+			rateLimited(w, retry)
+			return
+		}
 	}
 	if !h.reserveSocket(w, p) {
 		return

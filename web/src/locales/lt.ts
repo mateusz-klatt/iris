@@ -325,6 +325,25 @@ const translation = {
     measures: "Ką matuoja tyla",
     measuresBody: "Laikrodis prasideda nuo vėliausio agento hook įvykio arba išsiųsto Iris laiško. Hook įvykiai, kurie pasiekia hub, yra seanso pradžia ir pabaiga, subagento paleidimas, raginimas iš Claude, Codex, Copilot, Kimi ar Antigravity, Antigravity hook prieš modelio iškvietą, Cursor stop, redagavimas prieš jo vykdymą ir touch arba reconcile. Subagento sustojimas neskaičiuojamas. Širdies dūžiai ir watch patikros rodo tik buvimą. Iris nemato skaitymų, paieškų ir komandų. Aktyvus agentas be nė vieno signalo neskaičiuojamas tyliu.",
   },
+  connect: {
+    title: "Prijungti asistentą",
+    loading: "Įkeliama užklausa…",
+    request: "{{client}} prašo naudoti Iris kaip {{account}}.",
+    scopesTitle: "Jis galės",
+    scopeRead: "Skaityti laivyną, gijas ir žinutes, kurias matote",
+    scopeSend: "Siųsti žinutes jūsų vardu ten, kur galite siųsti",
+    scopeOffline: "Likti prijungtas iki 90 dienų neklausdamas dar kartą",
+    repositoriesTitle: "Saugyklos, kurias galite pasiekti",
+    noRepositories: "Nėra. Jūsų paskyra dar neturi prieigos prie saugyklų.",
+    limit: "Iris negali matyti ar riboti, ką asistentas daro su tuo, ką perskaito. Ryšį galėsite atšaukti vėliau.",
+    approve: "Patvirtinti",
+    deny: "Atmesti",
+    expired: "Ši užklausa nebegalioja arba į ją jau atsakyta. Pradėkite iš naujo asistente.",
+    failed: "Iris nepavyko pasiekti centro. Bandykite dar kartą.",
+    badCallback: "Jūsų atsakymas įrašytas, bet centras grąžino grįžimo adresą, kuris nėra https, todėl Iris jo neatidarė. Pradėkite iš naujo asistente.",
+    openConsole: "Atverti konsolę",
+    disabled: "Šiame centre jungtys išjungtos. Savininkas gali jas įjungti komanda {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

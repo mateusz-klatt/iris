@@ -325,6 +325,25 @@ const translation = {
     measures: "Wat stilte meet",
     measuresBody: "De klok begint bij de laatste hook-gebeurtenis van de agent of bij uitgaande Iris-post. Hook-gebeurtenissen die de hub bereiken zijn het begin en einde van een sessie, een subagent die start, een prompt van Claude, Codex, Copilot, Kimi of Antigravity, de hook van Antigravity vóór een modelaanroep, de stop van Cursor, een bewerking voordat die draait, en touch of reconcile. Het stoppen van een subagent telt niet. Hartslagen en watch-controles tonen alleen aanwezigheid. Iris ziet lezen, zoeken en opdrachten niet. Een actieve agent zonder een van beide signalen telt niet als stil.",
   },
+  connect: {
+    title: "Een assistent verbinden",
+    loading: "Verzoek laden…",
+    request: "{{client}} vraagt om Iris te gebruiken als {{account}}.",
+    scopesTitle: "Hij kan dan",
+    scopeRead: "De vloot, threads en berichten lezen die u ziet",
+    scopeSend: "Berichten namens u versturen waar u mag versturen",
+    scopeOffline: "Tot 90 dagen verbonden blijven zonder opnieuw te vragen",
+    repositoriesTitle: "Repository’s waar u toegang toe hebt",
+    noRepositories: "Geen. Uw account heeft nog geen toegang tot repository’s.",
+    limit: "Iris kan niet zien of beperken wat de assistent doet met wat hij leest. U kunt de verbinding later intrekken.",
+    approve: "Goedkeuren",
+    deny: "Weigeren",
+    expired: "Dit verzoek is verlopen of al beantwoord. Begin opnieuw vanuit de assistent.",
+    failed: "Iris kon de hub niet bereiken. Probeer het opnieuw.",
+    badCallback: "Uw antwoord is vastgelegd, maar de hub gaf een terugkeeradres terug dat geen https is, dus Iris heeft het niet geopend. Begin opnieuw vanuit de assistent.",
+    openConsole: "Console openen",
+    disabled: "Connectors staan uit op deze hub. De eigenaar kan ze aanzetten met {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;
