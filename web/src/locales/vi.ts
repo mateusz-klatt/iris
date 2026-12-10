@@ -340,6 +340,7 @@ const translation = {
     deny: "Từ chối",
     expired: "Yêu cầu này đã hết hạn hoặc đã được trả lời. Hãy bắt đầu lại từ trợ lý.",
     failed: "Iris không thể kết nối tới hub. Hãy thử lại.",
+    badCallback: "Câu trả lời của bạn đã được ghi lại, nhưng hub trả về một địa chỉ quay lại không phải https, nên Iris không mở nó. Hãy bắt đầu lại từ trợ lý.",
     openConsole: "Mở bảng điều khiển",
     disabled: "Trình kết nối đang tắt trên hub này. Chủ sở hữu có thể bật bằng {{command}}.",
   },

@@ -135,7 +135,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
 	// them in a Referer (ADR 045).
 	connector := h.connectorPath(r.URL.Path)
+	// refuse answers what the hub refuses before routing. OAuth clients parse the RFC 6749 5.2
+	// shape, so the connector's paths answer in it.
+	refuse := func(w http.ResponseWriter, err *store.Error) { writeError(w, err) }
 	if connector {
+		refuse = writeOAuthRefusal
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if hasControl(r.URL.Path) {
@@ -145,11 +149,15 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p := h.authenticate(r)
 	h.logPrincipal(r, p)
+	retry := 0
 	if p.name == "" {
-		if !h.anonymousRate(w) {
-			return
-		}
-	} else if !h.tokenRate(w, p) {
+		retry = h.anonymousRate()
+	} else {
+		retry = h.tokenRate(p)
+	}
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		refuse(w, rateLimitedError())
 		return
 	}
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
@@ -166,7 +174,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = 64 << 10
 	}
 	if r.ContentLength > limit {
-		writeError(w, requestBodyTooLarge("request body exceeds limit"))
+		refuse(w, requestBodyTooLarge("request body exceeds limit"))
 		return
 	}
 	if r.Body != nil {
@@ -174,10 +182,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var large *http.MaxBytesError
 			if errors.As(err, &large) {
-				writeError(w, requestBodyTooLarge("invalid or oversized request body"))
+				refuse(w, requestBodyTooLarge("invalid or oversized request body"))
 				return
 			}
-			writeError(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
+			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -400,6 +408,18 @@ func writeError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": domain})
 }
 
+// writeOAuthRefusal answers a refusal the hub makes before routing a connector path, in the
+// RFC 6749 5.2 shape with the hub's own status. RFC 6749 has no code for a quota, so a 429
+// carries temporarily_unavailable and its Retry-After. Every other refusal here concerns the
+// request itself and is invalid_request.
+func writeOAuthRefusal(w http.ResponseWriter, domain *store.Error) {
+	code := "invalid_request"
+	if domain.Code == "rate_limited" {
+		code = "temporarily_unavailable"
+	}
+	oauthError(w, errorStatus(domain.Code), code, domain.Message)
+}
+
 // errorStatus is the HTTP status of a domain error code.
 func errorStatus(code string) int {
 	status := http.StatusBadRequest
@@ -586,8 +606,11 @@ func (h *Hub) watch(w http.ResponseWriter, r *http.Request) {
 			waiting = saved["pending"].(int) > 0
 		}
 	}
-	if ticketKey != "" && !h.tokenRate(w, p) {
-		return
+	if ticketKey != "" {
+		if retry := h.tokenRate(p); retry > 0 {
+			rateLimited(w, retry)
+			return
+		}
 	}
 	if !h.reserveSocket(w, p) {
 		return

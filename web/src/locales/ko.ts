@@ -340,6 +340,7 @@ const translation = {
     deny: "거부",
     expired: "이 요청은 만료되었거나 이미 응답되었습니다. 어시스턴트에서 다시 시작하세요.",
     failed: "Iris가 허브에 연결하지 못했습니다. 다시 시도하세요.",
+    badCallback: "응답은 기록되었지만 허브가 https가 아닌 반환 주소를 보내서 Iris가 열지 않았습니다. 어시스턴트에서 다시 시작하세요.",
     openConsole: "콘솔 열기",
     disabled: "이 허브에서는 커넥터가 꺼져 있습니다. 소유자가 {{command}}(으)로 켤 수 있습니다.",
   },

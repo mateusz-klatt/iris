@@ -64,11 +64,18 @@ The hub is both the authorization server and the protected resource.
 - **Discovery:**
   - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
   - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
-  - Both also answer at their root forms, `/mcp/.well-known/…` and `/.well-known/…` without a
-    suffix.
+  - Both also answer with the well-known segment appended to the issuer,
+    `/mcp/.well-known/…`.
+  - The protected resource metadata also answers at the root, `/.well-known/oauth-protected-resource`.
+    The MCP authorization specification names it as the fallback for a client whose `401` carried no
+    `resource_metadata`.
+  - The authorization server metadata has no root form. RFC 8414 3.3 requires the issuer to equal
+    the one the metadata URL was built from, and the root form would build it from the bare origin.
   - OpenID discovery returns `404`.
   - `iris.send` is not in `scopes_supported` until a tool uses it, and a request without a scope
-    gets `iris.read offline_access` (RFC 6749 3.3).
+    gets `iris.read offline_access` (RFC 6749 3.3). Until slice 4 ships, an authorization request
+    that names `iris.send` is refused with `invalid_scope`. A grant made earlier would otherwise
+    gain the right to send on the day the tool ships, without a new consent.
 - **401 challenge:** a `401` from `/mcp` carries
   `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
   returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
@@ -85,13 +92,17 @@ The hub is both the authorization server and the protected resource.
   is the one registered: today `https://claude.ai/api/mcp/auth_callback` and the ChatGPT
   connector callback it displays.
 - **Tokens:** everything is opaque and random, and only SHA-256 digests are stored, like
-  host tokens. Client secrets are stored as Argon2id hashes, like console passwords.
+  host tokens. Client secrets are too. A secret is 384 random bits that the hub generates, so it
+  cannot be guessed and a slow hash protects nothing. Argon2id would only let anyone who can reach
+  `/mcp/token` fill the console's password work pool and lock people out of signing in. The digest
+  is compared in constant time. An unknown client ID costs the same lookup and comparison as a
+  known one.
 
   | Item | Lifetime | Rule |
   |---|---|---|
   | Access token | 15 minutes | — |
   | Authorization code | 2 minutes | single use |
-  | Pending request | 5 minutes | — |
+  | Signed authorization request | 5 minutes | decided once |
   | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
 
   A grant holds one access token at a time: a refresh replaces it, so the previous one stops
@@ -119,22 +130,33 @@ The hub is both the authorization server and the protected resource.
   rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
   `Referrer-Policy: no-referrer`. Query strings on these paths are never logged, and a path
-  with control characters is refused before routing.
+  with control characters is refused before routing. What the hub refuses before routing these
+  paths is answered in the RFC 6749 5.2 JSON shape:
+  - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
+    has no code for it;
+  - an oversized or unreadable body is `413` or `400` with `invalid_request`.
 
 ### Login and consent
 
 1. `GET /mcp/authorize` checks the client and the exact redirect URI first. If either is
    wrong, it returns `400` and never redirects.
 2. Every other error redirects to the callback with `error`, `state` and `iss`.
-3. A valid request is stored as pending. Each client holds at most 32 pending requests.
-   Expired ones are purged first. A request over the bound is refused with
-   `temporarily_unavailable` and never displaces a pending one, so a flood cannot push out
-   the request a person is approving. The bound cannot stop a flood from blocking new
-   authorizations for that client for up to five minutes, the lifetime of a pending request.
-   Slice 2 adds a per-source rate limit on `/mcp/authorize` to narrow that. The hub then
-   redirects to the console at
-   `/#/connect?request=<opaque>`. The value travels in the fragment, so it never reaches a
-   server log.
+3. A valid request is not stored. The authorization endpoint is open to anyone, and behind
+   the proxy every request arrives from loopback, so no per-source limit could bound what it
+   stores. Instead the hub encodes the request with the following fields and an HMAC-SHA256
+   under a 32-byte key of its own:
+   - the client ID and redirect URI;
+   - the code challenge, scopes, resource and state;
+   - an expiry five minutes ahead;
+   - a random 128-bit nonce.
+
+   The hub then redirects to the console at `/#/connect?request=<value>`. The value travels in
+   the fragment, so it never reaches a server log. `GET` and `HEAD` on the endpoint write nothing.
+   The key is made with Go's `crypto/rand` when the hub starts without one. It lives in the
+   database, is never logged, and a restore forgets it, so the next start makes a new one.
+   The consent API checks the MAC in constant time, then the expiry. It also looks the client and
+   its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
+   record the nonce until the value expires, so one value is decided once.
 4. The console shows its normal login if needed, then a consent screen: the client name,
    the account, the scopes, and the repositories the account can reach.
 5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
@@ -148,14 +170,16 @@ A new migration adds these tables, all keyed by digest:
 
 - `ConnectorClient`
 - `ConnectorGrant`
-- `ConnectorRequest`
 - `ConnectorCode`
 - `ConnectorRefresh`
+- `ConnectorKey`, the one request signing key
+- `ConnectorRequestUsed`, the nonces of decided requests until they expire
 
 Restore checks treat them as credentials (D13). A restored database cannot know which
 grants were revoked after its backup. So the first start that consumes a restore marker, and
-`mark-restored --require-host-tokens`, forget every grant, code, refresh token and pending
-request. The registered clients remain, and each person approves their connectors again. A
+`mark-restored --require-host-tokens`, forget every grant, code, refresh token, decided nonce
+and the signing key. A request signed before the backup therefore cannot be decided on the
+copy. The registered clients remain, and each person approves their connectors again. A
 copy started without a marker keeps its grants, and restore-check warns about them.
 
 ## What this cannot do
@@ -170,8 +194,12 @@ copy started without a marker keeps its grants, and restore-check warns about th
   account does.
 - While connectors are on, the OAuth paths skip the same-origin `Origin` check. What protects them
   is client authentication at the token and revocation endpoints, and the person's approval in the
-  same-origin console. The authorization endpoint itself is open to any site: it can make the hub
-  store a pending request, bounded per client, but it cannot approve one.
+  same-origin console. The authorization endpoint itself is open to any site. It stores nothing
+  and cannot approve anything: it only signs a request that a signed-in person must still approve.
+- Anyone who reads the database can sign requests. Such a request still needs a registered client
+  and redirect URI, and a signed-in person's approval.
+- The token and revocation endpoints share the hub's anonymous quota with every other request
+  without a bearer. A flood there is refused with `429` and does not reach the store.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.

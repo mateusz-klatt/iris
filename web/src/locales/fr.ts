@@ -340,6 +340,7 @@ const translation = {
     deny: "Refuser",
     expired: "Cette demande a expiré ou a déjà reçu une réponse. Recommencez depuis l’assistant.",
     failed: "Iris n’a pas pu joindre le hub. Réessayez.",
+    badCallback: "Votre réponse a été enregistrée, mais le hub a renvoyé une adresse de retour qui n’est pas en https, donc Iris ne l’a pas ouverte. Recommencez depuis l’assistant.",
     openConsole: "Ouvrir la console",
     disabled: "Les connecteurs sont désactivés sur ce hub. Son propriétaire peut les activer avec {{command}}.",
   },

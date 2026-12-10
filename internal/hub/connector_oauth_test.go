@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"log"
@@ -202,7 +203,6 @@ func TestConnectorDiscovery(t *testing.T) {
 		"/.well-known/oauth-protected-resource":       resource,
 		"/.well-known/oauth-authorization-server/mcp": server,
 		"/mcp/.well-known/oauth-authorization-server": server,
-		"/.well-known/oauth-authorization-server":     server,
 	} {
 		// A browser on the assistant's site may fetch these, so another Origin is not refused.
 		w := connectorCall(h, "GET", path, "", http.Header{"Origin": {"https://claude.ai"}})
@@ -216,8 +216,9 @@ func TestConnectorDiscovery(t *testing.T) {
 		}
 	}
 	// OpenID discovery, other well-known paths and unknown paths under /mcp/ are absent, not
-	// the console page.
-	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/openid-configuration/mcp", "/mcp/.well-known/openid-configuration", "/mcp/other"} {
+	// the console page. The root authorization server form would name the issuer <origin>, not
+	// <origin>/mcp (RFC 8414 3.3), so it is absent too.
+	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration", "/.well-known/openid-configuration/mcp", "/mcp/.well-known/openid-configuration", "/mcp/other"} {
 		if w := connectorCall(h, "GET", path, "", nil); w.Code != 404 || connectorJSON(t, w)["error"] != "not_found" {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
@@ -352,6 +353,35 @@ func TestConnectorDenialAndCallbackQuery(t *testing.T) {
 	if w := b.consent(h, "approve", request); w.Code != 404 {
 		t.Fatal("a denied request was approved", w.Code)
 	}
+	// A present but empty state is treated as absent on success, as it is on error.
+	request = pendingRequest(t, h, client.ID, func(q url.Values) { q.Set("redirect_uri", callback); q.Set("state", "") })
+	w = b.consent(h, "approve", request)
+	approved, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+	if err != nil || w.Code != 200 || approved.Query().Has("state") || approved.Query().Get("code") == "" {
+		t.Fatal("approve without state", w.Code, w.Body.String())
+	}
+	w = connectorCall(h, "GET", authorizeQuery(client.ID, func(q url.Values) { q.Set("redirect_uri", callback); q.Set("state", ""); q.Del("response_type") }), "", nil)
+	refused, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != http.StatusFound || refused.Query().Has("state") || refused.Query().Get("error") != "invalid_request" {
+		t.Fatal("refusal without state", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// A registered URI keeps its own query byte for byte, including one that already ends in a
+// separator.
+func TestConnectorCallbackURL(t *testing.T) {
+	params := url.Values{"code": {"c d"}}
+	for registered, want := range map[string]string{
+		"https://a.example/cb":         "https://a.example/cb?code=c+d",
+		"https://a.example/cb?":        "https://a.example/cb?code=c+d",
+		"https://a.example/cb?x=%7e1":  "https://a.example/cb?x=%7e1&code=c+d",
+		"https://a.example/cb?x=1&":    "https://a.example/cb?x=1&code=c+d",
+		"https://a.example/cb?x=a?b=c": "https://a.example/cb?x=a?b=c&code=c+d",
+	} {
+		if got := callbackURL(registered, params); got != want {
+			t.Fatalf("%s: %s", registered, got)
+		}
+	}
 }
 
 func TestConnectorAuthorizeRefusals(t *testing.T) {
@@ -380,6 +410,9 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 		{"unsupported_response_type", func(q url.Values) { q.Set("response_type", "token") }},
 		{"invalid_request", func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.admin") }},
+		// No tool sends yet, so no grant may hold iris.send (ADR 045 slice 4).
+		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.send") }},
+		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.send") }},
 		{"invalid_target", func(q url.Values) { q.Set("resource", connectorOrigin) }},
 	} {
 		w := connectorCall(h, "GET", authorizeQuery(client.ID, tc.change), "", nil)
@@ -390,8 +423,28 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 			t.Fatalf("%s: %d %s", tc.code, w.Code, location)
 		}
 	}
+	// Asking, by GET or HEAD and however often, stores nothing a person could later decide or
+	// that could fill the database: every request lives only in its signed value.
+	for _, method := range []string{"GET", "HEAD"} {
+		for range 50 {
+			w := connectorCall(h, method, authorizeQuery(client.ID, nil), "", nil)
+			if w.Code != http.StatusFound || !strings.HasPrefix(w.Header().Get("Location"), connectorOrigin+"/#/connect?request=") {
+				t.Fatal(method, w.Code, w.Header().Get("Location"))
+			}
+		}
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	err = db.QueryRow("SELECT (SELECT COUNT(*) FROM ConnectorRequestUsed)+(SELECT COUNT(*) FROM ConnectorGrant)+(SELECT COUNT(*) FROM ConnectorCode)").Scan(&stored)
+	_ = db.Close()
+	if err != nil || stored != 0 {
+		t.Fatal("authorization requests were stored", stored, err)
+	}
 	// A storage failure after the client is known is still reported to the callback.
-	consoleDB(t, file, "CREATE TRIGGER refuse_request BEFORE INSERT ON ConnectorRequest BEGIN SELECT RAISE(ABORT, 'refused'); END")
+	consoleDB(t, file, "DROP TABLE ConnectorKey")
 	w := connectorCall(h, "GET", authorizeQuery(client.ID, nil), "", nil)
 	if location, _ := url.Parse(w.Header().Get("Location")); w.Code != http.StatusFound || location.Query().Get("error") != "server_error" {
 		t.Fatal("storage failure", w.Code, w.Header().Get("Location"))
@@ -466,11 +519,50 @@ func TestConnectorTokenRequestShape(t *testing.T) {
 	}
 }
 
-func TestConnectorTokenErrorsKeepTheirStatus(t *testing.T) {
-	// Busy password work is the hub's 429, as it is for console sign-in.
-	w := httptest.NewRecorder()
-	connectorTokenError(w, &store.Error{Code: "rate_limited", Message: "password work capacity reached; try again"})
-	if w.Code != 429 || connectorJSON(t, w)["error"] != "rate_limited" {
+// What the hub refuses before routing a connector path is answered in the RFC 6749 5.2 shape
+// its clients parse, with the hub's own status. Other paths keep the hub's error shape.
+func TestConnectorPathsRefuseInTheOAuthShape(t *testing.T) {
+	h, _ := connectorSetup(t)
+	client, secret := addConnectorClient(t, h, connectorCallback, "")
+	h.MaxRequestBytes = 64
+	big := strings.Repeat("a", 65)
+	w := connectorCall(h, "POST", "/mcp/token", big, basicAuth(client.ID, secret))
+	if body := connectorJSON(t, w); w.Code != 413 || body["error"] != "invalid_request" || body["error_description"] == "" {
+		t.Fatal("oversized", w.Code, w.Body.String())
+	}
+	// A body that claims no length is still bounded while it is read.
+	r := httptest.NewRequest("POST", "http://iris.example/mcp/revoke", strings.NewReader(big))
+	r.RemoteAddr, r.ContentLength = "127.0.0.1:1234", -1
+	r.Header = basicAuth(client.ID, secret)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 413 || connectorJSON(t, w)["error"] != "invalid_request" {
+		t.Fatal("unbounded body", w.Code, w.Body.String())
+	}
+	if w := connectorCall(h, "POST", "/v1/messages", big, nil); w.Code != 413 || connectorJSON(t, w)["error"].(map[string]any)["code"] != "too_large" {
+		t.Fatal("a hub route lost its error shape", w.Code, w.Body.String())
+	}
+
+	// Client credentials are not a bearer, so the token endpoint counts in the anonymous window.
+	h.MaxRequestBytes = 0
+	h.Limits.AddressPerMinute = 1
+	h.rates = map[string]window{}
+	form := url.Values{"token": {"x"}}.Encode()
+	if w := connectorCall(h, "POST", "/mcp/revoke", form, basicAuth(client.ID, secret)); w.Code != 200 {
+		t.Fatal("first revoke", w.Code, w.Body.String())
+	}
+	w = connectorCall(h, "POST", "/mcp/token", form, basicAuth(client.ID, secret))
+	if body := connectorJSON(t, w); w.Code != 429 || body["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") == "" ||
+		w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("over quota", w.Code, w.Header(), w.Body.String())
+	}
+	if w := connectorCall(h, "GET", "/v1/status", "", nil); w.Code != 429 || connectorJSON(t, w)["error"].(map[string]any)["code"] != "rate_limited" || w.Header().Get("Retry-After") == "" {
+		t.Fatal("a hub route lost its quota shape", w.Code, w.Body.String())
+	}
+	// A refusal from the store that is neither a client nor a server failure is a 400.
+	w = httptest.NewRecorder()
+	connectorTokenError(w, &store.Error{Code: "invalid_grant", Message: "unknown"})
+	if w.Code != 400 || connectorJSON(t, w)["error"] != "invalid_grant" {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

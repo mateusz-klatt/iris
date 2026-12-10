@@ -318,8 +318,9 @@ func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
 	h.Limits.TokenPerMinute = 1
 	h.rates = map[string]window{}
 	mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})
-	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, map[string]any{}), mcpHeader(access)); w.Code != 429 {
-		t.Fatal("rate window", w.Code)
+	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, map[string]any{}), mcpHeader(access)); w.Code != 429 ||
+		connectorJSON(t, w)["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") == "" {
+		t.Fatal("rate window", w.Code, w.Body.String())
 	}
 
 	// A store that cannot check the token answers 500 without its error.

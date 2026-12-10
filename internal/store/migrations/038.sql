@@ -1,13 +1,13 @@
 -- The remote MCP connector's OAuth records (ADR 045). A connector acts as the
--- console account that approved it. Tokens, codes and pending requests are
--- stored only as SHA-256 digests; a client secret only as an Argon2id record.
--- Revoking a grant deletes it with its codes and refresh tokens, so a revoked
--- credential is simply unknown. IF NOT EXISTS lets a test fixture that rewinds
--- the version below 38 reopen without dropping these tables first.
+-- console account that approved it. Client secrets, tokens and codes are random
+-- and stored only as SHA-256 digests. Revoking a grant deletes it with its codes
+-- and refresh tokens, so a revoked credential is simply unknown. IF NOT EXISTS
+-- lets a test fixture that rewinds the version below 38 reopen without dropping
+-- these tables first.
 CREATE TABLE IF NOT EXISTS ConnectorClient (
  id TEXT NOT NULL PRIMARY KEY,
  name TEXT NOT NULL,
- secret_hash TEXT NOT NULL,
+ secret_digest BLOB NOT NULL CHECK(length(secret_digest)=32),
  auth_method TEXT NOT NULL CHECK(auth_method IN ('client_secret_basic','client_secret_post')),
  -- A JSON array of the exact registered redirect URIs.
  redirect_uris TEXT NOT NULL,
@@ -29,18 +29,20 @@ CREATE TABLE IF NOT EXISTS ConnectorGrant (
 CREATE INDEX IF NOT EXISTS connector_grant_account ON ConnectorGrant(account_id);
 CREATE INDEX IF NOT EXISTS connector_grant_client ON ConnectorGrant(client_id);
 
-CREATE TABLE IF NOT EXISTS ConnectorRequest (
- digest BLOB NOT NULL PRIMARY KEY CHECK(length(digest)=32),
- client_id TEXT NOT NULL REFERENCES ConnectorClient(id),
- redirect_uri TEXT NOT NULL,
- code_challenge TEXT NOT NULL,
- state TEXT NOT NULL,
- scopes TEXT NOT NULL,
- resource TEXT NOT NULL,
- created_ms INTEGER NOT NULL,
- expires_ms INTEGER NOT NULL CHECK(expires_ms>created_ms)
+-- The authorization endpoint stores nothing: it signs the request with this key
+-- and the console sends the signed value back. The hub writes the one row when it
+-- starts, and a restore replaces it.
+CREATE TABLE IF NOT EXISTS ConnectorKey (
+ id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+ key BLOB NOT NULL CHECK(length(key)=32)
 );
-CREATE INDEX IF NOT EXISTS connector_request_client ON ConnectorRequest(client_id);
+
+-- The nonce of each signed request a person decided, until the request expires,
+-- so one request cannot be decided twice.
+CREATE TABLE IF NOT EXISTS ConnectorRequestUsed (
+ nonce BLOB NOT NULL PRIMARY KEY CHECK(length(nonce)=16),
+ expires_ms INTEGER NOT NULL
+);
 
 -- A code stays after its first use until it expires, so a second use is seen.
 CREATE TABLE IF NOT EXISTS ConnectorCode (

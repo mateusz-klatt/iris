@@ -28,7 +28,7 @@ func TestTheRestoreCheckReportsCopiedConnectorGrants(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := backup(t, false)
 			// The second grant has no live credential left, so nothing counts it.
-			execBackup(t, src, `INSERT INTO ConnectorClient(id,name,secret_hash,auth_method,redirect_uris,created_ms) VALUES('cc_1','Claude','x','client_secret_basic','`+tc.uris+`',1);
+			execBackup(t, src, `INSERT INTO ConnectorClient(id,name,secret_digest,auth_method,redirect_uris,created_ms) VALUES('cc_1','Claude',zeroblob(32),'client_secret_basic','`+tc.uris+`',1);
 INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms,access_digest,access_scopes,access_expires_ms)
  VALUES('cg_1','cc_1','ca_gone','iris.read','https://hub.example/mcp',1,zeroblob(32),'iris.read',9e15),
  ('cg_2','cc_1','ca_gone','iris.read','https://hub.example/mcp',1,NULL,'',NULL)`)

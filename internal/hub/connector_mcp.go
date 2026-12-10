@@ -48,7 +48,9 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 		if limit == 0 {
 			limit = 6000
 		}
-		if !h.allowRate(w, "connector:"+identity.GrantID, limit) {
+		if retry := h.allowRate("connector:"+identity.GrantID, limit); retry > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retry))
+			writeOAuthRefusal(w, rateLimitedError())
 			return
 		}
 		withSecuritySchemes(streamable).ServeHTTP(w, r)

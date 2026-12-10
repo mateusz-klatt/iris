@@ -12,24 +12,12 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/mateusz-klatt/iris/internal/consoleauth"
 )
 
 const (
 	connectorTestResource = "https://hub.example/mcp"
 	connectorTestRedirect = "https://claude.ai/api/mcp/auth_callback"
 )
-
-// fastConnectorSecrets replaces Argon2id with a plain marker for tests that do not examine
-// the stored record, so a sweep of storage faults does not spend seconds deriving keys.
-func fastConnectorSecrets(t *testing.T) {
-	t.Helper()
-	hash, verify := connectorHash, connectorVerify
-	t.Cleanup(func() { connectorHash, connectorVerify = hash, verify })
-	connectorHash = func(secret string) (string, error) { return "test$" + secret, nil }
-	connectorVerify = func(secret, record string) (bool, error) { return record == "test$"+secret, nil }
-}
 
 func pkcePair(n byte) (verifier, challenge string) {
 	verifier = strings.Repeat(string(rune('a'+n)), 43)
@@ -51,7 +39,6 @@ type connectorFixture struct {
 
 func newConnectorFixture(t *testing.T) *connectorFixture {
 	t.Helper()
-	fastConnectorSecrets(t)
 	s, clock, file := testStore(t)
 	_, registered := session(t, s, 1)
 	f := &connectorFixture{s: s, clock: clock, file: file, repo: registered["repository_id"].(string), agent: registered["agent"].(map[string]any)["id"].(string)}
@@ -153,44 +140,32 @@ func TestConnectorClientRegistrationValidatesAndHidesTheSecret(t *testing.T) {
 		t.Fatal("a refused client was stored")
 	}
 
-	// The real Argon2id profile stores only a record the secret verifies against.
+	// A secret is 384 random bits, and only its SHA-256 digest is stored.
 	redirects := []string{"https://chatgpt.com/connector_platform_oauth_redirect", connectorTestRedirect}
 	client, secret, err := s.AddConnectorClient(t.Context(), "ChatGPT", redirects, ConnectorSecretPost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(client.ID, "cc_") || client.AuthMethod != ConnectorSecretPost || !slices.Equal(client.RedirectURIs, redirects) || len(secret) != 43 {
-		t.Fatalf("unexpected client %+v", client)
+	raw, err := base64.RawURLEncoding.DecodeString(secret)
+	if !strings.HasPrefix(client.ID, "cc_") || client.AuthMethod != ConnectorSecretPost || !slices.Equal(client.RedirectURIs, redirects) || err != nil || len(raw) != 48 {
+		t.Fatalf("unexpected client %+v, %d secret bytes, %v", client, len(raw), err)
 	}
-	var record string
-	if err = s.db.QueryRow("SELECT secret_hash FROM ConnectorClient WHERE id=?", client.ID).Scan(&record); err != nil || consoleauth.ValidateHash(record) != nil || strings.Contains(record, secret) {
-		t.Fatalf("the secret is not stored as an Argon2id record: %v", err)
-	}
-	if ok, err := consoleauth.VerifyPassword(secret, record); err != nil || !ok {
-		t.Fatal("the record does not verify the secret", err)
+	var record []byte
+	sum := sha256.Sum256([]byte(secret))
+	if err = s.db.QueryRow("SELECT secret_digest FROM ConnectorClient WHERE id=?", client.ID).Scan(&record); err != nil || !slices.Equal(record, sum[:]) {
+		t.Fatalf("the secret is not stored as its digest: %v", err)
 	}
 	listed, err := s.ListConnectorClients(t.Context())
 	if err != nil || len(listed) != 1 || listed[0].ID != client.ID || !slices.Equal(listed[0].RedirectURIs, redirects) || listed[0].Grants != 0 {
 		t.Fatalf("listed %+v, %v", listed, err)
 	}
-	raw, _ := json.Marshal(listed)
-	if strings.Contains(string(raw), secret) || strings.Contains(string(raw), "argon2id") {
-		t.Fatal("the list carries the secret or its record")
+	encoded, _ := json.Marshal(listed)
+	if strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), base64.StdEncoding.EncodeToString(sum[:])) {
+		t.Fatal("the list carries the secret or its digest")
 	}
-}
-
-func TestConnectorClientDefaultsAndBusyPasswordWork(t *testing.T) {
-	s, _, _ := testStore(t)
-	fastConnectorSecrets(t)
-	client, _, err := s.AddConnectorClient(t.Context(), "Claude", []string{connectorTestRedirect}, "")
-	if err != nil || client.AuthMethod != ConnectorSecretBasic {
-		t.Fatalf("default auth method %q, %v", client.AuthMethod, err)
-	}
-	connectorHash = func(string) (string, error) { return "", consoleauth.ErrBusy }
-	_, _, err = s.AddConnectorClient(t.Context(), "Other", []string{connectorTestRedirect}, "")
-	consoleError(t, err, "rate_limited")
-	if connectorRows(t, s, "ConnectorClient") != 1 {
-		t.Fatal("a busy registration stored a client")
+	other, again, err := s.AddConnectorClient(t.Context(), "Claude", []string{connectorTestRedirect}, "")
+	if err != nil || other.AuthMethod != ConnectorSecretBasic || again == secret {
+		t.Fatalf("default auth method %q, fresh secret %v, %v", other.AuthMethod, again != secret, err)
 	}
 }
 
@@ -225,27 +200,42 @@ func TestConnectorAuthorizationRequestChecksEveryParameter(t *testing.T) {
 			t.Fatalf("%s: the redirect check refused a registered redirect: %v", tc.code, err)
 		}
 	}
-	if connectorRows(t, f.s, "ConnectorRequest") != 0 {
-		t.Fatal("a refused request was stored")
-	}
 	in := valid
 	in.Scope = "offline_access iris.send iris.read iris.read"
-	request, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in)
-	if err != nil {
-		t.Fatal(err)
+	// Asking writes nothing, however often it is asked: the request lives only in its value.
+	before := databaseState(t, f.s)
+	var request string
+	for range 100 {
+		var err error
+		if request, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if databaseState(t, f.s) != before {
+		t.Fatal("an authorization request wrote to the database")
 	}
 	consent, err := f.s.ConnectorConsentRequest(t.Context(), f.person, request)
 	if err != nil || consent.ClientName != "Claude" || !slices.Equal(consent.Scopes, []string{"iris.read", "iris.send", "offline_access"}) ||
 		consent.ExpiresMS != f.clock.Now().Add(ConnectorRequestLifetime).UnixMilli() {
 		t.Fatalf("consent %+v, %v", consent, err)
 	}
-	var stored []byte
-	if err = f.s.db.QueryRow("SELECT digest FROM ConnectorRequest").Scan(&stored); err != nil || !slices.Equal(stored, connectorDigest(request)) {
-		t.Fatal("the request is not stored by its digest", err)
+	if strings.Contains(request, f.auth.Secret) || request == f.request(t, "iris.read", 1) {
+		t.Fatal("a request value carries the secret or repeats")
 	}
 }
 
-func TestConnectorPendingRequestsExpireAndAreBounded(t *testing.T) {
+// signConnectorRequest makes a value under the store's own key, as a forger who stole the
+// key could. It shows what the checks after the signature refuse.
+func signConnectorRequest(t *testing.T, s *Store, payload []byte) string {
+	t.Helper()
+	var key []byte
+	if err := s.db.QueryRow("SELECT key FROM ConnectorKey").Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
+}
+
+func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) {
 	f := newConnectorFixture(t)
 	first := f.request(t, "iris.read", 1)
 	f.clock.advance(ConnectorRequestLifetime - time.Millisecond)
@@ -257,43 +247,62 @@ func TestConnectorPendingRequestsExpireAndAreBounded(t *testing.T) {
 	consoleError(t, err, "not_found")
 	_, err = f.s.ApproveConnectorRequest(t.Context(), f.person, first)
 	consoleError(t, err, "not_found")
-	// A full client refuses the next request and keeps every pending one, so a flood cannot
-	// push out the request a person is about to approve.
-	var requests []string
-	for range MaxConnectorRequests {
-		f.clock.advance(time.Millisecond)
-		requests = append(requests, f.request(t, "iris.read", 1))
+
+	request := f.request(t, "iris.read", 1)
+	raw, _ := base64.RawURLEncoding.DecodeString(request)
+	flipped := slices.Clone(raw)
+	flipped[2] ^= 1
+	payload := raw[:len(raw)-sha256.Size]
+	var decoded connectorRequest
+	if err = json.Unmarshal(payload, &decoded); err != nil || decoded.ClientID != f.client.ID || len(decoded.Nonce) != 16 {
+		t.Fatalf("decoded %+v, %v", decoded, err)
 	}
-	_, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 1))
-	consoleError(t, err, "temporarily_unavailable")
-	if connectorRows(t, f.s, "ConnectorRequest") != MaxConnectorRequests {
-		t.Fatalf("pending requests were not bounded: %d", connectorRows(t, f.s, "ConnectorRequest"))
+	// A value whose signature is valid can still name what it must not.
+	widened := decoded
+	widened.RedirectURI = "https://attacker.example/cb"
+	widenedJSON, _ := json.Marshal(widened)
+	for name, value := range map[string]string{
+		"empty":            "",
+		"not base64":       "%%%",
+		"short":            base64.RawURLEncoding.EncodeToString(raw[:sha256.Size-1]),
+		"tampered":         base64.RawURLEncoding.EncodeToString(flipped),
+		"unsigned":         base64.RawURLEncoding.EncodeToString(payload),
+		"not json":         signConnectorRequest(t, f.s, []byte("not json")),
+		"unregistered uri": signConnectorRequest(t, f.s, widenedJSON),
+	} {
+		_, err = f.s.ConnectorConsentRequest(t.Context(), f.person, value)
+		want := "not_found"
+		if name == "unregistered uri" {
+			want = "invalid_redirect_uri"
+		}
+		consoleError(t, err, want)
+		_, err = f.s.ApproveConnectorRequest(t.Context(), f.person, value)
+		consoleError(t, err, want)
 	}
-	if _, err = f.s.ConnectorConsentRequest(t.Context(), f.person, requests[0]); err != nil {
-		t.Fatal("the oldest pending request was dropped", err)
+	if connectorRows(t, f.s, "ConnectorGrant") != 0 || connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+		t.Fatal("a refused value made a grant or used a nonce")
 	}
-	// Another client has its own bound.
-	other, _, err := f.s.AddConnectorClient(t.Context(), "Other", []string{connectorTestRedirect}, "")
-	if err != nil {
+
+	// A value is decided once: approving or denying it again is refused, even within its lifetime.
+	if _, err = f.s.ApproveConnectorRequest(t.Context(), f.person, request); err != nil {
 		t.Fatal(err)
 	}
-	in := f.authorization("iris.read", 1)
-	in.ClientID = other.ID
-	if _, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in); err != nil {
-		t.Fatal("one client's flood blocked another", err)
+	for _, decide := range []func(context.Context, Principal, string) (ConnectorRedirect, error){f.s.ApproveConnectorRequest, f.s.DenyConnectorRequest} {
+		_, err = decide(t.Context(), f.person, request)
+		consoleError(t, err, "not_found")
 	}
-	// Deciding a request frees its place.
-	if _, err = f.s.DenyConnectorRequest(t.Context(), f.person, requests[0]); err != nil {
-		t.Fatal(err)
+	_, err = f.s.ConnectorConsentRequest(t.Context(), f.person, request)
+	consoleError(t, err, "not_found")
+	if connectorRows(t, f.s, "ConnectorGrant") != 1 || connectorRows(t, f.s, "ConnectorRequestUsed") != 1 {
+		t.Fatal("a replayed approval made a second grant")
 	}
-	f.request(t, "iris.read", 1)
-	_, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 1))
-	consoleError(t, err, "temporarily_unavailable")
-	// Expired requests are purged before the bound is checked.
+	// The nonce is kept only while its value could still be presented.
 	f.clock.advance(ConnectorRequestLifetime)
-	f.request(t, "iris.read", 1)
-	if connectorRows(t, f.s, "ConnectorRequest") != 1 {
-		t.Fatalf("expired requests remain: %d", connectorRows(t, f.s, "ConnectorRequest"))
+	if _, err = f.s.ListConnectorClients(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+		t.Fatal("an expired nonce was kept")
 	}
 }
 
@@ -317,9 +326,11 @@ func TestOnlyASignedInPersonDecidesARequest(t *testing.T) {
 	if err != nil || denied != (ConnectorRedirect{RedirectURI: connectorTestRedirect, State: "state-1"}) {
 		t.Fatalf("denied %+v, %v", denied, err)
 	}
-	if connectorRows(t, f.s, "ConnectorGrant") != 1 || connectorRows(t, f.s, "ConnectorRequest") != 0 {
-		t.Fatal("a denial made a grant or kept the request")
+	if connectorRows(t, f.s, "ConnectorGrant") != 1 || connectorRows(t, f.s, "ConnectorRequestUsed") != 2 {
+		t.Fatal("a denial made a grant or did not spend the request")
 	}
+	_, err = f.s.ApproveConnectorRequest(t.Context(), f.person, request)
+	consoleError(t, err, "not_found")
 	_, err = f.s.DenyConnectorRequest(t.Context(), f.person, request)
 	consoleError(t, err, "not_found")
 	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action IN ('connector_approve','connector_deny')") != 2 {
@@ -408,30 +419,28 @@ func TestConnectorClientAuthentication(t *testing.T) {
 		{ID: "cc_unknown", Secret: f.auth.Secret, Method: ConnectorSecretBasic},
 		{ID: f.client.ID, Secret: f.auth.Secret, Method: ConnectorSecretPost},
 		{ID: f.client.ID, Secret: "wrong", Method: ConnectorSecretBasic},
+		{ID: f.client.ID, Secret: f.auth.Secret[:len(f.auth.Secret)-1], Method: ConnectorSecretBasic},
+		{ID: f.client.ID, Secret: "", Method: ConnectorSecretBasic},
+		// An unknown client is compared against a digest no secret has, and a method no
+		// request can name.
+		{ID: "cc_unknown", Secret: "", Method: ""},
+		{ID: f.client.ID, Secret: f.auth.Secret, Method: ""},
 	} {
 		_, err := f.s.ExchangeConnectorCode(t.Context(), auth, exchange)
 		consoleError(t, err, "invalid_client")
+		err = f.s.RevokeConnectorToken(t.Context(), auth, exchange.Code)
+		consoleError(t, err, "invalid_client")
 	}
-	connectorVerify = func(string, string) (bool, error) { return false, consoleauth.ErrInvalidPassword }
-	_, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
+	// The refusals spent nothing: the code still redeems.
+	if _, err := f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange); err != nil {
+		t.Fatal(err)
+	}
+	// A removed client's secret no longer authenticates.
+	if err := f.s.RemoveConnectorClient(t.Context(), f.client.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh("any"))
 	consoleError(t, err, "invalid_client")
-	connectorVerify = func(string, string) (bool, error) { return false, consoleauth.ErrBusy }
-	_, err = f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
-	consoleError(t, err, "rate_limited")
-	// A client removed while its secret is verified is refused in the token transaction.
-	connectorVerify = func(string, string) (bool, error) {
-		if err := f.s.RemoveConnectorClient(context.Background(), f.client.ID); err != nil {
-			t.Error(err)
-		}
-		return true, nil
-	}
-	_, err = f.s.ExchangeConnectorCode(t.Context(), f.auth, exchange)
-	consoleError(t, err, "invalid_client")
-	// The real profile refuses a secret above its byte bound without deriving a key.
-	connectorVerify = consoleauth.VerifyPassword
-	if _, err := consoleauth.VerifyPassword(strings.Repeat("s", consoleauth.MaxPasswordBytes+1), consoleArgonTestHash); !errors.Is(err, consoleauth.ErrInvalidPassword) {
-		t.Fatal("the password bound changed", err)
-	}
 }
 
 func TestConnectorRefreshRotatesAndDetectsReuse(t *testing.T) {
@@ -691,7 +700,7 @@ func TestRemovingAClientRevokesItsGrantsAndRequests(t *testing.T) {
 	f := newConnectorFixture(t)
 	tokens := f.tokens(t, "iris.read offline_access", 1)
 	f.code(t, "iris.read", 2)
-	f.request(t, "iris.read", 3)
+	request := f.request(t, "iris.read", 3)
 	listed, err := f.s.ListConnectorClients(t.Context())
 	if err != nil || len(listed) != 1 || listed[0].Grants != 2 {
 		t.Fatalf("listed %+v, %v", listed, err)
@@ -699,11 +708,14 @@ func TestRemovingAClientRevokesItsGrantsAndRequests(t *testing.T) {
 	if err = f.s.RemoveConnectorClient(t.Context(), f.client.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"ConnectorClient", "ConnectorGrant", "ConnectorRequest", "ConnectorCode", "ConnectorRefresh"} {
+	for _, table := range []string{"ConnectorClient", "ConnectorGrant", "ConnectorCode", "ConnectorRefresh"} {
 		if connectorRows(t, f.s, table) != 0 {
 			t.Fatalf("%s kept rows of a removed client", table)
 		}
 	}
+	// A request signed for the client before its removal is refused.
+	_, err = f.s.ApproveConnectorRequest(t.Context(), f.person, request)
+	consoleError(t, err, "invalid_client")
 	_, err = f.s.AuthenticateConnectorToken(t.Context(), tokens.AccessToken)
 	consoleError(t, err, "unauthorized")
 	err = f.s.RemoveConnectorClient(t.Context(), f.client.ID)
@@ -736,7 +748,7 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 	}
 	_, err = restored.AuthenticateConnectorToken(t.Context(), tokens.AccessToken)
 	consoleError(t, err, "unauthorized")
-	for _, table := range []string{"ConnectorGrant", "ConnectorRequest", "ConnectorCode", "ConnectorRefresh"} {
+	for _, table := range []string{"ConnectorGrant", "ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh"} {
 		if connectorRows(t, restored, table) != 0 {
 			t.Fatalf("a restore kept %s rows", table)
 		}
@@ -752,10 +764,58 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	var grants, clients int
-	if err = db.QueryRow("SELECT (SELECT COUNT(*) FROM ConnectorGrant),(SELECT COUNT(*) FROM ConnectorClient)").Scan(&grants, &clients); err != nil || grants != 0 || clients != 1 {
-		t.Fatalf("prepared copy: %d grants, %d clients, %v", grants, clients, err)
+	var grants, clients, keys int
+	if err = db.QueryRow("SELECT (SELECT COUNT(*) FROM ConnectorGrant),(SELECT COUNT(*) FROM ConnectorClient),(SELECT COUNT(*) FROM ConnectorKey)").Scan(&grants, &clients, &keys); err != nil || grants != 0 || clients != 1 || keys != 0 {
+		t.Fatalf("prepared copy: %d grants, %d clients, %d keys, %v", grants, clients, keys, err)
 	}
+}
+
+// Every start keeps the request signing key, and a restore replaces it, so a request signed
+// before the backup cannot be decided on the copy, even after the nonces were forgotten.
+func TestTheRequestSigningKeyOutlivesRestartsButNotARestore(t *testing.T) {
+	f := newConnectorFixture(t)
+	key := func(s *Store) []byte {
+		t.Helper()
+		var key []byte
+		if err := s.db.QueryRow("SELECT key FROM ConnectorKey WHERE id=1").Scan(&key); err != nil || len(key) != sha256.Size {
+			t.Fatalf("key of %d bytes, %v", len(key), err)
+		}
+		return key
+	}
+	first := key(f.s)
+	request := f.request(t, "iris.read", 1)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.s.lock = nil
+	reopened, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(key(reopened), first) {
+		t.Fatal("a restart replaced the key")
+	}
+	if _, err = reopened.ConnectorConsentRequest(t.Context(), f.person, request); err != nil {
+		t.Fatal("a restart refused a pending request", err)
+	}
+	if err = reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened.lock = nil
+	if err = MarkRestored(t.Context(), f.file, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restored.Close() }()
+	if slices.Equal(key(restored), first) {
+		t.Fatal("a restore kept the key")
+	}
+	person := issueTestSession(t, restored, f.account, 2)
+	_, err = restored.ApproveConnectorRequest(t.Context(), person, request)
+	consoleError(t, err, "not_found")
 }
 
 func TestConnectorScopeHelpers(t *testing.T) {

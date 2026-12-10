@@ -19,8 +19,8 @@ mail and the Fleet the person sees in the console, and nothing else.
    iris connector client add --name ChatGPT --redirect-uri '<callback ChatGPT shows>'
    ```
 
-   Each command prints a client ID and a secret. The secret is shown only this once and only an
-   Argon2id record of it is stored. `--auth-method client_secret_post` registers a client that
+   Each command prints a client ID and a secret. The secret is shown only this once and only its
+   SHA-256 digest is stored. `--auth-method client_secret_post` registers a client that
    sends its secret in the form body instead of HTTP Basic. Use it only if the assistant asks for it.
 
 ## In claude.ai

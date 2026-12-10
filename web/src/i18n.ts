@@ -449,6 +449,7 @@ const resources = {
         deny: "Deny",
         expired: "This request has expired or was already answered. Start again from the assistant.",
         failed: "Iris could not reach the hub. Try again.",
+        badCallback: "Your answer was recorded, but the hub returned a return address that is not https, so Iris did not open it. Start again from the assistant.",
         disabled: "Connectors are turned off on this hub. Its owner can turn them on with {{command}}.",
         openConsole: "Open the console",
       },

@@ -32,7 +32,9 @@ type window struct {
 	count int
 }
 
-func (h *Hub) allowRate(w http.ResponseWriter, key string, limit int) bool {
+// allowRate counts one request against key's window. It returns 0 when the request is allowed,
+// and otherwise the seconds to wait, which the caller answers in its own error shape.
+func (h *Hub) allowRate(key string, limit int) (retry int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -49,36 +51,40 @@ func (h *Hub) allowRate(w http.ResponseWriter, key string, limit int) bool {
 			}
 		}
 		if len(h.rates) >= 10000 {
-			rateLimited(w, 60)
-			return false
+			return 60
 		}
 	}
 	if bucket.count >= limit {
-		retry := int(bucket.start.Add(time.Minute).Sub(now).Seconds()) + 1
-		rateLimited(w, retry)
-		return false
+		return int(bucket.start.Add(time.Minute).Sub(now).Seconds()) + 1
 	}
 	bucket.count++
 	h.rates[key] = bucket
-	return true
+	return 0
 }
+
+// rateLimitedError is the refusal of a request over its quota. Its answer carries Retry-After.
+// Each call makes a new error, because writeError fills in its details.
+func rateLimitedError() *store.Error {
+	return &store.Error{Code: "rate_limited", Message: "request quota exceeded; retry later"}
+}
+
 func rateLimited(w http.ResponseWriter, retry int) {
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
-	writeError(w, &store.Error{Code: "rate_limited", Message: "request quota exceeded; retry later"})
+	writeError(w, rateLimitedError())
 }
-func (h *Hub) anonymousRate(w http.ResponseWriter) bool {
+func (h *Hub) anonymousRate() int {
 	limit := h.Limits.AddressPerMinute
 	if limit == 0 {
 		limit = 12000
 	}
-	return h.allowRate(w, "anonymous", limit)
+	return h.allowRate("anonymous", limit)
 }
-func (h *Hub) tokenRate(w http.ResponseWriter, p principal) bool {
+func (h *Hub) tokenRate(p principal) int {
 	limit := h.Limits.TokenPerMinute
 	if limit == 0 {
 		limit = 6000
 	}
-	return h.allowRate(w, "token:"+p.digest, limit)
+	return h.allowRate("token:"+p.digest, limit)
 }
 func (h *Hub) reserveSocket(w http.ResponseWriter, p principal) bool {
 	h.mu.Lock()

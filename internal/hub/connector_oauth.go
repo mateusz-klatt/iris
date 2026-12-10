@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -82,7 +83,12 @@ func (h *Hub) connectorOAuthRoutes() {
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"} {
 		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorResourceMetadata))
 	}
-	for _, path := range []string{"/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server"} {
+	// RFC 8414 3.3: the issuer must equal the one the metadata URL was built from. Inserting the
+	// well-known segment before /mcp, or appending it after /mcp, both build it from <origin>/mcp.
+	// The root form would name the issuer <origin>, so it is not served. The protected resource
+	// keeps its root form: the MCP authorization specification names it as the fallback a client
+	// tries when a 401 carries no resource_metadata.
+	for _, path := range []string{"/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server"} {
 		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorServerMetadata))
 	}
 	h.mux.HandleFunc("GET /mcp/authorize", h.connectorOAuth(h.connectorAuthorize))
@@ -123,19 +129,34 @@ func (h *Hub) connectorServerMetadata(w http.ResponseWriter, _ *http.Request) {
 }
 
 // callbackURL appends parameters to a registered redirect URI. The URI keeps its own query
-// byte for byte (RFC 6749 3.1.2): only the new parameters are encoded.
+// byte for byte (RFC 6749 3.1.2): only the new parameters are encoded. A URI that already ends
+// its query with "?" or "&" needs no separator. A registered URI has no fragment.
 func callbackURL(redirectURI string, params url.Values) string {
-	separator := "?"
-	if strings.Contains(redirectURI, "?") {
-		separator = "&"
+	separator := "&"
+	switch {
+	case !strings.Contains(redirectURI, "?"):
+		separator = "?"
+	case strings.HasSuffix(redirectURI, "?"), strings.HasSuffix(redirectURI, "&"):
+		separator = ""
 	}
 	return redirectURI + separator + params.Encode()
 }
 
+// withState adds state to callback parameters when the request carried a non-empty one. An
+// empty state is treated as absent on every response, success or error, so a client sees the
+// same answer either way.
+func withState(params url.Values, state string) url.Values {
+	if state != "" {
+		params.Set("state", state)
+	}
+	return params
+}
+
 // connectorAuthorize checks the client and its exact redirect URI before anything else. A
 // refusal of either is a 400 that never redirects. Every later error goes to the callback with
-// error, state and iss. A valid request is stored as pending and the browser goes to the
-// console, with the request in the fragment so that no server log sees it.
+// error, state and iss. A valid request is signed, not stored, and the browser goes to the
+// console with the signed value in the fragment, so that no server log sees it. GET and HEAD
+// here never write to the database.
 func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(values["client_id"]) != 1 || len(values["redirect_uri"]) != 1 {
@@ -154,10 +175,7 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	issuer := h.connectorIssuer()
 	refuse := func(code, description string) {
-		params := url.Values{"error": {code}, "error_description": {description}, "iss": {issuer}}
-		if values.Has("state") {
-			params.Set("state", values.Get("state"))
-		}
+		params := withState(url.Values{"error": {code}, "error_description": {description}, "iss": {issuer}}, values.Get("state"))
 		w.Header().Set("Location", callbackURL(redirect, params))
 		w.WriteHeader(http.StatusFound)
 	}
@@ -180,6 +198,12 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = connectorDefaultScope
 	}
+	// No tool uses iris.send until slice 4 of ADR 045, so no grant may hold it yet: a grant
+	// made now would gain the right to send the day the tool ships, without a new consent.
+	if slices.Contains(strings.Split(scope, " "), store.ConnectorScopeSend) {
+		refuse("invalid_scope", "iris.send is not offered yet")
+		return
+	}
 	request, err := h.store.RequestConnectorAuthorization(r.Context(), issuer, store.ConnectorAuthorization{
 		ClientID: values.Get("client_id"), RedirectURI: redirect, CodeChallenge: values.Get("code_challenge"),
 		CodeChallengeMethod: values.Get("code_challenge_method"), State: values.Get("state"), Scope: scope, Resource: values.Get("resource"),
@@ -187,7 +211,7 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var domain *store.Error
 		if !errors.As(err, &domain) {
-			refuse("server_error", "the authorization request could not be stored")
+			refuse("server_error", "the authorization request could not be checked")
 			return
 		}
 		refuse(domain.Code, domain.Message)
@@ -266,8 +290,8 @@ func connectorTokenError(w http.ResponseWriter, err error) {
 		connectorClientRefused(w)
 		return
 	}
-	// The OAuth codes are all 400. Busy password work keeps the hub's 429 rate_limited.
-	oauthError(w, errorStatus(domain.Code), domain.Code, domain.Message)
+	// Every other refusal of the token and revocation store calls is an OAuth code answered 400.
+	oauthError(w, http.StatusBadRequest, domain.Code, domain.Message)
 }
 
 func (h *Hub) connectorToken(w http.ResponseWriter, r *http.Request) {
@@ -361,14 +385,11 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		writeError(w, err)
 		return
 	}
-	params := url.Values{"iss": {h.connectorIssuer()}}
+	params := withState(url.Values{"iss": {h.connectorIssuer()}}, decision.State)
 	if decision.Code != "" {
 		params.Set("code", decision.Code)
 	} else {
 		params.Set("error", "access_denied")
-	}
-	if decision.State != "" {
-		params.Set("state", decision.State)
 	}
 	writeJSON(w, map[string]string{"redirect_to": callbackURL(decision.RedirectURI, params)})
 }

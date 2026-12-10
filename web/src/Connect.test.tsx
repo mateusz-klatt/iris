@@ -72,6 +72,18 @@ it("reads the request once, shows what it asks for and returns the approval to t
   expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
 });
 
+it.each(["javascript:alert(1)", "http://claude.ai/cb?code=c", "not a url"])("does not open a callback that is not https: %s", async (target) => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/approve", () => HttpResponse.json({ redirect_to: target })));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("the hub returned a return address that is not https");
+  expect(assign).not.toHaveBeenCalled();
+  // The answer was recorded, so it cannot be given again from this page.
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+});
+
 it("returns a denial to the assistant and names any other scope as it is", async () => {
   const user = userEvent.setup();
   const decisions: { action: unknown }[] = [];

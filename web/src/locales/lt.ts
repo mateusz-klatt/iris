@@ -340,6 +340,7 @@ const translation = {
     deny: "Atmesti",
     expired: "Ši užklausa nebegalioja arba į ją jau atsakyta. Pradėkite iš naujo asistente.",
     failed: "Iris nepavyko pasiekti centro. Bandykite dar kartą.",
+    badCallback: "Jūsų atsakymas įrašytas, bet centras grąžino grįžimo adresą, kuris nėra https, todėl Iris jo neatidarė. Pradėkite iš naujo asistente.",
     openConsole: "Atverti konsolę",
     disabled: "Šiame centre jungtys išjungtos. Savininkas gali jas įjungti komanda {{command}}.",
   },

@@ -46,22 +46,21 @@ func TestQuotaWindowAndCapacity(t *testing.T) {
 	h, _ := setup(t)
 	now := time.Now()
 	h.now = func() time.Time { return now }
-	w := httptest.NewRecorder()
-	if !h.allowRate(w, "one", 1) || h.allowRate(w, "one", 1) || w.Code != 429 {
-		t.Fatal(w.Code)
+	if first, second := h.allowRate("one", 1), h.allowRate("one", 1); first != 0 || second != 61 {
+		t.Fatal(first, second)
 	}
 	now = now.Add(time.Minute)
-	if !h.allowRate(httptest.NewRecorder(), "one", 1) {
+	if h.allowRate("one", 1) != 0 {
 		t.Fatal("window did not reset")
 	}
 	for i := 0; i < 10000; i++ {
 		h.rates[string(rune(i))] = window{start: now, count: 1}
 	}
-	if h.allowRate(httptest.NewRecorder(), "new", 1) {
+	if h.allowRate("new", 1) != 60 {
 		t.Fatal("unbounded rate state")
 	}
 	now = now.Add(time.Minute)
-	if !h.allowRate(httptest.NewRecorder(), "new", 1) || len(h.rates) != 1 {
+	if h.allowRate("new", 1) != 0 || len(h.rates) != 1 {
 		t.Fatal("expired entries not reclaimed", len(h.rates))
 	}
 	f := flag.NewFlagSet("limits", flag.ContinueOnError)
