@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -874,34 +875,36 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		if err := os.WriteFile(tr, []byte(`{"step_index":0}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		origRename := renameAntigravityStateFile
-		t.Cleanup(func() { renameAntigravityStateFile = origRename })
-		renameAntigravityStateFile = func(oldpath, newpath string) error {
+		// The 60 ms delay sits in protectPath, before the last deadline check ahead of the
+		// rename, so a write budget shorter than 60 ms would withhold the idle update. Run
+		// keeps its production timers; virtual time makes them independent of host load.
+		origProtect60 := protectPath
+		t.Cleanup(func() { protectPath = origProtect60 })
+		protectPath = func(path string) error {
 			time.Sleep(60 * time.Millisecond)
-			return os.Rename(oldpath, newpath)
+			return origProtect60(path)
 		}
 		stopPayload := `{"conversationId":"` + convID + `","transcriptPath":` + `"` + filepath.ToSlash(tr) + `"` + `,"executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
-		// The write budget comes from the production hook deadline, as in a real Stop.
-		fullCtx, fullCancel := context.WithTimeout(context.Background(), DefaultDeadline)
-		defer fullCancel()
-		_ = (Runner{
-			ClientName:      "antigravity",
-			EventName:       "Stop",
-			Stdin:           strings.NewReader(stopPayload),
-			PinnedConfigDir: func() (string, error) { return filepath.Dir(tokenPath), nil },
-			Getenv: func(k string) string {
-				if k == "IRIS_TOKEN_FILE" {
-					return tokenPath
-				}
-				return ""
-			},
-			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
-		}).execute(fullCtx, &runState{})
+		synctest.Test(t, func(t *testing.T) {
+			_ = (Runner{
+				ClientName:      "antigravity",
+				EventName:       "Stop",
+				Stdin:           strings.NewReader(stopPayload),
+				PinnedConfigDir: func() (string, error) { return filepath.Dir(tokenPath), nil },
+				Getenv: func(k string) string {
+					if k == "IRIS_TOKEN_FILE" {
+						return tokenPath
+					}
+					return ""
+				},
+				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+			}).Run()
+		})
 		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
 		if !ok || !conv.Idle {
-			t.Fatalf("60ms replace dropped Stop idle update: ok=%v conv=%+v", ok, conv)
+			t.Fatalf("60ms protect dropped Stop idle update: ok=%v conv=%+v", ok, conv)
 		}
-		renameAntigravityStateFile = origRename
+		protectPath = origProtect60
 
 		// A short outer deadline leaves no time to replace the file after protectPath.
 		const convShort = "e28a6164-6409-4810-b8ee-df8202a16a0d"
@@ -1684,7 +1687,19 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 					t.Fatal(err)
 				}
 
+				// Expiry is one-shot: only the first monotonic read after the named step sees the
+				// deadline. If the guard there did not return, later reads would see time
+				// before the deadline, inspection would finish, and the test would fail.
 				m := s.memory
+				expireNext := false
+				expire := func() { expireNext = true }
+				m.mono = func() time.Time {
+					if expireNext {
+						expireNext = false
+						return deadline
+					}
+					return start
+				}
 				origLstat, origRemove := lstatSessionFile, removeSessionFile
 				t.Cleanup(func() {
 					clock = start
@@ -1694,14 +1709,14 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 				case "initial marker":
 					// The wall clock timestamps the acquired lock before the first read.
 					m.now = func() time.Time {
-						clock = deadline
+						expire()
 						return start
 					}
 				case "during cleanup", "generation read":
 					lstatSessionFile = func(path string) (os.FileInfo, error) {
 						info, err := origLstat(path)
 						if path == marker {
-							clock = deadline
+							expire()
 						}
 						return info, err
 					}
@@ -1709,12 +1724,12 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 					removeSessionFile = func(path string) error {
 						err := origRemove(path)
 						if path == marker && err == nil {
-							clock = deadline
+							expire()
 						}
 						return err
 					}
 				case "execution read":
-					afterSessionFileRead(t, prefix2, func() { clock = deadline })
+					afterSessionFileRead(t, prefix2, expire)
 				}
 				if _, err := m.inspectEvidenceDeadline("claude", "deadline-steps", deadline, true, tc.cleanExpired); !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatalf("inspect expiry = %v, want ErrDeadlineExceeded", err)
