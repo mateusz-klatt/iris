@@ -1306,9 +1306,10 @@ explicit claims, null-key claims and a committing checkout without a key still r
 same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
 own-session submodule refusal is lifted when the claim and commit are in the same submodule
 checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
-A refusal explains the possible own-session case and gives the fence to release from the holding
-session before retrying. It is the strongest check Iris has, and it is cooperative. The check
-response always includes `claim_auto_scope` (`repository` or `worktree`). When the only overlaps
+A refusal names the claim's worktree and its branch when known, explains the possible own-session
+case and gives the fence to release from the holding session before retrying. It is the strongest
+check Iris has, and it is cooperative. The check response always includes `claim_auto_scope`
+(`repository` or `worktree`). When the only overlaps
 are exempt, `message` stays empty and `advisories` names each one by path, holder, worktree,
 branch, repository and fence. `advisories` is omitted when there are none. A nonempty `message`
 remains a refusal; advisories do not weaken it. An older guard that reads only `message` allows
@@ -2010,15 +2011,9 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 - A tool result the client drops after the MCP server confirmed the fetch leaves that mail quiet
   until something else makes the model look (ADR 010). A response lost before the MCP server
   holds it is recovered.
-- Shell reconciliation already claims only paths that still differ from HEAD or from the index
-  after a command, so a file git restored is never claimed. Two kinds of noise remain. A path that
-  left the status, because git restored it in this worktree, still draws a warning when someone
-  else holds it. And a path that differs only in the index, after `git reset --soft` or
-  `git cherry-pick -n`, is claimed although the working tree did not change. Claims hold across
-  checkouts of a repository by design (ADR 003, D10), so such noise reaches the other checkout.
-  claude-laptop-iris owns that work.
-- The guard's refusal names a claim's holder, but not the holder's branch or worktree, so the
-  person in another checkout cannot tell where to ask. Same owner as the item above.
+- Shell reconciliation can take an automatic claim on a staged-only difference. A command such
+  as `git reset --soft` can leave a new difference between the index and HEAD without rewriting
+  the working tree. The changed porcelain code makes the path eligible for a claim (D12).
 - Codex's built-in clock, collaboration and web tools are classified by the names iris hook
   logged as unknown on a real host. No payload capture backs those names yet. Claude Code's
   Monitor, TaskStop and ScheduleWakeup are backed by captures from 2.1.319 on Windows; Agent,
