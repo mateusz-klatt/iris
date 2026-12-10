@@ -746,7 +746,7 @@ func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T) 
 				t.Fatal(err)
 			}
 			enable := true
-			if err := hubclient.WriteConfig(cfgPath, hubclient.FileConfig{Hub: "https://old.example", TokenFile: "hub.token", SessionSuccession: &enable}); err != nil {
+			if err := hubclient.UpdateConfig(cfgPath, hubclient.FileConfig{Hub: "https://old.example", TokenFile: "hub.token", SessionSuccession: &enable}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -808,7 +808,7 @@ func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T) 
 		cfgPath := filepath.Join(home, "client.json")
 		_ = os.WriteFile(tokenFile, []byte("tok"), 0o600)
 		enable := true
-		_ = hubclient.WriteConfig(cfgPath, hubclient.FileConfig{Hub: "https://old.example", TokenFile: "hub.token", SessionSuccession: &enable})
+		_ = hubclient.UpdateConfig(cfgPath, hubclient.FileConfig{Hub: "https://old.example", TokenFile: "hub.token", SessionSuccession: &enable})
 
 		var out bytes.Buffer
 		if code := setup([]string{"--yes", "--hub-url", "https://new.example"}, setupEnv{

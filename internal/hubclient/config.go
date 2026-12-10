@@ -90,28 +90,29 @@ func (e EnvConfig) readFile(path string) ([]byte, error) {
 }
 
 // readClientConfig reads client.json once. regular reports whether the default reader found a
-// bounded regular file that is not a link, as session_succession requires. Keep legacy
-// hub and token resolution through links. Custom readers supply their own bytes.
+// bounded regular file that is not a link, as session_succession requires. Custom readers
+// supply their own bytes.
+//
+// Only session_succession depends on the strict read. When it fails for any reason other than
+// a missing or oversized file (a link, a Windows reparse point that is not a link, or a file
+// replaced between the check and the open), a plain bounded read still resolves hub_url and
+// token_file, and session_succession fails off, as deploy.md describes.
 func (e EnvConfig) readClientConfig(path string) ([]byte, bool, error) {
 	if e.ReadFile != nil {
 		raw, err := e.ReadFile(path)
 		return raw, true, err
 	}
-	info, id, err := configStat(path)
+	raw, err := readBoundedRegularConfig(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, errConfigTooLarge) {
+		return raw, err == nil, err
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
 	}
-	if !info.Mode().IsRegular() {
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, false, err
-		}
-		defer func() { _ = f.Close() }()
-		raw, err := readConfigBytes(f)
-		return raw, false, err
-	}
-	raw, _, err := readRegularConfig(path, info, id)
-	return raw, true, err
+	defer func() { _ = f.Close() }()
+	raw, err = readConfigBytes(f)
+	return raw, false, err
 }
 
 func (e EnvConfig) defaultTokenPath() (string, error) {
@@ -579,26 +580,21 @@ func renameConfigTemp(name, path string) error {
 	return nil
 }
 
-// WriteConfig persists client settings without fetching or creating a credential.
-// An omitted HostID preserves a configured logical host.
-func WriteConfig(path string, f FileConfig) error {
-	return writeConfig(path, f, false, nil)
-}
-
 // UpdateConfig performs a lock-serialized compare-and-swap update of Hub and TokenFile while
 // preserving omitted host and succession settings and unknown fields. It retries against a
-// concurrent replacement or aborts with ErrConfigChanged.
+// concurrent replacement or aborts with ErrConfigChanged. It never fetches or creates a
+// credential.
 func UpdateConfig(path string, f FileConfig) error {
-	return writeConfig(path, f, true, nil)
+	return writeConfig(path, f, nil)
 }
 
 // UpdateConfigIfHostID matches the previewed saved ID under the config lock before every CAS
 // attempt. An empty preview means no ID was saved. A mismatch returns HostIDChangedError.
 func UpdateConfigIfHostID(path string, f FileConfig, previewed string) error {
-	return writeConfig(path, f, true, &previewed)
+	return writeConfig(path, f, &previewed)
 }
 
-func writeConfig(path string, f FileConfig, preserveFields bool, previewed *string) error {
+func writeConfig(path string, f FileConfig, previewed *string) error {
 	if err := ValidateURL(f.Hub); err != nil {
 		return err
 	}
@@ -626,15 +622,10 @@ func writeConfig(path string, f FileConfig, preserveFields bool, previewed *stri
 		if out.HostID == "" {
 			out.HostID = before.hostID
 		}
-		if preserveFields && out.SessionSuccession == nil {
+		if out.SessionSuccession == nil {
 			out.SessionSuccession = before.cur
 		}
-		var raw []byte
-		if preserveFields {
-			raw = updatedConfigJSON(before.fields, out)
-		} else {
-			raw, _ = json.MarshalIndent(out, "", "  ")
-		}
+		raw := updatedConfigJSON(before.fields, out)
 		if len(raw)+1 > maxConfigBytes {
 			var compact bytes.Buffer
 			_ = json.Compact(&compact, raw)

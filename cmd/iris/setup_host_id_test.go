@@ -15,23 +15,24 @@ import (
 	"github.com/mateusz-klatt/iris/internal/integrate"
 )
 
-func TestSetupQuotesTheHostIDInTheTokenCommand(t *testing.T) {
+// The token command runs in the hub's shell, not the client's, so setup quotes it for no shell.
+// An ID that any shell would need quoted is shown on its own line instead of in a command.
+func TestSetupLeavesQuotingAHostIDToTheHubShell(t *testing.T) {
 	const id = "Desk'$(echo);&’#"
-	for _, tc := range []struct{ goos, quoted string }{
-		{"linux", `'Desk'"'"'$(echo);&’#'`},
-		{"windows", `'Desk''$(echo);&’’#'`},
-	} {
-		t.Run(tc.goos, func(t *testing.T) {
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
 			home := t.TempDir()
 			var out bytes.Buffer
 			code := setup([]string{"--hub", "https://hub.example", "--host-id", id}, setupEnv{
 				in: strings.NewReader("n\n"), out: &out, errw: &out,
 				getenv: func(string) string { return "" }, tokenFile: filepath.Join(home, "hub.token"),
-				layout: integrate.Layout{Home: home, GOOS: tc.goos},
+				layout: integrate.Layout{Home: home, GOOS: goos},
 				detect: func(func(string) (string, error)) []string { return nil },
 			})
-			if want := "iris token add --host-id " + tc.quoted + " NAME"; code != 0 || !strings.Contains(out.String(), want) {
-				t.Fatalf("setup returned %d and did not display %q:\n%s", code, want, out.String())
+			printed := out.String()
+			want := "Host ID (saved as host_id):\n" + id + "\nThe hub needs a token bound to it: iris token add --host-id ID NAME, with this ID quoted for the hub's shell.\n"
+			if code != 0 || !strings.Contains(printed, want) || strings.Contains(printed, "--host-id '") || strings.Contains(printed, "--host-id "+id) {
+				t.Fatalf("setup returned %d and did not display %q alone:\n%s", code, want, printed)
 			}
 		})
 	}
@@ -61,7 +62,7 @@ func TestSetupReconfirmsAChangedHostID(t *testing.T) {
 			home := t.TempDir()
 			token := filepath.Join(home, "hub.token")
 			path := filepath.Join(home, "client.json")
-			if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed"}); err != nil {
+			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed"}); err != nil {
 				t.Fatal(err)
 			}
 			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
@@ -112,6 +113,42 @@ func TestSetupReconfirmsAChangedHostID(t *testing.T) {
 				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q:\n%s", code, prompts, doctorCalls, saved(), printed)
 			}
 		})
+	}
+}
+
+// A concurrent writer that saves the very ID the user approved leaves nothing new to confirm.
+func TestSetupDoesNotReconfirmTheApprovedHostID(t *testing.T) {
+	home := t.TempDir()
+	token := filepath.Join(home, "hub.token")
+	path := filepath.Join(home, "client.json")
+	if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
+	var out bytes.Buffer
+	prompts, doctorCalls := 0, 0
+	code := setup([]string{"--host-id", "proposed"}, setupEnv{
+		in: strings.NewReader("y\n"), errw: &out,
+		out: setupPromptWriter{Writer: &out, onPrompt: func() {
+			prompts++
+			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "proposed", TokenFile: "other.token"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		getenv: cfg.Getenv, tokenFile: token,
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			doctorCalls++
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+	})
+	loaded := cfg.Load()
+	host, err := loaded.EffectiveHost(nil)
+	printed := out.String()
+	if code != 0 || prompts != 1 || doctorCalls != 1 || err != nil || host != "proposed" || loaded.TokenFile != token ||
+		strings.Contains(printed, "changed while setup was waiting") {
+		t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q (%v), token=%q:\n%s",
+			code, prompts, doctorCalls, host, err, loaded.TokenFile, printed)
 	}
 }
 

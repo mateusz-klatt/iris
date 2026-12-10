@@ -99,9 +99,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
 			ClientName: "claude", EventName: "PreToolUse",
 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
 			Hub:   h, Memory: mf, Getenv: getenv,
-			SuccessionEnabled: func(context.Context) bool { return true },
-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+			succession: func(context.Context) bool { return true },
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
 		}.Run()
 		assertAllow(t, ClientClaude, out)
 
@@ -160,9 +160,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
 			ClientName: "claude", EventName: "PreToolUse",
 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
 			Hub:   h, Memory: mf, Getenv: getenv,
-			SuccessionEnabled: func(context.Context) bool { return true },
-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+			succession: func(context.Context) bool { return true },
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
 		}.Run()
 		assertAllow(t, ClientClaude, out)
 		if !slices.Contains(h.trace, fmt.Sprintf("touch_files:id=%s:gen=2", m2cExecID(51))) {
@@ -304,9 +304,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
 			ClientName: "claude", EventName: "PreToolUse",
 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
 			Hub:   h, Memory: mf, Getenv: getenv,
-			SuccessionEnabled: func(context.Context) bool { return true },
-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+			succession: func(context.Context) bool { return true },
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
 		}.Run()
 		assertAllow(t, ClientClaude, out)
 		if !slices.Contains(h.trace, fmt.Sprintf("touch_files:id=%s:gen=2", m2cExecID(54))) {
@@ -342,9 +342,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
 			ClientName: "claude", EventName: "PreToolUse",
 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
 			Hub:   h, Memory: mf, Getenv: getenv,
-			SuccessionEnabled: func(context.Context) bool { return true },
-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+			succession: func(context.Context) bool { return true },
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
 		}.Run()
 		if out.Exit != 0 || !json.Valid(out.Stdout) || !strings.Contains(string(out.Stdout), `"permissionDecision":"deny"`) {
 			t.Fatalf("expected D9 deny on ended veto, got %+v", out)
@@ -402,9 +402,9 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
 			ClientName: "claude", EventName: "SessionEnd",
 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"SessionEnd"}`, secretSession, root)),
 			Hub:   h, Memory: mf, Getenv: getenv,
-			SuccessionEnabled: func(context.Context) bool { return true },
-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+			succession: func(context.Context) bool { return true },
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
 		}.Run()
 		if out.Exit != 0 || !json.Valid(out.Stdout) {
 			t.Fatalf("bad SessionEnd output: %+v", out)

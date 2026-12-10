@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestWriteConfigRefusesADirectoryThatCannotCreateFiles(t *testing.T) {
+func TestUpdateConfigRefusesADirectoryThatCannotCreateFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.json")
 	const before = "existing settings\n"
@@ -35,7 +35,7 @@ func TestWriteConfigRefusesADirectoryThatCannotCreateFiles(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := WriteConfig(path, FileConfig{Hub: "https://iris.example"}); !errors.Is(err, os.ErrPermission) {
+	if err := UpdateConfig(path, FileConfig{Hub: "https://iris.example"}); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("a directory denying new files accepted a config: %v", err)
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != before {

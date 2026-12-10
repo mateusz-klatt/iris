@@ -91,29 +91,24 @@ func TestInvalidClientHostIDCannotFallBack(t *testing.T) {
 	}
 }
 
-func TestConfigWriteAndUpdatePreserveHostID(t *testing.T) {
+func TestConfigUpdatePreservesHostID(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.json")
 	e := EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}
 	first := FileConfig{Hub: "https://old.example", HostID: "Pinned-İ"}
-	if err := WriteConfig(path, first); err != nil {
+	if err := UpdateConfig(path, first); err != nil {
 		t.Fatal(err)
 	}
-	// Both writing entry points preserve a saved host when the caller edits
-	// only the URL or token path.
-	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
-		if err := write(path, FileConfig{Hub: "https://new.example", TokenFile: "client.token"}); err != nil {
-			t.Fatal(err)
-		}
-		profile := e.Load()
-		if host, err := profile.EffectiveHost(nil); err != nil || host != first.HostID || profile.HubURL() != "https://new.example" {
-			t.Fatalf("host ID changed while editing the connection: %q, %v", host, err)
-		}
+	// An update preserves a saved host when the caller edits only the URL or token path.
+	if err := UpdateConfig(path, FileConfig{Hub: "https://new.example", TokenFile: "client.token"}); err != nil {
+		t.Fatal(err)
 	}
-	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
-		if err := write(path, FileConfig{Hub: "https://new.example", HostID: "bad host"}); !errors.Is(err, ErrInvalidHostID) {
-			t.Fatalf("invalid host ID on write: %v", err)
-		}
+	profile := e.Load()
+	if host, err := profile.EffectiveHost(nil); err != nil || host != first.HostID || profile.HubURL() != "https://new.example" {
+		t.Fatalf("host ID changed while editing the connection: %q, %v", host, err)
+	}
+	if err := UpdateConfig(path, FileConfig{Hub: "https://new.example", HostID: "bad host"}); !errors.Is(err, ErrInvalidHostID) {
+		t.Fatalf("invalid host ID on write: %v", err)
 	}
 	if host, _ := e.Load().EffectiveHost(nil); host != first.HostID {
 		t.Fatal("an invalid change modified the saved identity")
@@ -122,7 +117,7 @@ func TestConfigWriteAndUpdatePreserveHostID(t *testing.T) {
 
 func TestConfigUpdateRechecksThePreviewedHostIDOnCASRetry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client.json")
-	if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
 		t.Fatal(err)
 	}
 	const replacement = `{"hub_url":"https://old.example","host_id":"changed","future":true}`
@@ -184,7 +179,7 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "client.json")
-			if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
+			if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
 				t.Fatal(err)
 			}
 			original := afterConfigCompare
@@ -221,7 +216,7 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 func TestConfigUpdatePreservesExistingSettingsWhenRenameFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client.json")
 	e := EnvConfig{DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token"), Getenv: func(string) string { return "" }}
-	if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
 		t.Fatal(err)
 	}
 

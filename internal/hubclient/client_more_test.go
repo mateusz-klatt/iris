@@ -113,7 +113,7 @@ func TestValidateURLRejectsABlankHTTPSHost(t *testing.T) {
 	}
 }
 
-func TestLoadAndWriteConfigFailures(t *testing.T) {
+func TestLoadAndUpdateConfigFailures(t *testing.T) {
 	dir := t.TempDir()
 	token := filepath.Join(dir, "hub.token")
 	if err := os.WriteFile(filepath.Join(dir, "client.json"), bytesOf(65<<10), 0600); err != nil {
@@ -142,10 +142,10 @@ func TestLoadAndWriteConfigFailures(t *testing.T) {
 	if err := os.WriteFile(parent, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(parent, "client.json"), FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(filepath.Join(parent, "client.json"), FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("wrote through a file")
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "http://example.com"}); err == nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "http://example.com"}); err == nil {
 		t.Fatal("cleartext accepted")
 	}
 
@@ -194,7 +194,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
-		if err := WriteConfig(filepath.Join(locked, "client.json"), FileConfig{Hub: "https://iris.example"}); err == nil {
+		if err := UpdateConfig(filepath.Join(locked, "client.json"), FileConfig{Hub: "https://iris.example"}); err == nil {
 			t.Fatal("created a config in a read-only directory")
 		}
 	}
@@ -203,7 +203,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	t.Cleanup(func() { prepareConfigWrite, prepareConfigClose = origWrite, origClose })
 	dest := filepath.Join(t.TempDir(), "client.json")
 	prepareConfigWrite = func(f *os.File) { _ = f.Close() }
-	if err := WriteConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("write to a closed file succeeded")
 	}
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
@@ -211,7 +211,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	}
 	prepareConfigWrite = func(*os.File) {}
 	prepareConfigClose = func(f *os.File) { _ = f.Close() }
-	if err := WriteConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("closing twice succeeded")
 	}
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {

@@ -63,10 +63,10 @@ func endedMarkerPath(prefix string) string { return prefix + ".ended" }
 // successionEnabled is the run's session_succession: the override when one is set, otherwise
 // the profile snapshot's, and off without a profile.
 func (r Runner) successionEnabled(ctx context.Context) bool {
-	if r.SuccessionEnabled != nil {
-		return r.SuccessionEnabled(ctx)
+	if r.succession != nil {
+		return r.succession(ctx)
 	}
-	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession() && ctx.Err() == nil
+	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
 }
 
 func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {

@@ -24,7 +24,7 @@ func TestConfigPrecedence(t *testing.T) {
 	if r.HubURL() != DefaultHubURL || r.Source != "default" {
 		t.Fatal(r)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
 		t.Fatal(err)
 	}
 	reads = 0
@@ -69,7 +69,7 @@ func TestConfigFlagOverridesBeatEnvironmentAndConfigFile(t *testing.T) {
 	if err := os.WriteFile(flagToken, []byte("flag-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(flagDir, "client.json"), FileConfig{
+	if err := UpdateConfig(filepath.Join(flagDir, "client.json"), FileConfig{
 		Hub:       "https://file.example",
 		TokenFile: "other.token",
 	}); err != nil {
@@ -165,7 +165,7 @@ func TestBaseAndEnvTokenPathSkipClientConfig(t *testing.T) {
 	if got, fromEnv, err := withoutEnv.BaseTokenPath(); err != nil || fromEnv || got != token {
 		t.Fatalf("BaseTokenPath() = (%q, %v, %v), want (%q, false, nil)", got, fromEnv, err, token)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
 		t.Fatal(err)
 	}
 	withFile := EnvConfig{
@@ -228,7 +228,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	}
 
 	// Omitted session_succession preserves byte-identical JSON without the key.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: "hub.token"}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: "hub.token"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(cfgPath)
@@ -486,6 +486,54 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	}
 }
 
+// A strict read that fails, here because the file ID no longer matches the one the check saw,
+// turns only session_succession off. The hub URL and token file still come from client.json.
+func TestLoadKeepsHubAndTokenWhenStrictReadFails(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "client.json")
+	raw := `{"hub_url":"https://file.example","token_file":"file.token","session_succession":true}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}
+	if strict := e.Load(); !strict.SnapshotSuccession() {
+		t.Fatal("regular client.json did not enable succession")
+	}
+	origOpen := configOpen
+	t.Cleanup(func() { configOpen = origOpen })
+	var strictErr error
+	configOpen = func(p string, _ configFileID) (*os.File, configFileID, error) {
+		f, id, err := origOpen(p, configFileID{})
+		strictErr = err
+		return f, id, err
+	}
+	r := e.Load()
+	if strictErr == nil || !strings.Contains(strictErr.Error(), "replaced concurrently") {
+		t.Fatalf("strict open did not see an ID mismatch: %v", strictErr)
+	}
+	if err := r.ConfigErr(); err != nil {
+		t.Fatalf("strict read failure failed Load: %v", err)
+	}
+	if r.HubURL() != "https://file.example" || r.TokenFile != filepath.Join(dir, "file.token") {
+		t.Fatalf("hub or token lost: %q, %q", r.HubURL(), r.TokenFile)
+	}
+	if r.SnapshotSuccession() {
+		t.Fatal("strict read failure left succession on")
+	}
+
+	// A file removed after the strict check reads as absent, so the defaults apply.
+	configOpen = func(p string, _ configFileID) (*os.File, configFileID, error) {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		return nil, configFileID{}, errors.New("client config replaced concurrently")
+	}
+	r = e.Load()
+	if err := r.ConfigErr(); err != nil || r.HubURL() != DefaultHubURL || r.TokenFile != e.DefaultTokenFile || r.SnapshotSuccession() {
+		t.Fatalf("removed client.json: %v, hub %q, token %q", err, r.HubURL(), r.TokenFile)
+	}
+}
+
 func atomicSwapFile(t *testing.T, target, body string) {
 	t.Helper()
 	tmp := target + ".owner.tmp"
@@ -501,7 +549,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "client.json")
 
-	// Validation, privateDir, and lock errors on WriteConfig & UpdateConfig.
+	// Validation, privateDir, and lock errors on UpdateConfig.
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "http://example.com"}); err == nil {
 		t.Fatal("expected ValidateURL error")
 	}
@@ -516,25 +564,19 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(lockBlockDir, "client.json.lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(lockBlockDir, "client.json"), FileConfig{Hub: "https://hub.example"}); err == nil {
-		t.Fatal("expected WriteConfig lock OpenFile error")
-	}
 	if err := UpdateConfig(filepath.Join(lockBlockDir, "client.json"), FileConfig{Hub: "https://hub.example"}); err == nil {
 		t.Fatal("expected UpdateConfig lock OpenFile error")
 	}
 	origLock := configFileLock
 	t.Cleanup(func() { configFileLock = origLock })
 	configFileLock = func(*os.File) error { return errors.New("flock failed") }
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://hub.example"}); err == nil {
-		t.Fatal("expected WriteConfig lockConfigFile error")
-	}
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://hub.example"}); err == nil {
 		t.Fatal("expected UpdateConfig lockConfigFile error")
 	}
 	configFileLock = origLock
 
 	// Preserve true when untouched on disk.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://new.example", TokenFile: "hub.token"}); err != nil {
@@ -573,7 +615,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 		{name: "key removal swapped after open", ownerContent: `{"hub_url":"https://old.example"}`, wantNil: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+			if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 				t.Fatal(err)
 			}
 			origAfterRead := afterConfigRead
@@ -636,7 +678,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	beforeConfigRename = origBefore
 
 	// Exact race: owner false swapped in right after the CAS compare before os.Rename.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 		t.Fatal(err)
 	}
 	origAfterCompare := afterConfigCompare

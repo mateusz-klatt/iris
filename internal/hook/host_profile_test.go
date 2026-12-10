@@ -91,6 +91,45 @@ func TestHookSharesItsProfileWithSuccessionAndFailureLogging(t *testing.T) {
 	}
 }
 
+// With the default reader, a real regular client.json passes the strict read, so its
+// session_succession setting reaches the registration as a succession proof (#583).
+func TestHookSendsSuccessionProofFromARegularClientJSON(t *testing.T) {
+	root := t.TempDir()
+	token := filepath.Join(root, "hub.token")
+	profile := `{"hub_url":"https://hub.example","session_succession":true}`
+	if err := os.WriteFile(filepath.Join(root, "client.json"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(token, []byte("bound-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(string) string { return "" }
+	var proofs []bool
+	transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+		var session hubclient.SessionRequest
+		if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
+			return nil, err
+		}
+		if req.URL.String() != "https://hub.example/v1/sessions" || req.Header.Get("Authorization") != "Bearer bound-token" {
+			t.Errorf("registration at %s or with the wrong bearer", req.URL)
+		}
+		proofs = append(proofs, session.SuccessionProof)
+		return &http.Response{StatusCode: http.StatusInternalServerError,
+			Body: io.NopCloser(strings.NewReader(`{"error":{"code":"internal"}}`))}, nil
+	})
+	r := Runner{
+		ClientName: "claude", EventName: "SessionStart", Getenv: env,
+		Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
+		Hub:   &hubclient.Client{Config: hubclient.EnvConfig{Getenv: env, DefaultTokenFile: token}, HTTP: &http.Client{Transport: transport}},
+		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+		after: never, logAfter: never, configAfter: never,
+	}
+	assertAllow(t, ClientClaude, r.Run())
+	if len(proofs) != 1 || !proofs[0] {
+		t.Fatalf("registrations sent proofs %v, want one with a succession proof", proofs)
+	}
+}
+
 func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 	root := t.TempDir()
 	for _, event := range []struct{ name, payload, route string }{
@@ -247,7 +286,7 @@ func TestHookKeepsSessionProofInItsResolvedProfile(t *testing.T) {
 		if err := os.WriteFile(token, []byte(p.token+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: p.url, TokenFile: token, HostID: p.host}); err != nil {
+		if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: p.url, TokenFile: token, HostID: p.host}); err != nil {
 			t.Fatal(err)
 		}
 		mem := fileMemory{dir: filepath.Join(dir, "sessions"), now: time.Now, restrict: config.OwnerOnly}

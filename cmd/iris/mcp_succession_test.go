@@ -104,7 +104,7 @@ func TestMCPSuccessionReloadChecksExactEvidence(t *testing.T) {
 	configPath := filepath.Join(dir, "client.json")
 	writeConfig := func(enabled bool, hubURL string) {
 		t.Helper()
-		if err := hubclient.WriteConfig(configPath, hubclient.FileConfig{Hub: hubURL, SessionSuccession: &enabled}); err != nil {
+		if err := hubclient.UpdateConfig(configPath, hubclient.FileConfig{Hub: hubURL, SessionSuccession: &enabled}); err != nil {
 			t.Fatal(err)
 		}
 	}

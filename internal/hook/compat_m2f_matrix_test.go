@@ -169,8 +169,8 @@ func compatM2fHook(t *testing.T, mode compatM2fMode, old, repo, cfgDir, host str
 		return Runner{
 			ClientName: shimClient, EventName: event, Stdin: strings.NewReader(input), Hub: h,
 			Memory: sessions.memory, Getenv: getenv, Host: func() string { return host },
-			Ancestor:          findAncestor,
-			SuccessionEnabled: cfg.SuccessionEnabledContext,
+			Ancestor:   findAncestor,
+			succession: cfg.SuccessionEnabledContext,
 			shellTimeout: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
 				return context.WithCancel(ctx)
 			},
@@ -266,7 +266,7 @@ func compatM2fOptedShim(t *testing.T, mode compatM2fMode, name, hubDir, repo str
 	db := filepath.Join(hubDir, "iris.db")
 	if mode.toggle {
 		off := false
-		if err := hubclient.WriteConfig(cfg.ConfigFile, hubclient.FileConfig{Hub: trace.url, SessionSuccession: &off}); err != nil {
+		if err := hubclient.UpdateConfig(cfg.ConfigFile, hubclient.FileConfig{Hub: trace.url, SessionSuccession: &off}); err != nil {
 			t.Fatal(err)
 		}
 		// A damaged record would veto ON. The same Resolver renews in OFF mode

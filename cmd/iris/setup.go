@@ -160,7 +160,7 @@ func setup(args []string, env setupEnv) int {
 	// ConfigErr passed above, so this reports only a host_id already in client.json.
 	previewedHostID, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
 	if hostIDGiven {
-		printHostIDPlan(env.out, layout.OS(), previewedHostID, *hostIDFlag)
+		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
 	}
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
@@ -176,10 +176,12 @@ func setup(args []string, env setupEnv) int {
 			unlockService()
 		}
 	}()
+	confirmed := false
 	for {
-		if !*yes && !confirmSetup(env.out, reader) {
+		if !*yes && !confirmed && !confirmSetup(env.out, reader) {
 			return 0
 		}
+		confirmed = true
 		var err error
 		if local {
 			unlockService, err = lockServiceSettings()
@@ -220,8 +222,13 @@ func setup(args []string, env setupEnv) int {
 			unlockService = nil
 		}
 		previewedHostID = changed.Current
+		if changed.Current == *hostIDFlag {
+			// A concurrent writer saved the ID that was already approved: nothing new to confirm.
+			continue
+		}
+		confirmed = false
 		_, _ = fmt.Fprintln(env.out, changed)
-		printHostIDPlan(env.out, layout.OS(), previewedHostID, *hostIDFlag)
+		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
 	}
 	code := 0
 	var serviceErr error
@@ -300,9 +307,15 @@ func confirmSetup(out io.Writer, reader *bufio.Reader) bool {
 	return false
 }
 
-func printHostIDPlan(out io.Writer, goos, configured, proposed string) {
-	command := shellCommand([]string{"iris", "token", "add", "--host-id", proposed, "NAME"}, goos)
-	_, _ = fmt.Fprintf(out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: %s)\n", proposed, command)
+// printHostIDPlan shows the token command that binds the ID on the hub. That command runs in the
+// hub's shell, which setup cannot know, so it is printed ready to run only for an ID that no
+// shell needs to quote. Any other ID is printed on its own line for the owner to quote.
+func printHostIDPlan(out io.Writer, configured, proposed string) {
+	if unquotedServiceArg.MatchString(proposed) {
+		_, _ = fmt.Fprintf(out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", proposed, proposed)
+	} else {
+		_, _ = fmt.Fprintf(out, "Host ID (saved as host_id):\n%s\nThe hub needs a token bound to it: iris token add --host-id ID NAME, with this ID quoted for the hub's shell.\n", proposed)
+	}
 	if configured != "" && configured != proposed {
 		_, _ = fmt.Fprintf(out, "This replaces host_id %s.\n", configured)
 	}

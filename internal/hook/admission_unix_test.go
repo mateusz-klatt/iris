@@ -72,7 +72,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 		out := Runner{
 			ClientName: "claude", EventName: "PreToolUse",
 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
+			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
 			after: never, logAfter: never,
 			Find: func(dir string) (gitinfo.Repo, error) {
 				// Lock sessions dir read-only after RegisterSession, inside fileGroups before finalAdmitAndPublish writes.
@@ -126,7 +126,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 		out := Runner{
 			ClientName: "claude", EventName: "SessionEnd",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
+			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
 			after: never, logAfter: never,
 		}.Run()
 		_ = os.Chmod(m.dir, 0o700)
@@ -174,7 +174,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
 		f.r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 			return map[string]string{}, nil
 		}
-		f.r.SuccessionEnabled = func(context.Context) bool { return true }
+		f.r.succession = func(context.Context) bool { return true }
 		f.r.ShellDeadline = time.Second
 		f.r.reconcile(context.Background(), f.ev, &runState{})
 
@@ -240,7 +240,7 @@ func TestUnixShellEndedChecksAndScopedVetos(t *testing.T) {
 				f.r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 					return map[string]string{}, nil
 				}
-				f.r.SuccessionEnabled = func(context.Context) bool { return true }
+				f.r.succession = func(context.Context) bool { return true }
 				f.r.ShellDeadline = time.Second
 				out := f.r.reconcile(context.Background(), f.ev, &runState{})
 				if mode == "combined_unusable_no_fallback" {

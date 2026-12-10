@@ -17,10 +17,10 @@ func mode(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
-func TestWriteConfigMakesItsDirectoryPrivate(t *testing.T) {
+func TestUpdateConfigMakesItsDirectoryPrivate(t *testing.T) {
 	root := t.TempDir()
 	fresh := filepath.Join(root, "fresh", "iris")
-	if err := WriteConfig(filepath.Join(fresh, "client.json"), FileConfig{Hub: "https://hub.example"}); err != nil {
+	if err := UpdateConfig(filepath.Join(fresh, "client.json"), FileConfig{Hub: "https://hub.example"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := mode(t, fresh); got != 0o700 {
@@ -34,7 +34,7 @@ func TestWriteConfigMakesItsDirectoryPrivate(t *testing.T) {
 	if err := os.Chmod(open, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(open, "client.json"), FileConfig{Hub: "https://hub.example"}); err != nil {
+	if err := UpdateConfig(filepath.Join(open, "client.json"), FileConfig{Hub: "https://hub.example"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := mode(t, open); got != 0o700 {

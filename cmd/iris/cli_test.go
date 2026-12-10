@@ -730,7 +730,7 @@ func TestIntegrateCreatesResolvedTokenDirectoryWith0700(t *testing.T) {
 	// that relocated directory too.
 	relocatedDir := filepath.Join(home, "relocated-cfg")
 	relocatedToken := filepath.Join(relocatedDir, "hub.token")
-	if err := hubclient.WriteConfig(filepath.Join(cfgDir, "client.json"), hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(filepath.Join(cfgDir, "client.json"), hubclient.FileConfig{
 		Hub:       "http://127.0.0.1:7878",
 		TokenFile: relocatedToken,
 	}); err != nil {

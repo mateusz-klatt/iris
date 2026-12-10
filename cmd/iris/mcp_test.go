@@ -239,7 +239,7 @@ func TestMCPFlagOverridesAndUsage(t *testing.T) {
 		if err := os.WriteFile(envToken, []byte("trap-secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := hubclient.WriteConfig(filepath.Join(envDir, "client.json"), hubclient.FileConfig{
+		if err := hubclient.UpdateConfig(filepath.Join(envDir, "client.json"), hubclient.FileConfig{
 			Hub:       trap.URL,
 			TokenFile: envToken,
 		}); err != nil {
