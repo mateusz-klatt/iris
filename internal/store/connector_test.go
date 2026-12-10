@@ -563,6 +563,42 @@ func TestConnectorRevocation(t *testing.T) {
 	consoleError(t, err, "invalid_client")
 }
 
+func TestRevokingReplacedAccessTokenRevokesItsSuccessorsUntilExpiry(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		name := map[bool]string{false: "unexpired", true: "expired"}[expired]
+		t.Run(name, func(t *testing.T) {
+			f := newConnectorFixture(t)
+			old := f.tokens(t, "iris.read offline_access", 1)
+			f.clock.advance(time.Minute)
+			next, err := f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(old.RefreshToken))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.s.AuthenticateConnectorToken(t.Context(), old.AccessToken)
+			consoleError(t, err, "unauthorized")
+			if expired {
+				f.clock.advance(ConnectorAccessLifetime - time.Minute)
+			}
+			if _, err = f.s.AuthenticateConnectorToken(t.Context(), next.AccessToken); err != nil {
+				t.Fatalf("the successor cannot authenticate: %v", err)
+			}
+			if err := f.s.RevokeConnectorToken(t.Context(), f.auth, old.AccessToken); err != nil {
+				t.Fatal(err)
+			}
+			if expired {
+				if _, err := f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(next.RefreshToken)); err != nil {
+					t.Fatalf("revoking an expired predecessor revoked the live grant: %v", err)
+				}
+			} else {
+				f.revoked(t, next)
+				if connectorRows(t, f.s, "ConnectorAccessHistory") != 0 {
+					t.Fatal("revocation retained access history")
+				}
+			}
+		})
+	}
+}
+
 func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	f := newConnectorFixture(t)
 	read := f.tokens(t, "iris.read", 1)
@@ -727,6 +763,13 @@ func TestRemovingAClientRevokesItsGrantsAndRequests(t *testing.T) {
 func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 	f := newConnectorFixture(t)
 	tokens := f.tokens(t, "iris.read offline_access", 1)
+	tokens, err := f.s.RefreshConnectorToken(t.Context(), f.auth, f.refresh(tokens.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorAccessHistory") != 1 {
+		t.Fatal("the backup fixture must include a replaced token")
+	}
 	f.code(t, "iris.read", 2)
 	f.request(t, "iris.read", 3)
 	if err := f.s.Close(); err != nil {
@@ -748,7 +791,7 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 	}
 	_, err = restored.AuthenticateConnectorToken(t.Context(), tokens.AccessToken)
 	consoleError(t, err, "unauthorized")
-	for _, table := range []string{"ConnectorGrant", "ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh"} {
+	for _, table := range []string{"ConnectorGrant", "ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory"} {
 		if connectorRows(t, restored, table) != 0 {
 			t.Fatalf("a restore kept %s rows", table)
 		}
@@ -764,9 +807,9 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	var grants, clients, keys int
-	if err = db.QueryRow("SELECT (SELECT COUNT(*) FROM ConnectorGrant),(SELECT COUNT(*) FROM ConnectorClient),(SELECT COUNT(*) FROM ConnectorKey)").Scan(&grants, &clients, &keys); err != nil || grants != 0 || clients != 1 || keys != 0 {
-		t.Fatalf("prepared copy: %d grants, %d clients, %d keys, %v", grants, clients, keys, err)
+	var grants, clients, keys, history int
+	if err = db.QueryRow("SELECT (SELECT COUNT(*) FROM ConnectorGrant),(SELECT COUNT(*) FROM ConnectorClient),(SELECT COUNT(*) FROM ConnectorKey),(SELECT COUNT(*) FROM ConnectorAccessHistory)").Scan(&grants, &clients, &keys, &history); err != nil || grants != 0 || clients != 1 || keys != 0 || history != 0 {
+		t.Fatalf("prepared copy: %d grants, %d clients, %d keys, %d replaced tokens, %v", grants, clients, keys, history, err)
 	}
 }
 

@@ -105,8 +105,9 @@ The hub is both the authorization server and the protected resource.
   | Signed authorization request | 5 minutes | decided once |
   | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
 
-  A grant holds one access token at a time: a refresh replaces it, so the previous one stops
-  at once. Rotation cannot tell a thief from the client itself. A client that loses a refresh
+  A grant holds one usable access token at a time. A refresh immediately replaces it and
+  keeps the previous digest for revocation only, until its original expiry. Rotation cannot
+  tell a thief from the client itself. A client that loses a refresh
   response and retries with the same token reuses a spent token, and that revokes the grant,
   so the person must approve the connector again. A refused code exchange revokes its grant,
   because the code is then spent and the grant has nothing else. A code or refresh token is
@@ -166,19 +167,26 @@ The hub is both the authorization server and the protected resource.
 
 ### Storage
 
-A new migration adds these tables, all keyed by digest:
+The connector uses these tables:
 
 - `ConnectorClient`
 - `ConnectorGrant`
 - `ConnectorCode`
 - `ConnectorRefresh`
+- `ConnectorAccessHistory`, the replaced access-token digests until their original expiry
 - `ConnectorKey`, the one request signing key
 - `ConnectorRequestUsed`, the nonces of decided requests until they expire
 
+Migration 039 removes schema 038's Argon2id clients and their grants, codes, refresh tokens
+and pending requests. The old records cannot yield a SHA-256 digest of the original secret.
+The owner registers the clients again with `iris connector client add`, and people approve
+them again. Expiry indexes support credential cleanup, and a partial index finds unspent
+refresh tokens by grant without scanning spent-token history.
+
 Restore checks treat them as credentials (D13). A restored database cannot know which
 grants were revoked after its backup. So the first start that consumes a restore marker, and
-`mark-restored --require-host-tokens`, forget every grant, code, refresh token, decided nonce
-and the signing key. A request signed before the backup therefore cannot be decided on the
+`mark-restored --require-host-tokens`, forget every grant, code, refresh token, replaced access-token
+digest, decided nonce and the signing key. A request signed before the backup cannot be decided on the
 copy. The registered clients remain, and each person approves their connectors again. A
 copy started without a marker keeps its grants, and restore-check warns about them.
 

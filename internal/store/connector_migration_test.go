@@ -1,0 +1,140 @@
+package store
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestConnectorMigrationReplacesLegacyClientsAndGrants(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "schema038.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaThrough32(t, db)
+	for _, query := range []string{
+		mailboxRetentionSchema, hostTokenBindingSchema, correspondenceLabelSchema, agentPresenceSchema, visibleMailSchema, connectorSchema,
+		`INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,created_ms)
+ VALUES('ca_person','person','person','unused','member',0,1);
+INSERT INTO ConnectorClient VALUES('cc_old','Old','$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA','client_secret_basic','[]',1);
+INSERT INTO ConnectorGrant VALUES('cg_old','cc_old','ca_person','iris.read offline_access','https://iris.example/mcp',1,zeroblob(32),'iris.read',9000000000000);
+INSERT INTO ConnectorCode VALUES(zeroblob(32),'cg_old','https://assistant.example/cb','challenge',1,9000000000000,NULL);
+INSERT INTO ConnectorRefresh VALUES(zeroblob(32),'cg_old',1,9000000000000,NULL);
+INSERT INTO ConnectorRequest VALUES(zeroblob(32),'cc_old','https://assistant.example/cb','challenge','','iris.read','https://iris.example/mcp',1,9000000000000);
+CREATE TRIGGER keep_legacy_grant BEFORE DELETE ON ConnectorGrant BEGIN SELECT RAISE(ABORT,'keep legacy grant'); END;`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Open(file, nil); err == nil {
+		_ = s.Close()
+		t.Fatal("a blocked migration succeeded")
+	} else if !strings.Contains(err.Error(), "keep legacy grant") {
+		t.Fatalf("the migration failed before reaching the legacy grant: %v", err)
+	}
+	var version, records int
+	err = db.QueryRow(`SELECT (SELECT user_version FROM pragma_user_version),
+ (SELECT COUNT(*) FROM ConnectorClient)+(SELECT COUNT(*) FROM ConnectorGrant)+(SELECT COUNT(*) FROM ConnectorCode)
+ +(SELECT COUNT(*) FROM ConnectorRefresh)+(SELECT COUNT(*) FROM ConnectorRequest)`).Scan(&version, &records)
+	if err != nil || version != 38 || records != 5 {
+		t.Fatalf("failed upgrade left version %d and %d connector records: %v", version, records, err)
+	}
+	if _, err = db.Exec("DROP TRIGGER keep_legacy_grant"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	err = s.db.QueryRow("PRAGMA user_version").Scan(&version)
+	if err != nil || version != 39 {
+		t.Fatalf("opened schema version %d: %v", version, err)
+	}
+	for _, table := range []string{"ConnectorClient", "ConnectorGrant", "ConnectorCode", "ConnectorRefresh", "ConnectorRequestUsed"} {
+		if connectorRows(t, s, table) != 0 {
+			t.Errorf("%s kept legacy connector records", table)
+		}
+	}
+	if connectorRows(t, s, "ConsoleAccount") != 1 || connectorRows(t, s, "ConnectorKey") != 1 {
+		t.Fatal("the upgrade must preserve the account and initialize the signing key")
+	}
+	err = s.db.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE name='ConnectorRequest'").Scan(&records)
+	if err != nil || records != 0 {
+		t.Fatalf("legacy request table count %d: %v", records, err)
+	}
+	if _, _, err = s.AddConnectorClient(t.Context(), "Re-registered", []string{"https://assistant.example/cb"}, ""); err != nil {
+		t.Fatalf("register a client after the upgrade: %v", err)
+	}
+}
+
+func TestConnectorSweepUsesIndexesWithLargeRefreshHistory(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read offline_access", 1)
+	f.clock.advance(ConnectorAccessLifetime)
+	now := f.clock.Now().UnixMilli()
+	// One grant has an unspent refresh token. The other has only spent tokens,
+	// including rows that have yet to expire.
+	if _, err := f.s.db.Exec(`INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms)
+ VALUES('cg_spent',?,?,'iris.read offline_access',?,1)`, f.client.ID, f.account.ID, connectorTestResource); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<6000)
+INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
+ SELECT CAST(printf('%032d',n) AS BLOB),
+ CASE WHEN n<=3000 THEN (SELECT id FROM ConnectorGrant WHERE id<>'cg_spent') ELSE 'cg_spent' END,
+ 1,CASE WHEN n%2=0 THEN ? ELSE ?+1 END,2 FROM seq`,
+		now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []struct {
+		sql, index string
+		args       []any
+	}{
+		{"SELECT id FROM ConnectorGrant WHERE " + staleConnectorGrant, "connector_refresh_unspent_grant", []any{now, now, now}},
+		{"DELETE FROM ConnectorRefresh WHERE expires_ms<=?", "connector_refresh_expiry", []any{now}},
+		{"DELETE FROM ConnectorCode WHERE expires_ms<=?", "connector_code_expiry", []any{now}},
+		{"DELETE FROM ConnectorRequestUsed WHERE expires_ms<=?", "connector_request_used_expiry", []any{now}},
+		{"DELETE FROM ConnectorAccessHistory WHERE expires_ms<=?", "connector_access_history_expiry", []any{now}},
+	} {
+		rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+probe.sql, probe.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, reserved int
+			var detail string
+			if err := rows.Scan(&id, &parent, &reserved, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(plan, "\n"), probe.index+" (") {
+			t.Errorf("expected plan to search %s: %v", probe.index, plan)
+		}
+	}
+	clients, err := f.s.ListConnectorClients(t.Context())
+	if err != nil || len(clients) != 1 || clients[0].Grants != 1 {
+		t.Fatalf("sweep kept the wrong grants: %+v, %v", clients, err)
+	}
+	var count, expired int
+	err = f.s.db.QueryRow("SELECT COUNT(*),SUM(expires_ms<=?) FROM ConnectorRefresh", now).Scan(&count, &expired)
+	if err != nil || count != 1501 || expired != 0 {
+		t.Fatalf("sweep kept %d rows including %d expired: %v", count, expired, err)
+	}
+}

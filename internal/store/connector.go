@@ -297,8 +297,8 @@ func (s *Store) RemoveConnectorClient(ctx context.Context, clientID string) erro
 }
 
 // revokeConnectorGrants deletes the grants that where selects, with their codes and refresh
-// tokens. A revoked credential is then unknown. Deleting the codes and refresh tokens of the
-// selected grants must not change which grants where selects.
+// tokens. The foreign key also removes their replaced access tokens. Deleting the codes and
+// refresh tokens of the selected grants must not change which grants where selects.
 func (t *transaction) revokeConnectorGrants(where string, args ...any) error {
 	grants := "SELECT id FROM ConnectorGrant WHERE " + where
 	for _, query := range []string{
@@ -331,7 +331,7 @@ const staleConnectorGrant = `COALESCE(access_expires_ms,0)<=?
  AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?)`
 
 // sweepConnectors deletes grants that hold no live credential, and expired decided-request
-// nonces, codes and refresh tokens, so counts of grants show only those that can still act. A
+// nonces, codes, refresh tokens and replaced access tokens, so counts of grants show only those that can still act. A
 // nonce can go once its request has expired: the signed value itself is refused from then on.
 // Each connector operation that writes runs it first.
 func (t *transaction) sweepConnectors() error {
@@ -339,7 +339,7 @@ func (t *transaction) sweepConnectors() error {
 	if err := t.revokeConnectorGrants(staleConnectorGrant, now, now, now); err != nil {
 		return err
 	}
-	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh"} {
+	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory"} {
 		if _, err := t.execQuiet("DELETE FROM "+table+" WHERE expires_ms<=?", now); err != nil {
 			return err
 		}
@@ -700,6 +700,10 @@ func (s *Store) RefreshConnectorToken(ctx context.Context, auth ConnectorClientA
 		if _, err = t.execQuiet("UPDATE ConnectorRefresh SET spent_ms=? WHERE digest=?", now, digest); err != nil {
 			return ConnectorTokens{}, err
 		}
+		if _, err = t.execQuiet(`INSERT INTO ConnectorAccessHistory(digest,grant_id,expires_ms)
+ SELECT access_digest,id,access_expires_ms FROM ConnectorGrant WHERE id=? AND access_expires_ms>?`, grant, now); err != nil {
+			return ConnectorTokens{}, err
+		}
 		return t.issueConnectorTokens(grant, scopes, access, now, expires)
 	})
 }
@@ -725,14 +729,16 @@ func (t *transaction) issueConnectorTokens(grant, scopes, access string, now, re
 }
 
 // RevokeConnectorToken revokes the grant that an access or refresh token of this client
-// belongs to (RFC 7009). A token that is unknown, or another client's, changes nothing and
-// is not an error.
+// belongs to (RFC 7009), including access tokens replaced before their expiry.
+// An unknown token or another client's token changes nothing and is not an error.
 func (s *Store) RevokeConnectorToken(ctx context.Context, auth ConnectorClientAuth, token string) error {
 	_, err := s.connectorTokenCall(ctx, auth, func(t *transaction, _ func(error)) (ConnectorTokens, error) {
 		digest := connectorDigest(token)
 		var grant, account string
-		err := t.row(`SELECT id,account_id FROM ConnectorGrant WHERE client_id=? AND (access_digest=?
- OR id IN (SELECT grant_id FROM ConnectorRefresh WHERE digest=?))`, auth.ID, digest, digest).Scan(&grant, &account)
+		err := t.row(`SELECT id,account_id FROM ConnectorGrant WHERE client_id=? AND id IN (
+ SELECT id FROM ConnectorGrant WHERE access_digest=?
+ UNION ALL SELECT grant_id FROM ConnectorAccessHistory WHERE digest=?
+ UNION ALL SELECT grant_id FROM ConnectorRefresh WHERE digest=?)`, auth.ID, digest, digest, digest).Scan(&grant, &account)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ConnectorTokens{}, nil
 		}

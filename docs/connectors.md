@@ -44,6 +44,10 @@ one connector per server URL in an organization.
 
 ## What to expect
 
+- When upgrading from schema 038, register each connector client again with
+  `iris connector client add` and update its settings in the assistant. The upgrade removes
+  the old registrations and grants because the old secret hashes cannot be converted.
+  Each person approves the new client in the console.
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes.
