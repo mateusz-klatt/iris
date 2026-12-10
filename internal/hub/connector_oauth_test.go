@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -246,11 +247,11 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	var logs bytes.Buffer
 	h.Log, h.AccessLog = log.New(&logs, "", 0), true
 
-	// A navigation from the assistant's site can carry its Origin. An owner bearer has
-	// no role here, so the machine access log stays empty.
+	// A navigation from the assistant's site logs the redirect even if an owner bearer
+	// happens to be present. The access line carries only the request's path.
 	w := connectorCall(h, "GET", authorizeQuery(client.ID, nil), "", http.Header{"Origin": {"https://claude.ai"}, "Authorization": {"Bearer test-secret"}})
-	if w.Code != http.StatusFound || logs.Len() != 0 {
-		t.Fatalf("authorize %d, machine log written: %t", w.Code, logs.Len() != 0)
+	if w.Code != http.StatusFound || logs.String() != "connector access: method=\"GET\" path=\"/mcp/authorize\" status=302\n" {
+		t.Fatalf("authorize %d, expected one path-only redirect log", w.Code)
 	}
 	request := pendingRequest(t, h, client.ID, nil)
 
@@ -341,6 +342,35 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	w = connectorCall(h, "POST", "/mcp/token", refresh.Encode(), header)
 	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_grant" {
 		t.Fatal("a revoked grant still refreshes")
+	}
+}
+
+func TestConnectorAccessLogOmitsQueriesAndCredentials(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	header := http.Header{
+		"Authorization": {"Bearer synthetic-private-credential"},
+		"X-Private":     {"synthetic-private-header"},
+	}
+	for _, tc := range []struct {
+		method, target, path string
+		status               int
+	}{
+		{"GET", "/.well-known/oauth-protected-resource?state=synthetic-private-query", "/.well-known/oauth-protected-resource", 200},
+		{"GET", "/mcp/authorize?code=synthetic-private-query", "/mcp/authorize", 400},
+		{"POST", "/mcp", "/mcp", 401},
+		{"POST", "/mcp?token=synthetic-private-query", "/mcp", 404},
+		{"GET", "/mcp/%0Aauthorize?code=synthetic-private-query", "/mcp/%0Aauthorize", 400},
+	} {
+		logs.Reset()
+		if w := connectorCall(h, tc.method, tc.target, "", header); w.Code != tc.status {
+			t.Fatalf("%s %s returned %d, want %d", tc.method, tc.path, w.Code, tc.status)
+		}
+		want := fmt.Sprintf("connector access: method=%q path=%q status=%d\n", tc.method, tc.path, tc.status)
+		if logs.String() != want {
+			t.Errorf("%s %s did not emit exactly one path-only log with status %d", tc.method, tc.path, tc.status)
+		}
 	}
 }
 

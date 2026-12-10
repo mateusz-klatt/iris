@@ -409,6 +409,30 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	}
 }
 
+func TestServeRejectsOversizedPublicURLBeforeCreatingState(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "hub.db")
+	token := filepath.Join(dir, "hub.token")
+	// A regression that starts the hub must still let this test exit.
+	original := serveContext
+	t.Cleanup(func() { serveContext = original })
+	serveContext = func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx, cancel
+	}
+	err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", db, "--token-file", token,
+		"--connectors", "--public-url", "https://" + strings.Repeat("x", 1024)})
+	if err == nil || !strings.Contains(err.Error(), "1024 bytes") {
+		t.Error("serve did not reject the oversized public URL")
+	}
+	for _, path := range []string{db, token} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("serve created %s before rejecting the URL", filepath.Base(path))
+		}
+	}
+}
+
 // On Unix TestServeStopsOnSIGTERM proves a signal ends this context. Windows cannot signal
 // itself, so here the test ends the context directly and asserts what follows: a clean exit.
 func TestServeExitsCleanlyWhenItsContextEnds(t *testing.T) {

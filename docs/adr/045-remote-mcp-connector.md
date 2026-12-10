@@ -70,6 +70,8 @@ both in `_meta` and at the top level of the tool, because ChatGPT reads the top 
 The hub is both the authorization server and the protected resource.
 
 - **Issuer and resource:** `https://<public-url>/mcp`, with no trailing slash.
+  The public URL is limited to 1024 bytes at startup, including after origin normalization,
+  so the signed consent request fits the console's link limit.
 - **Discovery:**
   - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
   - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
@@ -143,9 +145,10 @@ The hub is both the authorization server and the protected resource.
   reject. A role change or a changed repository grant keeps the grant, because every call
   rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
-  `Referrer-Policy: no-referrer`. Query strings on these paths are never logged, and a path
-  with control characters is refused before routing. What the hub refuses before routing these
-  paths is answered in the RFC 6749 5.2 JSON shape:
+  `Referrer-Policy: no-referrer`. The hub logs method, escaped path and HTTP status for these
+  paths. The access line excludes query strings, headers and bodies. A path with control
+  characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
+  before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
     has no code for it;
   - an oversized or unreadable body is `413` or `400` with `invalid_request`.

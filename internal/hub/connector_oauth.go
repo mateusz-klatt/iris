@@ -51,6 +51,17 @@ func (h *Hub) connectorPath(path string) bool {
 
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
+// connectorAccessResponse records the status for the connector's path-only access log.
+type connectorAccessResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *connectorAccessResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
 func (h *Hub) connectorIssuer() string { return "https://" + h.publicURL.Host + connectorResourcePath }
 
 func oauthError(w http.ResponseWriter, status int, code, description string) {
@@ -76,8 +87,8 @@ func (h *Hub) connectorOAuthRoutes() {
 		oauthError(w, http.StatusNotFound, "not_found", "unknown connector route")
 	}
 	// OpenID discovery, every other well-known path and every unknown path under /mcp/ are
-	// absent. Without these the console's static handler would answer them. /mcp and /mcp/
-	// are the MCP endpoint itself, and neither redirects to the other.
+	// absent. Without these the console's static handler would answer them.
+	// ServeHTTP handles the canonical /mcp URL before routing.
 	h.mux.HandleFunc("/.well-known/", h.connectorOAuth(notFound))
 	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(notFound))
 	h.mux.HandleFunc(connectorResourcePath+"/", h.connectorOAuth(notFound))

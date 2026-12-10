@@ -129,6 +129,15 @@ func (h *Hub) unknownRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	connector := h.connectorPath(r.URL.Path)
+	if connector {
+		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
+		w = response
+		method, path := r.Method, r.URL.EscapedPath()
+		defer func() {
+			h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+		}()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !h.hosts[strings.ToLower(r.Host)] {
@@ -137,7 +146,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
 	// them in a Referer (ADR 045).
-	connector := h.connectorPath(r.URL.Path)
 	// refuse answers what the hub refuses before routing. OAuth clients parse the RFC 6749 5.2
 	// shape, so the connector's paths answer in it.
 	refuse := func(w http.ResponseWriter, err *store.Error) { writeError(w, err) }
@@ -221,7 +229,12 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 		refuse(w, requestBodyTooLarge("request body exceeds limit"))
 		return nil, false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	// Keep net/http's oversized-body connection handling through the access log wrapper.
+	limitWriter := w
+	if observed, ok := w.(*connectorAccessResponse); ok {
+		limitWriter = observed.ResponseWriter
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(limitWriter, r.Body, limit))
 	if err != nil {
 		var large *http.MaxBytesError
 		if errors.As(err, &large) {

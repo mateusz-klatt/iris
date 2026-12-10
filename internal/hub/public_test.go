@@ -108,6 +108,27 @@ func TestPublicURLValidation(t *testing.T) {
 	}
 }
 
+func TestPublicURLRejectsOversizeBeforeChangingTheOrigin(t *testing.T) {
+	const maxBytes = 1024
+	h := New(nil, "", nil)
+	atLimit := "https://" + strings.Repeat("x", maxBytes-len("https://"))
+	if err := h.SetPublicURL(atLimit); err != nil {
+		t.Fatal("public URL at the size limit was refused", err)
+	}
+	previous := h.publicURL.Host
+	// Lowercasing U+023A grows its UTF-8 encoding from two bytes to three.
+	expands := atLimit[:maxBytes-2] + "Ⱥ"
+	for _, tooLarge := range []string{atLimit + "x", expands} {
+		err := h.SetPublicURL(tooLarge)
+		if err == nil || !strings.Contains(err.Error(), "1024 bytes") {
+			t.Fatal("oversized public URL was not refused with the size limit")
+		}
+		if h.publicURL.Host != previous || len(h.hosts) != 1 || !h.hosts[previous] {
+			t.Fatal("the rejected URL changed the public origin or Host allow-list")
+		}
+	}
+}
+
 func TestPublicConsoleOriginsAndTickets(t *testing.T) {
 	h, s, _ := consoleSetup(t)
 	consoleAccount(t, h, "Public", "operator")

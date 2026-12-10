@@ -1522,7 +1522,8 @@ ID returns `404 not_found`.
 The hub is the OAuth 2.1 authorization server and the protected resource for the connector
 ([ADR 045](adr/045-remote-mcp-connector.md)). Everything in this section is off by default.
 `iris serve --connectors` turns it on, and it needs `--public-url`, because the issuer and the
-resource are both `<public-url>/mcp`, with no trailing slash. The hub refuses to start with
+resource are both `<public-url>/mcp`, with no trailing slash. The public URL has a 1024-byte cap
+before and after normalization. The hub refuses to start with
 `--connectors` alone. While connectors are off, every path below behaves exactly like any other
 unknown path: the console's static handler answers it, under the normal `Origin` check, and the
 consent API answers `404 not_found` (`unknown console route`). `GET /v1/ui/session` reports
@@ -1535,8 +1536,9 @@ server and reach the authorization endpoint by a top-level navigation from their
 `Host` allow-list and the 64 KiB body cap still apply. These paths skip machine bearer
 authentication and use a separate OAuth rate window. Their responses
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
-with a control character gets `400 invalid_request` before routing. The hub logs no query string
-of any request, these included. OAuth errors use the RFC 6749 shape
+with a control character gets `400 invalid_request` before routing. Connector access lines
+record method, escaped path and HTTP status, omitting query strings, headers and bodies.
+OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
 these paths: an exhausted rate window is `429 temporarily_unavailable` with `Retry-After`, and an
 oversized or unreadable body is `413` or `400` with `invalid_request`.

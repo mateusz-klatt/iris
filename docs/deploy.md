@@ -779,7 +779,9 @@ review state and backups before re-enabling the console.
 
 The hub logs every failed authentication, and the first use of each token since it started,
 by name and peer, never the secret. `serve --access-log` adds one line, about 120 bytes, for every
-authenticated request. It is off by default, because at that rate a busy hub fills its log in days.
+authenticated machine request. It is off by default, because at that rate a busy hub fills its
+log in days. Enabled connector paths always log the method, escaped path and HTTP response
+status. Those access lines omit the query string, request headers and body.
 
 Named console accounts have repository authorization; machine processes still
 share their host's bearer authority. Failed-auth logs may be flooded; use edge

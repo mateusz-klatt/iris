@@ -40,10 +40,13 @@ const (
 	ConnectorSecretBasic = "client_secret_basic"
 	ConnectorSecretPost  = "client_secret_post"
 
-	maxConnectorName    = 128
-	maxConnectorState   = 512
-	maxRedirectURI      = 2048
-	maxConnectorRequest = 32_768 // matches the console's connect hash limit
+	maxConnectorName  = 128
+	maxConnectorState = 512
+	maxRedirectURI    = 2048
+	// Matches the console's connect hash limit. SetPublicURL caps the origin at 1024
+	// bytes. Even at sixfold JSON escaping for the resource (including /mcp),
+	// redirect and state, the fixed fields and MAC leave the base64 value under 30 KiB.
+	maxConnectorRequest = 32_768
 )
 
 // connectorScopes is every scope a connector can hold, in the order a grant lists them.
@@ -435,8 +438,8 @@ func (t *transaction) connectorKey() ([]byte, error) {
 // RequestConnectorAuthorization checks an authorization request and returns it signed, as the
 // opaque value the console's consent page carries. It writes nothing, so anyone who can reach
 // the authorization endpoint cannot fill the database or crowd out a person's request.
-// resource is the hub's own resource, which the request must name byte for byte. The client
-// and its redirect URI are checked first: a refusal of either (invalid_client,
+// resource is the MCP endpoint from the hub's validated public URL, which the request must
+// name byte for byte. The client and its redirect URI are checked first: a refusal of either (invalid_client,
 // invalid_redirect_uri) must not redirect.
 func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource string, in ConnectorAuthorization) (string, error) {
 	var value string
@@ -469,9 +472,6 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 			ClientID: client.ID, RedirectURI: in.RedirectURI, Challenge: in.CodeChallenge, Scopes: scopes, Resource: in.Resource,
 			State: in.State, ExpiresMS: t.s.clock.Now().Add(ConnectorRequestLifetime).UnixMilli(), Nonce: nonce,
 		})
-		if base64.RawURLEncoding.EncodedLen(len(payload)+sha256.Size) > maxConnectorRequest {
-			return fail("invalid_target", "the authorization request exceeds the supported size")
-		}
 		value = base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
 		return nil
 	})
