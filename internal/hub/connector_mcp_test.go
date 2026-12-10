@@ -306,7 +306,9 @@ func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
 		t.Fatal("refused tools/list", w.Code, w.Body.String())
 	}
 	// An error the store does not name stays private.
-	h.call = func(context.Context, string, store.Request) (map[string]any, error) { return nil, errors.New("disk I/O at /secret/path") }
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		return nil, errors.New("disk I/O at /secret/path")
+	}
 	_, text, result := mcpTool(t, h, access, "fleet", map[string]any{})
 	if result["isError"] != true || strings.Contains(text, "secret") || !strings.Contains(text, "unavailable") {
 		t.Fatal("private failure", result)

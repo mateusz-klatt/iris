@@ -788,7 +788,7 @@ rotation, origin firewall policy and Cloudflare account security remain operator
 
 ## Remote connectors
 
-The OAuth routes and consent page for claude.ai and ChatGPT connectors
+The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and ChatGPT connectors
 ([ADR 045](adr/045-remote-mcp-connector.md)) are off by default. Add `--connectors` to the
 `serve` command, next to `--public-url`, to turn them on. The hub refuses to start with
 `--connectors` and no `--public-url`, because the OAuth issuer is `<public-url>/mcp`. Without the

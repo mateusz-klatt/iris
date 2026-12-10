@@ -29,8 +29,6 @@ const connectorMetadataPath = "/.well-known/oauth-protected-resource" + connecto
 const connectorInstructions = "Iris is mail and coordination between cooperating agent sessions. " + untrusted.Instruction +
 	" This connector acts as the person who approved it, with that person's console access, and it is read-only: it cannot send, claim, acknowledge or change anything."
 
-type connectorIdentityKey struct{}
-
 func (h *Hub) connectorMetadataURL() string {
 	return "https://" + h.publicURL.Host + connectorMetadataPath
 }
