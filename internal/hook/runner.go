@@ -75,10 +75,7 @@ type Runner struct {
 	IrisPath        func() string
 	PinnedConfigDir func() (string, error)
 	Deadline        time.Duration
-	// succession stands in for the session_succession setting of the run's profile in tests. Nil
-	// reads it from the profile's one client.json read.
-	succession func(context.Context) bool
-	profile    *hookProfile
+	profile         *hookProfile
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory

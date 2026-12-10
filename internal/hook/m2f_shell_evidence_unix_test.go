@@ -33,7 +33,7 @@ func TestM2fShellStatusRechecksExactEvidence(t *testing.T) {
 					frozen := time.Now()
 					f.m.mono = func() time.Time { return frozen }
 					f.r.Memory = f.m
-					f.r.succession = func(context.Context) bool { return true }
+					f.succession(t)
 					f.m.Remember("claude", "s", 1)
 					recordPath := executionPath(f.m.name("claude", "s"))
 					resp := m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)

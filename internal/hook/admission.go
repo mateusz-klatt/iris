@@ -60,12 +60,9 @@ func lockDeadlineFromCtx(ctx context.Context) time.Time {
 
 func endedMarkerPath(prefix string) string { return prefix + ".ended" }
 
-// successionEnabled is the run's session_succession: the override when one is set, otherwise
-// the profile snapshot's, and off without a profile.
+// successionEnabled is the run's session_succession from the profile snapshot, and off without
+// a profile or once the run's context has ended.
 func (r Runner) successionEnabled(ctx context.Context) bool {
-	if r.succession != nil {
-		return r.succession(ctx)
-	}
 	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
 }
 

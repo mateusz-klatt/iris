@@ -169,8 +169,7 @@ func compatM2fHook(t *testing.T, mode compatM2fMode, old, repo, cfgDir, host str
 		return Runner{
 			ClientName: shimClient, EventName: event, Stdin: strings.NewReader(input), Hub: h,
 			Memory: sessions.memory, Getenv: getenv, Host: func() string { return host },
-			Ancestor:   findAncestor,
-			succession: cfg.SuccessionEnabledContext,
+			Ancestor: findAncestor,
 			shellTimeout: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
 				return context.WithCancel(ctx)
 			},

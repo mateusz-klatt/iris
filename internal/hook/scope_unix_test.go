@@ -91,6 +91,17 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	return f
 }
 
+// succession turns session_succession on in the fixture's profile. reconcile is called without
+// Run, so the fixture takes the profile snapshot that Run would take.
+func (f *scopeFixture) succession(t *testing.T) {
+	t.Helper()
+	if f.env["IRIS_TOKEN_FILE"] == "" {
+		f.env["IRIS_TOKEN_FILE"] = tokenFile(t)
+	}
+	f.r.Getenv = successionProfile(t, f.r.Getenv, true)
+	f.r = f.r.withHubProfile()
+}
+
 func (f *scopeFixture) now() time.Time           { return time.UnixMilli(f.clock.Load()).UTC() }
 func (f *scopeFixture) at(t time.Time)           { f.clock.Store(t.UnixMilli()) }
 func (f *scopeFixture) key() string              { return worktreeKey(f.repo) }

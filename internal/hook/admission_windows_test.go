@@ -55,13 +55,12 @@ func TestWindowsOptionalEvidenceWriteFailuresON(t *testing.T) {
 		}
 		out := Runner{
 			ClientName: "claude", EventName: "PreToolUse",
-			Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
-			Hub:        h,
-			Memory:     m,
-			Getenv:     getenv,
-			succession: func(context.Context) bool { return true },
-			after:      never,
-			logAfter:   never,
+			Stdin:    strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
+			Hub:      h,
+			Memory:   m,
+			Getenv:   successionProfile(t, getenv, true),
+			after:    never,
+			logAfter: never,
 			Find: func(dir string) (gitinfo.Repo, error) {
 				// Reject new temp-file creation in sessions dir after RegisterSession, inside fileGroups before finalAdmitAndPublish.
 				if dir == sibling || strings.HasPrefix(dir, sibling) {
@@ -125,14 +124,13 @@ func TestWindowsOptionalEvidenceWriteFailuresON(t *testing.T) {
 		}
 		out := Runner{
 			ClientName: "claude", EventName: "SessionEnd",
-			Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
-			Hub:        h,
-			Memory:     m,
-			Getenv:     getenv,
-			succession: func(context.Context) bool { return true },
-			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			after:      never,
-			logAfter:   never,
+			Stdin:    strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+			Hub:      h,
+			Memory:   m,
+			Getenv:   successionProfile(t, getenv, true),
+			Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			after:    never,
+			logAfter: never,
 		}.Run()
 		_ = held.Close()
 		assertAllow(t, ClientClaude, out)
