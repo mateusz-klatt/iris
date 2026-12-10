@@ -502,7 +502,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		restore := afterSessionFileRead(t, marker, func() { clock = deadline })
 		m.rememberWithSuccession("claude", "s", 4, deadline, true)
 		restore()
-		if clock != deadline || m.Recall("claude", "s") != 2 {
+		if !clock.Equal(deadline) || m.Recall("claude", "s") != 2 {
 			t.Fatal("rememberWithSuccession ON modified proof past deadline")
 		}
 
@@ -511,7 +511,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mAbsent := m
 		mAbsent.mono = expireAtGuardAfterAbsentRecord(t, executionPath(proof), &clock, deadline)
 		mAbsent.rememberWithSuccession("claude", "s", 4, deadline, true)
-		if clock != deadline || m.Recall("claude", "s") != 2 {
+		if !clock.Equal(deadline) || m.Recall("claude", "s") != 2 {
 			t.Fatal("rememberWithSuccession ON removed proof past deadline with no exact record")
 		}
 		if _, err := os.Lstat(marker); err != nil {
@@ -528,7 +528,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		restore = afterSessionFileRead(t, execPath, func() { clock = deadline })
 		m.rememberWithSuccession("claude", "s", 4, deadline, true)
 		restore()
-		if clock != deadline || m.Recall("claude", "s") != 2 {
+		if !clock.Equal(deadline) || m.Recall("claude", "s") != 2 {
 			t.Fatal("rememberWithSuccession ON removed proof past deadline")
 		}
 
@@ -551,7 +551,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		restore = afterSessionFileRead(t, execPath, func() { clock = deadline })
 		mClean.rememberWithSuccession("claude", "s", 4, deadline, true)
 		restore()
-		if clock != deadline {
+		if !clock.Equal(deadline) {
 			t.Fatal("rememberWithSuccession ON did not read the exact record")
 		}
 		if _, err := os.Lstat(mk2); err != nil {
@@ -576,7 +576,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		mBare.mono = expireAtGuardAfterAbsentRecord(t, executionPath(mBare.name("claude", "s")), &clock, deadline)
 		mBare.rememberWithSuccession("claude", "s", 4, deadline, true)
 		exactRecordStat = statExactRecordFile
-		if clock != deadline {
+		if !clock.Equal(deadline) {
 			t.Fatal("rememberWithSuccession ON did not reach the marker removal guard")
 		}
 		if _, err := os.Lstat(mk3); err != nil {
@@ -628,7 +628,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		}
 		got := mForget.forgetEvidence("claude", "s", 3, deadline, true)
 		lstatSessionFile = origLstat
-		if clock != deadline || got != forgetMarker {
+		if !clock.Equal(deadline) || got != forgetMarker {
 			t.Fatalf("forgetEvidence ON did not fail before .ended replacement: %q", got)
 		}
 		if mForget.Recall("claude", "s") != 3 {
@@ -642,7 +642,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		restore = afterSessionFileRead(t, forgetMarker, func() { clock = deadline })
 		got = mForget.forgetEvidence("claude", "s", 1, deadline, true)
 		restore()
-		if clock != deadline || got != forgetMarker {
+		if !clock.Equal(deadline) || got != forgetMarker {
 			t.Fatalf("forgetEvidence ON did not fail before the floor write: %q", got)
 		}
 
@@ -747,7 +747,7 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		if _, _, err := ScanAntigravityWakeSession(s, convID, tr, clock, 0); err != nil {
 			t.Fatalf("ScanAntigravityWakeSession tryOnce/acquireOnly = %v, want nil", err)
 		}
-		if clock == start {
+		if clock.Equal(start) {
 			t.Fatal("scan did not prepare a wake update under the lock")
 		}
 	})

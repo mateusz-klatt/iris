@@ -459,8 +459,8 @@ func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
 	if failed := m.forgetEvidence("claude", "s", 3, deadline, true); failed != "" {
 		t.Fatalf("marker replacement failed after one sharing violation: %s", failed)
 	}
-	if !injected || clock != deadline {
-		t.Fatalf("sharing violation injected = %v, proof read advanced the clock = %v", injected, clock == deadline)
+	if !injected || !clock.Equal(deadline) {
+		t.Fatalf("sharing violation injected = %v, proof read advanced the clock = %v", injected, clock.Equal(deadline))
 	}
 	if got, err := readGeneration(proof + ".ended"); err != nil || got != 3 {
 		t.Fatalf("ended marker = G%d, %v, want G3", got, err)
