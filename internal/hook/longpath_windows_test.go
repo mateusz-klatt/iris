@@ -65,11 +65,16 @@ func TestExtendedWindowsPathLongUNCAndBufferGrowth(t *testing.T) {
 }
 
 func TestExtendedWindowsPathUsesResolvedNamespace(t *testing.T) {
+	long := strings.Repeat("d", 248)
 	for _, tc := range []struct {
-		name, resolved string
+		name, resolved, want string
 	}{
-		{name: "relative to UNC", resolved: `\\server\share\` + strings.Repeat("u", 248)},
-		{name: "relative to drive", resolved: `C:\` + strings.Repeat("d", 248)},
+		{name: "relative to UNC", resolved: `\\server\share\` + long, want: `\\?\UNC\server\share\` + long},
+		{name: "relative to drive", resolved: `C:\` + long, want: `\\?\C:\` + long},
+		{name: "already extended drive", resolved: `\\?\C:\` + long, want: `\\?\C:\` + long},
+		{name: "already extended UNC", resolved: `\\?\UNC\server\share\` + long, want: `\\?\UNC\server\share\` + long},
+		{name: "device", resolved: `\\.\C:\` + long, want: `\\.\C:\` + long},
+		{name: "NT extended", resolved: `\??\C:\` + long, want: `\??\C:\` + long},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded, err := windows.UTF16FromString(tc.resolved)
@@ -78,16 +83,12 @@ func TestExtendedWindowsPathUsesResolvedNamespace(t *testing.T) {
 			}
 			original := windowsFullPathName
 			t.Cleanup(func() { windowsFullPathName = original })
-			windowsFullPathName = func(_ *uint16, _ uint32, buf *uint16, _ **uint16) (uint32, error) {
-				copy(unsafe.Slice(buf, len(encoded)), encoded)
+			windowsFullPathName = func(_ *uint16, n uint32, buf *uint16, _ **uint16) (uint32, error) {
+				copy(unsafe.Slice(buf, n), encoded)
 				return uint32(len(encoded) - 1), nil
 			}
-			want := `\\?\` + tc.resolved
-			if strings.HasPrefix(tc.resolved, `\\`) {
-				want = `\\?\UNC\` + strings.TrimPrefix(tc.resolved, `\\`)
-			}
-			if got := extendedWindowsPath(strings.Repeat("r", 248)); got != want {
-				t.Fatalf("resolved conversion = %q, want %q", got, want)
+			if got := extendedWindowsPath(strings.Repeat("r", 300)); got != tc.want {
+				t.Fatalf("resolved conversion = %q, want %q", got, tc.want)
 			}
 		})
 	}
