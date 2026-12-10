@@ -881,6 +881,9 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 			return os.Rename(oldpath, newpath)
 		}
 		stopPayload := `{"conversationId":"` + convID + `","transcriptPath":` + `"` + filepath.ToSlash(tr) + `"` + `,"executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
+		// The write budget comes from the production hook deadline, as in a real Stop.
+		fullCtx, fullCancel := context.WithTimeout(context.Background(), DefaultDeadline)
+		defer fullCancel()
 		_ = (Runner{
 			ClientName:      "antigravity",
 			EventName:       "Stop",
@@ -893,8 +896,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 				return ""
 			},
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
-			after:    never, logAfter: never,
-		}).Run()
+		}).execute(fullCtx, &runState{})
 		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
 		if !ok || !conv.Idle {
 			t.Fatalf("60ms replace dropped Stop idle update: ok=%v conv=%+v", ok, conv)
@@ -1369,12 +1371,13 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 			succession         bool
 			expireAfterStat    bool
 			expireAfterRemoval string
+			kept               []string
 		}{
-			{name: "OFF lstat"},
-			{name: "ON read exact record", succession: true},
-			{name: "remove generation", expireAfterStat: true},
-			{name: "remove execution", expireAfterRemoval: prefix},
-			{name: "remove marker", expireAfterRemoval: execPath},
+			{name: "OFF lstat", kept: []string{prefix, execPath, marker}},
+			{name: "ON read exact record", succession: true, kept: []string{prefix, execPath, marker}},
+			{name: "remove generation", expireAfterStat: true, kept: []string{prefix, execPath, marker}},
+			{name: "remove execution", expireAfterRemoval: prefix, kept: []string{execPath, marker}},
+			{name: "remove marker", expireAfterRemoval: execPath, kept: []string{marker}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				reset()
@@ -1414,6 +1417,12 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 				}
 				if ok, err := m.cleanupExpiredEnd(prefix, 2, deadline, tc.succession); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatalf("cleanup at %s deadline = (%v, %v)", tc.name, ok, err)
+				}
+				// Each guard stops the removal right after it, so later files survive.
+				for _, path := range tc.kept {
+					if _, err := os.Lstat(path); err != nil {
+						t.Fatalf("cleanup at %s removed %s past deadline: %v", tc.name, filepath.Base(path), err)
+					}
 				}
 			})
 		}

@@ -148,11 +148,26 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 		if err := os.WriteFile(src, []byte("next\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, nil, nil); err != nil {
-			t.Fatalf("replaceSessionFileDeadline default = %v", err)
+		// A zero deadline becomes one budget from now. The clock is fake, so a stalled
+		// scheduler cannot spend that budget before the rename.
+		clock := time.Unix(1_000, 0)
+		if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, func() time.Time { return clock }, nil); err != nil {
+			t.Fatalf("replaceSessionFileDeadline default deadline = %v", err)
 		}
 		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
 			t.Fatalf("dst = %q, %v", raw, err)
+		}
+
+		// A nil clock defaults to time.Now. The deadline is long past, so the outcome does
+		// not depend on how fast the real clock runs.
+		if err := os.WriteFile(src, []byte("later\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceSessionFileDeadline(src, dst, time.Unix(1, 0), false, nil, nil); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("replaceSessionFileDeadline nil clock past deadline = %v, want ErrDeadlineExceeded", err)
+		}
+		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
+			t.Fatalf("dst after expired replace = %q, %v", raw, err)
 		}
 	})
 
@@ -380,7 +395,9 @@ func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
 		now:      func() time.Time { return start },
 		mono:     func() time.Time { return clock },
 		restrict: config.OwnerOnly,
-		pause:    func(time.Duration) {},
+		// Each pause moves the fake clock, so lock polling and rename retries spend the budget
+		// and end at the deadline rather than spinning on a frozen clock.
+		pause: func(d time.Duration) { clock = clock.Add(d) },
 	}
 	if err := m.directory(); err != nil {
 		t.Fatal(err)
