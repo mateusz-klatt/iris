@@ -754,11 +754,12 @@ and `host_id`; relative `token_file` paths are relative to `client.json`.
 clients use the operating system's host name. To enroll a host under another ID, or to keep an ID
 across an OS rename, run `iris setup --host-id workstation` with your usual setup flags. Setup
 shows the ID in its plan, says when it replaces a saved one, and writes it with the rest of
-`client.json`. If another process changes the saved `host_id` while setup waits for confirmation,
-setup checks the token path and the hub it showed. When either changed, setup writes nothing and
-asks you to run it again; otherwise it shows the new plan for confirmation, unless the other
-process saved the ID you approved. A change to the token path alone, with the same `host_id`, is
-not detected: setup writes the plan you approved. A later setup without `--host-id` keeps the saved ID. The value is exact and
+`client.json`. While interactive setup waits for confirmation, another process may change `client.json`. Under
+the config lock, before every write attempt, setup compares the token path and any hub it did not
+get from `--hub` with what it showed. When either changed, setup writes nothing and asks you to
+run it again. When only the saved `host_id` changed, setup shows the new plan for confirmation,
+unless the other process saved the ID you approved. `iris setup --yes` shows no plan and does not
+make this comparison. A later setup without `--host-id` keeps the saved ID. The value is exact and
 case-sensitive, at most 255 bytes, with no whitespace, control character, `/`, `\` or `:`, and it
 may not be `operator` or `unknown`; setup refuses any other value before it writes anything. Setup
 cannot repair a `client.json` whose saved `host_id` is already invalid: correct or remove that

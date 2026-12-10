@@ -38,6 +38,39 @@ func (*HostIDChangedError) Error() string {
 	return "saved host_id changed while setup was waiting for confirmation"
 }
 
+// ErrConnectionChanged reports that the token path or the inherited hub URL that an interactive
+// update previewed no longer resolves from client.json.
+var ErrConnectionChanged = errors.New("client.json changed while setup was waiting for confirmation")
+
+// ConfigPreview is what an interactive update showed before confirmation. Env must resolve
+// client.json to the path being updated. HostID, when set, is the saved ID that was shown, with
+// "" meaning none. TokenFile is the effective token path that was shown. InheritedHub, when not
+// empty, is a hub URL that came from client.json, the environment or the default rather than
+// from the caller, and must still resolve to the same value.
+type ConfigPreview struct {
+	Env          EnvConfig
+	HostID       *string
+	TokenFile    string
+	InheritedHub string
+}
+
+// check resolves the locked snapshot as Load would and compares it with the preview.
+func (p ConfigPreview) check(before configSnapshot) error {
+	r := p.Env.load(func(string) ([]byte, bool, error) {
+		if before.absent {
+			return nil, false, os.ErrNotExist
+		}
+		return before.raw, true, nil
+	})
+	if r.TokenFile != p.TokenFile || (p.InheritedHub != "" && r.HubURL() != p.InheritedHub) {
+		return ErrConnectionChanged
+	}
+	if p.HostID != nil && *p.HostID != before.hostID {
+		return &HostIDChangedError{Current: before.hostID}
+	}
+	return nil
+}
+
 var errConfigUnreadable = errors.New("client config could not be read safely")
 var errConfigTooLarge = errors.New("client config exceeds 64 KiB")
 
@@ -138,8 +171,11 @@ type Resolved struct {
 	explicitToken                      bool
 }
 
-func NewConfig() Resolved { return (EnvConfig{}).Load() }
-func (e EnvConfig) Load() Resolved {
+func NewConfig() Resolved          { return (EnvConfig{}).Load() }
+func (e EnvConfig) Load() Resolved { return e.load(e.readClientConfig) }
+
+// load resolves the profile from the client.json bytes that read returns.
+func (e EnvConfig) load(read func(string) ([]byte, bool, error)) Resolved {
 	r := Resolved{URL: DefaultHubURL, Source: "default", readFile: e.readFile, configReadFile: e.ReadFile}
 	envToken := e.tokenOverride()
 	if envToken != "" {
@@ -151,7 +187,7 @@ func (e EnvConfig) Load() Resolved {
 		}
 	}
 	r.ConfigFile = filepath.Join(filepath.Dir(r.TokenFile), "client.json")
-	raw, regular, err := e.readClientConfig(r.ConfigFile)
+	raw, regular, err := read(r.ConfigFile)
 	if err == nil {
 		var fs fileStrings
 		if len(raw) > maxConfigBytes {
@@ -588,13 +624,14 @@ func UpdateConfig(path string, f FileConfig) error {
 	return writeConfig(path, f, nil)
 }
 
-// UpdateConfigIfHostID matches the previewed saved ID under the config lock before every CAS
-// attempt. An empty preview means no ID was saved. A mismatch returns HostIDChangedError.
-func UpdateConfigIfHostID(path string, f FileConfig, previewed string) error {
-	return writeConfig(path, f, &previewed)
+// UpdateConfigIfPreviewed compares the preview with client.json under the config lock before
+// every CAS attempt, and writes nothing when they differ. A changed token path or inherited hub
+// returns ErrConnectionChanged. Otherwise a changed saved ID returns HostIDChangedError.
+func UpdateConfigIfPreviewed(path string, f FileConfig, preview ConfigPreview) error {
+	return writeConfig(path, f, &preview)
 }
 
-func writeConfig(path string, f FileConfig, previewed *string) error {
+func writeConfig(path string, f FileConfig, preview *ConfigPreview) error {
 	if err := ValidateURL(f.Hub); err != nil {
 		return err
 	}
@@ -615,8 +652,10 @@ func writeConfig(path string, f FileConfig, previewed *string) error {
 		if before.err != nil {
 			return before.err
 		}
-		if previewed != nil && *previewed != before.hostID {
-			return &HostIDChangedError{Current: before.hostID}
+		if preview != nil {
+			if err := preview.check(before); err != nil {
+				return err
+			}
 		}
 		out := f
 		if out.HostID == "" {

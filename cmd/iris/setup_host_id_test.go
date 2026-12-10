@@ -179,6 +179,59 @@ func TestSetupDoesNotReconfirmTheApprovedHostID(t *testing.T) {
 	}
 }
 
+// A writer that changes only the token path or the saved hub during the prompt leaves host_id
+// alone. Setup compares the whole preview under the config lock, so it writes nothing then, with
+// or without --host-id, instead of restoring the settings it showed.
+func TestSetupStopsWhenOnlyTheConnectionChangesDuringThePrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, hub, token string
+		args             []string
+	}{
+		{"token path with --host-id", "https://hub.example", "other.token", []string{"--host-id", "proposed"}},
+		{"hub with --host-id", "https://other.example", "", []string{"--host-id", "proposed"}},
+		{"token path without --host-id", "https://hub.example", "other.token", nil},
+		{"hub without --host-id", "https://other.example", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			token := filepath.Join(home, "hub.token")
+			path := filepath.Join(home, "client.json")
+			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
+			var out bytes.Buffer
+			doctorCalls := 0
+			code := setup(tc.args, setupEnv{
+				in: strings.NewReader("y\n"), errw: &out,
+				out: setupPromptWriter{Writer: &out, onPrompt: func() {
+					if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed", TokenFile: tc.token}); err != nil {
+						t.Fatal(err)
+					}
+				}},
+				getenv: cfg.Getenv, tokenFile: token,
+				detect: func(func(string) (string, error)) []string { return nil },
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					doctorCalls++
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+			})
+			loaded := cfg.Load()
+			host, err := loaded.EffectiveHost(nil)
+			wantToken := token
+			if tc.token != "" {
+				wantToken = filepath.Join(home, tc.token)
+			}
+			printed := out.String()
+			if code != 1 || doctorCalls != 0 || err != nil || host != "previewed" || loaded.TokenFile != wantToken || loaded.HubURL() != tc.hub ||
+				!strings.Contains(printed, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.") {
+				t.Fatalf("setup returned %d, doctor calls=%d, saved host=%q (%v), token=%q, hub=%q:\n%s",
+					code, doctorCalls, host, err, loaded.TokenFile, loaded.HubURL(), printed)
+			}
+		})
+	}
+}
+
 func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
 	home := t.TempDir()
 	token := filepath.Join(home, "hub.token")

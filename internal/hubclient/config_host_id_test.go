@@ -126,11 +126,39 @@ func TestConfigUpdateRechecksThePreviewedHostIDOnCASRetry(t *testing.T) {
 	afterConfigCompare = func(p string) {
 		atomicSwapFile(t, p, replacement)
 	}
-	err := UpdateConfigIfHostID(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, "previewed")
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	previewed := "previewed"
+	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
+	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, preview)
 	var changed *HostIDChangedError
 	if !errors.As(err, &changed) || changed.Current != "changed" ||
 		err.Error() != "saved host_id changed while setup was waiting for confirmation" {
 		t.Fatalf("update returned %v, want the replacement ID to confirm", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
+		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+	}
+}
+
+// The connection settings are compared on every CAS attempt, so a token path changed between
+// the first read and the rename is not overwritten either, though host_id stayed the same.
+func TestConfigUpdateRechecksThePreviewedConnectionOnCASRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = `{"hub_url":"https://old.example","host_id":"previewed","token_file":"other.token"}`
+	original := afterConfigCompare
+	t.Cleanup(func() { afterConfigCompare = original })
+	afterConfigCompare = func(p string) {
+		atomicSwapFile(t, p, replacement)
+	}
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	previewed := "previewed"
+	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
+	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://old.example", TokenFile: env.DefaultTokenFile, HostID: "proposed"}, preview)
+	if !errors.Is(err, ErrConnectionChanged) {
+		t.Fatalf("update returned %v, want ErrConnectionChanged", err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
 		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
