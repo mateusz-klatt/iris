@@ -1215,6 +1215,32 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 	}
 }
 
+func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read", 1)
+	f.tokens(t, "iris.read offline_access", 2)
+	f.code(t, "iris.read", 3)
+	before := databaseState(t, f.s)
+	snapshotTime := f.clock.Now()
+	for _, step := range []struct {
+		elapsed time.Duration
+		want    int
+	}{
+		{0, 3},
+		{ConnectorCodeLifetime, 2},
+		{ConnectorAccessLifetime, 1},
+		{ConnectorRefreshLifetime, 0},
+	} {
+		count, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, snapshotTime.Add(step.elapsed))
+		if err != nil || count != step.want {
+			t.Errorf("after %v the untouched snapshot has %d live grants, want %d: %v", step.elapsed, count, step.want, err)
+		}
+	}
+	if databaseState(t, f.s) != before {
+		t.Fatal("reading grant exposure changed the snapshot")
+	}
+}
+
 // A row the lists cannot read fails the whole call: it is never shown as empty or skipped.
 func TestConnectorListsRefuseRowsTheyCannotRead(t *testing.T) {
 	f := newConnectorFixture(t)

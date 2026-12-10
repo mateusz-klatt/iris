@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/consoleauth"
 )
 
 func TestConnectorMigrationReplacesLegacyClientsAndGrants(t *testing.T) {
@@ -15,19 +18,31 @@ func TestConnectorMigrationReplacesLegacyClientsAndGrants(t *testing.T) {
 	}
 	schemaThrough32(t, db)
 	for _, query := range []string{
-		mailboxRetentionSchema, hostTokenBindingSchema, correspondenceLabelSchema, agentPresenceSchema, visibleMailSchema, connectorSchema,
+		"PRAGMA foreign_keys=ON", mailboxRetentionSchema, hostTokenBindingSchema, correspondenceLabelSchema, agentPresenceSchema, visibleMailSchema, connectorSchema,
 		`INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,created_ms)
- VALUES('ca_person','person','person','unused','member',0,1);
-INSERT INTO ConnectorClient VALUES('cc_old','Old','$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA','client_secret_basic','[]',1);
-INSERT INTO ConnectorGrant VALUES('cg_old','cc_old','ca_person','iris.read offline_access','https://iris.example/mcp',1,zeroblob(32),'iris.read',9000000000000);
-INSERT INTO ConnectorCode VALUES(zeroblob(32),'cg_old','https://assistant.example/cb','challenge',1,9000000000000,NULL);
-INSERT INTO ConnectorRefresh VALUES(zeroblob(32),'cg_old',1,9000000000000,NULL);
-INSERT INTO ConnectorRequest VALUES(zeroblob(32),'cc_old','https://assistant.example/cb','challenge','','iris.read','https://iris.example/mcp',1,9000000000000);
-CREATE TRIGGER keep_legacy_grant BEFORE DELETE ON ConnectorGrant BEGIN SELECT RAISE(ABORT,'keep legacy grant'); END;`,
+ VALUES('ca_person','person','person','unused','member',0,1)`,
 	} {
 		if _, err := db.Exec(query); err != nil {
 			t.Fatal(err)
 		}
+	}
+	hash, err := consoleauth.CreatePassword("synthetic legacy client secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO ConnectorClient VALUES('cc_old','Old',?,'client_secret_basic','[]',1)", hash); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO ConnectorGrant VALUES('cg_old','cc_old','ca_person','iris.read offline_access','https://iris.example/mcp',1,zeroblob(32),'iris.read',9000000000000);
+INSERT INTO ConnectorCode VALUES(zeroblob(32),'cg_old','https://assistant.example/cb','challenge',1,9000000000000,NULL);
+INSERT INTO ConnectorRefresh VALUES(zeroblob(32),'cg_old',1,9000000000000,NULL);
+INSERT INTO ConnectorRequest VALUES(zeroblob(32),'cc_old','https://assistant.example/cb','challenge','','iris.read','https://iris.example/mcp',1,9000000000000);
+CREATE TRIGGER keep_legacy_grant BEFORE DELETE ON ConnectorGrant BEGIN SELECT RAISE(ABORT,'keep legacy grant'); END;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := CountCopiedConnectorGrants(t.Context(), db, time.Now()); err != nil || count != 0 {
+		t.Fatalf("restore-check counted %d grants that startup will revoke: %v", count, err)
 	}
 	if s, err := Open(file, nil); err == nil {
 		_ = s.Close()
