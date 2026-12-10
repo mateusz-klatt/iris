@@ -36,6 +36,7 @@ func (h *Hub) EnableConnectors() error {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
 	h.connectors = true
+	h.mcpAuthSlots = make(chan struct{}, 2)
 	h.mcpEndpoint = h.connectorMCPHandler()
 	return nil
 }
@@ -77,8 +78,7 @@ func (h *Hub) connectorOAuthRoutes() {
 	// absent. Without these the console's static handler would answer them. /mcp and /mcp/
 	// are the MCP endpoint itself, and neither redirects to the other.
 	h.mux.HandleFunc("/.well-known/", h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(h.connectorMCP))
-	h.mux.HandleFunc(connectorResourcePath+"/{$}", h.connectorOAuth(h.connectorMCP))
+	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(notFound))
 	h.mux.HandleFunc(connectorResourcePath+"/", h.connectorOAuth(notFound))
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"} {
 		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorResourceMetadata))

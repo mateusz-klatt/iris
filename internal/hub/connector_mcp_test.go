@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +47,11 @@ func mcpHeader(token string) http.Header {
 }
 
 func mcpRequest(method string, id int, params any) string {
-	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	request := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
+	if params != nil {
+		request["params"] = params
+	}
+	raw, _ := json.Marshal(request)
 	return string(raw)
 }
 
@@ -117,23 +122,24 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	if initialized["serverInfo"].(map[string]any)["name"] != "iris" || !strings.Contains(instructions, untrusted.Instruction) || !strings.Contains(instructions, "read-only") || !strings.Contains(instructions, "acts as the person") {
 		t.Fatal("initialize", initialized)
 	}
+	if tools := initialized["capabilities"].(map[string]any)["tools"].(map[string]any); tools["listChanged"] == true {
+		t.Fatal("initialize advertised tool notifications")
+	}
 
-	// tools/list carries the scheme in _meta and at the top level, from /mcp and /mcp/ alike.
+	// tools/list carries the scheme in _meta and at the top level.
 	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read"}}}
-	for _, path := range []string{"/mcp", "/mcp/"} {
-		tools := mcpResult(t, h, path, access, "tools/list", map[string]any{})["tools"].([]any)
-		var names []string
-		for _, item := range tools {
-			tool := item.(map[string]any)
-			names = append(names, tool["name"].(string))
-			if !reflect.DeepEqual(tool["securitySchemes"], scheme) || !reflect.DeepEqual(tool["_meta"].(map[string]any)["securitySchemes"], scheme) ||
-				tool["annotations"].(map[string]any)["readOnlyHint"] != true || tool["inputSchema"].(map[string]any)["additionalProperties"] != false {
-				t.Fatal("tool", tool)
-			}
+	tools := mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})["tools"].([]any)
+	var names []string
+	for _, item := range tools {
+		tool := item.(map[string]any)
+		names = append(names, tool["name"].(string))
+		if !reflect.DeepEqual(tool["securitySchemes"], scheme) || !reflect.DeepEqual(tool["_meta"].(map[string]any)["securitySchemes"], scheme) ||
+			tool["annotations"].(map[string]any)["readOnlyHint"] != true || tool["inputSchema"].(map[string]any)["additionalProperties"] != false {
+			t.Fatal("tool", tool)
 		}
-		if strings.Join(names, ",") != "fleet,search,thread,threads,whoami" {
-			t.Fatal("tools", names)
-		}
+	}
+	if strings.Join(names, ",") != "fleet,search,thread,threads,whoami" {
+		t.Fatal("tools", names)
 	}
 
 	// whoami: the approving person, the grant's scopes and only the repository they read.
@@ -419,7 +425,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
-		want := []any{`Bearer error="insufficient_scope", resource_metadata="` + connectorMetadata + `", scope="iris.read"`}
+		want := []any{`Bearer error="insufficient_scope", error_description="The connector grant needs iris.read", resource_metadata="` + connectorMetadata + `", scope="iris.read"`}
 		if result["isError"] != true || !strings.Contains(text, "insufficient_scope") || !reflect.DeepEqual(meta["mcp/www_authenticate"], want) {
 			t.Fatal(name, result)
 		}
@@ -448,6 +454,86 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})
 	connectorCall(h, "POST", "/mcp/revoke", url.Values{"token": {access}}.Encode(), basicAuth(clientID, secret))
 	refused("revoked", connectorCall(h, "POST", "/mcp", list, mcpHeader(access)), 401, invalid)
+}
+
+func TestConnectorMCPAuthBypassesWriterAndKeepsRateWindowsSeparate(t *testing.T) {
+	h, file := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	host, err := h.store.AddHostToken(t.Context(), "laptop", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rates = map[string]window{}
+	h.Limits.AddressPerMinute = 1
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = db.Exec("ROLLBACK") }()
+	list := mcpRequest("tools/list", 1, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(list)).WithContext(ctx)
+	r.Header = mcpHeader(host)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 401 || ctx.Err() != nil {
+		t.Fatalf("named machine bearer reached the writer: status %d, context %v", w.Code, ctx.Err())
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader("")); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("unauthenticated window: status %d", w.Code)
+	}
+	if w := connectorCall(h, "GET", "/v1/status", "", nil); w.Code != 200 {
+		t.Fatalf("console anonymous window was consumed: status %d", w.Code)
+	}
+	mcpResult(t, h, "/mcp", access, "tools/list", nil)
+	for range cap(h.mcpAuthSlots) {
+		h.mcpAuthSlots <- struct{}{}
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access)); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("full authentication slots: status %d", w.Code)
+	}
+	for range cap(h.mcpAuthSlots) {
+		<-h.mcpAuthSlots
+	}
+	mcpResult(t, h, "/mcp", access, "tools/list", nil)
+}
+
+func TestConnectorMCPRequiresCanonicalPathAndAllowedOrigin(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	list := mcpRequest("tools/list", 1, nil)
+	for _, path := range []string{"/mcp/", "/%6dcp"} {
+		if w := connectorCall(h, "POST", path, list, mcpHeader(access)); w.Code != 404 || w.Header().Get("WWW-Authenticate") != "" {
+			t.Errorf("%s: status %d, challenge %q", path, w.Code, w.Header().Get("WWW-Authenticate"))
+		}
+	}
+	h.hosts["localhost"] = true
+	r := httptest.NewRequest("POST", "http://localhost/mcp", strings.NewReader(list))
+	r.Header = mcpHeader(access)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 404 {
+		t.Errorf("alternate Host: status %d", w.Code)
+	}
+	for _, origin := range [][]string{nil, {connectorOrigin}, {"https://chatgpt.com"}, {"https://claude.ai"}, {"null"}, {""},
+		{"https://unrelated.example"}, {"https://claude.ai/"}, {"http://chatgpt.com"}, {connectorOrigin, "https://claude.ai"}} {
+		header := mcpHeader(access)
+		header["Origin"] = origin
+		want := 403
+		if len(origin) == 0 || (len(origin) == 1 && (origin[0] == connectorOrigin || origin[0] == "https://chatgpt.com" || origin[0] == "https://claude.ai")) {
+			want = 200
+		}
+		if w := connectorCall(h, "POST", "/mcp", list, header); w.Code != want {
+			t.Errorf("Origin %q: status %d, want %d", origin, w.Code, want)
+		}
+	}
 }
 
 func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
@@ -561,6 +647,24 @@ func TestConnectorMCPNeverHoldsAStreamOpen(t *testing.T) {
 	}
 	rpc(connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","method":"subscriptions/listen"}`, mcpHeader(access)), 200, nil, -32601)
 	rpc(connectorCall(h, "POST", "/mcp", " ["+listen+"]", mcpHeader(access)), 400, nil, -32600)
+	for _, body := range []string{
+		listen + " {}", listen + " garbage", "[", "null", "",
+		`{"jsonrpc":"1.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","Method":"subscriptions/listen"}`,
+		`{"JSONRPC":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","m\u0065thod":"subscriptions/listen"}`,
+		`{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":1.5,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":null,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":null}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"a","cursor":"b"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":0}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			rpc(connectorCall(h, "POST", "/mcp", body, mcpHeader(access)), 400, nil, -32600)
+		})
+	}
+	rpc(connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":"listen","method":"subscriptions/listen"}`, mcpHeader(access)), 200, "listen", -32601)
 
 	// A tool that would wait forever ends at the deadline with a tool error, in the protocol that
 	// ties the tool to its HTTP request and in the one that runs it apart.

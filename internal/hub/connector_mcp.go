@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -34,53 +36,42 @@ func (h *Hub) connectorMetadataURL() string {
 	return "https://" + h.publicURL.Host + connectorMetadataPath
 }
 
-// connectorMCPHandler builds the endpoint once connectors are on: bearer authentication, the
-// grant's rate window, the tools/list rewrite and the SDK's stateless handler with JSON
-// responses. The hub has already checked the Host and bounded the body, so the SDK's own
-// loopback Host check, which would refuse every request the TLS proxy forwards, is off.
+// The hub checks the Host before dispatch, including for proxies that connect over loopback.
 func (h *Hub) connectorMCPHandler() http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "iris", Version: buildinfo.String()}, &mcp.ServerOptions{Instructions: connectorInstructions})
-	h.connectorTools(server)
-	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, PropagateRequestCancellation: true})
-	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		identity := auth.TokenInfoFromContext(r.Context()).Extra["identity"].(store.ConnectorIdentity)
-		limit := h.Limits.TokenPerMinute
-		if limit == 0 {
-			limit = 6000
-		}
-		if retry := h.allowRate("connector:"+identity.GrantID, limit); retry > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(retry))
-			writeOAuthRefusal(w, rateLimitedError())
-			return
-		}
-		h.connectorMessages(streamable).ServeHTTP(w, r)
+	server := mcp.NewServer(&mcp.Implementation{Name: "iris", Version: buildinfo.String()}, &mcp.ServerOptions{
+		Instructions: connectorInstructions,
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	return auth.RequireBearerToken(h.verifyConnectorToken, &auth.RequireBearerTokenOptions{
-		ResourceMetadataURL: h.connectorMetadataURL(),
-		// The store knows each token's expiry and refuses an expired one as unknown.
-		AllowMissingExpiration: true,
-	})(inner)
+	h.connectorTools(server)
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, PropagateRequestCancellation: true})
 }
 
-// verifyConnectorToken accepts only a connector access token. A host or owner token, a refresh
-// token, an expired or revoked token and a disabled account are all an invalid token here.
-func (h *Hub) verifyConnectorToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	identity, err := h.store.AuthenticateConnectorToken(ctx, token, h.connectorIssuer())
-	if err != nil {
-		var domain *store.Error
-		if errors.As(err, &domain) {
-			return nil, auth.ErrInvalidToken
-		}
-		return nil, errors.New("the access token could not be checked")
+type connectorIdentityKey struct{}
+
+func connectorRateLimited(w http.ResponseWriter, retry int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	writeOAuthRefusal(w, rateLimitedError())
+}
+
+func (h *Hub) connectorUnauthorized(w http.ResponseWriter, challenge string) {
+	if retry := h.sharedRate("oauth"); retry > 0 {
+		connectorRateLimited(w, retry)
+		return
 	}
-	return &auth.TokenInfo{Scopes: identity.Scopes, UserID: identity.Account.ID, Extra: map[string]any{"identity": identity}}, nil
+	w.Header().Set("WWW-Authenticate", `Bearer `+challenge+`resource_metadata="`+h.connectorMetadataURL()+`"`)
+	oauthError(w, http.StatusUnauthorized, "invalid_token", "a live connector access token is required")
 }
 
-// connectorMCP is POST /mcp and POST /mcp/. It refuses every other method before
-// authentication, and a console session at all: a browser signed in to the console must not
-// reach the connector with its cookie.
+// connectorMCP owns the canonical /mcp URL. Authentication uses a short, bounded read
+// snapshot before the grant quota, without waiting behind other authentication requests.
 func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
+	origins := r.Header.Values("Origin")
+	if len(origins) > 1 || (len(origins) == 1 && origins[0] != "https://"+h.publicURL.Host &&
+		origins[0] != "https://claude.ai" && origins[0] != "https://chatgpt.com") {
+		oauthError(w, http.StatusForbidden, "invalid_request", "Origin is not allowed")
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		oauthError(w, http.StatusMethodNotAllowed, "method_not_allowed", "the connector speaks MCP over POST only")
@@ -94,7 +85,40 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_request", "send one Authorization header")
 		return
 	}
-	h.mcpEndpoint.ServeHTTP(w, r)
+	fields := strings.Fields(r.Header.Get("Authorization"))
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+		h.connectorUnauthorized(w, "")
+		return
+	}
+	select {
+	case h.mcpAuthSlots <- struct{}{}:
+	default:
+		connectorRateLimited(w, 1)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	identity, err := h.store.AuthenticateConnectorToken(ctx, fields[1], h.connectorIssuer())
+	cancel()
+	<-h.mcpAuthSlots
+	if err != nil {
+		var domain *store.Error
+		if errors.As(err, &domain) {
+			h.connectorUnauthorized(w, `error="invalid_token", `)
+		} else {
+			oauthError(w, http.StatusInternalServerError, "server_error", "the access token could not be checked")
+		}
+		return
+	}
+	limit := h.Limits.TokenPerMinute
+	if limit == 0 {
+		limit = 6000
+	}
+	if retry := h.allowRate("connector:"+identity.GrantID, limit); retry > 0 {
+		connectorRateLimited(w, retry)
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), connectorIdentityKey{}, identity))
+	h.connectorMessage(w, r)
 }
 
 // bufferedResponse holds a response so that it can be changed before it is sent.
@@ -130,44 +154,58 @@ func rpcError(w http.ResponseWriter, status int, id json.RawMessage, code int, m
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
 }
 
-// connectorMessages holds each response until it is complete and sends it with
-// Cache-Control: no-store in place of the SDK's no-cache. That works only because every answer
-// is a JSON response, so it refuses first what would make the SDK answer with an event stream:
-// a batch, which may hold subscriptions/listen, and subscriptions/listen itself, which the SDK
-// always streams and holds open until the client leaves. Every request also gets a deadline.
-// In the answer to tools/list it adds the tools' top-level securitySchemes.
-func (h *Hub) connectorMessages(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body) // ServeHTTP already read and bounded the body
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
-			rpcError(w, http.StatusBadRequest, nil, -32600, "JSON-RPC batches are not supported")
-			return
-		}
-		var probe struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		_ = json.Unmarshal(body, &probe)
-		if probe.Method == "subscriptions/listen" {
-			rpcError(w, http.StatusOK, probe.ID, -32601, "subscriptions/listen is not supported: the connector keeps no stream open")
-			return
-		}
-		// A tool's own deadline is the same and starts later, so a tool that runs out still answers
-		// with its error first. This one ends whatever the SDK would otherwise hold open.
-		ctx, cancel := context.WithTimeout(r.Context(), h.connectorDeadline()+time.Second)
-		defer cancel()
-		buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(buffered, r.WithContext(ctx))
-		out := buffered.body.Bytes()
-		if probe.Method == "tools/list" {
-			out = withSecuritySchemes(out)
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Length", strconv.Itoa(len(out)))
-		w.WriteHeader(buffered.status)
-		_, _ = w.Write(out)
-	})
+type connectorRPC struct {
+	Version string         `json:"jsonrpc"`
+	ID      jsontext.Value `json:"id"`
+	Method  string         `json:"method"`
+	Params  jsontext.Value `json:"params"`
+}
+
+func (m connectorRPC) valid() bool {
+	if m.Version != "2.0" || m.Method == "" || (len(m.Params) > 0 && m.Params.Kind() != '{') {
+		return false
+	}
+	switch m.ID.Kind() {
+	case 0, '"':
+		return true
+	case '0':
+		_, err := strconv.ParseInt(string(m.ID), 10, 64)
+		return err == nil
+	default:
+		return false
+	}
+}
+
+// connectorMessage validates one complete, unambiguous request or notification before
+// dispatch. The same parsed method controls stream refusal and the tools/list rewrite.
+func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request) {
+	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
+	if !ok {
+		return
+	}
+	var message connectorRPC
+	if err := jsonv2.Unmarshal(body, &message, jsonv2.RejectUnknownMembers(true)); err != nil || !message.valid() {
+		rpcError(w, http.StatusBadRequest, nil, -32600, "expected one JSON-RPC request or notification")
+		return
+	}
+	if message.Method == "subscriptions/listen" {
+		rpcError(w, http.StatusOK, json.RawMessage(message.ID), -32601, "subscriptions/listen is not supported: the connector keeps no stream open")
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	// Give the tool's own deadline time to return its error before closing the transport.
+	ctx, cancel := context.WithTimeout(r.Context(), h.connectorDeadline()+time.Second)
+	defer cancel()
+	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK}
+	h.mcpEndpoint.ServeHTTP(buffered, r.WithContext(ctx))
+	out := buffered.body.Bytes()
+	if message.Method == "tools/list" {
+		out = withSecuritySchemes(out)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
+	w.WriteHeader(buffered.status)
+	_, _ = w.Write(out)
 }
 
 // withSecuritySchemes copies each tool's _meta securitySchemes to the top level of the tool in
@@ -250,7 +288,7 @@ func (h *Hub) connectorTools(server *mcp.Server) {
 	}
 	mcp.AddTool(server, tool("whoami", "Show the person this connector acts as: account, role, granted scopes and the repositories they can read.", connectorSchema(map[string]any{})),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			identity := req.Extra.TokenInfo.Extra["identity"].(store.ConnectorIdentity)
+			identity := ctx.Value(connectorIdentityKey{}).(store.ConnectorIdentity)
 			out, err := h.connectorCall(ctx, req, "ui_overview", store.Request{})
 			if err != nil {
 				return h.connectorToolError(err), nil, nil
@@ -347,7 +385,7 @@ func threadPage(out map[string]any, offset int) {
 // connectorCall runs one console read operation as the token's principal and returns its
 // result as plain JSON values.
 func (h *Hub) connectorCall(ctx context.Context, req *mcp.CallToolRequest, operation string, r store.Request) (map[string]any, error) {
-	identity := req.Extra.TokenInfo.Extra["identity"].(store.ConnectorIdentity)
+	identity := ctx.Value(connectorIdentityKey{}).(store.ConnectorIdentity)
 	// Before protocol 2026-07-28 the SDK runs a tool apart from its HTTP request, so the request's
 	// deadline does not reach it. The call has the same deadline of its own.
 	ctx, cancel := context.WithTimeout(ctx, h.connectorDeadline())
@@ -372,7 +410,7 @@ func (h *Hub) connectorToolError(err error) *mcp.CallToolResult {
 	raw, _ := json.Marshal(map[string]any{"error": map[string]string{"code": domain.Code, "message": domain.Message}})
 	result := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
 	if domain.Code == "insufficient_scope" {
-		result.Meta = mcp.Meta{"mcp/www_authenticate": []string{`Bearer error="insufficient_scope", resource_metadata="` + h.connectorMetadataURL() + `", scope="` + store.ConnectorScopeRead + `"`}}
+		result.Meta = mcp.Meta{"mcp/www_authenticate": []string{`Bearer error="insufficient_scope", error_description="The connector grant needs iris.read", resource_metadata="` + h.connectorMetadataURL() + `", scope="` + store.ConnectorScopeRead + `"`}}
 	}
 	return result
 }

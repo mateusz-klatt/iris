@@ -59,6 +59,7 @@ type Hub struct {
 	connectors    bool
 	mcpEndpoint   http.Handler
 	mcpDeadline   time.Duration
+	mcpAuthSlots  chan struct{}
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store
@@ -147,6 +148,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "the path contains a control character")
 			return
 		}
+		if r.URL.EscapedPath() == connectorResourcePath && r.Host == h.publicURL.Host {
+			h.connectorMCP(w, r)
+			return
+		}
 	}
 	var p principal
 	retry := 0
@@ -175,27 +180,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wsOrigin = "wss://" + h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	limit := h.MaxRequestBytes
-	if limit <= 0 {
-		limit = 64 << 10
-	}
-	if r.ContentLength > limit {
-		refuse(w, requestBodyTooLarge("request body exceeds limit"))
+	body, ok := h.readRequestBody(w, r, refuse)
+	if !ok {
 		return
 	}
-	if r.Body != nil {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-		if err != nil {
-			var large *http.MaxBytesError
-			if errors.As(err, &large) {
-				refuse(w, requestBodyTooLarge("invalid or oversized request body"))
-				return
-			}
-			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
 	// the assistant's site, so they skip the same-origin check. They never accept a console
 	// cookie, and the console's own consent routes under /v1/ui/ keep the check.
@@ -220,6 +209,31 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse func(http.ResponseWriter, *store.Error)) ([]byte, bool) {
+	limit := h.MaxRequestBytes
+	if limit <= 0 {
+		limit = 64 << 10
+	}
+	if r.ContentLength > limit {
+		refuse(w, requestBodyTooLarge("request body exceeds limit"))
+		return nil, false
+	}
+	if r.Body == nil {
+		return nil, true
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			refuse(w, requestBodyTooLarge("invalid or oversized request body"))
+		} else {
+			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
+		}
+		return nil, false
+	}
+	return body, true
 }
 
 // refusal says why a request has no principal: once for the log and once for the caller. A
