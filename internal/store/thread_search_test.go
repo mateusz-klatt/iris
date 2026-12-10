@@ -305,3 +305,58 @@ func TestConsoleThreadSearchMatchCarriesCorrespondenceLocale(t *testing.T) {
 		}
 	}
 }
+
+// For an operator, a thread's search hit is its best-ranked message, and that hit keeps its
+// frozen correspondence locale. A member cannot rank, so the member gets the thread's newest
+// match: here a later, weaker reply without a locale. The labelled hit can only come from the
+// ranked path, so dropping the locale there fails the operator cases.
+func TestRankedSearchMatchCarriesCorrespondenceLocale(t *testing.T) {
+	s, clock, _ := testStore(t)
+	_, info := session(t, s, 1)
+	repo := info["repository_id"].(string)
+	targetID := info["agent"].(map[string]any)["id"].(string)
+	author := operationAccount(t, s, "RankAuthor")
+	grantNamed(t, s, author, repo, "rw")
+	labeled, err := s.UpdateConsoleProfile(t.Context(), author.ID, author.EditRevision, "Ranked PL", "en", "pl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	strong := mustNamedSend(t, s, labeled, Request{
+		RepositoryID: repo, Key: "rank-strong", To: []string{targetID},
+		Subject: "rankneedle", Body: "rankneedle rankneedle rankneedle",
+	})
+	cleared, err := s.UpdateConsoleProfile(t.Context(), labeled.ID, labeled.EditRevision, "Ranked Plain", "en", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Minute)
+	weak := mustNamedSend(t, s, cleared, Request{
+		RepositoryID: repo, Key: "rank-weak", To: []string{targetID}, ReplyTo: strong["message_id"].(string),
+		Subject: "reply", Body: "rankneedle " + strings.Repeat("filler words that dilute the match ", 30),
+	})
+	operator := readConsolePrincipal(t, s, createTestConsoleAccount(t, s, "Rank operator", "operator"))
+	member := createTestConsoleAccount(t, s, "Rank member", "member")
+	giveReadGrant(t, s, member, repo, "ro")
+	for _, tc := range []struct {
+		name      string
+		principal Principal
+		sort      string
+		want      map[string]any
+		locale    string
+	}{
+		{"operator relevance", operator, "relevance", strong, "pl"},
+		{"operator default order", operator, "", strong, "pl"},
+		{"member relevance", readConsolePrincipal(t, s, member), "relevance", weak, ""},
+	} {
+		out := accountRead(t, s, tc.principal, "ui_threads", Request{Q: "rankneedle", Sort: tc.sort})
+		threads := out["threads"].([]map[string]any)
+		if len(threads) != 1 {
+			t.Fatalf("%s: want one thread, got %+v", tc.name, threads)
+		}
+		match := threads[0]["match"].(map[string]any)
+		locale, has := match["sender_correspondence_locale"]
+		if match["message_id"] != tc.want["message_id"] || has != (tc.locale != "") || (has && locale != tc.locale) {
+			t.Fatalf("%s: match %+v, want message %v with locale %q", tc.name, match, tc.want["message_id"], tc.locale)
+		}
+	}
+}
