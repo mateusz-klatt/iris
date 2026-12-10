@@ -411,6 +411,35 @@ func afterSessionFileRead(t *testing.T, path string, after func()) (restore func
 	return restore
 }
 
+// expireAtGuardAfterAbsentRecord returns a clock that reaches deadline at a removal guard in
+// cleanupExpiredEnd when execPath has no exact record. The absent branch of
+// readExactRecordDeadline reads the clock once after the stat, and the next read is the guard
+// before removing the proof, or the marker when there is no proof. No file operation that
+// retries runs between the stat and that guard, so the count starts at a named step and cannot
+// shift when Windows retries a rename elsewhere.
+func expireAtGuardAfterAbsentRecord(t *testing.T, execPath string, clock *time.Time, deadline time.Time) func() time.Time {
+	t.Helper()
+	original := exactRecordStat
+	t.Cleanup(func() { exactRecordStat = original })
+	reads := -1
+	exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+		info, id, err := original(path)
+		if path == execPath && os.IsNotExist(err) {
+			reads = 0
+		}
+		return info, id, err
+	}
+	return func() time.Time {
+		if reads >= 0 {
+			reads++
+			if reads == 2 {
+				*clock = deadline
+			}
+		}
+		return *clock
+	}
+}
+
 func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 	t.Run("readGenerationDeadline and readEndMarkerDeadline Lstat expiry", func(t *testing.T) {
 		dir := t.TempDir()
@@ -477,6 +506,19 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 			t.Fatal("rememberWithSuccession ON modified proof past deadline")
 		}
 
+		// With no exact record, expire at the guard before cleanup removes the old proof.
+		clock = start
+		mAbsent := m
+		mAbsent.mono = expireAtGuardAfterAbsentRecord(t, executionPath(proof), &clock, deadline)
+		mAbsent.rememberWithSuccession("claude", "s", 4, deadline, true)
+		if clock != deadline || m.Recall("claude", "s") != 2 {
+			t.Fatal("rememberWithSuccession ON removed proof past deadline with no exact record")
+		}
+		if _, err := os.Lstat(marker); err != nil {
+			t.Fatalf("rememberWithSuccession ON removed marker past deadline with no exact record: %v", err)
+		}
+		exactRecordStat = statExactRecordFile
+
 		// Expire after cleanup reads the exact record, before it removes the old proof.
 		clock = start
 		execPath := writeTestExecutionRecord(t, m, "claude", "s", sessionproof.Record{
@@ -514,6 +556,31 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		}
 		if _, err := os.Lstat(mk2); err != nil {
 			t.Fatalf("rememberWithSuccession ON removed marker past deadline: %v", err)
+		}
+
+		// With neither a generation file nor an exact record, expire at the guard before
+		// cleanup removes the marker.
+		clock = start
+		mBare := m
+		mBare.dir = filepath.Join(t.TempDir(), "sessions")
+		if err := mBare.directory(); err != nil {
+			t.Fatal(err)
+		}
+		mk3 := mBare.name("claude", "s") + ".ended"
+		if err := os.WriteFile(mk3, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(mk3, old, old); err != nil {
+			t.Fatal(err)
+		}
+		mBare.mono = expireAtGuardAfterAbsentRecord(t, executionPath(mBare.name("claude", "s")), &clock, deadline)
+		mBare.rememberWithSuccession("claude", "s", 4, deadline, true)
+		exactRecordStat = statExactRecordFile
+		if clock != deadline {
+			t.Fatal("rememberWithSuccession ON did not reach the marker removal guard")
+		}
+		if _, err := os.Lstat(mk3); err != nil {
+			t.Fatalf("rememberWithSuccession ON removed marker past deadline with no exact record: %v", err)
 		}
 
 		// forget error on dir under file, and ON expiry before floor write / .ended replace.
@@ -1825,7 +1892,6 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		if _, err := os.Lstat(raceEnded); err != nil {
 			t.Fatalf("prune deleted .ended after deadline expired in readEndMarkerDeadline: %v", err)
 		}
-
 		// Expiry between Lstat and Remove in ON pruneWithSuccession leaves stale entry untouched.
 		mLstatExp := fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: func() time.Time { return clock }, mono: func() time.Time { return clock }, restrict: config.OwnerOnly}
 		_ = mLstatExp.directory()

@@ -258,9 +258,11 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("required pauses = %v, want [%v, 400µs]", pauses, sessionFileRenamePause)
 		}
 
-		// Required write with pause == nil defaults to time.Sleep on retry.
+		// Required write with pause == nil defaults to time.Sleep on retry. The clock is fake
+		// and fixed, so the real sleep cannot use up the budget when the scheduler is slow.
+		clock = time.Unix(1_000, 0)
 		retryCalls := 0
-		if err := replaceSessionFileWithOpsDeadline("old", "new", time.Now().Add(hookLockBudget), true, time.Now, nil, func(string, string, time.Time, func() time.Time) error {
+		if err := replaceSessionFileWithOpsDeadline("old", "new", clock.Add(hookLockBudget), true, func() time.Time { return clock }, nil, func(string, string, time.Time, func() time.Time) error {
 			retryCalls++
 			if retryCalls == 1 {
 				return &os.LinkError{Op: "rename", Err: windows.ERROR_SHARING_VIOLATION}
@@ -363,6 +365,12 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 	})
 }
 
+// TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry checks that a required .ended rename
+// retries one sharing violation and that the retry's extra clock reads do not move an expiry
+// set at a named step. The deadline expires when the proof is opened, so the proof must
+// survive. Without the retry the marker is not published and the test fails. Production code
+// matches the parent commit; the guard here is against tests that count clock reads, which
+// a retry shifts (#601).
 func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	deadline := start.Add(hookLockBudget)
