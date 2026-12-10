@@ -1517,6 +1517,7 @@ func TestAntigravityIncrementalScannerEdgesAndMerge(t *testing.T) {
 	// Run keeps its production hook and log timers. Virtual time makes them independent
 	// of host load: they fire only if the hook is still running after its deadline.
 	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
 		(Runner{
 			ClientName: "antigravity",
 			EventName:  "PostInvocation",
@@ -1524,11 +1525,16 @@ func TestAntigravityIncrementalScannerEdgesAndMerge(t *testing.T) {
 			Getenv:     getenv,
 			Now:        func() time.Time { return now },
 		}).Run()
+		// Checked when Run returns, not after the bubble waits for stray goroutines, and
+		// within the production deadline in virtual time.
+		if elapsed := time.Since(began); elapsed >= DefaultDeadline {
+			t.Fatalf("PostInvocation returned after %v, at or past DefaultDeadline", elapsed)
+		}
+		d, _ := readWake(wakePath)
+		if attemptTime(d.attempts[0], "consumed_ms") != now.UnixMilli() {
+			t.Fatal("PostInvocation did not consume wake guard after transcriptHint reset")
+		}
 	})
-	d, _ = readWake(wakePath)
-	if attemptTime(d.attempts[0], "consumed_ms") != now.UnixMilli() {
-		t.Fatal("PostInvocation did not consume wake guard after transcriptHint reset")
-	}
 
 	// Rotation & truncation reset + EOF no-op when already caught up.
 	smallTranscript := filepath.Join(tDir, "rot.jsonl")

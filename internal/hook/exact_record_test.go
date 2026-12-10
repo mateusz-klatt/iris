@@ -797,9 +797,15 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}
 		createAntigravityTemp = origCreate
 
-		// 2) Expired after createAntigravityTemp, before f.Write.
+		// 2) Expired after createAntigravityTemp, before f.Write. A second handle on the temp
+		// file outlives its removal and shows that nothing was written: a later guard would
+		// return the same error, so the error alone cannot prove the pre-write guard held.
+		var probe *os.File
 		createAntigravityTemp = func(dir, pattern string) (*os.File, error) {
 			f, err := origCreate(dir, pattern)
+			if err == nil {
+				probe, err = os.Open(f.Name())
+			}
 			clock = deadline
 			return f, err
 		}
@@ -807,6 +813,16 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 			t.Fatalf("pre-write expiry = %v, want ErrDeadlineExceeded", err)
 		}
 		createAntigravityTemp = origCreate
+		if probe == nil {
+			t.Fatal("createAntigravityTemp did not run")
+		}
+		info, err := probe.Stat()
+		_ = probe.Close()
+		if err != nil || info.Size() != 0 {
+			t.Fatalf("temp file after pre-write expiry: %v, want an empty file", err)
+		}
+		// On Windows the probe's handle blocks the writer's own cleanup of this one file.
+		_ = os.Remove(probe.Name())
 		clock = deadline.Add(-10 * time.Millisecond)
 
 		// 3) Expired after f.Write, before syncAntigravityTemp.
@@ -886,6 +902,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}
 		stopPayload := `{"conversationId":"` + convID + `","transcriptPath":` + `"` + filepath.ToSlash(tr) + `"` + `,"executionNum":0,"continuationActive":false,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL","workspacePaths":["/repo"]}`
 		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
 			_ = (Runner{
 				ClientName:      "antigravity",
 				EventName:       "Stop",
@@ -899,11 +916,16 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 				},
 				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
 			}).Run()
+			// Checked when Run returns, not after the bubble waits for stray goroutines, and
+			// within the production deadline in virtual time.
+			if elapsed := time.Since(began); elapsed >= DefaultDeadline {
+				t.Fatalf("Stop returned after %v, at or past DefaultDeadline", elapsed)
+			}
+			conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
+			if !ok || !conv.Idle {
+				t.Fatalf("60ms protect dropped Stop idle update: ok=%v conv=%+v", ok, conv)
+			}
 		})
-		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
-		if !ok || !conv.Idle {
-			t.Fatalf("60ms protect dropped Stop idle update: ok=%v conv=%+v", ok, conv)
-		}
 		protectPath = origProtect60
 
 		// A short outer deadline leaves no time to replace the file after protectPath.
@@ -1691,8 +1713,14 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 				// deadline. If the guard there did not return, later reads would see time
 				// before the deadline, inspection would finish, and the test would fail.
 				m := s.memory
-				expireNext := false
-				expire := func() { expireNext = true }
+				// The named step fires once per inspection. If the guard after it stopped
+				// returning, a later pass through the same step cannot supply the error.
+				expireNext, fired := false, false
+				expire := func() {
+					if !fired {
+						fired, expireNext = true, true
+					}
+				}
 				m.mono = func() time.Time {
 					if expireNext {
 						expireNext = false
