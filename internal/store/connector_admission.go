@@ -17,7 +17,7 @@ func (s *Store) ConnectorTokenCandidate(token, resource string) string {
 	s.connectorAccessMu.RLock()
 	candidate, ok := s.connectorAccessByDigest[digest]
 	s.connectorAccessMu.RUnlock()
-	if ok && candidate.resource == resource && candidate.expiresMS > max(s.clock.Now().UnixMilli(), s.connectorFloor.Load()) {
+	if ok && candidate.resource == resource && candidate.expiresMS > s.connectorNow() {
 		return candidate.grantID
 	}
 	return ""

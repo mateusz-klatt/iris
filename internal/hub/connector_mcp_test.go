@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -857,21 +859,83 @@ func TestConnectorMCPExpiredAuthWaitNeverStartsALookup(t *testing.T) {
 	}
 }
 
-// Other routes hold Hub.mu across store calls, so the grant gate keeps its own lock.
-func TestConnectorAuthGateDoesNotWaitForHubMutex(t *testing.T) {
+// Other routes hold Hub.mu across store calls, such as a machine token revocation waiting for
+// the writer. Connector requests, their rate windows and their bookkeeping never wait for it.
+func TestConnectorRequestsDoNotWaitForHubMutex(t *testing.T) {
 	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		gate := h.enterConnectorAuthGate("cg_synthetic")
-		h.leaveConnectorAuthGate("cg_synthetic", gate)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("the grant gate waited for Hub.mu")
+	for _, tc := range []struct {
+		name string
+		send func() int
+	}{
+		{"mcp", func() int {
+			return connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(access)).Code
+		}},
+		{"unknown bearer", func() int {
+			return connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(strings.Repeat("A", 43))).Code
+		}},
+		{"discovery", func() int { return connectorCall(h, "GET", "/.well-known/oauth-protected-resource/mcp", "", nil).Code }},
+		{"refresh", func() int {
+			return connectorCall(h, "POST", "/mcp/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer}}.Encode(), basicAuth(clientID, secret)).Code
+		}},
+	} {
+		done := make(chan int, 1)
+		go func() { done <- tc.send() }()
+		select {
+		case code := <-done:
+			if code >= http.StatusInternalServerError {
+				t.Errorf("%s returned %d", tc.name, code)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s waited for Hub.mu", tc.name)
+		}
+	}
+}
+
+// A refusal before the body is read reaches a client that withholds the body at once, on a
+// real HTTP/1.1 keep-alive connection, and the hub closes the connection without reading it.
+func TestConnectorPreBodyRefusalsDoNotWaitForTheBody(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, clientID, secret := connectorAccessToken(t, h, "Person")
+	server := httptest.NewServer(h)
+	defer server.Close()
+	// Every response slot is taken, so a valid /mcp request is refused before its body.
+	h.connectorMu.Lock()
+	h.mcpResponses = connectorResponses
+	h.connectorMu.Unlock()
+	h.Limits.AddressPerMinute = 1
+	for _, tc := range []struct{ name, head string }{
+		{"mcp", "POST /mcp HTTP/1.1\r\nHost: iris.example\r\nAuthorization: Bearer " + access + "\r\nContent-Type: application/json\r\n"},
+		{"token", "POST /mcp/token HTTP/1.1\r\nHost: iris.example\r\n" + "Authorization: " + basicAuth(clientID, secret).Get("Authorization") + "\r\nContent-Type: application/x-www-form-urlencoded\r\n"},
+	} {
+		if tc.name == "token" {
+			h.sharedRate("oauth") // spend the OAuth window, so the token request is refused before its body
+		}
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := conn.Write([]byte(tc.head + "Content-Length: 1000\r\n\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		reader := bufio.NewReader(conn)
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("%s: no reply while the body was withheld: %v", tc.name, err)
+		}
+		if response.StatusCode != http.StatusTooManyRequests || !response.Close {
+			t.Errorf("%s: status %d, close %t; want a 429 that closes the connection", tc.name, response.StatusCode, response.Close)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		if _, err := reader.ReadByte(); err != io.EOF {
+			t.Errorf("%s: the hub kept the connection open to read the body: %v", tc.name, err)
+		}
+		_ = conn.Close()
 	}
 }
 

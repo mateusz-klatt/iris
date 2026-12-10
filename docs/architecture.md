@@ -1397,9 +1397,10 @@ exchange revokes its grant too. An expired code or refresh token is unknown, so 
 nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
 is simply unknown. Lists and counts show only grants that still hold a live credential. The
 startup and hourly retention sweep deletes expired credentials and grants left with none, in
-short batched transactions, and each batch advances a persisted clock floor. Every connector
-expiry check uses the later of the wall clock and that floor, so a clock that steps back cannot
-revive a credential that had expired by the last cleanup. Disabling an account, changing
+short batched transactions. Every connector expiry check uses a connector clock that follows
+monotonic time while the hub runs. Each connector write and cleanup batch persists it, and a
+start resumes from it. A wall clock that steps back revives no credential while the hub runs.
+Across a restart, a revived credential works for at most its own lifetime (ADR 045). Disabling an account, changing
 its password and an owner recovery revoke its grants in the transaction that ends its sessions.
 An owner console activation revokes every grant, and removing a client revokes its grants and
 refuses its signed requests. Approving or denying a signed request records its nonce until it

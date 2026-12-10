@@ -802,15 +802,19 @@ Discovery routes are registered only when enabled, so `/.well-known` behaves lik
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.
 Connector logging uses fixed route labels and samples refusals once per minute after the Host
-check. Refusals include OAuth errors redirected to the callback and the MCP `subscriptions/listen`
-refusal, which answer `302` and `200`. A sampled refusal line ends with `suppressed=N`, the
+check. Refusals include OAuth errors redirected to the callback (`302`), and the MCP
+`subscriptions/listen` refusal, tool calls over a grant's limit and replies over the size caps,
+which answer `200`. A sampled refusal line ends with `suppressed=N`, the
 refusals left out since the previous one, so a refusal flood shows in the log without filling it.
 Every other connector response logs one line, bounded only by the rate windows. The hub caps MCP
 requests at four concurrent response slots, three per grant, from the body read to the last
 write, and applies a write deadline to every reply. The startup and hourly retention sweeps prune
 connector history in short transactions of up to 256 rows per table, repeating while a batch is
-full, up to 64 per run. Each cleanup advances a persisted clock floor, so a wall clock that steps
-back cannot revive connector credentials that had expired by then.
+full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub
+runs, so a wall clock that steps back revives nothing. Each connector write and cleanup persists
+that clock. After a restart with the wall clock set back, a credential that expired after the
+last persisted time can work again for at most its own lifetime (ADR 045, Clock rollback). Refusals sent before the
+body is read close the connection without waiting for the body.
 The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in

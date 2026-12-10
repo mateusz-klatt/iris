@@ -190,9 +190,15 @@ type Store struct {
 	connectorAccessByGrant  map[string][32]byte
 	connectorWriterMu       sync.Mutex
 	connectorWriters        map[string]int
-	// connectorFloor is the committed connector clock floor (ConnectorRequestExpiry), in
-	// milliseconds. Connector expiry checks never use an earlier time than this.
-	connectorFloor atomic.Int64
+	// The connector clock (connectorNow) is the last connector time handed out, in
+	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted
+	// floor in ConnectorRequestExpiry.
+	connectorClockMu   sync.Mutex
+	connectorClockMS   int64
+	connectorClockTick int64
+	// connectorGrantCursor is where grant cleanup resumes its scan: the expiry and rowid of
+	// the last grant it examined. The zero cursor starts from the beginning.
+	connectorGrantCursor connectorGrantCursor
 	// Connector cleanup deletes up to connectorSweepBatch rows per table in each short
 	// transaction, and at most connectorSweepBatches of them in one retention run.
 	connectorSweepBatch   int
@@ -238,9 +244,9 @@ type transaction struct {
 	// Publish these changes only if the write transaction commits. A nil entry
 	// forgets the grant's current digest.
 	connectorAccessChanges map[string]*connectorAccessCandidate
-	// connectorFloor is a connector clock floor this transaction read or wrote. A write
-	// transaction publishes it after COMMIT.
-	connectorFloor int64
+	// connectorGrantCursor, when set, is published after COMMIT, so a failed cleanup batch
+	// does not skip the grants it examined.
+	connectorGrantCursor *connectorGrantCursor
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	conn      *sql.Conn
@@ -473,9 +479,10 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		}
 		// The connector clock floor survives restarts, so a clock that went back while the hub
 		// was down cannot revive a connector credential that had expired (ADR 045).
-		if err := t.row("SELECT m.stream_id,m.boot_epoch,e.floor_ms FROM Meta m JOIN ConnectorRequestExpiry e ON e.id=1 WHERE m.id=1").Scan(&s.stream, &s.epoch, &t.connectorFloor); err != nil {
+		if err := t.row("SELECT m.stream_id,m.boot_epoch,e.floor_ms FROM Meta m JOIN ConnectorRequestExpiry e ON e.id=1 WHERE m.id=1").Scan(&s.stream, &s.epoch, &s.connectorClockMS); err != nil {
 			return err
 		}
+		s.connectorClockTick = clock.Tick()
 		if err := t.loadConnectorAccess(); err != nil {
 			return err
 		}
@@ -782,8 +789,8 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)
-	if tx.connectorFloor > s.connectorFloor.Load() {
-		s.connectorFloor.Store(tx.connectorFloor) // the writer is held, so nothing races this
+	if tx.connectorGrantCursor != nil {
+		s.connectorGrantCursor = *tx.connectorGrantCursor // only cleanup, holding the writer, uses it
 	}
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick

@@ -487,6 +487,8 @@ func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
 	}
 	refusedAuthorize := authorizeQuery(clientID, func(q url.Values) { q.Del("response_type") })
 	listen := mcpRequest("subscriptions/listen", 1, nil)
+	fleet := mcpRequest("tools/call", 1, map[string]any{"name": "fleet", "arguments": map[string]any{}})
+	grant := h.store.ConnectorTokenCandidate(access, connectorIssuer)
 	const flood = 12
 	suppressed := 0
 	for _, tc := range []struct {
@@ -497,6 +499,31 @@ func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
 		{"GET", "unknown", http.StatusNotFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", "/.well-known", "", nil) }},
 		{"GET", "authorize", http.StatusFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", refusedAuthorize, "", nil) }},
 		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder { return connectorCall(h, "POST", "/mcp", listen, mcpHeader(access)) }},
+		// The grant already runs its two tools, so the call is refused with a tool error.
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder {
+			h.connectorMu.Lock()
+			h.mcpToolCounts[grant] = 2
+			h.connectorMu.Unlock()
+			w := connectorCall(h, "POST", "/mcp", fleet, mcpHeader(access))
+			if !strings.Contains(w.Body.String(), "rate_limited") {
+				t.Fatalf("the busy grant's tool call returned %s", w.Body.String())
+			}
+			return w
+		}},
+		// A reply over the response cap is replaced by a JSON-RPC error.
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder {
+			h.connectorMu.Lock()
+			delete(h.mcpToolCounts, grant)
+			h.connectorMu.Unlock()
+			h.mcpEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(strings.Repeat("x", connectorResponseLimit+1)))
+			})
+			w := connectorCall(h, "POST", "/mcp", fleet, mcpHeader(access))
+			if !strings.Contains(w.Body.String(), "-32000") {
+				t.Fatalf("the oversized reply returned %s", w.Body.String())
+			}
+			return w
+		}},
 	} {
 		logs.Reset()
 		for range flood {
@@ -510,6 +537,47 @@ func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
 		}
 		suppressed = flood - 1
 		now = now.Add(time.Minute)
+	}
+}
+
+// OAuth 2.1 drops redirect_uri from the code exchange. Without it the code stays bound to its
+// own redirect URI. A sent one must match byte for byte, and an empty one is refused.
+func TestConnectorCodeExchangeMayOmitRedirectURI(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	client, secret := addConnectorClient(t, h, connectorCallback, "")
+	browser := connectorBrowser(t, h, "Person")
+	code := func() string {
+		t.Helper()
+		redirect, err := url.Parse(connectorJSON(t, browser.consent(h, "approve", pendingRequest(t, h, client.ID, nil)))["redirect_to"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return redirect.Query().Get("code")
+	}
+	exchange := func(redirect []string) *httptest.ResponseRecorder {
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {code()}, "code_verifier": {connectorVerifier}, "resource": {connectorIssuer}}
+		if redirect != nil {
+			form["redirect_uri"] = redirect
+		}
+		return connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(client.ID, secret))
+	}
+	w := exchange(nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("a redemption without redirect_uri got %d %s", w.Code, w.Body.String())
+	}
+	mcpTool(t, h, connectorJSON(t, w)["access_token"].(string), "whoami", nil)
+	for _, tc := range []struct {
+		redirect []string
+		code     string
+	}{
+		{[]string{connectorCallback + "?other"}, "invalid_grant"},
+		{[]string{""}, "invalid_request"},
+	} {
+		w := exchange(tc.redirect)
+		if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != tc.code {
+			t.Errorf("redirect_uri %q got %d %s, want %s", tc.redirect[0], w.Code, w.Body.String(), tc.code)
+		}
 	}
 }
 

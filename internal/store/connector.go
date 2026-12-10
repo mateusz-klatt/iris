@@ -102,7 +102,9 @@ type ConnectorRedirect struct {
 	State       string `json:"state"`
 }
 
-// ConnectorExchange is a token request with grant_type=authorization_code.
+// ConnectorExchange is a token request with grant_type=authorization_code. An empty RedirectURI
+// is absent, as OAuth 2.1 allows: the code stays bound to the redirect URI it was issued for.
+// A present one must match that URI byte for byte.
 type ConnectorExchange struct {
 	Code, CodeVerifier, RedirectURI, Resource string
 }
@@ -147,12 +149,26 @@ type ConnectorGrant struct {
 	CreatedMS  int64    `json:"created_ms"`
 }
 
-// connectorNow is the connector clock in milliseconds: the wall clock, but never earlier than
-// the floor that cleanup last committed. Expiry checks, issue times and spent times all use it,
-// so a wall clock that steps back cannot revive a credential that had already expired when
-// cleanup ran. A rollback can still revive one that expired after the last cleanup.
-func (t *transaction) connectorNow() int64 {
-	return max(t.s.clock.Now().UnixMilli(), t.s.connectorFloor.Load(), t.connectorFloor)
+// connectorNow is the connector clock in milliseconds: the later of the wall clock and the last
+// connector time plus the monotonic time elapsed since. It never goes back while the hub runs,
+// whatever the wall clock does. Expiry checks, issue times and spent times all use it.
+func (s *Store) connectorNow() int64 {
+	s.connectorClockMu.Lock()
+	defer s.connectorClockMu.Unlock()
+	tick := s.clock.Tick()
+	now := max(s.clock.Now().UnixMilli(), s.connectorClockMS+tick-s.connectorClockTick)
+	s.connectorClockMS, s.connectorClockTick = now, tick
+	return now
+}
+
+func (t *transaction) connectorNow() int64 { return t.s.connectorNow() }
+
+// persistConnectorClock records the connector clock as the persisted floor that the next start
+// resumes from, and returns it. Connector writes and cleanup batches call it.
+func (t *transaction) persistConnectorClock() (int64, error) {
+	now := t.connectorNow()
+	_, err := t.execQuiet("UPDATE ConnectorRequestExpiry SET floor_ms=? WHERE id=1 AND floor_ms<?", now, now)
+	return now, err
 }
 
 func connectorToken() (string, []byte) { return connectorRandom(32) }
@@ -403,10 +419,19 @@ const (
 	connectorSweepBatches = 64
 )
 
-const staleConnectorGrantBatch = `id IN (SELECT g.id FROM ConnectorGrant g WHERE COALESCE(g.access_expires_ms,0)<=?
- AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id)
+// connectorGrantCursor orders grants as the expiry index does: by access expiry, then rowid.
+type connectorGrantCursor struct{ expiresMS, rowid int64 }
+
+// connectorGrantCandidates examines at most ?4 grants whose access token has expired by ?1,
+// in index order after the cursor (?2, ?3), and reports whether each has no credential left.
+// A grant that still holds a refresh token is examined once per pass, not on every batch.
+const connectorGrantCandidates = `SELECT g.rowid,COALESCE(g.access_expires_ms,0),g.id,
+ NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id)
  AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id)
- AND NOT EXISTS(SELECT 1 FROM ConnectorAccessHistory a WHERE a.grant_id=g.id) LIMIT ?)`
+ AND NOT EXISTS(SELECT 1 FROM ConnectorAccessHistory a WHERE a.grant_id=g.id)
+ FROM ConnectorGrant g WHERE COALESCE(g.access_expires_ms,0) BETWEEN ?2 AND ?1
+ AND NOT (COALESCE(g.access_expires_ms,0)=?2 AND g.rowid<=?3)
+ ORDER BY COALESCE(g.access_expires_ms,0),g.rowid LIMIT ?4`
 
 func expiredConnectorBatch(table string) string {
 	return "DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + " WHERE expires_ms<=? ORDER BY expires_ms LIMIT ?)"
@@ -430,17 +455,16 @@ func (s *Store) sweepConnectors(ctx context.Context) error {
 	return nil
 }
 
-// sweepConnectorBatch advances the connector clock floor and prunes one batch per table. It
-// reports whether any batch was full. A grant with remaining credentials is left for a later
-// batch, so a delete cannot cascade through an arbitrarily large history.
+// sweepConnectorBatch persists the connector clock and prunes one batch per table. It reports
+// whether any batch was full. A grant with remaining credentials is left for a later batch, so
+// a delete cannot cascade through an arbitrarily large history.
 func (t *transaction) sweepConnectorBatch() (bool, error) {
-	now := t.connectorNow()
-	// The floor commits with the removals, so a wall-clock rollback can make neither an
-	// already decided request nor a pruned chain's expired credentials usable again.
-	if _, err := t.execQuiet("UPDATE ConnectorRequestExpiry SET floor_ms=? WHERE id=1 AND floor_ms<?", now, now); err != nil {
+	// The floor commits with the removals, so after a restart a wall-clock rollback can make
+	// neither an already decided request nor a pruned chain's expired credentials usable again.
+	now, err := t.persistConnectorClock()
+	if err != nil {
 		return false, err
 	}
-	t.connectorFloor = now
 	batch := t.s.connectorSweepBatch
 	backlog := false
 	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory"} {
@@ -451,8 +475,42 @@ func (t *transaction) sweepConnectorBatch() (bool, error) {
 		n, _ := result.RowsAffected() // modernc's sqlite always reports it
 		backlog = backlog || n == int64(batch)
 	}
-	grants, err := t.deleteConnectorGrants(staleConnectorGrantBatch, now, batch)
-	return backlog || grants == batch, err
+	scanned, err := t.sweepConnectorGrants(now, batch)
+	return backlog || scanned == batch, err
+}
+
+// sweepConnectorGrants examines up to batch grants from the cursor and deletes those left with
+// no credential. It reports how many it examined; fewer than batch means the pass reached the
+// end, and the next one starts again from the beginning.
+func (t *transaction) sweepConnectorGrants(now int64, batch int) (int, error) {
+	cursor := t.s.connectorGrantCursor
+	rows, err := t.rows(connectorGrantCandidates, now, cursor.expiresMS, cursor.rowid, batch)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	stale := []string{}
+	scanned := 0
+	for rows.Next() {
+		var grant string
+		var gone bool
+		rows.Scan(&cursor.rowid, &cursor.expiresMS, &grant, &gone)
+		if gone {
+			stale = append(stale, grant)
+		}
+		scanned++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	_ = rows.Close()
+	if scanned < batch {
+		cursor = connectorGrantCursor{}
+	}
+	t.connectorGrantCursor = &cursor
+	ids, _ := json.Marshal(stale) // a []string always encodes
+	_, err = t.deleteConnectorGrants("id IN (SELECT value FROM json_each(?))", string(ids))
+	return scanned, err
 }
 
 // revokeAllConnectorGrantsSQL forgets every connector credential. A restored database runs it:
@@ -653,6 +711,10 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if err != nil {
 			return err
 		}
+		now, err := t.persistConnectorClock()
+		if err != nil {
+			return err
+		}
 		if _, err = t.execQuiet("INSERT INTO ConnectorRequestUsed(nonce,expires_ms) VALUES(?,?)", r.Nonce, r.ExpiresMS); err != nil {
 			return err
 		}
@@ -660,7 +722,6 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if !approve {
 			return t.consoleAction(account.ID, account.ID, "connector_deny")
 		}
-		now := t.connectorNow()
 		grant := id("cg_")
 		if _, err = t.execQuiet("INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms) VALUES(?,?,?,?,?,?)",
 			grant, client.ID, account.ID, r.Scopes, r.Resource, now); err != nil {
@@ -737,7 +798,11 @@ func (s *Store) connectorWrite(ctx context.Context, auth ConnectorClientAuth, f 
 		if err := t.authenticateConnectorClient(auth); err != nil {
 			return err
 		}
-		var err error
+		// Every connector write records the clock it ran at, so a restart resumes from there.
+		_, err := t.persistConnectorClock()
+		if err != nil {
+			return err
+		}
 		out, err = f(t, func(e error) { refusal = e })
 		return err
 	})
@@ -771,7 +836,7 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, configuredResource st
 		}
 		var refusal error
 		switch {
-		case in.RedirectURI != c.redirect:
+		case in.RedirectURI != "" && in.RedirectURI != c.redirect:
 			refusal = fail("invalid_grant", "the redirect URI does not match the authorization request")
 		case c.resource != configuredResource || in.Resource != configuredResource:
 			refusal = fail("invalid_target", "resource must name this hub's MCP endpoint exactly")

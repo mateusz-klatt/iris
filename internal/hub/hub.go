@@ -57,6 +57,8 @@ type Hub struct {
 	used       map[string]bool
 	publicURL  *url.URL
 	connectors bool
+	// rateMu guards rates and nothing else.
+	rateMu sync.Mutex
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across
 	// store calls, so the connector never waits for it here.
 	connectorMu              sync.Mutex
@@ -140,6 +142,17 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connector := h.connectorPath(r.URL.Path)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// A connector refusal before the body is read closes the connection without reading it
+	// (abandonUnreadBody). /mcp and the body read below take this over.
+	unread := connector
+	if connector {
+		w.Header().Set("Connection", "close")
+	}
+	defer func() {
+		if unread {
+			abandonUnreadBody(w)
+		}
+	}()
 	host := strings.ToLower(r.Host)
 	if !h.hosts[host] {
 		const reason = "Host is not allowed"
@@ -164,7 +177,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.logger().Printf("connector access: method=%q route=%q status=panic", method, route)
 				panic(cause) // net/http still owns connection teardown
 			}
-			if response.status < http.StatusBadRequest && !response.refused {
+			if response.status < http.StatusBadRequest && !response.refused.Load() {
 				h.logger().Printf("connector access: method=%q route=%q status=%d", method, route, response.status)
 			} else if suppressed, sampled := h.sampleConnectorRefusal(); sampled {
 				h.logger().Printf("connector access: method=%q route=%q status=%d suppressed=%d", method, route, response.status, suppressed)
@@ -185,6 +198,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.EscapedPath() == connectorResourcePath && host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+			unread = false // connectorMCP decides when it reads the body
 			h.connectorMCP(w, r)
 			return
 		}
@@ -216,6 +230,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wsOrigin = "wss://" + h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	if connector {
+		unread = false
+		w.Header().Del("Connection")
+	}
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
 		return

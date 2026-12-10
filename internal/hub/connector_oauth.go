@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -61,17 +62,18 @@ func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) 
 
 // connectorAccessResponse records the status for the connector's access log. refused marks a
 // refusal answered below 400, such as an OAuth error redirected to the callback, so the access
-// log samples it with the other refusals.
+// log samples it with the other refusals. A tool can set it from the SDK's goroutine, so it is
+// atomic.
 type connectorAccessResponse struct {
 	http.ResponseWriter
 	status  int
-	refused bool
+	refused atomic.Bool
 }
 
 // markConnectorRefusal records that w answers a refusal whatever its HTTP status.
 func markConnectorRefusal(w http.ResponseWriter) {
 	if observed, ok := w.(*connectorAccessResponse); ok {
-		observed.refused = true
+		observed.refused.Store(true)
 	}
 }
 
@@ -366,7 +368,13 @@ func (h *Hub) connectorToken(w http.ResponseWriter, r *http.Request) {
 	var required []string
 	switch form.Get("grant_type") {
 	case "authorization_code":
-		required = []string{"code", "code_verifier", "redirect_uri", "resource"}
+		// OAuth 2.1 drops redirect_uri from the code exchange, so an assistant may omit it. The
+		// code stays bound to its own redirect URI, and one that is sent must match it exactly.
+		required = []string{"code", "code_verifier", "resource"}
+		if form.Has("redirect_uri") && form.Get("redirect_uri") == "" {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "redirect_uri must not be empty when sent")
+			return
+		}
 	case "refresh_token":
 		required = []string{"refresh_token", "resource"}
 	case "":

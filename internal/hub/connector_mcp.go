@@ -50,6 +50,10 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 
 type connectorIdentityKey struct{}
 
+// connectorReplyKey carries the request's response writer to the tools, so a tool refusal is
+// logged as one (markConnectorRefusal).
+type connectorReplyKey struct{}
+
 func connectorRateLimited(w http.ResponseWriter, retry int) {
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	writeOAuthRefusal(w, rateLimitedError())
@@ -72,6 +76,19 @@ var connectorBearerShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 // connectorMCP owns the canonical /mcp URL. Unknown tokens use the OAuth quota
 // without competing for the read snapshots that authenticate candidate tokens.
 func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
+	// Give the tool's own deadline time to return its error before closing the transport. The
+	// write deadline covers every reply, refusals included. The net/http writer supports
+	// deadlines; in-memory writers may omit them.
+	deadline := time.Now().Add(h.connectorDeadline() + time.Second)
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	// Until a response slot admits the request, the hub will not read its body.
+	admitted := false
+	w.Header().Set("Connection", "close")
+	defer func() {
+		if !admitted {
+			abandonUnreadBody(w)
+		}
+	}()
 	origins := r.Header.Values("Origin")
 	if len(origins) > 1 || (len(origins) == 1 && origins[0] != "https://"+h.publicURL.Host &&
 		origins[0] != "https://claude.ai" && origins[0] != "https://chatgpt.com") {
@@ -100,8 +117,27 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r = r.WithContext(context.WithValue(r.Context(), connectorIdentityKey{}, identity))
-	h.connectorMessage(w, r, identity.GrantID)
+	// The grant's response slot covers the body read and every reply after it.
+	if !h.reserveConnectorResponse(identity.GrantID) {
+		connectorRateLimited(w, 1)
+		return
+	}
+	defer h.releaseConnectorResponse(identity.GrantID)
+	admitted = true
+	w.Header().Del("Connection")
+	ctx := context.WithValue(r.Context(), connectorIdentityKey{}, identity)
+	ctx = context.WithValue(ctx, connectorReplyKey{}, w)
+	h.connectorMessage(w, r.WithContext(ctx), deadline)
+}
+
+// A connector refusal sent before the body is read must not wait for the body. On a
+// keep-alive connection net/http reads a slow sender's unread body before it sends the reply,
+// and after it as well, holding the connection until the server's read timeout. The caller
+// sets Connection: close before the reply, which skips the first read, then calls
+// abandonUnreadBody after the reply: a read deadline that has already passed ends the second
+// read at once. It comes after the reply because it can also end the request's context.
+func abandonUnreadBody(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 }
 
 func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, token string) (store.ConnectorIdentity, bool) {
@@ -288,18 +324,9 @@ func (m connectorRPC) valid() bool {
 
 // connectorMessage validates one complete, unambiguous request or notification before
 // dispatch. The same parsed method controls stream refusal and the tools/list rewrite. The
-// grant's response slot covers the body read and every reply, early refusals included, and
-// the write deadline applies to all of them. The server's read timeout bounds the body read.
-func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID string) {
-	// Give the tool's own deadline time to return its error before closing the transport.
-	deadline := time.Now().Add(h.connectorDeadline() + time.Second)
-	// The net/http writer supports deadlines. In-memory writers may omit them.
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
-	if !h.reserveConnectorResponse(grantID) {
-		connectorRateLimited(w, 1)
-		return
-	}
-	defer h.releaseConnectorResponse(grantID)
+// caller holds the grant's response slot and has set the write deadline, so both cover the
+// body read and every reply. The server's read timeout bounds the body read.
+func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, deadline time.Time) {
 	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
 	if !ok {
 		return
@@ -320,6 +347,7 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID s
 	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK, body: connectorBuffer{limit: connectorResponseLimit}}
 	h.mcpEndpoint.ServeHTTP(buffered, r.WithContext(ctx))
 	if buffered.body.overflow {
+		markConnectorRefusal(w)
 		w.Header().Del("Content-Length")
 		rpcError(w, http.StatusOK, json.RawMessage(message.ID), -32000, errConnectorResponseLimit.Error())
 		return
@@ -484,7 +512,9 @@ func (h *Hub) releaseConnectorTool(grantID string) {
 // the tool finishes its work, even if the client leaves before the SDK gets the result.
 func (h *Hub) connectorCall(ctx context.Context, operation string, r store.Request) *mcp.CallToolResult {
 	identity := ctx.Value(connectorIdentityKey{}).(store.ConnectorIdentity)
+	reply, _ := ctx.Value(connectorReplyKey{}).(http.ResponseWriter)
 	if !h.reserveConnectorTool(identity.GrantID) {
+		markConnectorRefusal(reply)
 		return h.connectorToolError(&store.Error{Code: "rate_limited", Message: "too many concurrent calls for this connector grant; retry later"})
 	}
 	defer h.releaseConnectorTool(identity.GrantID)
@@ -497,7 +527,11 @@ func (h *Hub) connectorCall(ctx context.Context, operation string, r store.Reque
 		return h.connectorToolError(err)
 	}
 	envelope(out)
-	return h.connectorResult(out)
+	result := h.connectorResult(out)
+	if result.IsError {
+		markConnectorRefusal(reply) // the result was too large to send
+	}
+	return result
 }
 
 // connectorToolError is a refused tool call. A call outside the grant's scopes says so in the
