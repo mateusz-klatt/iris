@@ -777,19 +777,8 @@ ID, the hub has no such session there, and it refuses the registration: the hook
 refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
 `iris watch` does not clear that proof. Setup does not detect or end such sessions.
 
-A local hub needs one more step first. Unless the service was installed with another
-`--token-file`, `iris setup` gives the service the client token path, so the service and the
-client share one `hub.token`. The service reads that file as its owner credential when it starts.
-A host token installed there becomes the owner credential at the next service restart, and the
-previous owner token stops working. Setup warns when the service and the client token name the
-same file, but it does not move the owner token, and nothing stops a host token from being
-written there. Migrate first, as ADR 040 describes: copy the current owner token to a separate
-private file (0600 on Unix or an owner-only DACL on Windows), run
-`iris service install --token-file OWNER-PATH`, and check owner access there with
-`iris token --owner-token-file OWNER-PATH list`. Then mint the host token with
-`iris token --owner-token-file OWNER-PATH add --host-id ID NAME` and install it at the client
-path. ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
-in the client file until now.
+A local hub needs one more step first: see
+[Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub).
 
 An environment override wins per field. GUI and IDE sessions
 read the saved file without shell-profile exports.
@@ -854,6 +843,22 @@ ProxyPassReverse "/" "http://127.0.0.1:7878/"
 The WebSocket lines must come first, because Apache uses the first match. Check that the vhost also
 removes client-supplied `X-Forwarded-*` and `Forwarded` headers and then sets `X-Forwarded-Proto https`.
 
+## Separating the owner token on a local hub
+
+Unless the service was installed with another `--token-file`, `iris setup` gives the service the
+client token path, so the service and the client share one `hub.token`. The service reads that
+file as its owner credential when it starts. A host token installed there becomes the owner
+credential at the next service restart, and the previous owner token stops working. Setup warns
+whenever a local `--host-id` plan finds the service and the client token naming the same file,
+whether or not the ID changes. It does not move the owner token, and nothing stops a host token
+from being written there. Migrate first, as ADR 040 describes: copy the current owner token to a
+separate private file (0600 on Unix or an owner-only DACL on Windows), run
+`iris service install --token-file OWNER-PATH`, and check owner access there with
+`iris token --owner-token-file OWNER-PATH list`. Then mint the host token with
+`iris token --owner-token-file OWNER-PATH add --host-id ID NAME` and install it at the client
+path. ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
+in the client file until now.
+
 ## Moving a host to its own token
 
 Every host starts on the hub's own token, the owner token in `hub.token`. A host token gives the same
@@ -879,7 +884,11 @@ into a chat, a ticket or an Iris message.
 
 3. On the host, replace the contents of its token file, and keep the file's path. The file is the one
    `iris setup` printed: `hub.token` in the Iris configuration directory, unless `client.json` or
-   `IRIS_TOKEN_FILE` names another.
+   `IRIS_TOKEN_FILE` names another. If this host also runs the hub's local service and that service
+   reads its owner token from the same file, do
+   [Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub) first.
+   Otherwise the service reads the host token as its owner token at its next restart, and the owner
+   token stops working. Nothing in this procedure checks for that.
 
    ```bash
    CONFIG="$HOME/Library/Application Support/iris"   # Linux: ~/.config/iris

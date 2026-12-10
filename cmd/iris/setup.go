@@ -162,7 +162,7 @@ func setup(args []string, env setupEnv) int {
 	previewedHostID, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
 	planHostID := func() {
 		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
-		if local && previewedHostID != *hostIDFlag && sameFile(localService.settings.TokenFile, tokenFile) {
+		if local && sameFile(localService.settings.TokenFile, tokenFile) {
 			printSharedOwnerToken(env.out, tokenFile)
 		}
 	}

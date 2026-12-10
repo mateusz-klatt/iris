@@ -223,9 +223,9 @@ func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
 }
 
 // A loopback setup can leave the service reading its owner token from the client token file.
-// Enrolling a new host ID then needs a host token at the client path, which the service would
-// read as its owner token on its next restart. Setup warns until the service has its own owner
-// file (ADR 040). After that migration, enrollment keeps the service on the owner file and the
+// Enrolling a host ID, new or already saved, needs a host token at the client path, which the
+// service would read as its owner token on its next restart. Setup warns until the service has
+// its own owner file (ADR 040). After that migration, enrollment keeps the service on the owner file and the
 // client on its own path.
 func TestSetupWarnsWhenTheHostTokenWouldReplaceTheOwnerToken(t *testing.T) {
 	const warning = "Warning: the local service reads its owner token from the client token file"
@@ -234,23 +234,26 @@ func TestSetupWarnsWhenTheHostTokenWouldReplaceTheOwnerToken(t *testing.T) {
 		// owner prepares the service's saved owner path. Empty means no saved service.
 		owner func(t *testing.T, client, dir string) string
 		warn  bool
+		// saved is a host_id already in client.json before setup runs.
+		saved string
 	}{
-		{"new service on the client file", func(*testing.T, string, string) string { return "" }, true},
-		{"saved service on the client file", func(_ *testing.T, client, _ string) string { return client }, true},
+		{"new service on the client file", func(*testing.T, string, string) string { return "" }, true, ""},
+		{"saved service on the client file", func(_ *testing.T, client, _ string) string { return client }, true, ""},
+		{"same ID on the client file", func(_ *testing.T, client, _ string) string { return client }, true, "desk"},
 		{"owner file linked to the client file", func(t *testing.T, client, dir string) string {
 			owner := filepath.Join(dir, "owner.token")
 			if err := os.Link(client, owner); err != nil {
 				t.Fatal(err)
 			}
 			return owner
-		}, true},
+		}, true, ""},
 		{"separate owner file", func(t *testing.T, _, dir string) string {
 			owner := filepath.Join(dir, "owner.token")
 			if err := os.WriteFile(owner, []byte("owner-secret\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return owner
-		}, false},
+		}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serviceSandbox(t)
@@ -262,6 +265,12 @@ func TestSetupWarnsWhenTheHostTokenWouldReplaceTheOwnerToken(t *testing.T) {
 			owner := tc.owner(t, client, t.TempDir())
 			if owner != "" {
 				err := saveServiceSettings(serviceSettings{Listen: "127.0.0.1:9983", TokenFile: owner, Database: filepath.Join(home, "iris.db")})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.saved != "" {
+				err := hubclient.UpdateConfig(filepath.Join(home, "client.json"), hubclient.FileConfig{Hub: "http://127.0.0.1:9983", TokenFile: client, HostID: tc.saved})
 				if err != nil {
 					t.Fatal(err)
 				}

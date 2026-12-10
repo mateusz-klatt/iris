@@ -299,7 +299,7 @@ current owner credential to the separate private path, reconfigure the service
 and verify its owner access there before replacing the shared client file
 with the enrolled host token. Rotate the service's owner secret at cutover.
 Setup does not yet create the separate owner file. Until it does, `iris setup
---host-id` on a loopback hub warns when the service's owner path and the client
+--host-id` on a loopback hub warns, whether or not the ID changes, when the service's owner path and the client
 token path name the same file, and deploy.md gives the migration steps. The
 warning is advice: nothing prevents a host token from being written there.
 A service restart or reinstall preserves its owner path and enforcement
