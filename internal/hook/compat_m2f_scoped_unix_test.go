@@ -28,6 +28,8 @@ func TestCompatM2fM1ScopedReplyRejected(t *testing.T) {
 			f.env["IRIS_TOKEN_FILE"] = compatHookEnv(t, hub)("IRIS_TOKEN_FILE")
 			f.r.Hub = compatClient(f.r.Getenv, nil)
 			f.r.Host = func() string { return "compat-host" }
+			// The fixture calls reconcile without Run, so it takes the profile Run would take.
+			f.r = f.r.withHubProfile()
 			f.reduced(time.Minute)
 			f.m.SetCapable(trace.url, true)
 
