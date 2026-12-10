@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mateusz-klatt/iris/internal/doctor"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/integrate"
+)
+
+func TestSetupQuotesTheHostIDInTheTokenCommand(t *testing.T) {
+	const id = "Desk'$(echo);&’#"
+	for _, tc := range []struct{ goos, quoted string }{
+		{"linux", `'Desk'"'"'$(echo);&’#'`},
+		{"windows", `'Desk''$(echo);&’’#'`},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			home := t.TempDir()
+			var out bytes.Buffer
+			code := setup([]string{"--hub", "https://hub.example", "--host-id", id}, setupEnv{
+				in: strings.NewReader("n\n"), out: &out, errw: &out,
+				getenv: func(string) string { return "" }, tokenFile: filepath.Join(home, "hub.token"),
+				layout: integrate.Layout{Home: home, GOOS: tc.goos},
+				detect: func(func(string) (string, error)) []string { return nil },
+			})
+			if want := "iris token add --host-id " + tc.quoted + " NAME"; code != 0 || !strings.Contains(out.String(), want) {
+				t.Fatalf("setup returned %d and did not display %q:\n%s", code, want, out.String())
+			}
+		})
+	}
+}
+
+type setupPromptWriter struct {
+	io.Writer
+	onPrompt func()
+}
+
+func (w setupPromptWriter) Write(data []byte) (int, error) {
+	if string(data) == "Proceed? [y/N] " {
+		w.onPrompt()
+	}
+	return w.Writer.Write(data)
+}
+
+func TestSetupReconfirmsAChangedHostID(t *testing.T) {
+	for _, tc := range []struct {
+		name, hub, nextAnswer, wantID string
+	}{
+		{"decline the new preview", "http://127.0.0.1:9983", "n", "concurrent"},
+		{"approve the new preview", "https://hub.example", "yes", "proposed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serviceSandbox(t)
+			home := t.TempDir()
+			token := filepath.Join(home, "hub.token")
+			path := filepath.Join(home, "client.json")
+			if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed"}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
+			saved := func() string {
+				t.Helper()
+				host, err := cfg.Load().EffectiveHost(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return host
+			}
+			var out bytes.Buffer
+			prompts, doctorCalls := 0, 0
+			code := setup([]string{"--host-id", "proposed"}, setupEnv{
+				in: strings.NewReader("y\n" + tc.nextAnswer + "\n"), errw: &out,
+				out: setupPromptWriter{Writer: &out, onPrompt: func() {
+					prompts++
+					if prompts == 1 {
+						err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "concurrent"})
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					if got := saved(); got != "concurrent" {
+						t.Fatalf("saved ID before the user answered prompt %d: %q", prompts, got)
+					}
+				}},
+				getenv: cfg.Getenv, tokenFile: token,
+				detect: func(func(string) (string, error)) []string { return nil },
+				installService: func(serviceSettings) error {
+					t.Fatal("declining a changed ID started the service")
+					return nil
+				},
+				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+					doctorCalls++
+					return doctor.Result{HubUp: true, TokenOK: true}, nil
+				},
+			})
+			wantDoctor := 0
+			if tc.nextAnswer == "yes" {
+				wantDoctor = 1
+			}
+			printed := out.String()
+			if code != 0 || prompts != 2 || doctorCalls != wantDoctor || saved() != tc.wantID ||
+				!strings.Contains(printed, "This replaces host_id previewed.") ||
+				!strings.Contains(printed, "This replaces host_id concurrent.") ||
+				!strings.Contains(printed, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.") {
+				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q:\n%s", code, prompts, doctorCalls, saved(), printed)
+			}
+		})
+	}
+}
+
+func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
+	home := t.TempDir()
+	token := filepath.Join(home, "hub.token")
+	path := filepath.Join(home, "client.json")
+	const future = `{"nested":[false,null,{"large":9007199254740993}]}`
+	profile := `{"hub_url":"https://old.example","host_id":"old","token_file":"hub.token","session_succession":false,"future_setting":` + future + `,"Future-Flag":null}`
+	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := setup([]string{"--yes", "--hub", "https://hub.example", "--host-id", "new"}, setupEnv{
+		out: &out, errw: &out, getenv: func(string) string { return "" }, tokenFile: token,
+		detect: func(func(string) (string, error)) []string { return nil },
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("setup returned %d:\n%s", code, out.String())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"hub_url": `"https://hub.example"`, "host_id": `"new"`, "session_succession": "false",
+		"future_setting": future, "Future-Flag": "null",
+	} {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, fields[key]); err != nil || compact.String() != want {
+			t.Errorf("%s = %s (%v), want %s", key, fields[key], err, want)
+		}
+	}
+	var gotToken string
+	if err := json.Unmarshal(fields["token_file"], &gotToken); err != nil || gotToken != token {
+		t.Errorf("token path = %q (%v), want %q", gotToken, err, token)
+	}
+}

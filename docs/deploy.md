@@ -758,10 +758,12 @@ shows the ID in its plan, says when it replaces a saved one, and writes it with 
 case-sensitive, at most 255 bytes, with no whitespace, control character, `/`, `\` or `:`, and it
 may not be `operator` or `unknown`; setup refuses any other value before it writes anything. Setup
 cannot repair a `client.json` whose saved `host_id` is already invalid: correct or remove that
-field by hand first. Then mint the token for the same ID with `iris token add --host-id ID NAME` on
-the hub, and check the host doctor reports. Restart running clients after a change: a session
-keeps the ID it registered with. An environment override wins
-per field. GUI and IDE sessions read the saved file without shell-profile exports.
+field by hand first. Before saving a different host ID, have a token bound to the new ID ready.
+Mint it on the hub with `iris token add --host-id ID NAME`. Hooks pick up the saved ID on the next
+invocation. Running `iris mcp` and `iris watch` processes switch IDs when they restart. Place the
+matching token at the configured path during the cutover, restart those processes, and check the
+host that `iris doctor` reports. An environment override wins per field. GUI and IDE sessions
+read the saved file without shell-profile exports.
 Malformed files fail explicitly; hooks still follow their fail-open contract, while bad or
 stalled `session_succession` reads fail off without invalidating `hub_url` or `token_file`.
 `iris setup` never sets `session_succession` unless asked to change it, re-reading any

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -119,13 +120,65 @@ func TestConfigWriteAndUpdatePreserveHostID(t *testing.T) {
 	}
 }
 
+func TestConfigUpdateRechecksThePreviewedHostIDOnCASRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = `{"hub_url":"https://old.example","host_id":"changed","future":true}`
+	original := afterConfigCompare
+	t.Cleanup(func() { afterConfigCompare = original })
+	afterConfigCompare = func(p string) {
+		atomicSwapFile(t, p, replacement)
+	}
+	err := UpdateConfigIfHostID(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, "previewed")
+	var changed *HostIDChangedError
+	if !errors.As(err, &changed) || changed.Current != "changed" ||
+		err.Error() != "saved host_id changed while setup was waiting for confirmation" {
+		t.Fatalf("update returned %v, want the replacement ID to confirm", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
+		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+	}
+}
+
+func TestConfigUpdateKeepsPreservedSettingsWithinTheReadLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	const prefix = `{"hub_url":"https://old.example","token_file":"hub.token","host_id":"old","padding":"`
+	const suffix = `"}`
+	padding := strings.Repeat("x", maxConfigBytes-len(prefix)-len(suffix)-1)
+	if err := os.WriteFile(path, []byte(prefix+padding+suffix), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	update := FileConfig{Hub: "https://new.example", TokenFile: "hub.token", HostID: "new"}
+	if err := UpdateConfig(path, update); err != nil {
+		t.Fatal(err)
+	}
+	profile := (EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}).Load()
+	if host, err := profile.EffectiveHost(nil); err != nil || host != "new" {
+		t.Fatalf("updated profile could not be loaded: host=%q, %v", host, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte(padding)) {
+		t.Fatalf("update dropped padding or left an unreadable file: %v", err)
+	}
+	update.HostID = "longer"
+	if err := UpdateConfig(path, update); !errors.Is(err, errConfigTooLarge) {
+		t.Fatalf("update returned %v, want the size limit error", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, raw) {
+		t.Fatalf("oversized update changed the profile: %v", err)
+	}
+}
+
 func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		replacement string
 		wantErr     error
 	}{
-		{"valid concurrent change", `{"hub_url":"https://old.example","host_id":"New-Μ"}`, nil},
+		{"valid concurrent change", `{"hub_url":"https://old.example","host_id":"New-Μ","future":true}`, nil},
 		{"invalid concurrent change", `{"hub_url":"https://old.example","host_id":null}`, ErrInvalidHostID},
 		{"unreadable concurrent change", `{"host_id":`, errConfigUnreadable},
 	} {
@@ -157,8 +210,9 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 				}
 				return
 			}
-			if !bytes.Contains(raw, []byte(`"host_id": "New-Μ"`)) || !bytes.Contains(raw, []byte("https://changed.example")) {
-				t.Fatal("update did not merge against the newer host ID")
+			if !bytes.Contains(raw, []byte(`"host_id": "New-Μ"`)) || !bytes.Contains(raw, []byte("https://changed.example")) ||
+				!bytes.Contains(raw, []byte(`"future": true`)) {
+				t.Fatalf("update did not merge against the newer configuration: %s", raw)
 			}
 		})
 	}

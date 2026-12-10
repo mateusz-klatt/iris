@@ -31,7 +31,15 @@ var ErrConfigChanged = errors.New("client config changed concurrently")
 // ErrInvalidHostID reports a malformed explicit host_id without exposing its value.
 var ErrInvalidHostID = errors.New("invalid host_id in client configuration")
 
+// HostIDChangedError carries the current saved ID when an interactive update previews a stale ID.
+type HostIDChangedError struct{ Current string }
+
+func (*HostIDChangedError) Error() string {
+	return "saved host_id changed while setup was waiting for confirmation"
+}
+
 var errConfigUnreadable = errors.New("client config could not be read safely")
+var errConfigTooLarge = errors.New("client config exceeds 64 KiB")
 
 type Config interface {
 	HubURL() string
@@ -80,17 +88,30 @@ func (e EnvConfig) readFile(path string) ([]byte, error) {
 	}
 	return os.ReadFile(path)
 }
+
 // readClientConfig reads client.json once. regular reports whether the default reader found a
-// regular file that is not a link, as session_succession requires of a file read the bounded
-// way. A custom reader is trusted, as readSessionSuccession trusts it.
+// bounded regular file that is not a link, as session_succession requires. Keep legacy
+// hub and token resolution through links. Custom readers supply their own bytes.
 func (e EnvConfig) readClientConfig(path string) ([]byte, bool, error) {
 	if e.ReadFile != nil {
 		raw, err := e.ReadFile(path)
 		return raw, true, err
 	}
-	info, statErr := os.Lstat(path)
-	raw, err := os.ReadFile(path)
-	return raw, statErr == nil && info.Mode().IsRegular(), err
+	info, id, err := configStat(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, false, err
+		}
+		defer func() { _ = f.Close() }()
+		raw, err := readConfigBytes(f)
+		return raw, false, err
+	}
+	raw, _, err := readRegularConfig(path, info, id)
+	return raw, true, err
 }
 
 func (e EnvConfig) defaultTokenPath() (string, error) {
@@ -133,7 +154,7 @@ func (e EnvConfig) Load() Resolved {
 	if err == nil {
 		var fs fileStrings
 		if len(raw) > maxConfigBytes {
-			err = errors.New("client config exceeds 64 KiB")
+			err = errConfigTooLarge
 		} else {
 			err = json.Unmarshal(raw, &fs)
 		}
@@ -377,8 +398,15 @@ func readBoundedRegularConfigWithID(path string) ([]byte, configFileID, error) {
 	if err != nil {
 		return nil, configFileID{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxConfigBytes {
+	if !info.Mode().IsRegular() {
 		return nil, configFileID{}, errors.New("client config is not a bounded regular file")
+	}
+	return readRegularConfig(path, info, expected)
+}
+
+func readRegularConfig(path string, info os.FileInfo, expected configFileID) ([]byte, configFileID, error) {
+	if info.Size() > maxConfigBytes {
+		return nil, configFileID{}, errConfigTooLarge
 	}
 	f, actual, err := configOpen(path, expected)
 	if err != nil {
@@ -393,14 +421,19 @@ func readBoundedRegularConfigWithID(path string) ([]byte, configFileID, error) {
 		return nil, configFileID{}, errors.New("client config is not a bounded regular file")
 	}
 	afterConfigStat()
+	raw, err := readConfigBytes(f)
+	return raw, actual, err
+}
+
+func readConfigBytes(f *os.File) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
 	if err != nil {
-		return nil, configFileID{}, err
+		return nil, err
 	}
 	if len(raw) > maxConfigBytes {
-		return nil, configFileID{}, errors.New("client config exceeds 64 KiB")
+		return nil, errConfigTooLarge
 	}
-	return raw, actual, nil
+	return raw, nil
 }
 
 func parseSessionSuccession(raw []byte) (*bool, bool) {
@@ -408,11 +441,14 @@ func parseSessionSuccession(raw []byte) (*bool, bool) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, false
 	}
-	v, ok := fields["session_succession"]
-	if !ok {
+	return sessionSuccessionValue(fields["session_succession"])
+}
+
+func sessionSuccessionValue(raw json.RawMessage) (*bool, bool) {
+	if raw == nil {
 		return nil, true
 	}
-	trimmed := bytes.TrimSpace(v)
+	trimmed := bytes.TrimSpace(raw)
 	switch {
 	case bytes.Equal(trimmed, []byte("true")):
 		return boolPtr(true), true
@@ -427,6 +463,7 @@ type configSnapshot struct {
 	absent bool
 	id     configFileID
 	raw    []byte
+	fields map[string]json.RawMessage
 	cur    *bool
 	hostID string
 	err    error
@@ -440,15 +477,18 @@ func readConfigSnapshot(path string) configSnapshot {
 	if err != nil {
 		return configSnapshot{err: errConfigUnreadable}
 	}
-	val, _ := parseSessionSuccession(raw)
-	before := configSnapshot{id: id, raw: raw, cur: val}
+	before := configSnapshot{id: id, raw: raw}
 	var fields struct {
 		HostID json.RawMessage `json:"host_id"`
 	}
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := json.Unmarshal(raw, &before.fields); err != nil {
 		before.err = errConfigUnreadable
 	} else {
+		// The map established that this is an object or null. Use the same
+		// case-insensitive field matching as Load for the saved host ID.
+		_ = json.Unmarshal(raw, &fields)
 		before.hostID, before.err = parseHostID(fields.HostID)
+		before.cur, _ = sessionSuccessionValue(before.fields["session_succession"])
 	}
 	return before
 }
@@ -511,9 +551,7 @@ func readSessionSuccession(ctx context.Context, path string, customRead func(str
 	}
 }
 
-func stageConfigTemp(path string, f FileConfig) (string, error) {
-	// FileConfig contains only strings and a *bool, so JSON encoding cannot fail.
-	raw, _ := json.MarshalIndent(f, "", "  ")
+func stageConfigTemp(path string, raw []byte) (string, error) {
 	temp, err := createConfigTemp(filepath.Dir(path), ".client-*")
 	if err != nil {
 		return "", err
@@ -544,17 +582,23 @@ func renameConfigTemp(name, path string) error {
 // WriteConfig persists client settings without fetching or creating a credential.
 // An omitted HostID preserves a configured logical host.
 func WriteConfig(path string, f FileConfig) error {
-	return writeConfig(path, f, false)
+	return writeConfig(path, f, false, nil)
 }
 
 // UpdateConfig performs a lock-serialized compare-and-swap update of Hub and TokenFile while
-// preserving omitted host and succession settings. It retries against a concurrent replacement
-// or aborts with ErrConfigChanged.
+// preserving omitted host and succession settings and unknown fields. It retries against a
+// concurrent replacement or aborts with ErrConfigChanged.
 func UpdateConfig(path string, f FileConfig) error {
-	return writeConfig(path, f, true)
+	return writeConfig(path, f, true, nil)
 }
 
-func writeConfig(path string, f FileConfig, preserveSuccession bool) error {
+// UpdateConfigIfHostID matches the previewed saved ID under the config lock before every CAS
+// attempt. An empty preview means no ID was saved. A mismatch returns HostIDChangedError.
+func UpdateConfigIfHostID(path string, f FileConfig, previewed string) error {
+	return writeConfig(path, f, true, &previewed)
+}
+
+func writeConfig(path string, f FileConfig, preserveFields bool, previewed *string) error {
 	if err := ValidateURL(f.Hub); err != nil {
 		return err
 	}
@@ -575,14 +619,31 @@ func writeConfig(path string, f FileConfig, preserveSuccession bool) error {
 		if before.err != nil {
 			return before.err
 		}
+		if previewed != nil && *previewed != before.hostID {
+			return &HostIDChangedError{Current: before.hostID}
+		}
 		out := f
 		if out.HostID == "" {
 			out.HostID = before.hostID
 		}
-		if preserveSuccession && out.SessionSuccession == nil {
+		if preserveFields && out.SessionSuccession == nil {
 			out.SessionSuccession = before.cur
 		}
-		name, err := stageConfigTemp(path, out)
+		var raw []byte
+		if preserveFields {
+			raw = updatedConfigJSON(before.fields, out)
+		} else {
+			raw, _ = json.MarshalIndent(out, "", "  ")
+		}
+		if len(raw)+1 > maxConfigBytes {
+			var compact bytes.Buffer
+			_ = json.Compact(&compact, raw)
+			raw = compact.Bytes()
+			if len(raw)+1 > maxConfigBytes {
+				return errConfigTooLarge
+			}
+		}
+		name, err := stageConfigTemp(path, raw)
 		if err != nil {
 			return err
 		}
@@ -601,4 +662,26 @@ func writeConfig(path string, f FileConfig, preserveSuccession bool) error {
 		return renameConfigTemp(name, path)
 	}
 	return ErrConfigChanged
+}
+
+func updatedConfigJSON(previous map[string]json.RawMessage, f FileConfig) []byte {
+	fields := map[string]any{"hub_url": f.Hub, "token_file": f.TokenFile}
+	for key, value := range previous {
+		// Case variants of known fields could shadow the canonical keys on load.
+		switch {
+		case strings.EqualFold(key, "hub_url"), strings.EqualFold(key, "token_file"),
+			strings.EqualFold(key, "host_id"), strings.EqualFold(key, "session_succession"):
+		default:
+			fields[key] = value
+		}
+	}
+	if f.HostID != "" {
+		fields["host_id"] = f.HostID
+	}
+	if f.SessionSuccession != nil {
+		fields["session_succession"] = *f.SessionSuccession
+	}
+	// All values are strings, booleans or previously decoded JSON.
+	raw, _ := json.MarshalIndent(fields, "", "  ")
+	return raw
 }

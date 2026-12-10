@@ -408,21 +408,31 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 		t.Fatal(err)
 	}
 	e := EnvConfig{DefaultTokenFile: token, Getenv: func(string) string { return "" }}
-	if e.SuccessionEnabled() {
+	if e.SuccessionEnabled() || e.Load().SnapshotSuccession() {
 		t.Fatal("oversized disk file enabled succession")
 	}
 
 	if runtime.GOOS != "windows" {
 		realCfg := filepath.Join(dir, "real.json")
-		if err := os.WriteFile(realCfg, []byte(`{"session_succession":true}`), 0o600); err != nil {
+		if err := os.WriteFile(realCfg, []byte(`{"hub_url":"https://linked.example","session_succession":true}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Remove(cfgPath)
 		if err := os.Symlink(realCfg, cfgPath); err != nil {
 			t.Fatal(err)
 		}
-		if e.SuccessionEnabled() {
+		linked := e.Load()
+		if e.SuccessionEnabled() || linked.SnapshotSuccession() {
 			t.Fatal("symlink client.json enabled succession")
+		}
+		if linked.HubURL() != "https://linked.example" {
+			t.Fatalf("symlink lost its hub URL: %q", linked.HubURL())
+		}
+		if err := os.Remove(realCfg); err != nil {
+			t.Fatal(err)
+		}
+		if dangling := e.Load(); dangling.SnapshotSuccession() || dangling.HubURL() != DefaultHubURL {
+			t.Fatalf("dangling client.json link did not fall back: %q", dangling.HubURL())
 		}
 		_ = os.Remove(cfgPath)
 	}

@@ -350,7 +350,10 @@ func TestRecordFailureFallsBackWhenClientConfigStalls(t *testing.T) {
 		close(unblock)
 		<-readDone
 	}()
-	stalled := func(time.Duration) <-chan time.Time {
+	stalled := func(budget time.Duration) <-chan time.Time {
+		if budget != 15*time.Millisecond {
+			t.Errorf("failure recorder allowed %v for client.json, want 15ms", budget)
+		}
 		c := make(chan time.Time)
 		go func() {
 			<-entered

@@ -58,23 +58,23 @@ type Hub interface {
 // Runner executes one hook invocation.
 type Runner struct {
 	// Status, Gitlinks and IndexID stand in for gitinfo's in tests; nil means git itself.
-	Status            func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)
-	Gitlinks          func(context.Context, string) ([]string, error)
-	IndexID           func(string) (gitinfo.IndexID, error)
-	Now               func() time.Time
-	ClientName        string
-	EventName         string
-	Stdin             io.Reader
-	Getenv            func(string) string
-	Hub               Hub
-	Find              func(dir string) (gitinfo.Repo, error)
-	Ancestor          func() (proc.Ancestor, error)
-	Host              func() string
-	Getwd             func() (string, error)
-	GOOS              string
-	IrisPath          func() string
-	PinnedConfigDir   func() (string, error)
-	Deadline          time.Duration
+	Status          func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)
+	Gitlinks        func(context.Context, string) ([]string, error)
+	IndexID         func(string) (gitinfo.IndexID, error)
+	Now             func() time.Time
+	ClientName      string
+	EventName       string
+	Stdin           io.Reader
+	Getenv          func(string) string
+	Hub             Hub
+	Find            func(dir string) (gitinfo.Repo, error)
+	Ancestor        func() (proc.Ancestor, error)
+	Host            func() string
+	Getwd           func() (string, error)
+	GOOS            string
+	IrisPath        func() string
+	PinnedConfigDir func() (string, error)
+	Deadline        time.Duration
 	// SuccessionEnabled overrides the session_succession setting of the run's profile. Nil reads
 	// it from the profile's one client.json read.
 	SuccessionEnabled func(context.Context) bool
@@ -124,12 +124,8 @@ type hookProfile struct {
 	config       hubclient.EnvConfig
 	load         func() hubclient.Resolved
 	tokenFromEnv func() string
-}
-
-// successionEnabled reads session_succession from the snapshot. A stalled read is bounded by
-// the run's deadline, after which the hook has already allowed. A finished context reads off.
-func (p *hookProfile) successionEnabled(ctx context.Context) bool {
-	return ctx.Err() == nil && p.load().SnapshotSuccession()
+	ready        chan struct{}
+	snapshot     hubclient.Resolved // published by closing ready
 }
 
 // boundedTokenFile is the failure recorder's token path. An explicit path needs no client.json.
@@ -140,20 +136,23 @@ func (p *hookProfile) boundedTokenFile(budget time.Duration, after func(time.Dur
 	if err != nil || fromEnv {
 		return fallback, err
 	}
-	ch := make(chan string, 1)
-	go func() {
-		defer func() { _ = recover() }()
-		ch <- p.load().TokenFile
-	}()
-	if after == nil {
-		after = time.After
-	}
 	select {
-	case path := <-ch:
-		return path, nil
-	case <-after(budget):
-		return fallback, nil
+	case <-p.ready:
+	default:
+		go func() {
+			defer func() { _ = recover() }()
+			p.load()
+		}()
+		if after == nil {
+			after = time.After
+		}
+		select {
+		case <-p.ready:
+		case <-after(budget):
+			return fallback, nil
+		}
 	}
+	return p.snapshot.TokenFile, nil
 }
 
 func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
@@ -200,7 +199,13 @@ func (r Runner) withHubProfile() Runner {
 		}
 		return getenv(key)
 	}
-	r.profile = &hookProfile{config: config, load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
+	profile := &hookProfile{config: config, tokenFromEnv: tokenFromEnv, ready: make(chan struct{})}
+	profile.load = sync.OnceValue(func() hubclient.Resolved {
+		profile.snapshot = config.Load()
+		close(profile.ready)
+		return profile.snapshot
+	})
+	r.profile = profile
 	if !fromHub {
 		return r
 	}

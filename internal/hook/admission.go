@@ -66,7 +66,7 @@ func (r Runner) successionEnabled(ctx context.Context) bool {
 	if r.SuccessionEnabled != nil {
 		return r.SuccessionEnabled(ctx)
 	}
-	return r.profile != nil && r.profile.successionEnabled(ctx)
+	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession() && ctx.Err() == nil
 }
 
 func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {

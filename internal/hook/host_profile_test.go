@@ -19,6 +19,78 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
+func TestHookSharesItsProfileWithSuccessionAndFailureLogging(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting string
+		wantProof     bool
+	}{
+		{"enabled", "true", true},
+		{"non-boolean", `"true"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			defaultToken := filepath.Join(root, "hub.token")
+			relocatedToken := filepath.Join(t.TempDir(), "hub.token")
+			configPath := filepath.Join(root, "client.json")
+			profile := fmt.Sprintf(`{"hub_url":"https://hub.example","token_file":%s,"session_succession":%s}`, quote(relocatedToken), tc.setting)
+			if err := os.WriteFile(configPath, []byte(profile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(relocatedToken, []byte("bound-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := func(string) string { return "" }
+			var reads, requests int
+			cfg := hubclient.EnvConfig{
+				Getenv: env, DefaultTokenFile: defaultToken,
+				ReadFile: func(path string) ([]byte, error) {
+					raw, err := os.ReadFile(path)
+					if path == configPath {
+						reads++
+						if reads == 1 && err == nil {
+							// The next lookup would move the log and read a different setting.
+							err = os.WriteFile(configPath, []byte(`{"session_succession":`+fmt.Sprint(!tc.wantProof)+`}`), 0o600)
+						}
+					}
+					return raw, err
+				},
+			}
+			transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+				requests++
+				var session hubclient.SessionRequest
+				if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
+					return nil, err
+				}
+				if req.URL.Path != "/v1/sessions" || req.Header.Get("Authorization") != "Bearer bound-token" ||
+					session.SuccessionProof != tc.wantProof {
+					t.Errorf("registration at %s with proof=%v and expected bearer=%v", req.URL.Path,
+						session.SuccessionProof, req.Header.Get("Authorization") == "Bearer bound-token")
+				}
+				return &http.Response{StatusCode: http.StatusInternalServerError,
+					Body: io.NopCloser(strings.NewReader(`{"error":{"code":"internal"}}`))}, nil
+			})
+			r := Runner{
+				ClientName: "claude", EventName: "SessionStart", Getenv: env,
+				Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
+				Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
+				Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+				after: never, logAfter: never, configAfter: never,
+			}
+			assertAllow(t, ClientClaude, r.Run())
+			if reads != 1 || requests != 1 {
+				t.Fatalf("config reads=%d, registrations=%d, want one of each", reads, requests)
+			}
+			if failures, err := ReadRecentFailures(relocatedToken, 10); err != nil || len(failures) != 1 ||
+				failures[0].Stage != "session" || failures[0].Error != "hub request failed" {
+				t.Fatalf("relocated failure log: %+v, %v", failures, err)
+			}
+			if failures, err := ReadRecentFailures(defaultToken, 10); err != nil || len(failures) != 0 {
+				t.Fatalf("default failure log: %+v, %v", failures, err)
+			}
+		})
+	}
+}
+
 func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 	root := t.TempDir()
 	for _, event := range []struct{ name, payload, route string }{

@@ -157,12 +157,10 @@ func setup(args []string, env setupEnv) int {
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
+	// ConfigErr passed above, so this reports only a host_id already in client.json.
+	previewedHostID, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
 	if hostIDGiven {
-		_, _ = fmt.Fprintf(env.out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", *hostIDFlag, *hostIDFlag)
-		// ConfigErr passed above, so this reports only a host_id already in client.json.
-		if configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil }); configured != "" && configured != *hostIDFlag {
-			_, _ = fmt.Fprintf(env.out, "This replaces host_id %s. Sessions registered under it keep that identity until their clients restart.\n", configured)
-		}
+		printHostIDPlan(env.out, layout.OS(), previewedHostID, *hostIDFlag)
 	}
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
@@ -170,44 +168,60 @@ func setup(args []string, env setupEnv) int {
 	if !local && tokenMissing(tokenFile) {
 		_, _ = fmt.Fprintf(env.out, "Place the hub bearer token in %s (setup cannot fetch it).\n", tokenFile)
 	}
-	if !*yes {
-		_, _ = fmt.Fprint(env.out, "Proceed? [y/N] ")
-		line, _ := bufio.NewReader(env.in).ReadString('\n')
-		line = strings.TrimSpace(strings.ToLower(line))
-		if line != "y" && line != "yes" {
-			for _, name := range integrate.Names {
-				_, _ = fmt.Fprintf(env.out, "Iris inactive on %s\n", name)
-			}
+	reader := bufio.NewReader(env.in)
+	update := hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile, HostID: *hostIDFlag}
+	var unlockService func()
+	defer func() {
+		if unlockService != nil {
+			unlockService()
+		}
+	}()
+	for {
+		if !*yes && !confirmSetup(env.out, reader) {
 			return 0
 		}
-	}
-	var unlockService func()
-	if local {
 		var err error
-		unlockService, err = lockServiceSettings()
-		if err != nil {
-			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
-			return 1
-		}
-		defer unlockService()
-		current, err := setupServiceSettings(listen, tokenFile, "")
-		if err != nil {
-			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
-			return 1
-		}
-		if current != localService {
-			localService = current
-			serviceCommand = serveCommand(current.settings, layout.OS())
-			_, _ = fmt.Fprintf(env.out, "Service settings changed. Proposed service: %s\n", serviceCommand)
-			if !*yes {
-				_, _ = fmt.Fprintln(env.out, "Run iris setup again to review the current settings.")
+		if local {
+			unlockService, err = lockServiceSettings()
+			if err != nil {
+				_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
 				return 1
 			}
+			current, err := setupServiceSettings(listen, tokenFile, "")
+			if err != nil {
+				_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
+				return 1
+			}
+			if current != localService {
+				localService = current
+				serviceCommand = serveCommand(current.settings, layout.OS())
+				_, _ = fmt.Fprintf(env.out, "Service settings changed. Proposed service: %s\n", serviceCommand)
+				if !*yes {
+					_, _ = fmt.Fprintln(env.out, "Run iris setup again to review the current settings.")
+					return 1
+				}
+			}
 		}
-	}
-	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile, HostID: *hostIDFlag}); err != nil {
-		_, _ = fmt.Fprintln(env.errw, err)
-		return 1
+		if !*yes && hostIDGiven {
+			err = hubclient.UpdateConfigIfHostID(configFile, update, previewedHostID)
+		} else {
+			err = hubclient.UpdateConfig(configFile, update)
+		}
+		if err == nil {
+			break
+		}
+		var changed *hubclient.HostIDChangedError
+		if !errors.As(err, &changed) {
+			_, _ = fmt.Fprintln(env.errw, err)
+			return 1
+		}
+		if unlockService != nil {
+			unlockService()
+			unlockService = nil
+		}
+		previewedHostID = changed.Current
+		_, _ = fmt.Fprintln(env.out, changed)
+		printHostIDPlan(env.out, layout.OS(), previewedHostID, *hostIDFlag)
 	}
 	code := 0
 	var serviceErr error
@@ -274,7 +288,33 @@ func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
+func confirmSetup(out io.Writer, reader *bufio.Reader) bool {
+	_, _ = fmt.Fprint(out, "Proceed? [y/N] ")
+	line, _ := reader.ReadString('\n')
+	if answer := strings.TrimSpace(strings.ToLower(line)); answer == "y" || answer == "yes" {
+		return true
+	}
+	for _, name := range integrate.Names {
+		_, _ = fmt.Fprintf(out, "Iris inactive on %s\n", name)
+	}
+	return false
+}
+
+func printHostIDPlan(out io.Writer, goos, configured, proposed string) {
+	command := shellCommand([]string{"iris", "token", "add", "--host-id", proposed, "NAME"}, goos)
+	_, _ = fmt.Fprintf(out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: %s)\n", proposed, command)
+	if configured != "" && configured != proposed {
+		_, _ = fmt.Fprintf(out, "This replaces host_id %s.\n", configured)
+	}
+	if configured != proposed {
+		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
+	}
+}
+
 var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
+
+// PowerShell recognizes typographic single quotes and escapes each by doubling it.
+var powerShellSingleQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
 
 // serveCommand shows the managed arguments in PowerShell or POSIX shell syntax.
 func serveCommand(settings serviceSettings, goos string) string {
@@ -288,11 +328,11 @@ func shellCommand(args []string, goos string) string {
 			quoted[i] = arg
 			continue
 		}
-		escape := `'"'"'`
+		escaped := strings.ReplaceAll(arg, "'", `'"'"'`)
 		if goos == "windows" {
-			escape = "''"
+			escaped = powerShellSingleQuotes.Replace(arg)
 		}
-		quoted[i] = "'" + strings.ReplaceAll(arg, "'", escape) + "'"
+		quoted[i] = "'" + escaped + "'"
 	}
 	return strings.Join(quoted, " ")
 }
