@@ -78,11 +78,12 @@ type ConnectorAuthorization struct {
 	ClientID, RedirectURI, CodeChallenge, CodeChallengeMethod, State, Scope, Resource string
 }
 
-// ConnectorConsent is what the console shows before a person approves a request.
+// ConnectorConsent describes a pending request and its registered redirect URI.
 type ConnectorConsent struct {
-	ClientName string   `json:"client_name"`
-	Scopes     []string `json:"scopes"`
-	ExpiresMS  int64    `json:"expires_ms"`
+	ClientName  string   `json:"client_name"`
+	Scopes      []string `json:"scopes"`
+	ExpiresMS   int64    `json:"expires_ms"`
+	RedirectURI string   `json:"redirect_uri"`
 }
 
 // ConnectorRedirect is where a decided request returns the browser. Code is empty for a denial.
@@ -335,17 +336,9 @@ func (t *transaction) revokeConnectorGrantAudited(grant, account, action string)
 	return t.consoleAction(account, account, action)
 }
 
-// staleConnectorGrant selects a grant that holds no live credential: no unexpired access token,
-// no unspent unexpired refresh token and no unused unexpired code. Nothing can use such a grant
-// again. Its spent credentials are deleted with it, so they are never live and the selection
-// does not change while the grant is revoked. Each ? is the current time.
-const staleConnectorGrant = `COALESCE(access_expires_ms,0)<=?
- AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
- AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?)`
-
 // CountCopiedConnectorGrants counts grants that could act after an unmarked
 // snapshot starts, without migrating or scrubbing the copy. Migration 039 removes
-// every grant from an older snapshot.
+// every grant from an older snapshot. Keep the stale-grant predicate in sync with sweepConnectors.
 func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	var version, count int
 	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
@@ -353,9 +346,16 @@ func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) 
 	}
 	ms := now.UnixMilli()
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ConnectorGrant JOIN ConsoleAccount a ON a.id=ConnectorGrant.account_id
- WHERE a.disabled=0 AND a.role IN ('operator','member') AND NOT (`+staleConnectorGrant+`)`, ms, ms, ms).Scan(&count)
+ WHERE a.disabled=0 AND a.role IN ('operator','member') AND NOT (
+ COALESCE(access_expires_ms,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?))`, ms, ms, ms).Scan(&count)
 	return count, err
 }
+
+const deleteStaleConnectorGrants = `DELETE FROM ConnectorGrant WHERE COALESCE(access_expires_ms,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?)`
 
 // sweepConnectors deletes grants that hold no live credential, and expired decided-request
 // nonces, codes, refresh tokens and replaced access tokens, so counts of grants show only those that can still act. A
@@ -363,8 +363,20 @@ func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) 
 // Each connector operation that writes runs it first.
 func (t *transaction) sweepConnectors() error {
 	now := t.s.clock.Now().UnixMilli()
-	if err := t.revokeConnectorGrants(staleConnectorGrant, now, now, now); err != nil {
-		return err
+	// Delete codes and refresh tokens before their grants. Stale grants have no live
+	// credentials, so deleting their credentials leaves the selection unchanged.
+	for _, query := range []string{
+		`DELETE FROM ConnectorCode WHERE grant_id IN (SELECT id FROM ConnectorGrant WHERE COALESCE(access_expires_ms,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?))`,
+		`DELETE FROM ConnectorRefresh WHERE grant_id IN (SELECT id FROM ConnectorGrant WHERE COALESCE(access_expires_ms,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=ConnectorGrant.id AND r.spent_ms IS NULL AND r.expires_ms>?)
+ AND NOT EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=ConnectorGrant.id AND c.used_ms IS NULL AND c.expires_ms>?))`,
+		deleteStaleConnectorGrants,
+	} {
+		if _, err := t.execQuiet(query, now, now, now); err != nil {
+			return err
+		}
 	}
 	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory"} {
 		if _, err := t.execQuiet("DELETE FROM "+table+" WHERE expires_ms<=?", now); err != nil {
@@ -535,7 +547,12 @@ func (s *Store) ConnectorConsentRequest(ctx context.Context, resource string, p 
 			return err
 		}
 		r, client, err := t.connectorRequest(request, resource)
-		consent = ConnectorConsent{ClientName: client.Name, Scopes: strings.Split(r.Scopes, " "), ExpiresMS: r.ExpiresMS}
+		consent = ConnectorConsent{
+			ClientName:  client.Name,
+			Scopes:      strings.Split(r.Scopes, " "),
+			ExpiresMS:   r.ExpiresMS,
+			RedirectURI: r.RedirectURI,
+		}
 		return err
 	})
 	if err != nil {

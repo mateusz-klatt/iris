@@ -24,15 +24,6 @@ function failure(error: unknown): Loaded {
   return error instanceof ApiError && error.status === 404 ? { kind: "expired" } : { kind: "failed" };
 }
 
-/** Only an https: callback is opened. Anything else is refused rather than navigated to. */
-function httpsURL(value: string): boolean {
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The consent page for a remote MCP connector (ADR 045). Approve and Deny are console API calls,
  * and the page then navigates to the callback URL the hub returns, so the console's CSP keeps
@@ -64,14 +55,22 @@ export default function Connect({ request, session, onDone }: { request: string;
     return () => controller.abort();
   }, [enabled, request, attempt]);
 
-  const decide = async (approve: boolean) => {
+  const decide = async (approve: boolean, redirectURI: string) => {
     setDeciding(true);
     setDecisionFailed(false);
     try {
       const callback = await decideConnectorRequest(request, approve);
-      // The hub registers only https callbacks, so any other answer is not followed.
-      if (httpsURL(callback)) window.location.assign(callback);
-      else setBadCallback(true);
+      try {
+        const target = new URL(callback);
+        const registered = new URL(redirectURI);
+        if (target.protocol === "https:" && target.origin === registered.origin && target.pathname === registered.pathname) {
+          window.location.assign(target.href);
+          return;
+        }
+      } catch {
+        // The decision was recorded, but the return address could not be opened.
+      }
+      setBadCallback(true);
     } catch (error) {
       setDeciding(false);
       const next = failure(error);
@@ -107,8 +106,8 @@ export default function Connect({ request, session, onDone }: { request: string;
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
         {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}
         <div className="iris-connect-actions">
-          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true)}>{t("connect.approve")}</button>
-          <button type="button" disabled={deciding} onClick={() => void decide(false)}>{t("connect.deny")}</button>
+          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
+          <button type="button" disabled={deciding} onClick={() => void decide(false, loaded.consent.redirect_uri)}>{t("connect.deny")}</button>
         </div>
       </> : null}
     </section>

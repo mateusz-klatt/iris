@@ -12,8 +12,10 @@ import { operatorSession as signedIn, server, sessionOverview } from "./test/ser
 const operatorSession = { ...signedIn, connectors: true };
 
 const request = "R".repeat(464);
-const consent = { client_name: "Claude", scopes: ["iris.read", "offline_access"], expires_ms: 9999999999999 };
-const callback = "https://claude.ai/api/mcp/auth_callback?code=c&state=s&iss=https%3A%2F%2Firis.example%2Fmcp";
+const redirectURI = "https://claude.ai/api/mcp/auth_callback";
+const consent = { client_name: "Claude", scopes: ["iris.read", "offline_access"], expires_ms: 9999999999999, redirect_uri: redirectURI };
+const callback = `${redirectURI}?code=c&state=s&iss=https%3A%2F%2Firis.example%2Fmcp`;
+const deniedCallback = `${redirectURI}?error=access_denied`;
 
 let assign: ReturnType<typeof vi.fn>;
 
@@ -41,7 +43,7 @@ function consentHandlers(decisions: unknown[] = []) {
     }),
     http.post("*/v1/ui/connector/:action", async ({ params, request: r }) => {
       decisions.push({ action: params.action, body: await r.json(), csrf: r.headers.get("X-Iris-CSRF") });
-      return HttpResponse.json({ redirect_to: params.action === "approve" ? callback : "https://claude.ai/cb?error=access_denied" });
+      return HttpResponse.json({ redirect_to: params.action === "approve" ? callback : deniedCallback });
     }),
   );
 }
@@ -82,7 +84,13 @@ it.each(["first-person", "second-person"])("identifies %s when two accounts shar
   expect(await screen.findByText(`Claude asks to use Iris as Shared name (${username}).`)).toBeVisible();
 });
 
-it.each(["javascript:alert(1)", "http://claude.ai/cb?code=c", "not a url"])("does not open a callback that is not https: %s", async (target) => {
+it.each([
+  ["non-web scheme", "javascript:alert(1)"],
+  ["HTTP scheme", "http://claude.ai/api/mcp/auth_callback?code=c"],
+  ["malformed URL", "not a url"],
+  ["different origin", "https://other.example/api/mcp/auth_callback?code=c"],
+  ["different pathname", "https://claude.ai/api/mcp/auth_callback/other?code=c"],
+])("refuses an unsafe connector callback with a %s", async (_, target) => {
   const user = userEvent.setup();
   consentHandlers();
   server.use(http.post("*/v1/ui/connector/approve", () => HttpResponse.json({ redirect_to: target })));
@@ -107,7 +115,7 @@ it("returns a denial to the assistant and names any other scope as it is", async
   expect(screen.getByText("iris.future")).toBeVisible();
   expect(screen.getByText("None. Your account has no repository access yet.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Deny" }));
-  await waitFor(() => expect(assign).toHaveBeenCalledWith("https://claude.ai/cb?error=access_denied"));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
   expect(decisions.map((d) => d.action)).toEqual(["deny"]);
 });
 

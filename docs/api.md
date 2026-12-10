@@ -1595,7 +1595,9 @@ needed and shows their display name and username on the consent page. Each conso
 a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
 `{"request":"<value>"}`:
 
-- `POST /v1/ui/connector/request` returns `{"client_name":"...","scopes":[...],"expires_ms":...}`.
+- `POST /v1/ui/connector/request` returns
+  `{"client_name":"...","scopes":[...],"expires_ms":...,"redirect_uri":"<registered callback>"}`.
+  `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
 - `POST /v1/ui/connector/approve` creates the grant and returns
   `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`.
 - `POST /v1/ui/connector/deny` returns
@@ -1605,9 +1607,10 @@ Each route checks the value's MAC in constant time, its expiry and its resource 
 currently configured MCP endpoint. An invalid, expired or previously decided value is
 `404 not_found`. A value whose client or redirect URI was removed
 since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
-until it expires, so one value is decided once. The page navigates to `redirect_to` only when it is
-an `https:` URL, and otherwise says the hub returned an address it will not open. The parameters
-are appended after any query the registered URI already has, and that query is kept byte for byte.
+until it expires, so one value is decided once. The page parses `redirect_to` and navigates to it
+only when it uses `https:` and its origin and pathname exactly match those of the parsed
+`redirect_uri` from the request details. Otherwise the page shows the bad-callback message.
+The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
 A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
 extra separator. The console navigates with its `form-action 'none'` CSP.
 
