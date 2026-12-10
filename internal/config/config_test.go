@@ -54,7 +54,6 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:+80",
 		"127.0.0.1:-1",
 		"127.0.0.1:6_553",
-		"127.0.0.1:HTTP",
 		"127.0.0.1:http_alt",
 		"127.0.0.1:http.alt",
 		"127.0.0.1:--",
@@ -100,6 +99,8 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"[127.0.0.1]:7878", "[0.0.0.0]:",
 		// A service name binds as it did before host:port was checked.
 		"127.0.0.1:http-alt", ":http", "[::1]:https",
+		// Go looks a service name up ignoring case.
+		"127.0.0.1:HTTP", ":Http-Alt",
 	} {
 		if err := CheckListen(listen); err != nil {
 			t.Fatalf("%q: %v", listen, err)

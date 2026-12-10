@@ -302,6 +302,14 @@ func useProbeTransport(t *testing.T, rt http.RoundTripper) {
 	t.Cleanup(func() { probeTransport = prev })
 }
 
+// The probe keeps no connection alive, so Go has no idle connection to read in
+// the background and log from.
+func TestTheProbeKeepsNoConnectionAlive(t *testing.T) {
+	if tr, ok := readinessClient().Transport.(*http.Transport); !ok || !tr.DisableKeepAlives {
+		t.Fatalf("%+v", readinessClient().Transport)
+	}
+}
+
 func TestInvalidListenIsNotProbed(t *testing.T) {
 	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
 		t.Errorf("probed %s", r.URL.Redacted())
@@ -328,6 +336,7 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 		"[127.0.0.1]:0",
 		// A service name binds, but the probe only asks a decimal port.
 		"127.0.0.1:http-alt",
+		"127.0.0.1:HTTP",
 		"127.0.0.1:65536",
 		"127.0.0.1:7878%40user:s3cret",
 		"[s3cret]:7878",

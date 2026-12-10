@@ -48,8 +48,8 @@ var ErrListen = errors.New("listen address must be host:port")
 // service names such as iris_hub work. A zone may also contain dots. The port is
 // decimal, 0 to 65535, or empty, which like 0 asks the system for a free port,
 // or a service name such as http-alt, which net.Listen looks up in the local
-// services database: lowercase ASCII letters, digits and hyphens, with at least
-// one letter. Refusals use a fixed error before lookup or bind.
+// services database, ignoring case: ASCII letters, digits and hyphens, with at
+// least one letter. Refusals use a fixed error before lookup or bind.
 func CheckListen(listen string) error {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -59,7 +59,7 @@ func CheckListen(listen string) error {
 		port = "0"
 	}
 	_, decimal := strconv.ParseUint(port, 10, 16)
-	named := strings.Trim(port, serviceChars) == "" && strings.ContainsAny(port, lowerLetters)
+	named := strings.Trim(port, serviceChars) == "" && strings.ContainsAny(port, letters)
 	if decimal != nil && !named || !listenHost(host, strings.HasPrefix(listen, "[")) {
 		return ErrListen
 	}
@@ -67,10 +67,10 @@ func CheckListen(listen string) error {
 }
 
 const (
-	lowerLetters = "abcdefghijklmnopqrstuvwxyz"
-	serviceChars = lowerLetters + digits + "-"
+	letters      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	serviceChars = letters + digits + "-"
 	digits       = "0123456789"
-	nameChars    = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" + digits + "-_"
+	nameChars    = letters + digits + "-_"
 	zoneChars    = nameChars + "."
 )
 

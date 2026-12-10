@@ -1110,10 +1110,11 @@ func putReport(ctx context.Context, base, token string, report Report, hc *http.
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, res.Body)
 	if res.StatusCode == http.StatusBadRequest {
-		return fmt.Errorf("PUT /v1/ui/doctor: %s: %w", res.Status, errReportRefused)
+		return fmt.Errorf("PUT /v1/ui/doctor: %s: %w", hubclient.StatusLine(res.StatusCode), errReportRefused)
 	}
+	// The status is rendered from its code: a received reason phrase can carry a credential.
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("PUT /v1/ui/doctor: %s", res.Status)
+		return fmt.Errorf("PUT /v1/ui/doctor: %s", hubclient.StatusLine(res.StatusCode))
 	}
 	return nil
 }

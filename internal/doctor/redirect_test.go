@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -55,6 +57,37 @@ func TestDoctorReportsARedirectedStatusProbe(t *testing.T) {
 	}
 	if text := (Result{HubDetail: probe.detail}).Format(); secretLeaked(text) {
 		t.Fatal(text)
+	}
+}
+
+// net/http keeps a received reason phrase, forbidden bytes and all. A refused
+// report upload names the code with Go's own phrase instead.
+func TestDoctorReportUploadNeverShowsAReasonPhrase(t *testing.T) {
+	for code, want := range map[int]string{
+		400: "PUT /v1/ui/doctor: 400 Bad Request: ",
+		502: "PUT /v1/ui/doctor: 502 Bad Gateway",
+	} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			req, _ := http.ReadRequest(bufio.NewReader(conn))
+			if req != nil {
+				_ = req.Body.Close()
+			}
+			_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d see http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n", code)
+		}()
+		err = putReport(context.Background(), "http://"+ln.Addr().String(), "secret", Report{}, nil)
+		if err == nil || !strings.HasPrefix(err.Error(), want) || secretLeaked(err.Error()) || (code == 400) != errors.Is(err, errReportRefused) {
+			t.Fatalf("%d: %v", code, err)
+		}
 	}
 }
 

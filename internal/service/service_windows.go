@@ -142,9 +142,10 @@ func (p detachedHub) record(process *os.Process, created func(*os.Process) (uint
 // include that address, which may carry credentials.
 const readinessNotProbed = "the saved listen address is not a valid fixed host and port; readiness not probed"
 
-// probeTransport is nil outside tests, so the probe uses the default transport.
-// A test sets it to observe whether a request is made.
-var probeTransport http.RoundTripper
+// probeTransport keeps no connection alive, so no idle connection is left for Go
+// to read in the background and log what arrives on it. A test replaces it to
+// observe whether a request is made.
+var probeTransport http.RoundTripper = &http.Transport{DisableKeepAlives: true}
 
 // readinessClient does not follow redirects. A Location can carry credentials,
 // and the probe only needs the status of the first response.

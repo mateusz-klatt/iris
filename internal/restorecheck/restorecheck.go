@@ -387,10 +387,16 @@ func call(ctx context.Context, base, token, method, path string, status int, bod
 		return hubclient.RequestError(err)
 	}
 	defer func() { _ = res.Body.Close() }()
+	// The status is rendered from its code, and a failed read, which can quote a malformed
+	// trailer, as fixed text: the report never repeats what the hub sent.
 	if res.StatusCode != status {
-		return fmt.Errorf("%s %s: %s", method, path, res.Status)
+		return fmt.Errorf("%s %s: %s", method, path, hubclient.StatusLine(res.StatusCode))
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		return hubclient.RequestError(err)
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func lostWithHighest(ctx context.Context, base, token string, reg hubclient.SessionRequest, highest int) bool {

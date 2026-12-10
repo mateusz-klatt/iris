@@ -23,9 +23,14 @@ var (
 	idleTimeout = 30 * time.Second
 )
 
-// newTransport is the transport every hub client uses.
+// newTransport is the transport every hub client uses. It keeps no HTTP/1.1 connection alive:
+// Go reads an idle pooled connection in the background and logs any bytes that arrive there,
+// such as a malformed trailer sent after a response, to stderr through the log package, where
+// Iris cannot render them. Iris makes few hub calls, so a fresh connection each costs little.
+// Protocol upgrades such as the watch socket are not affected.
 func newTransport() *http.Transport {
 	return &http.Transport{
+		DisableKeepAlives:   true,
 		Proxy:               http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:   true,
 		IdleConnTimeout:     idleTimeout,

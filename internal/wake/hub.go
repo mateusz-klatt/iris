@@ -94,7 +94,7 @@ func (s hubSource) Connect(ctx context.Context, target binding.WakeTarget, after
 			return nil, &hubclient.Error{Code: "unauthorized", Message: "the hub rejected the wake stream's token"}
 		}
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
-			return nil, &hubclient.StatusError{Path: "/v1/watch", Code: response.StatusCode, Status: response.Status}
+			return nil, &hubclient.StatusError{Path: "/v1/watch", Code: response.StatusCode, Status: hubclient.StatusLine(response.StatusCode)}
 		}
 		// A redirect is refused with no response. The dial error quotes the URL and
 		// any malformed header line, so RequestError shows fixed text instead.

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -409,7 +410,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 			}
 			return &Error{Code: e.Code, Message: e.Message, Details: e.Details, limit: limit, status: res.StatusCode}
 		}
-		return &StatusError{Path: path, Code: res.StatusCode, Status: res.Status}
+		return &StatusError{Path: path, Code: res.StatusCode, Status: StatusLine(res.StatusCode)}
 	}
 	if dest == nil || len(bytes.TrimSpace(slurp)) == 0 {
 		return nil
@@ -431,12 +432,21 @@ var ErrResponseTooLarge = errors.New("the hub's response is larger than the 1 Mi
 // hub error envelope: a 502 while the hub restarts, for example. It is typed so a hook can log
 // the status code alone.
 type StatusError struct {
-	Path   string
-	Code   int
+	Path string
+	Code int
+	// Status is StatusLine(Code), never the reason phrase that was received.
 	Status string
 }
 
 func (e *StatusError) Error() string { return "hub " + e.Path + ": " + e.Status }
+
+// StatusLine renders a status code with Go's own phrase for it, such as "502 Bad Gateway",
+// or the number alone for a code without one. A received reason phrase is never used:
+// net/http keeps it after a valid code even when it holds bytes that are not valid in
+// HTTP, so it can carry a URL with credentials that Sanitize would not separate.
+func StatusLine(code int) string {
+	return strings.TrimSpace(strconv.Itoa(code) + " " + http.StatusText(code))
+}
 
 // ErrNoExecution is a session answer that named no Execution.
 var ErrNoExecution = errors.New("hub returned no execution id")
@@ -481,7 +491,9 @@ func NoRedirects(hc *http.Client) *http.Client {
 	refusing := *hc
 	base := refusing.Transport
 	if base == nil {
-		base = http.DefaultTransport
+		// A client with no transport of its own, such as http.DefaultClient, gets the hub
+		// transport, which keeps no connection alive (newTransport).
+		base = defaultClient.Transport
 	}
 	refusing.Transport = stopRedirects{base: base}
 	return &refusing

@@ -2,15 +2,20 @@ package hubclient
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Go keeps the Authorization header across a redirect to the same host, whatever
@@ -120,6 +125,72 @@ func TestMalformedTrailerIsNeverQuoted(t *testing.T) {
 		t.Fatalf("the cause did not quote the trailer, so this test proves nothing: %v", transport.Unwrap())
 	}
 }
+
+// net/http keeps the reason phrase after a valid status code, forbidden bytes
+// and all. The error shows the code with Go's own phrase instead.
+func TestAReceivedReasonPhraseIsNeverShown(t *testing.T) {
+	hub := rawHub(t, "HTTP/1.1 502 see http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n")
+	err := (&Client{Config: staticConfig{url: hub, token: "secret"}}).Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	var status *StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusBadGateway || err.Error() != "hub /v1/status: 502 Bad Gateway" {
+		t.Fatalf("%v", err)
+	}
+	got := Status(context.Background(), statusConfig{url: hub, token: "t"})
+	if got.Error == nil || got.Error.Code != "hub_error" || got.Error.Message != "hub /v1/status: 502 Bad Gateway" {
+		t.Fatalf("%+v", got.Error)
+	}
+	if StatusLine(599) != "599" {
+		t.Fatal(StatusLine(599))
+	}
+}
+
+// Go reads an idle keep-alive connection in the background and logs whatever
+// arrives on it, through the log package, where Iris cannot render it. Hub
+// clients keep no connection alive, so bytes sent after a response are never
+// read, let alone logged.
+func TestBytesAfterAResponseAreNeverLogged(t *testing.T) {
+	var logged bytes.Buffer
+	var mu sync.Mutex
+	log.SetOutput(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logged.Write(p)
+	}))
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"))
+		time.Sleep(100 * time.Millisecond)
+		_, _ = conn.Write([]byte("Location: http://user:s3cret@elsewhere.example/\x01\r\n\r\n"))
+		time.Sleep(200 * time.Millisecond)
+	}()
+	c := &Client{Config: staticConfig{url: "http://" + ln.Addr().String(), token: "secret"}}
+	if err := c.Do(context.Background(), http.MethodGet, "/v1/status", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if logged.Len() != 0 {
+		t.Fatalf("logged %q", logged.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // rawHub answers every connection with response, byte for byte, and returns its
 // base URL. httptest cannot write a header that net/http itself would reject.

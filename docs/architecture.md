@@ -36,27 +36,36 @@ configured URL. The token must never travel in the clear, so clients refuse an `
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
 address without a certificate. A listen address is a host and a port. The host is empty, a hostname, an IPv4 address or a
 bracketed IPv4 or IPv6 address. The port is decimal, empty, which like 0 asks for a free
-port, or a service name such as `http-alt` (lowercase letters, digits and hyphens, with a
-letter), which `net.Listen` looks up locally. A refused listen address is not quoted. A
-remote hub therefore means TLS or an SSH tunnel.
+port, or a service name such as `http-alt` (ASCII letters in either case, digits and
+hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
+address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
 
 Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
-before sending a request. Every hub request, including `iris status`, healthcheck, doctor and
-the watch and wake stream handshakes, refuses a 3xx response in the transport, before the
-client interprets `Location` as a URL, and reports a fixed redirect error. A request with no
-usable answer (a failed or timed-out connection, a status, header or trailer line that is not
-valid HTTP, or a body that cannot be read) is reported as fixed text, because the HTTP
-client's own error quotes the request URL and the malformed line, and a `Location` in that
-line can carry credentials.
+before sending a request.
+
+What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
+the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
+doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+transport, before the client interprets `Location` as a URL, and reports a fixed redirect
+error. An error status is shown as its number and Go's own phrase for it, never the received
+reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
+header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
+fixed text, because the HTTP client's own error quotes the request URL and the malformed
+line, and a `Location` in that line can carry credentials. Hub clients keep no connection
+alive, so Go never reads an idle connection and logs what arrives on it.
+
+The guarantee does not cover free-form text inside a response body: a hub error message, or
+a status field that healthcheck prints. Some client diagnostics pass that text through a
+best-effort filter for URLs with credentials; MCP tool results do not. Closing that gap is
+tracked in #616. Iris does not control records kept by a proxy, the hub, or the operating
+system, or what Go itself writes outside these paths.
 
 On Windows, `iris service status` probes the saved listen address for readiness only when it
 has a host and a non-zero decimal port; for any other value, a named port included, status
 shows a fixed note instead. The probe's client stops at the first response through
-`CheckRedirect`, uses only its status, and discards any request error unread. Some client diagnostics
-apply a best-effort filter for URLs with credentials in error messages that a hub or proxy
-sends. Those messages are not filtered in MCP tool results. Iris does not control records kept
-by a proxy, the hub, or the operating system. The database stays on a local disk of the hub, because WAL does not work across
+`CheckRedirect`, keeps no connection alive, uses only the status code, and discards any
+request error unread. The database stays on a local disk of the hub, because WAL does not work across
 network or `drvfs` mounts.
 
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
@@ -1506,7 +1515,7 @@ and 1 when the state cannot be read. A listen address has a hostname, an IPv4 ad
 bracketed IPv4 or IPv6 address, or an empty host for a wildcard bind. Hostname labels can contain ASCII
 letters, digits, underscores and hyphens, so container service names such as `iris_hub` work.
 An optional IPv6 zone can also contain dots. The port is decimal from 0 to 65535, with 0 or
-an empty port requesting an ephemeral port, or a service name of lowercase letters, digits and
+an empty port requesting an ephemeral port, or a service name of ASCII letters in either case, digits and
 hyphens with at least one letter. `iris serve`, local `iris setup`, and `iris service install`
 and `start` refuse invalid addresses with fixed text. The Windows readiness probe also requires
 an address that passes this check, has a nonempty host and a non-zero decimal port. Older Run
