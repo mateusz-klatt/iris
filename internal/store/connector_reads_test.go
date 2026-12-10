@@ -94,9 +94,13 @@ func TestConnectorReadProjectionsBoundSQLRows(t *testing.T) {
 		}
 	})
 	t.Run("thread summaries bound participants and authors", func(t *testing.T) {
-		_, records := read("ui_threads", Request{})
-		assertRows(records, "SELECT DISTINCT CASE WHEN", 1, 32)
-		assertRows(records, "SELECT DISTINCT m.sender_account_id", 1, 32)
+		out, records := read("ui_threads", Request{})
+		assertRows(records, "SELECT DISTINCT CASE WHEN", 1, 33)
+		assertRows(records, "SELECT DISTINCT m.sender_account_id", 1, 33)
+		summary := out["threads"].([]map[string]any)[0]
+		if summary["truncated"] != true || len(summary["participants"].([]string)) != 32 || len(summary["authors"].([]map[string]any)) != 32 {
+			t.Error("summary did not flag omitted participants or authors")
+		}
 	})
 	t.Run("whoami projects the live account and repositories only", func(t *testing.T) {
 		out, records := read("ui_overview", Request{ConnectorIdentityOnly: true})
@@ -115,12 +119,81 @@ func TestConnectorReadProjectionsBoundSQLRows(t *testing.T) {
 		}
 	})
 	t.Run("fleet caps agents and claims in SQL", func(t *testing.T) {
-		_, records := read("ui_overview", Request{})
-		assertRows(records, "AS MATERIALIZED (SELECT a.id", 1, 100)
-		assertRows(records, "SELECT c.fence,c.execution_id", 1, 100)
+		out, records := read("ui_overview", Request{})
+		assertRows(records, "AS MATERIALIZED (SELECT a.id", 1, 101)
+		assertRows(records, "SELECT c.fence,c.execution_id", 1, 101)
+		if out["truncated"] != true || len(out["agents"].([]map[string]any)) != 100 || len(out["claims"].([]map[string]any)) != 100 {
+			t.Error("fleet did not flag omitted agents or claims")
+		}
 	})
 }
 
+func TestConnectorFleetUnreadQueryUsesOnlyVisibilityArguments(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	from, _ := session(t, f.s, 2)
+	call(t, f.s, "messages", sendTo(from, "unread", "visible", "human"))
+	tracer := traceConnectorReads(t, f)
+	tracer.reset(true)
+	out, err := f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{})
+	if err != nil || out["human_unread"] != 1 {
+		t.Fatal("fleet failed to count visible human mail", err)
+	}
+	records := tracer.snapshot()
+	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, overviewHumanUnreadSQL) })
+	if i < 0 || !slices.Equal(records[i].Args, []any{f.account.ID}) {
+		t.Fatal("human unread query received arguments beyond its visibility predicate")
+	}
+}
+
+func TestConnectorFleetFlagsOmittedRecentMail(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	from, _ := session(t, f.s, 2)
+	for i := range recentVisibleMailLimit + 1 {
+		newest := call(t, f.s, "messages", sendTo(from, fmt.Sprint(i), "visible", "human"))
+		if i < recentVisibleMailLimit-1 {
+			continue
+		}
+		out, err := f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		truncated, _ := out["truncated"].(bool)
+		recent := out["recent_mail"].([]map[string]any)
+		if truncated != (i == recentVisibleMailLimit) || len(recent) != recentVisibleMailLimit || recent[0]["id"] != newest["message_id"] {
+			t.Errorf("Fleet did not accurately mark the capped recent mail after %d messages", i+1)
+		}
+	}
+}
+
+func TestConnectorRepositoryTruncationRequiresAnOmittedRow(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	addRepository := func(n int) {
+		_, out := outsideSession(t, f.s, fmt.Sprintf("outside-%03d", n), "o", "/tmp/outside")
+		grantNamed(t, f.s, f.account, out["repository_id"].(string), "ro")
+	}
+	verify := func(wantTruncated bool) {
+		t.Helper()
+		for _, whoami := range []bool{true, false} {
+			out, err := f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{ConnectorIdentityOnly: whoami})
+			if err != nil {
+				t.Fatal(err)
+			}
+			truncated, _ := out["truncated"].(bool)
+			if truncated != wantTruncated || len(out["repositories"].([]map[string]any)) != 100 {
+				t.Errorf("whoami=%t: expected 100 repositories and truncated=%t", whoami, wantTruncated)
+			}
+		}
+	}
+	for i := range 99 {
+		addRepository(i)
+	}
+	verify(false)
+	addRepository(99)
+	verify(true)
+}
 func TestConnectorProjectionsUseLiveOutsideRepositoryAccess(t *testing.T) {
 	f := newConnectorFixture(t)
 	_, out := outsideSession(t, f.s, "outside-host", "o", "/tmp/outside")

@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -293,6 +295,10 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 		{"search", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 	} {
 		structured, text, _ := mcpTool(t, h, access, tc.name, tc.arguments)
+		var decodedText map[string]any
+		if err := json.Unmarshal([]byte(text), &decodedText); err != nil || !reflect.DeepEqual(decodedText, structured) {
+			t.Fatalf("%s text and structured data disagree", tc.name)
+		}
 		found := map[string]bool{}
 		if outside := markedOutside(structured, false, tc.name, found); len(outside) != 0 {
 			t.Fatal("chosen text outside untrusted_data:", outside)
@@ -592,6 +598,13 @@ func TestConnectorMCPRequiresCanonicalPathAndAllowedOrigin(t *testing.T) {
 	if w.Code != 404 {
 		t.Errorf("alternate Host: status %d", w.Code)
 	}
+	r = httptest.NewRequest("POST", "http://IRIS.Example/mcp", strings.NewReader(list))
+	r.Header = mcpHeader(access)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || connectorJSON(t, w)["result"] == nil {
+		t.Errorf("case variant of the configured Host: status %d", w.Code)
+	}
 	for _, origin := range [][]string{nil, {connectorOrigin}, {"https://chatgpt.com"}, {"https://claude.ai"}, {"null"}, {""},
 		{"https://unrelated.example"}, {"https://claude.ai/"}, {"http://chatgpt.com"}, {connectorOrigin, "https://claude.ai"}} {
 		header := mcpHeader(access)
@@ -602,6 +615,169 @@ func TestConnectorMCPRequiresCanonicalPathAndAllowedOrigin(t *testing.T) {
 		}
 		if w := connectorCall(h, "POST", "/mcp", list, header); w.Code != want {
 			t.Errorf("Origin %q: status %d, want %d", origin, w.Code, want)
+		}
+	}
+}
+
+func TestConnectorMCPBearerFloodNeverStartsAStoreTransaction(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.Limits.AddressPerMinute = 2
+	list := mcpRequest("tools/list", 1, nil)
+	for _, malformed := range []bool{true, false} {
+		h.rates = map[string]window{}
+		before := h.store.TransactionCount()
+		for i := range 12 {
+			digest := sha256.Sum256(fmt.Appendf(nil, "unissued synthetic credential %d", i))
+			token := base64.RawURLEncoding.EncodeToString(digest[:])
+			if malformed {
+				if i%2 == 0 {
+					token = token[1:]
+				} else {
+					token = "+" + token[1:]
+				}
+			}
+			w := connectorCall(h, "POST", "/mcp", list, mcpHeader(token))
+			if (i < 2 && w.Code != http.StatusUnauthorized) || (i >= 2 && (w.Code != 429 || w.Header().Get("Retry-After") == "")) {
+				t.Errorf("malformed=%t, request %d: unexpected status %d", malformed, i, w.Code)
+			}
+		}
+		if got := h.store.TransactionCount() - before; got != 0 {
+			t.Errorf("malformed=%t: flood started %d store transactions", malformed, got)
+		}
+		mcpResult(t, h, "/mcp", access, "tools/list", nil)
+	}
+}
+
+func TestConnectorMCPThreeValidRequestsWaitForAuthenticationSlots(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var tokens []string
+	for _, person := range []string{"One", "Two", "Three"} {
+		consoleAccount(t, h, person, "member")
+		access, _, _, _ := connectorAccessToken(t, h, person)
+		tokens = append(tokens, access)
+	}
+	// Force contention before any call can authenticate.
+	for range cap(h.mcpAuthSlots) {
+		h.mcpAuthSlots <- struct{}{}
+	}
+	list := mcpRequest("tools/list", 1, nil)
+	done := make(chan int, len(tokens))
+	for _, token := range tokens {
+		go func() { done <- connectorCall(h, "POST", "/mcp", list, mcpHeader(token)).Code }()
+	}
+	received := 0
+	select {
+	case code := <-done:
+		t.Errorf("a request returned %d while both slots were held", code)
+		received++
+	case <-time.After(25 * time.Millisecond):
+	}
+	for range cap(h.mcpAuthSlots) {
+		<-h.mcpAuthSlots
+	}
+	for ; received < len(tokens); received++ {
+		if code := <-done; code != http.StatusOK {
+			t.Errorf("concurrent valid request returned %d", code)
+		}
+	}
+}
+
+func TestConnectorMCPAdmissionTracksRestartRotationAndRevocation(t *testing.T) {
+	h, file := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
+	if err := h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	restarted := New(reopened, "test-secret", nil)
+	if err := restarted.SetPublicURL(connectorOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	mcpResult(t, restarted, "/mcp", access, "tools/list", nil)
+	tokens := connectorJSON(t, connectorCall(restarted, "POST", "/mcp/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer},
+	}.Encode(), basicAuth(clientID, secret)))
+	newAccess := tokens["access_token"].(string)
+	assertRejectedWithoutRead := func(token string) {
+		t.Helper()
+		before := reopened.TransactionCount()
+		w := connectorCall(restarted, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(token))
+		if w.Code != 401 || reopened.TransactionCount() != before {
+			t.Errorf("inactive bearer reached SQLite or was accepted: status %d", w.Code)
+		}
+	}
+	assertRejectedWithoutRead(access)
+	mcpResult(t, restarted, "/mcp", newAccess, "tools/list", nil)
+	if w := connectorCall(restarted, "POST", "/mcp/revoke", url.Values{"token": {newAccess}}.Encode(), basicAuth(clientID, secret)); w.Code != 200 {
+		t.Fatal("revocation failed", w.Code)
+	}
+	assertRejectedWithoutRead(newAccess)
+}
+
+type connectorWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *connectorWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestConnectorMCPAuthWaitRespectsCancellationAndRevocation(t *testing.T) {
+	for _, revoked := range []bool{false, true} {
+		h, _ := connectorSetup(t)
+		consoleAccount(t, h, "Person", "member")
+		access, _, clientID, secret := connectorAccessToken(t, h, "Person")
+		for range cap(h.mcpAuthSlots) {
+			h.mcpAuthSlots <- struct{}{}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		observed := &connectorWaitContext{Context: ctx, waiting: make(chan struct{})}
+		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(mcpRequest("tools/list", 1, nil))).WithContext(observed)
+		r.Header = mcpHeader(access)
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			done <- w
+		}()
+		select {
+		case <-observed.waiting:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("authentication never began waiting")
+		}
+		want := 429
+		if revoked {
+			w := connectorCall(h, "POST", "/mcp/revoke", url.Values{"token": {access}}.Encode(), basicAuth(clientID, secret))
+			if w.Code != 200 {
+				cancel()
+				t.Fatal("could not revoke a waiting request's grant")
+			}
+			want = 401
+		}
+		before := h.store.TransactionCount()
+		if revoked {
+			<-h.mcpAuthSlots
+		} else {
+			cancel()
+		}
+		w := <-done
+		cancel()
+		if w.Code != want || h.store.TransactionCount() != before {
+			t.Errorf("revoked=%t: waiting bearer reached SQLite or returned %d, want %d", revoked, w.Code, want)
 		}
 	}
 }
@@ -704,10 +880,10 @@ func TestConnectorMCPBoundsEncodedResponse(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
-	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
-		// JSON escaping and the text copy make this substantially larger on the wire.
-		return map[string]any{"agents": []map[string]any{{"name": strings.Repeat("\x00", 400000)}}}, nil
-	}
+	endpoint := h.mcpEndpoint
+	h.mcpEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, (4<<20)+1))
+	})
 	raw := mcpRequest("tools/call", 12, map[string]any{"name": "fleet"})
 	w := connectorCall(h, "POST", "/mcp", raw, mcpHeader(access))
 	if w.Body.Len() > 4<<20 || w.Header().Get("Cache-Control") != "no-store" {
@@ -718,7 +894,11 @@ func TestConnectorMCPBoundsEncodedResponse(t *testing.T) {
 	if out["id"] != float64(12) || w.Code != 200 || failure["code"] != float64(-32000) {
 		t.Fatal("response did not report the encoded size limit")
 	}
+	h.mcpEndpoint = endpoint
 	for _, tc := range []struct{ field, code string }{
+		{strings.Repeat("x", (2<<20)+1), "response_too_large"},
+		{strings.Repeat("\x00", 330000), "response_too_large"},
+		{strings.Repeat("\x00", 400000), "response_too_large"},
 		{strings.Repeat("\x00", 800000), "response_too_large"},
 		{"\xff", "unavailable"},
 	} {
@@ -728,6 +908,38 @@ func TestConnectorMCPBoundsEncodedResponse(t *testing.T) {
 		_, text, result := mcpTool(t, h, access, "fleet", nil)
 		if result["isError"] != true || !strings.Contains(text, tc.code) {
 			t.Fatalf("invalid result was emitted, expected %s", tc.code)
+		}
+	}
+}
+
+func TestConnectorMCPTruncationFlagStaysOutsideTheEnvelope(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.call = func(_ context.Context, op string, _ store.Request) (map[string]any, error) {
+		truncated := map[string]any{"truncated": true, "subject": "untrusted marker"}
+		if op == "ui_threads" {
+			return map[string]any{"threads": []map[string]any{truncated}}, nil
+		}
+		return truncated, nil
+	}
+	for _, tool := range []string{"whoami", "fleet", "threads"} {
+		out, _, _ := mcpTool(t, h, access, tool, nil)
+		if tool == "threads" {
+			out = out["threads"].([]any)[0].(map[string]any)
+		}
+		data := out["untrusted_data"].(map[string]any)
+		if out["truncated"] != true || data["truncated"] != nil || data["subject"] != "untrusted marker" {
+			t.Errorf("%s put its truncation flag in the wrong place", tool)
+		}
+	}
+	for _, item := range mcpResult(t, h, "/mcp", access, "tools/list", nil)["tools"].([]any) {
+		tool := item.(map[string]any)
+		switch tool["name"] {
+		case "whoami", "fleet", "threads":
+			if !strings.Contains(tool["description"].(string), "truncated") {
+				t.Errorf("%s does not describe the truncation flag", tool["name"])
+			}
 		}
 	}
 }
@@ -751,7 +963,7 @@ func TestConnectorMCPRejectsOversizedRequestBodies(t *testing.T) {
 }
 
 func TestConnectorBufferDiscardsAllWritesAfterOverflow(t *testing.T) {
-	var b connectorBuffer
+	b := connectorBuffer{limit: connectorResponseLimit}
 	p := make([]byte, connectorResponseLimit)
 	if n, err := b.Write(p); n != len(p) || err != nil {
 		t.Fatal("size limit was not inclusive")

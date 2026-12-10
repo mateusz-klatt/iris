@@ -13,34 +13,48 @@ func (t *transaction) connectorListLimit(limit int) int {
 	if t.connector == nil {
 		return -1 // SQLite LIMIT -1 keeps the console's full lists.
 	}
-	return limit
+	return limit + 1
+}
+
+// connectorTruncated marks the enclosing object when a lookahead row proves
+// that a capped MCP list omitted an item.
+func (t *transaction) connectorTruncated(out map[string]any, size, limit int) bool {
+	if t.connector == nil || size <= limit {
+		return false
+	}
+	out["truncated"] = true
+	return true
 }
 
 func (t *transaction) connectorWhoAmI() (map[string]any, error) {
-	repositories, err := t.connectorRepositories(true)
+	out := map[string]any{}
+	repositories, err := t.connectorRepositories(out, true)
 	if err != nil {
 		return nil, err
 	}
 	a := t.console
-	return map[string]any{
-		"account": map[string]any{"id": a.ID, "username": a.Username, "display_name": a.DisplayName, "role": a.Role},
-		"scopes":  strings.Split(t.connector.scopes, " "), "repositories": repositories,
-	}, nil
+	out["account"] = map[string]any{"id": a.ID, "username": a.Username, "display_name": a.DisplayName, "role": a.Role}
+	out["scopes"] = strings.Split(t.connector.scopes, " ")
+	out["repositories"] = repositories
+	return out, nil
 }
 
-func (t *transaction) connectorRepositories(identityOnly bool) ([]map[string]any, error) {
+func (t *transaction) connectorRepositories(out map[string]any, identityOnly bool) ([]map[string]any, error) {
 	scope, args := t.repositoryVisibleSQL("r.id")
 	rows, err := t.rows(`SELECT r.id,r.name,CASE WHEN ?='operator' THEN 'rw' ELSE
  COALESCE((SELECT mode FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=r.id),'') END,
  r.auto_claim_scope,COALESCE((SELECT MAX(substr(alias,?)) FROM RepositoryAlias WHERE repository_id=r.id AND substr(alias,1,?)=?),'')
  FROM Repository r WHERE `+scope+` ORDER BY r.id LIMIT ?`,
-		append(append([]any{t.console.Role, t.console.ID, len(outsidePrefix) + 1, len(outsidePrefix), outsidePrefix}, args...), connectorFleetLimit)...)
+		append(append([]any{t.console.Role, t.console.ID, len(outsidePrefix) + 1, len(outsidePrefix), outsidePrefix}, args...), connectorFleetLimit+1)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	repositories := []map[string]any{}
 	for rows.Next() {
+		if t.connectorTruncated(out, len(repositories)+1, connectorFleetLimit) {
+			break
+		}
 		var id, name, access, claimScope, host string
 		rows.Scan(&id, &name, &access, &claimScope, &host)
 		kind := "repository"

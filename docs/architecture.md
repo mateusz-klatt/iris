@@ -1451,10 +1451,11 @@ and text-free wake frames.
   cannot control how an assistant handles the data. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
   can revoke any claim. OAuth and unauthenticated MCP requests share a separate quota.
-  MCP checks bearers in bounded read-only snapshots and charges authenticated requests only to
-  their grants. Each grant admits two concurrent tool calls. SQL selects the thread page before
-  loading bodies and recipients and bounds the Fleet and participant projections. MCP responses
-  have a 4 MiB encoded cap.
+  MCP checks bearer shape and its index of committed digests before admitting a read-only
+  snapshot. Candidates wait up to 200 ms for a lookup slot. Authenticated requests use their
+  grant's quota, and each grant admits two concurrent tool calls. SQL selects the thread page
+  before loading bodies and recipients. Capped Fleet and thread summary lists indicate omitted
+  entries. MCP caps encoded tool text at 1,984 KiB and the whole response at 4 MiB.
 
 ### D14. Install experience
 

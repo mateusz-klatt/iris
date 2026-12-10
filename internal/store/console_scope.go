@@ -99,6 +99,9 @@ func (t *transaction) threadAuthors(thread map[string]any, visible string, args 
 	defer func() { _ = rows.Close() }()
 	authors := []map[string]any{}
 	for rows.Next() {
+		if t.connectorTruncated(thread, len(authors)+1, connectorThreadPeopleLimit) {
+			break
+		}
 		var accountID, username, displayName, correspondence string
 		rows.Scan(&accountID, &username, &displayName, &correspondence)
 		author := map[string]any{}

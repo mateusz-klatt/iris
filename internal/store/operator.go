@@ -303,9 +303,10 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 }
 
 func (t *transaction) overview() (map[string]any, error) {
+	out := map[string]any{}
 	loadRepositories := t.overviewRepositories
 	if t.connector != nil {
-		loadRepositories = func() ([]map[string]any, error) { return t.connectorRepositories(false) }
+		loadRepositories = func() ([]map[string]any, error) { return t.connectorRepositories(out, false) }
 	}
 	repos, err := loadRepositories()
 	if err != nil {
@@ -316,7 +317,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	for _, repo := range repos {
 		var limit []int
 		if t.connector != nil {
-			limit = []int{connectorFleetLimit - len(claims)}
+			limit = []int{connectorFleetLimit - len(claims) + 1}
 		}
 		id := repo["id"].(string)
 		cs, err := t.claims(id, limit...)
@@ -327,23 +328,28 @@ func (t *transaction) overview() (map[string]any, error) {
 			c["repository_id"] = id
 			claims = append(claims, c)
 		}
-		if t.connector != nil && len(claims) == connectorFleetLimit {
+		if t.connectorTruncated(out, len(claims), connectorFleetLimit) {
+			claims = claims[:connectorFleetLimit]
 			break
 		}
 	}
 	agentScope, agentArgs := t.repositoryVisibleSQL("a.repository_id")
 	query := overviewAgentsSQL + agentScope + " ORDER BY a.name"
+	queryArgs := agentArgs
 	if t.connector != nil {
 		query = connectorFleetAgentsSQL(agentScope)
-		agentArgs = append(agentArgs, connectorFleetLimit)
+		queryArgs = slices.Concat(agentArgs, []any{connectorFleetLimit + 1})
 	}
-	rows, err := t.rows(query, agentArgs...)
+	rows, err := t.rows(query, queryArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer func(rows *queryRows) { _ = rows.Close() }(rows)
 	nameLabel := map[string]string{}
 	for rows.Next() {
+		if t.connectorTruncated(out, len(agents)+1, connectorFleetLimit) {
+			break
+		}
 		var id, name, client, host, repo, worktree, branch, state, label, tone string
 		var seen, hookSeen, watchSeen, lastSent int64
 		var unread int
@@ -384,7 +390,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	if err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"repositories": repos, "agents": agents, "claims": claims, "human_unread": unread}
+	out["repositories"], out["agents"], out["claims"], out["human_unread"] = repos, agents, claims, unread
 	// The person's newest unread mail. A cross-repository envelope keeps the
 	// sender's hub name and omits the label and tone (ADR 044).
 	humanScope, humanArgs := t.repositoryVisibleSQL("human.repository_id")
@@ -397,9 +403,16 @@ func (t *transaction) overview() (map[string]any, error) {
 	}
 	// Recent visible messages, sender identity and tone only. The watch frame
 	// says that something arrived; this list says who, without the body.
-	recent, err := t.recentVisibleMail()
+	recentLimit := recentVisibleMailLimit
+	if t.connector != nil {
+		recentLimit++
+	}
+	recent, err := t.recentVisibleMail(recentLimit)
 	if err != nil {
 		return nil, err
+	}
+	if t.connectorTruncated(out, len(recent), recentVisibleMailLimit) {
+		recent = recent[:recentVisibleMailLimit]
 	}
 	if len(recent) > 0 {
 		out["recent_mail"] = recent
@@ -430,12 +443,12 @@ func recentVisibleMailQuery(senderScope, visible string) string {
 	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM Message picked WHERE ` + visible + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
 }
 
-func (t *transaction) recentVisibleMail() ([]map[string]any, error) {
+func (t *transaction) recentVisibleMail(limit int) ([]map[string]any, error) {
 	visible, visibleArgs := t.recentMailVisibleSQL()
 	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
 	q := recentVisibleMailQuery(senderScope, visible)
 	args := append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
-	args = append(append(args, visibleArgs...), recentVisibleMailLimit)
+	args = append(append(args, visibleArgs...), limit)
 	rows, err := t.rows(q, args...)
 	if err != nil {
 		return nil, err
@@ -643,6 +656,9 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		}
 		defer func(rows *queryRows) { _ = rows.Close() }(rows)
 		for rows.Next() {
+			if t.connectorTruncated(th, len(names)+1, connectorThreadPeopleLimit) {
+				break
+			}
 			var name, label string
 			rows.Scan(&name, &label)
 			names = append(names, name)
@@ -841,7 +857,8 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 		recipientQueryArgs := append([]any{}, recipientLabelArgs...)
 		recipientQueryArgs = append(recipientQueryArgs, m["id"])
 		recipientQueryArgs = append(recipientQueryArgs, recipientArgs...)
-		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name LIMIT ?`, append(recipientQueryArgs, t.connectorListLimit(100))...)
+		// Sends already limit a message to 100 recipients, so this is a complete list.
+		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
 		if err != nil {
 			return nil, err
 		}

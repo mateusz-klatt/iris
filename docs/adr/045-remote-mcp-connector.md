@@ -39,11 +39,14 @@ restricted further by the grant's scopes.
   `https://claude.ai` or `https://chatgpt.com`. This check rejects requests from other browser
   origins. A non-browser client can omit or forge the header, so access still requires a valid
   bearer. The endpoint refuses console cookies.
-- The hub skips machine authentication. It admits at most two concurrent access-token lookups
-  in read-only snapshots, with a one-second deadline per lookup. An invalid or missing bearer
-  counts against the OAuth bucket. Authenticated requests use only their grant's
-  rate window. Each grant admits at most two concurrent tool calls. The request body cap is
-  64 KiB, the tool deadline is 30 seconds, and an encoded response may occupy at most 4 MiB.
+- The hub skips machine authentication. It checks token shape and a memory index of committed
+  access-token digests before taking an authentication slot. Missing, malformed and unknown
+  bearers consume OAuth quota without a database read. Candidate bearers wait up to 200 ms, or
+  until the request context ends, for one of two read-only lookups with a one-second deadline.
+  SQLite rechecks every admitted request. Authenticated requests use only their grant's rate
+  window. Each grant admits at most two concurrent tool calls. The request body cap is 64 KiB,
+  the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
+  cap is 4 MiB.
 
 ### Tools
 
@@ -227,7 +230,7 @@ Restore-check reports that production exposure before preparing the scratch rehe
   and redirect URI, and a signed-in person's approval.
 - OAuth routes and unauthenticated MCP requests share a quota independent of the console's
   anonymous quota. A flood can exhaust OAuth discovery, consent initiation, exchange or
-  refresh capacity. It can also occupy the MCP token lookup slots.
+  refresh capacity. Holders of live tokens can still occupy the MCP token lookup slots.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.
@@ -249,9 +252,12 @@ together with working authorize and token endpoints, never as a stub.
 3. `/mcp` with the read tools.
    - `whoami` projects the live account, its grant scopes and up to 100 readable repositories
      in the operation's own snapshot. `fleet` selects up to 100 repositories, agents and
-     live claims each. The connector roster is selected before presence and mail counts are loaded.
+     live claims each, and 32 recent mail entries. The connector roster is selected before
+     presence and mail counts are loaded.
    - `threads` loads up to 32 participants and 32 authors per row. Members get chronological
      matches and cursors, because FTS5's BM25 uses statistics from the entire index.
+     When a list is cut, `whoami` and `fleet` mark the result and `threads` marks the affected
+     row with `truncated: true`.
    - `thread` selects a page in SQL before fetching bodies or recipients. A page contains up to
      50 messages and 256 KiB of subjects and bodies. The store caps each body at 16 KiB and each
      subject at 1 KiB, so pages keep bodies whole.

@@ -308,13 +308,22 @@ func (t *transaction) revokeConnectorGrants(where string, args ...any) error {
 	for _, query := range []string{
 		"DELETE FROM ConnectorCode WHERE grant_id IN (" + grants + ")",
 		"DELETE FROM ConnectorRefresh WHERE grant_id IN (" + grants + ")",
-		"DELETE FROM ConnectorGrant WHERE " + where,
 	} {
 		if _, err := t.execQuiet(query, args...); err != nil {
 			return err
 		}
 	}
-	return nil
+	rows, err := t.rows("DELETE FROM ConnectorGrant WHERE "+where+" RETURNING id", args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var grant string
+		rows.Scan(&grant)
+		t.setConnectorAccess(grant, nil)
+	}
+	return rows.Err()
 }
 
 // revokeConnectorGrantAudited revokes one grant for a reason the account's audit trail keeps.
@@ -674,7 +683,7 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, configuredResource st
 		if _, err = t.execQuiet("UPDATE ConnectorCode SET used_ms=? WHERE digest=?", now, digest); err != nil {
 			return ConnectorTokens{}, err
 		}
-		return t.issueConnectorTokens(grant, scopes, scopes, now, now+ConnectorRefreshLifetime.Milliseconds())
+		return t.issueConnectorTokens(grant, resource, scopes, scopes, now, now+ConnectorRefreshLifetime.Milliseconds())
 	})
 }
 
@@ -727,19 +736,21 @@ func (s *Store) RefreshConnectorToken(ctx context.Context, configuredResource st
  SELECT access_digest,id,access_expires_ms FROM ConnectorGrant WHERE id=? AND access_expires_ms>?`, grant, now); err != nil {
 			return ConnectorTokens{}, err
 		}
-		return t.issueConnectorTokens(grant, scopes, access, now, expires)
+		return t.issueConnectorTokens(grant, resource, scopes, access, now, expires)
 	})
 }
 
 // issueConnectorTokens replaces the grant's access token and, when the grant holds
 // offline_access, adds a refresh token that expires at refreshExpires.
-func (t *transaction) issueConnectorTokens(grant, scopes, access string, now, refreshExpires int64) (ConnectorTokens, error) {
+func (t *transaction) issueConnectorTokens(grant, resource, scopes, access string, now, refreshExpires int64) (ConnectorTokens, error) {
 	token, digest := connectorToken()
 	out := ConnectorTokens{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(ConnectorAccessLifetime / time.Second), Scope: access}
+	expires := now + ConnectorAccessLifetime.Milliseconds()
 	if _, err := t.execQuiet("UPDATE ConnectorGrant SET access_digest=?,access_scopes=?,access_expires_ms=? WHERE id=?",
-		digest, access, now+ConnectorAccessLifetime.Milliseconds(), grant); err != nil {
+		digest, access, expires, grant); err != nil {
 		return ConnectorTokens{}, err
 	}
+	t.setConnectorAccess(grant, &connectorAccessCandidate{digest: [sha256.Size]byte(digest), resource: resource, expiresMS: expires})
 	if !scopeHas(scopes, ConnectorScopeOffline) {
 		return out, nil
 	}

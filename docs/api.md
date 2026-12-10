@@ -1664,19 +1664,21 @@ An expired, unknown, revoked or wrong-audience bearer also returns `401`, with
 header returns `400 invalid_request`. A storage failure checking the bearer returns
 `500 server_error`. Responses carry the OAuth cache and referrer headers.
 
-Authentication skips the machine token path. At most two read-only lookups run at once,
-each with a one-second deadline. Missing or invalid bearers use the OAuth `--address-rate`
-window. A valid grant only consumes its own `--token-rate` window. A full authentication pool
-or an exhausted rate window returns `429 temporarily_unavailable` with `Retry-After`.
+Authentication skips the machine token path. The hub checks the token's shape and its in-memory
+index of committed digests before reading SQLite. Missing, malformed and unknown bearers use
+the OAuth `--address-rate` window without a database lookup. Candidates wait up to 200 ms
+within the request's deadline for one of two read-only lookups, each with a one-second deadline.
+A valid grant only consumes its own `--token-rate` window. An exhausted rate window or lookup
+wait returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
 
 The hub accepts one complete JSON-RPC request or notification with exact envelope keys.
 Malformed, ambiguous, duplicate-key, trailing-data and batch inputs return HTTP 400 with
 JSON-RPC error `-32600`. `subscriptions/listen` returns HTTP 200 with `-32601`. Tools
-have a 30-second deadline and return `unavailable` if they run out. An encoded response
-over 4 MiB is refused with JSON-RPC error `-32000`. An oversized tool text result can be
-refused earlier with a `response_too_large` tool error.
+have a 30-second deadline and return `unavailable` if they run out. Tool text over 1,984 KiB
+after JSON escaping returns a `response_too_large` tool error. The whole response has a 4 MiB
+cap enforced with JSON-RPC error `-32000`.
 
 All tools require `iris.read` and recheck the approving account and repository grants in
 the read transaction.
@@ -1684,10 +1686,13 @@ the read transaction.
 | Tool | Arguments | Result |
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
-| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence and unread counts |
+| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
+
+`whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
+the flag appears on each affected row. The hub keeps the flag outside `untrusted_data`.
 
 Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments

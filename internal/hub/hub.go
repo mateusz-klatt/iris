@@ -140,7 +140,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if !h.hosts[strings.ToLower(r.Host)] {
+	host := strings.ToLower(r.Host)
+	if !h.hosts[host] {
 		h.reject(w, r, "Host is not allowed")
 		return
 	}
@@ -157,7 +158,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "the path contains a control character")
 			return
 		}
-		if r.URL.EscapedPath() == connectorResourcePath && r.Host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+		if r.URL.EscapedPath() == connectorResourcePath && host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
 			h.connectorMCP(w, r)
 			return
 		}
