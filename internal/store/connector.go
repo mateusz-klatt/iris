@@ -32,6 +32,10 @@ const (
 	ConnectorRefreshLifetime = 90 * 24 * time.Hour
 	// MaxConnectorRedirects bounds one client's registered redirect URIs.
 	MaxConnectorRedirects = 8
+	// ConnectorResourcePath identifies the issuer and protected resource on the public origin.
+	ConnectorResourcePath = "/mcp"
+	// MaxConnectorOriginBytes bounds both the configured public URL and its normalized origin.
+	MaxConnectorOriginBytes = 1024
 
 	ConnectorScopeRead    = "iris.read"
 	ConnectorScopeSend    = "iris.send"
@@ -43,9 +47,9 @@ const (
 	maxConnectorName  = 128
 	maxConnectorState = 512
 	maxRedirectURI    = 2048
-	// Matches the console's connect hash limit. SetPublicURL caps the origin at 1024
-	// bytes. Even at sixfold JSON escaping for the resource (including /mcp),
-	// redirect and state, the fixed fields and MAC leave the base64 value under 30 KiB.
+	// Matches the console's connect hash limit. Even at sixfold JSON escaping
+	// for the bounded resource, redirect and state, the fixed fields and MAC
+	// leave the base64 value under 30 KiB.
 	maxConnectorRequest = 32_768
 )
 
@@ -479,7 +483,7 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 		if err != nil {
 			return err
 		}
-		if in.Resource != resource {
+		if in.Resource != resource || len(resource) > MaxConnectorOriginBytes+len(ConnectorResourcePath) {
 			return fail("invalid_target", "resource must name this hub's MCP endpoint exactly")
 		}
 		key, err := t.connectorKey()
@@ -672,7 +676,8 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, configuredResource st
 		var grant, account, redirect, challenge, client, scopes, resource string
 		var used sql.NullInt64
 		err := t.row(`SELECT c.grant_id,g.account_id,c.redirect_uri,c.code_challenge,c.used_ms,g.client_id,g.scopes,g.resource
- FROM ConnectorCode c JOIN ConnectorGrant g ON g.id=c.grant_id WHERE c.digest=? AND c.expires_ms>?`, digest, now).Scan(&grant, &account, &redirect, &challenge, &used, &client, &scopes, &resource)
+ FROM ConnectorCode c JOIN ConnectorGrant g ON g.id=c.grant_id JOIN ConsoleAccount a ON a.id=g.account_id
+ WHERE c.digest=? AND c.expires_ms>? AND `+connectorAccountEligibleSQL, digest, now).Scan(&grant, &account, &redirect, &challenge, &used, &client, &scopes, &resource)
 		if err != nil {
 			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown or expired authorization code")
 		}
@@ -721,7 +726,8 @@ func (s *Store) RefreshConnectorToken(ctx context.Context, configuredResource st
 		var expires int64
 		var spent sql.NullInt64
 		err := t.row(`SELECT r.grant_id,g.account_id,r.expires_ms,r.spent_ms,g.client_id,g.scopes,g.resource
- FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id WHERE r.digest=? AND r.expires_ms>?`, digest, now).Scan(&grant, &account, &expires, &spent, &client, &scopes, &resource)
+ FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id JOIN ConsoleAccount a ON a.id=g.account_id
+ WHERE r.digest=? AND r.expires_ms>? AND `+connectorAccountEligibleSQL, digest, now).Scan(&grant, &account, &expires, &spent, &client, &scopes, &resource)
 		if err != nil {
 			return ConnectorTokens{}, absent(err, "invalid_grant", "unknown or expired refresh token")
 		}
@@ -806,13 +812,15 @@ type connectorAccess struct {
 	account               ConsoleAccount
 }
 
+const connectorAccountEligibleSQL = "a.disabled=0 AND a.role IN ('operator','member')"
+
 // connectorAccess resolves an access token to its grant and account as they are now. An
 // expired token, a revoked grant and a disabled account are all unauthorized.
 func (t *transaction) connectorAccess(digest []byte, resource string) (connectorAccess, error) {
 	var a connectorAccess
 	var account string
 	err := t.row(`SELECT g.id,g.client_id,g.access_scopes,g.account_id FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND a.disabled=0 AND a.role IN ('operator','member')`,
+ WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND `+connectorAccountEligibleSQL,
 		digest, t.s.clock.Now().UnixMilli(), resource).Scan(&a.grant, &a.client, &a.scopes, &account)
 	if err != nil {
 		return a, absent(err, "unauthorized", "the connector access token is not valid")

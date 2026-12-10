@@ -4,24 +4,29 @@ import "crypto/sha256"
 
 type connectorAccessCandidate struct {
 	digest    [sha256.Size]byte
+	grantID   string
 	resource  string
 	expiresMS int64
 }
 
-// ConnectorTokenCandidate excludes unknown, expired and wrong-audience
-// bearers before they can compete for a read connection. SQLite still authorizes
-// every admitted request, including requests that race a grant change.
-func (s *Store) ConnectorTokenCandidate(token, resource string) bool {
+// ConnectorTokenCandidate returns the grant ID of a bearer eligible to queue
+// for authentication, or an empty string. SQLite still authorizes every
+// admitted request, including requests that race a grant change.
+func (s *Store) ConnectorTokenCandidate(token, resource string) string {
 	digest := sha256.Sum256([]byte(token))
 	s.connectorAccessMu.RLock()
 	candidate, ok := s.connectorAccessByDigest[digest]
 	s.connectorAccessMu.RUnlock()
-	return ok && candidate.resource == resource && candidate.expiresMS > s.clock.Now().UnixMilli()
+	if ok && candidate.resource == resource && candidate.expiresMS > s.clock.Now().UnixMilli() {
+		return candidate.grantID
+	}
+	return ""
 }
 
 // loadConnectorAccess seeds admission after migration and any restore revocation.
 func (t *transaction) loadConnectorAccess() error {
-	rows, err := t.rows("SELECT id,access_digest,resource,access_expires_ms FROM ConnectorGrant WHERE access_expires_ms>?", t.s.clock.Now().UnixMilli())
+	rows, err := t.rows(`SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant g
+ JOIN ConsoleAccount a ON a.id=g.account_id WHERE g.access_expires_ms>? AND `+connectorAccountEligibleSQL, t.s.clock.Now().UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -58,6 +63,7 @@ func (s *Store) applyConnectorAccess(changes map[string]*connectorAccessCandidat
 			delete(s.connectorAccessByGrant, grant)
 		}
 		if candidate != nil {
+			candidate.grantID = grant
 			s.connectorAccessByDigest[candidate.digest] = *candidate
 			s.connectorAccessByGrant[grant] = candidate.digest
 		}

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -19,7 +20,7 @@ import (
 // unless the owner turns them on, and only a hub with a public URL can: without one there is no
 // stable issuer, and claude.ai and ChatGPT reach a hub only through its public HTTPS origin.
 const (
-	connectorResourcePath = "/mcp"
+	connectorResourcePath = store.ConnectorResourcePath
 	// connectorDefaultScope is used when an authorization request names no scope (RFC 6749
 	// 3.3). A connector without offline_access would have to ask again every 15 minutes.
 	connectorDefaultScope = store.ConnectorScopeRead + " " + store.ConnectorScopeOffline
@@ -37,6 +38,7 @@ func (h *Hub) EnableConnectors() error {
 	}
 	h.connectors = true
 	h.mcpAuthSlots = make(chan struct{}, 2)
+	h.mcpAuthenticating = make(map[string]struct{})
 	h.mcpToolCounts = make(map[string]int)
 	h.mcpEndpoint = h.connectorMCPHandler()
 	return nil
@@ -60,6 +62,19 @@ type connectorAccessResponse struct {
 func (w *connectorAccessResponse) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+// sampleConnectorRefusal allows one access line per minute across all refused
+// connector requests, including MCP refusals that precede quota checks.
+func (h *Hub) sampleConnectorRefusal() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if now.Before(h.connectorRefusalLogUntil) {
+		return false
+	}
+	h.connectorRefusalLogUntil = now.Add(time.Minute)
+	return true
 }
 
 func (h *Hub) connectorIssuer() string { return "https://" + h.publicURL.Host + connectorResourcePath }

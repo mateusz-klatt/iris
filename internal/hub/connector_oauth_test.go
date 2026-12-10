@@ -349,6 +349,8 @@ func TestConnectorAccessLogOmitsQueriesAndCredentials(t *testing.T) {
 	h, _ := connectorSetup(t)
 	var logs bytes.Buffer
 	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
 	header := http.Header{
 		"Authorization": {"Bearer synthetic-private-credential"},
 		"X-Private":     {"synthetic-private-header"},
@@ -371,6 +373,65 @@ func TestConnectorAccessLogOmitsQueriesAndCredentials(t *testing.T) {
 		if logs.String() != want {
 			t.Errorf("%s %s did not emit exactly one path-only log with status %d", tc.method, tc.path, tc.status)
 		}
+		now = now.Add(time.Minute)
+	}
+}
+
+func TestConnectorAccessLogRecordsPanics(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	const path = "/mcp/panic"
+	cause := fmt.Errorf("synthetic panic cause")
+	h.mux.HandleFunc("GET "+path, func(http.ResponseWriter, *http.Request) { panic(cause) })
+	defer func() {
+		if recovered := recover(); recovered != cause {
+			t.Errorf("net/http would recover %v, want the original panic", recovered)
+		}
+		if logs.String() != "connector access: method=\"GET\" path=\"/mcp/panic\" status=panic\n" {
+			t.Error("access log did not record a path-only panic outcome")
+		}
+	}()
+	connectorCall(h, "GET", path, "", nil)
+}
+
+func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	h.Limits.AddressPerMinute = 1
+	const discovery = "/.well-known/oauth-protected-resource"
+	for range 24 {
+		r := httptest.NewRequest("GET", "http://wrong.example"+discovery, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong Host returned %d, want 401", w.Code)
+		}
+	}
+	if logs.Len() != 0 {
+		t.Error("requests refused by the Host check wrote to the log")
+	}
+	logs.Reset()
+	for range 2 {
+		if w := connectorCall(h, "GET", discovery, "", nil); w.Code != http.StatusOK {
+			t.Fatalf("discovery got %d, want 200", w.Code)
+		}
+		for i := range 24 {
+			if w := connectorCall(h, "GET", discovery, "", nil); w.Code != http.StatusTooManyRequests {
+				t.Fatalf("over-quota discovery got %d, want 429", w.Code)
+			}
+			if w := connectorCall(h, "GET", "/mcp", "", nil); w.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("MCP request %d with a refused method got %d, want 405", i, w.Code)
+			}
+		}
+		if strings.Count(logs.String(), "\n") != 2 || !strings.Contains(logs.String(), "status=200\n") || !strings.Contains(logs.String(), "status=429\n") {
+			t.Error("the access log did not record one success and one sampled refusal per window")
+		}
+		logs.Reset()
+		now = now.Add(time.Minute)
 	}
 }
 

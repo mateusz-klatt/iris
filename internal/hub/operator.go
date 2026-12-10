@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 // SetUI supplies the embedded static handler. The frontend package owns its files.
@@ -32,9 +34,6 @@ func loopback(r *http.Request) bool {
 	return net.ParseIP(remote).IsLoopback() && net.ParseIP(host).IsLoopback()
 }
 
-// The signed OAuth consent link budgets for this origin plus the MCP path.
-const maxPublicURLBytes = 1024
-
 // SetPublicURL opts into a trusted loopback TLS reverse proxy. Configure before serving.
 func (h *Hub) SetPublicURL(raw string) error {
 	u, err := url.Parse(raw)
@@ -42,8 +41,8 @@ func (h *Hub) SetPublicURL(raw string) error {
 		return errors.New("public URL must be an https origin without credentials, query or fragment")
 	}
 	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
-	if max(len(raw), len("https://")+len(u.Host)) > maxPublicURLBytes {
-		return fmt.Errorf("public URL must be at most %d bytes", maxPublicURLBytes)
+	if max(len(raw), len("https://")+len(u.Host)) > store.MaxConnectorOriginBytes {
+		return fmt.Errorf("public URL must be at most %d bytes", store.MaxConnectorOriginBytes)
 	}
 	h.publicURL = u
 	h.hosts[u.Host] = true

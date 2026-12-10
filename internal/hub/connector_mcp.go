@@ -115,10 +115,21 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, token string) (store.ConnectorIdentity, bool) {
 	const invalidToken = `error="invalid_token", `
 	resource := h.connectorIssuer()
-	if !connectorBearerShape.MatchString(token) || !h.store.ConnectorTokenCandidate(token, resource) {
+	if !connectorBearerShape.MatchString(token) {
 		h.connectorUnauthorized(w, invalidToken)
 		return store.ConnectorIdentity{}, false
 	}
+	grantID := h.store.ConnectorTokenCandidate(token, resource)
+	if grantID == "" {
+		h.connectorUnauthorized(w, invalidToken)
+		return store.ConnectorIdentity{}, false
+	}
+	if !h.reserveConnectorAuth(grantID) {
+		connectorRateLimited(w, 1)
+		return store.ConnectorIdentity{}, false
+	}
+	defer h.releaseConnectorAuth(grantID)
+
 	wait, cancelWait := context.WithTimeout(ctx, connectorAuthWait)
 	defer cancelWait()
 	select {
@@ -128,7 +139,7 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 		connectorRateLimited(w, 1)
 		return store.ConnectorIdentity{}, false
 	}
-	if !h.store.ConnectorTokenCandidate(token, resource) {
+	if h.store.ConnectorTokenCandidate(token, resource) != grantID {
 		h.connectorUnauthorized(w, invalidToken)
 		return store.ConnectorIdentity{}, false
 	}
@@ -145,6 +156,24 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 		return store.ConnectorIdentity{}, false
 	}
 	return identity, true
+}
+
+// Reserve per grant before queuing for a hub-wide slot. A token rotation keeps
+// the same grant ID, so a replacement bearer shares this limit.
+func (h *Hub) reserveConnectorAuth(grantID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, active := h.mcpAuthenticating[grantID]; active {
+		return false
+	}
+	h.mcpAuthenticating[grantID] = struct{}{}
+	return true
+}
+
+func (h *Hub) releaseConnectorAuth(grantID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.mcpAuthenticating, grantID)
 }
 
 const (

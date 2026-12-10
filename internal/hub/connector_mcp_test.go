@@ -684,6 +684,83 @@ func TestConnectorMCPThreeValidRequestsWaitForAuthenticationSlots(t *testing.T) 
 	}
 }
 
+// The second deadline starts the SQLite authentication step, while the slot is held.
+type connectorAuthPause struct {
+	context.Context
+	entered, release chan struct{}
+	deadlines        int
+}
+
+func (c *connectorAuthPause) Deadline() (time.Time, bool) {
+	c.deadlines++
+	if c.deadlines == 2 {
+		close(c.entered)
+		<-c.release
+	}
+	return c.Context.Deadline()
+}
+
+func TestConnectorMCPAuthFloodLeavesASlotForAnotherGrant(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
+	other, _, _, _ := connectorAccessToken(t, h, "Person")
+	list := mcpRequest("tools/list", 1, nil)
+	release := make(chan struct{})
+	var requests sync.WaitGroup
+	defer func() {
+		close(release)
+		requests.Wait()
+	}()
+	start := func() (<-chan struct{}, <-chan int) {
+		pause := &connectorAuthPause{Context: t.Context(), entered: make(chan struct{}), release: release}
+		done := make(chan int, 1)
+		requests.Go(func() {
+			r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(list)).WithContext(pause)
+			r.Header = mcpHeader(access)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			done <- w.Code
+		})
+		return pause.entered, done
+	}
+	entered, _ := start()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("first request never held an authentication slot")
+	}
+	entered, done := start()
+	select {
+	case <-entered:
+		t.Error("one grant acquired a second authentication slot")
+	case status := <-done:
+		if status != http.StatusTooManyRequests {
+			t.Errorf("concurrent request got %d, want 429", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("concurrent request neither reached authentication nor was refused")
+	}
+	for range 12 {
+		if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access)); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("busy grant got %d, want 429", w.Code)
+		}
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(other)); w.Code != http.StatusOK {
+		t.Errorf("separate grant got %d, want 200 while the first grant is busy", w.Code)
+	}
+	w := connectorCall(h, "POST", "/mcp/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer},
+	}.Encode(), basicAuth(clientID, secret))
+	if w.Code != http.StatusOK {
+		t.Fatalf("rotation got %d, want 200", w.Code)
+	}
+	rotated := connectorJSON(t, w)["access_token"].(string)
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(rotated)); w.Code != http.StatusTooManyRequests {
+		t.Errorf("rotated bearer bypassed its grant's busy slot, status %d", w.Code)
+	}
+}
+
 func TestConnectorMCPAdmissionTracksRestartRotationAndRevocation(t *testing.T) {
 	h, file := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")
@@ -722,6 +799,61 @@ func TestConnectorMCPAdmissionTracksRestartRotationAndRevocation(t *testing.T) {
 		t.Fatal("revocation failed", w.Code)
 	}
 	assertRejectedWithoutRead(newAccess)
+}
+
+func TestConnectorMCPInactiveAccountsNeverWaitForAuthentication(t *testing.T) {
+	h, file := connectorSetup(t)
+	member := consoleAccount(t, h, "Demoted", "member")
+	disabled := consoleAccount(t, h, "Disabled", "member")
+	legacy := consoleAccount(t, h, "Legacy", "operator")
+	accounts := make(map[string]string)
+	var legacyRefresh, legacyClientID, legacySecret string
+	for _, name := range []string{"Demoted", "Disabled", "Legacy"} {
+		access, refresh, clientID, secret := connectorAccessToken(t, h, name)
+		accounts[name] = access
+		if name == "Legacy" {
+			legacyRefresh, legacyClientID, legacySecret = refresh, clientID, secret
+		}
+	}
+	// An existing database can contain a grant whose account is already inactive.
+	consoleDB(t, file, "UPDATE ConsoleAccount SET role='none',disabled=1 WHERE id=?", legacy.ID)
+	if err := h.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	restarted := New(reopened, "test-secret", nil)
+	if err := restarted.SetPublicURL(connectorOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.ReplaceConsoleAccess(t.Context(), member.ID, member.EditRevision, "none", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.ReplaceConsoleAccess(t.Context(), disabled.ID, disabled.EditRevision, "member", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range cap(restarted.mcpAuthSlots) {
+		restarted.mcpAuthSlots <- struct{}{}
+	}
+	for name, token := range accounts {
+		before := reopened.TransactionCount()
+		w := connectorCall(restarted, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(token))
+		if w.Code != http.StatusUnauthorized || reopened.TransactionCount() != before {
+			t.Errorf("%s account reached the authentication queue or SQLite, status %d", name, w.Code)
+		}
+	}
+	w := connectorCall(restarted, "POST", "/mcp/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {legacyRefresh}, "resource": {connectorIssuer},
+	}.Encode(), basicAuth(legacyClientID, legacySecret))
+	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_grant" {
+		t.Errorf("persisted inactive account could refresh its grant, status %d", w.Code)
+	}
 }
 
 type connectorWaitContext struct {
@@ -843,13 +975,11 @@ func TestConnectorMCPBoundsConcurrentToolWorkPerGrant(t *testing.T) {
 	}
 	hold := mcpRequest("tools/call", 11, map[string]any{"name": "threads", "arguments": map[string]any{"q": "hold"}})
 	held := make(chan *httptest.ResponseRecorder, 2)
-	for range 2 {
-		go func() { held <- connectorCall(h, "POST", "/mcp", hold, mcpHeader(access)) }()
-	}
 	var once sync.Once
 	releaseTools := func() { once.Do(func() { close(release) }) }
 	defer releaseTools()
 	for range 2 {
+		go func() { held <- connectorCall(h, "POST", "/mcp", hold, mcpHeader(access)) }()
 		select {
 		case <-started:
 		case <-time.After(5 * time.Second):
@@ -1007,10 +1137,17 @@ func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
 	r := httptest.NewRequest("POST", newOrigin+"/mcp", strings.NewReader(mcpRequest("tools/list", 1, nil)))
 	r.Header = mcpHeader(access)
 	w := httptest.NewRecorder()
+	for range cap(restarted.mcpAuthSlots) {
+		restarted.mcpAuthSlots <- struct{}{}
+	}
+	before := h.store.TransactionCount()
 	restarted.ServeHTTP(w, r)
 	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `"`
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != want {
 		t.Fatalf("old audience: status %d, challenge %q", w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+	if h.store.TransactionCount() != before {
+		t.Fatal("an old audience reached SQLite")
 	}
 
 	// Change the grant after HTTP authentication and before the tool transaction.

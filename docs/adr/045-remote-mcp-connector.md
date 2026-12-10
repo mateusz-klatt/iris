@@ -40,9 +40,12 @@ restricted further by the grant's scopes.
   origins. A non-browser client can omit or forge the header, so access still requires a valid
   bearer. The endpoint refuses console cookies.
 - The hub skips machine authentication. It checks token shape and a memory index of committed
-  access-token digests before taking an authentication slot. Missing, malformed and unknown
-  bearers consume OAuth quota without a database read. Candidate bearers wait up to 200 ms, or
-  until the request context ends, for one of two read-only lookups with a one-second deadline.
+  access-token digests before taking an authentication slot. Missing, malformed, expired or
+  unknown bearers and bearers for another resource consume OAuth quota without a database read.
+  Startup indexes tokens for enabled operators and members. Disabling an account or removing
+  its console role revokes its grants and removes them from the index. One request per grant
+  can wait up to 200 ms, or until its context ends, for one of two read-only lookups with a
+  one-second deadline. Another concurrent authentication for that grant receives `429`.
   SQLite rechecks every admitted request. Authenticated requests use only their grant's rate
   window. Each grant admits at most two concurrent tool calls. The request body cap is 64 KiB,
   the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
@@ -73,8 +76,8 @@ both in `_meta` and at the top level of the tool, because ChatGPT reads the top 
 The hub is both the authorization server and the protected resource.
 
 - **Issuer and resource:** `https://<public-url>/mcp`, with no trailing slash.
-  The public URL is limited to 1024 bytes at startup, including after origin normalization,
-  so the signed consent request fits the console's link limit.
+  The public URL is limited to 1024 bytes at startup, including after origin normalization.
+  The store enforces the same budget plus `/mcp` when it signs a consent request.
 - **Discovery:**
   - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
   - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
@@ -145,11 +148,12 @@ The hub is both the authorization server and the protected resource.
 
   An owner console activation revokes every grant. Grants are deleted rather than bound to
   the account's `auth_version`. Deletion leaves no grant row that a later check would have to
-  reject. A role change or a changed repository grant keeps the grant, because every call
-  rechecks the role and the repository grants live.
+  reject. A change between operator and member or a change to repository access keeps the
+  grant, because every call rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
-  `Referrer-Policy: no-referrer`. The hub logs method, escaped path and HTTP status for these
-  paths. The access line excludes query strings, headers and bodies. A path with control
+  `Referrer-Policy: no-referrer`. After the Host check, the hub logs method, escaped path and
+  HTTP status or `panic`. It logs at most one HTTP error response per minute across connector
+  routes. The access line excludes query strings, headers and bodies. A path with control
   characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
   before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
@@ -230,7 +234,7 @@ Restore-check reports that production exposure before preparing the scratch rehe
   and redirect URI, and a signed-in person's approval.
 - OAuth routes and unauthenticated MCP requests share a quota independent of the console's
   anonymous quota. A flood can exhaust OAuth discovery, consent initiation, exchange or
-  refresh capacity. Holders of live tokens can still occupy the MCP token lookup slots.
+  refresh capacity. Holders of live tokens for multiple grants can still occupy both MCP lookup slots.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.

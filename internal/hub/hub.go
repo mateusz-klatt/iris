@@ -52,27 +52,29 @@ type Hub struct {
 	// start is logged; authentication failures are logged either way.
 	AccessLog bool
 	// Log receives the hub's log lines; nil uses the standard logger.
-	Log           *log.Logger
-	usedMu        sync.Mutex
-	used          map[string]bool
-	publicURL     *url.URL
-	connectors    bool
-	mcpEndpoint   http.Handler
-	mcpDeadline   time.Duration
-	mcpAuthSlots  chan struct{}
-	mcpToolCounts map[string]int
-	monitors      map[string]bool
-	ui            http.Handler
-	store         *store.Store
-	token         string
-	hosts         map[string]bool
-	mux           *http.ServeMux
-	mu            sync.Mutex
-	tickets       map[string]ticket
-	now           func() time.Time
-	streamMu      sync.Mutex
-	streams       *streamWakes
-	ticketChanged chan struct{}
+	Log                      *log.Logger
+	usedMu                   sync.Mutex
+	used                     map[string]bool
+	publicURL                *url.URL
+	connectors               bool
+	connectorRefusalLogUntil time.Time
+	mcpEndpoint              http.Handler
+	mcpDeadline              time.Duration
+	mcpAuthSlots             chan struct{}
+	mcpAuthenticating        map[string]struct{}
+	mcpToolCounts            map[string]int
+	monitors                 map[string]bool
+	ui                       http.Handler
+	store                    *store.Store
+	token                    string
+	hosts                    map[string]bool
+	mux                      *http.ServeMux
+	mu                       sync.Mutex
+	tickets                  map[string]ticket
+	now                      func() time.Time
+	streamMu                 sync.Mutex
+	streams                  *streamWakes
+	ticketChanged            chan struct{}
 }
 
 func New(s *store.Store, token string, allowedHosts []string) *Hub {
@@ -130,20 +132,31 @@ func (h *Hub) unknownRoute(w http.ResponseWriter, r *http.Request) {
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connector := h.connectorPath(r.URL.Path)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	host := strings.ToLower(r.Host)
+	if !h.hosts[host] {
+		const reason = "Host is not allowed"
+		if connector {
+			writeError(w, &store.Error{Code: "unauthorized", Message: reason})
+		} else {
+			h.reject(w, r, reason)
+		}
+		return
+	}
 	if connector {
 		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
 		w = response
 		method, path := r.Method, r.URL.EscapedPath()
 		defer func() {
-			h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+			if cause := recover(); cause != nil {
+				h.logger().Printf("connector access: method=%q path=%q status=panic", method, path)
+				panic(cause) // net/http still owns connection teardown
+			}
+			if response.status < http.StatusBadRequest || h.sampleConnectorRefusal() {
+				h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+			}
 		}()
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	host := strings.ToLower(r.Host)
-	if !h.hosts[host] {
-		h.reject(w, r, "Host is not allowed")
-		return
 	}
 	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
 	// them in a Referer (ADR 045).

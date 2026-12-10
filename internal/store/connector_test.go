@@ -256,6 +256,17 @@ func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
 	if _, err := f.s.ConnectorConsentRequest(t.Context(), in.Resource, f.person, value); err != nil {
 		t.Fatal("consent refused a bounded link", err)
 	}
+	for _, resource := range []string{
+		strings.TrimSuffix(in.Resource, "/mcp") + "x/mcp",
+		scheme + strings.Repeat("&", 32_768) + "/mcp",
+	} {
+		in.Resource = resource
+		value, err := f.s.RequestConnectorAuthorization(t.Context(), resource, in)
+		var domain *Error
+		if value != "" || !errors.As(err, &domain) || domain.Code != "invalid_target" {
+			t.Errorf("store signed an oversized resource or returned the wrong error, signed length %d", len(value))
+		}
+	}
 }
 
 func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) {
@@ -954,7 +965,7 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 		t.Fatal("could not trace the admission load before startup commits", err)
 	}
 	load := slices.IndexFunc(trace.trace, func(q string) bool {
-		return strings.HasPrefix(q, "SELECT id,access_digest,resource,access_expires_ms FROM ConnectorGrant")
+		return strings.HasPrefix(q, "SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant")
 	})
 	if load < 0 {
 		t.Fatal("startup did not read persisted connector digests")
@@ -971,11 +982,11 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if !reopened.ConnectorTokenCandidate(token, connectorTestResource) || reopened.ConnectorTokenCandidate(token, connectorTestResource+"/other") {
+	if reopened.ConnectorTokenCandidate(token, connectorTestResource) == "" || reopened.ConnectorTokenCandidate(token, connectorTestResource+"/other") != "" {
 		t.Fatal("restart did not preserve the issued bearer and its audience")
 	}
 	f.clock.advance(ConnectorAccessLifetime)
-	if reopened.ConnectorTokenCandidate(token, connectorTestResource) {
+	if reopened.ConnectorTokenCandidate(token, connectorTestResource) != "" {
 		t.Fatal("an expired access token still qualifies for lookup")
 	}
 }
