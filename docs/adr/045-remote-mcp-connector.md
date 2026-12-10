@@ -230,8 +230,9 @@ together with working authorize and token endpoints, never as a stub.
    - A method other than `POST` gets `405` before authentication, so `GET` never gets a `401`.
    - A grant's rate window is added to the anonymous window that every connector path counts
      against, since a connector token is not a host token.
-   - A thread is returned whole, without the stdio server's 32 KiB body budget, because the
-     connector has no `read` tool to fetch the rest.
+   - `thread` pages by message offset, at most 50 messages and 256 KiB of subjects and bodies a
+     page, in place of the stdio server's 32 KiB body budget, because the connector has no `read`
+     tool to fetch the rest of a cut body. A store message is at most 16 KiB, so no body is cut.
 4. `send` behind `iris.send`.
 
 After slice 3 is deployed, run UAT by adding the connector in claude.ai and in ChatGPT.

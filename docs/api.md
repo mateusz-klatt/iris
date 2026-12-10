@@ -1662,11 +1662,19 @@ the operation's transaction:
 | `whoami` | none | `ui_overview`, reduced to `account` (`id`, `username`, `display_name`, `role`), the grant's `scopes` and `repositories` (`id`, `name`, `kind`, `access`) |
 | `fleet` | none | `ui_overview`, as `GET /v1/ui/overview` returns it |
 | `threads` | `repository_id`, `q`, `sort` (`newest` or `relevance`), `agent`, `before`, `limit` | `ui_threads`, as `GET /v1/ui/threads` |
-| `thread` | `thread_id` (required), `repository_id` | `ui_thread`, as `GET /v1/ui/threads/{id}` |
+| `thread` | `thread_id` (required), `repository_id`, `offset` | `ui_thread`, as `GET /v1/ui/threads/{id}`, one page at a time |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | `ui_message_search`, as `GET /v1/ui/message-search` |
 
 Arguments are bounded: identifiers and `agent` at most 128 characters, `q` 512, `before` 1024, and
-`limit` 1 to 100. Unknown arguments are refused. Reading a thread marks nothing read.
+`limit` 1 to 100, `offset` 0 to 1048576. Unknown arguments are refused. Reading a thread marks
+nothing read.
+
+`thread` returns one page of the thread's messages, oldest first, starting at `offset` (0 when
+omitted). A page holds at most 50 messages and at most 256 KiB of subjects and bodies, and always
+at least one message when any remain, because the store bounds a message to 16 KiB of body and
+1 KiB of subject. `message_count` is the number of messages in the thread that the person can see.
+While more follow, `next_offset` is the `offset` of the next page. An offset past the end returns
+an empty page. The hub still reads the whole thread for each page.
 
 Each tool has `annotations.readOnlyHint: true` and the security scheme
 `[{"type":"oauth2","scopes":["iris.read"]}]` both in `_meta.securitySchemes` and as

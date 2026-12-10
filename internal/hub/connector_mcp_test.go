@@ -302,6 +302,57 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 	}
 }
 
+func TestConnectorMCPThreadPages(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "operator")
+	from, to := connectorSession(t, h, "alpha"), connectorSession(t, h, "beta")
+	recipient := []string{to["agent"].(map[string]any)["id"].(string)}
+	send := func(key, replyTo, body string) string {
+		sent, err := h.store.Call(t.Context(), "messages", store.Request{ExecutionID: from["execution_id"].(string), Generation: from["generation"].(int64),
+			Key: key, To: recipient, ReplyTo: replyTo, Subject: "s", Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent["thread_id"].(string)
+	}
+	long := send("long-0", "", "first")
+	for i := 1; i <= 50; i++ {
+		send(fmt.Sprint("long-", i), long, fmt.Sprint("reply ", i))
+	}
+	// 16 messages of 16000-byte bodies and a one-byte subject fit in 256 KiB, and 17 do not.
+	big := send("big-0", "", strings.Repeat("x", 16000))
+	for i := 1; i < 20; i++ {
+		send(fmt.Sprint("big-", i), big, strings.Repeat("x", 16000))
+	}
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	page := func(thread string, offset int, size, next int) []any {
+		t.Helper()
+		out, _, _ := mcpTool(t, h, access, "thread", map[string]any{"thread_id": thread, "offset": offset})
+		messages := out["messages"].([]any)
+		gotNext, more := out["next_offset"].(float64)
+		if len(messages) != size || (next < 0) == more || (more && int(gotNext) != next) {
+			t.Fatalf("offset %d: %d messages, next %v", offset, len(messages), out["next_offset"])
+		}
+		return messages
+	}
+	// At most 50 messages a page, oldest first, and the count of the whole thread.
+	first := page(long, 0, 50, 50)
+	if first[0].(map[string]any)["untrusted_data"].(map[string]any)["body"] != "first" {
+		t.Fatal("not oldest first", first[0])
+	}
+	last := page(long, 50, 1, -1)
+	if last[0].(map[string]any)["untrusted_data"].(map[string]any)["body"] != "reply 50" {
+		t.Fatal("the last page", last[0])
+	}
+	if out, _, _ := mcpTool(t, h, access, "thread", map[string]any{"thread_id": long}); out["message_count"] != float64(51) {
+		t.Fatal("message_count", out["message_count"])
+	}
+	// At most 256 KiB of subjects and bodies a page, and an offset past the end is an empty page.
+	page(big, 0, 16, 16)
+	page(big, 16, 4, -1)
+	page(big, 99, 0, -1)
+}
+
 func TestConnectorResultOfNothingIsStillJSON(t *testing.T) {
 	text := connectorResult(map[string]any{}, true).Content[0].(*mcp.TextContent).Text
 	var out map[string]any

@@ -64,8 +64,8 @@ too. See [api.md](api.md#mcp-endpoint) for arguments and results.
   next call.
 - Iris cannot stop the assistant's model from obeying text in a message. The envelope and notice
   are advice to the model, not enforcement.
-- A very long thread comes back whole in one result. There is no paging inside a thread and no
-  separate body read, so an assistant may cut a long result.
+- A long thread comes back in pages of at most 50 messages and 256 KiB, and the assistant has to
+  ask for each next page. An assistant may still cut a page it finds too long.
 
 ## What to expect
 
