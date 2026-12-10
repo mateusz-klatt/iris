@@ -236,6 +236,53 @@ func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
 	}
 }
 
+// A stopped hub whose legacy multiline argument carries a running state line, printed inside
+// the arguments block with the indentation of a job field, is still reported as stopped.
+func TestLaunchdStatusIgnoresAStateInsideTheArguments(t *testing.T) {
+	const out = `gui/501/iris = {
+	active count = 0
+	type = LaunchAgent
+	state = not running
+	program = /opt/iris
+	arguments = {
+		/opt/iris
+		serve
+		--listen
+		127.0.0.1:7878
+	state = running
+	pid = 42
+	}
+	runs = 1
+	last exit code = 0
+}`
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || st.Active {
+		t.Fatalf("a stopped hub was reported as running: %+v %v", st, err)
+	}
+	if want := "state = not running\nruns = 1\nlast exit code = 0"; st.Detail != want {
+		t.Fatalf("%q", st.Detail)
+	}
+	if strings.Contains(st.Detail, "42") {
+		t.Fatal("a line inside the arguments block was rendered")
+	}
+}
+
+// launchd may add states Iris does not know. The summary says so without copying the word.
+func TestLaunchdStatusRendersAnUnknownStateAsOther(t *testing.T) {
+	const out = "gui/501/iris = {\n\tstate = exiting s3cret\n\tpid = 7\n}"
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || st.Active || st.Detail != "state = other\npid = 7" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if strings.Contains(st.Detail, "s3cret") || strings.Contains(st.Detail, "exiting") {
+		t.Fatal("the state text was copied")
+	}
+}
+
 func TestLaunchdInstallReplacesALoadedJob(t *testing.T) {
 	run := &launchRun{}
 	m := launchManager(t.TempDir(), run)

@@ -42,13 +42,18 @@ func Default() (Config, error) {
 var ErrListen = errors.New("listen address must be host:port")
 
 // CheckListen accepts host:port and nothing else. The host is empty (every
-// address), a DNS hostname or IPv4 address, or a bracketed IPv6 address. A zone
-// may contain ASCII letters, digits, dots, underscores and hyphens. The port is
-// decimal, 0 to 65535. Refusals use a fixed error before lookup or bind.
+// address), a hostname or IPv4 address, or a bracketed IPv6 address. Hostname
+// labels may contain ASCII letters, digits, underscores and hyphens, so container
+// service names such as iris_hub work. A zone may also contain dots. The port is
+// decimal, 0 to 65535, or empty, which like 0 asks the system for a free port.
+// Named ports are refused. Refusals use a fixed error before lookup or bind.
 func CheckListen(listen string) error {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return ErrListen
+	}
+	if port == "" {
+		port = "0"
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil || !listenHost(host, strings.HasPrefix(listen, "[")) {
 		return ErrListen
@@ -58,8 +63,8 @@ func CheckListen(listen string) error {
 
 const (
 	digits    = "0123456789"
-	nameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" + digits + "-"
-	zoneChars = nameChars + "._"
+	nameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" + digits + "-_"
+	zoneChars = nameChars + "."
 )
 
 func listenHost(host string, bracketed bool) bool {

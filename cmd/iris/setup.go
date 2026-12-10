@@ -90,8 +90,10 @@ func setup(args []string, env setupEnv) int {
 	}
 	listen, local := loopbackListen(hubURL)
 	if local {
-		if err := config.CheckListen(listen); err != nil {
-			_, _ = fmt.Fprintln(env.errw, err)
+		// The user gave a URL, not a listen address, so the message names the URL. It is fixed
+		// text and never quotes the input.
+		if config.CheckListen(listen) != nil {
+			_, _ = fmt.Fprintln(env.errw, errSetupHubPort)
 			return 2
 		}
 	}
@@ -288,6 +290,9 @@ func shellCommand(args []string, goos string) string {
 	}
 	return strings.Join(quoted, " ")
 }
+
+// errSetupHubPort is the only text a local hub URL with an unusable host or port produces.
+var errSetupHubPort = errors.New("the hub URL must have a valid host and a decimal port from 0 to 65535")
 
 func loopbackListen(raw string) (string, bool) {
 	u, err := url.Parse(raw)

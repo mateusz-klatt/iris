@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -635,8 +634,10 @@ func TestSetupRefusesAnInvalidLocalListenBeforePlanning(t *testing.T) {
 			return nil
 		},
 	})
-	if code != 2 || out.Len() != 0 || errOut.String() != config.ErrListen.Error()+"\n" {
-		t.Fatal("setup did not report the fixed listen error")
+	// The user typed a URL, so the message is about the URL and not a listen address.
+	if code != 2 || out.Len() != 0 || errOut.String() != errSetupHubPort.Error()+"\n" ||
+		strings.Contains(errOut.String(), "65536") || strings.Contains(errOut.String(), "listen") {
+		t.Fatalf("setup did not report the fixed hub URL error: %q", errOut.String())
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Fatalf("setup wrote files: %v %v", entries, err)

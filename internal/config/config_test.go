@@ -53,7 +53,9 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:+80",
 		"127.0.0.1:-1",
 		"127.0.0.1:6_553",
-		"127.0.0.1:",
+		// net.Listen would look a named port up in the services database.
+		"127.0.0.1:http",
+		"iris_hub:" + secret,
 		// Brackets hold an IPv6 address, with at most an interface zone.
 		"[" + secret + "]:7878",
 		"[127.0.0.1]:7878",
@@ -86,6 +88,10 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"[fe80::1%eth0]:7878", "[fe80::1%12]:7878", "hub-1.example.internal:443", "localhost:7878",
 		"[fe80::1%veth_0.1-2]:7878", "hub.example.:443", "127.0.0.1:00007878",
 		strings.Repeat("a", 63) + ".example:7878",
+		// An empty port asks for a free one, as 0 does and as net.Listen allows.
+		"127.0.0.1:", ":", "[::1]:",
+		// Docker Compose service names may contain underscores.
+		"iris_hub:7878", "_iris.example:7878", "stack_iris_hub_1.internal:443",
 	} {
 		if err := CheckListen(listen); err != nil {
 			t.Fatalf("%q: %v", listen, err)

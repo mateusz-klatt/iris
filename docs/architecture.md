@@ -34,7 +34,9 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A remote hub therefore means TLS or an SSH tunnel. Hub URL
+address without a certificate. A listen address takes a decimal port or an empty one, which
+like 0 asks for a free port; a named port such as `http` is refused. A remote hub therefore
+means TLS or an SSH tunnel. Hub URL
 validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
 before sending a request. Hub API calls and healthcheck refuse 3xx responses before parsing
@@ -1487,15 +1489,21 @@ Start is a no-op if the hub responds, and the database OS lock still guards agai
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,
-and 1 when the state cannot be read. A listen address has a DNS hostname, an IPv4 address, a
-bracketed IPv6 address, or an empty host for a wildcard bind. An optional IPv6 zone can contain
-ASCII letters, digits, dots, underscores and hyphens. The decimal port ranges from 0 to 65535,
-with 0 requesting an ephemeral port. `iris serve`, local `iris setup`, and `iris service install`
+and 1 when the state cannot be read. A listen address has a hostname, an IPv4 address, a
+bracketed IPv6 address, or an empty host for a wildcard bind. Hostname labels can contain ASCII
+letters, digits, underscores and hyphens, so container service names such as `iris_hub` work.
+An optional IPv6 zone can also contain dots. The decimal port ranges from 0 to 65535, with 0 or
+an empty port requesting an ephemeral port; named ports are refused. `iris serve`, local
+`iris setup`, and `iris service install`
 and `start` refuse invalid addresses with fixed text. The Windows readiness probe also requires
 an address that passes this check and has a nonempty host. Older Run commands, plists and units
 can still hold an invalid address with credentials. Status shows a fixed registration line on
-Windows and the `systemctl is-active` result on Linux. On macOS it reads `launchctl print` and
-renders recognized state values and parsed integers for pid, runs and last exit code. Reinstalling
+Windows and the `systemctl is-active` result on Linux. On macOS it reads the job's own fields from
+`launchctl print`, skipping nested blocks such as arguments, and both the running check and the
+summary use the first top-level state line, which precedes the arguments. A legacy argument line
+that is only `}` can still end the arguments block early and expose later argument lines as job
+numbers, though not as the state. The summary renders a recognized state, or the fixed
+`state = other`, and parsed integers for pid, runs and last exit code. Reinstalling
 replaces saved service definitions. The operating system's own tools can still show their contents
 until then.
 

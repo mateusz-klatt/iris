@@ -50,8 +50,41 @@ func (m launchdManager) loaded(ctx context.Context) bool {
 // running reads the job's own state from launchctl print. Apple documents that output as
 // not being API, so a format change reports an inactive hub rather than a live one. A loaded
 // job can be "spawn scheduled" while KeepAlive restarts a hub that keeps exiting.
-func running(detail string) bool {
-	return strings.Contains("\n"+detail+"\n", "\n\tstate = running\n")
+func running(out string) bool {
+	state, _ := jobState(out)
+	return state == "running"
+}
+
+// jobFields returns the lines one level inside the job's outer block. Lines in nested blocks,
+// such as arguments, endpoints and event sources, are skipped: a legacy multiline argument is
+// printed inside the arguments block and can imitate the indentation of a job field. An
+// argument line that is only "}" still ends the block early, so later job fields are not
+// trusted for the state: jobState takes the first one, which launchctl prints before arguments.
+func jobFields(out string) []string {
+	var fields []string
+	depth := 0
+	for line := range strings.SplitSeq(out, "\n") {
+		if depth == 1 {
+			fields = append(fields, line)
+		}
+		if strings.HasSuffix(line, "{") {
+			depth++
+		} else if strings.TrimSpace(line) == "}" {
+			depth--
+		}
+	}
+	return fields
+}
+
+// jobState returns the value of the first top-level state line, which launchctl prints before
+// the arguments block.
+func jobState(out string) (string, bool) {
+	for _, line := range jobFields(out) {
+		if value, ok := strings.CutPrefix(line, "\tstate = "); ok {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 // prepareLog runs before launchd opens the file. launchd does not create a missing directory,
@@ -116,19 +149,22 @@ func (m launchdManager) Status(ctx context.Context) (Status, error) {
 	return Status{Installed: installed, Active: installed && runErr == nil && running(out), Detail: jobSummary(out)}, nil
 }
 
-// jobSummary renders recognized states and numbers from launchctl print.
-// A legacy multiline argument can imitate the indentation and key of a job
-// field, so the prefix alone cannot make its value safe to print.
+// jobSummary renders the job's state and numbers from launchctl print. It never copies text:
+// a state it does not recognize becomes the fixed "state = other", and a number is printed only
+// after it parses.
 func jobSummary(out string) string {
 	var kept []string
-	for line := range strings.SplitSeq(out, "\n") {
+	if state, ok := jobState(out); ok {
+		switch state {
+		case "running", "not running", "spawn scheduled":
+		default:
+			state = "other"
+		}
+		kept = append(kept, "state = "+state)
+	}
+	for _, line := range jobFields(out) {
 		key, value, _ := strings.Cut(line, " = ")
 		switch key {
-		case "\tstate":
-			switch value {
-			case "running", "not running", "spawn scheduled":
-				kept = append(kept, "state = "+value)
-			}
 		case "\tpid", "\truns", "\tlast exit code":
 			if n, err := strconv.ParseInt(value, 10, 64); err == nil {
 				kept = append(kept, key[1:]+" = "+strconv.FormatInt(n, 10))
