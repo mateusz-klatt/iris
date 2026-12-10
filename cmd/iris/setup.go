@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -66,11 +67,18 @@ func setup(args []string, env setupEnv) int {
 	fs.StringVar(&hubFlag, "hub-url", "", "hub base URL (alias for --hub)")
 	fs.StringVar(&hubFlag, "hub", "", "hub base URL")
 	clientsFlag := fs.String("clients", "", "comma-separated clients to integrate (default: all detected)")
+	hostIDFlag := fs.String("host-id", "", "logical host ID to save in client.json as host_id (ADR 040)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url]")
+		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url] [--clients list] [--host-id id]")
+		return 2
+	}
+	hostIDGiven := false
+	fs.Visit(func(f *flag.Flag) { hostIDGiven = hostIDGiven || f.Name == "host-id" })
+	if hostIDGiven && !config.ValidHostID(*hostIDFlag) {
+		_, _ = fmt.Fprintln(env.errw, "invalid --host-id: use 1 to 255 bytes of UTF-8 with no whitespace, control character, /, \\ or :, and not operator or unknown")
 		return 2
 	}
 	resolved := (hubclient.EnvConfig{Getenv: env.getenv, DefaultTokenFile: env.tokenFile}).Load()
@@ -149,6 +157,13 @@ func setup(args []string, env setupEnv) int {
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
+	if hostIDGiven {
+		_, _ = fmt.Fprintf(env.out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", *hostIDFlag, *hostIDFlag)
+		// ConfigErr passed above, so this reports only a host_id already in client.json.
+		if configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil }); configured != "" && configured != *hostIDFlag {
+			_, _ = fmt.Fprintf(env.out, "This replaces host_id %s. Sessions registered under it keep that identity until their clients restart.\n", configured)
+		}
+	}
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
 	}
@@ -190,7 +205,7 @@ func setup(args []string, env setupEnv) int {
 			}
 		}
 	}
-	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile}); err != nil {
+	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile, HostID: *hostIDFlag}); err != nil {
 		_, _ = fmt.Fprintln(env.errw, err)
 		return 1
 	}

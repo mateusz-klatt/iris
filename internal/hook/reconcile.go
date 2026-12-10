@@ -51,13 +51,10 @@ func (r Runner) shellLimit() time.Duration {
 }
 
 func (r Runner) hubURL() string {
-	if r.profile != nil {
-		return r.profile.HubURL()
-	}
-	if r.Getenv == nil {
+	if r.profile == nil {
 		return hubclient.DefaultHubURL
 	}
-	return (hubclient.EnvConfig{Getenv: r.Getenv}).HubURL()
+	return r.profile.HubURL()
 }
 
 type shellHub interface {

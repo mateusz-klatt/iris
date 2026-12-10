@@ -173,7 +173,8 @@ invalid name never leaves the machine, and it stores no report:
   check ran: the hub accepted the token, and nothing was learned about host binding.
 - `token: not valid (token was rejected …)` means the hub refused the token itself.
 - `token: not checked (… no valid host ID …)` means a current hub accepted the token but cannot say
-  its scope without a host. Set `host_id`, or have the owner enroll this host.
+  its scope without a host. Save the ID the token is bound to with `iris setup --host-id ID`, or
+  have the owner enroll this host.
 - `token: not checked (token scope check failed)` covers any other answer, which doctor never
   reads as `ok`.
 

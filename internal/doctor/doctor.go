@@ -1022,7 +1022,7 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 	case !hostless && (probe.scope == TokenScopeBound || probe.scope == TokenScopeLegacy):
 		probe.tokenOK = true
 	case hostless && hostRefused:
-		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the hub accepted the token but its scope was not checked; set a valid host_id in client.json to the ID the token is bound to (docs/deploy.md), or ask the Iris owner to enroll this host"
+		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the hub accepted the token but its scope was not checked; save the ID the token is bound to with iris setup --host-id ID (docs/deploy.md), or ask the Iris owner to enroll this host"
 	default:
 		// Includes a hub that claims a scope for no host: no host, no scope.
 		probe.scope = TokenScopeUnavailable

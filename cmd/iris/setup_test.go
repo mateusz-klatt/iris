@@ -848,3 +848,67 @@ func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T) 
 		}
 	})
 }
+
+// iris setup --host-id is the enrollment step for host-bound tokens (#583): it saves the logical
+// host ID in client.json, keeps it on a later run without the flag, says when it replaces one,
+// and refuses an invalid ID before writing anything.
+func TestSetupSavesTheHostID(t *testing.T) {
+	home := t.TempDir()
+	token := filepath.Join(home, "hub.token")
+	cfgPath := filepath.Join(home, "client.json")
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out bytes.Buffer
+		seen := ""
+		code := setup(append([]string{"--yes", "--hub", "https://hub.example"}, args...), setupEnv{
+			out: &out, errw: &out, getenv: func(string) string { return "" }, tokenFile: token,
+			layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+			detect: func(func(string) (string, error)) []string { return nil },
+			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+				// Doctor runs after the write, so it checks the host this run saved.
+				seen, _ = (hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}).Load().EffectiveHost(func() (string, error) { return "", nil })
+				return doctor.Result{HubUp: true, TokenOK: true}, nil
+			},
+		})
+		return code, out.String(), seen
+	}
+	saved := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got hubclient.FileConfig
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.HostID
+	}
+
+	for _, bad := range []string{"", "two words", "a:b", "Operator"} {
+		if code, text, _ := run("--host-id", bad); code != 2 || !strings.Contains(text, "invalid --host-id") {
+			t.Fatalf("%q: code %d\n%s", bad, code, text)
+		}
+		if _, err := os.Stat(cfgPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%q: an invalid ID wrote client.json: %v", bad, err)
+		}
+	}
+
+	code, text, seen := run("--host-id", "Desk-01")
+	if code != 0 || saved() != "Desk-01" || seen != "Desk-01" {
+		t.Fatalf("code %d saved %q doctor saw %q\n%s", code, saved(), seen, text)
+	}
+	if !strings.Contains(text, "Host ID: Desk-01 (saved as host_id; the hub needs a token bound to it: iris token add --host-id Desk-01 NAME)") || strings.Contains(text, "replaces") {
+		t.Fatal(text)
+	}
+
+	if code, text, _ := run(); code != 0 || saved() != "Desk-01" || strings.Contains(text, "Host ID:") {
+		t.Fatalf("a run without --host-id must keep the saved ID: code %d saved %q\n%s", code, saved(), text)
+	}
+	if code, text, _ := run("--host-id", "Desk-01"); code != 0 || strings.Contains(text, "replaces") {
+		t.Fatalf("the same ID replaces nothing: code %d\n%s", code, text)
+	}
+	if code, text, _ := run("--host-id", "desk-02"); code != 0 || saved() != "desk-02" || !strings.Contains(text, "This replaces host_id Desk-01.") {
+		t.Fatalf("code %d saved %q\n%s", code, saved(), text)
+	}
+}

@@ -1110,7 +1110,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 			return server.URL
 		}
 		return ""
-	}}
+	}}.withHubProfile()
 	repo, err := gitinfo.Find(super)
 	if err != nil {
 		t.Fatal(err)

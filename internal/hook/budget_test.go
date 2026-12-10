@@ -38,16 +38,16 @@ func TestTheRunnerUsesTheConfiguredHubsBudget(t *testing.T) {
 			return ""
 		}
 	}
-	if got := (Runner{Getenv: env("https://iris.example.com")}).shellLimit(); got != RemoteReconcileDeadline {
+	if got := (Runner{Getenv: env("https://iris.example.com")}).withHubProfile().shellLimit(); got != RemoteReconcileDeadline {
 		t.Fatalf("remote: %s", got)
 	}
-	if got := (Runner{Getenv: env("http://127.0.0.1:1")}).shellLimit(); got != ReconcileDeadline {
+	if got := (Runner{Getenv: env("http://127.0.0.1:1")}).withHubProfile().shellLimit(); got != ReconcileDeadline {
 		t.Fatalf("loopback: %s", got)
 	}
-	if got := (Runner{}).shellLimit(); got != ReconcileDeadline {
+	if got := (Runner{}).withHubProfile().shellLimit(); got != ReconcileDeadline {
 		t.Fatalf("no environment: %s", got)
 	}
-	if got := (Runner{ShellDeadline: time.Second / 7, Getenv: env("https://iris.example.com")}).shellLimit(); got != time.Second/7 {
+	if got := (Runner{ShellDeadline: time.Second / 7, Getenv: env("https://iris.example.com")}).withHubProfile().shellLimit(); got != time.Second/7 {
 		t.Fatalf("an explicit budget: %s", got)
 	}
 }

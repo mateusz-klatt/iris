@@ -353,3 +353,52 @@ func TestCredentialRefusalDoesNotRecheckOrPublishLocalProof(t *testing.T) {
 		})
 	}
 }
+
+// A run whose hub carries no environment profile still reads client.json once (#583). Its
+// session files, Antigravity and Grok token paths and hub URL all come from that one snapshot,
+// so a client.json replaced during the run moves none of them.
+func TestARunWithoutAHubProfileReadsTheEnvironmentOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hub  Hub
+	}{
+		{"no hub client", nil},
+		{"a hub client with its own configuration", &hubclient.Client{Config: hubURL("http://127.0.0.1:1")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			token := filepath.Join(dir, "hub.token")
+			clientJSON := filepath.Join(dir, "client.json")
+			if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://first.example"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reads := map[string]int{}
+			r := Runner{Hub: tc.hub, Getenv: func(key string) string {
+				reads[key]++
+				if key == "IRIS_TOKEN_FILE" {
+					return token
+				}
+				return ""
+			}}.withHubProfile()
+			if r.Hub != tc.hub {
+				t.Fatalf("a hub without an environment profile was replaced: %#v", r.Hub)
+			}
+			for i := range 2 {
+				m, ok := r.memory().(fileMemory)
+				path, err := r.tokenPath()
+				grok, grokErr := grokPIDDirectoryFor(r.tokenPath())
+				if !ok || m.dir != filepath.Join(dir, "sessions") || path != token || err != nil ||
+					r.antigravityTokenPath() != token || grok != filepath.Join(dir, grokPIDDirName) || grokErr != nil ||
+					r.hubURL() != "https://first.example" {
+					t.Fatalf("pass %d: memory %#v, token %q %v, grok %q %v, hub %q", i, r.memory(), path, err, grok, grokErr, r.hubURL())
+				}
+				if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://second.example"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if reads["IRIS_TOKEN_FILE"] != 1 || reads["IRIS_HUB_URL"] != 1 {
+				t.Fatalf("environment reads %v, want one of each", reads)
+			}
+		})
+	}
+}

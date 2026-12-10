@@ -138,14 +138,22 @@ func (p *hookProfile) TokenPath() (string, error) {
 	return p.load().TokenPath()
 }
 
+// withHubProfile gives the run its one profile snapshot. The hub's own environment profile is
+// used when it has one, and the hub then reads that snapshot too. Otherwise the snapshot comes
+// from the Runner's environment. Every token path, session file and hub URL of the run reads it,
+// so nothing in one run resolves client.json a second time.
 func (r Runner) withHubProfile() Runner {
-	hub, ok := r.Hub.(*hubclient.Client)
-	if !ok || hub == nil {
-		return r
+	hub, _ := r.Hub.(*hubclient.Client)
+	var config hubclient.EnvConfig
+	fromHub := false
+	if hub != nil {
+		config, fromHub = hub.Config.(hubclient.EnvConfig)
 	}
-	config, ok := hub.Config.(hubclient.EnvConfig)
-	if !ok {
-		return r
+	if !fromHub {
+		if r.Getenv == nil {
+			return r
+		}
+		config = hubclient.EnvConfig{Getenv: r.Getenv}
 	}
 	getenv := config.Getenv
 	if getenv == nil {
@@ -159,6 +167,9 @@ func (r Runner) withHubProfile() Runner {
 		return getenv(key)
 	}
 	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
+	if !fromHub {
+		return r
+	}
 	client := *hub
 	client.Config = r.profile
 	r.Hub = &client

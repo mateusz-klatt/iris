@@ -184,7 +184,7 @@ func TestDoctorUsesResolvedHostAndKeepsLocalChecksOnInvalidHostID(t *testing.T) 
 			if tc.wantHost != "" && (!scoped || !uploaded || !res.TokenOK) {
 				t.Fatal("doctor did not check and report the resolved host")
 			}
-			if tc.wantHost == "" && (scoped || uploaded || res.TokenOK || !strings.Contains(res.Format(), "set a valid host_id") || strings.Contains(res.Format(), "SECRET_INVALID")) {
+			if tc.wantHost == "" && (scoped || uploaded || res.TokenOK || !strings.Contains(res.Format(), "iris setup --host-id ID") || strings.Contains(res.Format(), "SECRET_INVALID")) {
 				t.Fatal("invalid host was disclosed or accepted")
 			}
 			bundle := NewBundle(res, "v1.0.0", time.Now())
@@ -212,7 +212,7 @@ func TestDoctorWithoutAValidHostIDAsksWithoutAHost(t *testing.T) {
 		{"old hub, legacy ok", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusOK, true, false, TokenScopeUnverified, "token: ok"},
 		{"old hub, legacy rejects", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusUnauthorized, false, false, TokenScopeUnverified, "token was rejected"},
 		{"rejected", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"no"}}`, 0, false, false, TokenScopeRefused, "token was rejected"},
-		{"current hub refuses no host", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`, 0, false, true, TokenScopeUnavailable, "set a valid host_id"},
+		{"current hub refuses no host", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`, 0, false, true, TokenScopeUnavailable, "iris setup --host-id ID"},
 		{"other 404", http.StatusNotFound, `{"error":{"code":"not_found","message":"no such thing"}}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
 		{"server error", http.StatusBadGateway, `{}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
 		{"scope for no host", http.StatusOK, `{"scope":"bound"}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
