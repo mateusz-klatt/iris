@@ -382,31 +382,10 @@ func (e EnvConfig) Token() (string, error) { return e.Load().Token() }
 // boolean. A bad value never changes the hub URL or token. A caller bounds a stalled read.
 func (r Resolved) SnapshotSuccession() bool { return r.succession }
 
-// SuccessionEnabled reloads client.json within a bounded deadline and returns whether
-// session_succession is explicitly enabled, failing OFF on missing, bad, or stalled configs.
-func (r Resolved) SuccessionEnabled() bool {
-	return r.SuccessionEnabledContext(context.Background())
-}
-
 // SuccessionEnabledContext reloads client.json bounded by ctx (or default budget if ctx has
 // no deadline), failing OFF without altering HubURL or Token settings.
 func (r Resolved) SuccessionEnabledContext(ctx context.Context) bool {
 	return readSessionSuccession(ctx, r.ConfigFile, r.configReadFile)
-}
-
-// SuccessionEnabled reloads client.json relative to BaseTokenPath without parsing HubURL/Token,
-// defaulting and failing OFF on missing, malformed, non-regular, or stalled configs.
-func (e EnvConfig) SuccessionEnabled() bool {
-	return e.SuccessionEnabledContext(context.Background())
-}
-
-// SuccessionEnabledContext reloads client.json relative to BaseTokenPath within ctx.
-func (e EnvConfig) SuccessionEnabledContext(ctx context.Context) bool {
-	base, _, err := e.BaseTokenPath()
-	if err != nil {
-		return false
-	}
-	return readSessionSuccession(ctx, filepath.Join(filepath.Dir(base), "client.json"), e.ReadFile)
 }
 
 // Hooks tests use to force temp-file errors or simulate concurrent config writes cleanly.

@@ -302,3 +302,18 @@ func TestClientEffectiveHostFollowsItsProfile(t *testing.T) {
 		t.Fatalf("default host = %q, %v, want %q, %v", got, err, want, wantErr)
 	}
 }
+
+// A preview taken before client.json existed still matches while it is absent, so the first
+// interactive setup writes it.
+func TestConfigUpdateMatchesAPreviewOfAnAbsentConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	none := ""
+	preview := ConfigPreview{Env: env, HostID: &none, TokenFile: env.DefaultTokenFile, InheritedHub: DefaultHubURL}
+	if err := UpdateConfigIfPreviewed(path, FileConfig{Hub: DefaultHubURL, TokenFile: env.DefaultTokenFile, HostID: "desk"}, preview); err != nil {
+		t.Fatal(err)
+	}
+	if host, err := env.Load().EffectiveHost(nil); err != nil || host != "desk" {
+		t.Fatalf("saved host %q (%v), want desk", host, err)
+	}
+}

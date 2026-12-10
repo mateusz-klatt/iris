@@ -223,7 +223,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 
 	// Missing client.json defaults OFF.
 	r := e.Load()
-	if r.SuccessionEnabled() || e.SuccessionEnabled() {
+	if r.SuccessionEnabledContext(context.Background()) || reloadSuccession(e) {
 		t.Fatal("missing client.json enabled session_succession")
 	}
 
@@ -255,7 +255,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		if gotTok, terr := loaded.Token(); terr != nil || gotTok != "tok-secret" {
 			t.Fatalf("bad session_succession (%s) broke Token: (%q, %v)", bad, gotTok, terr)
 		}
-		if loaded.SuccessionEnabled() || e.SuccessionEnabled() {
+		if loaded.SuccessionEnabledContext(context.Background()) || reloadSuccession(e) {
 			t.Fatalf("bad session_succession (%s) enabled succession", bad)
 		}
 	}
@@ -264,7 +264,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`["not-an-object"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("array JSON enabled succession")
 	}
 
@@ -277,7 +277,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		t.Helper()
 		var enabled bool
 		synctest.Test(t, func(*testing.T) {
-			enabled = resolved.SuccessionEnabled()
+			enabled = resolved.SuccessionEnabledContext(context.Background())
 		})
 		return enabled
 	}
@@ -285,7 +285,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		t.Helper()
 		var enabled bool
 		synctest.Test(t, func(*testing.T) {
-			enabled = e.SuccessionEnabled()
+			enabled = reloadSuccession(e)
 		})
 		return enabled
 	}
@@ -324,14 +324,14 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 			},
 		}
 		loaded := mem.Load()
-		if !loaded.SuccessionEnabled() || !mem.SuccessionEnabled() {
+		if !loaded.SuccessionEnabledContext(context.Background()) || !reloadSuccession(mem) {
 			t.Fatal("in-memory session_succession: true disabled a SuccessionEnabled wrapper")
 		}
 		mem.ReadFile = func(string) ([]byte, error) {
 			return []byte(`{"session_succession":false}`), nil
 		}
 		loaded = mem.Load()
-		if loaded.SuccessionEnabled() || mem.SuccessionEnabled() {
+		if loaded.SuccessionEnabledContext(context.Background()) || reloadSuccession(mem) {
 			t.Fatal("in-memory explicit false enabled a SuccessionEnabled wrapper")
 		}
 	})
@@ -339,7 +339,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 
 func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T) {
 	// Empty ConfigFile, nil context, cancelled context, and failed BaseTokenPath all fail OFF.
-	if (Resolved{}).SuccessionEnabled() {
+	if (Resolved{}).SuccessionEnabledContext(context.Background()) {
 		t.Fatal("empty Resolved enabled succession")
 	}
 	//nolint:staticcheck // Deliberately testing nil context defensive fail-OFF handling.
@@ -355,7 +355,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("AppData", "")
-	if emptyHomeEnv.SuccessionEnabled() {
+	if reloadSuccession(emptyHomeEnv) {
 		t.Fatal("empty BaseTokenPath enabled succession")
 	}
 
@@ -386,7 +386,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	go func() {
 		<-entered
 	}()
-	if stalledEnv.SuccessionEnabledContext(ctx) {
+	if (Resolved{ConfigFile: cfgPath, configReadFile: stalledEnv.ReadFile}).SuccessionEnabledContext(ctx) {
 		t.Fatal("stalled config enabled succession")
 	}
 
@@ -398,7 +398,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 			return append([]byte(`{"session_succession":true,"pad":"`), bytes.Repeat([]byte("a"), maxConfigBytes)...), nil
 		},
 	}
-	if oversizedEnv.SuccessionEnabled() {
+	if reloadSuccession(oversizedEnv) {
 		t.Fatal("oversized config enabled succession")
 	}
 
@@ -408,7 +408,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 		t.Fatal(err)
 	}
 	e := EnvConfig{DefaultTokenFile: token, Getenv: func(string) string { return "" }}
-	if e.SuccessionEnabled() || e.Load().SnapshotSuccession() {
+	if reloadSuccession(e) || e.Load().SnapshotSuccession() {
 		t.Fatal("oversized disk file enabled succession")
 	}
 
@@ -422,7 +422,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 			t.Fatal(err)
 		}
 		linked := e.Load()
-		if e.SuccessionEnabled() || linked.SnapshotSuccession() {
+		if reloadSuccession(e) || linked.SnapshotSuccession() {
 			t.Fatal("symlink client.json enabled succession")
 		}
 		if linked.HubURL() != "https://linked.example" {
@@ -450,7 +450,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	configOpen = func(string, configFileID) (*os.File, configFileID, error) {
 		return nil, configFileID{}, os.ErrPermission
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("configOpen error enabled succession")
 	}
 	configOpen = func(p string, expected configFileID) (*os.File, configFileID, error) {
@@ -460,28 +460,28 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 		}
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("Stat error on closed fd enabled succession")
 	}
 	configOpen = func(_ string, expected configFileID) (*os.File, configFileID, error) {
 		f, err := os.Open(dir)
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("directory handle from configOpen enabled succession")
 	}
 	configOpen = func(p string, expected configFileID) (*os.File, configFileID, error) {
 		f, err := os.OpenFile(p, os.O_WRONLY, 0)
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("write-only fd enabled succession")
 	}
 	configOpen = origOpen
 	afterConfigStat = func() {
 		_ = os.WriteFile(cfgPath, append([]byte(`{"session_succession":true,"pad":"`), append(bytes.Repeat([]byte("a"), maxConfigBytes), `"}`...)...), 0o600)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("grown >64KiB file after Stat enabled succession")
 	}
 }
@@ -731,4 +731,13 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	if err := UpdateConfig(dirTarget, FileConfig{Hub: "https://fresh.example"}); !errors.Is(err, errConfigUnreadable) {
 		t.Fatalf("update did not reject a config directory: %v", err)
 	}
+}
+
+// reloadSuccession is what a long-lived process does with the profile it resolved at start: read
+// session_succession again from that client.json within the default budget. The profile is
+// resolved here as if client.json were absent, so a FIFO or stalled reader is met only by the
+// bounded reload under test.
+func reloadSuccession(e EnvConfig) bool {
+	resolved := e.load(func(string) ([]byte, bool, error) { return nil, false, os.ErrNotExist })
+	return resolved.SuccessionEnabledContext(context.Background())
 }
