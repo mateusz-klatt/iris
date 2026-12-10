@@ -124,14 +124,18 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 		connectorRateLimited(w, retry)
 		return store.ConnectorIdentity{}, false
 	}
-	if !h.reserveConnectorAuth(grantID) {
+	// One budget covers both waits: for the grant's turn, then for a hub-wide slot.
+	wait, cancelWait := context.WithTimeout(ctx, connectorAuthWait)
+	defer cancelWait()
+	gate := h.enterConnectorAuthGate(grantID)
+	defer h.leaveConnectorAuthGate(grantID, gate)
+	select {
+	case gate.turn <- struct{}{}:
+		defer func() { <-gate.turn }()
+	case <-wait.Done():
 		connectorRateLimited(w, 1)
 		return store.ConnectorIdentity{}, false
 	}
-	defer h.releaseConnectorAuth(grantID)
-
-	wait, cancelWait := context.WithTimeout(ctx, connectorAuthWait)
-	defer cancelWait()
 	select {
 	case h.mcpAuthSlots <- struct{}{}:
 		defer func() { <-h.mcpAuthSlots }()
@@ -158,22 +162,36 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 	return identity, true
 }
 
-// Reserve per grant before queuing for a hub-wide slot. A token rotation keeps
-// the same grant ID, so a replacement bearer shares this limit.
-func (h *Hub) reserveConnectorAuth(grantID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, active := h.mcpAuthenticating[grantID]; active {
-		return false
-	}
-	h.mcpAuthenticating[grantID] = struct{}{}
-	return true
+// connectorAuthGate gives one request of a grant at a time the right to queue for a
+// hub-wide authentication slot, so a flooding grant holds at most one of them. claude.ai
+// and ChatGPT send tool calls in parallel, so a second request waits for its turn within
+// the same budget rather than failing at once. A token rotation keeps the same grant ID,
+// so a replacement bearer shares the gate.
+type connectorAuthGate struct {
+	turn  chan struct{}
+	users int // requests holding or waiting for the turn; guarded by Hub.mu
 }
 
-func (h *Hub) releaseConnectorAuth(grantID string) {
+func (h *Hub) enterConnectorAuthGate(grantID string) *connectorAuthGate {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.mcpAuthenticating, grantID)
+	gate := h.mcpAuthenticating[grantID]
+	if gate == nil {
+		gate = &connectorAuthGate{turn: make(chan struct{}, 1)}
+		h.mcpAuthenticating[grantID] = gate
+	}
+	gate.users++
+	return gate
+}
+
+// leaveConnectorAuthGate forgets the gate once no request holds or waits for it, so
+// idle grants keep no state.
+func (h *Hub) leaveConnectorAuthGate(grantID string, gate *connectorAuthGate) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if gate.users--; gate.users == 0 {
+		delete(h.mcpAuthenticating, grantID)
+	}
 }
 
 const (

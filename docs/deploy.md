@@ -801,7 +801,8 @@ Discovery routes are registered only when enabled, so `/.well-known` behaves lik
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.
 Connector logging uses fixed route labels and samples refusals once per minute after the Host
-check. The hub caps buffered MCP responses at four concurrent writes and applies a write deadline
+check. A sampled refusal line ends with `suppressed=N`, the refusals left out since the previous
+one, so a flood shows in the log without filling it. The hub caps buffered MCP responses at four concurrent writes and applies a write deadline
 to them. The startup and hourly retention sweeps prune connector history in batches of 256 rows
 per table.
 The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at

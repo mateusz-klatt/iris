@@ -36,13 +36,10 @@ func (h *Hub) EnableConnectors() error {
 	if h.publicURL == nil {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
-	if h.connectors {
-		return nil
-	}
 	h.connectors = true
 	h.mcpAuthSlots = make(chan struct{}, 2)
 	h.mcpResponsesByGrant = make(map[string]int)
-	h.mcpAuthenticating = make(map[string]struct{})
+	h.mcpAuthenticating = make(map[string]*connectorAuthGate)
 	h.mcpToolCounts = make(map[string]int)
 	h.mcpEndpoint = h.connectorMCPHandler()
 	h.connectorOAuthRoutes()
@@ -91,16 +88,20 @@ func connectorRouteLabel(path string) string {
 }
 
 // sampleConnectorRefusal allows one access line per minute across all refused
-// connector requests, including MCP refusals that precede quota checks.
-func (h *Hub) sampleConnectorRefusal() bool {
+// connector requests, including MCP refusals that precede quota checks. A sampled
+// line carries the number of refusals left out since the previous one, so a flood
+// stays visible while the log stays bounded.
+func (h *Hub) sampleConnectorRefusal() (suppressed int, sampled bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
 	if now.Before(h.connectorRefusalLogUntil) {
-		return false
+		h.connectorRefusalsDropped++
+		return 0, false
 	}
 	h.connectorRefusalLogUntil = now.Add(time.Minute)
-	return true
+	suppressed, h.connectorRefusalsDropped = h.connectorRefusalsDropped, 0
+	return suppressed, true
 }
 
 func (h *Hub) connectorIssuer() string { return "https://" + h.publicURL.Host + connectorResourcePath }

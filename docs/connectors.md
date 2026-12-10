@@ -85,7 +85,7 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes. A grant can refresh immediately the first time and
-  once every ten minutes after that. Follow `Retry-After` if the hub returns `429`.
+  once every five minutes after that. Follow `Retry-After` if the hub returns `429`.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
 - Revoke a connection with `iris connector client remove` or by disabling the account. Removing

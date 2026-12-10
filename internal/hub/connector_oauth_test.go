@@ -201,9 +201,6 @@ func TestDisabledConnectorDiscoveryRootMatchesUnknownPath(t *testing.T) {
 
 func TestConnectorDiscovery(t *testing.T) {
 	h, _ := connectorSetup(t)
-	if err := h.EnableConnectors(); err != nil {
-		t.Fatal("enabling configured discovery twice failed", err)
-	}
 	resource := map[string]any{
 		"resource": connectorIssuer, "authorization_servers": []any{connectorIssuer}, "resource_name": "Iris",
 		"scopes_supported": []any{"iris.read", "offline_access"}, "bearer_methods_supported": []any{"header"},
@@ -394,6 +391,9 @@ func TestConnectorAccessLogOmitsQueriesAndCredentials(t *testing.T) {
 			t.Fatalf("%s %s returned %d, want %d", tc.method, tc.route, w.Code, tc.status)
 		}
 		want := fmt.Sprintf("connector access: method=%q route=%q status=%d\n", tc.method, tc.route, tc.status)
+		if tc.status >= http.StatusBadRequest {
+			want = fmt.Sprintf("connector access: method=%q route=%q status=%d suppressed=0\n", tc.method, tc.route, tc.status)
+		}
 		if logs.String() != want {
 			t.Errorf("%s %s did not emit one route-labeled log with status %d", tc.method, tc.route, tc.status)
 		}
@@ -431,15 +431,19 @@ func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
 		r := httptest.NewRequest("GET", "http://wrong.example"+discovery, nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("wrong Host returned %d, want 401", w.Code)
+		// The Host refusal uses the RFC 6749 5.2 shape like every other connector refusal.
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Content-Type") != "application/json" ||
+			!reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
+			t.Fatalf("wrong Host returned %d %q, want a 401 OAuth refusal", w.Code, w.Body.String())
 		}
 	}
 	if logs.Len() != 0 {
 		t.Error("requests refused by the Host check wrote to the log")
 	}
 	logs.Reset()
-	for range 2 {
+	// Each window logs its first refusal with the count left out since the previous line:
+	// none before the first window, then the 47 refusals after the first window's sample.
+	for window, suppressed := range []int{0, 47} {
 		if w := connectorCall(h, "GET", discovery, "", nil); w.Code != http.StatusOK {
 			t.Fatalf("discovery got %d, want 200", w.Code)
 		}
@@ -451,8 +455,10 @@ func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
 				t.Fatalf("MCP request %d with a refused method got %d, want 405", i, w.Code)
 			}
 		}
-		if strings.Count(logs.String(), "\n") != 2 || !strings.Contains(logs.String(), "status=200\n") || !strings.Contains(logs.String(), "status=429\n") {
-			t.Error("the access log did not record one success and one sampled refusal per window")
+		want := fmt.Sprintf("connector access: method=\"GET\" route=\"protected_resource\" status=200\n"+
+			"connector access: method=\"GET\" route=\"protected_resource\" status=429 suppressed=%d\n", suppressed)
+		if logs.String() != want {
+			t.Errorf("window %d logged %q, want one success and one sampled refusal carrying suppressed=%d", window, logs.String(), suppressed)
 		}
 		logs.Reset()
 		now = now.Add(time.Minute)
@@ -475,7 +481,7 @@ func TestConnectorFloodBoundsAccessLogVolume(t *testing.T) {
 	if got := connectorCall(h, strings.Repeat("SYNTHETIC", 32), path, "", nil).Code; got != 404 {
 		t.Fatalf("unknown route status %d", got)
 	}
-	if got := logs.String(); got != "connector access: method=\"other\" route=\"unknown\" status=404\n" {
+	if got := logs.String(); got != "connector access: method=\"other\" route=\"unknown\" status=404 suppressed=0\n" {
 		t.Error("unknown path did not get a fixed-size route label")
 	}
 	logs.Reset()
@@ -489,7 +495,7 @@ func TestConnectorFloodBoundsAccessLogVolume(t *testing.T) {
 			t.Fatalf("allowed Host request %d returned %d, want %d", i, got, want)
 		}
 	}
-	const want = "connector access: method=\"POST\" route=\"mcp\" status=200\nconnector access: method=\"POST\" route=\"mcp\" status=429\n"
+	const want = "connector access: method=\"POST\" route=\"mcp\" status=200\nconnector access: method=\"POST\" route=\"mcp\" status=429 suppressed=0\n"
 	if logs.String() != want {
 		t.Error("allowed Host flood did not log one success and one sampled 429 with fixed route labels")
 	}

@@ -45,9 +45,11 @@ restricted further by the grant's scopes.
   Startup indexes tokens for enabled operators and members. Disabling an account or removing
   its console role revokes its grants and removes them from the index. The index identifies the
   grant's rate window before authentication. An exhausted window costs no slot or SQLite read.
-  One request per grant
-  can wait up to 200 ms, or until its context ends, for one of two read-only lookups with a
-  one-second deadline. Another concurrent authentication for that grant receives `429`.
+  Requests for one grant
+  take turns, so one grant queues for at most one of two read-only lookups with a one-second
+  deadline. claude.ai and ChatGPT send tool calls in parallel, so a request waits for its
+  grant's turn and then for a lookup within one budget of 200 ms, or until its context ends.
+  When the budget runs out it receives `429`.
   SQLite rechecks every admitted request. Each grant admits at most two concurrent tool calls.
   Four hub-wide response slots each cover dispatch and writing a buffered response. One grant
   can occupy at most three. The write
@@ -136,7 +138,13 @@ The hub is both the authorization server and the protected resource.
 
   A grant holds one usable access token at a time. A refresh immediately replaces it and
   keeps the previous digest for revocation only, until its original expiry. The first refresh is
-  available immediately. Further rotations for the same grant are at least ten minutes apart.
+  available immediately. Further rotations for the same grant are at least five minutes apart,
+  a third of the access lifetime, so a client that refreshes ahead of expiry is not refused.
+  An early rotation gets `429 temporarily_unavailable` with `Retry-After`. RFC 6749 5.2 has no
+  code for it, but the refused refresh token stays unspent and the access token stays valid, so
+  the grant survives. The codes 5.2 does define would each tell the client the grant or request
+  is bad. The interval bounds a grant's history to 25,920 spent refresh tokens over a 90-day
+  chain and three superseded access digests.
   Reuse detection runs before the interval check. Rotation cannot
   tell a thief from the client itself. A client that loses a refresh
   response and retries with the same token reuses a spent token, and that revokes the grant,
@@ -147,7 +155,9 @@ The hub is both the authorization server and the protected resource.
   minutes. Another client's authorization code or refresh token gets the same `invalid_grant`
   response as an unknown one. Lists and counts select grants that still have a live credential.
   Retention runs at startup and hourly, pruning up to 256 expired rows per connector table and
-  up to 256 grants whose credentials are gone. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
+  up to 256 grants whose credentials are gone. A grant rotating at the floor adds 12 access
+  digests an hour, so one sweep keeps pace with 21 such grants. Expired rows the sweep has not
+  reached yet are never accepted, because every lookup compares expiry. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
@@ -164,7 +174,8 @@ The hub is both the authorization server and the protected resource.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
   `Referrer-Policy: no-referrer`. After the Host check, the hub logs a fixed method and route label and
   HTTP status or `panic`. It logs at most one HTTP error response per minute across connector
-  routes. The access line excludes request paths, query strings, headers and bodies. A path with control
+  routes, and that line carries `suppressed=N`, the error responses left out since the previous
+  one. The access line excludes request paths, query strings, headers and bodies. A path with control
   characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
   before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749

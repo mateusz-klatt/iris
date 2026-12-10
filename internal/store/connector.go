@@ -30,8 +30,11 @@ const (
 	ConnectorCodeLifetime    = 2 * time.Minute
 	ConnectorRequestLifetime = 5 * time.Minute
 	ConnectorRefreshLifetime = 90 * 24 * time.Hour
-	// ConnectorRefreshInterval bounds the number of spent tokens a grant can retain.
-	ConnectorRefreshInterval = 10 * time.Minute
+	// ConnectorRefreshInterval bounds the number of spent tokens a grant can retain: at most
+	// 25,920 spent refresh tokens over a 90-day chain, and at most three superseded access
+	// digests, because each lives 15 minutes. It is a third of the access lifetime, so a client
+	// that refreshes ahead of expiry is not refused.
+	ConnectorRefreshInterval = 5 * time.Minute
 	// MaxConnectorRedirects bounds one client's registered redirect URIs.
 	MaxConnectorRedirects = 8
 	// ConnectorResourcePath identifies the issuer and protected resource on the public origin.

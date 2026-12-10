@@ -759,14 +759,22 @@ func TestConnectorMCPAuthFloodLeavesASlotForAnotherGrant(t *testing.T) {
 		t.Error("one grant acquired a second authentication slot")
 	case status := <-done:
 		if status != http.StatusTooManyRequests {
-			t.Errorf("concurrent request got %d, want 429", status)
+			t.Errorf("concurrent request got %d, want 429 once its wait expired", status)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("concurrent request neither reached authentication nor was refused")
 	}
-	for range 12 {
-		if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access)); w.Code != http.StatusTooManyRequests {
-			t.Fatalf("busy grant got %d, want 429", w.Code)
+	// A flood waits out its budget on the grant's turn and never queues for a second slot.
+	busy := make(chan int, 12)
+	for range cap(busy) {
+		requests.Go(func() { busy <- connectorCall(h, "POST", "/mcp", list, mcpHeader(access)).Code })
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(other)); w.Code != http.StatusOK {
+		t.Errorf("separate grant got %d, want 200 while the first grant floods", w.Code)
+	}
+	for range cap(busy) {
+		if code := <-busy; code != http.StatusTooManyRequests {
+			t.Fatalf("busy grant got %d, want 429", code)
 		}
 	}
 	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(other)); w.Code != http.StatusOK {
@@ -782,6 +790,105 @@ func TestConnectorMCPAuthFloodLeavesASlotForAnotherGrant(t *testing.T) {
 	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(rotated)); w.Code != http.StatusTooManyRequests {
 		t.Errorf("rotated bearer bypassed its grant's busy slot, status %d", w.Code)
 	}
+}
+
+// connectorAuthUsers counts the requests holding or waiting for a grant's authentication turn.
+func connectorAuthUsers(h *Hub) (grants, users int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, gate := range h.mcpAuthenticating {
+		users += gate.users
+	}
+	return len(h.mcpAuthenticating), users
+}
+
+func waitForConnectorAuthUsers(t *testing.T, h *Hub, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if _, users := connectorAuthUsers(h); users == want {
+			return
+		}
+	}
+	t.Fatalf("authentication never had %d requests at the grant's gate", want)
+}
+
+// startPausedConnectorAuth starts a request that holds its grant's turn and a hub-wide slot
+// inside the SQLite check until release closes.
+func startPausedConnectorAuth(t *testing.T, h *Hub, token string, release chan struct{}) <-chan int {
+	t.Helper()
+	pause := &connectorAuthPause{Context: t.Context(), entered: make(chan struct{}), release: release}
+	done := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(mcpRequest("tools/list", 1, nil))).WithContext(pause)
+		r.Header = mcpHeader(token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		done <- w.Code
+	}()
+	select {
+	case <-pause.entered:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("the first request never held an authentication slot")
+	}
+	return done
+}
+
+func TestConnectorMCPParallelCallsOnOneGrantBothSucceed(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	release := make(chan struct{})
+	first := startPausedConnectorAuth(t, h, access, release)
+	second := make(chan int, 1)
+	go func() {
+		second <- connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 2, nil), mcpHeader(access)).Code
+	}()
+	waitForConnectorAuthUsers(t, h, 2)
+	close(release)
+	for name, done := range map[string]<-chan int{"first": first, "second": second} {
+		if code := <-done; code != http.StatusOK {
+			t.Errorf("%s of two parallel calls on one grant got %d, want 200", name, code)
+		}
+	}
+	if grants, users := connectorAuthUsers(h); grants != 0 || users != 0 {
+		t.Errorf("finished calls left %d gates with %d users", grants, users)
+	}
+}
+
+func TestConnectorMCPCancelledGrantWaiterReleasesCleanly(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	release := make(chan struct{})
+	first := startPausedConnectorAuth(t, h, access, release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	before := h.store.TransactionCount()
+	second := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(mcpRequest("tools/list", 2, nil))).WithContext(ctx)
+		r.Header = mcpHeader(access)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		second <- w.Code
+	}()
+	waitForConnectorAuthUsers(t, h, 2)
+	cancel()
+	if code := <-second; code != http.StatusTooManyRequests {
+		t.Errorf("cancelled waiter got %d, want 429", code)
+	}
+	if grants, users := connectorAuthUsers(h); grants != 1 || users != 1 || len(h.mcpAuthSlots) != 1 || h.store.TransactionCount() != before {
+		t.Errorf("cancelled waiter left %d gates with %d users and %d slots, or reached SQLite", grants, users, len(h.mcpAuthSlots))
+	}
+	close(release)
+	if code := <-first; code != http.StatusOK {
+		t.Errorf("the request holding the turn got %d, want 200", code)
+	}
+	if grants, users := connectorAuthUsers(h); grants != 0 || users != 0 || len(h.mcpAuthSlots) != 0 {
+		t.Errorf("finished requests left %d gates with %d users and %d slots", grants, users, len(h.mcpAuthSlots))
+	}
+	mcpResult(t, h, "/mcp", access, "tools/list", nil)
 }
 
 func TestConnectorMCPAdmissionTracksRestartRotationAndRevocation(t *testing.T) {

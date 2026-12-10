@@ -58,12 +58,13 @@ type Hub struct {
 	publicURL                *url.URL
 	connectors               bool
 	connectorRefusalLogUntil time.Time
+	connectorRefusalsDropped int
 	mcpEndpoint              http.Handler
 	mcpDeadline              time.Duration
 	mcpAuthSlots             chan struct{}
 	mcpResponses             int
 	mcpResponsesByGrant      map[string]int
-	mcpAuthenticating        map[string]struct{}
+	mcpAuthenticating        map[string]*connectorAuthGate
 	mcpToolCounts            map[string]int
 	monitors                 map[string]bool
 	ui                       http.Handler
@@ -139,7 +140,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.hosts[host] {
 		const reason = "Host is not allowed"
 		if connector {
-			writeError(w, &store.Error{Code: "unauthorized", Message: reason})
+			writeOAuthRefusal(w, &store.Error{Code: "unauthorized", Message: reason})
 		} else {
 			h.reject(w, r, reason)
 		}
@@ -159,8 +160,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.logger().Printf("connector access: method=%q route=%q status=panic", method, route)
 				panic(cause) // net/http still owns connection teardown
 			}
-			if response.status < http.StatusBadRequest || h.sampleConnectorRefusal() {
+			if response.status < http.StatusBadRequest {
 				h.logger().Printf("connector access: method=%q route=%q status=%d", method, route, response.status)
+			} else if suppressed, sampled := h.sampleConnectorRefusal(); sampled {
+				h.logger().Printf("connector access: method=%q route=%q status=%d suppressed=%d", method, route, response.status, suppressed)
 			}
 		}()
 	}

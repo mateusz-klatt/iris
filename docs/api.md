@@ -1540,12 +1540,15 @@ authentication and use a separate OAuth rate window. Their responses
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
 with a control character gets `400 invalid_request` before routing. After the Host check,
 connector access lines record a fixed method and route label with the HTTP status or `panic`.
-The hub samples HTTP error responses once per minute across connector routes. The lines omit
+The hub samples HTTP error responses once per minute across connector routes. A sampled line ends
+with `suppressed=N`, the number of error responses left out since the previous sampled line. A Host
+refusal comes before the access log and is neither logged nor counted. The lines omit
 request paths, query strings, headers and bodies.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
-these paths: an exhausted rate window is `429 temporarily_unavailable` with `Retry-After`, and an
-oversized or unreadable body is `413` or `400` with `invalid_request`.
+these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
+`429 temporarily_unavailable` with `Retry-After`, and an oversized or unreadable body is `413` or
+`400` with `invalid_request`.
 
 ### Discovery
 
@@ -1647,7 +1650,8 @@ an optional narrower `scope`. A missing parameter is `invalid_request` and anoth
 resource must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
 Foreign and unknown codes and refresh tokens receive the same `invalid_grant` body. The first
 refresh can happen immediately. Each grant receives `429 temporarily_unavailable` with
-`Retry-After` if it attempts another rotation within ten minutes. Presenting an unexpired spent
+`Retry-After` if it attempts another rotation within five minutes. That refusal leaves the refresh
+token unspent and the access token valid, so the client can retry later. Presenting an unexpired spent
 refresh token still triggers grant revocation.
 
 The revocation endpoint (RFC 7009) takes `token`, an access or refresh token, and ignores
@@ -1682,8 +1686,10 @@ Authentication skips the machine token path. The hub checks the token's shape an
 index of committed digests before reading SQLite. Missing, malformed, expired and unknown
 bearers and bearers for another resource use the OAuth `--address-rate` window without a
 database lookup. The index supplies a candidate's own `--token-rate` window. An over-quota
-candidate never takes a lookup slot. One candidate per grant can wait up to 200 ms within
-the request's deadline for one of two read-only SQLite lookups, each with a one-second deadline.
+candidate never takes a lookup slot. Requests for one grant take turns: one at a time queues for
+one of two read-only SQLite lookups, each with a one-second deadline. A request waits up to 200 ms
+within the request's deadline for both its grant's turn and a lookup slot, so parallel tool calls
+on one grant wait for each other instead of failing.
 An exhausted window or slot wait returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
