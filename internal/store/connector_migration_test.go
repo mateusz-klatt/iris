@@ -160,6 +160,52 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 	}
 }
 
+// Each time that a retained row proves has passed counts towards the floor the upgrade starts
+// from, so a clock set back during the upgrade revives nothing that had expired by then.
+func TestConnectorExpiryFloorUpgradeStartsFromRetainedCredentials(t *testing.T) {
+	const access, request = int64(ConnectorAccessLifetime / time.Millisecond), int64(ConnectorRequestLifetime / time.Millisecond)
+	for name, tc := range map[string]struct {
+		sql      string
+		lifetime int64
+	}{
+		"grant approved":      {"UPDATE ConnectorGrant SET created_ms=?", 0},
+		"access issued":       {"UPDATE ConnectorGrant SET access_expires_ms=?", access},
+		"access replaced":     {"INSERT INTO ConnectorAccessHistory(digest,grant_id,expires_ms) SELECT randomblob(32),id,? FROM ConnectorGrant", access},
+		"code issued":         {"UPDATE ConnectorCode SET created_ms=?1,expires_ms=?1+1", 0},
+		"code redeemed":       {"UPDATE ConnectorCode SET used_ms=?", 0},
+		"refresh issued":      {"UPDATE ConnectorRefresh SET created_ms=?", 0},
+		"refresh spent":       {"UPDATE ConnectorRefresh SET spent_ms=?", 0},
+		"request decided":     {"UPDATE ConnectorRequestUsed SET expires_ms=?", request},
+		"nothing more recent": {"", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConnectorFixture(t)
+			f.tokens(t, "iris.read offline_access", 1)
+			want := f.clock.Now().UnixMilli()
+			if tc.sql != "" {
+				want += time.Hour.Milliseconds()
+				if _, err := f.s.db.Exec(tc.sql, want+tc.lifetime); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;`); err != nil {
+				t.Fatal(err)
+			}
+			f.rollBack(t, time.Minute)
+			var floor int64
+			if err := f.s.db.QueryRow("SELECT floor_ms FROM ConnectorRequestExpiry").Scan(&floor); err != nil || floor != want {
+				t.Fatalf("the upgrade set the floor to %d, want %d: %v", floor, want, err)
+			}
+			if now := f.s.connectorNow(); now < want {
+				t.Fatalf("the connector clock resumed at %d, before %d", now, want)
+			}
+		})
+	}
+}
+
 func TestConnectorExpiryFloorUpgradePreservesGrants(t *testing.T) {
 	f := newConnectorFixture(t)
 	issued := f.tokens(t, "iris.read offline_access", 1)

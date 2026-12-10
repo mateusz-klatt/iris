@@ -393,6 +393,26 @@ func (f *connectorFixture) rollBack(t *testing.T, d time.Duration) {
 	f.s = reopened
 }
 
+// Signing a request writes nothing, so only the start that signed it can vouch for its expiry.
+func TestUndecidedConnectorRequestEndsWithTheHubThatSignedIt(t *testing.T) {
+	f := newConnectorFixture(t)
+	// The last connector write, if any, is long past when the link is signed.
+	f.clock.advance(time.Hour)
+	request := f.request(t, ConnectorScopeRead, 1)
+	f.clock.advance(2 * ConnectorRequestLifetime)
+	f.rollBack(t, 3*ConnectorRequestLifetime)
+	person := issueTestSession(t, f.s, f.account, 2)
+	_, err := f.s.ConnectorConsentRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	_, err = f.s.DenyConnectorRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	_, err = f.s.ApproveConnectorRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	if _, err = f.s.ApproveConnectorRequest(t.Context(), connectorTestResource, person, f.request(t, ConnectorScopeRead, 2)); err != nil {
+		t.Fatal("a request signed after the restart did not work", err)
+	}
+}
+
 func TestExpiredConnectorAccessStaysDeadAfterClockRollback(t *testing.T) {
 	f := newConnectorFixture(t)
 	issued := f.tokens(t, "iris.read offline_access", 1)
@@ -1350,8 +1370,8 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 	}
 }
 
-// Every start keeps the request signing key, and a restore replaces it, so a request signed
-// before the backup cannot be decided on the copy, even after the nonces were forgotten.
+// Every start keeps the request signing key and ends the undecided requests of the last one. A
+// restore replaces the key, so nothing signed before the backup can be decided on the copy.
 func TestTheRequestSigningKeyOutlivesRestartsButNotARestore(t *testing.T) {
 	f := newConnectorFixture(t)
 	key := func(s *Store) []byte {
@@ -1375,9 +1395,8 @@ func TestTheRequestSigningKeyOutlivesRestartsButNotARestore(t *testing.T) {
 	if !slices.Equal(key(reopened), first) {
 		t.Fatal("a restart replaced the key")
 	}
-	if _, err = reopened.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, request); err != nil {
-		t.Fatal("a restart refused a pending request", err)
-	}
+	_, err = reopened.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, request)
+	consoleError(t, err, "not_found")
 	if err = reopened.Close(); err != nil {
 		t.Fatal(err)
 	}

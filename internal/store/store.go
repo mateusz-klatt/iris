@@ -203,6 +203,9 @@ type Store struct {
 	// transaction, and at most connectorSweepBatches of them in one retention run.
 	connectorSweepBatch   int
 	connectorSweepBatches int
+	// connectorBoot is random for each start. A signed authorization request carries it, so a
+	// restart ends every undecided request.
+	connectorBoot [16]byte
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
 	// onto readWG. Close waits out the reads it cancelled before it closes either
 	// pool or releases the database lock: sql.DB.Close does not wait for a Conn
@@ -397,6 +400,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s.connectorWriters = make(map[string]int)
 	s.connectorSweepBatch, s.connectorSweepBatches = connectorSweepBatch, connectorSweepBatches
 	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
+	_, _ = rand.Read(s.connectorBoot[:])
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err

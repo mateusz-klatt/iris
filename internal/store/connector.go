@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -589,7 +590,9 @@ func (s *Store) CheckConnectorRedirect(ctx context.Context, clientID, redirectUR
 }
 
 // connectorRequest is an authorization request as the hub signed it. Its JSON names are short
-// because the signed value travels in a URL.
+// because the signed value travels in a URL. Boot is the hub start that signed it. Signing
+// writes nothing, so the persisted clock floor can be far behind ExpiresMS, and a restart with
+// the wall clock set back could not otherwise tell that the request has expired.
 type connectorRequest struct {
 	ClientID    string `json:"c"`
 	RedirectURI string `json:"r"`
@@ -599,6 +602,7 @@ type connectorRequest struct {
 	State       string `json:"t"`
 	ExpiresMS   int64  `json:"e"`
 	Nonce       []byte `json:"n"`
+	Boot        []byte `json:"b"`
 }
 
 // connectorRequestMAC authenticates a request's JSON under the hub's key. The label keeps the
@@ -653,6 +657,7 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 		payload, _ := json.Marshal(connectorRequest{
 			ClientID: client.ID, RedirectURI: in.RedirectURI, Challenge: in.CodeChallenge, Scopes: scopes, Resource: in.Resource,
 			State: in.State, ExpiresMS: t.connectorNow() + ConnectorRequestLifetime.Milliseconds(), Nonce: nonce,
+			Boot: t.s.connectorBoot[:],
 		})
 		value = base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
 		return nil
@@ -674,7 +679,8 @@ func (t *transaction) connectorPerson(p Principal) (ConsoleAccount, error) {
 }
 
 // connectorRequest verifies a signed request in constant time and returns it with its client.
-// A value that is malformed, signed under another key, expired or already decided is unknown.
+// A value that is malformed, signed under another key or before the last restart, expired or
+// already decided is unknown.
 // The client and its redirect URI are looked up again, so removing a client or a redirect URI
 // refuses its requests at once.
 func (t *transaction) connectorRequest(value, resource string) (connectorRequest, ConnectorClient, error) {
@@ -686,7 +692,7 @@ func (t *transaction) connectorRequest(value, resource string) (connectorRequest
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(value)
 	body := len(raw) - sha256.Size
 	if decodeErr != nil || len(value) > maxConnectorRequest || body < 0 || !hmac.Equal(raw[body:], connectorRequestMAC(key, raw[:body])) ||
-		json.Unmarshal(raw[:body], &r) != nil || r.ExpiresMS <= max(t.connectorNow(), floor) || r.Resource != resource {
+		json.Unmarshal(raw[:body], &r) != nil || !bytes.Equal(r.Boot, t.s.connectorBoot[:]) || r.ExpiresMS <= max(t.connectorNow(), floor) || r.Resource != resource {
 		return r, ConnectorClient{}, fail("not_found", "unknown or expired connector request")
 	}
 	var used bool
