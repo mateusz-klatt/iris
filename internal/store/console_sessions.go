@@ -156,6 +156,11 @@ func (t *transaction) changeConsolePassword(accountID, hash string, recoverOpera
 	if _, err := t.exec("DELETE FROM ConsoleSession WHERE account_id=?", accountID); err != nil {
 		return err
 	}
+	// A new password ends what the old one approved: whoever held the account may have
+	// approved a connector, and that grant would outlive the sessions (ADR 045).
+	if err := t.revokeConnectorGrants("account_id=?", accountID); err != nil {
+		return err
+	}
 	t.notify = true
 	return nil
 }

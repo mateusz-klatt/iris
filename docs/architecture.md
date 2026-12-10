@@ -1366,6 +1366,36 @@ Activation clears named `ConsoleSession` rows. Restoring a database can revive
 named credentials, grants and sessions. An older binary can restore earlier
 browser authority and must remain behind the rollback filter.
 
+[ADR 045](adr/045-remote-mcp-connector.md) adds a fourth principal kind, `connector`, for a
+remote MCP connector in claude.ai or ChatGPT. Such a connector is a person, not an agent. Its
+opaque access token resolves to a grant and the grant to the console account that approved it.
+That resolution runs in the operation's own transaction on every call. An expired token, a
+revoked grant, and a disabled account or one without a console role are all `unauthorized`.
+The console operation matrix then applies with the account's own role and repository grants. The
+grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`, `ui_thread` and
+`ui_message_search`, `iris.send` adds `ui_messages`, and every other operation is
+`insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
+signed-in console session approves or denies a request, and no bearer can. A connector token cannot
+do this either. The owner registers confidential clients. Their secrets are Argon2id records,
+verified outside the store lock and rechecked in the token transaction. Codes, access tokens,
+refresh tokens and pending requests are stored only as SHA-256 digests. A code and each refresh
+token are single use. A refresh token's successor never outlives it. Reusing either one revokes
+the grant, and so does a retry with a refresh token whose response was lost. A refused code
+exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
+nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
+is simply unknown. A grant left with no live credential is deleted the next time a connector
+operation writes, so counts show only grants that can still act. Disabling an account, changing
+its password and an owner recovery revoke its grants in the transaction that ends its sessions.
+An owner console activation revokes every grant, and removing a client revokes its grants. A
+client's pending requests are bounded: a request over the bound is refused and never displaces
+a pending one. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+actions without credential material. A restored
+database cannot know which grants were revoked after its backup. So the first start that consumes
+a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
+refresh token and pending request. The registered clients remain. A copy started without a
+marker keeps its grants, and restore-check warns about them. Scopes limit what the hub returns.
+They cannot limit what the assistant's model does with that data afterwards.
+
 The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
 hold an independently revocable credential for audit and rate attribution, **not** cross-host
 isolation—the hub does not bind a bearer token's name to `Request.Host` or `Execution.host_id` on
@@ -2013,6 +2043,10 @@ On `modernc.org/sqlite`, with real concurrency:
 - Expired, released, wrong-owner and old-epoch fence tokens fail. A lost lease cannot renew.
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
+- A connector token acts only as its approving console account, rechecked on each call. Its
+  scopes narrow the console matrix. Reusing a code or a spent refresh token revokes the grant.
+  Disabling the account, changing its password, an owner recovery or activation, and consuming
+  a restore marker each leave no connector grant of it usable (ADR 045).
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

@@ -19,6 +19,9 @@ const (
 	ConsolePrincipal PrincipalKind = "console"
 	OwnerPrincipal   PrincipalKind = "owner"
 	HostPrincipal    PrincipalKind = "host"
+	// ConnectorPrincipal is a remote MCP connector's access token (ADR 045). It acts as
+	// the console account that approved it, within its grant's scopes.
+	ConnectorPrincipal PrincipalKind = "connector"
 )
 
 type authorizationKey struct{}
@@ -45,6 +48,9 @@ func (t *transaction) authorize(p Principal, operation string, r Request) error 
 	if p.Kind == OwnerPrincipal || p.Kind == HostPrincipal {
 		return t.authorizeMachine(p, operation, r)
 	}
+	if p.Kind == ConnectorPrincipal {
+		return t.authorizeConnector(p, operation, r)
+	}
 	if p.Kind != ConsolePrincipal || len(p.SessionDigest) != 32 || len(p.CredentialDigest) != 0 {
 		return fail("unauthorized", "console session required")
 	}
@@ -52,7 +58,12 @@ func (t *transaction) authorize(p Principal, operation string, r Request) error 
 	if err != nil {
 		return err
 	}
-	a := session.Account
+	return t.authorizeConsoleAccount(session.Account, operation, r)
+}
+
+// authorizeConsoleAccount applies the console operation matrix to an account that a session
+// or a connector grant resolved in this transaction.
+func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string, r Request) error {
 	t.console = &a
 	switch operation {
 	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_events", "ui_messages", "ui_profile":

@@ -90,9 +90,30 @@ The hub is both the authorization server and the protected resource.
   | Authorization code | 2 minutes | single use |
   | Pending request | 5 minutes | — |
   | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
+
+  A grant holds one access token at a time: a refresh replaces it, so the previous one stops
+  at once. Rotation cannot tell a thief from the client itself. A client that loses a refresh
+  response and retries with the same token reuses a spent token, and that revokes the grant,
+  so the person must approve the connector again. A refused code exchange revokes its grant,
+  because the code is then spent and the grant has nothing else. A code or refresh token is
+  unknown once it has expired, so replaying an expired code returns `invalid_grant` and
+  revokes nothing. RFC 6749 makes revocation on code reuse a SHOULD, and a code lives two
+  minutes. A grant left without a live access token, refresh token or unused code is deleted
+  the next time a connector operation writes, so lists and counts show only grants that can
+  still act. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
+  actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
+  `connector_token_revoke`). The record names only the action, never a credential.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
-  operator can see and revoke an account's grants in the console, and disabling the account
-  revokes them all.
+  operator can see and revoke an account's grants in the console. These revoke all of an
+  account's grants in the same transaction that ends its console sessions:
+  - disabling the account;
+  - changing its password;
+  - an owner recovery.
+
+  An owner console activation revokes every grant. Grants are deleted rather than bound to
+  the account's `auth_version`. Deletion leaves no grant row that a later check would have to
+  reject. A role change or a changed repository grant keeps the grant, because every call
+  rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
   `Referrer-Policy: no-referrer`. Query strings on these paths are never logged, and a path
   with control characters is refused before routing.
@@ -102,7 +123,13 @@ The hub is both the authorization server and the protected resource.
 1. `GET /mcp/authorize` checks the client and the exact redirect URI first. If either is
    wrong, it returns `400` and never redirects.
 2. Every other error redirects to the callback with `error`, `state` and `iss`.
-3. A valid request is stored as pending. The hub then redirects to the console at
+3. A valid request is stored as pending. Each client holds at most 32 pending requests.
+   Expired ones are purged first. A request over the bound is refused with
+   `temporarily_unavailable` and never displaces a pending one, so a flood cannot push out
+   the request a person is approving. The bound cannot stop a flood from blocking new
+   authorizations for that client for up to five minutes, the lifetime of a pending request.
+   Slice 2 adds a per-source rate limit on `/mcp/authorize` to narrow that. The hub then
+   redirects to the console at
    `/#/connect?request=<opaque>`. The value travels in the fragment, so it never reaches a
    server log.
 4. The console shows its normal login if needed, then a consent screen: the client name,
@@ -121,8 +148,11 @@ A new migration adds these tables, all keyed by digest:
 - `ConnectorCode`
 - `ConnectorRefresh`
 
-Restore checks treat them as credentials (D13). A restored database revokes grants issued
-after the backup point, the same way it handles console sessions.
+Restore checks treat them as credentials (D13). A restored database cannot know which
+grants were revoked after its backup. So the first start that consumes a restore marker, and
+`mark-restored --require-host-tokens`, forget every grant, code, refresh token and pending
+request. The registered clients remain, and each person approves their connectors again. A
+copy started without a marker keeps its grants, and restore-check warns about them.
 
 ## What this cannot do
 

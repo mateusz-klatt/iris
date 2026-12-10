@@ -135,6 +135,9 @@ var agentPresenceSchema string
 //go:embed migrations/037.sql
 var visibleMailSchema string
 
+//go:embed migrations/038.sql
+var connectorSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -417,6 +420,11 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		// that fails keeps it for the next one.
 		if s.restored {
 			if _, err := t.exec("UPDATE Meta SET stream_id=? WHERE id=1", newStreamID()); err != nil {
+				return err
+			}
+			// A restored copy cannot know which connector grants were revoked after its backup,
+			// so none survives the restore (ADR 045, D13).
+			if _, err := t.execQuiet(revokeAllConnectorGrantsSQL); err != nil {
 				return err
 			}
 			if _, err := t.exec("DELETE FROM RestoreMarker"); err != nil {
