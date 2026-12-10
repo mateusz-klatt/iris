@@ -340,6 +340,7 @@ const translation = {
     deny: "Afvis",
     expired: "Denne anmodning er udløbet eller allerede besvaret. Start forfra i assistenten.",
     failed: "Iris kunne ikke nå hubben. Prøv igen.",
+    badCallback: "Dit svar er registreret, men hubben returnerede en returadresse, der ikke er https, så Iris åbnede den ikke. Start forfra i assistenten.",
     openConsole: "Åbn konsollen",
     disabled: "Connectorer er slået fra på denne hub. Ejeren kan slå dem til med {{command}}.",
   },

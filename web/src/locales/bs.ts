@@ -340,6 +340,7 @@ const translation = {
     deny: "Odbij",
     expired: "Ovaj zahtjev je istekao ili je već odgovoren. Počnite ponovo iz asistenta.",
     failed: "Iris nije mogao doći do huba. Pokušajte ponovo.",
+    badCallback: "Vaš odgovor je zabilježen, ali hub je vratio povratnu adresu koja nije https, pa je Iris nije otvorio. Počnite ponovo iz asistenta.",
     openConsole: "Otvori konzolu",
     disabled: "Konektori su isključeni na ovom hubu. Vlasnik ih može uključiti pomoću {{command}}.",
   },

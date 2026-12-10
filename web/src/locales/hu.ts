@@ -340,6 +340,7 @@ const translation = {
     deny: "Elutasítás",
     expired: "Ez a kérés lejárt, vagy már megválaszolták. Kezdje újra az asszisztensben.",
     failed: "Az Iris nem érte el a hubot. Próbálja újra.",
+    badCallback: "A válaszát rögzítettük, de a hub nem https visszatérési címet adott vissza, ezért az Iris nem nyitotta meg. Kezdje újra az asszisztensben.",
     openConsole: "A konzol megnyitása",
     disabled: "A csatlakozók ki vannak kapcsolva ezen a hubon. A tulajdonos a(z) {{command}} paranccsal kapcsolhatja be őket.",
   },

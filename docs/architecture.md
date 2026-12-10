@@ -1376,9 +1376,13 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`
 `ui_message_search`, `iris.send` adds `ui_messages`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
-do this either. The owner registers confidential clients. Their secrets are Argon2id records,
-verified outside the store lock and rechecked in the token transaction. Codes, access tokens,
-refresh tokens and pending requests are stored only as SHA-256 digests. A code and each refresh
+do this either. The owner registers confidential clients. Their secrets are 384 random bits that
+the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+SHA-256 digests, and a secret's digest is compared in constant time in the token transaction. A
+slow hash would protect nothing here and would let any caller of the token endpoint fill the
+console's password work pool. The authorization endpoint stores nothing: it signs the request
+with HMAC-SHA256 under a key the hub makes at start, and the consent page sends the signed value
+back. A code and each refresh
 token are single use. A refresh token's successor never outlives it. Reusing either one revokes
 the grant, and so does a retry with a refresh token whose response was lost. A refused code
 exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
@@ -1386,13 +1390,13 @@ nothing. Revoking a grant deletes it with its codes and refresh tokens, so a rev
 is simply unknown. A grant left with no live credential is deleted the next time a connector
 operation writes, so counts show only grants that can still act. Disabling an account, changing
 its password and an owner recovery revoke its grants in the transaction that ends its sessions.
-An owner console activation revokes every grant, and removing a client revokes its grants. A
-client's pending requests are bounded: a request over the bound is refused and never displaces
-a pending one. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+An owner console activation revokes every grant, and removing a client revokes its grants and
+refuses its signed requests. Approving or denying a signed request records its nonce until it
+expires, so it is decided once. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
 actions without credential material. A restored
 database cannot know which grants were revoked after its backup. So the first start that consumes
 a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
-refresh token and pending request. The registered clients remain. A copy started without a
+refresh token, decided nonce and the request signing key. The registered clients remain. A copy started without a
 marker keeps its grants, and restore-check warns about them. Scopes limit what the hub returns.
 They cannot limit what the assistant's model does with that data afterwards.
 

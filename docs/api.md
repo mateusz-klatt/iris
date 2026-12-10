@@ -1500,19 +1500,18 @@ and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes
 UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
 host, without userinfo or a fragment, and appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
-when empty or omitted, or `client_secret_post`. The random 256-bit secret is returned only in this
-response. The database stores an Argon2id record of it, and the hash work runs outside the store
-lock. When that work is at capacity, the request returns `429 rate_limited`. Any other invalid
-input returns `400 bad_request`.
+when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
+response, as 64 base64url characters. The database stores only its SHA-256 digest. Invalid input
+returns `400 bad_request`.
 
 `GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
 `auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
 still hold a live access token, refresh token or unused code. The listing deletes grants that hold
-none. The response never contains a secret or its record. A stored row the hub cannot read fails
+none. The response never contains a secret or its digest. A stored row the hub cannot read fails
 the request rather than being skipped.
 
-`DELETE /v1/connector/clients/{id}` removes the client, its pending authorization requests and
-every grant it holds, with their codes and tokens. The response is `{"removed":"<id>"}`. An unknown
+`DELETE /v1/connector/clients/{id}` removes the client and every grant it holds, with their codes
+and tokens. Its authorization requests still in a browser are refused from then on. The response is `{"removed":"<id>"}`. An unknown
 ID returns `404 not_found`.
 
 ## Remote connector OAuth
@@ -1534,7 +1533,9 @@ server and reach the authorization endpoint by a top-level navigation from their
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
 with a control character gets `400 invalid_request` before routing. The hub logs no query string
 of any request, these included. OAuth errors use the RFC 6749 shape
-`{"error":"...","error_description":"..."}`.
+`{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
+these paths: an exhausted rate window is `429 temporarily_unavailable` with `Retry-After`, and an
+oversized or unreadable body is `413` or `400` with `invalid_request`.
 
 ### Discovery
 
@@ -1543,8 +1544,8 @@ of any request, these included. OAuth errors use the RFC 6749 shape
   entry of `authorization_servers` are the issuer, `scopes_supported` is
   `["iris.read","offline_access"]`, `bearer_methods_supported` is `["header"]`, and
   `resource_name` is `Iris`.
-- `GET /.well-known/oauth-authorization-server/mcp`, `/mcp/.well-known/oauth-authorization-server`
-  and `/.well-known/oauth-authorization-server` return RFC 8414 metadata: `issuer`,
+- `GET /.well-known/oauth-authorization-server/mcp` and `/mcp/.well-known/oauth-authorization-server`
+  return RFC 8414 metadata: `issuer`,
   `authorization_endpoint` (`{issuer}/authorize`), `token_endpoint` (`{issuer}/token`),
   `revocation_endpoint` (`{issuer}/revoke`), `response_types_supported` `["code"]`,
   `response_modes_supported` `["query"]`, `grant_types_supported`
@@ -1553,9 +1554,14 @@ of any request, these included. OAuth errors use the RFC 6749 shape
   `["client_secret_basic","client_secret_post"]`, the same `scopes_supported`, and
   `authorization_response_iss_parameter_supported` `true`.
 - OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So do `/mcp`
-  and other paths under `/mcp/` until the MCP endpoint ships.
+  and other paths under `/mcp/` until the MCP endpoint ships. That includes the root
+  `/.well-known/oauth-authorization-server`: RFC 8414 section 3.3 requires the issuer to match the
+  one the URL was built from, and the root form would build it from the bare origin. The protected
+  resource keeps its root form, which the MCP authorization specification names as a client's
+  fallback.
 
-`iris.send` is accepted in a request but not advertised until a tool uses it.
+`iris.send` is neither advertised nor accepted until a tool uses it. An authorization request that
+names it is refused with `invalid_scope`.
 
 ### Authorization
 
@@ -1566,12 +1572,16 @@ missing `scope` means `iris.read offline_access`. The hub checks first that `cli
 `redirect_uri` each appear once, that the client exists, and that the URI is one it registered.
 If any of that fails, it answers `400` with `invalid_request`, `invalid_client` or
 `invalid_redirect_uri` and never redirects. Every later error redirects to the callback with
-`error`, `error_description`, `iss` and `state` when one was sent: a repeated parameter or a bad
+`error`, `error_description`, `iss` and `state`: a repeated parameter or a bad
 PKCE value or state is `invalid_request`, another `response_type` is
-`unsupported_response_type`, a bad scope is `invalid_scope`, another resource is
-`invalid_target`, and a storage failure is `server_error`. A valid request is stored as pending
-for five minutes. The answer is a `302` to `<public-url>/#/connect?request=<value>`. The opaque
-value is in the fragment, so no server or proxy log sees it.
+`unsupported_response_type`, a bad scope or `iris.send` is `invalid_scope`, another resource is
+`invalid_target`, and a storage failure is `server_error`. `state` is returned on every
+response, error or success, when the request carried a non-empty one; an empty `state` is treated
+as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
+with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
+The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,
+so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothing to the
+database.
 
 The console reads the value once and removes it from the address bar. It signs the person in if
 needed and shows the consent page. These console routes need a signed-in console session, the
@@ -1584,9 +1594,13 @@ session CSRF token and the exact console `Origin`, like every other console muta
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
-A decided, expired or unknown request is `404 not_found`. The page then navigates to
-`redirect_to`. The parameters are appended after any query the registered URI already has, and
-that query is kept byte for byte. Because the console navigates rather than submitting a form, its
+Each route checks the value's MAC in constant time and its expiry. A value that fails either, or
+was already approved or denied, is `404 not_found`. A value whose client or redirect URI was removed
+since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
+until it expires, so one value is decided once. The page navigates to `redirect_to` only when it is
+an `https:` URL, and otherwise says the hub returned an address it will not open. The parameters
+are appended after any query the registered URI already has, and that query is kept byte for byte.
+A registered URI that already ends in `?` or `&` gets no extra separator. Because the console navigates rather than submitting a form, its
 CSP keeps `form-action 'none'`.
 
 ### Token and revocation
@@ -1601,14 +1615,15 @@ authenticates with exactly one method, which must be the one it registered:
 - `client_secret_post`: `client_id` and `client_secret` in the body.
 
 A request carrying a console session cookie is `400 invalid_request`. Failed client
-authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`.
+authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`. The hub
+compares the SHA-256 digest of the presented secret with the stored one in constant time, in the
+same transaction as the grant work. An unknown client ID costs the same lookup and comparison.
 
 The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
 `redirect_uri` and `resource`, or `grant_type=refresh_token` with `refresh_token`, `resource` and
 an optional narrower `scope`. A missing parameter is `invalid_request` and another grant type is
 `unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
-`invalid_scope`) with status 400. Busy password work is `429 rate_limited`, and a storage failure
-is `500 server_error`. Success returns
+`invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
 `refresh_token` is present only for a grant with `offline_access`.
 

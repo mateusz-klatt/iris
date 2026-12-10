@@ -340,6 +340,7 @@ const translation = {
     deny: "Diúltaigh",
     expired: "Tá an t-iarratas seo imithe in éag nó freagraíodh cheana é. Tosaigh arís ón gcúntóir.",
     failed: "Níorbh fhéidir le Iris an mol a bhaint amach. Bain triail eile as.",
+    badCallback: "Taifeadadh do fhreagra, ach thug an mol seoladh fillte nach https é, mar sin níor oscail Iris é. Tosaigh arís ón gcúntóir.",
     openConsole: "Oscail an consól",
     disabled: "Tá nascóirí múchta ar an mol seo. Is féidir lena úinéir iad a chasadh air le {{command}}.",
   },

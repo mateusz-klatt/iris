@@ -340,6 +340,7 @@ const translation = {
     deny: "Rechazar",
     expired: "Esta solicitud caducó o ya fue respondida. Empiece de nuevo desde el asistente.",
     failed: "Iris no pudo contactar con el hub. Inténtelo de nuevo.",
+    badCallback: "Su respuesta quedó registrada, pero el hub devolvió una dirección de retorno que no es https, así que Iris no la abrió. Empiece de nuevo desde el asistente.",
     openConsole: "Abrir la consola",
     disabled: "Los conectores están desactivados en este hub. Su propietario puede activarlos con {{command}}.",
   },

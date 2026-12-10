@@ -24,6 +24,15 @@ function failure(error: unknown): Loaded {
   return error instanceof ApiError && error.status === 404 ? { kind: "expired" } : { kind: "failed" };
 }
 
+/** Only an https: callback is opened. Anything else is refused rather than navigated to. */
+function httpsURL(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The consent page for a remote MCP connector (ADR 045). Approve and Deny are console API calls,
  * and the page then navigates to the callback URL the hub returns, so the console's CSP keeps
@@ -37,6 +46,7 @@ export default function Connect({ request, session, onDone }: { request: string;
   const [attempt, setAttempt] = useState(0);
   const [deciding, setDeciding] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
+  const [badCallback, setBadCallback] = useState(false);
 
   useEffect(() => {
     void loadLocale(isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en");
@@ -58,7 +68,10 @@ export default function Connect({ request, session, onDone }: { request: string;
     setDeciding(true);
     setDecisionFailed(false);
     try {
-      window.location.assign(await decideConnectorRequest(request, approve));
+      const callback = await decideConnectorRequest(request, approve);
+      // The hub registers only https callbacks, so any other answer is not followed.
+      if (httpsURL(callback)) window.location.assign(callback);
+      else setBadCallback(true);
     } catch (error) {
       setDeciding(false);
       const next = failure(error);
@@ -91,6 +104,7 @@ export default function Connect({ request, session, onDone }: { request: string;
           </li>)}</ul>}
         <p>{t("connect.limit")}</p>
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
+        {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}
         <div className="iris-connect-actions">
           <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true)}>{t("connect.approve")}</button>
           <button type="button" disabled={deciding} onClick={() => void decide(false)}>{t("connect.deny")}</button>

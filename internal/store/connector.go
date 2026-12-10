@@ -449,7 +449,8 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 		}
 		nonce := make([]byte, 16)
 		_, _ = rand.Read(nonce) // crypto/rand.Read never returns an error
-		payload, _ := json.Marshal(connectorRequest{ // strings and an integer always encode
+		// Strings, an integer and bytes always encode.
+		payload, _ := json.Marshal(connectorRequest{
 			ClientID: client.ID, RedirectURI: in.RedirectURI, Challenge: in.CodeChallenge, Scopes: scopes, Resource: in.Resource,
 			State: in.State, ExpiresMS: t.s.clock.Now().Add(ConnectorRequestLifetime).UnixMilli(), Nonce: nonce,
 		})

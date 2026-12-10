@@ -340,6 +340,7 @@ const translation = {
     deny: "Ablehnen",
     expired: "Diese Anfrage ist abgelaufen oder wurde bereits beantwortet. Beginnen Sie im Assistenten erneut.",
     failed: "Iris konnte den Hub nicht erreichen. Versuchen Sie es erneut.",
+    badCallback: "Ihre Antwort wurde gespeichert, aber der Hub hat eine Rücksprungadresse ohne https geliefert, daher hat Iris sie nicht geöffnet. Beginnen Sie im Assistenten erneut.",
     openConsole: "Konsole öffnen",
     disabled: "Connectoren sind auf diesem Hub ausgeschaltet. Der Besitzer kann sie mit {{command}} einschalten.",
   },

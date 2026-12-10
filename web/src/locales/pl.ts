@@ -340,6 +340,7 @@ const translation = {
     deny: "Odmów",
     expired: "To żądanie wygasło albo już na nie odpowiedziano. Zacznij od nowa w asystencie.",
     failed: "Iris nie może połączyć się z hubem. Spróbuj ponownie.",
+    badCallback: "Twoja odpowiedź została zapisana, ale hub zwrócił adres powrotny, który nie jest https, więc Iris go nie otworzył. Zacznij od nowa w asystencie.",
     openConsole: "Otwórz konsolę",
     disabled: "Konektory są wyłączone na tym hubie. Właściciel może je włączyć poleceniem {{command}}.",
   },

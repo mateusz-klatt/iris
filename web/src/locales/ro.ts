@@ -340,6 +340,7 @@ const translation = {
     deny: "Refuză",
     expired: "Această cerere a expirat sau a primit deja răspuns. Reîncepeți din asistent.",
     failed: "Iris nu a putut contacta hubul. Încercați din nou.",
+    badCallback: "Răspunsul dvs. a fost înregistrat, dar hubul a returnat o adresă de întoarcere care nu este https, așa că Iris nu a deschis-o. Reîncepeți din asistent.",
     openConsole: "Deschide consola",
     disabled: "Conectorii sunt dezactivați pe acest hub. Proprietarul îi poate activa cu {{command}}.",
   },

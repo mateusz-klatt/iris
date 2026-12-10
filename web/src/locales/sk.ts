@@ -340,6 +340,7 @@ const translation = {
     deny: "Zamietnuť",
     expired: "Platnosť požiadavky vypršala alebo už bola zodpovedaná. Začnite znova v asistentovi.",
     failed: "Iris sa nepodarilo spojiť s hubom. Skúste to znova.",
+    badCallback: "Vaša odpoveď bola zaznamenaná, ale hub vrátil návratovú adresu, ktorá nie je https, preto ju Iris neotvoril. Začnite znova v asistentovi.",
     openConsole: "Otvoriť konzolu",
     disabled: "Konektory sú na tomto hube vypnuté. Vlastník ich môže zapnúť pomocou {{command}}.",
   },

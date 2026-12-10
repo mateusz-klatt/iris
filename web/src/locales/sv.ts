@@ -340,6 +340,7 @@ const translation = {
     deny: "Neka",
     expired: "Den här begäran har gått ut eller redan besvarats. Börja om från assistenten.",
     failed: "Iris kunde inte nå hubben. Försök igen.",
+    badCallback: "Ditt svar har registrerats, men hubben returnerade en returadress som inte är https, så Iris öppnade den inte. Börja om från assistenten.",
     openConsole: "Öppna konsolen",
     disabled: "Anslutningar är avstängda på den här hubben. Ägaren kan slå på dem med {{command}}.",
   },
