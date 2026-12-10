@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 
 const callback = "https://claude.ai/api/mcp/auth_callback";
 const test = base.extend<{ hub: { origin: string; clientID: string } }>({
-  hub: async ({ context }, use, info) => {
+  hub: async ({ context }, runWithHub, info) => {
     // The assistant's callback is the only external service in the flow.
     await context.route(`${callback}**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>assistant</title>" }));
     const root = resolve("..");
@@ -26,7 +26,7 @@ const test = base.extend<{ hub: { origin: string; clientID: string } }>({
       for await (const line of output) {
         const [prefix, origin, clientID] = line.split(" ");
         if (prefix === "IRIS_CONNECT" && origin && clientID) {
-          await use({ origin, clientID });
+          await runWithHub({ origin, clientID });
           return;
         }
       }
