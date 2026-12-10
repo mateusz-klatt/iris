@@ -154,6 +154,8 @@ func TestConnectorsAreOffByDefault(t *testing.T) {
 		{"POST", "/mcp/token"},
 		{"POST", "/mcp/revoke"},
 		{"GET", "/mcp"},
+		{"POST", "/mcp"},
+		{"POST", "/mcp/"},
 	} {
 		w := connectorCall(h, tc.method, tc.path, "", nil)
 		if w.Code != 200 || w.Body.String() != "console page" || w.Header().Get("Referrer-Policy") != "" {
@@ -213,8 +215,9 @@ func TestConnectorDiscovery(t *testing.T) {
 			}
 		}
 	}
-	// OpenID discovery, other well-known paths and /mcp itself are absent, not the console page.
-	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/openid-configuration/mcp", "/mcp/.well-known/openid-configuration", "/mcp", "/mcp/other"} {
+	// OpenID discovery, other well-known paths and unknown paths under /mcp/ are absent, not
+	// the console page.
+	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/openid-configuration/mcp", "/mcp/.well-known/openid-configuration", "/mcp/other"} {
 		if w := connectorCall(h, "GET", path, "", nil); w.Code != 404 || connectorJSON(t, w)["error"] != "not_found" {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}

@@ -106,10 +106,11 @@ type bufferedResponse struct {
 func (b *bufferedResponse) WriteHeader(status int)      { b.status = status }
 func (b *bufferedResponse) Write(p []byte) (int, error) { return b.body.Write(p) }
 
-// withSecuritySchemes copies each tool's _meta securitySchemes to the top level of the tool
-// in a tools/list result. ChatGPT reads them there, and the SDK's Tool type has no such field.
-// Only a single tools/list request is rewritten. Every other request, and a tools/list answer
-// that is not a JSON result, passes through unchanged.
+// withSecuritySchemes holds each response until it is complete, which JSON responses allow,
+// and sends it with Cache-Control: no-store in place of the SDK's no-cache. In the answer to a
+// single tools/list request it also copies each tool's _meta securitySchemes to the top level
+// of the tool: ChatGPT reads them there, and the SDK's Tool type has no such field. A
+// tools/list answer that is not a JSON result is sent unchanged.
 func withSecuritySchemes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body) // ServeHTTP already read and bounded the body
@@ -117,17 +118,14 @@ func withSecuritySchemes(next http.Handler) http.Handler {
 		var probe struct {
 			Method string `json:"method"`
 		}
-		if json.Unmarshal(body, &probe) != nil || probe.Method != "tools/list" {
-			next.ServeHTTP(w, r)
-			return
-		}
+		_ = json.Unmarshal(body, &probe)
 		buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(buffered, r)
 		out := buffered.body.Bytes()
 		decoder := json.NewDecoder(bytes.NewReader(out))
 		decoder.UseNumber()
 		var response map[string]any
-		if decoder.Decode(&response) == nil {
+		if probe.Method == "tools/list" && decoder.Decode(&response) == nil {
 			result, _ := response["result"].(map[string]any)
 			tools, _ := result["tools"].([]any)
 			for _, item := range tools {
@@ -137,6 +135,7 @@ func withSecuritySchemes(next http.Handler) http.Handler {
 			}
 			out, _ = json.Marshal(response)
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 		w.WriteHeader(buffered.status)
 		_, _ = w.Write(out)
