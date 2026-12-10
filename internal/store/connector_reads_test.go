@@ -152,6 +152,20 @@ func TestConnectorProjectionsUseLiveOutsideRepositoryAccess(t *testing.T) {
 	}
 }
 
+func TestConnectorThreadHidesUnreadableAndUnknownThreads(t *testing.T) {
+	f := newConnectorFixture(t)
+	from, _ := thirdReadRepository(t, f.s, "hidden")
+	hidden := call(t, f.s, "messages", sendTo(from, "hidden-thread", "private body", "human"))
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 1).AccessToken, connectorTestResource)
+	for _, id := range []string{hidden["thread_id"].(string), "missing"} {
+		result, err := f.s.CallAuthorized(t.Context(), p, "ui_thread", Request{Key: id})
+		if result != nil {
+			t.Fatal("inaccessible thread returned data")
+		}
+		consoleError(t, err, "not_found")
+	}
+}
+
 func TestCanceledConnectorProjectionReturnsNoPartialData(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 1).AccessToken, connectorTestResource)
