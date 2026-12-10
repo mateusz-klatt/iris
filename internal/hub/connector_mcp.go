@@ -100,16 +100,8 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit := h.Limits.TokenPerMinute
-	if limit == 0 {
-		limit = 6000
-	}
-	if retry := h.allowRate("connector:"+identity.GrantID, limit); retry > 0 {
-		connectorRateLimited(w, retry)
-		return
-	}
 	r = r.WithContext(context.WithValue(r.Context(), connectorIdentityKey{}, identity))
-	h.connectorMessage(w, r)
+	h.connectorMessage(w, r, identity.GrantID)
 }
 
 func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, token string) (store.ConnectorIdentity, bool) {
@@ -122,6 +114,14 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 	grantID := h.store.ConnectorTokenCandidate(token, resource)
 	if grantID == "" {
 		h.connectorUnauthorized(w, invalidToken)
+		return store.ConnectorIdentity{}, false
+	}
+	limit := h.Limits.TokenPerMinute
+	if limit == 0 {
+		limit = 6000
+	}
+	if retry := h.allowRate("connector:"+grantID, limit); retry > 0 {
+		connectorRateLimited(w, retry)
 		return store.ConnectorIdentity{}, false
 	}
 	if !h.reserveConnectorAuth(grantID) {
@@ -178,6 +178,10 @@ func (h *Hub) releaseConnectorAuth(grantID string) {
 
 const (
 	connectorResponseLimit = 4 << 20
+	connectorResponses     = 4
+	// Leave a slot for another grant even while two tools and a protocol reply
+	// from the first grant are holding their buffers.
+	connectorResponsesPerGrant = connectorResponses - 1
 	// A tool result carries both structured JSON and a JSON string containing it.
 	// Leave room for the JSON-RPC envelope and a request-sized ID.
 	connectorToolTextLimit = connectorResponseLimit/2 - (64 << 10)
@@ -260,7 +264,7 @@ func (m connectorRPC) valid() bool {
 
 // connectorMessage validates one complete, unambiguous request or notification before
 // dispatch. The same parsed method controls stream refusal and the tools/list rewrite.
-func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, grantID string) {
 	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
 	if !ok {
 		return
@@ -274,10 +278,18 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request) {
 		rpcError(w, http.StatusOK, json.RawMessage(message.ID), -32601, "subscriptions/listen is not supported: the connector keeps no stream open")
 		return
 	}
+	if !h.reserveConnectorResponse(grantID) {
+		connectorRateLimited(w, 1)
+		return
+	}
+	defer h.releaseConnectorResponse(grantID)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// Give the tool's own deadline time to return its error before closing the transport.
 	ctx, cancel := context.WithTimeout(r.Context(), h.connectorDeadline()+time.Second)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	// The net/http writer supports deadlines. In-memory writers may omit them.
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK, body: connectorBuffer{limit: connectorResponseLimit}}
 	h.mcpEndpoint.ServeHTTP(buffered, r.WithContext(ctx))
 	if buffered.body.overflow {
@@ -293,6 +305,27 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	w.WriteHeader(buffered.status)
 	_, _ = w.Write(out)
+}
+
+func (h *Hub) reserveConnectorResponse(grantID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.mcpResponses >= connectorResponses || h.mcpResponsesByGrant[grantID] >= connectorResponsesPerGrant {
+		return false
+	}
+	h.mcpResponses++
+	h.mcpResponsesByGrant[grantID]++
+	return true
+}
+
+func (h *Hub) releaseConnectorResponse(grantID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.mcpResponses--
+	h.mcpResponsesByGrant[grantID]--
+	if h.mcpResponsesByGrant[grantID] == 0 {
+		delete(h.mcpResponsesByGrant, grantID)
+	}
 }
 
 // withSecuritySchemes copies each tool's _meta securitySchemes to the top level of the tool in

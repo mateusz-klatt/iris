@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -221,6 +222,28 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 		_, text, result := mcpTool(t, h, access, tc.name, tc.arguments)
 		if result["isError"] != true || !strings.Contains(text, tc.want) || result["_meta"] != nil {
 			t.Fatal(tc.name, tc.arguments, result)
+		}
+	}
+}
+
+func TestConnectorFleetHidesGlobalActivityCounters(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Operator", "operator")
+	connectorMail(t, h)
+	agent := connectorSession(t, h, "claim-holder")
+	if _, err := h.store.Call(t.Context(), "claim", store.Request{ExecutionID: agent["execution_id"].(string), Generation: agent["generation"].(int64),
+		Key: "fleet-claim", Kind: "exact", Path: "src/main.go"}); err != nil {
+		t.Fatal(err)
+	}
+	access, _, _, _ := connectorAccessToken(t, h, "Operator")
+	fleet, encoded, _ := mcpTool(t, h, access, "fleet", nil)
+	for list, field := range map[string]string{"claims": "fence", "recent_mail": "seq"} {
+		rows, _ := fleet[list].([]any)
+		if len(rows) == 0 {
+			t.Fatalf("fleet has no %s fixture row", list)
+		}
+		if _, present := rows[0].(map[string]any)[field]; present || strings.Contains(encoded, `"`+field+`":`) {
+			t.Errorf("fleet exposed the global %s counter", field)
 		}
 	}
 }
@@ -944,11 +967,110 @@ func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
 	}
 
 	// A store that cannot check the token answers 500 without its error.
+	h.rates = map[string]window{}
 	if err := h.store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, map[string]any{}), mcpHeader(access)); w.Code != 500 || strings.Contains(w.Body.String(), "sql") {
 		t.Fatal("closed store", w.Code, w.Body.String())
+	}
+}
+
+func TestOverQuotaConnectorSkipsDatabaseAuthentication(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	h.Limits.TokenPerMinute = 1
+	mcpResult(t, h, "/mcp", access, "tools/list", nil)
+	before := h.store.TransactionCount()
+	list := mcpRequest("tools/list", 1, nil)
+	for _, occupySlots := range []bool{false, true} {
+		if occupySlots {
+			for range cap(h.mcpAuthSlots) {
+				h.mcpAuthSlots <- struct{}{}
+			}
+		}
+		w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access))
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "61" || before != h.store.TransactionCount() {
+			t.Errorf("over-quota request used lookup or slot admission (occupied=%t, status=%d, Retry-After=%q)", occupySlots, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+}
+
+type slowConnectorResponse struct {
+	*httptest.ResponseRecorder
+	conn    net.Conn
+	writing chan struct{}
+	result  chan error
+}
+
+func (w *slowConnectorResponse) SetWriteDeadline(deadline time.Time) error {
+	return w.conn.SetWriteDeadline(deadline)
+}
+
+func (w *slowConnectorResponse) Write(p []byte) (int, error) {
+	close(w.writing)
+	n, err := w.conn.Write(p)
+	w.result <- err
+	return n, err
+}
+
+func TestConnectorSlowReaderReleasesResponseSlot(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	other, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.mcpDeadline = time.Second
+	h.mcpEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 256<<10)))
+	})
+	request := mcpRequest("initialize", 1, nil)
+	var slow []*slowConnectorResponse
+	var handled sync.WaitGroup
+	defer handled.Wait()
+	for i := range 4 {
+		token := access
+		if i == 3 {
+			if w := connectorCall(h, "POST", "/mcp", request, mcpHeader(access)); w.Code != http.StatusTooManyRequests {
+				t.Errorf("one grant could occupy every response slot, status %d", w.Code)
+			}
+			token = other
+		}
+		sender, receiver := net.Pipe()
+		defer func() {
+			_ = sender.Close()
+			_ = receiver.Close()
+		}()
+		w := &slowConnectorResponse{ResponseRecorder: httptest.NewRecorder(), conn: sender, writing: make(chan struct{}), result: make(chan error, 1)}
+		slow = append(slow, w)
+		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(request))
+		r.Header = mcpHeader(token)
+		handled.Go(func() { h.ServeHTTP(w, r) })
+		select {
+		case <-w.writing:
+		case <-time.After(3 * time.Second):
+			t.Fatal("response never reached the slow reader")
+		}
+	}
+	if w := connectorCall(h, "POST", "/mcp", request, mcpHeader(other)); w.Code != http.StatusTooManyRequests {
+		t.Errorf("held response buffers left room for another response, status %d", w.Code)
+	}
+	for _, w := range slow {
+		select {
+		case err := <-w.result:
+			var deadline net.Error
+			if !errors.As(err, &deadline) || !deadline.Timeout() {
+				t.Error("the write did not expire at the connector deadline")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("connector kept a blocked writer beyond its deadline")
+		}
+	}
+	handled.Wait()
+	if w := connectorCall(h, "POST", "/mcp", request, mcpHeader(access)); w.Code != http.StatusOK {
+		t.Errorf("timed-out writes did not release their response slots, status %d", w.Code)
 	}
 }
 

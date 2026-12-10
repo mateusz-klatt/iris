@@ -118,6 +118,9 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 			return err
 		}
 		removed["repositories"], _ = res.RowsAffected()
+		if err = t.sweepConnectors(); err != nil {
+			return err
+		}
 		// Account readers use scoped revisions. The legacy console reads the Event
 		// cursor, so give it one change to observe for the committed cleanup.
 		if removed["agents"]+removed["repositories"] > 0 {

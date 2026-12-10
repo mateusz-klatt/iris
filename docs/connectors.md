@@ -12,6 +12,8 @@ mail and the Fleet the person sees in the console, and nothing else.
 1. Run the hub with `--public-url https://iris.klatt.ie --connectors`. See
    [deploy.md](deploy.md#remote-connectors).
 2. Open the assistant's connector form (below) and copy the callback URL it shows.
+   A callback can have its own query, but its keys must exclude `state`, `iss`, `code`,
+   `error`, `error_description` and `error_uri`, even with percent encoding.
 3. On a machine with the owner token, register one client per assistant:
 
    ```sh
@@ -76,11 +78,14 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
   `iris connector client add` and update its settings in the assistant. The upgrade removes
   the old registrations and grants because the old secret hashes cannot be converted.
   Each person approves the new client in the console.
+- Migration 040 keeps registered clients and issued grants. It invalidates pending consent
+  links, so start a fresh authorization from the assistant if a consent page was already open.
 - Set up a fresh connection after changing `--public-url`. The old access token and grant
   are bound to the former MCP resource.
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
-  again. Access tokens last 15 minutes.
+  again. Access tokens last 15 minutes. A grant can refresh immediately the first time and
+  once every ten minutes after that. Follow `Retry-After` if the hub returns `429`.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
 - Revoke a connection with `iris connector client remove` or by disabling the account. Removing

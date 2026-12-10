@@ -333,11 +333,142 @@ func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) 
 	}
 	// The nonce is kept only while its value could still be presented.
 	f.clock.advance(ConnectorRequestLifetime)
-	if _, err = f.s.ListConnectorClients(t.Context()); err != nil {
+	if _, err = f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
 		t.Fatal("an expired nonce was kept")
+	}
+}
+
+func TestDecidedConnectorRequestStaysSpentAfterClockRollback(t *testing.T) {
+	f := newConnectorFixture(t)
+	request := f.request(t, ConnectorScopeRead, 1)
+	if _, err := f.s.DenyConnectorRequest(t.Context(), connectorTestResource, f.person, request); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(ConnectorRequestLifetime)
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+		t.Fatal("the expired nonce was not pruned")
+	}
+	f.clock.wall = f.clock.wall.Add(-time.Minute)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if _, err = reopened.ApproveConnectorRequest(t.Context(), connectorTestResource, f.person, request); err == nil {
+		t.Fatal("clock rollback reopened a decided request after nonce cleanup and restart")
+	}
+	consoleError(t, err, "not_found")
+	f.s = reopened
+	fresh := f.request(t, ConnectorScopeRead, 2)
+	if _, err := reopened.ApproveConnectorRequest(t.Context(), connectorTestResource, f.person, fresh); err != nil {
+		t.Fatal("a fresh request with expiry above the floor did not work", err)
+	}
+}
+
+func TestConnectorTokenTrafficBoundsHistoryAndWriterUse(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	rotated, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(rotated.RefreshToken))
+	var busy ConnectorRetryAfter
+	if !errors.As(err, &busy) || time.Duration(busy)*time.Second != ConnectorRefreshInterval || !strings.Contains(err.Error(), "retry later") {
+		t.Error("an immediate second refresh did not report the retry interval")
+	}
+	if n := connectorRows(t, f.s, "ConnectorRefresh"); n != 2 {
+		t.Errorf("immediate refresh left %d rows, want two", n)
+	}
+	const expired = 257
+	if _, err := f.s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO ConnectorRequestUsed SELECT randomblob(16),? FROM n`, expired, f.clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	before := f.s.TransactionCount()
+	if err := f.s.RevokeConnectorToken(t.Context(), f.auth, "unissued token"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.TransactionCount() - before; got != 1 {
+		t.Errorf("unknown revoke opened %d transactions, want one read", got)
+	}
+	countExpired := func() int {
+		return rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRequestUsed WHERE expires_ms<=?", f.clock.Now().UnixMilli())
+	}
+	if got := countExpired(); got != expired {
+		t.Errorf("request path pruned expired rows, leaving %d", got)
+	}
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countExpired(); got != expired-connectorSweepBatch {
+		t.Errorf("background sweep left %d expired rows, want one bounded batch removed", got)
+	}
+}
+
+func TestConnectorWriterAdmissionBoundsEachAuthenticatedClient(t *testing.T) {
+	f := newConnectorFixture(t)
+	codes := []ConnectorExchange{f.code(t, ConnectorScopeRead, 1), f.code(t, ConnectorScopeRead, 2), f.code(t, ConnectorScopeRead, 3)}
+	f.s.mu.Lock()
+	unlock := sync.OnceFunc(f.s.mu.Unlock)
+	defer unlock()
+	queued := make(chan struct{}, 2)
+	done := make(chan error, 2)
+	for _, code := range codes[:2] {
+		go func() {
+			ctx := withLockObserver(t.Context(), lockObserver{beforeLock: func() { queued <- struct{}{} }, afterUnlock: func(time.Duration, time.Duration) {}})
+			_, err := f.s.ExchangeConnectorCode(ctx, connectorTestResource, f.auth, code)
+			done <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-queued:
+		case <-time.After(3 * time.Second):
+			t.Fatal("an admitted request did not reach the writer queue")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := f.s.ExchangeConnectorCode(ctx, connectorTestResource, f.auth, codes[2])
+	var busy ConnectorRetryAfter
+	if !errors.As(err, &busy) || busy != 1 {
+		t.Errorf("the third request did not get a retry after one second: %v", err)
+	}
+	if err := f.s.RevokeConnectorToken(ctx, f.auth, "unissued token"); err != nil {
+		t.Error("unknown revocation had to wait for the writer", err)
+	}
+	unlock()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal("admitted exchange failed", err)
+		}
+	}
+	if _, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, codes[2]); err != nil {
+		t.Fatal("the refusal consumed the code or held admission open", err)
+	}
+}
+
+func TestConnectorRevocationRechecksTokenBeforeWriting(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, ConnectorScopeRead, 1)
+	var other error
+	ctx := withLockObserver(t.Context(), lockObserver{
+		beforeLock:  func() { other = f.s.RevokeConnectorToken(t.Context(), f.auth, issued.AccessToken) },
+		afterUnlock: func(time.Duration, time.Duration) {},
+	})
+	err := f.s.RevokeConnectorToken(ctx, f.auth, issued.AccessToken)
+	if err != nil || other != nil || rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_token_revoke'") != 1 {
+		t.Errorf("racing revocation did not succeed with one audit action: %v, %v", err, other)
 	}
 }
 
@@ -505,6 +636,7 @@ func TestConnectorRefreshRotatesAndDetectsReuse(t *testing.T) {
 	_, err = f.s.CallAuthorized(t.Context(), ConnectorPrincipalFor(second.AccessToken, connectorTestResource), "ui_messages", Request{})
 	consoleError(t, err, "insufficient_scope")
 	// The grant still holds iris.send, so a later refresh can ask for it again.
+	f.clock.advance(ConnectorRefreshInterval)
 	third, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(second.RefreshToken))
 	if err != nil || third.Scope != "iris.read iris.send offline_access" {
 		t.Fatalf("full refresh %+v, %v", third, err)
@@ -554,9 +686,12 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 	f.clock.advance(time.Millisecond)
 	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(next.RefreshToken))
 	consoleError(t, err, "invalid_grant")
-	// A later refresh clears the expired rows. The browser session has long expired too.
+	// Retention clears expired credentials while preserving those subsequently issued.
 	f.person = issueTestSession(t, f.s, f.account, 2)
 	f.tokens(t, "iris.read offline_access", 2)
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if connectorRows(t, f.s, "ConnectorRefresh") != 1 {
 		t.Fatalf("expired refresh tokens remain: %d", connectorRows(t, f.s, "ConnectorRefresh"))
 	}
@@ -1235,8 +1370,8 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 	f.clock.advance(ConnectorCodeLifetime)
 	operator := newSessionAccount(t, f.s, "operator", "operator")
 	grants, err := f.s.ListConnectorGrants(t.Context(), issueTestSession(t, f.s, operator, 9), f.account.ID)
-	if err != nil || len(grants) != 0 || count() != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 {
-		t.Fatalf("an unredeemed expired code left its grant: %+v, %v", grants, err)
+	if err != nil || len(grants) != 0 || count() != 0 || connectorRows(t, f.s, "ConnectorCode") != 1 {
+		t.Fatalf("listing counted or pruned an expired code's grant: %+v, %v", grants, err)
 	}
 	// A used code replayed after it expired is unknown and revokes nothing.
 	exchange := f.code(t, "iris.read", 2)
@@ -1265,8 +1400,14 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.advance(ConnectorRefreshLifetime)
-	if count() != 0 || connectorRows(t, f.s, "ConnectorRefresh") != 0 {
-		t.Fatal("an expired refresh token kept its grant")
+	if count() != 0 {
+		t.Fatal("the list counted a grant with only expired tokens")
+	}
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorRefresh") != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 || connectorRows(t, f.s, "ConnectorGrant") != 0 {
+		t.Fatal("retention kept expired credentials or their empty grants")
 	}
 }
 

@@ -797,6 +797,13 @@ The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and 
 flag every connector path is an unknown path, and the console's `#/connect` page says that
 connectors are off. Registered clients and their grants stay in the database either way, so
 removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
+Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
+path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
+consent. Start a fresh authorization for any consent page left open during the upgrade.
+Connector logging uses fixed route labels and samples refusals once per minute after the Host
+check. The hub caps buffered MCP responses at four concurrent writes and applies a write deadline
+to them. The startup and hourly retention sweeps prune connector history in batches of 256 rows
+per table.
 The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in

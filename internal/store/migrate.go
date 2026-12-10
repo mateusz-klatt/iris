@@ -214,5 +214,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 40 {
+		if _, err := t.exec(connectorRetentionSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

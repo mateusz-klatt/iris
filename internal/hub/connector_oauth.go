@@ -36,11 +36,16 @@ func (h *Hub) EnableConnectors() error {
 	if h.publicURL == nil {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
+	if h.connectors {
+		return nil
+	}
 	h.connectors = true
 	h.mcpAuthSlots = make(chan struct{}, 2)
+	h.mcpResponsesByGrant = make(map[string]int)
 	h.mcpAuthenticating = make(map[string]struct{})
 	h.mcpToolCounts = make(map[string]int)
 	h.mcpEndpoint = h.connectorMCPHandler()
+	h.connectorOAuthRoutes()
 	return nil
 }
 
@@ -53,7 +58,7 @@ func (h *Hub) connectorPath(path string) bool {
 
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
-// connectorAccessResponse records the status for the connector's path-only access log.
+// connectorAccessResponse records the status for the connector's access log.
 type connectorAccessResponse struct {
 	http.ResponseWriter
 	status int
@@ -62,6 +67,27 @@ type connectorAccessResponse struct {
 func (w *connectorAccessResponse) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *connectorAccessResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func connectorRouteLabel(path string) string {
+	switch path {
+	case connectorResourcePath:
+		return "mcp"
+	case "/mcp/authorize":
+		return "authorize"
+	case "/mcp/token":
+		return "token"
+	case "/mcp/revoke":
+		return "revoke"
+	case connectorMetadataPath, "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource":
+		return "protected_resource"
+	case "/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server":
+		return "authorization_server"
+	default:
+		return "unknown"
+	}
 }
 
 // sampleConnectorRefusal allows one access line per minute across all refused
@@ -85,18 +111,6 @@ func oauthError(w http.ResponseWriter, status int, code, description string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": description})
 }
 
-// connectorOAuth guards every connector route: while connectors are off, the path is answered
-// exactly as any unknown path is.
-func (h *Hub) connectorOAuth(f http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.connectors {
-			h.unknownRoute(w, r)
-			return
-		}
-		f(w, r)
-	}
-}
-
 func (h *Hub) connectorOAuthRoutes() {
 	notFound := func(w http.ResponseWriter, _ *http.Request) {
 		oauthError(w, http.StatusNotFound, "not_found", "unknown connector route")
@@ -104,11 +118,11 @@ func (h *Hub) connectorOAuthRoutes() {
 	// OpenID discovery, every other well-known path and every unknown path under /mcp/ are
 	// absent. Without these the console's static handler would answer them.
 	// ServeHTTP handles the canonical /mcp URL before routing.
-	h.mux.HandleFunc("/.well-known/", h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath+"/", h.connectorOAuth(notFound))
+	h.mux.HandleFunc("/.well-known/", notFound)
+	h.mux.HandleFunc(connectorResourcePath, notFound)
+	h.mux.HandleFunc(connectorResourcePath+"/", notFound)
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"} {
-		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorResourceMetadata))
+		h.mux.HandleFunc("GET "+path, h.connectorResourceMetadata)
 	}
 	// RFC 8414 3.3: the issuer must equal the one the metadata URL was built from. Inserting the
 	// well-known segment before /mcp, or appending it after /mcp, both build it from <origin>/mcp.
@@ -116,11 +130,11 @@ func (h *Hub) connectorOAuthRoutes() {
 	// keeps its root form: the MCP authorization specification names it as the fallback a client
 	// tries when a 401 carries no resource_metadata.
 	for _, path := range []string{"/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server"} {
-		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorServerMetadata))
+		h.mux.HandleFunc("GET "+path, h.connectorServerMetadata)
 	}
-	h.mux.HandleFunc("GET /mcp/authorize", h.connectorOAuth(h.connectorAuthorize))
-	h.mux.HandleFunc("POST /mcp/token", h.connectorOAuth(h.connectorToken))
-	h.mux.HandleFunc("POST /mcp/revoke", h.connectorOAuth(h.connectorRevoke))
+	h.mux.HandleFunc("GET /mcp/authorize", h.connectorAuthorize)
+	h.mux.HandleFunc("POST /mcp/token", h.connectorToken)
+	h.mux.HandleFunc("POST /mcp/revoke", h.connectorRevoke)
 }
 
 // connectorResourceMetadata is RFC 9728 protected resource metadata.
@@ -309,6 +323,11 @@ func connectorClientRefused(w http.ResponseWriter) {
 
 // connectorTokenError answers a refusal from the store in the shape of RFC 6749 5.2.
 func connectorTokenError(w http.ResponseWriter, err error) {
+	var retry store.ConnectorRetryAfter
+	if errors.As(err, &retry) {
+		connectorRateLimited(w, int(retry))
+		return
+	}
 	var domain *store.Error
 	if !errors.As(err, &domain) {
 		oauthError(w, http.StatusInternalServerError, "server_error", "the request could not be completed")

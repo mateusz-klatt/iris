@@ -382,6 +382,9 @@ func (t *transaction) overview() (map[string]any, error) {
 		return nil, err
 	}
 	for _, c := range claims {
+		if t.connector != nil {
+			delete(c, "fence")
+		}
 		if label := nameLabel[c["holder"].(string)]; label != "" {
 			c["holder_label"] = label
 		}
@@ -413,6 +416,11 @@ func (t *transaction) overview() (map[string]any, error) {
 	}
 	if t.connectorTruncated(out, len(recent), recentVisibleMailLimit) {
 		recent = recent[:recentVisibleMailLimit]
+	}
+	if t.connector != nil {
+		for _, mail := range recent {
+			delete(mail, "seq")
+		}
 	}
 	if len(recent) > 0 {
 		out["recent_mail"] = recent

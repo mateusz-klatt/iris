@@ -43,11 +43,16 @@ restricted further by the grant's scopes.
   access-token digests before taking an authentication slot. Missing, malformed, expired or
   unknown bearers and bearers for another resource consume OAuth quota without a database read.
   Startup indexes tokens for enabled operators and members. Disabling an account or removing
-  its console role revokes its grants and removes them from the index. One request per grant
+  its console role revokes its grants and removes them from the index. The index identifies the
+  grant's rate window before authentication. An exhausted window costs no slot or SQLite read.
+  One request per grant
   can wait up to 200 ms, or until its context ends, for one of two read-only lookups with a
   one-second deadline. Another concurrent authentication for that grant receives `429`.
-  SQLite rechecks every admitted request. Authenticated requests use only their grant's rate
-  window. Each grant admits at most two concurrent tool calls. The request body cap is 64 KiB,
+  SQLite rechecks every admitted request. Each grant admits at most two concurrent tool calls.
+  Four hub-wide response slots each cover dispatch and writing a buffered response. One grant
+  can occupy at most three. The write
+  deadline is the earlier of the request deadline and the 30-second tool budget plus one second
+  for the transport. The request body cap is 64 KiB,
   the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
   cap is 4 MiB.
 
@@ -106,8 +111,10 @@ The hub is both the authorization server and the protected resource.
 - **Clients:** pre-registered confidential clients only, with no dynamic registration and
   no client ID metadata documents. The owner runs
   `iris connector client add --name … --redirect-uri … [--auth-method client_secret_basic|client_secret_post]`.
-  The hub prints the client secret exactly once. Redirect URIs must be HTTPS, contain no
-  fragment or userinfo, and are compared byte for byte. The owner pastes the client ID and
+  The hub prints the client secret exactly once. Redirect URIs must be HTTPS and contain no
+  fragment, userinfo, or query keys reserved for OAuth responses (`state`, `iss`, `code`, `error`,
+  `error_description`, `error_uri`). The check decodes percent escapes in query keys. The hub
+  compares approved URIs byte for byte. The owner pastes the client ID and
   secret into the assistant's advanced OAuth settings. The callback each assistant shows
   is the one registered: today `https://claude.ai/api/mcp/auth_callback` and the ChatGPT
   connector callback it displays.
@@ -117,26 +124,30 @@ The hub is both the authorization server and the protected resource.
   `/mcp/token` fill the console's password work pool and lock people out of signing in. The digest
   is compared in constant time. Client authentication reads first and is rechecked in the
   transaction that modifies grants. An unknown client ID costs the same initial lookup and
-  comparison as a known one.
+  comparison as a known one. Each authenticated client can have two requests using or waiting for
+  the writer. Unknown, expired and foreign tokens sent to revocation finish in the read transaction.
 
   | Item | Lifetime | Rule |
   |---|---|---|
   | Access token | 15 minutes | — |
   | Authorization code | 2 minutes | single use |
   | Signed authorization request | 5 minutes | decided once |
-  | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
+  | Refresh token | 90 days | issued only with `offline_access`. A successor never outlives its predecessor. Reuse of a spent token revokes the whole grant. |
 
   A grant holds one usable access token at a time. A refresh immediately replaces it and
-  keeps the previous digest for revocation only, until its original expiry. Rotation cannot
+  keeps the previous digest for revocation only, until its original expiry. The first refresh is
+  available immediately. Further rotations for the same grant are at least ten minutes apart.
+  Reuse detection runs before the interval check. Rotation cannot
   tell a thief from the client itself. A client that loses a refresh
   response and retries with the same token reuses a spent token, and that revokes the grant,
   so the person must approve the connector again. A refused code exchange revokes its grant,
   because the code is then spent and the grant has nothing else. A code or refresh token is
   unknown once it has expired, so replaying an expired code returns `invalid_grant` and
   revokes nothing. RFC 6749 makes revocation on code reuse a SHOULD, and a code lives two
-  minutes. A grant left without a live access token, refresh token or unused code is deleted
-  the next time a connector operation writes, so lists and counts show only grants that can
-  still act. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
+  minutes. Another client's authorization code or refresh token gets the same `invalid_grant`
+  response as an unknown one. Lists and counts select grants that still have a live credential.
+  Retention runs at startup and hourly, pruning up to 256 expired rows per connector table and
+  up to 256 grants whose credentials are gone. Code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
@@ -151,9 +162,9 @@ The hub is both the authorization server and the protected resource.
   reject. A change between operator and member or a change to repository access keeps the
   grant, because every call rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
-  `Referrer-Policy: no-referrer`. After the Host check, the hub logs method, escaped path and
+  `Referrer-Policy: no-referrer`. After the Host check, the hub logs a fixed method and route label and
   HTTP status or `panic`. It logs at most one HTTP error response per minute across connector
-  routes. The access line excludes query strings, headers and bodies. A path with control
+  routes. The access line excludes request paths, query strings, headers and bodies. A path with control
   characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
   before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
@@ -181,7 +192,9 @@ The hub is both the authorization server and the protected resource.
    database, is never logged, and a restore forgets it, so the next start makes a new one.
    The consent API checks the MAC in constant time, then the expiry. It also looks the client and
    its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
-   record the nonce until the value expires, so one value is decided once.
+   record the nonce until the value expires, so one value is decided once. Retention advances a
+   persisted expiry floor in the same transaction that prunes expired nonces. Consent checks
+   expiry against both the wall clock and that floor, including after a restart.
 4. The console shows its normal login if needed. The consent screen shows the client name,
    the account's display name and username, the scopes, and the repositories the account can
    reach.
@@ -201,12 +214,16 @@ The connector uses these tables:
 - `ConnectorAccessHistory`, the replaced access-token digests until their original expiry
 - `ConnectorKey`, the one request signing key
 - `ConnectorRequestUsed`, the nonces of decided requests until they expire
+- `ConnectorRequestExpiry`, the nondecreasing consent expiry floor
 
 Migration 039 removes schema 038's Argon2id clients and their grants, codes, refresh tokens
 and pending requests. The old records cannot yield a SHA-256 digest of the original secret.
 The owner registers the clients again with `iris connector client add`, and people approve
 them again. Expiry indexes support credential cleanup, and a partial index finds unspent
 refresh tokens by grant without scanning spent-token history.
+
+Migration 040 rotates the signing key because earlier hubs may have pruned nonces without
+recording a floor. It preserves registered clients and issued grants.
 
 Restore checks treat them as credentials (D13). A restored database cannot know which
 grants were revoked after its backup. So the first start that consumes a restore marker, and
@@ -235,6 +252,10 @@ Restore-check reports that production exposure before preparing the scratch rehe
 - OAuth routes and unauthenticated MCP requests share a quota independent of the console's
   anonymous quota. A flood can exhaust OAuth discovery, consent initiation, exchange or
   refresh capacity. Holders of live tokens for multiple grants can still occupy both MCP lookup slots.
+- The connector write deadline covers the hub's connection to its proxy or client. A proxy
+  can keep buffering a response after the hub has finished writing it.
+- A large backward clock correction can temporarily refuse newly signed consent requests.
+  Their five-minute expiry must fall after the persisted floor.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.
@@ -256,7 +277,8 @@ together with working authorize and token endpoints, never as a stub.
 3. `/mcp` with the read tools.
    - `whoami` projects the live account, its grant scopes and up to 100 readable repositories
      in the operation's own snapshot. `fleet` selects up to 100 repositories, agents and
-     live claims each, and 32 recent mail entries. The connector roster is selected before
+     live claims each, and 32 recent mail entries. The MCP projection omits message sequence
+     and claim fence counters. The connector roster is selected before
      presence and mail counts are loaded.
    - `threads` loads up to 32 participants and 32 authors per row. Members get chronological
      matches and cursors, because FTS5's BM25 uses statistics from the entire index.

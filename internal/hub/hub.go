@@ -61,6 +61,8 @@ type Hub struct {
 	mcpEndpoint              http.Handler
 	mcpDeadline              time.Duration
 	mcpAuthSlots             chan struct{}
+	mcpResponses             int
+	mcpResponsesByGrant      map[string]int
 	mcpAuthenticating        map[string]struct{}
 	mcpToolCounts            map[string]int
 	monitors                 map[string]bool
@@ -114,7 +116,6 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	h.mux.HandleFunc("/", h.unknownRoute)
 	h.tokenRoutes()
 	h.connectorRoutes()
-	h.connectorOAuthRoutes()
 	h.ownerAccountsRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)
@@ -147,14 +148,19 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if connector {
 		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
 		w = response
-		method, path := r.Method, r.URL.EscapedPath()
+		method, route := r.Method, connectorRouteLabel(r.URL.EscapedPath())
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost:
+		default:
+			method = "other"
+		}
 		defer func() {
 			if cause := recover(); cause != nil {
-				h.logger().Printf("connector access: method=%q path=%q status=panic", method, path)
+				h.logger().Printf("connector access: method=%q route=%q status=panic", method, route)
 				panic(cause) // net/http still owns connection teardown
 			}
 			if response.status < http.StatusBadRequest || h.sampleConnectorRefusal() {
-				h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+				h.logger().Printf("connector access: method=%q route=%q status=%d", method, route, response.status)
 			}
 		}()
 	}
@@ -246,7 +252,7 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 	// Keep net/http's oversized-body connection handling through the access log wrapper.
 	limitWriter := w
 	if observed, ok := w.(*connectorAccessResponse); ok {
-		limitWriter = observed.ResponseWriter
+		limitWriter = observed.Unwrap()
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(limitWriter, r.Body, limit))
 	if err != nil {

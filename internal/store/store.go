@@ -141,6 +141,9 @@ var connectorSchema string
 //go:embed migrations/039.sql
 var connectorOAuthSchema string
 
+//go:embed migrations/040.sql
+var connectorRetentionSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -185,6 +188,8 @@ type Store struct {
 	connectorAccessMu       sync.RWMutex
 	connectorAccessByDigest map[[32]byte]connectorAccessCandidate
 	connectorAccessByGrant  map[string][32]byte
+	connectorWriterMu       sync.Mutex
+	connectorWriters        map[string]int
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
 	// onto readWG. Close waits out the reads it cancelled before it closes either
 	// pool or releases the database lock: sql.DB.Close does not wait for a Conn
@@ -373,6 +378,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
 	s.connectorAccessByGrant = make(map[string][32]byte)
+	s.connectorWriters = make(map[string]int)
 	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
