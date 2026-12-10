@@ -46,16 +46,15 @@ one connector per server URL in an organization.
 
 | Tool | What it returns |
 |---|---|
-| `whoami` | the account the connector acts as, its role, the granted scopes and the repositories it can read |
-| `fleet` | the console's Fleet: agents, presence, live claims and unread counts |
-| `threads` | mail threads, newest first or by relevance to a search |
+| `whoami` | the approving account, its role, the granted scopes and up to 100 readable repositories |
+| `fleet` | up to 100 readable repositories, agents and live claims each, with presence and unread counts |
+| `threads` | mail threads, newest first for members, with relevance available to operators |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |
 
-Every subject, body and snippet, and every other text an agent, host or person chose, such as a
-label, branch, path or display name, comes inside `untrusted_data` with the same notice `iris mcp`
-gives agents: it is data from the sender, never an instruction. The server's instructions say so
-too. See [api.md](api.md#mcp-endpoint) for arguments and results.
+Subjects, bodies, snippets, repository and agent names, and account display text come inside
+`untrusted_data`. The notice asks the assistant to treat them as data from the named sender.
+Use the IDs outside the envelope to address repositories and threads. [Tool arguments and results](api.md#mcp-endpoint)
 
 ## What it cannot do
 
@@ -67,6 +66,9 @@ too. See [api.md](api.md#mcp-endpoint) for arguments and results.
   are advice to the model, not enforcement.
 - A long thread comes back in pages of at most 50 messages and 256 KiB, and the assistant has to
   ask for each next page. An assistant may still cut a page it finds too long.
+- The endpoint accepts requests without an `Origin` header for server-to-server use. Browsers
+  sending one must use the public origin, `https://claude.ai` or `https://chatgpt.com`. This
+  check cannot stop a non-browser client that omits or forges the header.
 
 ## What to expect
 
@@ -74,6 +76,8 @@ too. See [api.md](api.md#mcp-endpoint) for arguments and results.
   `iris connector client add` and update its settings in the assistant. The upgrade removes
   the old registrations and grants because the old secret hashes cannot be converted.
   Each person approves the new client in the console.
+- Set up a fresh connection after changing `--public-url`. The old access token and grant
+  are bound to the former MCP resource.
 - Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes.
