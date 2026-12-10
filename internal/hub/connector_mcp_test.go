@@ -399,7 +399,11 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// A console session never reaches it, alone or beside a bearer, and neither do two bearers.
 	b := connectorBrowser(t, h, "Person")
 	refused("cookie", connectorCall(h, "POST", "/mcp", list, mcpHeader(""), b.cookie), 400, "")
-	refused("cookie and bearer", connectorCall(h, "POST", "/mcp", list, mcpHeader(access), b.cookie), 403, "")
+	mixed := connectorCall(h, "POST", "/mcp", list, mcpHeader(access), b.cookie)
+	refused("cookie and bearer", mixed, 403, "")
+	if connectorJSON(t, mixed)["error"] != "invalid_request" {
+		t.Fatal("a mixed refusal is not in the OAuth shape", mixed.Body.String())
+	}
 	twice := mcpHeader(access)
 	twice.Add("Authorization", "Bearer "+access)
 	refused("two bearers", connectorCall(h, "POST", "/mcp", list, twice), 400, "")

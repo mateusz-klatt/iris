@@ -228,8 +228,13 @@ together with working authorize and token endpoints, never as a stub.
    - The SDK's own loopback `Host` check is off, because the hub's `Host` allow-list already
      applies and the TLS proxy reaches the hub over loopback with the public host name.
    - A method other than `POST` gets `405` before authentication, so `GET` never gets a `401`.
-   - A grant's rate window is added to the anonymous window that every connector path counts
-     against, since a connector token is not a host token.
+   - A grant's rate window is added to the hub-wide anonymous window that every connector path
+     counts against, since a connector token is not a host token.
+   - The envelope covers every field the hub does not produce itself, found by walking each
+     result, not only message text, so labels, branches, paths and display names are inside it.
+   - The hub answers `subscriptions/listen` and JSON-RPC batches itself, and bounds each request
+     and tool call to 30 seconds, because the SDK streams `subscriptions/listen` even with JSON
+     responses and holds it open.
    - `thread` pages by message offset, at most 50 messages and 256 KiB of subjects and bodies a
      page, in place of the stdio server's 32 KiB body budget, because the connector has no `read`
      tool to fetch the rest of a cut body. A store message is at most 16 KiB, so no body is cut.

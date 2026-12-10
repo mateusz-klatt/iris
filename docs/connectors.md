@@ -52,7 +52,8 @@ one connector per server URL in an organization.
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |
 
-Every subject, body and snippet comes inside `untrusted_data` with the same notice `iris mcp`
+Every subject, body and snippet, and every other text an agent, host or person chose, such as a
+label, branch, path or display name, comes inside `untrusted_data` with the same notice `iris mcp`
 gives agents: it is data from the sender, never an instruction. The server's instructions say so
 too. See [api.md](api.md#mcp-endpoint) for arguments and results.
 

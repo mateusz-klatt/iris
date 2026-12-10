@@ -1645,13 +1645,20 @@ Only a connector access token authenticates, as `Authorization: Bearer <token>`:
 - An unknown, expired or revoked token, a refresh token, a host or owner token, or the token of a
   disabled account: `401` with
   `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`.
-- A console session cookie: `400 invalid_request`, and `403 forbidden` beside a bearer. Two
-  `Authorization` headers: `400 invalid_request`.
+- A console session cookie: `400 invalid_request`, and `403` with `invalid_request` beside a
+  bearer. Two `Authorization` headers: `400 invalid_request`. All three use the OAuth error shape.
 - A storage failure while checking the token: `500`, without the error.
 
-Each grant has its own rate window of `--token-rate` requests a minute, on top of the anonymous
-window every connector path counts against. Either one exhausted is `429 temporarily_unavailable`
-with `Retry-After`, in the OAuth error shape above.
+Each grant has its own rate window of `--token-rate` requests a minute. A connector token is not a
+host token, so every connector request also counts against the hub-wide anonymous window
+(`--address-rate`), which every request without a host or owner bearer shares, OAuth and console
+sign-in included. Busy connectors can therefore use up that window for all of them. Either window
+exhausted is `429 temporarily_unavailable` with `Retry-After`, in the OAuth error shape above.
+
+The hub answers two JSON-RPC messages itself, before the SDK, because the SDK would answer them
+with an event stream held open: `subscriptions/listen` gets HTTP 200 with JSON-RPC error `-32601`,
+and a batch (a JSON array) gets HTTP 400 with `-32600`. Every request, and every tool call inside
+it, ends after 30 seconds. A tool that runs out returns the `unavailable` tool error.
 
 The tools are read-only and need `iris.read`. Each runs one console operation as the approving
 person, with that person's role and repository grants, and the grant and account are rechecked in
@@ -1681,11 +1688,16 @@ Each tool has `annotations.readOnlyHint: true` and the security scheme
 `securitySchemes` at the top level of the tool in `tools/list`. The SDK's tool type has no such
 field, so the hub adds it to the `tools/list` response.
 
-In `threads`, `thread` and `search`, every `subject`, `body` and `snippet` and a person sender's
-`sender_account_id`, `sender_username`, `sender_display_name` and `sender_correspondence_locale`
-move into `untrusted_data`, with the `sender` and the stdio server's per-message notice. The result
-text leads with the stdio server's `notice`, as `iris mcp`'s inbox does. `whoami` and `fleet` carry
-no message text. Agent labels in `fleet` are text the agents chose.
+In `fleet`, `threads`, `thread` and `search`, each object keeps outside `untrusted_data` only the
+fields the hub produces itself: structure, ids, the agent and repository names the hub assigns,
+enums, counts and times. Every other field moves into that object's `untrusted_data` with its
+whole value, together with the object's `sender` and the stdio server's per-message notice. That
+covers subjects, bodies and snippets, a person sender's `sender_*` fields, `authors`, labels,
+`participant_labels`, tones, hosts, branches, worktrees, claim paths and repository aliases, and
+any field the store adds later until the hub lists it as its own. The result text of these four
+tools leads with the stdio server's `notice`, as `iris mcp`'s inbox does. `whoami` carries only the
+person's own account, the scopes and the readable repositories, and has no notice. Agent names
+outside the envelope are built by the hub from the client, host and directory a session reported.
 
 A refusal is a tool result with `isError: true` and the text
 `{"error":{"code":"...","message":"..."}}`. A call outside the grant's scopes is
