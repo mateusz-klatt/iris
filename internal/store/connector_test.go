@@ -1826,6 +1826,25 @@ func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
 	}
 }
 
+// A copy from a hub at schema 39 has no connector clock floor, and its grants are kept.
+func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read", 1)
+	f.tokens(t, "iris.read offline_access", 2)
+	if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;`); err != nil {
+		t.Fatal(err)
+	}
+	for elapsed, want := range map[time.Duration]int{0: 2, ConnectorAccessLifetime: 1, ConnectorRefreshLifetime: 0} {
+		count, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, f.clock.Now().Add(elapsed))
+		if err != nil || count != want {
+			t.Errorf("after %v the schema 39 snapshot has %d live grants, want %d: %v", elapsed, count, want, err)
+		}
+	}
+}
+
 // A row the lists cannot read fails the whole call: it is never shown as empty or skipped.
 func TestConnectorListsRefuseRowsTheyCannotRead(t *testing.T) {
 	f := newConnectorFixture(t)
