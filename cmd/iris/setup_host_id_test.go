@@ -17,10 +17,13 @@ import (
 
 // The token command runs in the hub's shell, not the client's, so setup quotes it for no shell.
 // An ID that any shell would need quoted is shown on its own line instead of in a command.
+// Default zsh expands a word that starts with = to a command path, so =ls is not safe either.
 func TestSetupLeavesQuotingAHostIDToTheHubShell(t *testing.T) {
-	const id = "Desk'$(echo);&’#"
-	for _, goos := range []string{"linux", "windows"} {
-		t.Run(goos, func(t *testing.T) {
+	for _, tc := range []struct{ id, goos string }{
+		{"Desk'$(echo);&’#", "linux"}, {"Desk'$(echo);&’#", "windows"}, {"=ls", "linux"},
+	} {
+		id, goos := tc.id, tc.goos
+		t.Run(goos+" "+id, func(t *testing.T) {
 			home := t.TempDir()
 			var out bytes.Buffer
 			code := setup([]string{"--hub", "https://hub.example", "--host-id", id}, setupEnv{

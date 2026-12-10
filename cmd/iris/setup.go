@@ -311,7 +311,7 @@ func confirmSetup(out io.Writer, reader *bufio.Reader) bool {
 // hub's shell, which setup cannot know, so it is printed ready to run only for an ID that no
 // shell needs to quote. Any other ID is printed on its own line for the owner to quote.
 func printHostIDPlan(out io.Writer, configured, proposed string) {
-	if unquotedServiceArg.MatchString(proposed) {
+	if unquotedHostID.MatchString(proposed) {
 		_, _ = fmt.Fprintf(out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", proposed, proposed)
 	} else {
 		_, _ = fmt.Fprintf(out, "Host ID (saved as host_id):\n%s\nThe hub needs a token bound to it: iris token add --host-id ID NAME, with this ID quoted for the hub's shell.\n", proposed)
@@ -325,6 +325,10 @@ func printHostIDPlan(out io.Writer, configured, proposed string) {
 }
 
 var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
+
+// unquotedHostID is narrower than unquotedServiceArg because the hub's shell is unknown: zsh
+// expands a word that starts with = to a command path, and a leading - reads like an option.
+var unquotedHostID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // PowerShell recognizes typographic single quotes and escapes each by doubling it.
 var powerShellSingleQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
