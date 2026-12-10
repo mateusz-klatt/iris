@@ -57,6 +57,7 @@ type Hub struct {
 	used          map[string]bool
 	publicURL     *url.URL
 	connectors    bool
+	mcpEndpoint   http.Handler
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store

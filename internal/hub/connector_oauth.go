@@ -35,6 +35,7 @@ func (h *Hub) EnableConnectors() error {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
 	h.connectors = true
+	h.mcpEndpoint = h.connectorMCPHandler()
 	return nil
 }
 
@@ -71,10 +72,12 @@ func (h *Hub) connectorOAuthRoutes() {
 	notFound := func(w http.ResponseWriter, _ *http.Request) {
 		oauthError(w, http.StatusNotFound, "not_found", "unknown connector route")
 	}
-	// OpenID discovery and every other well-known path are absent, and /mcp itself is not
-	// served yet. Without these the console's static handler would answer them.
+	// OpenID discovery, every other well-known path and every unknown path under /mcp/ are
+	// absent. Without these the console's static handler would answer them. /mcp and /mcp/
+	// are the MCP endpoint itself, and neither redirects to the other.
 	h.mux.HandleFunc("/.well-known/", h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(notFound))
+	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(h.connectorMCP))
+	h.mux.HandleFunc(connectorResourcePath+"/{$}", h.connectorOAuth(h.connectorMCP))
 	h.mux.HandleFunc(connectorResourcePath+"/", h.connectorOAuth(notFound))
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"} {
 		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorResourceMetadata))
