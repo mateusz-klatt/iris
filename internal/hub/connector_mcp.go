@@ -66,7 +66,7 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 // verifyConnectorToken accepts only a connector access token. A host or owner token, a refresh
 // token, an expired or revoked token and a disabled account are all an invalid token here.
 func (h *Hub) verifyConnectorToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	identity, err := h.store.AuthenticateConnectorToken(ctx, token)
+	identity, err := h.store.AuthenticateConnectorToken(ctx, token, h.connectorIssuer())
 	if err != nil {
 		var domain *store.Error
 		if errors.As(err, &domain) {

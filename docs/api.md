@@ -1529,7 +1529,8 @@ calling the hub.
 While connectors are on, the OAuth paths (`/mcp`, everything under `/mcp/` and everything under
 `/.well-known/`) skip the same-origin `Origin` check: assistants call the token endpoint server to
 server and reach the authorization endpoint by a top-level navigation from their own site. The
-`Host` allow-list, the 64 KiB body cap and the anonymous rate window still apply. Their responses
+`Host` allow-list and the 64 KiB body cap still apply. These paths skip machine bearer
+authentication and use a separate OAuth rate window. Their responses
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
 with a control character gets `400 invalid_request` before routing. The hub logs no query string
 of any request, these included. OAuth errors use the RFC 6749 shape
@@ -1579,13 +1580,14 @@ PKCE value or state is `invalid_request`, another `response_type` is
 response, error or success, when the request carried a non-empty one; an empty `state` is treated
 as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
 with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
+The value uses unpadded base64url with a limit of 32,768 characters.
 The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,
 so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothing to the
 database.
 
 The console reads the value once and removes it from the address bar. It signs the person in if
-needed and shows the consent page. These console routes need a signed-in console session, the
-session CSRF token and the exact console `Origin`, like every other console mutation. Each takes
+needed and shows their display name and username on the consent page. Each console route needs
+a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
 `{"request":"<value>"}`:
 
 - `POST /v1/ui/connector/request` returns `{"client_name":"...","scopes":[...],"expires_ms":...}`.
@@ -1594,14 +1596,15 @@ session CSRF token and the exact console `Origin`, like every other console muta
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
-Each route checks the value's MAC in constant time and its expiry. A value that fails either, or
-was already approved or denied, is `404 not_found`. A value whose client or redirect URI was removed
+Each route checks the value's MAC in constant time, its expiry and its resource against the
+currently configured MCP endpoint. An invalid, expired or previously decided value is
+`404 not_found`. A value whose client or redirect URI was removed
 since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
 until it expires, so one value is decided once. The page navigates to `redirect_to` only when it is
 an `https:` URL, and otherwise says the hub returned an address it will not open. The parameters
 are appended after any query the registered URI already has, and that query is kept byte for byte.
-A registered URI that already ends in `?` or `&` gets no extra separator. Because the console navigates rather than submitting a form, its
-CSP keeps `form-action 'none'`.
+A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
+extra separator. The console navigates with its `form-action 'none'` CSP.
 
 ### Token and revocation
 
@@ -1616,8 +1619,9 @@ authenticates with exactly one method, which must be the one it registered:
 
 A request carrying a console session cookie is `400 invalid_request`. Failed client
 authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`. The hub
-compares the SHA-256 digest of the presented secret with the stored one in constant time, in the
-same transaction as the grant work. An unknown client ID costs the same lookup and comparison.
+compares the SHA-256 digest of the presented secret with the stored one in constant time.
+Invalid clients are refused in a read transaction. The hub rechecks authentication in the
+transaction that modifies grants.
 
 The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
 `redirect_uri` and `resource`, or `grant_type=refresh_token` with `refresh_token`, `resource` and
@@ -1625,11 +1629,13 @@ an optional narrower `scope`. A missing parameter is `invalid_request` and anoth
 `unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
 `invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
-`refresh_token` is present only for a grant with `offline_access`.
+`refresh_token` is present only for a grant with `offline_access`. Both the requested and stored
+resource must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
 
 The revocation endpoint (RFC 7009) takes `token`, an access or refresh token, and ignores
 `token_type_hint`. It revokes the whole grant and returns `200 {}`, also for a token it does not
-know or one issued to another client.
+know or one issued to another client. An access token replaced by refresh can still revoke its
+grant until the token's original expiry.
 
 ### MCP endpoint
 
@@ -1766,14 +1772,15 @@ bearer revocation does not revoke them. The retired browser cookie has no author
 
 Request quotas are in-memory fixed one-minute windows. A valid bearer token is
 limited only by its credential digest; anonymous traffic cannot consume that quota.
-All requests without a valid bearer token, including failed authentication, share
-one separate anonymous bucket. TCP peer addresses and forwarded headers never
+Outside the connector routes, requests without a valid bearer token, including failed
+authentication, share one anonymous bucket. Connector OAuth has its own bucket.
+TCP peer addresses and forwarded headers never
 identify anonymous clients, so a loopback reverse proxy cannot cause an anonymous
 flood to lock out authenticated agents.
 
 `serve --token-rate` defaults to 6000 requests per minute per credential;
-`--address-rate` retains its flag name for compatibility but now sets the aggregate
-anonymous quota (default 12000 per minute). `--token-websockets` defaults to 100
+`--address-rate` sets the limit for each of the anonymous and OAuth buckets
+(default 12000 per minute per bucket). `--token-websockets` defaults to 100
 concurrent sockets per credential. Zero selects the default; negatives are rejected.
 These defaults support approximately 50 sessions sharing a host. Wake-ticket
 upgrades without a bearer token consume anonymous quota and their issuer's token

@@ -149,12 +149,7 @@ func (c *consoleAuth) passwordRate(w http.ResponseWriter, now time.Time, usernam
 func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 	if len(r.Header.Values("Authorization")) != 0 && len(r.CookiesNamed(consoleCookieName)) != 0 {
 		mixed := &store.Error{Code: "forbidden", Message: "mixed machine and console credentials"}
-		// The connector's clients parse the OAuth error shape (ADR 045).
-		if h.connectorPath(r.URL.Path) {
-			writeOAuthRefusal(w, mixed)
-		} else {
-			writeError(w, mixed)
-		}
+		writeError(w, mixed)
 		return true
 	}
 	// These are the paths of the removed login links. Keep their explicit 404s.

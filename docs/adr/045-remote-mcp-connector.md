@@ -81,7 +81,9 @@ The hub is both the authorization server and the protected resource.
   returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request, the code exchange
-  and every refresh, and must equal the resource byte for byte (`invalid_target`).
+  and every refresh, and must equal the currently configured resource byte for byte
+  (`invalid_target`). Consent, code exchange, refresh and access-token resolution also
+  require the stored resource to match the current configuration.
   `iss` is returned on the authorization response (RFC 9207).
 - **Clients:** pre-registered confidential clients only, with no dynamic registration and
   no client ID metadata documents. The owner runs
@@ -95,8 +97,9 @@ The hub is both the authorization server and the protected resource.
   host tokens. Client secrets are too. A secret is 384 random bits that the hub generates, so it
   cannot be guessed and a slow hash protects nothing. Argon2id would only let anyone who can reach
   `/mcp/token` fill the console's password work pool and lock people out of signing in. The digest
-  is compared in constant time. An unknown client ID costs the same lookup and comparison as a
-  known one.
+  is compared in constant time. Client authentication reads first and is rechecked in the
+  transaction that modifies grants. An unknown client ID costs the same initial lookup and
+  comparison as a known one.
 
   | Item | Lifetime | Rule |
   |---|---|---|
@@ -105,8 +108,9 @@ The hub is both the authorization server and the protected resource.
   | Signed authorization request | 5 minutes | decided once |
   | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
 
-  A grant holds one access token at a time: a refresh replaces it, so the previous one stops
-  at once. Rotation cannot tell a thief from the client itself. A client that loses a refresh
+  A grant holds one usable access token at a time. A refresh immediately replaces it and
+  keeps the previous digest for revocation only, until its original expiry. Rotation cannot
+  tell a thief from the client itself. A client that loses a refresh
   response and retries with the same token reuses a spent token, and that revokes the grant,
   so the person must approve the connector again. A refused code exchange revokes its grant,
   because the code is then spent and the grant has nothing else. A code or refresh token is
@@ -150,15 +154,17 @@ The hub is both the authorization server and the protected resource.
    - an expiry five minutes ahead;
    - a random 128-bit nonce.
 
-   The hub then redirects to the console at `/#/connect?request=<value>`. The value travels in
+   The hub encodes the JSON and MAC as unpadded base64url, with a limit of 32,768 characters.
+   It then redirects to the console at `/#/connect?request=<value>`. The value travels in
    the fragment, so it never reaches a server log. `GET` and `HEAD` on the endpoint write nothing.
    The key is made with Go's `crypto/rand` when the hub starts without one. It lives in the
    database, is never logged, and a restore forgets it, so the next start makes a new one.
    The consent API checks the MAC in constant time, then the expiry. It also looks the client and
    its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
    record the nonce until the value expires, so one value is decided once.
-4. The console shows its normal login if needed, then a consent screen: the client name,
-   the account, the scopes, and the repositories the account can reach.
+4. The console shows its normal login if needed. The consent screen shows the client name,
+   the account's display name and username, the scopes, and the repositories the account can
+   reach.
 5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
    the request is a POST too, so the request value never appears in a URL the hub or a proxy logs. The
    response carries the callback URL, and the page navigates to it. This keeps the CSP
@@ -166,21 +172,29 @@ The hub is both the authorization server and the protected resource.
 
 ### Storage
 
-A new migration adds these tables, all keyed by digest:
+The connector uses these tables:
 
 - `ConnectorClient`
 - `ConnectorGrant`
 - `ConnectorCode`
 - `ConnectorRefresh`
+- `ConnectorAccessHistory`, the replaced access-token digests until their original expiry
 - `ConnectorKey`, the one request signing key
 - `ConnectorRequestUsed`, the nonces of decided requests until they expire
 
+Migration 039 removes schema 038's Argon2id clients and their grants, codes, refresh tokens
+and pending requests. The old records cannot yield a SHA-256 digest of the original secret.
+The owner registers the clients again with `iris connector client add`, and people approve
+them again. Expiry indexes support credential cleanup, and a partial index finds unspent
+refresh tokens by grant without scanning spent-token history.
+
 Restore checks treat them as credentials (D13). A restored database cannot know which
 grants were revoked after its backup. So the first start that consumes a restore marker, and
-`mark-restored --require-host-tokens`, forget every grant, code, refresh token, decided nonce
-and the signing key. A request signed before the backup therefore cannot be decided on the
+`mark-restored --require-host-tokens`, forget every grant, code, refresh token, replaced access-token
+digest, decided nonce and the signing key. A request signed before the backup cannot be decided on the
 copy. The registered clients remain, and each person approves their connectors again. A
-copy started without a marker keeps its grants, and restore-check warns about them.
+copy started without a marker keeps its grants even under host-token enforcement.
+Restore-check reports that production exposure before preparing the scratch rehearsal.
 
 ## What this cannot do
 
@@ -198,8 +212,9 @@ copy started without a marker keeps its grants, and restore-check warns about th
   and cannot approve anything: it only signs a request that a signed-in person must still approve.
 - Anyone who reads the database can sign requests. Such a request still needs a registered client
   and redirect URI, and a signed-in person's approval.
-- The token and revocation endpoints share the hub's anonymous quota with every other request
-  without a bearer. A flood there is refused with `429` and does not reach the store.
+- Connector routes share one OAuth quota independent of the console's anonymous quota.
+  They skip machine authentication, and requests over the quota are refused with `429`
+  before reaching the store. A flood can still exhaust the OAuth quota itself.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.

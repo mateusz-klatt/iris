@@ -400,7 +400,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	b := connectorBrowser(t, h, "Person")
 	refused("cookie", connectorCall(h, "POST", "/mcp", list, mcpHeader(""), b.cookie), 400, "")
 	mixed := connectorCall(h, "POST", "/mcp", list, mcpHeader(access), b.cookie)
-	refused("cookie and bearer", mixed, 403, "")
+	refused("cookie and bearer", mixed, 400, "")
 	if connectorJSON(t, mixed)["error"] != "invalid_request" {
 		t.Fatal("a mixed refusal is not in the OAuth shape", mixed.Body.String())
 	}
@@ -498,6 +498,41 @@ func TestConnectorMCPIsAbsentWhileConnectorsAreOff(t *testing.T) {
 		if w.Code != 404 || connectorJSON(t, w)["error"].(map[string]any)["code"] != "not_found" || w.Header().Get("WWW-Authenticate") != "" || w.Header().Get("Referrer-Policy") != "" {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
+	h, file := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	mcpTool(t, h, access, "whoami", nil)
+
+	// A restart with a new --public-url keeps the database, but has a new audience.
+	const newOrigin = "https://new-iris.example"
+	restarted := New(h.store, "test-secret", nil)
+	if err := restarted.SetPublicURL(newOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", newOrigin+"/mcp", strings.NewReader(mcpRequest("tools/list", 1, nil)))
+	r.Header = mcpHeader(access)
+	w := httptest.NewRecorder()
+	restarted.ServeHTTP(w, r)
+	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `"`
+	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != want {
+		t.Fatalf("old audience: status %d, challenge %q", w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+
+	// Change the grant after HTTP authentication and before the tool transaction.
+	h.call = func(ctx context.Context, op string, req store.Request) (map[string]any, error) {
+		consoleDB(t, file, "UPDATE ConnectorGrant SET resource=?", newOrigin+"/mcp")
+		return h.store.Call(ctx, op, req)
+	}
+	_, text, result := mcpTool(t, h, access, "whoami", nil)
+	if result["isError"] != true || !strings.Contains(text, "unauthorized") {
+		t.Fatal("tool accepted a grant for another audience")
 	}
 }
 

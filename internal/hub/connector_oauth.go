@@ -129,14 +129,15 @@ func (h *Hub) connectorServerMetadata(w http.ResponseWriter, _ *http.Request) {
 }
 
 // callbackURL appends parameters to a registered redirect URI. The URI keeps its own query
-// byte for byte (RFC 6749 3.1.2): only the new parameters are encoded. A URI that already ends
-// its query with "?" or "&" needs no separator. A registered URI has no fragment.
+// byte for byte (RFC 6749 3.1.2). An empty query or one ending with "&" needs
+// no separator. A registered URI has no fragment.
 func callbackURL(redirectURI string, params url.Values) string {
+	_, query, hasQuery := strings.Cut(redirectURI, "?")
 	separator := "&"
 	switch {
-	case !strings.Contains(redirectURI, "?"):
+	case !hasQuery:
 		separator = "?"
-	case strings.HasSuffix(redirectURI, "?"), strings.HasSuffix(redirectURI, "&"):
+	case query == "", strings.HasSuffix(query, "&"):
 		separator = ""
 	}
 	return redirectURI + separator + params.Encode()
@@ -321,11 +322,11 @@ func (h *Hub) connectorToken(w http.ResponseWriter, r *http.Request) {
 	var tokens store.ConnectorTokens
 	var err error
 	if form.Get("grant_type") == "authorization_code" {
-		tokens, err = h.store.ExchangeConnectorCode(r.Context(), auth, store.ConnectorExchange{
+		tokens, err = h.store.ExchangeConnectorCode(r.Context(), h.connectorIssuer(), auth, store.ConnectorExchange{
 			Code: form.Get("code"), CodeVerifier: form.Get("code_verifier"), RedirectURI: form.Get("redirect_uri"), Resource: form.Get("resource"),
 		})
 	} else {
-		tokens, err = h.store.RefreshConnectorToken(r.Context(), auth, store.ConnectorRefreshRequest{
+		tokens, err = h.store.RefreshConnectorToken(r.Context(), h.connectorIssuer(), auth, store.ConnectorRefreshRequest{
 			RefreshToken: form.Get("refresh_token"), Scope: form.Get("scope"), Resource: form.Get("resource"),
 		})
 	}
@@ -368,7 +369,7 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	if action == "request" {
-		consent, err := h.store.ConnectorConsentRequest(r.Context(), p, input.Request)
+		consent, err := h.store.ConnectorConsentRequest(r.Context(), h.connectorIssuer(), p, input.Request)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -380,7 +381,7 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 	if action == "deny" {
 		decide = h.store.DenyConnectorRequest
 	}
-	decision, err := decide(r.Context(), p, input.Request)
+	decision, err := decide(r.Context(), h.connectorIssuer(), p, input.Request)
 	if err != nil {
 		writeError(w, err)
 		return

@@ -160,10 +160,13 @@ describe("consoleRoute", () => {
     expect(canonicalRouteHash({ view: "fleet", mailScope: "mine" })).toBe("#/fleet");
   });
 
-  it("accepts only the hub's opaque request in a connect link", () => {
-    const request = "Ab_-".repeat(10) + "xyz";
+  it("accepts bounded base64url signed requests in connect links", () => {
+    const request = "Ab_-".repeat(116);
+    const largest = "a".repeat(32_768);
     expect(connectRequestFromHash(`#/connect?request=${request}`)).toBe(request);
-    for (const hash of ["", "#/connect", `#/connect?request=${request}x`, `#/connect?request=${request.slice(1)}`,
+    expect(connectRequestFromHash(`#/connect?request=${largest}`)).toBe(largest);
+    expect(connectRequestFromHash(`#/connect?request=${largest}a`)).toBeNull();
+    for (const hash of ["", "#/connect", `#/connect?request=${request.slice(0, 43)}`,
       `#/connect?request=${request}&x=1`, `#/connect?request=${request.slice(1)}=`, `#/fleet?request=${request}`]) {
       expect(connectRequestFromHash(hash), hash).toBeNull();
     }
