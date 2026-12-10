@@ -1458,6 +1458,22 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 					}
 				default:
 					afterSessionFileRead(t, prefix, expire)
+					// Expiry after the generation read must stop cleanup before it looks at
+					// .execution: a stat under OFF, or an exact-record read under ON.
+					lstatSessionFile = func(path string) (os.FileInfo, error) {
+						if path == execPath && fired {
+							t.Errorf("cleanup at %s stat .execution after expiry", tc.name)
+						}
+						return origLstat(path)
+					}
+					origStat := exactRecordStat
+					t.Cleanup(func() { exactRecordStat = origStat })
+					exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+						if path == execPath && fired {
+							t.Errorf("cleanup at %s read the exact record after expiry", tc.name)
+						}
+						return origStat(path)
+					}
 				}
 				if ok, err := mc.cleanupExpiredEnd(prefix, 2, deadline, tc.succession); ok || !errors.Is(err, os.ErrDeadlineExceeded) || !fired {
 					t.Fatalf("cleanup at %s deadline = (%v, %v), step reached = %v", tc.name, ok, err, fired)
@@ -1943,22 +1959,37 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		if err := os.Chtimes(raceEnded, old, old); err != nil {
 			t.Fatal(err)
 		}
+		// Expire once, at the first clock read after the aged marker is opened. If prune
+		// fell back to a read without a deadline, later reads would see time before the
+		// deadline and cleanup would remove the marker. Prune must not reopen it.
 		deadline := clock.Add(hookLockBudget)
+		opens, expireNext := 0, false
 		origOpen := generationFileOpen
 		t.Cleanup(func() { generationFileOpen = origOpen })
 		generationFileOpen = func(path string) (*os.File, error) {
 			f, err := origOpen(path)
 			if path == raceEnded {
-				clock = deadline
+				opens++
+				if opens == 1 {
+					expireNext = true
+				}
 			}
 			return f, err
 		}
-		if err := mRace.pruneWithSuccession(deadline, true, nil); err != nil {
+		mExpire := mRace
+		mExpire.mono = func() time.Time {
+			if expireNext {
+				expireNext = false
+				return deadline
+			}
+			return clock
+		}
+		if err := mExpire.pruneWithSuccession(deadline, true, nil); err != nil {
 			t.Fatal(err)
 		}
 		generationFileOpen = origOpen
-		if clock != deadline {
-			t.Fatal("prune did not read the aged .ended marker")
+		if opens != 1 {
+			t.Fatalf("prune opened the aged .ended marker %d times, want once", opens)
 		}
 		if _, err := os.Lstat(raceEnded); err != nil {
 			t.Fatalf("prune deleted .ended after deadline expired in readEndMarkerDeadline: %v", err)

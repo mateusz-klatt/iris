@@ -199,9 +199,24 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("pre-CreateFile expiry = %v, want ErrDeadlineExceeded", err)
 		}
 
-		// Path resolution consuming remaining budget stops cleanly before CreateFile.
+		// Expiry at the second clock read, after path resolution, stops a short-path rename
+		// before CreateFile. This direct call has no retry loop, so the count is stable.
 		pathClock := time.Unix(1_000, 0)
 		deadline := pathClock.Add(hookLockBudget)
+		calls := 0
+		err = renameSessionFilePOSIXDeadline("old", "new", deadline, func() time.Time {
+			calls++
+			if calls == 2 {
+				pathClock = deadline
+			}
+			return pathClock
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) || calls != 2 {
+			t.Fatalf("short-path post-resolution expiry = %v after %d clock reads, want ErrDeadlineExceeded after 2", err, calls)
+		}
+
+		// Path resolution consuming remaining budget stops a long-path rename before CreateFile.
+		pathClock = time.Unix(1_000, 0)
 		origResolve := windowsFullPathName
 		t.Cleanup(func() { windowsFullPathName = origResolve })
 		windowsFullPathName = func(name *uint16, size uint32, buf *uint16, filePart **uint16) (uint32, error) {
