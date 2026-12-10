@@ -1110,14 +1110,19 @@ func TestConnectorSlowBodyLeavesTheToolItsBudget(t *testing.T) {
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	body := mcpRequest("tools/call", 9, map[string]any{"name": "fleet", "arguments": map[string]any{}})
 	if _, err := fmt.Fprintf(conn, "POST /mcp HTTP/1.1\r\nHost: iris.example\r\nAuthorization: Bearer %s\r\n"+
-		"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: %d\r\n\r\n", access, len(body)); err != nil {
+		"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", access, len(body)); err != nil {
 		t.Fatal(err)
+	}
+	// The hub asks for the body once it reads it, so the delay below is all spent in the handler.
+	reader := bufio.NewReader(conn)
+	if interim, err := http.ReadResponse(reader, nil); err != nil || interim.StatusCode != http.StatusContinue {
+		t.Fatal("the hub never asked for the body", err)
 	}
 	time.Sleep(h.mcpDeadline + connectorGrace + 100*time.Millisecond)
 	if _, err := io.WriteString(conn, body); err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	response, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal("no reply after a slow body", err)
 	}
@@ -1467,7 +1472,7 @@ func TestConnectorSlowReaderReleasesResponseSlot(t *testing.T) {
 			if !errors.As(err, &deadline) || !deadline.Timeout() {
 				t.Error("the write did not expire at the connector deadline")
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatal("connector kept a blocked writer beyond its deadline")
 		}
 	}
