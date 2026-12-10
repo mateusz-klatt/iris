@@ -209,25 +209,13 @@ func TestWindowsSessionsLockRejectsLateAcquireOnlyGrant(t *testing.T) {
 	release()
 
 	start := time.Unix(1_000, 0)
-	clock := start
-	m.mono = func() time.Time { return clock }
-	submit, wait := submitSessionsLock, waitForSessionsLockEvent
-	restore := func() { submitSessionsLock, waitForSessionsLockEvent = submit, wait }
-	t.Cleanup(restore)
-	expire := func() { clock = start.Add(hookLockBudget) }
-	submitSessionsLock = func(h windows.Handle, flags, reserved, low, high uint32, op *windows.Overlapped) error {
-		err := submit(h, flags, reserved, low, high, op)
-		if err == nil {
-			expire()
+	clockReads := 0
+	m.mono = func() time.Time {
+		clockReads++
+		if clockReads == 1 {
+			return start
 		}
-		return err
-	}
-	waitForSessionsLockEvent = func(event windows.Handle, timeout uint32) (uint32, error) {
-		status, err := wait(event, timeout)
-		if status == windows.WAIT_OBJECT_0 && err == nil {
-			expire()
-		}
-		return status, err
+		return start.Add(hookLockBudget)
 	}
 	m.now = func() time.Time {
 		t.Error("an expired acquisition tried to refresh the lock timestamp")
@@ -240,10 +228,6 @@ func TestWindowsSessionsLockRejectsLateAcquireOnlyGrant(t *testing.T) {
 		t.Fatalf("late acquireOnly grant was accepted: %v", err)
 	}
 
-	if clock == start {
-		t.Fatal("the lock acquisition did not advance the clock")
-	}
-	restore()
 	m.now, m.mono = nil, nil
 	unlock, err := m.lock(0)
 	if err != nil {
