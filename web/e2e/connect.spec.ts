@@ -9,7 +9,9 @@ import { promisify } from "node:util";
 
 const callback = "https://claude.ai/api/mcp/auth_callback";
 const test = base.extend<{ hub: { origin: string; clientID: string } }>({
-  hub: async ({}, use, info) => {
+  hub: async ({ context }, use, info) => {
+    // The assistant's callback is the only external service in the flow.
+    await context.route(`${callback}**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>assistant</title>" }));
     const root = resolve("..");
     const binary = info.outputPath(process.platform === "win32" ? "connector-hub.exe" : "connector-hub");
     await mkdir(dirname(binary), { recursive: true });
@@ -38,11 +40,9 @@ const test = base.extend<{ hub: { origin: string; clientID: string } }>({
 
 test.use({ ignoreHTTPSErrors: true, trace: "off" });
 
-test("a person approves a connector and the browser goes back to the assistant", async ({ context, page, request, hub }) => {
+test("a person approves a connector and the browser goes back to the assistant", async ({ page, request, hub }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => { errors.push(error.message); });
-  // The assistant's callback is the only external service in the flow.
-  await context.route(`${callback}**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>assistant</title>" }));
 
   const issuer = `${hub.origin}/mcp`;
   const authorize = new URL(`${issuer}/authorize`);
