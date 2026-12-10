@@ -160,7 +160,7 @@ func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
 	token := filepath.Join(home, "hub.token")
 	path := filepath.Join(home, "client.json")
 	const future = `{"nested":[false,null,{"large":9007199254740993}]}`
-	profile := `{"hub_url":"https://old.example","host_id":"old","token_file":"hub.token","session_succession":false,"future_setting":` + future + `,"Future-Flag":null}`
+	profile := `{"hub_url":"https://old.example","host_id":"old","token_file":"hub.token","session_succession":false,"SESSION_SUCCESSION":true,"future_setting":` + future + `,"Future-Flag":null}`
 	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestSetupEnrollmentPreservesUnknownClientSettings(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"hub_url": `"https://hub.example"`, "host_id": `"new"`, "session_succession": "false",
-		"future_setting": future, "Future-Flag": "null",
+		"SESSION_SUCCESSION": "true", "future_setting": future, "Future-Flag": "null",
 	} {
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, fields[key]); err != nil || compact.String() != want {

@@ -658,10 +658,12 @@ func writeConfig(path string, f FileConfig, previewed *string) error {
 func updatedConfigJSON(previous map[string]json.RawMessage, f FileConfig) []byte {
 	fields := map[string]any{"hub_url": f.Hub, "token_file": f.TokenFile}
 	for key, value := range previous {
-		// Case variants of known fields could shadow the canonical keys on load.
+		// Load decodes hub_url, token_file and host_id with encoding/json, which matches keys
+		// without regard to case, so their case variants could shadow the canonical keys.
+		// session_succession is read by exact key, so a case variant is an unknown setting.
 		switch {
 		case strings.EqualFold(key, "hub_url"), strings.EqualFold(key, "token_file"),
-			strings.EqualFold(key, "host_id"), strings.EqualFold(key, "session_succession"):
+			strings.EqualFold(key, "host_id"), key == "session_succession":
 		default:
 			fields[key] = value
 		}
