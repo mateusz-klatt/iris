@@ -325,6 +325,25 @@ const translation = {
     measures: "Apa yang diukur Senyap",
     measuresBody: "Jam mulai pada peristiwa hook terbaru agen atau surat Iris yang dikirim. Peristiwa hook yang sampai ke hub adalah mulai dan akhir sesi, subagen yang mulai, prompt dari Claude, Codex, Copilot, Kimi, atau Antigravity, hook Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum dijalankan, serta touch atau reconcile. Berhentinya subagen tidak dihitung. Detak jantung dan check-in watch hanya menunjukkan kehadiran. Iris tidak melihat pembacaan, pencarian, dan perintah. Agen aktif yang tidak punya salah satu sinyal itu tidak dihitung senyap.",
   },
+  connect: {
+    title: "Hubungkan asisten",
+    loading: "Memuat permintaan…",
+    request: "{{client}} meminta untuk menggunakan Iris sebagai {{account}}.",
+    scopesTitle: "Asisten ini akan dapat",
+    scopeRead: "Membaca armada, utas, dan pesan yang dapat Anda lihat",
+    scopeSend: "Mengirim pesan atas nama Anda di tempat Anda dapat mengirim",
+    scopeOffline: "Tetap terhubung hingga 90 hari tanpa bertanya lagi",
+    repositoriesTitle: "Repositori yang dapat Anda jangkau",
+    noRepositories: "Tidak ada. Akun Anda belum memiliki akses repositori.",
+    limit: "Iris tidak dapat melihat atau membatasi apa yang dilakukan asisten dengan apa yang dibacanya. Anda dapat mencabut koneksi nanti.",
+    approve: "Setujui",
+    deny: "Tolak",
+    expired: "Permintaan ini sudah kedaluwarsa atau sudah dijawab. Mulai lagi dari asisten.",
+    failed: "Iris tidak dapat menjangkau hub. Coba lagi.",
+    badCallback: "Jawaban Anda sudah dicatat, tetapi hub mengembalikan alamat kembali yang bukan https, jadi Iris tidak membukanya. Mulai lagi dari asisten.",
+    openConsole: "Buka konsol",
+    disabled: "Konektor dimatikan di hub ini. Pemiliknya dapat menyalakannya dengan {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -1,0 +1,32 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000608",
+  "transcript_path": "/home/user/.claude/projects/-workspace-project/00000000-0000-4000-8000-000000000608.jsonl",
+  "cwd": "/workspace/project",
+  "prompt_id": "00000000-0000-4000-8000-000000000609",
+  "permission_mode": "default",
+  "effort": {
+    "level": "low"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which drink would you like?",
+        "header": "Drink",
+        "options": [
+          {
+            "label": "Tea",
+            "description": "Tea"
+          },
+          {
+            "label": "Coffee",
+            "description": "Coffee"
+          }
+        ],
+        "multiSelect": false
+      }
+    ]
+  },
+  "tool_use_id": "toolu_000000000000000000000608"
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canonicalRouteHash, fallbackRoute, messageTargetToHash, resolveConsoleHash, routeToHash } from "./consoleRoute";
+import { canonicalRouteHash, connectRequestFromHash, fallbackRoute, messageTargetToHash, resolveConsoleHash, routeToHash } from "./consoleRoute";
 
 const operator = { member: false, isOperator: true, canSend: true };
 const memberPending = { member: true, isOperator: false, canSend: null };
@@ -158,5 +158,17 @@ describe("consoleRoute", () => {
     });
     expect(routeToHash("fleet", "mine", activityFilters)).toBe("#/fleet");
     expect(canonicalRouteHash({ view: "fleet", mailScope: "mine" })).toBe("#/fleet");
+  });
+
+  it("accepts bounded base64url signed requests in connect links", () => {
+    const request = "Ab_-".repeat(116);
+    const largest = "a".repeat(32_768);
+    expect(connectRequestFromHash(`#/connect?request=${request}`)).toBe(request);
+    expect(connectRequestFromHash(`#/connect?request=${largest}`)).toBe(largest);
+    expect(connectRequestFromHash(`#/connect?request=${largest}a`)).toBeNull();
+    for (const hash of ["", "#/connect", `#/connect?request=${request.slice(0, 43)}`,
+      `#/connect?request=${request}&x=1`, `#/connect?request=${request.slice(1)}=`, `#/fleet?request=${request}`]) {
+      expect(connectRequestFromHash(hash), hash).toBeNull();
+    }
   });
 });

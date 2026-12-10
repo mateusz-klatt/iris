@@ -156,6 +156,14 @@ function isRouteAuthorized(route: ConsoleRoute, permissions: RoutePermissions): 
   }
 }
 
+// The hub redirects with unpadded base64url JSON and a SHA-256 MAC (ADR 045).
+// Allow at least a payload byte and the MAC, up to the hub's 32 KiB limit.
+const connectHash = /^#\/connect\?request=([A-Za-z0-9_-]{44,32768})$/;
+
+export function connectRequestFromHash(hash: string): string | null {
+  return connectHash.exec(hash)?.[1] ?? null;
+}
+
 export type HashResolution =
   | { kind: "none" }
   | { kind: "pending"; route: ConsoleRoute }

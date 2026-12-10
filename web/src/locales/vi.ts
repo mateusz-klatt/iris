@@ -325,6 +325,25 @@ const translation = {
     measures: "Yên lặng đo gì",
     measuresBody: "Đồng hồ bắt đầu ở sự kiện hook mới nhất của tác tử hoặc thư Iris gửi đi. Sự kiện hook tới được hub là bắt đầu và kết thúc phiên, một tác tử con bắt đầu, một lời nhắc từ Claude, Codex, Copilot, Kimi hoặc Antigravity, hook của Antigravity trước lời gọi mô hình, lệnh dừng của Cursor, một sửa đổi trước khi chạy, cùng touch hoặc reconcile. Tác tử con dừng lại thì không tính. Nhịp tim và lần kiểm tra watch chỉ cho thấy sự có mặt. Iris không thấy việc đọc, tìm kiếm và lệnh. Tác tử đang hoạt động mà không có tín hiệu nào thì không được tính là yên.",
   },
+  connect: {
+    title: "Kết nối trợ lý",
+    loading: "Đang tải yêu cầu…",
+    request: "{{client}} yêu cầu dùng Iris với tư cách {{account}}.",
+    scopesTitle: "Trợ lý sẽ có thể",
+    scopeRead: "Đọc đội tác nhân, luồng và tin nhắn mà bạn thấy",
+    scopeSend: "Gửi tin nhắn thay bạn ở nơi bạn được gửi",
+    scopeOffline: "Duy trì kết nối tối đa 90 ngày mà không hỏi lại",
+    repositoriesTitle: "Kho mã bạn có thể truy cập",
+    noRepositories: "Không có. Tài khoản của bạn chưa có quyền truy cập kho mã nào.",
+    limit: "Iris không thể thấy hay giới hạn việc trợ lý làm gì với những gì nó đọc. Bạn có thể thu hồi kết nối sau.",
+    approve: "Chấp thuận",
+    deny: "Từ chối",
+    expired: "Yêu cầu này đã hết hạn hoặc đã được trả lời. Hãy bắt đầu lại từ trợ lý.",
+    failed: "Iris không thể kết nối tới hub. Hãy thử lại.",
+    badCallback: "Câu trả lời của bạn đã được ghi lại, nhưng hub trả về một địa chỉ quay lại không phải https, nên Iris không mở nó. Hãy bắt đầu lại từ trợ lý.",
+    openConsole: "Mở bảng điều khiển",
+    disabled: "Trình kết nối đang tắt trên hub này. Chủ sở hữu có thể bật bằng {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -17,6 +17,8 @@ export interface AccountSession {
   csrf: string;
   created_ms: number;
   expires_ms: number;
+  /** Whether the hub serves remote MCP connectors (iris serve --connectors). Absent on older hubs. */
+  connectors?: boolean;
 }
 
 export class ConsoleClosedError extends ApiError {
@@ -141,6 +143,24 @@ async function accessJson<T>(path: string, method: string, body?: unknown, signa
 export async function listAccounts(signal?: AbortSignal): Promise<ConsoleAccessAccount[]> {
   const result = await accessJson<{ accounts: ConsoleAccessAccount[] }>("/v1/ui/accounts", "GET", undefined, signal);
   return result.accounts;
+}
+
+/** A pending connector request, as the consent page shows it (ADR 045). */
+export interface ConnectorConsent {
+  client_name: string;
+  scopes: string[];
+  expires_ms: number;
+  redirect_uri: string;
+}
+
+export function getConnectorRequest(request: string, signal?: AbortSignal): Promise<ConnectorConsent> {
+  return accessJson<ConnectorConsent>("/v1/ui/connector/request", "POST", { request }, signal);
+}
+
+/** Records the person's answer and returns the assistant's callback URL to navigate to. */
+export async function decideConnectorRequest(request: string, approve: boolean): Promise<string> {
+  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", { request });
+  return result.redirect_to;
 }
 
 export async function updateAccess(accountID: string, edit: ConsoleAccessEdit): Promise<ConsoleAccessAccount> {

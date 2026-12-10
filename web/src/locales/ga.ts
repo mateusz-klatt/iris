@@ -325,6 +325,25 @@ const translation = {
     measures: "Cad a thomhaiseann Ciúin",
     measuresBody: "Tosaíonn an clog ag an teagmhas hook is déanaí den ghníomhaire nó ag post Iris amach. Is iad na teagmhais hook a shroicheann an mol tús agus deireadh an tseisiúin, fo-ghníomhaire ag tosú, leid ó Claude, Codex, Copilot, Kimi nó Antigravity, hook Antigravity roimh ghlao samhail, stop Cursor, eagarthóireacht sula ritheann sí, agus touch nó reconcile. Ní áirítear fo-ghníomhaire ag stopadh. Ní léiríonn buillí croí agus seiceálacha watch ach láithreacht. Ní fheiceann Iris léamha, cuardaigh ná orduithe. Ní áirítear gníomhaire gníomhach gan ceachtar den dá chomhartha mar chiúin.",
   },
+  connect: {
+    title: "Ceangail cúntóir",
+    loading: "An t-iarratas á lódáil…",
+    request: "Iarrann {{client}} Iris a úsáid mar {{account}}.",
+    scopesTitle: "Beidh sé in ann",
+    scopeRead: "An cabhlach, na snáitheanna agus na teachtaireachtaí a fheiceann tú a léamh",
+    scopeSend: "Teachtaireachtaí a sheoladh thar do cheann san áit ar féidir leat seoladh",
+    scopeOffline: "Fanacht ceangailte suas le 90 lá gan fiafraí díot arís",
+    repositoriesTitle: "Stórtha ar féidir leat rochtain a fháil orthu",
+    noRepositories: "Dada. Níl rochtain ar aon stór ag do chuntas fós.",
+    limit: "Ní féidir le Iris a fheiceáil ná a theorannú cad a dhéanann an cúntóir lena léann sé. Is féidir leat an ceangal a chúlghairm níos déanaí.",
+    approve: "Ceadaigh",
+    deny: "Diúltaigh",
+    expired: "Tá an t-iarratas seo imithe in éag nó freagraíodh cheana é. Tosaigh arís ón gcúntóir.",
+    failed: "Níorbh fhéidir le Iris an mol a bhaint amach. Bain triail eile as.",
+    badCallback: "Taifeadadh do fhreagra, ach thug an mol seoladh fillte nach https é, mar sin níor oscail Iris é. Tosaigh arís ón gcúntóir.",
+    openConsole: "Oscail an consól",
+    disabled: "Tá nascóirí múchta ar an mol seo. Is féidir lena úinéir iad a chasadh air le {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

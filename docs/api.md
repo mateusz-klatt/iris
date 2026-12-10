@@ -921,8 +921,9 @@ key and do not change the process's startup gate.
 - A successful login issues a fresh opaque 256-bit host-only cookie; SQLite stores
   only its domain-separated HMAC digest under the independent console key.
   Sessions have a twelve-hour absolute lifetime across restarts and at most
-  sixteen active sessions per account. `GET /v1/ui/session` returns the current account and
-  session-bound CSRF token, never a password record or session secret.
+  sixteen active sessions per account. `GET /v1/ui/session` returns the current account,
+  session-bound CSRF token and `connectors` (whether `--connectors` is on), never a password
+  record or session secret.
 - Every account mutation requires exact origin and CSRF, including logout,
   password/profile/access changes, sends, shared read/ACK and claim revocation.
   The token belongs in the request header and UI memory, never a URL or browser
@@ -1143,25 +1144,27 @@ apply. `q` is a full-text search with the same literal terms as agent history (`
 each whitespace-separated term; all terms are required; whitespace alone means no filter). FTS5
 tokenization still applies, and a search SQLite cannot parse returns `bad_request`. Phrase search
 and subject/body field scoping are out of scope.
-When `q` is non-empty, `sort=relevance` orders matching threads by FTS5 `bm25` rank across visible
-messages in the thread (breaking ties newest-first, then by thread id), and returns an opaque `next`
-cursor for `before` (changing scope or passing an invalid cursor returns `bad_request`). Any `sort`
-other than empty, `newest`, or `relevance` returns `bad_request`.
+With a non-empty `q`, operators can choose `sort=relevance` to order matching threads by
+FTS5 BM25 rank, breaking ties by newest visible message and then thread ID. The opaque
+relevance cursor is scoped to the query and filters. Members get chronological results and
+cursors with either sort because BM25 depends on the entire FTS index. An unknown sort or
+invalid relevance cursor returns `bad_request`.
 `limit` is 50 by default and 100 at most.
 
 ```json
-{"threads":[{"id":"ms_...","subject":"...","participants":["..."],"count":3,
+{"threads":[{"id":"ms_...","subject":"...","sender":"...","participants":["..."],"count":3,
              "last_at":"...","unread":1,
              "match":{"message_id":"ms_...","sender":"...","created_at":"...",
                       "snippet":"..."}}],"next":"ms_..."}
 ```
 
-When `q` is non-empty, each thread row includes `match` from the single best-matching **visible**
-message in that thread (one row per thread). `match.snippet` is bounded to 512 UTF-8 bytes of
-plain, untrusted text from the FTS5 index, and `match` carries optional `sender_account_id`,
+When `q` is non-empty, each thread row includes `match` from one visible message. Operators
+see the best match and members see the newest matching message. The thread's `sender` and
+optional account attribution identify the author of its title. `match.snippet` is bounded to
+512 UTF-8 bytes of plain, untrusted text from FTS5, and `match` carries optional `sender_account_id`,
 `sender_username`, and `sender_display_name` when attributed.
 
-For `sort=newest` (or without `q`), `next` is present when more threads follow. Pass it as `before`
+In chronological order, `next` is present when more threads follow. Pass it as `before`
 with the same filters for the next
 page. It continues after that thread in the same order, so threads whose last messages share a
 millisecond are neither skipped nor repeated. If the cursor's thread gets new mail between two
@@ -1175,10 +1178,11 @@ hit per visible matching message. It uses the same literal FTS5 terms and reposi
 participant filters as thread search. An empty or whitespace-only query returns an empty page.
 The signed-in account must be able to read each matching envelope when the hub handles the
 request. A grant to read one message in a conversation does not grant access to other messages.
-The page size defaults to 50 and is capped at 100.
+The page size defaults to 50 and is capped at 100. Hits carry `sender` and optional named
+account attribution.
 
 ```json
-{"results":[{"message_id":"ms_...","thread_id":"ms_...","subject":"Review",
+{"results":[{"message_id":"ms_...","thread_id":"ms_...","subject":"Review","sender":"...",
              "snippet":"The release decision is recorded.","created_at":"..."}],
  "next":"..."}
 ```
@@ -1490,6 +1494,237 @@ An Execution in a host's context of sessions outside git takes no claim: `POST /
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
 
+## Remote connector clients
+
+A remote MCP connector for claude.ai or ChatGPT acts as the console account that approves it
+([ADR 045](adr/045-remote-mcp-connector.md)). Its OAuth clients are pre-registered by the owner.
+Only the bearer configured on the hub may manage them; a named host bearer gets `403 forbidden`.
+The OAuth endpoints, the consent API and the MCP endpoint are below.
+`iris connector [--owner-token-file PATH] client add --name NAME --redirect-uri URI
+[--redirect-uri URI]... [--auth-method client_secret_basic|client_secret_post]`, `client list` and
+`client remove ID` call the routes below. `add` prints the client ID and secret once.
+
+`POST /v1/connector/clients` takes
+`{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
+and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes of printable
+UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
+host, without userinfo or a fragment, and appears once. The hub stores the URIs and compares them
+byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
+when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
+response, as 64 base64url characters. The database stores only its SHA-256 digest. Invalid input
+returns `400 bad_request`.
+
+`GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
+`auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
+still hold a live access token, refresh token or unused code. The listing deletes grants that hold
+none. The response never contains a secret or its digest. A stored row the hub cannot read fails
+the request rather than being skipped.
+
+`DELETE /v1/connector/clients/{id}` removes the client and every grant it holds, with their codes
+and tokens. Its authorization requests still in a browser are refused from then on. The response is `{"removed":"<id>"}`. An unknown
+ID returns `404 not_found`.
+
+## Remote connector OAuth
+
+The hub is the OAuth 2.1 authorization server and the protected resource for the connector
+([ADR 045](adr/045-remote-mcp-connector.md)). Everything in this section is off by default.
+`iris serve --connectors` turns it on, and it needs `--public-url`, because the issuer and the
+resource are both `<public-url>/mcp`, with no trailing slash. The public URL has a 1024-byte cap
+before and after normalization. The hub refuses to start with
+`--connectors` alone. While connectors are off, every path below behaves exactly like any other
+unknown path: the console's static handler answers it, under the normal `Origin` check, and the
+consent API answers `404 not_found` (`unknown console route`). `GET /v1/ui/session` reports
+`"connectors": true|false`, and the console's `#/connect` page says connectors are off without
+calling the hub.
+
+While connectors are on, the OAuth routes under `/mcp/` and `/.well-known/` skip the
+console's same-origin `Origin` check: assistants call the token endpoint server to
+server and reach the authorization endpoint by a top-level navigation from their own site. The
+`Host` allow-list and the 64 KiB body cap still apply. These paths skip machine bearer
+authentication and use a separate OAuth rate window. Their responses
+carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
+with a control character gets `400 invalid_request` before routing. Connector access lines
+record method, escaped path and HTTP status, omitting query strings, headers and bodies.
+OAuth errors use the RFC 6749 shape
+`{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
+these paths: an exhausted rate window is `429 temporarily_unavailable` with `Retry-After`, and an
+oversized or unreadable body is `413` or `400` with `invalid_request`.
+
+### Discovery
+
+- `GET /.well-known/oauth-protected-resource/mcp`, `/mcp/.well-known/oauth-protected-resource`
+  and `/.well-known/oauth-protected-resource` return RFC 9728 metadata: `resource` and the single
+  entry of `authorization_servers` are the issuer, `scopes_supported` is
+  `["iris.read","offline_access"]`, `bearer_methods_supported` is `["header"]`, and
+  `resource_name` is `Iris`.
+- `GET /.well-known/oauth-authorization-server/mcp` and `/mcp/.well-known/oauth-authorization-server`
+  return RFC 8414 metadata: `issuer`,
+  `authorization_endpoint` (`{issuer}/authorize`), `token_endpoint` (`{issuer}/token`),
+  `revocation_endpoint` (`{issuer}/revoke`), `response_types_supported` `["code"]`,
+  `response_modes_supported` `["query"]`, `grant_types_supported`
+  `["authorization_code","refresh_token"]`, `code_challenge_methods_supported` `["S256"]`,
+  `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`
+  `["client_secret_basic","client_secret_post"]`, the same `scopes_supported`, and
+  `authorization_response_iss_parameter_supported` `true`.
+- OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So does
+  every path under `/mcp/` that is not listed in this section. That includes the root
+  `/.well-known/oauth-authorization-server`: RFC 8414 section 3.3 requires the issuer to match the
+  one the URL was built from, and the root form would build it from the bare origin. The protected
+  resource keeps its root form, which the MCP authorization specification names as a client's
+  fallback.
+
+`iris.send` is neither advertised nor accepted until a tool uses it. An authorization request that
+names it is refused with `invalid_scope`.
+
+### Authorization
+
+`GET /mcp/authorize` takes the query parameters `client_id`, `redirect_uri`, `response_type=code`,
+`code_challenge` (43 base64url characters), `code_challenge_method=S256`, `resource` (the issuer,
+byte for byte), and optionally `state` (at most 512 bytes of printable UTF-8) and `scope`. A
+missing `scope` means `iris.read offline_access`. The hub checks first that `client_id` and
+`redirect_uri` each appear once, that the client exists, and that the URI is one it registered.
+If any of that fails, it answers `400` with `invalid_request`, `invalid_client` or
+`invalid_redirect_uri` and never redirects. Every later error redirects to the callback with
+`error`, `error_description`, `iss` and `state`: a repeated parameter or a bad
+PKCE value or state is `invalid_request`, another `response_type` is
+`unsupported_response_type`, a bad scope or `iris.send` is `invalid_scope`, another resource is
+`invalid_target`, and a storage failure is `server_error`. `state` is returned on every
+response, error or success, when the request carried a non-empty one; an empty `state` is treated
+as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
+with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
+The value uses unpadded base64url with a limit of 32,768 characters.
+The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,
+so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothing to the
+database.
+
+The console reads the value once and removes it from the address bar. It signs the person in if
+needed and shows their display name and username on the consent page. Each console route needs
+a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
+`{"request":"<value>"}`:
+
+- `POST /v1/ui/connector/request` returns
+  `{"client_name":"...","scopes":[...],"expires_ms":...,"redirect_uri":"<registered callback>"}`.
+  `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
+- `POST /v1/ui/connector/approve` creates the grant and returns
+  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`.
+- `POST /v1/ui/connector/deny` returns
+  `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
+
+Each route checks the value's MAC in constant time, its expiry and its resource against the
+currently configured MCP endpoint. An invalid, expired or previously decided value is
+`404 not_found`. A value whose client or redirect URI was removed
+since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
+until it expires, so one value is decided once. The page parses `redirect_to` and navigates to it
+only when it uses `https:` and its origin and pathname exactly match those of the parsed
+`redirect_uri` from the request details. Otherwise the page shows the bad-callback message.
+The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
+A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
+extra separator. The console navigates with its `form-action 'none'` CSP.
+
+### Token and revocation
+
+`POST /mcp/token` and `POST /mcp/revoke` accept only an `application/x-www-form-urlencoded` body,
+no query string, and each parameter once (otherwise `400 invalid_request`). The client
+authenticates with exactly one method, which must be the one it registered:
+
+- `client_secret_basic`: `Authorization: Basic`. The ID and secret are form-urlencoded before the
+  Basic encoding (RFC 6749 section 2.3.1), and the hub decodes them. A body `client_id` must then
+  equal the Basic one, and a body `client_secret` is refused.
+- `client_secret_post`: `client_id` and `client_secret` in the body.
+
+A request carrying a console session cookie is `400 invalid_request`. Failed client
+authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`. The hub
+compares the SHA-256 digest of the presented secret with the stored one in constant time.
+Invalid clients are refused in a read transaction. The hub rechecks authentication in the
+transaction that modifies grants.
+
+The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
+`redirect_uri` and `resource`, or `grant_type=refresh_token` with `refresh_token`, `resource` and
+an optional narrower `scope`. A missing parameter is `invalid_request` and another grant type is
+`unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
+`invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
+`{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
+`refresh_token` is present only for a grant with `offline_access`. Both the requested and stored
+resource must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
+
+The revocation endpoint (RFC 7009) takes `token`, an access or refresh token, and ignores
+`token_type_hint`. It revokes the whole grant and returns `200 {}`, also for a token it does not
+know or one issued to another client. An access token replaced by refresh can still revoke its
+grant until the token's original expiry.
+
+### MCP endpoint
+
+`POST <public-url>/mcp` serves stateless Streamable HTTP with JSON responses. Use the
+configured public origin, the exact `/mcp` path and no query string. `/mcp/` returns
+`404`. Other methods on the canonical resource return `405` with `Allow: POST`.
+Send `Content-Type: application/json` and list both `application/json` and
+`text/event-stream` in `Accept`. The server issues no session ID and advertises no tool
+list change notifications.
+
+A supplied `Origin` must exactly match the configured public origin,
+`https://claude.ai` or `https://chatgpt.com`. Other supplied values return `403`.
+Server-to-server requests may omit the header. The check cannot stop a non-browser client
+from omitting or forging it.
+
+Only `Authorization: Bearer <connector-access-token>` authenticates. The stored token
+audience must equal the configured resource at HTTP authentication and in the tool transaction.
+A missing bearer returns `401` with `WWW-Authenticate: Bearer resource_metadata="…"`.
+An expired, unknown, revoked or wrong-audience bearer also returns `401`, with
+`error="invalid_token"` in the challenge. A console session cookie or repeated Authorization
+header returns `400 invalid_request`. A storage failure checking the bearer returns
+`500 server_error`. Responses carry the OAuth cache and referrer headers.
+
+Authentication skips the machine token path. The hub checks the token's shape and its in-memory
+index of committed digests before reading SQLite. Missing, malformed and unknown bearers use
+the OAuth `--address-rate` window without a database lookup. Candidates wait up to 200 ms
+within the request's deadline for one of two read-only lookups, each with a one-second deadline.
+A valid grant only consumes its own `--token-rate` window. An exhausted rate window or lookup
+wait returns `429 temporarily_unavailable` with `Retry-After`.
+At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
+tool error.
+
+The hub accepts one complete JSON-RPC request or notification with exact envelope keys.
+Malformed, ambiguous, duplicate-key, trailing-data and batch inputs return HTTP 400 with
+JSON-RPC error `-32600`. `subscriptions/listen` returns HTTP 200 with `-32601`. Tools
+have a 30-second deadline and return `unavailable` if they run out. Tool text over 1,984 KiB
+after JSON escaping returns a `response_too_large` tool error. The whole response has a 4 MiB
+cap enforced with JSON-RPC error `-32000`.
+
+All tools require `iris.read` and recheck the approving account and repository grants in
+the read transaction.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
+| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries |
+| `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
+| `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
+| `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
+
+`whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
+the flag appears on each affected row. The hub keeps the flag outside `untrusted_data`.
+
+Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
+1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
+are refused. Reading a thread leaves delivery and unread states as they were.
+
+`thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
+messages and 256 KiB of subjects and bodies, oldest first. `message_count` is the number of
+visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
+end yields an empty page.
+
+Tools advertise `readOnlyHint` and the OAuth security scheme in both `_meta.securitySchemes`
+and top-level `securitySchemes`. In each tool result, generated IDs and structural fields
+stay outside `untrusted_data`. Account display text, repository and agent names, clients,
+senders, holders, participants, subjects, bodies, snippets and other supplied text appear inside.
+Thread titles and search hits include the sender of the source message. The text result leads
+with the notice that applies to the enclosed data.
+
+A tool refusal has `isError: true` and text `{"error":{"code":"...","message":"..."}}`.
+An `insufficient_scope` refusal also includes a Bearer challenge in
+`_meta["mcp/www_authenticate"]` with `error_description`, `resource_metadata` and
+`scope="iris.read"`.
+
 ## Claim scope
 
 `POST /v1/admin/policy` takes `{"repository_id":"...","claim_auto_scope":"repository"}` or
@@ -1551,14 +1786,15 @@ bearer revocation does not revoke them. The retired browser cookie has no author
 
 Request quotas are in-memory fixed one-minute windows. A valid bearer token is
 limited only by its credential digest; anonymous traffic cannot consume that quota.
-All requests without a valid bearer token, including failed authentication, share
-one separate anonymous bucket. TCP peer addresses and forwarded headers never
+Outside the connector routes, requests without a valid bearer token, including failed
+authentication, share one anonymous bucket. Connector OAuth has its own bucket.
+TCP peer addresses and forwarded headers never
 identify anonymous clients, so a loopback reverse proxy cannot cause an anonymous
 flood to lock out authenticated agents.
 
 `serve --token-rate` defaults to 6000 requests per minute per credential;
-`--address-rate` retains its flag name for compatibility but now sets the aggregate
-anonymous quota (default 12000 per minute). `--token-websockets` defaults to 100
+`--address-rate` sets the limit for each of the anonymous and OAuth buckets
+(default 12000 per minute per bucket). `--token-websockets` defaults to 100
 concurrent sockets per credential. Zero selects the default; negatives are rejected.
 These defaults support approximately 50 sessions sharing a host. Wake-ticket
 upgrades without a bearer token consume anonymous quota and their issuer's token

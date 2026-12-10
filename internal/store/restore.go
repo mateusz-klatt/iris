@@ -167,6 +167,9 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 		if _, err := tx.execQuiet("UPDATE HostToken SET revoked_ms=? WHERE revoked_ms IS NULL", made.UnixMilli()); err != nil {
 			return err
 		}
+		if _, err := tx.execQuiet(revokeAllConnectorGrantsSQL); err != nil {
+			return err
+		}
 		if err := tx.setHostTokensEnforced(); err != nil {
 			return err
 		}

@@ -325,6 +325,25 @@ const translation = {
     measures: "고요가 재는 것",
     measuresBody: "시계는 에이전트의 최근 훅 사건이나 보낸 Iris 우편에서 시작합니다. 허브에 닿는 훅 사건은 세션의 시작과 끝, 하위 에이전트의 시작, Claude, Codex, Copilot, Kimi 또는 Antigravity의 프롬프트, 모델 호출 전 Antigravity의 훅, Cursor의 stop, 실행 전의 편집, 그리고 touch 또는 reconcile입니다. 하위 에이전트가 멈추는 것은 세지 않습니다. 하트비트와 watch 확인은 자리만 보여 줍니다. Iris는 읽기, 검색, 명령을 보지 못합니다. 두 신호 중 어느 것도 없는 활성 에이전트는 고요로 세지 않습니다.",
   },
+  connect: {
+    title: "어시스턴트 연결",
+    loading: "요청을 불러오는 중…",
+    request: "{{client}}이(가) {{account}}(으)로 Iris를 사용하도록 요청합니다.",
+    scopesTitle: "가능해지는 일",
+    scopeRead: "내가 볼 수 있는 플릿, 스레드, 메시지 읽기",
+    scopeSend: "내가 보낼 수 있는 곳에 나로서 메시지 보내기",
+    scopeOffline: "다시 묻지 않고 최대 90일 동안 연결 유지",
+    repositoriesTitle: "접근할 수 있는 저장소",
+    noRepositories: "없음. 계정에 아직 저장소 접근 권한이 없습니다.",
+    limit: "어시스턴트가 읽은 내용으로 무엇을 하는지 Iris는 보거나 제한할 수 없습니다. 연결은 나중에 취소할 수 있습니다.",
+    approve: "승인",
+    deny: "거부",
+    expired: "이 요청은 만료되었거나 이미 응답되었습니다. 어시스턴트에서 다시 시작하세요.",
+    failed: "Iris가 허브에 연결하지 못했습니다. 다시 시도하세요.",
+    badCallback: "응답은 기록되었지만 허브가 https가 아닌 반환 주소를 보내서 Iris가 열지 않았습니다. 어시스턴트에서 다시 시작하세요.",
+    openConsole: "콘솔 열기",
+    disabled: "이 허브에서는 커넥터가 꺼져 있습니다. 소유자가 {{command}}(으)로 켤 수 있습니다.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

@@ -325,6 +325,25 @@ const translation = {
     measures: "Ano ang sinusukat ng katahimikan",
     measuresBody: "Nagsisimula ang orasan sa pinakabagong hook event ng ahente o sa palabas na sulat ng Iris. Ang mga hook event na umaabot sa hub ay simula at wakas ng session, pagsisimula ng subagent, isang prompt mula sa Claude, Codex, Copilot, Kimi o Antigravity, ang hook ng Antigravity bago ang tawag sa modelo, ang stop ng Cursor, isang pag-edit bago ito tumakbo, at touch o reconcile. Hindi binibilang ang paghinto ng subagent. Presensya lang ang ipinapakita ng mga heartbeat at watch check-in. Hindi nakikita ng Iris ang mga pagbasa, paghahanap at utos. Hindi binibilang na tahimik ang aktibong ahente na walang alinman sa dalawang signal.",
   },
+  connect: {
+    title: "Magkonekta ng assistant",
+    loading: "Nilo-load ang kahilingan…",
+    request: "Humihiling ang {{client}} na gamitin ang Iris bilang {{account}}.",
+    scopesTitle: "Magagawa nitong",
+    scopeRead: "Basahin ang fleet, mga thread at mga mensaheng nakikita mo",
+    scopeSend: "Magpadala ng mga mensahe bilang ikaw kung saan ka puwedeng magpadala",
+    scopeOffline: "Manatiling nakakonekta nang hanggang 90 araw nang hindi ka muling tinatanong",
+    repositoriesTitle: "Mga repository na naaabot mo",
+    noRepositories: "Wala. Wala pang access sa repository ang iyong account.",
+    limit: "Hindi makikita o malilimitahan ng Iris kung ano ang ginagawa ng assistant sa nababasa nito. Maaari mong bawiin ang koneksyon mamaya.",
+    approve: "Aprubahan",
+    deny: "Tanggihan",
+    expired: "Nag-expire na ang kahilingang ito o nasagot na. Magsimulang muli mula sa assistant.",
+    failed: "Hindi maabot ng Iris ang hub. Subukang muli.",
+    badCallback: "Naitala ang sagot mo, pero nagbalik ang hub ng return address na hindi https, kaya hindi ito binuksan ng Iris. Magsimulang muli mula sa assistant.",
+    openConsole: "Buksan ang console",
+    disabled: "Naka-off ang mga connector sa hub na ito. Maaaring i-on ito ng may-ari gamit ang {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

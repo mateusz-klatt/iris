@@ -325,6 +325,25 @@ const translation = {
     measures: "静寂が測るもの",
     measuresBody: "時計は、エージェントの最新のフック事象か、送信した Iris の郵便から始まります。ハブに届くフック事象は、セッションの開始と終了、サブエージェントの開始、Claude、Codex、Copilot、Kimi、Antigravity からのプロンプト、モデル呼び出し前の Antigravity のフック、Cursor の stop、実行前の編集、そして touch または reconcile です。サブエージェントの停止は数えません。ハートビートと watch の確認は在席だけを示します。Iris は読み取り、検索、コマンドを見ません。どちらの合図もない稼働中のエージェントは静寂に数えません。",
   },
+  connect: {
+    title: "アシスタントを接続",
+    loading: "リクエストを読み込んでいます…",
+    request: "{{client}} が {{account}} として Iris を使うことを求めています。",
+    scopesTitle: "できるようになること",
+    scopeRead: "あなたが見られるフリート、スレッド、メッセージを読む",
+    scopeSend: "あなたが送信できる場所で、あなたとしてメッセージを送る",
+    scopeOffline: "再確認なしで最長 90 日間接続を保つ",
+    repositoriesTitle: "アクセスできるリポジトリ",
+    noRepositories: "なし。あなたのアカウントにはまだリポジトリへのアクセス権がありません。",
+    limit: "アシスタントが読んだ内容をどう扱うかを、Iris は確認も制限もできません。接続は後で取り消せます。",
+    approve: "承認",
+    deny: "拒否",
+    expired: "このリクエストは期限切れか、すでに回答済みです。アシスタントからやり直してください。",
+    failed: "Iris がハブに接続できませんでした。もう一度お試しください。",
+    badCallback: "回答は記録されましたが、ハブが https ではない戻り先アドレスを返したため、Iris は開きませんでした。アシスタントからやり直してください。",
+    openConsole: "コンソールを開く",
+    disabled: "このハブではコネクタがオフになっています。所有者は {{command}} でオンにできます。",
+  },
 } satisfies TranslationResource;
 
 export default translation;

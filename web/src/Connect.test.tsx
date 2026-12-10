@@ -1,0 +1,207 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { App } from "./App";
+import { loadLocale } from "./i18n";
+import pl from "./locales/pl";
+import { operatorSession as signedIn, server, sessionOverview } from "./test/server";
+
+// The hub reports whether it serves connectors; these tests are against one that does.
+const operatorSession = { ...signedIn, connectors: true };
+
+const request = "R".repeat(464);
+const redirectURI = "https://claude.ai/api/mcp/auth_callback";
+const consent = { client_name: "Claude", scopes: ["iris.read", "offline_access"], expires_ms: 9999999999999, redirect_uri: redirectURI };
+const callback = `${redirectURI}?code=c&state=s&iss=https%3A%2F%2Firis.example%2Fmcp`;
+const deniedCallback = `${redirectURI}?error=access_denied`;
+
+let assign: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  window.history.replaceState(null, "", `/#/connect?request=${request}`);
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json(operatorSession)));
+  assign = vi.fn();
+  // jsdom cannot navigate away; everything but assign reads the real location.
+  const real = window.location;
+  vi.spyOn(window, "location", "get").mockReturnValue(new Proxy({} as Location, {
+    get: (_, key) => key === "assign" ? assign : Reflect.get(real, key) as unknown,
+  }));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await loadLocale("en");
+});
+
+function consentHandlers(decisions: unknown[] = []) {
+  server.use(
+    http.post("*/v1/ui/connector/request", async ({ request: r }) => {
+      expect(await r.json()).toEqual({ request });
+      return HttpResponse.json(consent);
+    }),
+    http.post("*/v1/ui/connector/:action", async ({ params, request: r }) => {
+      decisions.push({ action: params.action, body: await r.json(), csrf: r.headers.get("X-Iris-CSRF") });
+      return HttpResponse.json({ redirect_to: params.action === "approve" ? callback : deniedCallback });
+    }),
+  );
+}
+
+it("reads the request once, shows what it asks for and returns the approval to the assistant", async () => {
+  const user = userEvent.setup();
+  const decisions: unknown[] = [];
+  consentHandlers(decisions);
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview, repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "ro" }, { id: "rp_web", name: "web", aliases: [] }],
+  })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+  // The request leaves the address bar, so it is in neither history nor a copied link.
+  expect(window.history.state).toBeNull();
+  expect(document.location.hash).toBe("");
+  expect(screen.getByRole("heading", { name: "Connect an assistant" })).toBeVisible();
+  expect(screen.getByText("Read the fleet, threads and messages you can see")).toBeVisible();
+  expect(screen.getByText("Stay connected for up to 90 days without asking you again")).toBeVisible();
+  expect(screen.getByText("iris · Read (ro)")).toBeVisible();
+  expect(screen.getByText("web")).toBeVisible();
+  expect(screen.getByText(/Iris cannot see or limit what the assistant does/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions).toEqual([{ action: "approve", body: { request }, csrf: operatorSession.csrf }]);
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+});
+
+it.each(["first-person", "second-person"])("identifies %s when two accounts share a display name", async (username) => {
+  consentHandlers();
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json({
+    ...operatorSession,
+    account: { ...operatorSession.account, id: `ca_${username}`, username, display_name: "Shared name" },
+  })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText(`Claude asks to use Iris as Shared name (${username}).`)).toBeVisible();
+});
+
+it.each([
+  ["non-web scheme", "javascript:alert(1)"],
+  ["HTTP scheme", "http://claude.ai/api/mcp/auth_callback?code=c"],
+  ["malformed URL", "not a url"],
+  ["different origin", "https://other.example/api/mcp/auth_callback?code=c"],
+  ["different pathname", "https://claude.ai/api/mcp/auth_callback/other?code=c"],
+])("refuses an unsafe connector callback with a %s", async (_, target) => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/approve", () => HttpResponse.json({ redirect_to: target })));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("the hub returned a return address that is not https");
+  expect(assign).not.toHaveBeenCalled();
+  // The answer was recorded, so it cannot be given again from this page.
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+});
+
+it("returns a denial to the assistant and names any other scope as it is", async () => {
+  const user = userEvent.setup();
+  const decisions: { action: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "iris.future"] })),
+    http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, repositories: [] })),
+  );
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText("Send messages as you where you can send")).toBeVisible();
+  expect(screen.getByText("iris.future")).toBeVisible();
+  expect(screen.getByText("None. Your account has no repository access yet.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Deny" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
+  expect(decisions.map((d) => d.action)).toEqual(["deny"]);
+});
+
+it("asks a signed-out person to sign in first and then shows the request", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  let signedIn = false;
+  server.use(
+    http.get("*/v1/ui/session", () => signedIn ? HttpResponse.json(operatorSession) : new HttpResponse(null, { status: 401 })),
+    http.get("*/v1/ui/login", () => HttpResponse.json({ csrf: "login-challenge" })),
+    http.post("*/v1/ui/login", () => { signedIn = true; return HttpResponse.json({ authenticated: true }); }),
+  );
+  render(<App connect={() => () => {}} />);
+  await user.type(await screen.findByLabelText("Username"), "operator");
+  await user.type(screen.getByLabelText("Password"), "a synthetic password");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+});
+
+it("shows the page in the account's language", async () => {
+  consentHandlers();
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: { ...operatorSession.account, ui_locale: "pl", display_name: "" } })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("heading", { name: pl.connect.title })).toBeVisible();
+  expect(await screen.findByText(pl.connect.request.replace("{{client}}", "Claude").replace("{{account}}", "operator"))).toBeVisible();
+});
+
+it("says an expired request cannot be answered and opens the console instead", async () => {
+  const user = userEvent.setup();
+  server.use(http.post("*/v1/ui/connector/request", () => new HttpResponse(null, { status: 404 })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This request has expired or was already answered.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open the console" }));
+  expect(await screen.findByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it("retries a request that could not be loaded", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  let failures = 1;
+  server.use(http.get("*/v1/ui/overview", () => failures-- > 0 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(sessionOverview)));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+});
+
+it("keeps the page when an answer fails and reports an answer that came too late", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  let status = 500;
+  server.use(http.post("*/v1/ui/connector/approve", () => new HttpResponse(null, { status })));
+  render(<App connect={() => () => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  status = 404;
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This request has expired or was already answered.");
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it("ignores a request that finishes after the page is gone", async () => {
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  server.use(http.post("*/v1/ui/connector/request", async () => { await held; return HttpResponse.json(consent); }));
+  const { unmount } = render(<App connect={() => () => {}} />);
+  expect(await screen.findByText("Loading the request…")).toBeVisible();
+  unmount();
+  finish();
+  await waitFor(() => expect(screen.queryByText("Claude asks to use Iris as Iris operator (operator).")).toBeNull());
+});
+
+it("says connectors are off and asks the hub nothing when they are", async () => {
+  const user = userEvent.setup();
+  const asked = vi.fn();
+  server.use(
+    http.get("*/v1/ui/session", () => HttpResponse.json({ ...signedIn, account: { ...signedIn.account, ui_locale: "xx" } })),
+    http.post("*/v1/ui/connector/:action", () => { asked(); return HttpResponse.json(consent); }),
+  );
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Connectors are turned off on this hub. Its owner can turn them on with iris serve --connectors.");
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open the console" }));
+  expect(await screen.findByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+  expect(asked).not.toHaveBeenCalled();
+});

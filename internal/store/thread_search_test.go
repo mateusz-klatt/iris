@@ -82,13 +82,13 @@ func TestConsoleThreadSearchReturnsBestVisibleMatchPerThreadAndRelevanceOrder(t 
 	}
 
 	// sort=relevance orders T1 (subject + dense match) ahead of T2 (passing mention), even though T2 is newer.
-	relPage1 := accountRead(t, s, principal, "ui_threads", Request{Q: "release decision", Sort: "relevance", Limit: 1})
+	relPage1 := accountRead(t, s, operator, "ui_threads", Request{Q: "release decision", Sort: "relevance", RepositoryID: repo, Limit: 1})
 	rel1 := relPage1["threads"].([]map[string]any)
 	next, ok := relPage1["next"].(string)
 	if len(rel1) != 1 || rel1[0]["id"] != m1["thread_id"] || !ok || next == "" {
 		t.Fatalf("expected T1 first in relevance page 1 with cursor, got %+v", relPage1)
 	}
-	relPage2 := accountRead(t, s, principal, "ui_threads", Request{Q: "release decision", Sort: "relevance", Limit: 1, Before: next})
+	relPage2 := accountRead(t, s, operator, "ui_threads", Request{Q: "release decision", Sort: "relevance", RepositoryID: repo, Limit: 1, Before: next})
 	rel2 := relPage2["threads"].([]map[string]any)
 	if len(rel2) != 1 || rel2[0]["id"] != m2["thread_id"] || relPage2["next"] != nil {
 		t.Fatalf("expected T2 second in relevance page 2 with no next, got %+v", relPage2)
@@ -115,8 +115,7 @@ func TestConsoleThreadRelevancePaginationTiesAttributionBoundsAndValidation(t *t
 	repo := info["repository_id"].(string)
 	authorAccount := createTestConsoleAccount(t, s, "Search Author", "operator")
 	authorPrincipal := readConsolePrincipal(t, s, authorAccount)
-	reader := createTestConsoleAccount(t, s, "Relevance Reader", "member")
-	giveReadGrant(t, s, reader, repo, "rw")
+	reader := createTestConsoleAccount(t, s, "Relevance Reader", "operator")
 	p := readConsolePrincipal(t, s, reader)
 
 	// Two threads at the same millisecond with identical score (tied score & tied timestamp -> thread id tiebreak),
@@ -177,15 +176,16 @@ func TestConsoleThreadRelevancePaginationTiesAttributionBoundsAndValidation(t *t
 	}
 
 	// Revoking grants hides remaining matches on subsequent cursor pages.
-	pageAll := accountRead(t, s, p, "ui_threads", Request{Q: "needle", Sort: "relevance", Limit: 1})
+	member := createTestConsoleAccount(t, s, "Restricted relevance reader", "member")
+	giveReadGrant(t, s, member, repo, "ro")
+	restricted := readConsolePrincipal(t, s, member)
+	pageAll := accountRead(t, s, restricted, "ui_threads", Request{Q: "needle", Sort: "relevance", Limit: 1})
 	beforeAll := pageAll["next"].(string)
-	if _, err := s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=?", reader.ID); err != nil {
+	if _, err := s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=?", member.ID); err != nil {
 		t.Fatal(err)
 	}
-	afterRevoke := accountRead(t, s, p, "ui_threads", Request{Q: "needle", Sort: "relevance", Before: beforeAll, Limit: 1})
-	if got := afterRevoke["threads"].([]map[string]any); len(got) != 0 || afterRevoke["next"] != nil {
-		t.Fatalf("revoked account saw hits via cursor: %+v", afterRevoke)
-	}
+	_, err = s.CallConsole(t.Context(), restricted, "ui_threads", Request{Q: "needle", Sort: "relevance", Before: beforeAll, Limit: 1})
+	consoleError(t, err, "not_found")
 }
 
 func TestAgentHistoryOutputUnchangedByConsoleThreadSearch(t *testing.T) {

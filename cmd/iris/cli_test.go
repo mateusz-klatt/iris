@@ -374,6 +374,9 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	if err := run([]string{"serve", "--public-url", "http://iris.example"}); err == nil {
 		t.Fatal("public url")
 	}
+	if err := run([]string{"serve", "--connectors"}); err == nil || !strings.Contains(err.Error(), "--public-url") {
+		t.Fatal("connectors without a public URL", err)
+	}
 	if err := os.Mkdir(db, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -403,6 +406,30 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	}
 	if err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "tls.db"), "--token-file", filepath.Join(dir, "tls.token"), "--tls-cert", cert, "--tls-key", key, "--allowed-hosts", " iris.example:443, ,other.example:443", "--public-url", "https://iris.example"}); err == nil || !strings.Contains(err.Error(), "failed to find any PEM data in certificate input") {
 		t.Fatalf("invalid certificate was not rejected by TLS: %v", err)
+	}
+}
+
+func TestServeRejectsOversizedPublicURLBeforeCreatingState(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "hub.db")
+	token := filepath.Join(dir, "hub.token")
+	// A regression that starts the hub must still let this test exit.
+	original := serveContext
+	t.Cleanup(func() { serveContext = original })
+	serveContext = func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx, cancel
+	}
+	err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", db, "--token-file", token,
+		"--connectors", "--public-url", "https://" + strings.Repeat("x", 1024)})
+	if err == nil || !strings.Contains(err.Error(), "1024 bytes") {
+		t.Error("serve did not reject the oversized public URL")
+	}
+	for _, path := range []string{db, token} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("serve created %s before rejecting the URL", filepath.Base(path))
+		}
 	}
 }
 

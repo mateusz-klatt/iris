@@ -325,6 +325,25 @@ const translation = {
     measures: "Mitä hiljaisuus mittaa",
     measuresBody: "Kello alkaa agentin viimeisimmästä koukkutapahtumasta tai lähtevästä Iris-postista. Hubiin yltävät koukkutapahtumat ovat istunnon alku ja loppu, ala-agentin käynnistys, kehotus Claudelta, Codexilta, Copilotilta, Kimiltä tai Antigravityltä, Antigravityn koukku ennen mallikutsua, Cursorin stop, muokkaus ennen sen ajoa sekä touch tai reconcile. Ala-agentin pysähtyminen ei lasketa. Sydämenlyönnit ja watch-tarkistukset näyttävät vain läsnäolon. Iris ei näe lukuja, hakuja eikä komentoja. Aktiivista agenttia, jolta kumpikaan signaali puuttuu, ei lasketa hiljaiseksi.",
   },
+  connect: {
+    title: "Yhdistä avustaja",
+    loading: "Ladataan pyyntöä…",
+    request: "{{client}} pyytää käyttää Irisiä käyttäjänä {{account}}.",
+    scopesTitle: "Se voi",
+    scopeRead: "Lukea laivaston, ketjut ja viestit, jotka näet",
+    scopeSend: "Lähettää viestejä puolestasi, missä sinä voit lähettää",
+    scopeOffline: "Pysyä yhdistettynä enintään 90 päivää kysymättä uudelleen",
+    repositoriesTitle: "Repositoriot, joihin sinulla on pääsy",
+    noRepositories: "Ei yhtään. Tililläsi ei ole vielä pääsyä repositorioihin.",
+    limit: "Iris ei näe eikä voi rajoittaa, mitä avustaja tekee lukemallaan. Voit perua yhteyden myöhemmin.",
+    approve: "Hyväksy",
+    deny: "Hylkää",
+    expired: "Tämä pyyntö on vanhentunut tai siihen on jo vastattu. Aloita alusta avustajassa.",
+    failed: "Iris ei tavoittanut hubia. Yritä uudelleen.",
+    badCallback: "Vastauksesi tallennettiin, mutta hubi palautti paluuosoitteen, joka ei ole https, joten Iris ei avannut sitä. Aloita alusta avustajassa.",
+    openConsole: "Avaa konsoli",
+    disabled: "Liittimet ovat pois päältä tässä hubissa. Omistaja voi ottaa ne käyttöön komennolla {{command}}.",
+  },
 } satisfies TranslationResource;
 
 export default translation;

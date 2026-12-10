@@ -47,6 +47,9 @@ across those.
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
 per-session `iris mcp` and `iris watch` processes.
 
+The public MCP connector reaches the same hub at the configured public origin's `/mcp` URL.
+It uses stateless Streamable HTTP with JSON replies and OAuth connector access tokens.
+
 ### D2. Four surfaces, each with an honest guarantee
 
 | Surface | Purpose | Guarantee |
@@ -72,6 +75,18 @@ Payloads have no schema version, and measured payloads have already diverged fro
 docs, so the captured fixtures in `internal/hook/testdata/` are the contract. Adapters require
 only a session id and tolerate everything else. Unknown tools pass through, and the hook
 reports their names so that `iris doctor` can show drift after a client update.
+
+Claude Code's `AskUserQuestion` and Codex's `request_user_input_async` carry questions and answer
+options. The hook allows them without calling the hub or recording an unknown tool. Each name is
+known only to the adapter for the client that produced its capture.
+
+- Claude Code 2.1.339 ran `claude -p` with Haiku and a scratch MCP permission host to make
+  `AskUserQuestion` available. The project-scoped hook saved `PreToolUse` and deferred the question,
+  so there was no `PostToolUse` event.
+- Codex CLI 0.174.0 ran `codex exec` with GPT-6 Luna and
+  `tools.experimental_request_user_input.enabled=true`. The project-scoped hooks captured
+  `PreToolUse` and `PostToolUse`. The tool response was an acknowledgement that Codex accepted the
+  question for delivery.
 
 Hard rules for `iris hook`, because failure semantics differ between clients:
 
@@ -352,6 +367,9 @@ names no cause and points to `iris doctor`.
 
 None of this is authority. Across a host the boundary is the OS user (D12), so binding gives
 correct attribution, not a security property.
+
+The remote MCP connector uses the approving console account and its live repository grants.
+It uses no Execution binding or lease.
 
 The session's hook is its registrar: one session is one Execution and one mailbox. An MCP server
 usually starts before the `SessionStart` hook has run, so when no rung finds the session its
@@ -1360,6 +1378,44 @@ Activation clears named `ConsoleSession` rows. Restoring a database can revive
 named credentials, grants and sessions. An older binary can restore earlier
 browser authority and must remain behind the rollback filter.
 
+[ADR 045](adr/045-remote-mcp-connector.md) adds a fourth principal kind, `connector`, for a
+remote MCP connector in claude.ai or ChatGPT. Such a connector is a person, not an agent. Its
+opaque access token resolves to a grant and the grant to the console account that approved it.
+That resolution runs in the operation's own transaction on every call. An expired token, a
+revoked grant, and a disabled account or one without a console role are all `unauthorized`.
+The console operation matrix then applies with the account's own role and repository grants. The
+grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`, `ui_thread` and
+`ui_message_search`, `iris.send` adds `ui_messages`, and every other operation is
+`insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
+signed-in console session approves or denies a request, and no bearer can. A connector token cannot
+do this either. The owner registers confidential clients. Their secrets are 384 random bits that
+the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
+then rechecks the credential in the token transaction. A slow hash would let callers of the
+token endpoint fill the console's password work pool. The authorization endpoint stores nothing: it signs the request
+with HMAC-SHA256 under a key the hub makes at start, and the consent page sends the signed value
+back. A code and each refresh
+token are single use. A refresh token's successor never outlives it. Refresh replaces the
+access token immediately and retains its previous digest only for revocation until its
+original expiry. Reusing a code or a spent refresh token revokes
+the grant, and so does a retry with a refresh token whose response was lost. A refused code
+exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
+nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
+is simply unknown. A grant left with no live credential is deleted the next time a connector
+operation writes, so counts show only grants that can still act. Disabling an account, changing
+its password and an owner recovery revoke its grants in the transaction that ends its sessions.
+An owner console activation revokes every grant, and removing a client revokes its grants and
+refuses its signed requests. Approving or denying a signed request records its nonce until it
+expires, so it is decided once. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+actions without credential material. A restored
+database cannot know which grants were revoked after its backup. So the first start that consumes
+a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
+refresh token, replaced access-token digest, decided nonce and the request signing key.
+The registered clients remain. An unmarked copy keeps its grants under either host-token
+policy. Restore-check reports that production exposure before the scratch rehearsal revokes
+credentials. Scopes limit what the hub returns.
+They cannot limit what the assistant's model does with that data afterwards.
+
 The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
 hold an independently revocable credential for audit and rate attribution, **not** cross-host
 isolation—the hub does not bind a bearer token's name to `Request.Host` or `Execution.host_id` on
@@ -1379,8 +1435,14 @@ and text-free wake frames.
   revoke host tokens, merge repositories, or remove records with `iris admin forget`;
   a host token gets `forbidden`.
   Otherwise a host could mint itself more tokens or lock other hosts out.
-- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` and `Origin`
-  on every route, against DNS rebinding and cross-site requests from browsers. No CORS. The web
+- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
+  route. Validate a supplied `Origin` against the request's origin on console and machine
+  routes. OAuth discovery, authorization, token and revocation skip that check while
+  `--connectors` is on. Token and revocation require client credentials and refuse console
+  cookies. Authorization signs a request that a signed-in person approves in the same-origin
+  console. The canonical `POST /mcp` route accepts an absent `Origin` and validates a supplied
+  one against the public origin, `https://claude.ai` and `https://chatgpt.com`. A non-browser
+  client can omit or forge it. MCP requires a connector bearer and refuses console cookies. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS
@@ -1389,9 +1451,17 @@ and text-free wake frames.
   integrate` writes user-level files only and never grants trust on a user's behalf. `iris doctor`
   reports trust state instead.
 - **Prompt injection.** Bodies of up to 16 KiB are data, marked by sender and delimited wherever
-  they reach a model. Sender names are restricted to a safe charset. Wake frames carry no text.
+  they reach a model. MCP tools place externally supplied text in `untrusted_data`, including
+  names, clients, senders, holders and participants. Search hits and thread titles carry their
+  message's sender attribution. Generated addressing IDs stay outside the envelope. The notice
+  cannot control how an assistant handles the data. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
-  can revoke any claim.
+  can revoke any claim. OAuth and unauthenticated MCP requests share a separate quota.
+  MCP checks bearer shape and its index of committed digests before admitting a read-only
+  snapshot. Candidates wait up to 200 ms for a lookup slot. Authenticated requests use their
+  grant's quota, and each grant admits two concurrent tool calls. SQL selects the thread page
+  before loading bodies and recipients. Capped Fleet and thread summary lists indicate omitted
+  entries. MCP caps encoded tool text at 1,984 KiB and the whole response at 4 MiB.
 
 ### D14. Install experience
 
@@ -1956,8 +2026,7 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 - The guard's refusal names a claim's holder, but not the holder's branch or worktree, so the
   person in another checkout cannot tell where to ask. Same owner as the item above.
 - Codex's built-in clock, collaboration and web tools are classified by the names iris hook
-  logged as unknown on a real host. No payload capture backs those names yet. Codex runs a new
-  hook only after a person trusts it in `/hooks`, so the capture waits for one. Claude Code's
+  logged as unknown on a real host. No payload capture backs those names yet. Claude Code's
   Monitor, TaskStop and ScheduleWakeup are backed by captures from 2.1.319 on Windows; Agent,
   PushNotification and SendUserFile are backed by captures from 2.1.331 on Linux/WSL. CronCreate
   and CronDelete also have 2.1.331 captures, but they remain unknown because durable jobs write
@@ -2008,6 +2077,16 @@ On `modernc.org/sqlite`, with real concurrency:
 - Expired, released, wrong-owner and old-epoch fence tokens fail. A lost lease cannot renew.
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
+- A connector token acts only as its approving console account, rechecked on each call. Its
+  scopes narrow the console matrix. Consent, exchange, refresh and connector calls require the
+  resource recorded at authorization to match the current public MCP URL. Reusing a code or a
+  spent refresh token revokes the grant. Revoking a replaced access token before its original
+  expiry revokes the whole grant.
+  Disabling the account, changing its password, an owner recovery or activation, and consuming
+  a restore marker each leave no connector grant of it usable (ADR 045).
+- In member thread searches, ordering, snippets and cursors are based on visible messages in
+  chronological order. Changes in unreadable mail cannot affect a returned cursor through
+  the FTS index's corpus-wide BM25 scores.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

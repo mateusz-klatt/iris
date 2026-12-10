@@ -75,7 +75,7 @@ func TestAnEnforcedDestinationIsCheckedApartFromTheRehearsal(t *testing.T) {
 			ready: "FAIL an enforced destination (the deployment marker) would start this copy, which has no restore marker, with 1 copied bound credentials still active", readinessFailed: true},
 		{name: "a copy prepared with mark-restored --require-host-tokens", unbound: true, bound: true, marked: true,
 			opts:  func(*testing.T) Options { return Options{RequireHostTokens: true} },
-			ready: "ok   an enforced destination (--require-host-tokens, the snapshot's saved policy) can start this copy: no copied credential is active"},
+			ready: "ok   an enforced destination (--require-host-tokens, the snapshot's saved policy) can start this copy: no copied host credential is active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := backup(t, true)

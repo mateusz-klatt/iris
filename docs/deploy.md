@@ -779,12 +779,28 @@ review state and backups before re-enabling the console.
 
 The hub logs every failed authentication, and the first use of each token since it started,
 by name and peer, never the secret. `serve --access-log` adds one line, about 120 bytes, for every
-authenticated request. It is off by default, because at that rate a busy hub fills its log in days.
+authenticated machine request. It is off by default, because at that rate a busy hub fills its
+log in days. Enabled connector paths always log the method, escaped path and HTTP response
+status. Those access lines omit the query string, request headers and body.
 
 Named console accounts have repository authorization; machine processes still
 share their host's bearer authority. Failed-auth logs may be flooded; use edge
 limits and bounded log retention. Backups, credential
 rotation, origin firewall policy and Cloudflare account security remain operator tasks.
+
+## Remote connectors
+
+The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and ChatGPT connectors
+([ADR 045](adr/045-remote-mcp-connector.md)) are off by default. Add `--connectors` to the
+`serve` command, next to `--public-url`, to turn them on. The hub refuses to start with
+`--connectors` and no `--public-url`, because the OAuth issuer is `<public-url>/mcp`. Without the
+flag every connector path is an unknown path, and the console's `#/connect` page says that
+connectors are off. Registered clients and their grants stay in the database either way, so
+removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
+The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at
+the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
+`/.well-known/oauth-*` first. Setting up a client in each assistant is in
+[connectors.md](connectors.md).
 
 ## Replacing an existing vhost
 
