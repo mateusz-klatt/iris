@@ -29,14 +29,24 @@ restricted further by the grant's scopes.
 
 ### Endpoint
 
-- `POST /mcp` serves MCP over Streamable HTTP, built with the Go SDK's streamable handler in
-  **stateless** mode with JSON responses. `GET /mcp` gets `405` with `Allow: POST`.
-  A standing SSE stream behind the proxy stalls replies, and nothing here needs
-  server-initiated messages.
-- The route is exempt from the same-origin `Origin` check, which keeps applying to every
-  console route. It refuses a console cookie. Only a connector bearer is accepted, and a
-  request carrying both is refused (D13).
-- It has its own rate window per grant and the hub's 64 KiB request cap.
+- The configured public origin's `POST /mcp` is the canonical resource URL
+  ([RFC 9728 §3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3)). It uses the Go
+  SDK v1.9 Streamable HTTP handler in stateless mode with JSON responses. Other methods get
+  `405` with `Allow: POST`. The hub validates one JSON-RPC request or notification before
+  dispatch. It refuses batches, duplicate or incorrectly cased envelope keys, trailing data and
+  `subscriptions/listen`. The server does not advertise tool list change notifications.
+- A request may omit `Origin`. A supplied value must be the configured public origin,
+  `https://claude.ai` or `https://chatgpt.com`. This check rejects requests from other browser
+  origins. A non-browser client can omit or forge the header, so access still requires a valid
+  bearer. The endpoint refuses console cookies.
+- The hub skips machine authentication. It checks token shape and a memory index of committed
+  access-token digests before taking an authentication slot. Missing, malformed and unknown
+  bearers consume OAuth quota without a database read. Candidate bearers wait up to 200 ms, or
+  until the request context ends, for one of two read-only lookups with a one-second deadline.
+  SQLite rechecks every admitted request. Authenticated requests use only their grant's rate
+  window. Each grant admits at most two concurrent tool calls. The request body cap is 64 KiB,
+  the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
+  cap is 4 MiB.
 
 ### Tools
 
@@ -51,8 +61,10 @@ The first slice is read-only. A later slice adds `send`, behind its own scope.
 | `search` | `iris.read` | `ui_message_search` |
 | `send` | `iris.send` | `ui_messages`, needs `rw` on the repository |
 
-Every result keeps the `untrusted_data` envelope with its sender and the stdio server's
-notice text, because these bodies reach a model directly (R10). Tool annotations mark the
+Every tool result puts user, host and agent text in `untrusted_data`, including repository,
+agent and client names and the approving account's display text. A thread title or search hit
+carries the source message's sender attribution. Generated IDs stay outside the envelope for
+addressing. The result leads with the stdio server's notice (R10). Tool annotations mark the
 read tools `readOnlyHint`. Each tool carries `securitySchemes` (oauth2 plus its scope),
 both in `_meta` and at the top level of the tool, because ChatGPT reads the top level.
 
@@ -61,6 +73,8 @@ both in `_meta` and at the top level of the tool, because ChatGPT reads the top 
 The hub is both the authorization server and the protected resource.
 
 - **Issuer and resource:** `https://<public-url>/mcp`, with no trailing slash.
+  The public URL is limited to 1024 bytes at startup, including after origin normalization,
+  so the signed consent request fits the console's link limit.
 - **Discovery:**
   - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
   - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
@@ -78,7 +92,8 @@ The hub is both the authorization server and the protected resource.
     gain the right to send on the day the tool ships, without a new consent.
 - **401 challenge:** a `401` from `/mcp` carries
   `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
-  returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
+  returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
+  It includes an `error_description`, `resource_metadata` and the required scope.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request, the code exchange
   and every refresh, and must equal the currently configured resource byte for byte
@@ -133,9 +148,10 @@ The hub is both the authorization server and the protected resource.
   reject. A role change or a changed repository grant keeps the grant, because every call
   rechecks the role and the repository grants live.
 - **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
-  `Referrer-Policy: no-referrer`. Query strings on these paths are never logged, and a path
-  with control characters is refused before routing. What the hub refuses before routing these
-  paths is answered in the RFC 6749 5.2 JSON shape:
+  `Referrer-Policy: no-referrer`. The hub logs method, escaped path and HTTP status for these
+  paths. The access line excludes query strings, headers and bodies. A path with control
+  characters is refused before routing. The hub uses the RFC 6749 5.2 JSON shape for refusals
+  before routing.
   - an exhausted quota is `429` with `temporarily_unavailable` and `Retry-After`, because RFC 6749
     has no code for it;
   - an oversized or unreadable body is `413` or `400` with `invalid_request`.
@@ -212,9 +228,9 @@ Restore-check reports that production exposure before preparing the scratch rehe
   and cannot approve anything: it only signs a request that a signed-in person must still approve.
 - Anyone who reads the database can sign requests. Such a request still needs a registered client
   and redirect URI, and a signed-in person's approval.
-- Connector routes share one OAuth quota independent of the console's anonymous quota.
-  They skip machine authentication, and requests over the quota are refused with `429`
-  before reaching the store. A flood can still exhaust the OAuth quota itself.
+- OAuth routes and unauthenticated MCP requests share a quota independent of the console's
+  anonymous quota. A flood can exhaust OAuth discovery, consent initiation, exchange or
+  refresh capacity. Holders of live tokens can still occupy the MCP token lookup slots.
 - The consent page shows the client name the owner registered. Iris cannot prove which assistant
   holds a client's secret, so whoever has the secret and a registered callback can ask for consent
   under that name.
@@ -234,6 +250,20 @@ together with working authorize and token endpoints, never as a stub.
    `iris serve --connectors`, off by default. The `401` challenge belongs to `/mcp` responses and
    ships with slice 3.
 3. `/mcp` with the read tools.
+   - `whoami` projects the live account, its grant scopes and up to 100 readable repositories
+     in the operation's own snapshot. `fleet` selects up to 100 repositories, agents and
+     live claims each, and 32 recent mail entries. The connector roster is selected before
+     presence and mail counts are loaded.
+   - `threads` loads up to 32 participants and 32 authors per row. Members get chronological
+     matches and cursors, because FTS5's BM25 uses statistics from the entire index.
+     When a list is cut, `whoami` and `fleet` mark the result and `threads` marks the affected
+     row with `truncated: true`.
+   - `thread` selects a page in SQL before fetching bodies or recipients. A page contains up to
+     50 messages and 256 KiB of subjects and bodies. The store caps each body at 16 KiB and each
+     subject at 1 KiB, so pages keep bodies whole.
+   - The hub copies the SDK tool's `_meta.securitySchemes` to the top level of the
+     `tools/list` response and enforces `Cache-Control: no-store`. The hub's public Host
+     check applies when the TLS proxy forwards from loopback.
 4. `send` behind `iris.send`.
 
 After slice 3 is deployed, run UAT by adding the connector in claude.ai and in ChatGPT.

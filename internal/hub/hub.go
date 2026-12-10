@@ -57,6 +57,10 @@ type Hub struct {
 	used          map[string]bool
 	publicURL     *url.URL
 	connectors    bool
+	mcpEndpoint   http.Handler
+	mcpDeadline   time.Duration
+	mcpAuthSlots  chan struct{}
+	mcpToolCounts map[string]int
 	monitors      map[string]bool
 	ui            http.Handler
 	store         *store.Store
@@ -125,15 +129,24 @@ func (h *Hub) unknownRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	connector := h.connectorPath(r.URL.Path)
+	if connector {
+		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
+		w = response
+		method, path := r.Method, r.URL.EscapedPath()
+		defer func() {
+			h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+		}()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if !h.hosts[strings.ToLower(r.Host)] {
+	host := strings.ToLower(r.Host)
+	if !h.hosts[host] {
 		h.reject(w, r, "Host is not allowed")
 		return
 	}
 	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
 	// them in a Referer (ADR 045).
-	connector := h.connectorPath(r.URL.Path)
 	// refuse answers what the hub refuses before routing. OAuth clients parse the RFC 6749 5.2
 	// shape, so the connector's paths answer in it.
 	refuse := func(w http.ResponseWriter, err *store.Error) { writeError(w, err) }
@@ -143,6 +156,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if hasControl(r.URL.Path) {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "the path contains a control character")
+			return
+		}
+		if r.URL.EscapedPath() == connectorResourcePath && host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+			h.connectorMCP(w, r)
 			return
 		}
 	}
@@ -173,27 +190,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wsOrigin = "wss://" + h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	limit := h.MaxRequestBytes
-	if limit <= 0 {
-		limit = 64 << 10
-	}
-	if r.ContentLength > limit {
-		refuse(w, requestBodyTooLarge("request body exceeds limit"))
+	body, ok := h.readRequestBody(w, r, refuse)
+	if !ok {
 		return
 	}
-	if r.Body != nil {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-		if err != nil {
-			var large *http.MaxBytesError
-			if errors.As(err, &large) {
-				refuse(w, requestBodyTooLarge("invalid or oversized request body"))
-				return
-			}
-			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
 	// the assistant's site, so they skip the same-origin check. They never accept a console
 	// cookie, and the console's own consent routes under /v1/ui/ keep the check.
@@ -218,6 +219,33 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse func(http.ResponseWriter, *store.Error)) ([]byte, bool) {
+	limit := h.MaxRequestBytes
+	if limit <= 0 {
+		limit = 64 << 10
+	}
+	if r.ContentLength > limit {
+		refuse(w, requestBodyTooLarge("request body exceeds limit"))
+		return nil, false
+	}
+	// Keep net/http's oversized-body connection handling through the access log wrapper.
+	limitWriter := w
+	if observed, ok := w.(*connectorAccessResponse); ok {
+		limitWriter = observed.ResponseWriter
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(limitWriter, r.Body, limit))
+	if err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			refuse(w, requestBodyTooLarge("invalid or oversized request body"))
+		} else {
+			refuse(w, &store.Error{Code: "bad_request", Message: "invalid or oversized request body"})
+		}
+		return nil, false
+	}
+	return body, true
 }
 
 // refusal says why a request has no principal: once for the log and once for the caller. A

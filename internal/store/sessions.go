@@ -64,6 +64,10 @@ type Request struct {
 	// Bound authorization rejects it only on routes that consume that selector.
 	MalformedHostEncoding bool `json:"-"`
 
+	// Connector selectors are supplied by the MCP transport after parsing its tool input.
+	ConnectorIdentityOnly bool `json:"-"`
+	ConnectorThreadOffset int  `json:"-"`
+
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.
 	ProcessBound bool     `json:"-"`

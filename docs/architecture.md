@@ -41,6 +41,9 @@ across those.
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
 per-session `iris mcp` and `iris watch` processes.
 
+The public MCP connector reaches the same hub at the configured public origin's `/mcp` URL.
+It uses stateless Streamable HTTP with JSON replies and OAuth connector access tokens.
+
 ### D2. Four surfaces, each with an honest guarantee
 
 | Surface | Purpose | Guarantee |
@@ -358,6 +361,9 @@ names no cause and points to `iris doctor`.
 
 None of this is authority. Across a host the boundary is the OS user (D12), so binding gives
 correct attribution, not a security property.
+
+The remote MCP connector uses the approving console account and its live repository grants.
+It uses no Execution binding or lease.
 
 The session's hook is its registrar: one session is one Execution and one mailbox. An MCP server
 usually starts before the `SessionStart` hook has run, so when no rung finds the session its
@@ -1424,14 +1430,13 @@ and text-free wake frames.
   a host token gets `forbidden`.
   Otherwise a host could mint itself more tokens or lock other hosts out.
 - **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
-  route and `Origin` on every route but one group, against DNS rebinding and cross-site requests
-  from browsers. No CORS. The exception is the remote connector's OAuth paths (`/mcp`, `/mcp/…`
-  and `/.well-known/…`), and only while `iris serve --connectors` is on (ADR 045). Assistants call
-  them server to server or by a top-level navigation from their own site. They keep the `Host`
-  check and the body cap, skip machine authentication, and share a rate window independent of
-  the console's anonymous window. Token and revocation refuse a console cookie and need
-  client credentials. The authorization endpoint signs a request that a signed-in person
-  must still approve through the console's same-origin consent API. The web
+  route. Validate a supplied `Origin` against the request's origin on console and machine
+  routes. OAuth discovery, authorization, token and revocation skip that check while
+  `--connectors` is on. Token and revocation require client credentials and refuse console
+  cookies. Authorization signs a request that a signed-in person approves in the same-origin
+  console. The canonical `POST /mcp` route accepts an absent `Origin` and validates a supplied
+  one against the public origin, `https://claude.ai` and `https://chatgpt.com`. A non-browser
+  client can omit or forge it. MCP requires a connector bearer and refuses console cookies. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS
@@ -1440,9 +1445,17 @@ and text-free wake frames.
   integrate` writes user-level files only and never grants trust on a user's behalf. `iris doctor`
   reports trust state instead.
 - **Prompt injection.** Bodies of up to 16 KiB are data, marked by sender and delimited wherever
-  they reach a model. Sender names are restricted to a safe charset. Wake frames carry no text.
+  they reach a model. MCP tools place externally supplied text in `untrusted_data`, including
+  names, clients, senders, holders and participants. Search hits and thread titles carry their
+  message's sender attribution. Generated addressing IDs stay outside the envelope. The notice
+  cannot control how an assistant handles the data. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
-  can revoke any claim.
+  can revoke any claim. OAuth and unauthenticated MCP requests share a separate quota.
+  MCP checks bearer shape and its index of committed digests before admitting a read-only
+  snapshot. Candidates wait up to 200 ms for a lookup slot. Authenticated requests use their
+  grant's quota, and each grant admits two concurrent tool calls. SQL selects the thread page
+  before loading bodies and recipients. Capped Fleet and thread summary lists indicate omitted
+  entries. MCP caps encoded tool text at 1,984 KiB and the whole response at 4 MiB.
 
 ### D14. Install experience
 
@@ -2065,6 +2078,9 @@ On `modernc.org/sqlite`, with real concurrency:
   expiry revokes the whole grant.
   Disabling the account, changing its password, an owner recovery or activation, and consuming
   a restore marker each leave no connector grant of it usable (ADR 045).
+- In member thread searches, ordering, snippets and cursors are based on visible messages in
+  chronological order. Changes in unreadable mail cannot affect a returned cursor through
+  the FTS index's corpus-wide BM25 scores.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

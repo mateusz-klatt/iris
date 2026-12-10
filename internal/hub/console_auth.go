@@ -148,7 +148,8 @@ func (c *consoleAuth) passwordRate(w http.ResponseWriter, now time.Time, usernam
 // on machine routes, instead of silently selecting the bearer authority.
 func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 	if len(r.Header.Values("Authorization")) != 0 && len(r.CookiesNamed(consoleCookieName)) != 0 {
-		writeError(w, &store.Error{Code: "forbidden", Message: "mixed machine and console credentials"})
+		mixed := &store.Error{Code: "forbidden", Message: "mixed machine and console credentials"}
+		writeError(w, mixed)
 		return true
 	}
 	// These are the paths of the removed login links. Keep their explicit 404s.

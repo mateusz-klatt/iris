@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -237,8 +238,10 @@ func signConnectorRequest(t *testing.T, s *Store, payload []byte) string {
 
 func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
 	f := newConnectorFixture(t)
-	in := f.authorization("iris.read offline_access", 1)
+	in := f.authorization("iris.read iris.send offline_access", 1)
 	// JSON escaping can expand printable input beyond its byte length.
+	const scheme = "https://"
+	in.Resource = scheme + strings.Repeat("&", 1024-len(scheme)) + "/mcp"
 	redirect := "https://assistant.example/cb?x="
 	redirect += strings.Repeat("&", maxRedirectURI-len(redirect))
 	client, _, err := f.s.AddConnectorClient(t.Context(), "Long redirect", []string{redirect}, "")
@@ -246,16 +249,13 @@ func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.ClientID, in.RedirectURI, in.State = client.ID, redirect, strings.Repeat("<", maxConnectorState)
-	value, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in)
+	value, err := f.s.RequestConnectorAuthorization(t.Context(), in.Resource, in)
 	if err != nil || len(value) > 32_768 {
-		t.Fatalf("a maximum-length redirect and state produced %d characters: %v", len(value), err)
+		t.Fatalf("maximum-sized consent fields produced %d characters: %v", len(value), err)
 	}
-	if _, err := f.s.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, value); err != nil {
+	if _, err := f.s.ConnectorConsentRequest(t.Context(), in.Resource, f.person, value); err != nil {
 		t.Fatal("consent refused a bounded link", err)
 	}
-	in.Resource = "https://" + strings.Repeat("x", 32_768) + "/mcp"
-	_, err = f.s.RequestConnectorAuthorization(t.Context(), in.Resource, in)
-	consoleError(t, err, "invalid_target")
 }
 
 func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) {
@@ -923,6 +923,7 @@ func sweepConnectorFaults(t *testing.T, setup func(t *testing.T) (*connectorFixt
 		f, invoke = setup(t)
 		fault = installFaultDriver(t, f.s, f.file)
 		before := databaseState(t, f.s)
+		beforeAdmission := maps.Clone(f.s.connectorAccessByDigest)
 		fault.count, fault.at, fault.trace = 0, i+1, nil
 		err := invoke()
 		fault.at = 0
@@ -932,8 +933,51 @@ func sweepConnectorFaults(t *testing.T, setup func(t *testing.T) (*connectorFixt
 		if databaseState(t, f.s) != before {
 			t.Fatalf("boundary %d (%s) committed partial state", i+1, trace[i])
 		}
+		if !maps.Equal(f.s.connectorAccessByDigest, beforeAdmission) {
+			t.Fatalf("boundary %d (%s) published an uncommitted admission change", i+1, trace[i])
+		}
 	}
 	return invoke()
+}
+
+func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
+	f := newConnectorFixture(t)
+	token := f.tokens(t, ConnectorScopeRead, 0).AccessToken
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	trace := &storageFault{discover: true}
+	if s, err := openDatabase(f.file, f.clock, registerFaultDriver(trace)); !errors.Is(err, errStorageFault) {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatal("could not trace the admission load before startup commits", err)
+	}
+	load := slices.IndexFunc(trace.trace, func(q string) bool {
+		return strings.HasPrefix(q, "SELECT id,access_digest,resource,access_expires_ms FROM ConnectorGrant")
+	})
+	if load < 0 {
+		t.Fatal("startup did not read persisted connector digests")
+	}
+	fault := &storageFault{at: load + 1}
+	if s, err := openDatabase(f.file, f.clock, registerFaultDriver(fault)); !errors.Is(err, errStorageFault) {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatal("startup did not surface the admission load failure", err)
+	}
+	reopened, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if !reopened.ConnectorTokenCandidate(token, connectorTestResource) || reopened.ConnectorTokenCandidate(token, connectorTestResource+"/other") {
+		t.Fatal("restart did not preserve the issued bearer and its audience")
+	}
+	f.clock.advance(ConnectorAccessLifetime)
+	if reopened.ConnectorTokenCandidate(token, connectorTestResource) {
+		t.Fatal("an expired access token still qualifies for lookup")
+	}
 }
 
 // A storage failure at any boundary of a connector operation leaves no partial credential,

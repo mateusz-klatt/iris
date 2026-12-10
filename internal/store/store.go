@@ -180,6 +180,11 @@ type Store struct {
 	mu     writerMutex
 	db     *sql.DB
 	readDB *sql.DB
+	// Connector admission only indexes committed access-token digests. Its lock
+	// is independent of the writer and the read pool.
+	connectorAccessMu       sync.RWMutex
+	connectorAccessByDigest map[[32]byte]connectorAccessCandidate
+	connectorAccessByGrant  map[string][32]byte
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
 	// onto readWG. Close waits out the reads it cancelled before it closes either
 	// pool or releases the database lock: sql.DB.Close does not wait for a Conn
@@ -216,6 +221,11 @@ type Store struct {
 type transaction struct {
 	// console is set only after transactional account/session authorization.
 	console *ConsoleAccount
+	// connector is set after live access-token and scope checks in this snapshot.
+	connector *connectorAccess
+	// Publish these changes only if the write transaction commits. A nil entry
+	// forgets the grant's current digest.
+	connectorAccessChanges map[string]*connectorAccessCandidate
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	conn      *sql.Conn
@@ -361,6 +371,8 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
+	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
+	s.connectorAccessByGrant = make(map[string][32]byte)
 	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
@@ -437,6 +449,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		// After a restore forgot it, or in a new database, the connector's request signing key
 		// is made here, so the authorization endpoint never writes (ADR 045).
 		if _, err := t.execQuiet(ensureConnectorKeySQL, newConnectorKey()); err != nil {
+			return err
+		}
+		if err := t.loadConnectorAccess(); err != nil {
 			return err
 		}
 		if _, err := t.exec("UPDATE Meta SET boot_epoch=boot_epoch+1 WHERE id=1"); err != nil {
@@ -747,6 +762,7 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	if _, err = c.ExecContext(ctx, "COMMIT"); err != nil {
 		return err
 	}
+	s.applyConnectorAccess(tx.connectorAccessChanges)
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
 	}
