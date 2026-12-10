@@ -106,6 +106,21 @@ func TestMalformedRedirectLocationIsNeverQuoted(t *testing.T) {
 	}
 }
 
+// After a 200, reading a chunked body parses its trailers, and net/http's error
+// quotes a malformed trailer line. Do shows only fixed text and keeps the cause.
+func TestMalformedTrailerIsNeverQuoted(t *testing.T) {
+	hub := rawHub(t, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: Location\r\n\r\n2\r\n{}\r\n0\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\n\r\n")
+	c := &Client{Config: staticConfig{url: hub, token: "secret"}}
+	err := c.Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	var transport *TransportError
+	if !errors.As(err, &transport) || err.Error() != "hub unreachable, or its answer was not valid HTTP" || secretFragment(err.Error()) {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(transport.Unwrap().Error(), "s3cret") {
+		t.Fatalf("the cause did not quote the trailer, so this test proves nothing: %v", transport.Unwrap())
+	}
+}
+
 // rawHub answers every connection with response, byte for byte, and returns its
 // base URL. httptest cannot write a header that net/http itself would reject.
 func rawHub(t *testing.T, response string) string {

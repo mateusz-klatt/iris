@@ -47,62 +47,33 @@ func (m launchdManager) loaded(ctx context.Context) bool {
 	return err == nil
 }
 
-// jobFields returns the job's top-level "key = value" fields that Status can trust.
-//
-// launchctl prints each argument of the job inside a nested arguments block, two tabs deep,
-// but a legacy multiline argument's later lines are printed raw. Such a line can imitate a
-// job field, or close the block early with "\t}" and make the lines after it look like job
-// fields. So depth changes only on a line that is exactly an opener ("key = {") or a closer
-// ("}") at the indentation the current depth expects. Any other line that does not fit the
-// structure (one inside a nested block that is not indented deeper than it, one at the top
-// level that is not a field, a stray closer, text after the job's block or a block that never
-// closes) makes the output ambiguous. Then only the fields before the first nested block are
-// kept: launchctl prints them before any argument. The state is always taken from there.
-// A key that appears more than once is omitted, whatever its values.
-//
-// This cannot detect a raw argument that closes the arguments block with "\t}", adds fields
-// and then opens a balanced block of its own that the real closer ends. Its fields are kept
-// unless they repeat a field launchctl printed too. Apple does not document this output as
-// an interface, so these rules lean towards showing less.
+// jobFields returns the "key = value" lines at the top of the job's block, up to the first
+// line that is not one, such as the first nested block. Only those lines are certain to come
+// from launchd: launchctl prints each argument inside a nested arguments block, but a legacy
+// multiline argument's later lines are printed raw, and they can close that block, imitate
+// job fields and open a balanced block of their own. No rule over the text after the first
+// nested block can tell those lines from launchd's, so none of it is used, even where launchd
+// prints pid, runs or the last exit code there. A key that appears twice is omitted. Apple
+// does not document this output as an interface, so these rules lean towards showing less.
 func jobFields(out string) map[string]string {
-	type field struct {
-		key, value string
-		head       bool
-	}
-	var fields []field
 	lines := strings.Split(out, "\n")
-	depth, head, ambiguous := 1, true, !isBlockOpener(lines[0], 0)
-	for _, line := range lines[1:] {
-		if ambiguous {
-			break
-		}
-		switch {
-		case line == "":
-		case depth == 0:
-			ambiguous = true
-		case line == strings.Repeat("\t", depth-1)+"}":
-			depth--
-		case isBlockOpener(line, depth):
-			depth, head = depth+1, false
-		case depth > 1:
-			ambiguous = !strings.HasPrefix(line, strings.Repeat("\t", depth))
-		default:
-			key, value, ok := strings.Cut(line, " = ")
-			key, tabbed := strings.CutPrefix(key, "\t")
-			if ambiguous = !ok || !tabbed || !plainKey(key); !ambiguous {
-				fields = append(fields, field{key, value, head})
-			}
-		}
+	key, open := strings.CutSuffix(lines[0], " = {")
+	if !open || !plainKey(key) {
+		return nil
 	}
-	ambiguous = ambiguous || depth != 0
 	count := map[string]int{}
 	kept := map[string]string{}
-	for _, f := range fields {
-		if (ambiguous || f.key == "state") && !f.head {
+	for _, line := range lines[1:] {
+		if line == "" {
 			continue
 		}
-		count[f.key]++
-		kept[f.key] = f.value
+		key, value, ok := strings.Cut(line, " = ")
+		key, tabbed := strings.CutPrefix(key, "\t")
+		if !ok || !tabbed || !plainKey(key) || value == "{" {
+			break
+		}
+		count[key]++
+		kept[key] = value
 	}
 	for key, n := range count {
 		if n > 1 {
@@ -110,14 +81,6 @@ func jobFields(out string) map[string]string {
 		}
 	}
 	return kept
-}
-
-// isBlockOpener reports whether line opens a block at depth: exactly depth tabs, a key and
-// " = {".
-func isBlockOpener(line string, depth int) bool {
-	rest, ok := strings.CutPrefix(line, strings.Repeat("\t", depth))
-	key, open := strings.CutSuffix(rest, " = {")
-	return ok && open && plainKey(key)
 }
 
 // plainKey is a launchctl field name: not empty, with no tab, brace or "=".

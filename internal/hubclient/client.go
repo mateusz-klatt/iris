@@ -386,7 +386,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	// that only ends exactly there.
 	slurp, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if err != nil {
-		return err
+		// Reading the body also parses a chunked answer's trailers, whose error quotes a
+		// malformed trailer line.
+		return RequestError(err)
 	}
 	if len(slurp) > responseLimit {
 		return fmt.Errorf("hub %s: %w", path, ErrResponseTooLarge)

@@ -157,7 +157,7 @@ func TestHealthcheckFailures(t *testing.T) {
 				}
 				panic(http.ErrAbortHandler)
 			},
-			wantErr: "unexpected EOF",
+			wantErr: "hub unreachable, or its answer was not valid HTTP",
 		},
 	}
 	for _, tc := range cases {
@@ -246,28 +246,34 @@ func TestHealthcheckDoesNotQuoteAMalformedRedirect(t *testing.T) {
 }
 
 // A forbidden byte in a credential-bearing Location makes net/http fail while it
-// reads the header, before the redirect is stopped, and its error quotes the
-// line. Healthcheck prints only the fixed transport text.
+// reads the header, before the redirect is stopped, or while it reads a chunked
+// body's trailers after a 200. Either error quotes the line. Healthcheck prints
+// only the fixed transport text.
 func TestHealthcheckDoesNotQuoteAnInvalidHeaderLine(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		conn, err := ln.Accept()
+	for name, response := range map[string]string{
+		"header":  "HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n",
+		"trailer": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: Location\r\n\r\n10\r\n{\"status\":\"ok\"}\n\r\n0\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\n\r\n",
+	} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
-			return
+			t.Fatal(err)
 		}
-		defer func() { _ = conn.Close() }()
-		// Reading the whole request first means closing sends no reset.
-		_, _ = http.ReadRequest(bufio.NewReader(conn))
-		_, _ = conn.Write([]byte("HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n"))
-	}()
-	var errOut bytes.Buffer
-	code := runHealthcheckIO(t.Context(), []string{"--url", "http://" + ln.Addr().String() + "/v1/status"}, 5*time.Second, nil, &errOut)
-	if code != 1 || errOut.String() != "iris healthcheck: hub unreachable, or its answer was not valid HTTP\n" || strings.Contains(errOut.String(), "s3cret") {
-		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			// Reading the whole request first means closing sends no reset.
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
+			_, _ = conn.Write([]byte(response))
+		}()
+		var errOut bytes.Buffer
+		code := runHealthcheckIO(t.Context(), []string{"--url", "http://" + ln.Addr().String() + "/v1/status"}, 5*time.Second, nil, &errOut)
+		if code != 1 || errOut.String() != "iris healthcheck: hub unreachable, or its answer was not valid HTTP\n" || strings.Contains(errOut.String(), "s3cret") {
+			t.Fatalf("%s: exit %d, stderr %q", name, code, errOut.String())
+		}
 	}
 }
 

@@ -158,10 +158,11 @@ func readinessClient() *http.Client {
 }
 
 // probeAddress is the saved listen address, rebuilt from its host and decimal
-// port, when config.CheckListen accepts it and it names both a host and a fixed
-// port. It is empty otherwise: an empty or zero port asks for a free port, which
-// the probe cannot know, and the transport would send a request for an empty
-// port to port 80, where another server could pass for Iris. Rebuilding drops
+// port, when config.CheckListen accepts it and it names both a host and a
+// non-zero decimal port. It is empty otherwise: a service name is not looked up,
+// and an empty or zero port asks for a free port, which the probe cannot know.
+// The transport would send a request for an empty port to port 80, where another
+// server could pass for Iris. Rebuilding drops
 // the brackets around an IPv4 literal and leading zeros in the port. The probe
 // URL is built from the result as a struct, never parsed from text, so it has no
 // userinfo, query or other path, and an older install's credential-bearing

@@ -326,6 +326,8 @@ func TestInvalidListenIsNotProbed(t *testing.T) {
 		"127.0.0.1:000",
 		"[::1]:",
 		"[127.0.0.1]:0",
+		// A service name binds, but the probe only asks a decimal port.
+		"127.0.0.1:http-alt",
 		"127.0.0.1:65536",
 		"127.0.0.1:7878%40user:s3cret",
 		"[s3cret]:7878",

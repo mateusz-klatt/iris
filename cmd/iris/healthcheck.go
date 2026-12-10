@@ -67,7 +67,9 @@ func runHealthcheckIO(ctx context.Context, args []string, timeout time.Duration,
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, healthcheckBodyLimit+1))
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "iris healthcheck: %v\n", err)
+		// Reading the body also parses a chunked answer's trailers, whose error quotes a
+		// malformed trailer line, so only fixed text is printed.
+		_, _ = fmt.Fprintf(stderr, "iris healthcheck: %v\n", hubclient.RequestError(err))
 		return 1
 	}
 	if len(raw) > healthcheckBodyLimit {

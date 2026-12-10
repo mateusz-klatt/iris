@@ -199,7 +199,9 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	c.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(boomReader{}), Header: make(http.Header), ContentLength: 1}, nil
 	})}
-	if err := c.Do(context.Background(), http.MethodGet, "/v1/events", nil, nil); err == nil || !strings.Contains(err.Error(), "cut") {
+	// A body that fails to read is a transport failure: fixed text, with the cause kept.
+	var cut *TransportError
+	if err := c.Do(context.Background(), http.MethodGet, "/v1/events", nil, nil); !errors.As(err, &cut) || cut.Unwrap().Error() != "cut" || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
 		t.Fatal(err)
 	}
 

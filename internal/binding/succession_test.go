@@ -796,10 +796,10 @@ func TestM2eReplayRefusals(t *testing.T) {
 		r.Evidence = &seqEvidence{snaps: []sessionproof.Snapshot{hookSnap(1, m2ePrior, 0)}}
 		r.Publisher = &countingPublisher{admitted: true}
 		r.Hub = &hubclient.Client{Config: config{"http://127.0.0.1"}, HTTP: &http.Client{Transport: adoptionTransport(func(*http.Request) (*http.Response, error) {
-			return nil, errors.New("dropped reply")
+			return nil, errDroppedReply
 		})}}
 		// ValidateURL accepts 127.0.0.1. The transport fails before a connection.
-		if _, ok, err := r.replaySuccession(t.Context(), m2eSession, sessionproof.Snapshot{}, &lostProof{generation: 1, executionID: m2ePrior}, nil); !ok || err == nil || !strings.Contains(err.Error(), "dropped reply") || !r.gone[m2ePrior] || r.gone[m2eChild] || r.succession == nil || !r.succession.tried {
+		if _, ok, err := r.replaySuccession(t.Context(), m2eSession, sessionproof.Snapshot{}, &lostProof{generation: 1, executionID: m2ePrior}, nil); !ok || !isDroppedReply(err) || !r.gone[m2ePrior] || r.gone[m2eChild] || r.succession == nil || !r.succession.tried {
 			t.Fatalf("dropped reply = ok %t err %v gone %+v attempt %+v", ok, err, r.gone, r.succession)
 		}
 	})
@@ -1056,6 +1056,14 @@ func TestM2eRow1GenerationFileOmissionStillAdmits(t *testing.T) {
 	}
 }
 
+// errDroppedReply is a transport failure after the hub may have acted. The client shows it
+// only as fixed transport text, so tests find it by identity.
+var errDroppedReply = errors.New("dropped reply")
+
+func isDroppedReply(err error) bool {
+	return errors.Is(err, errDroppedReply) && strings.Contains(err.Error(), "hub unreachable, or its answer was not valid HTTP") && !strings.Contains(err.Error(), "dropped reply")
+}
+
 func TestM2eRow2DroppedReplyReplaysSameChild(t *testing.T) {
 	f := newLostPredecessor(t, "claude")
 	var dropped atomic.Bool
@@ -1076,9 +1084,9 @@ func TestM2eRow2DroppedReplyReplaysSameChild(t *testing.T) {
 			return nil, err
 		}
 		firstChild, _ = fields["execution_id"].(string)
-		return nil, errors.New("dropped reply")
+		return nil, errDroppedReply
 	})
-	if _, err := f.resolver.Resolve(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "dropped reply") || !f.resolver.gone[f.prior] || f.resolver.Lost() || f.publisher.calls != 0 || f.resolver.succession == nil || !f.resolver.succession.tried || f.resolver.succession.priorID != f.prior {
+	if _, err := f.resolver.Resolve(t.Context(), ""); !isDroppedReply(err) || !f.resolver.gone[f.prior] || f.resolver.Lost() || f.publisher.calls != 0 || f.resolver.succession == nil || !f.resolver.succession.tried || f.resolver.succession.priorID != f.prior {
 		t.Fatalf("first reply = %v gone %+v lost %t calls %d attempt %+v", err, f.resolver.gone, f.resolver.Lost(), f.publisher.calls, f.resolver.succession)
 	}
 	b, err := f.resolver.Resolve(t.Context(), "")

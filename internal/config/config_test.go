@@ -45,17 +45,20 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"127.0.0.1:7878#" + secret,
 		"127.0.0.1 " + secret + ":7878",
 		"127.0.0.1",
-		// A port is decimal and in range; net.Listen would quote anything else.
+		// A port is decimal and in range, or a plain service name; net.Listen would
+		// quote anything else.
 		"127.0.0.1:7878%40user:" + secret,
-		"127.0.0.1:" + secret,
+		"127.0.0.1:" + secret + "@hub",
 		"127.0.0.1:65536",
 		"127.0.0.1:123456",
 		"127.0.0.1:+80",
 		"127.0.0.1:-1",
 		"127.0.0.1:6_553",
-		// net.Listen would look a named port up in the services database.
-		"127.0.0.1:http",
-		"iris_hub:" + secret,
+		"127.0.0.1:HTTP",
+		"127.0.0.1:http_alt",
+		"127.0.0.1:http.alt",
+		"127.0.0.1:--",
+		"iris_hub:" + secret + "%40",
 		// Brackets hold an IP address. Only IPv6 may add an interface zone.
 		"[" + secret + "]:7878",
 		"[127.0.0.1%" + secret + "]:7878",
@@ -95,6 +98,8 @@ func TestListenRefusalDoesNotQuoteTheValue(t *testing.T) {
 		"iris_hub:7878", "_iris.example:7878", "stack_iris_hub_1.internal:443",
 		// net.Listen accepts a bracketed IPv4 literal, and earlier releases did too.
 		"[127.0.0.1]:7878", "[0.0.0.0]:",
+		// A service name binds as it did before host:port was checked.
+		"127.0.0.1:http-alt", ":http", "[::1]:https",
 	} {
 		if err := CheckListen(listen); err != nil {
 			t.Fatalf("%q: %v", listen, err)
