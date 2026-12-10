@@ -11,7 +11,7 @@ import { operatorSession as signedIn, server, sessionOverview } from "./test/ser
 // The hub reports whether it serves connectors; these tests are against one that does.
 const operatorSession = { ...signedIn, connectors: true };
 
-const request = "R".repeat(43);
+const request = "R".repeat(464);
 const consent = { client_name: "Claude", scopes: ["iris.read", "offline_access"], expires_ms: 9999999999999 };
 const callback = "https://claude.ai/api/mcp/auth_callback?code=c&state=s&iss=https%3A%2F%2Firis.example%2Fmcp";
 
@@ -54,7 +54,7 @@ it("reads the request once, shows what it asks for and returns the approval to t
     ...sessionOverview, repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "ro" }, { id: "rp_web", name: "web", aliases: [] }],
   })));
   render(<App connect={() => () => {}} />);
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator.")).toBeVisible();
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
   // The request leaves the address bar, so it is in neither history nor a copied link.
   expect(window.history.state).toBeNull();
   expect(document.location.hash).toBe("");
@@ -70,6 +70,16 @@ it("reads the request once, shows what it asks for and returns the approval to t
   expect(decisions).toEqual([{ action: "approve", body: { request }, csrf: operatorSession.csrf }]);
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+});
+
+it.each(["first-person", "second-person"])("identifies %s when two accounts share a display name", async (username) => {
+  consentHandlers();
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json({
+    ...operatorSession,
+    account: { ...operatorSession.account, id: `ca_${username}`, username, display_name: "Shared name" },
+  })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText(`Claude asks to use Iris as Shared name (${username}).`)).toBeVisible();
 });
 
 it.each(["javascript:alert(1)", "http://claude.ai/cb?code=c", "not a url"])("does not open a callback that is not https: %s", async (target) => {
@@ -114,7 +124,7 @@ it("asks a signed-out person to sign in first and then shows the request", async
   await user.type(await screen.findByLabelText("Username"), "operator");
   await user.type(screen.getByLabelText("Password"), "a synthetic password");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator.")).toBeVisible();
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
 });
 
 it("shows the page in the account's language", async () => {
@@ -144,7 +154,7 @@ it("retries a request that could not be loaded", async () => {
   render(<App connect={() => () => {}} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator.")).toBeVisible();
+  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
 });
 
 it("keeps the page when an answer fails and reports an answer that came too late", async () => {
@@ -170,7 +180,7 @@ it("ignores a request that finishes after the page is gone", async () => {
   expect(await screen.findByText("Loading the request…")).toBeVisible();
   unmount();
   finish();
-  await waitFor(() => expect(screen.queryByText("Claude asks to use Iris as Iris operator.")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Claude asks to use Iris as Iris operator (operator).")).toBeNull());
 });
 
 it("says connectors are off and asks the hub nothing when they are", async () => {

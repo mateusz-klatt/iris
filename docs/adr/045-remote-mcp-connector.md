@@ -154,15 +154,17 @@ The hub is both the authorization server and the protected resource.
    - an expiry five minutes ahead;
    - a random 128-bit nonce.
 
-   The hub then redirects to the console at `/#/connect?request=<value>`. The value travels in
+   The hub encodes the JSON and MAC as unpadded base64url, with a limit of 32,768 characters.
+   It then redirects to the console at `/#/connect?request=<value>`. The value travels in
    the fragment, so it never reaches a server log. `GET` and `HEAD` on the endpoint write nothing.
    The key is made with Go's `crypto/rand` when the hub starts without one. It lives in the
    database, is never logged, and a restore forgets it, so the next start makes a new one.
    The consent API checks the MAC in constant time, then the expiry. It also looks the client and
    its redirect URI up again, so removing a client refuses its pending requests. Approve and Deny
    record the nonce until the value expires, so one value is decided once.
-4. The console shows its normal login if needed, then a consent screen: the client name,
-   the account, the scopes, and the repositories the account can reach.
+4. The console shows its normal login if needed. The consent screen shows the client name,
+   the account's display name and username, the scopes, and the repositories the account can
+   reach.
 5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
    the request is a POST too, so the request value never appears in a URL the hub or a proxy logs. The
    response carries the callback URL, and the page navigates to it. This keeps the CSP

@@ -80,7 +80,8 @@ export default function Connect({ request, session, onDone }: { request: string;
     }
   };
 
-  const account = session.account.display_name || session.account.username;
+  const { display_name: displayName, username } = session.account;
+  const account = displayName ? `${displayName} (${username})` : username;
   return <main className="content">
     <section className="iris-connect settings-card" aria-labelledby="iris-connect-heading">
       <h1 id="iris-connect-heading">{t("connect.title")}</h1>

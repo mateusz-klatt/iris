@@ -40,9 +40,10 @@ const (
 	ConnectorSecretBasic = "client_secret_basic"
 	ConnectorSecretPost  = "client_secret_post"
 
-	maxConnectorName  = 128
-	maxConnectorState = 512
-	maxRedirectURI    = 2048
+	maxConnectorName    = 128
+	maxConnectorState   = 512
+	maxRedirectURI      = 2048
+	maxConnectorRequest = 32_768 // matches the console's connect hash limit
 )
 
 // connectorScopes is every scope a connector can hold, in the order a grant lists them.
@@ -468,6 +469,9 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 			ClientID: client.ID, RedirectURI: in.RedirectURI, Challenge: in.CodeChallenge, Scopes: scopes, Resource: in.Resource,
 			State: in.State, ExpiresMS: t.s.clock.Now().Add(ConnectorRequestLifetime).UnixMilli(), Nonce: nonce,
 		})
+		if base64.RawURLEncoding.EncodedLen(len(payload)+sha256.Size) > maxConnectorRequest {
+			return fail("invalid_target", "the authorization request exceeds the supported size")
+		}
 		value = base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
 		return nil
 	})
@@ -499,7 +503,7 @@ func (t *transaction) connectorRequest(value, resource string) (connectorRequest
 	}
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(value)
 	body := len(raw) - sha256.Size
-	if decodeErr != nil || body < 0 || !hmac.Equal(raw[body:], connectorRequestMAC(key, raw[:body])) ||
+	if decodeErr != nil || len(value) > maxConnectorRequest || body < 0 || !hmac.Equal(raw[body:], connectorRequestMAC(key, raw[:body])) ||
 		json.Unmarshal(raw[:body], &r) != nil || r.ExpiresMS <= t.s.clock.Now().UnixMilli() || r.Resource != resource {
 		return r, ConnectorClient{}, fail("not_found", "unknown or expired connector request")
 	}

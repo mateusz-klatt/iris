@@ -235,6 +235,29 @@ func signConnectorRequest(t *testing.T, s *Store, payload []byte) string {
 	return base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
 }
 
+func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
+	f := newConnectorFixture(t)
+	in := f.authorization("iris.read offline_access", 1)
+	// JSON escaping can expand printable input beyond its byte length.
+	redirect := "https://assistant.example/cb?x="
+	redirect += strings.Repeat("&", maxRedirectURI-len(redirect))
+	client, _, err := f.s.AddConnectorClient(t.Context(), "Long redirect", []string{redirect}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.ClientID, in.RedirectURI, in.State = client.ID, redirect, strings.Repeat("<", maxConnectorState)
+	value, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, in)
+	if err != nil || len(value) > 32_768 {
+		t.Fatalf("a maximum-length redirect and state produced %d characters: %v", len(value), err)
+	}
+	if _, err := f.s.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, value); err != nil {
+		t.Fatal("consent refused a bounded link", err)
+	}
+	in.Resource = "https://" + strings.Repeat("x", 32_768) + "/mcp"
+	_, err = f.s.RequestConnectorAuthorization(t.Context(), in.Resource, in)
+	consoleError(t, err, "invalid_target")
+}
+
 func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) {
 	f := newConnectorFixture(t)
 	first := f.request(t, "iris.read", 1)
@@ -263,6 +286,7 @@ func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) 
 	widenedJSON, _ := json.Marshal(widened)
 	for name, value := range map[string]string{
 		"empty":            "",
+		"oversized":        strings.Repeat("x", 32_769),
 		"not base64":       "%%%",
 		"short":            base64.RawURLEncoding.EncodeToString(raw[:sha256.Size-1]),
 		"tampered":         base64.RawURLEncoding.EncodeToString(flipped),

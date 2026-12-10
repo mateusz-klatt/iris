@@ -1580,13 +1580,14 @@ PKCE value or state is `invalid_request`, another `response_type` is
 response, error or success, when the request carried a non-empty one; an empty `state` is treated
 as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
 with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
+The value uses unpadded base64url with a limit of 32,768 characters.
 The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,
 so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothing to the
 database.
 
 The console reads the value once and removes it from the address bar. It signs the person in if
-needed and shows the consent page. These console routes need a signed-in console session, the
-session CSRF token and the exact console `Origin`, like every other console mutation. Each takes
+needed and shows their display name and username on the consent page. Each console route needs
+a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
 `{"request":"<value>"}`:
 
 - `POST /v1/ui/connector/request` returns `{"client_name":"...","scopes":[...],"expires_ms":...}`.
