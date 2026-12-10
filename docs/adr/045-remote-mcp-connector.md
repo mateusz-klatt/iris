@@ -1,0 +1,148 @@
+# ADR 045: A remote MCP connector for claude.ai and ChatGPT
+
+Status: Proposed.
+
+## Context
+
+A person can reach Iris today through the web console or through an agent session that
+runs `iris mcp` locally. The stdio server gets its identity from the local Execution that
+hooks registered (D6). Chat assistants on the web (claude.ai custom connectors and ChatGPT
+apps) can call only a remote MCP server over Streamable HTTP, and they authenticate with
+OAuth 2.1. They have no hooks, no worktree and no process on an enrolled host, so they can
+never be an Execution.
+
+## Decision
+
+### Who the connector is
+
+A connector acts **as a console account**, which is the person who approved it, never as
+an agent. Every call runs the same authorization as the console: role, the account's
+per-repository `ro`/`rw` grants (ADR 014), and the disabled flag. These are checked live in
+the store transaction on every call, so disabling an account or removing a grant takes
+effect on the next call. Mail it sends comes from the person, exactly like mail sent
+from the console. It never claims, never acks on an agent's behalf, never registers a
+session and never wakes a client.
+
+In the store this is a new principal kind, `connector`. Its access token resolves to a
+grant, the grant to an account, and from there the console operation matrix applies,
+restricted further by the grant's scopes.
+
+### Endpoint
+
+- `POST /mcp` serves MCP over Streamable HTTP, built with the Go SDK's streamable handler in
+  **stateless** mode with JSON responses. `GET /mcp` gets `405` with `Allow: POST`.
+  A standing SSE stream behind the proxy stalls replies, and nothing here needs
+  server-initiated messages.
+- The route is exempt from the same-origin `Origin` check, which keeps applying to every
+  console route. It refuses a console cookie. Only a connector bearer is accepted, and a
+  request carrying both is refused (D13).
+- It has its own rate window per grant and the hub's 64 KiB request cap.
+
+### Tools
+
+The first slice is read-only. A later slice adds `send`, behind its own scope.
+
+| Tool | Scope | Console operation |
+|---|---|---|
+| `whoami` | `iris.read` | account, role and readable repositories |
+| `fleet` | `iris.read` | `ui_overview` (agents, presence, quiet) |
+| `threads` | `iris.read` | `ui_threads` |
+| `thread` | `iris.read` | `ui_thread` |
+| `search` | `iris.read` | `ui_message_search` |
+| `send` | `iris.send` | `ui_messages`, needs `rw` on the repository |
+
+Every result keeps the `untrusted_data` envelope with its sender and the stdio server's
+notice text, because these bodies reach a model directly (R10). Tool annotations mark the
+read tools `readOnlyHint`. Each tool carries `securitySchemes` (oauth2 plus its scope),
+both in `_meta` and at the top level of the tool, because ChatGPT reads the top level.
+
+### OAuth 2.1
+
+The hub is both the authorization server and the protected resource.
+
+- **Issuer and resource:** `https://<public-url>/mcp`, with no trailing slash.
+- **Discovery:**
+  - `/.well-known/oauth-protected-resource/mcp` serves RFC 9728 metadata.
+  - `/.well-known/oauth-authorization-server/mcp` serves RFC 8414 metadata.
+  - Both also answer at their root forms.
+  - OpenID discovery returns `404`.
+- **401 challenge:** a `401` from `/mcp` carries
+  `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
+  returns a tool error with `_meta["mcp/www_authenticate"]` set to `insufficient_scope`.
+- **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
+  `resource` parameter (RFC 8707) is required on the authorize request, the code exchange
+  and every refresh, and must equal the resource byte for byte (`invalid_target`).
+  `iss` is returned on the authorization response (RFC 9207).
+- **Clients:** pre-registered confidential clients only, with no dynamic registration and
+  no client ID metadata documents. The owner runs
+  `iris connector client add --name … --redirect-uri … [--auth-method client_secret_basic|client_secret_post]`.
+  The hub prints the client secret exactly once. Redirect URIs must be HTTPS, contain no
+  fragment or userinfo, and are compared byte for byte. The owner pastes the client ID and
+  secret into the assistant's advanced OAuth settings. The callback each assistant shows
+  is the one registered: today `https://claude.ai/api/mcp/auth_callback` and the ChatGPT
+  connector callback it displays.
+- **Tokens:** everything is opaque and random, and only SHA-256 digests are stored, like
+  host tokens. Client secrets are stored as Argon2id hashes, like console passwords.
+
+  | Item | Lifetime | Rule |
+  |---|---|---|
+  | Access token | 15 minutes | — |
+  | Authorization code | 2 minutes | single use |
+  | Pending request | 5 minutes | — |
+  | Refresh token | 90 days | issued only with `offline_access`; rotates on every use; a successor never outlives its predecessor; reuse of a spent token revokes the whole grant |
+- **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
+  operator can see and revoke an account's grants in the console, and disabling the account
+  revokes them all.
+- **Hygiene:** every OAuth and `/mcp` response is `Cache-Control: no-store` and
+  `Referrer-Policy: no-referrer`. Query strings on these paths are never logged, and a path
+  with control characters is refused before routing.
+
+### Login and consent
+
+1. `GET /mcp/authorize` checks the client and the exact redirect URI first. If either is
+   wrong, it returns `400` and never redirects.
+2. Every other error redirects to the callback with `error`, `state` and `iss`.
+3. A valid request is stored as pending. The hub then redirects to the console at
+   `/#/connect?request=<opaque>`. The value travels in the fragment, so it never reaches a
+   server log.
+4. The console shows its normal login if needed, then a consent screen: the client name,
+   the account, the scopes, and the repositories the account can reach.
+5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. The
+   response carries the callback URL, and the page navigates to it. This keeps the CSP
+   `form-action 'none'` unchanged.
+
+### Storage
+
+A new migration adds these tables, all keyed by digest:
+
+- `ConnectorClient`
+- `ConnectorGrant`
+- `ConnectorRequest`
+- `ConnectorCode`
+- `ConnectorRefresh`
+
+Restore checks treat them as credentials (D13). A restored database revokes grants issued
+after the backup point, the same way it handles console sessions.
+
+## What this cannot do
+
+- A connector is a person, not an agent. It cannot claim files, cannot be woken and does
+  not appear in the Fleet as a session.
+- Iris cannot see or limit what the assistant does with the mail it reads. Scopes bound
+  what the hub returns, not what the model does next.
+- claude.ai allows one connector per URL in an organization.
+
+## Rollout
+
+Each slice is its own pull request. Discovery metadata and the challenge ship only
+together with working authorize and token endpoints, never as a stub.
+
+1. Store and clients:
+   - the migration;
+   - `iris connector client add|list|remove` (owner only);
+   - token issuance, rotation and revocation in the store.
+2. HTTP: the authorization server, discovery, the challenge, and the console consent page.
+3. `/mcp` with the read tools.
+4. `send` behind `iris.send`.
+
+After slice 3 is deployed, run UAT by adding the connector in claude.ai and in ChatGPT.
