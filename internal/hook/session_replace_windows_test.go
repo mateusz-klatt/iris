@@ -172,14 +172,15 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 		// Path resolution consuming remaining budget stops cleanly before CreateFile.
 		pathClock := time.Unix(1_000, 0)
 		deadline := pathClock.Add(hookLockBudget)
-		calls := 0
-		err = renameSessionFilePOSIXDeadline("old", "new", deadline, func() time.Time {
-			calls++
-			if calls == 2 {
-				pathClock = deadline
-			}
-			return pathClock
-		})
+		origResolve := windowsFullPathName
+		t.Cleanup(func() { windowsFullPathName = origResolve })
+		windowsFullPathName = func(name *uint16, size uint32, buf *uint16, filePart **uint16) (uint32, error) {
+			n, err := origResolve(name, size, buf, filePart)
+			pathClock = deadline
+			return n, err
+		}
+		longPath := filepath.Join(t.TempDir(), strings.Repeat("a", 248), "source")
+		err = renameSessionFilePOSIXDeadline(longPath, "new", deadline, func() time.Time { return pathClock })
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("post-path-resolution expiry = %v, want ErrDeadlineExceeded", err)
 		}
@@ -360,4 +361,59 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("session B recall = G%d, want G5", got)
 		}
 	})
+}
+
+func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	deadline := start.Add(hookLockBudget)
+	clock := start
+	m := fileMemory{
+		dir:      filepath.Join(t.TempDir(), "sessions"),
+		now:      func() time.Time { return start },
+		mono:     func() time.Time { return clock },
+		restrict: config.OwnerOnly,
+		pause:    func(time.Duration) {},
+	}
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	proof := m.name("claude", "s")
+	if err := os.WriteFile(proof, []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	create := winCreateFile
+	open := generationFileOpen
+	t.Cleanup(func() {
+		winCreateFile = create
+		generationFileOpen = open
+	})
+	injected := false
+	winCreateFile = func(name *uint16, access, share uint32, sa *windows.SecurityAttributes, disposition, flags uint32, template windows.Handle) (windows.Handle, error) {
+		if !injected {
+			injected = true
+			return 0, windows.ERROR_SHARING_VIOLATION
+		}
+		return create(name, access, share, sa, disposition, flags, template)
+	}
+	generationFileOpen = func(path string) (*os.File, error) {
+		f, err := open(path)
+		if path == proof {
+			clock = deadline
+		}
+		return f, err
+	}
+
+	if failed := m.forgetEvidence("claude", "s", 3, deadline, true); failed != "" {
+		t.Fatalf("marker replacement failed after one sharing violation: %s", failed)
+	}
+	if !injected || clock != deadline {
+		t.Fatalf("sharing violation injected = %v, proof read advanced the clock = %v", injected, clock == deadline)
+	}
+	if got, err := readGeneration(proof + ".ended"); err != nil || got != 3 {
+		t.Fatalf("ended marker = G%d, %v, want G3", got, err)
+	}
+	if got, err := readGeneration(proof); err != nil || got != 3 {
+		t.Fatalf("proof after cleanup budget expired = G%d, %v, want G3", got, err)
+	}
 }

@@ -150,22 +150,20 @@ func TestReadRegularBoundedBytesDeadlineStopsAtEachCheck(t *testing.T) {
 		t.Cleanup(func() { generationFileOpen = original })
 		clock := time.Unix(1_000, 0)
 		deadline := clock.Add(10 * time.Millisecond)
-		calls := 0
 		var openedFile *os.File
-		nowFn := func() time.Time {
-			calls++
-			// Call 1: before open; Call 2: before Stat; Call 3: before ReadAll.
-			if calls == 3 {
-				clock = deadline
-			}
-			return clock
+		origStat := statSessionReadFile
+		t.Cleanup(func() { statSessionReadFile = origStat })
+		statSessionReadFile = func(f *os.File) (os.FileInfo, error) {
+			info, err := origStat(f)
+			clock = deadline
+			return info, err
 		}
 		generationFileOpen = func(path string) (*os.File, error) {
 			f, err := original(path)
 			openedFile = f
 			return f, err
 		}
-		if _, err := readRegularBoundedBytesDeadline(valid, GenerationReadLimit, nowFn, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
+		if _, err := readRegularBoundedBytesDeadline(valid, GenerationReadLimit, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("expired before read = %v, want ErrDeadlineExceeded", err)
 		}
 		if openedFile == nil || openedFile.Fd() != ^uintptr(0) {

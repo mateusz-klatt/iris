@@ -9,7 +9,11 @@ import (
 // GenerationReadLimit bounds a generation or end-marker read. A file filling the bound is invalid.
 const GenerationReadLimit = 64
 
-var generationFileOpen = OpenGenerationFile
+var (
+	generationFileOpen   = OpenGenerationFile
+	statSessionReadFile  = (*os.File).Stat
+	closeSessionReadFile = (*os.File).Close
+)
 
 func readGenerationBytes(path string) ([]byte, error) {
 	return readRegularBoundedBytesDeadline(path, GenerationReadLimit, nil, time.Time{})
@@ -41,7 +45,7 @@ func readRegularBoundedBytesWithOpenDeadline(path string, limit int64, now func(
 		_ = f.Close()
 		return nil, os.ErrDeadlineExceeded
 	}
-	info, statErr := f.Stat()
+	info, statErr := statSessionReadFile(f)
 	if statErr != nil {
 		_ = f.Close()
 		return nil, statErr
@@ -55,7 +59,7 @@ func readRegularBoundedBytesWithOpenDeadline(path string, limit int64, now func(
 		return nil, os.ErrDeadlineExceeded
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(f, limit))
-	_ = f.Close()
+	_ = closeSessionReadFile(f)
 	if readErr != nil {
 		return nil, readErr
 	}

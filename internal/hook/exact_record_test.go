@@ -395,6 +395,22 @@ func TestAcquireOnlyNonSuccessionAndOFFWritersCompletePast50ms(t *testing.T) {
 	})
 }
 
+// afterSessionFileRead runs after the named file's bounded read and close.
+func afterSessionFileRead(t *testing.T, path string, after func()) (restore func()) {
+	t.Helper()
+	original := closeSessionReadFile
+	restore = func() { closeSessionReadFile = original }
+	t.Cleanup(restore)
+	closeSessionReadFile = func(f *os.File) error {
+		err := original(f)
+		if f.Name() == path {
+			after()
+		}
+		return err
+	}
+	return restore
+}
+
 func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 	t.Run("readGenerationDeadline and readEndMarkerDeadline Lstat expiry", func(t *testing.T) {
 		dir := t.TempDir()
@@ -418,75 +434,71 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		}
 		clock = time.Unix(1_800_000_000, 0)
 		deadline = clock.Add(10 * time.Millisecond)
-		calls := 0
-		m := fileMemory{
-			dir: dir,
-			now: func() time.Time { return clock },
-			mono: func() time.Time {
-				calls++
-				// After readGenerationDeadline succeeds (3 checks), expire before os.Lstat.
-				if calls == 4 {
-					clock = deadline
-				}
-				return clock
-			},
-			restrict: config.OwnerOnly,
-		}
+		afterSessionFileRead(t, marker, func() { clock = deadline })
+		m := fileMemory{now: func() time.Time { return clock }, mono: func() time.Time { return clock }}
 		if _, _, err := m.readEndMarkerDeadline(marker, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("readEndMarkerDeadline Lstat expiry = %v, want ErrDeadlineExceeded", err)
 		}
 	})
 
 	t.Run("ON succession evidence holds fail closed cleanly at deadline", func(t *testing.T) {
-		clock := time.Unix(1_800_000_000, 0)
-		m := fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: func() time.Time { return clock }, restrict: config.OwnerOnly}
+		start := time.Unix(1_800_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		m := fileMemory{
+			dir:      filepath.Join(t.TempDir(), "sessions"),
+			now:      func() time.Time { return start },
+			mono:     func() time.Time { return clock },
+			restrict: config.OwnerOnly,
+		}
 		m.Remember("claude", "s", 0) // early return on generation <= 0
-		m.rememberWithSuccession("claude", "s", 2, clock.Add(hookLockBudget), true)
-		marker := m.name("claude", "s") + ".ended"
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		proof := m.name("claude", "s")
+		marker := proof + ".ended"
+		// Seed the proof directly because the ON publication is best effort.
+		if err := os.WriteFile(proof, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		old := clock.Add(-memoryAge - time.Hour)
+		old := start.Add(-memoryAge - time.Hour)
 		if err := os.Chtimes(marker, old, old); err != nil {
 			t.Fatal(err)
 		}
-		// ON: Expire during readEndMarkerDeadline inside rememberWithSuccession(true).
-		calls := 0
-		mExp := m
-		mExp.mono = func() time.Time {
-			calls++
-			if calls == 10 {
-				clock = clock.Add(hookLockBudget)
-			}
-			return clock
-		}
-		mExp.rememberWithSuccession("claude", "s", 4, clock.Add(hookLockBudget), true)
-		if m.Recall("claude", "s") != 2 {
-			t.Fatalf("rememberWithSuccession ON modified proof past deadline")
+
+		// Expire after reading .ended, before checking its age.
+		restore := afterSessionFileRead(t, marker, func() { clock = deadline })
+		m.rememberWithSuccession("claude", "s", 4, deadline, true)
+		restore()
+		if clock != deadline || m.Recall("claude", "s") != 2 {
+			t.Fatal("rememberWithSuccession ON modified proof past deadline")
 		}
 
-		// ON: Expire right before removing current in expired rememberWithSuccession(true).
-		clock = time.Unix(1_800_000_000, 0)
-		calls = 0
-		mExp2 := m
-		mExp2.mono = func() time.Time {
-			calls++
-			if calls == 19 {
-				clock = clock.Add(hookLockBudget)
-			}
-			return clock
-		}
-		mExp2.rememberWithSuccession("claude", "s", 4, clock.Add(hookLockBudget), true)
-		if m.Recall("claude", "s") != 2 {
-			t.Fatalf("rememberWithSuccession ON removed proof past deadline")
+		// Expire after cleanup reads the exact record, before it removes the old proof.
+		clock = start
+		execPath := writeTestExecutionRecord(t, m, "claude", "s", sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 2, ExecutionID: testExecutionID("a"),
+		})
+		restore = afterSessionFileRead(t, execPath, func() { clock = deadline })
+		m.rememberWithSuccession("claude", "s", 4, deadline, true)
+		restore()
+		if clock != deadline || m.Recall("claude", "s") != 2 {
+			t.Fatal("rememberWithSuccession ON removed proof past deadline")
 		}
 
-		// ON: Expire right before removing marker in expired rememberWithSuccession(true).
-		clock = time.Unix(1_800_000_000, 0)
-		mClean := fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: func() time.Time { return clock }, restrict: config.OwnerOnly}
-		if err := mClean.directory(); err != nil {
-			t.Fatal(err)
-		}
+		// With no generation file and a newer exact record, the marker is the only
+		// removal candidate. Expire after reading the exact record.
+		clock = start
+		mClean := m
+		mClean.dir = filepath.Join(t.TempDir(), "sessions")
+		execPath = writeTestExecutionRecord(t, mClean, "claude", "s", sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 3, ExecutionID: testExecutionID("b"),
+		})
 		mk2 := mClean.name("claude", "s") + ".ended"
 		if err := os.WriteFile(mk2, []byte("2\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -494,15 +506,12 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		if err := os.Chtimes(mk2, old, old); err != nil {
 			t.Fatal(err)
 		}
-		calls = 0
-		mClean.mono = func() time.Time {
-			calls++
-			if calls == 17 {
-				clock = clock.Add(hookLockBudget)
-			}
-			return clock
+		restore = afterSessionFileRead(t, execPath, func() { clock = deadline })
+		mClean.rememberWithSuccession("claude", "s", 4, deadline, true)
+		restore()
+		if clock != deadline {
+			t.Fatal("rememberWithSuccession ON did not read the exact record")
 		}
-		mClean.rememberWithSuccession("claude", "s", 4, clock.Add(hookLockBudget), true)
 		if _, err := os.Lstat(mk2); err != nil {
 			t.Fatalf("rememberWithSuccession ON removed marker past deadline: %v", err)
 		}
@@ -529,60 +538,75 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 			t.Fatalf("forget on temp restrict err = %q", got)
 		}
 
-		clock = time.Unix(1_800_000_000, 0)
-		mForget := fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: func() time.Time { return clock }, restrict: config.OwnerOnly}
-		mForget.Remember("claude", "s", 3)
-		// ON: Expire right before writing .ended: forgetEvidence fails closed and preserves existing proof.
-		calls = 0
-		mForgetExp := mForget
-		mForgetExp.mono = func() time.Time {
-			calls++
-			if calls == 9 {
-				clock = clock.Add(hookLockBudget)
-			}
-			return clock
+		clock = start
+		mForget := m
+		mForget.dir = filepath.Join(t.TempDir(), "sessions")
+		if err := mForget.directory(); err != nil {
+			t.Fatal(err)
 		}
-		if got := mForgetExp.forgetEvidence("claude", "s", 3, clock.Add(hookLockBudget), true); got == "" {
-			t.Fatal("expected forgetEvidence ON to fail when deadline expired before .ended replace")
+		forgetProof := mForget.name("claude", "s")
+		forgetMarker := forgetProof + ".ended"
+		if err := os.WriteFile(forgetProof, []byte("3\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Expire after confirming there is no .ended marker, before publishing it.
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == forgetMarker {
+				clock = deadline
+			}
+			return info, err
+		}
+		got := mForget.forgetEvidence("claude", "s", 3, deadline, true)
+		lstatSessionFile = origLstat
+		if clock != deadline || got != forgetMarker {
+			t.Fatalf("forgetEvidence ON did not fail before .ended replacement: %q", got)
 		}
 		if mForget.Recall("claude", "s") != 3 {
 			t.Fatal("forgetEvidence ON deleted proof even though .ended replace failed")
 		}
-		clock = time.Unix(1_800_000_000, 0)
-		if got := mForget.forget("claude", "s", 3); got != "" {
-			t.Fatal(got)
+		clock = start
+		if err := os.WriteFile(forgetMarker, []byte("3\n"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		// Now marker=3; calling forgetEvidence(1, true) with expiry before writePreparedSessionFile keeps marker=3.
-		calls = 0
-		mForget.mono = func() time.Time {
-			calls++
-			if calls == 10 {
-				clock = clock.Add(hookLockBudget)
-			}
-			return clock
-		}
-		if got := mForget.forgetEvidence("claude", "s", 1, clock.Add(hookLockBudget), true); got == "" {
-			t.Fatal("expected forgetEvidence ON to fail on expired floor write")
+		// Expire after reading the existing floor, before writing it to the temp file.
+		restore = afterSessionFileRead(t, forgetMarker, func() { clock = deadline })
+		got = mForget.forgetEvidence("claude", "s", 1, deadline, true)
+		restore()
+		if clock != deadline || got != forgetMarker {
+			t.Fatalf("forgetEvidence ON did not fail before the floor write: %q", got)
 		}
 
 		// ON: pruneWithSuccession(true) expiry inside stale removal loop stops cleanly.
-		clock = time.Unix(1_800_000_000, 0)
-		mPrune := fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: func() time.Time { return clock }, restrict: config.OwnerOnly}
-		mPrune.Remember("claude", "old", 1)
-		if err := os.Chtimes(mPrune.name("claude", "old"), old, old); err != nil {
+		clock = start
+		mPrune := m
+		mPrune.dir = filepath.Join(t.TempDir(), "sessions")
+		if err := mPrune.directory(); err != nil {
 			t.Fatal(err)
 		}
-		deadline := clock.Add(hookLockBudget)
-		cutoffRead := false
+		stale := mPrune.name("claude", "old")
+		if err := os.WriteFile(stale, []byte("1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(stale, old, old); err != nil {
+			t.Fatal(err)
+		}
+		origProtect := protectSessionsLock
+		t.Cleanup(func() { protectSessionsLock = origProtect })
+		var lockProtected bool
+		protectSessionsLock = func(f *os.File) error {
+			lockProtected = true
+			return origProtect(f)
+		}
 		mPrune.now = func() time.Time {
-			if cutoffRead {
-				// The second wall-clock read stamps the granted lock.
+			if lockProtected {
+				// Timestamping the granted lock consumes the remaining hold budget.
 				clock = deadline
 			}
-			cutoffRead = true
-			return clock
+			return start
 		}
-		mPrune.mono = func() time.Time { return clock }
 		if err := mPrune.pruneWithSuccession(deadline, true, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -643,19 +667,21 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 			t.Fatal("expected ScanAntigravityWakeSession prepare temp error")
 		}
 
-		clock := time.Unix(1_800_000_000, 0)
-		calls := 0
-		s.memory.restrict = config.OwnerOnly
-		s.memory.mono = func() time.Time {
-			calls++
-			// Jump >budget after acquisition once replace enters (Windows) while still using fresh rename budget.
-			if calls == 2 {
-				clock = clock.Add(2 * time.Second)
+		start := time.Unix(1_800_000_000, 0)
+		clock := start
+		s.memory.restrict = func(path string) error {
+			if strings.HasPrefix(filepath.Base(path), ".tmp-") {
+				// Preparing the wake update consumes time after acquisition.
+				clock = start.Add(2 * time.Second)
 			}
-			return clock
+			return config.OwnerOnly(path)
 		}
+		s.memory.mono = func() time.Time { return clock }
 		if _, _, err := ScanAntigravityWakeSession(s, convID, tr, clock, 0); err != nil {
 			t.Fatalf("ScanAntigravityWakeSession tryOnce/acquireOnly = %v, want nil", err)
+		}
+		if clock == start {
+			t.Fatal("scan did not prepare a wake update under the lock")
 		}
 	})
 }
@@ -704,19 +730,19 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		createAntigravityTemp = origCreate
 
 		// 2) Expired after createAntigravityTemp, before f.Write.
-		calls := 0
-		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time {
-			calls++
-			if calls == 2 {
-				return deadline
-			}
-			return clock
-		}); !errors.Is(err, os.ErrDeadlineExceeded) {
+		createAntigravityTemp = func(dir, pattern string) (*os.File, error) {
+			f, err := origCreate(dir, pattern)
+			clock = deadline
+			return f, err
+		}
+		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time { return clock }); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("pre-write expiry = %v, want ErrDeadlineExceeded", err)
 		}
+		createAntigravityTemp = origCreate
+		clock = deadline.Add(-10 * time.Millisecond)
 
 		// 3) Expired after f.Write, before syncAntigravityTemp.
-		calls = 0
+		calls := 0
 		origSync := syncAntigravityTemp
 		t.Cleanup(func() { syncAntigravityTemp = origSync })
 		syncAntigravityTemp = func(*os.File) error {
@@ -734,40 +760,35 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		}
 
 		// 4) Expired during syncAntigravityTemp, before protectPath.
-		calls = 0
 		origProtect := protectPath
 		t.Cleanup(func() { protectPath = origProtect })
-		syncAntigravityTemp = func(*os.File) error { return nil }
+		syncAntigravityTemp = func(*os.File) error {
+			clock = deadline
+			return nil
+		}
 		protectPath = func(string) error {
 			t.Fatal("protectPath ran past deadline")
 			return nil
 		}
-		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time {
-			calls++
-			if calls == 4 {
-				return deadline
-			}
-			return clock
-		}); !errors.Is(err, os.ErrDeadlineExceeded) {
+		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time { return clock }); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("pre-protect expiry = %v, want ErrDeadlineExceeded", err)
 		}
 
 		// 5) Expired during protectPath, before renameAntigravityStateFile hook.
-		calls = 0
-		protectPath = config.OwnerOnly
+		clock = deadline.Add(-10 * time.Millisecond)
+		syncAntigravityTemp = func(*os.File) error { return nil }
+		protectPath = func(path string) error {
+			err := origProtect(path)
+			clock = deadline
+			return err
+		}
 		origRenameHook := renameAntigravityStateFile
 		t.Cleanup(func() { renameAntigravityStateFile = origRenameHook })
 		renameAntigravityStateFile = func(string, string) error {
 			t.Fatal("renameAntigravityStateFile ran past deadline")
 			return nil
 		}
-		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time {
-			calls++
-			if calls == 5 {
-				return deadline
-			}
-			return clock
-		}); !errors.Is(err, os.ErrDeadlineExceeded) {
+		if err := writeAntigravityJSONDeadline(dir, target, antigravityProcState{}, deadline, func() time.Time { return clock }); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("pre-rename hook expiry = %v, want ErrDeadlineExceeded", err)
 		}
 		renameAntigravityStateFile = origRenameHook
@@ -805,6 +826,7 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 				return ""
 			},
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
+			after:    never, logAfter: never,
 		}).Run()
 		conv, ok := ReadAntigravityConvState(filepath.Dir(tokenPath), convID)
 		if !ok || !conv.Idle {
@@ -1274,65 +1296,59 @@ func TestEndRetirementAbsentPermutationsAndCleanupFailures(t *testing.T) {
 		}
 		removeSessionFile = origRemove
 
-		// Every deadline check inside cleanupExpiredEnd.
-		deadline := clock.Add(hookLockBudget)
-		// 1) Before OFF lstat check: 4 calls (readGenerationDeadline on prefix takes 3 checks).
-		reset()
-		calls := 0
-		mExp := m
-		mExp.mono = func() time.Time {
-			calls++
-			if calls == 4 {
-				return deadline
-			}
-			return clock
-		}
-		if ok, err := mExp.cleanupExpiredEnd(prefix, 2, deadline, false); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("OFF lstat deadline = (%v, %v)", ok, err)
-		}
-		// 2) Before ON readExactRecordDeadline: call 4.
-		calls = 0
-		writeTestExecutionRecord(t, m, "claude", "fail", sessionproof.Record{Version: 1, Origin: sessionproof.OriginHook, Generation: 2, ExecutionID: testExecutionID("c")})
-		if ok, err := mExp.cleanupExpiredEnd(prefix, 2, deadline, true); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("ON readExactRecord deadline = (%v, %v)", ok, err)
-		}
-		// 3) Before removeSessionFile(prefix): call 5 under OFF.
-		calls = 0
-		mExp.mono = func() time.Time {
-			calls++
-			if calls == 5 {
-				return deadline
-			}
-			return clock
-		}
-		if ok, err := mExp.cleanupExpiredEnd(prefix, 2, deadline, false); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("removeHash deadline = (%v, %v)", ok, err)
-		}
-		// 4) Before removeSessionFile(execPath): call 6 under OFF.
-		reset()
-		calls = 0
-		mExp.mono = func() time.Time {
-			calls++
-			if calls == 6 {
-				return deadline
-			}
-			return clock
-		}
-		if ok, err := mExp.cleanupExpiredEnd(prefix, 2, deadline, false); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("removeExec deadline = (%v, %v)", ok, err)
-		}
-		// 5) Before removeSessionFile(marker): call 7 under OFF.
-		reset()
-		calls = 0
-		mExp.mono = func() time.Time {
-			calls++
-			if calls == 7 {
-				return deadline
-			}
-			return clock
-		}
-		if ok, err := mExp.cleanupExpiredEnd(prefix, 2, deadline, false); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatalf("removeMarker deadline = (%v, %v)", ok, err)
+		// Each operation advances the clock before the next cleanup checkpoint.
+		for _, tc := range []struct {
+			name               string
+			succession         bool
+			expireAfterStat    bool
+			expireAfterRemoval string
+		}{
+			{name: "OFF lstat"},
+			{name: "ON read exact record", succession: true},
+			{name: "remove generation", expireAfterStat: true},
+			{name: "remove execution", expireAfterRemoval: prefix},
+			{name: "remove marker", expireAfterRemoval: execPath},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reset()
+				if tc.succession {
+					writeTestExecutionRecord(t, m, "claude", "fail", sessionproof.Record{
+						Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+						Generation: 2, ExecutionID: testExecutionID("c"),
+					})
+				}
+				start := clock
+				deadline := start.Add(hookLockBudget)
+				t.Cleanup(func() {
+					clock = start
+					lstatSessionFile = origLstat
+					removeSessionFile = origRemove
+				})
+				expire := func() { clock = deadline }
+				switch {
+				case tc.expireAfterStat:
+					lstatSessionFile = func(path string) (os.FileInfo, error) {
+						info, err := origLstat(path)
+						if path == execPath {
+							expire()
+						}
+						return info, err
+					}
+				case tc.expireAfterRemoval != "":
+					removeSessionFile = func(path string) error {
+						err := origRemove(path)
+						if path == tc.expireAfterRemoval && err == nil {
+							expire()
+						}
+						return err
+					}
+				default:
+					afterSessionFileRead(t, prefix, expire)
+				}
+				if ok, err := m.cleanupExpiredEnd(prefix, 2, deadline, tc.succession); ok || !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("cleanup at %s deadline = (%v, %v)", tc.name, ok, err)
+				}
+			})
 		}
 
 		// Explicit P2 #2 regression: <hash>=3, .ended=2, shim G=3 prior=2 keeps .ended under OFF,
@@ -1561,48 +1577,73 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 			t.Fatalf("damaged .ended snapshot = (%+v, %v)", snap, err)
 		}
 
-		// Internal deadline checks inside inspectEvidenceDeadline (under lock).
+		// Expire at the operations between InspectEvidence's independent reads.
 		prefix2 := s.memory.name("claude", "deadline-steps")
-		old := clock.Add(-memoryAge - time.Hour)
-		writeExpired := func() {
-			_ = os.WriteFile(prefix2, []byte("2\n"), 0o600)
-			writeTestExecutionRecord(t, s.memory, "claude", "deadline-steps", sessionproof.Record{Version: 1, Origin: sessionproof.OriginHook, Generation: 2, ExecutionID: testExecutionID("e")})
-			_ = os.WriteFile(prefix2+".ended", []byte("2\n"), 0o600)
-			_ = os.Chtimes(prefix2+".ended", old, old)
-		}
-		deadline := clock.Add(hookLockBudget)
-		// Count deadline checks from the lock timestamp, after acquisition.
+		marker := prefix2 + ".ended"
+		start := clock
+		old := start.Add(-memoryAge - time.Hour)
+		deadline := start.Add(hookLockBudget)
 		for _, tc := range []struct {
 			name         string
 			cleanExpired bool
-			expireAtCall int
 		}{
-			{"initial marker", true, 1},
-			{"during cleanup", true, 5},
-			{"post-cleanup reread", true, 15},
-			{"generation read", false, 5},
-			{"execution read", false, 8},
+			{"initial marker", true},
+			{"during cleanup", true},
+			{"post-cleanup reread", true},
+			{"generation read", false},
+			{"execution read", false},
 		} {
-			writeExpired()
-			calls := 0
-			m := s.memory
-			held := false
-			m.now = func() time.Time {
-				held = true
-				return clock
-			}
-			m.mono = func() time.Time {
-				if held {
-					calls++
-					if calls == tc.expireAtCall {
-						return deadline
-					}
+			t.Run(tc.name, func(t *testing.T) {
+				if err := os.WriteFile(prefix2, []byte("2\n"), 0o600); err != nil {
+					t.Fatal(err)
 				}
-				return clock
-			}
-			if _, err := m.inspectEvidenceDeadline("claude", "deadline-steps", deadline, true, tc.cleanExpired); !errors.Is(err, os.ErrDeadlineExceeded) {
-				t.Fatalf("%s inspect expiry = %v, want ErrDeadlineExceeded (calls=%d)", tc.name, err, calls)
-			}
+				writeTestExecutionRecord(t, s.memory, "claude", "deadline-steps", sessionproof.Record{
+					Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+					Generation: 2, ExecutionID: testExecutionID("e"),
+				})
+				if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(marker, old, old); err != nil {
+					t.Fatal(err)
+				}
+
+				m := s.memory
+				origLstat, origRemove := lstatSessionFile, removeSessionFile
+				t.Cleanup(func() {
+					clock = start
+					lstatSessionFile, removeSessionFile = origLstat, origRemove
+				})
+				switch tc.name {
+				case "initial marker":
+					// The wall clock timestamps the acquired lock before the first read.
+					m.now = func() time.Time {
+						clock = deadline
+						return start
+					}
+				case "during cleanup", "generation read":
+					lstatSessionFile = func(path string) (os.FileInfo, error) {
+						info, err := origLstat(path)
+						if path == marker {
+							clock = deadline
+						}
+						return info, err
+					}
+				case "post-cleanup reread":
+					removeSessionFile = func(path string) error {
+						err := origRemove(path)
+						if path == marker && err == nil {
+							clock = deadline
+						}
+						return err
+					}
+				case "execution read":
+					afterSessionFileRead(t, prefix2, func() { clock = deadline })
+				}
+				if _, err := m.inspectEvidenceDeadline("claude", "deadline-steps", deadline, true, tc.cleanExpired); !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("inspect expiry = %v, want ErrDeadlineExceeded", err)
+				}
+			})
 		}
 	})
 
@@ -1744,14 +1785,14 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		raceEnded := mRace.name("claude", "fresh-before-lock") + ".ended"
 		_ = os.WriteFile(raceEnded, []byte("2"), 0o600)
 		_ = os.Chtimes(raceEnded, old, old)
-		calls := 0
-		mRace.mono = func() time.Time {
-			calls++
-			// Refresh file right before lock loop checks readEndMarkerDeadline (call 6).
-			if calls == 2 {
-				_ = os.Chtimes(raceEnded, clock, clock)
+		origProtect := protectSessionsLock
+		t.Cleanup(func() { protectSessionsLock = origProtect })
+		protectSessionsLock = func(f *os.File) error {
+			// Refresh the marker after ReadDir identified it as a removal candidate.
+			if err := os.Chtimes(raceEnded, clock, clock); err != nil {
+				return err
 			}
-			return clock
+			return origProtect(f)
 		}
 		if err := mRace.pruneWithSuccession(clock.Add(hookLockBudget), true, nil); err != nil {
 			t.Fatal(err)
@@ -1760,18 +1801,26 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 			t.Fatalf("prune removed non-expired .ended: %v", err)
 		}
 
-		_ = os.Chtimes(raceEnded, old, old)
-		calls = 0
+		protectSessionsLock = origProtect
+		if err := os.Chtimes(raceEnded, old, old); err != nil {
+			t.Fatal(err)
+		}
 		deadline := clock.Add(hookLockBudget)
-		mRace.mono = func() time.Time {
-			calls++
-			if calls == 8 {
-				return deadline
+		origOpen := generationFileOpen
+		t.Cleanup(func() { generationFileOpen = origOpen })
+		generationFileOpen = func(path string) (*os.File, error) {
+			f, err := origOpen(path)
+			if path == raceEnded {
+				clock = deadline
 			}
-			return clock
+			return f, err
 		}
 		if err := mRace.pruneWithSuccession(deadline, true, nil); err != nil {
 			t.Fatal(err)
+		}
+		generationFileOpen = origOpen
+		if clock != deadline {
+			t.Fatal("prune did not read the aged .ended marker")
 		}
 		if _, err := os.Lstat(raceEnded); err != nil {
 			t.Fatalf("prune deleted .ended after deadline expired in readEndMarkerDeadline: %v", err)

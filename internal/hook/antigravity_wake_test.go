@@ -1519,6 +1519,8 @@ func TestAntigravityIncrementalScannerEdgesAndMerge(t *testing.T) {
 		Stdin:      agyJSON(t, map[string]any{"conversationId": convID, "transcriptPath": transcript}),
 		Getenv:     getenv,
 		Now:        func() time.Time { return now },
+		after:      never,
+		logAfter:   never,
 	}).Run()
 	d, _ = readWake(wakePath)
 	if attemptTime(d.attempts[0], "consumed_ms") != now.UnixMilli() {

@@ -1577,24 +1577,20 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		if err := os.WriteFile(endedMarkerPath(mf1.name("claude", "s1")), []byte("2\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// Remove <hash> before preInspect? Wait: during SessionStart with valid .ended=2 and no <hash>, SessionStart sends to hub,
-		// and during hub error we re-open <hash> inside recheckEndedOnHubError (2nd open of .ended / <hash>).
-		_ = os.Remove(mf1.name("claude", "s1"))
-		if err := os.WriteFile(mf1.name("claude", "s1"), []byte("3\n"), 0o600); err != nil {
+		proof := mf1.name("claude", "s1")
+		if err := os.WriteFile(proof, []byte("3\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		reads := 0
+		hubFailed := false
 		generationFileOpen = func(path string) (*os.File, error) {
-			if path == mf1.name("claude", "s1") {
-				reads++
-				if reads == 2 {
-					clock.Store(now.Add(time.Hour).UnixNano())
-				}
+			if hubFailed && path == proof {
+				clock.Store(now.Add(time.Hour).UnixNano())
 			}
-			return OpenGenerationFile(path)
+			return origOpen(path)
 		}
 		h1 := &m2cHub{
 			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				hubFailed = true
 				return hubclient.SessionResponse{}, &hubclient.Error{Code: "unavailable", Message: "down"}
 			},
 		}
