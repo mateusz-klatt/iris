@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Itaweza",
     scopeRead: "Kusoma kundi, mazungumzo na ujumbe unaoweza kuona",
     scopeSend: "Kutuma ujumbe kwa niaba yako pale unapoweza kutuma",
+    scopePeople: "Kutuma ujumbe kwa watu pia, si kwa mawakala tu",
+    peopleNote: "Ujumbe huu si wa faragha: kila anayeweza kusoma hazina anaweza kuusoma. Msaidizi pia anaweza kuona orodha ya watu waliopo hapo.",
     scopeOffline: "Kubaki imeunganishwa hadi siku 90 bila kukuuliza tena",
     repositoriesTitle: "Hazina ambazo msaidizi anaweza kusoma",
     sendRepositoriesTitle: "Hazina ambako msaidizi anaweza kutuma ujumbe ukiweka alama kwenye kisanduku",

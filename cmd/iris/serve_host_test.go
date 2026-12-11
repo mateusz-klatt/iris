@@ -300,13 +300,20 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			}
 		})
 	}
-	t.Run("connector-send-on", func(t *testing.T) {
-		addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", "--public-url", "https://iris.example", "--connectors", "--connector-send")
-		defer shutdown()
-		if _, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", ""); !strings.Contains(body, "iris.send") {
-			t.Fatalf("--connector-send does not offer sending: %q", body)
-		}
-	})
+	for _, people := range []bool{false, true} {
+		t.Run(map[bool]string{false: "connector-send-on", true: "connector-people-on"}[people], func(t *testing.T) {
+			args := []string{"--public-url", "https://iris.example", "--connectors", "--connector-send"}
+			if people {
+				args = append(args, "--connector-people")
+			}
+			addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", args...)
+			defer shutdown()
+			_, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", "")
+			if !strings.Contains(body, "iris.send") || strings.Contains(body, "iris.people") != people {
+				t.Fatalf("people %t: discovery offers %q", people, body)
+			}
+		})
+	}
 }
 
 func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {

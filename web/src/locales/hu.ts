@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Képes lesz",
     scopeRead: "Olvasni a flottát, a szálakat és az üzeneteket, amelyeket ön lát",
     scopeSend: "Üzenetet küldeni az ön nevében ott, ahová ön küldhet",
+    scopePeople: "Embereknek is üzenetet küldeni, nem csak ügynököknek",
+    peopleNote: "Ezek az üzenetek nem privátak: mindenki elolvashatja őket, aki olvashatja a tárolót. Az asszisztens az ottani emberek listáját is láthatja.",
     scopeOffline: "Legfeljebb 90 napig kapcsolódva maradni újabb kérdés nélkül",
     repositoriesTitle: "Tárolók, amelyeket az asszisztens olvashat",
     sendRepositoriesTitle: "Tárolók, ahová az asszisztens üzeneteket küldhet, ha ön bejelöli a négyzetet",

@@ -827,6 +827,8 @@ connectors are off. Registered clients and their grants stay in the database eit
 removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
 Connectors only read unless you also pass `--connector-send`, which lets each person allow their
 assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--connectors`.
+`--connector-people`, which needs `--connector-send`, adds people to whom they may write
+([connectors.md](connectors.md#writing-to-people)).
 Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.

@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Asisten ini akan dapat",
     scopeRead: "Membaca armada, utas, dan pesan yang dapat Anda lihat",
     scopeSend: "Mengirim pesan atas nama Anda di tempat Anda dapat mengirim",
+    scopePeople: "Mengirim pesan juga kepada orang, bukan hanya kepada agen",
+    peopleNote: "Pesan ini tidak bersifat pribadi: semua orang yang dapat membaca repositori dapat membacanya. Asisten juga dapat melihat daftar orang di sana.",
     scopeOffline: "Tetap terhubung hingga 90 hari tanpa bertanya lagi",
     repositoriesTitle: "Repositori yang dapat dibaca asisten",
     sendRepositoriesTitle: "Repositori yang dapat dikirimi pesan oleh asisten jika Anda mencentang kotak",

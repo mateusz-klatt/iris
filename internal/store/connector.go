@@ -45,6 +45,7 @@ const (
 
 	ConnectorScopeRead    = "iris.read"
 	ConnectorScopeSend    = "iris.send"
+	ConnectorScopePeople  = "iris.people"
 	ConnectorScopeOffline = "offline_access"
 
 	ConnectorSecretBasic = "client_secret_basic"
@@ -61,7 +62,7 @@ const (
 )
 
 // connectorScopes is every scope a connector can hold, in the order a grant lists them.
-var connectorScopes = []string{ConnectorScopeRead, ConnectorScopeSend, ConnectorScopeOffline}
+var connectorScopes = []string{ConnectorScopeRead, ConnectorScopeSend, ConnectorScopePeople, ConnectorScopeOffline}
 
 var (
 	pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -243,17 +244,21 @@ func validateConnectorClient(name string, redirects []string, method string) err
 }
 
 // connectorScopeSet parses a space-delimited scope and returns it in canonical order. Only
-// the three connector scopes are known, and iris.read is required.
+// the connector scopes are known, iris.read is required, and iris.people, which adds people to
+// the recipients of a send, comes only with iris.send.
 func connectorScopeSet(raw string) (string, error) {
 	seen := map[string]bool{}
 	for _, scope := range strings.Split(raw, " ") {
 		if !slices.Contains(connectorScopes, scope) {
-			return "", fail("invalid_scope", "scope may name only iris.read, iris.send and offline_access")
+			return "", fail("invalid_scope", "scope may name only iris.read, iris.send, iris.people and offline_access")
 		}
 		seen[scope] = true
 	}
 	if !seen[ConnectorScopeRead] {
 		return "", fail("invalid_scope", "scope must include iris.read")
+	}
+	if seen[ConnectorScopePeople] && !seen[ConnectorScopeSend] {
+		return "", fail("invalid_scope", "iris.people needs iris.send")
 	}
 	var out []string
 	for _, scope := range connectorScopes {
@@ -262,6 +267,33 @@ func connectorScopeSet(raw string) (string, error) {
 		}
 	}
 	return strings.Join(out, " "), nil
+}
+
+// EnableConnectorSend lets connectors hold and use iris.send. Call it before serving. Until then a
+// token carries a grant's other scopes only.
+func (s *Store) EnableConnectorSend() { s.connectorSend = true }
+
+// EnableConnectorPeople does the same for iris.people (ADR 046). It has no effect without
+// EnableConnectorSend.
+func (s *Store) EnableConnectorPeople() { s.connectorPeople = true }
+
+// connectorScopesNow is what is left of a grant's scopes on a hub that may not allow them all.
+func (s *Store) connectorScopesNow(scopes string) string {
+	var without []string
+	if !s.connectorSend {
+		without = append(without, ConnectorScopeSend)
+	}
+	if !s.connectorPeople {
+		without = append(without, ConnectorScopePeople)
+	}
+	return scopesWithout(scopes, without)
+}
+
+// scopesWithout drops scopes. Without iris.send there is no iris.people either.
+func scopesWithout(scopes string, without []string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(scopes, " "), func(scope string) bool {
+		return slices.Contains(without, scope) || (scope == ConnectorScopePeople && slices.Contains(without, ConnectorScopeSend))
+	}), " ")
 }
 
 func scopeHas(scopes, scope string) bool { return slices.Contains(strings.Split(scopes, " "), scope) }
@@ -739,21 +771,21 @@ func (s *Store) ConnectorConsentRequest(ctx context.Context, resource string, p 
 // its single-use code. The request cannot be decided again. The grant holds every scope the
 // request asks for.
 func (s *Store) ApproveConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, resource, p, request, true, true)
+	return s.decideConnectorRequest(ctx, resource, p, request, true, nil)
 }
 
-// ApproveConnectorRequestWithoutSend is ApproveConnectorRequest for a person who did not allow
-// sending: the grant leaves out iris.send, and the token response says so in its scope.
-func (s *Store) ApproveConnectorRequestWithoutSend(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, resource, p, request, true, false)
+// ApproveConnectorRequestWithout is ApproveConnectorRequest for a person who did not allow some
+// scopes: the grant leaves them out, and the token response says so in its scope.
+func (s *Store) ApproveConnectorRequestWithout(ctx context.Context, resource string, p Principal, request string, without []string) (ConnectorRedirect, error) {
+	return s.decideConnectorRequest(ctx, resource, p, request, true, without)
 }
 
 // DenyConnectorRequest answers a signed request without a grant. It cannot be decided again.
 func (s *Store) DenyConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, resource, p, request, false, false)
+	return s.decideConnectorRequest(ctx, resource, p, request, false, nil)
 }
 
-func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve, send bool) (ConnectorRedirect, error) {
+func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve bool, without []string) (ConnectorRedirect, error) {
 	var out ConnectorRedirect
 	err := s.transact(ctx, func(t *transaction) error {
 		account, err := t.connectorPerson(p)
@@ -775,13 +807,10 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if !approve {
 			return t.consoleAction(account.ID, account.ID, "connector_deny")
 		}
-		scopes := strings.Split(r.Scopes, " ")
-		if !send {
-			scopes = slices.DeleteFunc(scopes, func(scope string) bool { return scope == ConnectorScopeSend })
-		}
+		scopes := scopesWithout(r.Scopes, without)
 		grant := id("cg_")
 		if _, err = t.execQuiet("INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms) VALUES(?,?,?,?,?,?)",
-			grant, client.ID, account.ID, strings.Join(scopes, " "), r.Resource, now); err != nil {
+			grant, client.ID, account.ID, scopes, r.Resource, now); err != nil {
 			return err
 		}
 		code, digest := connectorToken()
@@ -1011,6 +1040,7 @@ func (t *transaction) connectorRefresh(digest []byte, clientID, configuredResour
 // issueConnectorTokens replaces the grant's access token and, when the grant holds
 // offline_access, adds a refresh token that expires at refreshExpires.
 func (t *transaction) issueConnectorTokens(grant, resource, scopes, access string, now, refreshExpires int64) (ConnectorTokens, error) {
+	access = t.s.connectorScopesNow(access)
 	token, digest := connectorToken()
 	out := ConnectorTokens{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(ConnectorAccessLifetime / time.Second), Scope: access}
 	expires := now + ConnectorAccessLifetime.Milliseconds()
@@ -1088,6 +1118,7 @@ func (t *transaction) connectorAccess(digest []byte, resource string) (connector
 	if err != nil {
 		return a, absent(err, "unauthorized", "the connector access token is not valid")
 	}
+	a.scopes = t.s.connectorScopesNow(a.scopes)
 	a.account, err = t.consoleAccount("id", account)
 	return a, err
 }
@@ -1121,6 +1152,8 @@ func connectorOperation(scopes, operation string) bool {
 		return scopeHas(scopes, ConnectorScopeRead)
 	case "ui_messages":
 		return scopeHas(scopes, ConnectorScopeSend)
+	case "ui_mail", "ui_people":
+		return scopeHas(scopes, ConnectorScopePeople)
 	}
 	return false
 }

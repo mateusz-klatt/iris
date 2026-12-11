@@ -352,19 +352,22 @@ tool's annotations (not read-only, destructive) and the server's instructions ar
 the limits below hold whatever the assistant does.
 
 - **The owner turns it on.** Without `iris serve --connector-send` the hub does not offer
-  `iris.send`, refuses it, and has no `send` tool, whatever scope an earlier grant holds.
+  `iris.send`, refuses it, leaves it out of every token, and has no `send` tool, whatever scope an earlier
+  grant holds. Turning the flag on again gives a grant that the person allowed to send its scope
+  back.
 - **The person turns it on.** The consent page shows sending as a separate box, unticked.
   Approving without it makes a grant without `iris.send`, and the token response's `scope` says so.
   A refresh cannot add it.
 - **Current rights.** Each send checks that the account has `rw` on the sending repository and on
   each recipient's, as the console does. A retry is checked again.
 - **Recipients are explicit.** The call names the sending repository and up to 10 agent IDs, for
-  operators too. Agent names, `human` and `repo:` addresses are refused, so nothing in a message
-  can stand for a recipient the person did not choose. The argument is `to`, so that
+  operators too. Agent names, `human` and `repo:` addresses are refused, so a name
+  in a message cannot pick a recipient. An ID still can, if the assistant copies one. The argument is `to`, so that
   [ADR 046](046-mail-to-a-person.md) can add people.
 - **Rate.** A grant may send 10 new messages a minute, on top of the account's own limits.
 - **Retries.** An assistant cannot be trusted to keep a retry key. The store derives one from the
-  grant and the request, and the same call within ten minutes returns the first result. The same
+  grant and the request, on the connector clock, and the same call within ten minutes returns the
+  first result. The same
   words ten minutes later are a new message.
 - **Attribution.** Migration 041 adds `Message.sender_connector`: the client's name when the
   message was sent, which never changes afterwards. The console shows "Anna via ChatGPT", and

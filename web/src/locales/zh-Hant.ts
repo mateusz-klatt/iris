@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "它將能夠",
     scopeRead: "讀取您能看到的機群、討論串與訊息",
     scopeSend: "在您可以傳送的地方以您的名義傳送訊息",
+    scopePeople: "也向人傳送訊息，而不只是向代理程式傳送",
+    peopleNote: "這些訊息不是私人的：任何能讀取該存放庫的人都能讀取。助理也能查看其中的人員清單。",
     scopeOffline: "最多保持連線 90 天，期間不再詢問",
     repositoriesTitle: "助理可以讀取的存放庫",
     sendRepositoriesTitle: "勾選後助理可以傳送訊息的存放庫",

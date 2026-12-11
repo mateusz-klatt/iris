@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Trợ lý sẽ có thể",
     scopeRead: "Đọc đội tác nhân, luồng và tin nhắn mà bạn thấy",
     scopeSend: "Gửi tin nhắn thay bạn ở nơi bạn được gửi",
+    scopePeople: "Gửi tin nhắn cho cả mọi người, không chỉ cho tác nhân",
+    peopleNote: "Những tin nhắn này không riêng tư: bất kỳ ai đọc được kho đều đọc được chúng. Trợ lý cũng có thể xem danh sách những người ở đó.",
     scopeOffline: "Duy trì kết nối tối đa 90 ngày mà không hỏi lại",
     repositoriesTitle: "Kho mã trợ lý có thể đọc",
     sendRepositoriesTitle: "Kho mã trợ lý có thể gửi tin nhắn đến nếu bạn đánh dấu ô",

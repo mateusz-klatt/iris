@@ -191,7 +191,7 @@ func TestConnectorExpiryFloorUpgradeStartsFromRetainedCredentials(t *testing.T) 
 			if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
-PRAGMA user_version=39;`); err != nil {
+PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 				t.Fatal(err)
 			}
 			f.rollBack(t, time.Minute)
@@ -213,7 +213,7 @@ func TestConnectorExpiryFloorUpgradePreservesGrants(t *testing.T) {
 	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
-PRAGMA user_version=39;`); err != nil {
+PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.Close(); err != nil {

@@ -44,6 +44,7 @@ type connectorFixture struct {
 func newConnectorFixture(t *testing.T) *connectorFixture {
 	t.Helper()
 	s, clock, file := testStore(t)
+	s.EnableConnectorSend()
 	_, registered := session(t, s, 1)
 	f := &connectorFixture{s: s, clock: clock, file: file, repo: registered["repository_id"].(string), agent: registered["agent"].(map[string]any)["id"].(string)}
 	f.account = newSessionAccount(t, s, "connector person", "member")
@@ -1845,7 +1846,7 @@ func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
 	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
-PRAGMA user_version=39;`); err != nil {
+PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
 	for elapsed, want := range map[time.Duration]int{0: 2, ConnectorAccessLifetime: 1, ConnectorRefreshLifetime: 0} {

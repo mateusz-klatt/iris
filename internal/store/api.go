@@ -79,6 +79,15 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			if err == nil && t.console != nil && (operation == "ui_read" || operation == "ui_revoke") {
 				err = t.consoleAction(t.console.ID, "", operation)
 			}
+		case "ui_mail", "ui_read_to_you":
+			if t.console == nil {
+				return fail("forbidden", "a console account session is required")
+			}
+			if operation == "ui_mail" {
+				out, err = t.consoleSend(r)
+			} else {
+				out, err = t.readToYou(r)
+			}
 		case "reconcile", "reconcile_scoped":
 			if err = scopeFits(operation, r); err != nil {
 				return err
@@ -529,7 +538,7 @@ func (s *Store) PruneEvents(ctx context.Context, through int64) error {
 
 func isConsoleReadOperation(operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people":
 		return true
 	default:
 		return false
@@ -545,14 +554,17 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 			}
 		}
 		switch operation {
-		case "ui_receipts", "ui_message_search":
+		case "ui_receipts", "ui_message_search", "ui_people":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
 			var err error
-			if operation == "ui_message_search" {
+			switch operation {
+			case "ui_message_search":
 				out, err = t.consoleMessageSearch(r)
-			} else {
+			case "ui_people":
+				out, err = t.consolePeople(r)
+			default:
 				out, err = t.consoleReceipts(r)
 			}
 			return err

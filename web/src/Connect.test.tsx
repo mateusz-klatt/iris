@@ -147,6 +147,30 @@ it.each([true, false])("sends the person's own choice about sending when they ap
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: allow }]);
 });
 
+it("sends mail to people only with its own tick, and only beside sending", async () => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "iris.people"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox", { name: "Send messages as you where you can send" });
+  const people = screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" });
+  expect(people).not.toBeChecked();
+  expect(people).toBeDisabled();
+  // Someone writing to themselves could take it for private.
+  expect(people).toHaveAccessibleDescription("These messages are not private: everyone who can read the repository can read them. The assistant can also list the people there.");
+  await user.click(send);
+  expect(people).not.toBeChecked();
+  await user.click(people);
+  expect(people).toBeChecked();
+  await user.click(send);
+  expect(people).not.toBeChecked();
+  await user.click(send);
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: true, allow_people: true }]);
+});
+
 it("does not mention sending when the assistant does not ask for it", async () => {
   consentHandlers();
   render(<App connect={() => () => {}} />);

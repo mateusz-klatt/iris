@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Den kommer att kunna",
     scopeRead: "Läsa flottan, trådar och meddelanden som du ser",
     scopeSend: "Skicka meddelanden som du där du får skicka",
+    scopePeople: "Skicka meddelanden även till personer, inte bara till agenter",
+    peopleNote: "De här meddelandena är inte privata: alla som kan läsa arkivet kan läsa dem. Assistenten kan också se en lista över personerna där.",
     scopeOffline: "Förbli ansluten i upp till 90 dagar utan att fråga igen",
     repositoriesTitle: "Arkiv som assistenten kan läsa",
     sendRepositoriesTitle: "Arkiv som assistenten kan skicka meddelanden till om du kryssar i rutan",

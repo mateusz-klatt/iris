@@ -1570,6 +1570,14 @@ func TestConnectorMCPBoundsEncodedResponse(t *testing.T) {
 			t.Fatalf("invalid result was emitted, expected %s", tc.code)
 		}
 	}
+	// A thread page gets shorter until it fits. A message that cannot fit alone ends that.
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		large := map[string]any{"body": strings.Repeat("x", (2<<20)+1)}
+		return map[string]any{"messages": []map[string]any{large, large, large}, "message_count": 3}, nil
+	}
+	if _, text, result := mcpTool(t, h, access, "thread", map[string]any{"thread_id": "ms_large"}); result["isError"] != true || !strings.Contains(text, "response_too_large") {
+		t.Fatal("a message too large to send was not refused", text)
+	}
 }
 
 func TestConnectorMCPTruncationFlagStaysOutsideTheEnvelope(t *testing.T) {
@@ -1802,4 +1810,80 @@ func TestConnectorSecuritySchemesLeaveOtherShapesAlone(t *testing.T) {
 			t.Fatalf("%s: %s", in, got)
 		}
 	}
+}
+
+// Recipients, notices and escaping are not in the store's page budget, so at the worst case a
+// full page passes the response cap. Every message must still be reachable.
+func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
+	h, _ := connectorSetup(t, (*Hub).EnableConnectorSend, (*Hub).EnableConnectorPeople)
+	consoleAccount(t, h, "Person", "operator")
+	var repo string
+	var agents, people []string
+	for i := range 50 {
+		out, err := h.store.Call(t.Context(), "sessions", store.Request{Client: "codex", Host: "synthetic-host-" + strings.Repeat("h", 50), SessionID: fmt.Sprint("wide-", i),
+			Cwd: "/synthetic/wide", Worktree: fmt.Sprint("/synthetic/wide/", strings.Repeat("w", 50), i), RemoteURL: "https://example.invalid/wide.git", RootCommit: "wide", Source: "hook"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo = out["repository_id"].(string)
+		agents = append(agents, out["agent"].(map[string]any)["id"].(string))
+		account, err := h.store.CreateConsoleAccount(t.Context(), store.ConsoleAccountInput{Username: fmt.Sprint(strings.Repeat("u", 60), i),
+			DisplayName: strings.Repeat("\x00", 128), PasswordHash: dummyConsoleHash, Role: "operator"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		people = append(people, account.ID)
+	}
+	_, cookie, _ := routeConsoleAccount(t, h, "Sender", "operator")
+	sender := store.Principal{Kind: store.ConsolePrincipal, SessionDigest: h.console.mac("session", cookie.Value)}
+	var want []string
+	thread := ""
+	send := func(body string) {
+		sent, err := h.store.CallConsole(t.Context(), sender, "ui_mail", store.Request{RepositoryID: repo, Key: fmt.Sprint(len(want)), To: agents, People: people, Body: body, ReplyTo: thread})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread = sent["thread_id"].(string)
+		want = append(want, sent["message_id"].(string))
+	}
+	// Only a grant with iris.people is shown everyone a message names.
+	access := connectorScopeToken(t, h, connectorPeopleScope, `,"allow_send":true,"allow_people":true`)["access_token"].(string)
+	readAll := func() {
+		t.Helper()
+		var got []string
+		for offset, pages := 0, 0; ; pages++ {
+			out, text, result := mcpTool(t, h, access, "thread", map[string]any{"thread_id": thread, "offset": offset})
+			if result["isError"] == true {
+				t.Fatalf("offset %d: %s", offset, text)
+			}
+			for _, m := range out["messages"].([]any) {
+				if named, _ := m.(map[string]any)["people"].([]any); len(named) != len(people) {
+					t.Fatalf("fixture: a message shows %d people", len(named))
+				}
+				got = append(got, m.(map[string]any)["id"].(string))
+			}
+			next, more := out["next_offset"].(float64)
+			if pages == 0 && (len(got) >= 50 || !more) {
+				t.Fatalf("fixture: the first page holds %d messages, so nothing was too large", len(got))
+			}
+			if !more {
+				break
+			}
+			if int(next) != len(got) {
+				t.Fatalf("next_offset %v after %d messages", next, len(got))
+			}
+			offset = int(next)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("read %d messages of %d, or out of order", len(got), len(want))
+		}
+	}
+	// Fifty messages just under the store's 256 KiB, every byte escaped: one page for the store.
+	for range 50 {
+		send(strings.Repeat("\x00", 5200))
+	}
+	readAll()
+	// With one more as large as a message can be, the store has a second page of its own.
+	send(strings.Repeat("\x00", 16384))
+	readAll()
 }

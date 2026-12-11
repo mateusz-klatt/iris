@@ -56,6 +56,7 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 	defer func() { _ = rows.Close() }()
 
 	page := map[string]any{}
+	byID := map[string]map[string]any{}
 	for rows.Next() {
 		if len(results) == limit {
 			raw, _ := json.Marshal(cursor)
@@ -79,11 +80,13 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 		}
 		messageAttribution(accountID, username, displayName, correspondence, connector, hit)
 		results = append(results, hit)
+		byID[message] = hit
 		cursor.At, cursor.ID = created, message
 	}
 	if err := rows.Err(); err != nil {
 		return nil, matchError(err)
 	}
+	_ = rows.Close() // a full page leaves a row unread
 	page["results"] = results
-	return page, nil
+	return page, t.markPeople(byID)
 }

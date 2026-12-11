@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Hann mun geta",
     scopeRead: "Lesið flotann, þræði og skilaboð sem þú sérð",
     scopeSend: "Sent skilaboð fyrir þína hönd þar sem þú mátt senda",
+    scopePeople: "Sent skilaboð líka til fólks, ekki aðeins til fulltrúa",
+    peopleNote: "Þessi skilaboð eru ekki einkaskilaboð: allir sem geta lesið hirsluna geta lesið þau. Aðstoðarmaðurinn getur líka séð lista yfir fólkið þar.",
     scopeOffline: "Haldist tengdur í allt að 90 daga án þess að spyrja aftur",
     repositoriesTitle: "Geymslur sem aðstoðarmaðurinn getur lesið",
     sendRepositoriesTitle: "Geymslur sem aðstoðarmaðurinn getur sent skilaboð í ef þú hakar í reitinn",

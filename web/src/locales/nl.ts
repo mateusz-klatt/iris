@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Hij kan dan",
     scopeRead: "De vloot, threads en berichten lezen die u ziet",
     scopeSend: "Berichten namens u versturen waar u mag versturen",
+    scopePeople: "Ook berichten naar personen versturen, niet alleen naar agenten",
+    peopleNote: "Deze berichten zijn niet privé: iedereen die de repository kan lezen, kan ze lezen. De assistent kan ook de lijst met personen daar zien.",
     scopeOffline: "Tot 90 dagen verbonden blijven zonder opnieuw te vragen",
     repositoriesTitle: "Repository’s die de assistent kan lezen",
     sendRepositoriesTitle: "Repository’s waar de assistent berichten naartoe kan sturen als u het vakje aanvinkt",

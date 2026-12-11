@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Jis galės",
     scopeRead: "Skaityti laivyną, gijas ir žinutes, kurias matote",
     scopeSend: "Siųsti žinutes jūsų vardu ten, kur galite siųsti",
+    scopePeople: "Siųsti žinutes ir žmonėms, ne tik agentams",
+    peopleNote: "Šios žinutės nėra privačios: jas gali skaityti visi, kas gali skaityti saugyklą. Asistentas taip pat gali matyti ten esančių žmonių sąrašą.",
     scopeOffline: "Likti prijungtas iki 90 dienų neklausdamas dar kartą",
     repositoriesTitle: "Saugyklos, kurias asistentas gali skaityti",
     sendRepositoriesTitle: "Saugyklos, į kurias asistentas gali siųsti žinutes, jei pažymėsite langelį",

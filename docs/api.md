@@ -1238,6 +1238,91 @@ mail unread again.
 `POST /v1/ui/messages` takes `{"key":"...","to":["..."],"subject":"...","body":"...","reply_to":""}`
 and sends as `human`.
 
+#### Mail to people
+
+A message can name people as well as agents ([ADR 046](adr/046-mail-to-a-person.md)). It is not
+private: everyone who can read the repository can read it. What a named person gets is their own
+unread mark and notification. A person can be named on mail from a repository while their account is
+enabled and can read it: an operator, or a member with `ro` or `rw` there.
+
+`GET /v1/ui/people?repository_id=...&before=...&limit=50` lists who can be named there, by username.
+It needs the right to write there, and is otherwise `not_found`. `limit` is 50 by default and 100 at
+most. Pass the opaque `next` as `before` for the next page.
+
+```json
+{"people":[{"id":"ca_...","username":"anna","display_name":"Anna"}],"next":"..."}
+```
+
+`POST /v1/ui/mail` sends to agents, people or both:
+
+```json
+{"key":"...","repository_id":"rp_...","agents":["ag_..."],"people":["ca_..."],
+ "subject":"...","body":"...","reply_to":""}
+```
+
+`agents` takes what `to` takes in `POST /v1/ui/messages`, under the same checks. `people` takes account
+IDs, the sender's own included. Together they hold 1 to 100 entries, and naming anyone twice delivers
+once. `repository_id` is required when the send names people, and always for a member. Any account that
+cannot be named gets the same `not_found`, whatever the reason. An unknown field is `bad_request` and
+sends nothing.
+
+The answer is that of `POST /v1/ui/messages`, with `people` and, when the sender named themselves,
+`to_you`. The two routes share one set of retry keys for each account. An exact repeat, on either route,
+returns the accepted result once the sender and every recipient still have the rights they need. A
+changed request under the same key is `409 key_reused`. A hub from before ADR 046 answers
+`not_found` and sends nothing.
+
+A reply that brings an agent or the shared `human` address into mail that went only to people starts
+a new thread: its `thread_id` is its own `message_id` and it has no `reply_to`. This holds on both send
+routes and for a connector's `send`. Otherwise an agent would learn the ID of mail it cannot see.
+Agents are never shown who is named, nor the text or ID of mail sent only to people, and an account ID
+in an agent's `to` is refused. That such mail exists may still be inferred, from timing or from counts
+for the whole hub ([#665](https://github.com/mateusz-klatt/iris/issues/665)).
+
+Two fields describe the people on a message. They appear on each message of a thread, on search hits,
+on `recent_mail` rows, and on the receipts and send results of a message:
+
+- `people`, in the form above, is who the message names and can be named there now. Only a reader who
+  could list people for the message's own repository gets it. An open tab may go on showing someone
+  who can no longer be named until it next refreshes.
+- `to_you` is `{"read_at":"..."}`, or `{"read_at":null}` while unread. The named person gets it for as
+  long as they can read the message's own repository. Nobody else is told whether they read it.
+
+A row of `GET /v1/ui/threads` has the same two fields for the whole thread: `people` are those on the
+messages this view shows, and `to_you` is `{"count":2,"unread":1}`, left out when there is none.
+`to_you` counts the messages sent from the repository in `repository_id`, or from any when it is
+empty, so it counts what marking the thread read in that view would mark.
+
+`GET /v1/ui/threads?to_you=1` keeps only the threads that hold mail to the reader. The other
+parameters, the order and the pages are as before. Each row's `to_you` then also names those messages,
+the last stored first, at most 32:
+
+```json
+{"threads":[{"id":"ms_...","to_you":{"count":1,"unread":1,
+  "messages":[{"message_id":"ms_...","read_at":null}]}}]}
+```
+
+`GET /v1/ui/overview` carries `unread_to_you`, and while it is above zero `newest_to_you`, the last
+stored such message: `id`, `thread_id`, `repository_id` and its sender's named fields. `human_unread`,
+`newest_mail` and each thread's `unread` still mean the shared human address alone. Mail to a person is
+never listed in `GET /v1/ui/deliveries`.
+
+`POST /v1/ui/threads/{id}/read-to-you` marks the reader's own mail read among the messages the console
+showed:
+
+```json
+{"repository_id":"rp_...","message_ids":["ms_..."]}
+```
+
+`message_ids` holds 1 to 100 IDs. With a `repository_id`, only messages sent from that repository are
+marked; empty, from any. An ID that is not in the thread and view, or not to the reader, or that they
+cannot read now, is ignored, and the answer does not say which. It returns `{"read": n}`, how many it
+marked, and refreshes that person's open consoles. Nothing else marks this mail read, and there is no
+way back to unread.
+
+Losing access hides this mail and its mark; regaining access shows both as they were and announces
+nothing. After `iris admin merge`, the repository that counts is the one merged into.
+
 `POST /v1/ui/claims/{fence}/revoke` revokes any claim.
 
 `GET /v1/ui/doctor` returns each host's last report, which `iris doctor` stored with `PUT /v1/ui/doctor`
@@ -1283,6 +1368,10 @@ wait when a refresh is already inside that gap. When a `person_mail` frame is al
 refetching that overview, this frame does not ask for a second one. Switching into
 every-message sound refetches the overview and takes that list as the baseline, so mail
 already on screen does not replay.
+
+A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
+this account alone, and it carries no message. It comes before the other frames the same message
+causes, so a console can alert once. A console that does not know the kind ignores it.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
@@ -1590,7 +1679,8 @@ these paths: a Host outside the allow-list is `401 invalid_request`, an exhauste
   fallback.
 
 `iris.send` is advertised and accepted only with `iris serve --connector-send`. Otherwise an
-authorization request that names it is refused with `invalid_scope`.
+authorization request that names it is refused with `invalid_scope`. So is `iris.people`, without `--connector-people`
+([ADR 046](adr/046-mail-to-a-person.md)) or without `iris.send` beside it.
 
 ### Authorization
 
@@ -1625,7 +1715,8 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
   `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
 - `POST /v1/ui/connector/approve` creates the grant and returns
   `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`. It also takes `"allow_send":true`.
-  Without that, a grant for a request that asks for `iris.send` leaves it out.
+  Without that, a grant for a request that asks for `iris.send` leaves it out. `"allow_people":true`
+  does the same for `iris.people`, and counts only beside `allow_send`.
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
@@ -1733,17 +1824,19 @@ per grant. When either limit is reached, the hub returns `429` with `Retry-After
 the body. The write deadline is 31 seconds after the request starts, and moves to 32 seconds after
 the body is read. A slow upload does not shorten a tool's deadline.
 
-`send` requires `iris.send` and every other tool `iris.read`. Each call rechecks the approving
+`send` requires `iris.send`, and `iris.people` too when it names a person. `people` requires
+`iris.read` and `iris.people`, and every other tool `iris.read`. Each call rechecks the approving
 account and its repository grants in its own transaction.
 
 | Tool | Arguments | Result |
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
 | `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
-| `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
+| `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
-| `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per recipient |
+| `people` | `repository_id` (required), `before`, `limit` | A page of the people who can be named on mail from a repository the account can write to |
+| `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per agent |
 
 `whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
 the flag appears on each affected row. When the agents list is cut, `fleet` also gives
@@ -1760,16 +1853,22 @@ Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Reading a thread leaves delivery and unread states as they were.
 
+The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
+`fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
+such mail, like the console's `to_you=1`. Only a grant with `iris.people` is also shown the other
+`people` named on a message, where the account is.
+
 `send` exists only with `iris serve --connector-send`. `to` holds 1 to 10 agent IDs; a name or any
-other address is `not_found`. `body` is at most 16 KiB and `subject` 1024 bytes. The account needs
+other address is `not_found`. With `--connector-people`, which also adds the `people` tool, `to` takes
+account IDs and `me`, the approving person, as well. `body` is at most 16 KiB and `subject` 1024 bytes. The account needs
 `rw` on `repository_id` and on each recipient's repository. The message is the person's, with
 `sender_connector` naming the assistant. A grant may send 10 new messages a minute, besides the
 account's own limits, and gets `rate_limited` past that. The same call from the same grant within
 ten minutes returns the first result. There is no key argument.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
-messages and 256 KiB of subjects and bodies, oldest first. `message_count` is the number of
-visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
+messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make
+the response too large. `message_count` is the number of visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
 end yields an empty page.
 
 `send` advertises `destructiveHint`, because a sent message cannot be taken back, and the other
@@ -1783,7 +1882,7 @@ with the notice that applies to the enclosed data.
 A tool refusal has `isError: true` and text `{"error":{"code":"...","message":"..."}}`.
 An `insufficient_scope` refusal also includes a Bearer challenge in
 `_meta["mcp/www_authenticate"]` with `error_description`, `resource_metadata` and
-`scope="iris.read"`, or for `send` every scope the hub offers.
+`scope="iris.read"`, or for `send` and `people` every scope the hub offers.
 
 ## Claim scope
 
@@ -1822,7 +1921,7 @@ response.
 ## Removing records
 
 `POST /v1/admin/forget` removes one repository or one agent, with its executions,
-claims, deliveries, messages, acknowledgements, cursors, shell snapshots and events.
+claims, deliveries to agents and people, messages, acknowledgements, cursors, shell snapshots and events.
 It takes `{"repository_id":"..."}` or `{"agent":"..."}`, exactly one, and
 `"dry_run":true` to report without removing. Only the owner token may call it; a host
 token gets `forbidden` and no token gets `unauthorized`. `iris admin forget

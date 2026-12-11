@@ -30,18 +30,32 @@ const (
 	maxConnectorLocation = 8000
 )
 
-// connectorScopesSupported is what discovery offers. Without --connector-send it leaves out
-// iris.send, so an assistant that asks for everything it is offered does not ask for it.
+// connectorScopesSupported is what discovery offers. It leaves out what this hub does not let
+// connectors do: iris.send without --connector-send, iris.people without --connector-people.
 func (h *Hub) connectorScopesSupported() []string {
+	scopes := []string{store.ConnectorScopeRead}
 	if h.connectorSend {
-		return []string{store.ConnectorScopeRead, store.ConnectorScopeSend, store.ConnectorScopeOffline}
+		scopes = append(scopes, store.ConnectorScopeSend)
 	}
-	return []string{store.ConnectorScopeRead, store.ConnectorScopeOffline}
+	if h.connectorPeople {
+		scopes = append(scopes, store.ConnectorScopePeople)
+	}
+	return append(scopes, store.ConnectorScopeOffline)
 }
 
 // EnableConnectorSend lets a connector ask for iris.send and use the send tool (iris serve
 // --connector-send). Call it before EnableConnectors.
-func (h *Hub) EnableConnectorSend() { h.connectorSend = true }
+func (h *Hub) EnableConnectorSend() {
+	h.connectorSend = true
+	h.store.EnableConnectorSend()
+}
+
+// EnableConnectorPeople lets a connector that sends ask for iris.people and name people as
+// recipients (iris serve --connector-people, ADR 046). Call it before EnableConnectors.
+func (h *Hub) EnableConnectorPeople() {
+	h.connectorPeople = true
+	h.store.EnableConnectorPeople()
+}
 
 // EnableConnectors serves the connector's OAuth routes and consent API (iris serve --connectors).
 // Configure it after SetPublicURL and before serving.
@@ -282,6 +296,10 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 		refuse("invalid_scope", "this hub does not let connectors send")
 		return
 	}
+	if !h.connectorPeople && slices.Contains(strings.Split(scope, " "), store.ConnectorScopePeople) {
+		refuse("invalid_scope", "this hub does not let connectors write to people")
+		return
+	}
 	request, err := h.store.RequestConnectorAuthorization(r.Context(), issuer, store.ConnectorAuthorization{
 		ClientID: values.Get("client_id"), RedirectURI: redirect, CodeChallenge: values.Get("code_challenge"),
 		CodeChallengeMethod: values.Get("code_challenge_method"), State: values.Get("state"), Scope: scope, Resource: values.Get("resource"),
@@ -461,8 +479,9 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	var input struct {
-		Request   string `json:"request"`
-		AllowSend bool   `json:"allow_send"`
+		Request     string `json:"request"`
+		AllowSend   bool   `json:"allow_send"`
+		AllowPeople bool   `json:"allow_people"`
 	}
 	if !consoleDecode(w, r, &input) {
 		return
@@ -476,16 +495,22 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		writeJSON(w, consent)
 		return
 	}
-	// A request for iris.send asks; only the person's own tick for it, which the consent page
-	// sends as allow_send, grants it.
-	decide := h.store.ApproveConnectorRequestWithoutSend
-	if input.AllowSend {
-		decide = h.store.ApproveConnectorRequest
+	// A request for iris.send or iris.people asks; only the person's own tick for each, which the
+	// consent page sends as allow_send and allow_people, grants it.
+	var without []string
+	if !input.AllowSend {
+		without = append(without, store.ConnectorScopeSend)
 	}
+	if !input.AllowPeople {
+		without = append(without, store.ConnectorScopePeople)
+	}
+	var decision store.ConnectorRedirect
+	var err error
 	if action == "deny" {
-		decide = h.store.DenyConnectorRequest
+		decision, err = h.store.DenyConnectorRequest(r.Context(), h.connectorIssuer(), p, input.Request)
+	} else {
+		decision, err = h.store.ApproveConnectorRequestWithout(r.Context(), h.connectorIssuer(), p, input.Request, without)
 	}
-	decision, err := decide(r.Context(), h.connectorIssuer(), p, input.Request)
 	if err != nil {
 		writeError(w, err)
 		return

@@ -147,6 +147,9 @@ var connectorRetentionSchema string
 //go:embed migrations/041.sql
 var connectorSenderSchema string
 
+//go:embed migrations/042.sql
+var personDeliverySchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -192,7 +195,11 @@ type Store struct {
 	connectorAccessByDigest map[[32]byte]connectorAccessCandidate
 	connectorAccessByGrant  map[string][32]byte
 	connectorWriterMu       sync.Mutex
-	connectorWriters        map[string]int
+	// connectorSend is whether connectors may send at all. Set before serving.
+	connectorSend bool
+	// connectorPeople is whether connectors that may send may also name people (ADR 046).
+	connectorPeople  bool
+	connectorWriters map[string]int
 	// The connector clock (connectorNow) is the last connector time handed out, in
 	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted
 	// floor in ConnectorRequestExpiry.

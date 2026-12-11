@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Potrà",
     scopeRead: "Leggere la flotta, i thread e i messaggi che vedi",
     scopeSend: "Inviare messaggi a tuo nome dove puoi inviare",
+    scopePeople: "Inviare messaggi anche alle persone, non solo agli agenti",
+    peopleNote: "Questi messaggi non sono privati: può leggerli chiunque possa leggere il repository. L’assistente può anche vedere l’elenco delle persone che vi accedono.",
     scopeOffline: "Restare connesso fino a 90 giorni senza chiedertelo di nuovo",
     repositoriesTitle: "Repository che l’assistente può leggere",
     sendRepositoriesTitle: "Repository a cui l’assistente può inviare messaggi se spunti la casella",

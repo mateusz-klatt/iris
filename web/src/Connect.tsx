@@ -83,6 +83,7 @@ export default function Connect({ request, session, onDone }: { request: string;
   const [deciding, setDeciding] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
   const [allowSend, setAllowSend] = useState(false);
+  const [allowPeople, setAllowPeople] = useState(false);
   const [badCallback, setBadCallback] = useState(false);
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export default function Connect({ request, session, onDone }: { request: string;
     setDeciding(true);
     setDecisionFailed(false);
     try {
-      const callback = await decideConnectorRequest(request, approve, allowSend);
+      const callback = await decideConnectorRequest(request, approve, allowSend, allowSend && allowPeople);
       try {
         const target = new URL(callback);
         const registered = new URL(redirectURI);
@@ -142,13 +143,19 @@ export default function Connect({ request, session, onDone }: { request: string;
         <p className="iris-connect-who">{t("connect.request", { client: loaded.consent.client_name, account })}</p>
         <p className="iris-connect-who">{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
-        <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
+        <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
         {loaded.consent.scopes.includes("iris.send") ? <>
           <label className="iris-connect-send">
             <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
           </label>
           <RepositoryList title={t("connect.sendRepositoriesTitle")} repositories={loaded.repositories.filter((repository) => repository.console_access === "rw")} all={loaded.repositories} />
+        </> : null}
+        {loaded.consent.scopes.includes("iris.people") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> {t("connect.scopePeople")}
+          </label>
+          <p id="iris-connect-people-note">{t("connect.peopleNote")}</p>
         </> : null}
         {/* What the assistant gets. The account's own rw would look like leave to send. */}
         <RepositoryList title={t("connect.repositoriesTitle")} repositories={loaded.repositories} all={loaded.repositories} />
