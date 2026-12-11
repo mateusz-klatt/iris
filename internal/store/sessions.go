@@ -84,22 +84,25 @@ type Request struct {
 	Groups []ClaimGroup `json:"groups,omitempty"`
 	// Checkout is the checkout of an explicit claim's path on the grouped route, whose Paths it
 	// leaves out (ADR 033).
-	Checkout      *ClaimGroup `json:"checkout,omitempty"`
-	Claims        []ClaimSpec `json:"claims,omitempty"`
-	Kind          string      `json:"kind"`
-	Path          string      `json:"path"`
-	RepoWide      bool        `json:"repo_wide"`
-	TTLS          int64       `json:"ttl_s"`
-	Fence         int64       `json:"fence"`
-	All           bool        `json:"all"`
-	Token         string      `json:"token"`
-	To            []string    `json:"to"`
-	Subject       string      `json:"subject"`
-	Body          string      `json:"body"`
-	Attempt       int64       `json:"attempt"`
-	Handled       bool        `json:"handled"`
-	RepositoryID  string      `json:"repository_id"`
-	LastMessageID string      `json:"last_message_id,omitempty"`
+	Checkout *ClaimGroup `json:"checkout,omitempty"`
+	Claims   []ClaimSpec `json:"claims,omitempty"`
+	Kind     string      `json:"kind"`
+	Path     string      `json:"path"`
+	RepoWide bool        `json:"repo_wide"`
+	TTLS     int64       `json:"ttl_s"`
+	Fence    int64       `json:"fence"`
+	All      bool        `json:"all"`
+	Token    string      `json:"token"`
+	To       []string    `json:"to"`
+	// People are the accounts a console send names (ADR 046). Only the route that carries them
+	// sets it, so no other request can name a person, and no retry hash includes it.
+	People        []string `json:"-"`
+	Subject       string   `json:"subject"`
+	Body          string   `json:"body"`
+	Attempt       int64    `json:"attempt"`
+	Handled       bool     `json:"handled"`
+	RepositoryID  string   `json:"repository_id"`
+	LastMessageID string   `json:"last_message_id,omitempty"`
 	// ClaimAutoScope is read only by the owner policy operation.
 	ClaimAutoScope string `json:"claim_auto_scope,omitempty"`
 	FromRepository string `json:"from_repository_id,omitempty"`

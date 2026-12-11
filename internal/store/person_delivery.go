@@ -1,7 +1,11 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
+	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/mateusz-klatt/iris/internal/consoleauth"
 )
@@ -57,4 +61,97 @@ func (t *transaction) consolePeople(r Request) (map[string]any, error) {
 	}
 	out["people"] = people
 	return out, rows.Err()
+}
+
+const nameableInSQL = `SELECT EXISTS(SELECT 1 FROM (SELECT ?1 AS repository_id) m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `)`
+
+// unknownPerson refuses an account that does not exist, is disabled or cannot read the
+// repository in the same words, so a refusal confirms no account.
+func unknownPerson() error {
+	return fail("not_found", "a named person cannot receive mail from this repository")
+}
+
+// namedPeople resolves the people a message names, each once.
+func (t *transaction) namedPeople(repo string, accounts []string) ([]string, error) {
+	people := []string{}
+	seen := map[string]bool{}
+	for _, account := range accounts {
+		var nameable bool
+		if err := t.row(nameableInSQL, repo, account).Scan(&nameable); err != nil {
+			return nil, err
+		}
+		if !nameable {
+			return nil, unknownPerson()
+		}
+		if !seen[account] {
+			people = append(people, account)
+			seen[account] = true
+		}
+	}
+	return people, nil
+}
+
+const lostPeopleSQL = `SELECT EXISTS(SELECT 1 FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id
+ JOIN ConsoleAccount a ON a.id=pd.account_id WHERE pd.message_id=? AND NOT ` + nameableSQL + `)`
+
+// recheckPeople refuses to replay a send to someone who can no longer be named on it.
+func (t *transaction) recheckPeople(message string) error {
+	var lost bool
+	if err := t.row(lostPeopleSQL, message).Scan(&lost); err != nil {
+		return err
+	}
+	if lost {
+		return unknownPerson()
+	}
+	return nil
+}
+
+// peopleOnly is whether a message went to people and to no agent or shared address. A thread's
+// ID is its first message's, so a reply that brings in another kind of recipient must start a
+// thread of its own: otherwise an agent would learn the ID of a message it must not see.
+func (t *transaction) peopleOnly(message string) (bool, error) {
+	var only bool
+	err := t.row(`SELECT EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=?1) AND NOT EXISTS(SELECT 1 FROM Delivery WHERE message_id=?1)`, message).Scan(&only)
+	return only, err
+}
+
+// markedPeopleSQL is what the reading account ?1, of role ?2, may know about the people named
+// on the messages in the JSON array ?3: all of them where it could list them for the message's
+// own repository, and otherwise only itself.
+const markedPeopleSQL = `SELECT pd.message_id,a.id,a.username,a.display_name,pd.read_ms,
+ ?2='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw') AS lists
+ FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.message_id IN (SELECT value FROM json_each(?3)) AND (a.id=?1 OR lists) ORDER BY a.login_key`
+
+// hidesPeople is whether this reader is told nothing about named people. A connector needs
+// iris.people for that, which no grant holds yet, and a read without an account is nobody's.
+func (t *transaction) hidesPeople() bool { return t.console == nil || t.connector != nil }
+
+// markPeople adds to each message, by its ID, the people it names and the reader's own mark.
+// Other people's read marks are theirs, so they are not shown.
+func (t *transaction) markPeople(messages map[string]map[string]any) error {
+	if t.hidesPeople() || len(messages) == 0 {
+		return nil
+	}
+	ids, _ := json.Marshal(slices.Collect(maps.Keys(messages))) // strings always encode
+	rows, err := t.rows(markedPeopleSQL, t.console.ID, t.console.Role, string(ids))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var message, account, username, display string
+		var read sql.NullInt64
+		var lists bool
+		rows.Scan(&message, &account, &username, &display, &read, &lists)
+		out := messages[message]
+		if account == t.console.ID {
+			out["to_you"] = map[string]any{"read_at": timestamp(read)}
+		}
+		if lists {
+			people, _ := out["people"].([]map[string]any)
+			out["people"] = append(people, map[string]any{"id": account, "username": username, "display_name": display})
+		}
+	}
+	return rows.Err()
 }

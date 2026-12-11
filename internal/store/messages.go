@@ -77,7 +77,7 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		return nil, crossRefused()
 	}
 	message := id("ms_")
-	thread := message
+	thread, replyTo := message, r.ReplyTo
 	if r.ReplyTo != "" {
 		// A reply follows its thread across repositories, but only someone who wrote or
 		// received the message may reply to it. The operator oversees a repository, so it
@@ -92,8 +92,16 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		if err = t.row(`SELECT m.thread_id FROM Message m WHERE m.id=? AND `+eligible, args...).Scan(&thread); err != nil {
 			return nil, missing(err, "you can reply only to a message you sent or received")
 		}
+		// Every recipient here is an agent or the shared address.
+		private, err := t.peopleOnly(r.ReplyTo)
+		if err != nil {
+			return nil, err
+		}
+		if private {
+			thread, replyTo = message, ""
+		}
 	}
-	if _, err = t.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to) VALUES(?,?,?,?,?,?,?,NULLIF(?,''))", message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), e.Repo, thread, r.ReplyTo); err != nil {
+	if _, err = t.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to) VALUES(?,?,?,?,?,?,?,NULLIF(?,''))", message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), e.Repo, thread, replyTo); err != nil {
 		return nil, err
 	}
 	deliveries := []map[string]any{}

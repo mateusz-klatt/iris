@@ -17,6 +17,8 @@ type consoleMessageRequest struct {
 	Subject      string   `json:"subject"`
 	Body         string   `json:"body"`
 	ReplyTo      string   `json:"reply_to"`
+	// Left out when empty, so a send to agents alone keeps the hash it had before ADR 046.
+	People []string `json:"people,omitempty"`
 }
 
 type consoleDeliveryResult struct {
@@ -98,7 +100,7 @@ func (t *transaction) rememberConsoleOperation(account, key, operation string, r
 	res, err := t.exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,message_id,result_json,recipient_ids_json,created_ms)
  SELECT ?,?,?,m.repository_id,m.id,?,
  (SELECT json_group_array(recipient_agent_id) FROM (SELECT recipient_agent_id FROM Delivery WHERE message_id=m.id ORDER BY recipient_agent_id)),?
- FROM Message m WHERE m.id=? AND m.sender_account_id=? AND EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id)`, account, key, hash[:], string(raw), t.s.clock.Now().UnixMilli(), result.MessageID, account)
+ FROM Message m WHERE m.id=? AND m.sender_account_id=? AND (EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=m.id))`, account, key, hash[:], string(raw), t.s.clock.Now().UnixMilli(), result.MessageID, account)
 	if err != nil {
 		return err
 	}

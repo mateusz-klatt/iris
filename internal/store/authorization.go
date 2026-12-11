@@ -68,7 +68,7 @@ func (t *transaction) authorize(p Principal, operation string, r Request) error 
 func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string, r Request) error {
 	t.console = &a
 	switch operation {
-	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_events", "ui_messages", "ui_people", "ui_profile":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_events", "ui_mail", "ui_messages", "ui_people", "ui_profile":
 	case "ui_read", "ui_revoke", "ui_doctor_get", "ui_accounts", "ui_access", "ui_presence":
 		if a.Role != "operator" {
 			return fail("forbidden", "only console operators may do this")
@@ -78,7 +78,7 @@ func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string
 	}
 	// A read-only member has no send operation at all. Mixed-scope accounts
 	// still receive not_found for individual unwritable objects below.
-	if operation == "ui_messages" && a.Role == "member" {
+	if (operation == "ui_messages" || operation == "ui_mail") && a.Role == "member" {
 		var writable bool
 		if err := t.row("SELECT EXISTS(SELECT 1 FROM ConsoleRepositoryAccess WHERE account_id=? AND mode='rw')", a.ID).Scan(&writable); err != nil {
 			return err
@@ -89,7 +89,7 @@ func (t *transaction) authorizeConsoleAccount(a ConsoleAccount, operation string
 	}
 	// A send checks current accepted objects before consulting the supplied origin:
 	// an exact replay may still name a repository retired by a reviewed merge.
-	if r.RepositoryID != "" && operation != "ui_messages" {
+	if r.RepositoryID != "" && operation != "ui_messages" && operation != "ui_mail" {
 		return t.consoleReadRepository(r.RepositoryID)
 	}
 	return nil

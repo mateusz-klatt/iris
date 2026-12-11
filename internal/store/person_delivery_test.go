@@ -128,8 +128,9 @@ func TestPeopleStorageFailureIsNotAnEmptyList(t *testing.T) {
 	}
 }
 
-// everyStorageFault fails each storage step of invoke in turn. Each must surface as the fault.
-func everyStorageFault(t *testing.T, fault *storageFault, invoke func() error) {
+// everyStorageFault fails each storage step of invoke in turn. Each must surface as the fault,
+// and check, when given, runs after each.
+func everyStorageFault(t *testing.T, fault *storageFault, invoke func() error, check ...func()) {
 	t.Helper()
 	fault.discover, fault.trace = true, nil
 	if err := invoke(); !errors.Is(err, errStorageFault) {
@@ -143,6 +144,9 @@ func everyStorageFault(t *testing.T, fault *storageFault, invoke func() error) {
 		fault.at = 0
 		if !errors.Is(err, errStorageFault) {
 			t.Fatalf("storage step %d of %d: %v", i+1, steps, err)
+		}
+		for _, c := range check {
+			c()
 		}
 	}
 }

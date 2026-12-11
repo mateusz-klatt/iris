@@ -241,6 +241,8 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		} else {
 			writeJSON(w, map[string]any{"accounts": accounts})
 		}
+	case "POST /v1/ui/mail":
+		h.consoleMail(w, r, p)
 	case "POST /v1/ui/connector/request":
 		h.connectorConsent(w, r, p, "request")
 	case "POST /v1/ui/connector/approve":
@@ -408,6 +410,30 @@ func (h *Hub) consoleProfile(w http.ResponseWriter, r *http.Request, p store.Pri
 		writeError(w, err)
 	} else {
 		writeJSON(w, map[string]any{"account": account})
+	}
+}
+
+// consoleMail sends to agents and people (ADR 046). It is a route of its own, and refuses a
+// field it does not know: POST /v1/ui/messages ignores one, so on a hub from before this it
+// would send only the agents' half of a mixed message and report success.
+func (h *Hub) consoleMail(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	var input struct {
+		Key        string   `json:"key"`
+		Repository string   `json:"repository_id"`
+		Agents     []string `json:"agents"`
+		People     []string `json:"people"`
+		Subject    string   `json:"subject"`
+		Body       string   `json:"body"`
+		ReplyTo    string   `json:"reply_to"`
+	}
+	if !consoleDecode(w, r, &input) {
+		return
+	}
+	out, err := h.store.CallConsole(r.Context(), p, "ui_mail", store.Request{Key: input.Key, RepositoryID: input.Repository, To: input.Agents, People: input.People, Subject: input.Subject, Body: input.Body, ReplyTo: input.ReplyTo})
+	if err != nil {
+		writeError(w, err)
+	} else {
+		writeJSON(w, out)
 	}
 }
 func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.Principal) {
