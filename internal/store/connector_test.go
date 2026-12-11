@@ -1846,7 +1846,7 @@ func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
 	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
-PRAGMA user_version=39;`); err != nil {
+PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 		t.Fatal(err)
 	}
 	for elapsed, want := range map[time.Duration]int{0: 2, ConnectorAccessLifetime: 1, ConnectorRefreshLifetime: 0} {

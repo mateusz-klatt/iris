@@ -419,6 +419,7 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		"GET message-search": "ui_message_search",
 		"POST messages":      "ui_messages",
 		"GET doctor":         "ui_doctor_get",
+		"GET people":         "ui_people",
 	}[r.Method+" "+strings.Join(parts, "/")]
 	key := ""
 	fence := int64(0)

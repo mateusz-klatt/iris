@@ -10,6 +10,9 @@ import (
 // not run this. Migration 041 is newer, so it is undone first.
 var removeVisibleMailSchema = removeConnectorSenderSchema + removeVisibleMailOnly
 
+// The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The
+// historical-driver tests of other packages read it, and need that too.
+//
 //go:embed testdata/remove-visible-mail.sql
 var removeVisibleMailOnly string
 
@@ -17,3 +20,6 @@ var removeVisibleMailOnly string
 //
 //go:embed testdata/remove-connector-sender.sql
 var removeConnectorSenderSchema string
+
+// removePersonDeliverySchema undoes only the mail-to-a-person migration (ADR 046).
+const removePersonDeliverySchema = "DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"

@@ -147,6 +147,9 @@ var connectorRetentionSchema string
 //go:embed migrations/041.sql
 var connectorSenderSchema string
 
+//go:embed migrations/042.sql
+var personDeliverySchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
