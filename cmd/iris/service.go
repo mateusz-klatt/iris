@@ -106,6 +106,14 @@ func runService(args []string) int {
 		return 1
 	}
 	ctx := context.Background()
+	// Install and start use the listen address. Stop, status and uninstall name the
+	// service, so an old invalid address must not block them.
+	if install || args[0] == "start" {
+		if err := config.CheckListen(settings.Listen); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	if install {
 		if err := installUserServiceSettings(ctx, settings); err != nil {
 			fmt.Fprintln(os.Stderr, err)

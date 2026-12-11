@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -377,7 +378,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := NoRedirects(c.HTTP).Do(req)
+	res, err := Exchange(c.HTTP, req)
 	if err != nil {
 		return err
 	}
@@ -386,7 +387,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 	// that only ends exactly there.
 	slurp, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if err != nil {
-		return err
+		// Reading the body also parses a chunked answer's trailers, whose error quotes a
+		// malformed trailer line.
+		return RequestError(err)
 	}
 	if len(slurp) > responseLimit {
 		return fmt.Errorf("hub %s: %w", path, ErrResponseTooLarge)
@@ -407,7 +410,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 			}
 			return &Error{Code: e.Code, Message: e.Message, Details: e.Details, limit: limit, status: res.StatusCode}
 		}
-		return &StatusError{Path: path, Code: res.StatusCode, Status: res.Status}
+		return &StatusError{Path: path, Code: res.StatusCode, Status: StatusLine(res.StatusCode)}
 	}
 	if dest == nil || len(bytes.TrimSpace(slurp)) == 0 {
 		return nil
@@ -429,12 +432,21 @@ var ErrResponseTooLarge = errors.New("the hub's response is larger than the 1 Mi
 // hub error envelope: a 502 while the hub restarts, for example. It is typed so a hook can log
 // the status code alone.
 type StatusError struct {
-	Path   string
-	Code   int
+	Path string
+	Code int
+	// Status is StatusLine(Code), never the reason phrase that was received.
 	Status string
 }
 
 func (e *StatusError) Error() string { return "hub " + e.Path + ": " + e.Status }
+
+// StatusLine renders a status code with Go's own phrase for it, such as "502 Bad Gateway",
+// or the number alone for a code without one. A received reason phrase is never used:
+// net/http keeps it after a valid code even when it holds bytes that are not valid in
+// HTTP, so it can carry a URL with credentials that Sanitize would not separate.
+func StatusLine(code int) string {
+	return strings.TrimSpace(strconv.Itoa(code) + " " + http.StatusText(code))
+}
 
 // ErrNoExecution is a session answer that named no Execution.
 var ErrNoExecution = errors.New("hub returned no execution id")
@@ -443,28 +455,108 @@ var ErrNoExecution = errors.New("hub returned no execution id")
 var ErrNoAction = errors.New("hub returned no action")
 
 // ErrRedirect is a hub answer that tried to send the request elsewhere.
-var ErrRedirect = errors.New("the hub answered with a redirect, which Iris does not follow: set the hub URL to the final address")
+// Its text is fixed. An HTTP client error can wrap it with the original
+// request URL, so callers render ErrRedirect itself via RequestError.
+var ErrRedirect = errors.New("hub answered with a redirect; Iris does not follow redirects")
+
+// stopRedirects turns a 3xx into ErrRedirect before net/http reads Location.
+// A malformed Location is quoted by the client before CheckRedirect runs, so
+// the status is the boundary, not the header text.
+type stopRedirects struct{ base http.RoundTripper }
+
+func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := s.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < 300 || res.StatusCode >= 400 {
+		return res, nil
+	}
+	if res.Body != nil {
+		_ = res.Body.Close()
+	}
+	return nil, ErrRedirect
+}
 
 // NoRedirects returns a copy of hc, or of the default client, that refuses every
 // redirect. Every hub request carries the bearer token, and Go keeps that header
 // across a redirect to the same host, including one from https to http, so only
 // the first URL is ever validated (ValidateURL). The hub never redirects an API
-// call, so refusing all of them costs nothing.
+// call, so refusing all of them costs nothing. The refusal is in the transport,
+// so the client never reaches its redirect handling or parses a Location.
 func NoRedirects(hc *http.Client) *http.Client {
 	if hc == nil {
 		hc = defaultClient
 	}
 	refusing := *hc
-	refusing.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrRedirect }
+	base := refusing.Transport
+	if base == nil {
+		// A client with no transport of its own, such as http.DefaultClient, gets the hub
+		// transport, which keeps no connection alive (newTransport).
+		base = defaultClient.Transport
+	}
+	refusing.Transport = stopRedirects{base: base}
 	return &refusing
 }
 
+// RequestError renders a non-nil error from a client made by NoRedirects with
+// fixed text: ErrRedirect when it wraps the transport's refusal, and a
+// TransportError otherwise. The HTTP client's own text, which quotes the request
+// URL and any malformed status or header line, is never shown. The websocket
+// handshakes use it too, because they go through the same transport.
+func RequestError(err error) error {
+	if errors.Is(err, ErrRedirect) {
+		return ErrRedirect
+	}
+	return &TransportError{cause: err}
+}
+
+// TransportError is a request that got no usable HTTP response: the connection
+// failed or timed out, or the answer was not valid HTTP. Its text is fixed,
+// because net/http quotes a malformed status or header line in its error, and a
+// Location in that line can carry a user name and password. Unwrap keeps the
+// cause for errors.Is and errors.As; the cause's own text is never rendered here.
+type TransportError struct{ cause error }
+
+func (e *TransportError) Error() string {
+	var timeout interface{ Timeout() bool }
+	if errors.As(e.cause, &timeout) && timeout.Timeout() {
+		return "hub request timed out"
+	}
+	return "hub unreachable, or its answer was not valid HTTP"
+}
+
+func (e *TransportError) Unwrap() error { return e.cause }
+
+// Exchange sends req through a client that refuses redirects. Its errors are
+// ErrRedirect or a TransportError, both fixed text.
+func Exchange(hc *http.Client, req *http.Request) (*http.Response, error) {
+	res, err := NoRedirects(hc).Do(req)
+	if err != nil {
+		return nil, RequestError(err)
+	}
+	return res, nil
+}
+
 // ValidateURL accepts https, and http only for the literal hosts 127.0.0.1 and ::1.
-// localhost is refused: it is not literally loopback.
+// localhost is refused: it is not literally loopback. A user name or password in the
+// URL is refused. The error names that problem and at most the host: the input is not
+// quoted, because a parse failure would otherwise repeat the credentials.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("hub url: %w", err)
+		// The parse error quotes the input, including a bad escape in the userinfo.
+		return errors.New("hub url is not valid")
+	}
+	// https:user:password@host has no authority: the credentials sit in Opaque and User is nil.
+	if u.Opaque != "" {
+		return errors.New("hub url is not valid")
+	}
+	if u.User != nil {
+		if host := u.Hostname(); host != "" {
+			return fmt.Errorf("hub url must not contain credentials (host %s)", host)
+		}
+		return errors.New("hub url must not contain credentials")
 	}
 	switch u.Scheme {
 	case "https":

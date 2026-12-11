@@ -1,9 +1,11 @@
 package wake
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -257,10 +259,73 @@ func TestHubSourceNeverFollowsRedirectsOrLeaksAuthentication(t *testing.T) {
 	_, bindErr := source.HookSeen(t.Context(), hubAdapterTarget())
 	_, readErr := source.Attention(t.Context(), hubAdapterTarget(), 0, "")
 	_, dialErr := source.Connect(t.Context(), hubAdapterTarget(), 0, "")
-	if !errors.Is(bindErr, hubclient.ErrRedirect) || !errors.Is(readErr, hubclient.ErrRedirect) || !errors.Is(dialErr, hubclient.ErrRedirect) || destination.Load() != 0 {
+	if bindErr == nil || bindErr.Error() != hubclient.ErrRedirect.Error() || readErr == nil || readErr.Error() != hubclient.ErrRedirect.Error() || dialErr == nil || dialErr.Error() != hubclient.ErrRedirect.Error() || destination.Load() != 0 {
 		t.Fatalf("redirect refusal = %v, %v, %v; destination requests %d", bindErr, readErr, dialErr, destination.Load())
 	}
 }
+
+// A redirect, with a credential or a malformed Location, is the fixed redirect
+// error, and a dial failure is fixed transport text that keeps its cause.
+func TestWakeDialShowsOnlyFixedErrors(t *testing.T) {
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer target.Close()
+	cred, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.User = url.UserPassword("u", "s3cret")
+	for _, loc := range []string{cred.String(), "/%zz"} {
+		reached.Store(0)
+		source := hubAdapterSource(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusFound)
+		}))
+		_, err = source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+		if err == nil || err.Error() != hubclient.ErrRedirect.Error() || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "%zz") || reached.Load() != 0 {
+			t.Fatalf("location %q hits %d: %v", loc, reached.Load(), err)
+		}
+	}
+	cause := errors.New("dial tcp: user@gateway via https://hub.example: i/o timeout")
+	source := hubSource{client: &hubclient.Client{
+		Config: hubAdapterConfig{url: "http://127.0.0.1:9", token: hubAdapterToken},
+		HTTP:   &http.Client{Transport: wakeTrip{err: cause}},
+	}}
+	_, err = source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+	if errors.Is(err, hubclient.ErrRedirect) || !errors.Is(err, cause) || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("dial error was not fixed text that keeps its cause: %v", err)
+	}
+}
+
+// The handshake goes through net/http, which quotes a header line with a
+// forbidden byte before the redirect is stopped. The wake stream shows only
+// fixed text.
+func TestWakeDialDoesNotQuoteAnInvalidHeaderLine(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// Reading the whole request first means closing sends no reset.
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = conn.Write([]byte("HTTP/1.1 302 Found\r\nLocation: http://user:s3cret@elsewhere.example/\x01\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	source := hubSource{client: &hubclient.Client{Config: hubAdapterConfig{url: "http://" + ln.Addr().String(), token: hubAdapterToken}}}
+	conn, err := source.Connect(t.Context(), hubAdapterTarget(), 0, "")
+	if conn != nil || err == nil || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("%v", err)
+	}
+}
+
+type wakeTrip struct{ err error }
+
+func (w wakeTrip) RoundTrip(*http.Request) (*http.Response, error) { return nil, w.err }
 
 func TestHubSourceReadRejectsMalformedAndOversizedFrames(t *testing.T) {
 	for name, body := range map[string]string{

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -33,11 +35,74 @@ func Default() (Config, error) {
 	dir = filepath.Join(dir, "iris")
 	return Config{Listen: "127.0.0.1:7878", Database: filepath.Join(dir, "hub.db"), TokenFile: filepath.Join(dir, "hub.token")}, nil
 }
-func (c Config) Validate() error {
-	host, _, err := net.SplitHostPort(c.Listen)
+
+// ErrListen is the only text a refused listen address produces. It does not quote
+// the value: a hub URL pasted as the address, perhaps by an older install, can carry
+// a user name and password.
+var ErrListen = errors.New("listen address must be host:port")
+
+// CheckListen accepts host:port and nothing else. The host is empty (every
+// address), a hostname or IPv4 address, or a bracketed IP address. net.Listen
+// accepts a bracketed IPv4 address such as [127.0.0.1], so it is kept. Hostname
+// labels may contain ASCII letters, digits, underscores and hyphens, so container
+// service names such as iris_hub work. A zone may also contain dots. The port is
+// decimal, 0 to 65535, or empty, which like 0 asks the system for a free port,
+// or a service name such as http-alt, which net.Listen looks up in the local
+// services database, ignoring case: ASCII letters, digits and hyphens, with at
+// least one letter. Refusals use a fixed error before lookup or bind.
+func CheckListen(listen string) error {
+	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
+		return ErrListen
+	}
+	if port == "" {
+		port = "0"
+	}
+	_, decimal := strconv.ParseUint(port, 10, 16)
+	named := strings.Trim(port, serviceChars) == "" && strings.ContainsAny(port, letters)
+	if decimal != nil && !named || !listenHost(host, strings.HasPrefix(listen, "[")) {
+		return ErrListen
+	}
+	return nil
+}
+
+const (
+	letters      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	serviceChars = letters + digits + "-"
+	digits       = "0123456789"
+	nameChars    = letters + digits + "-_"
+	zoneChars    = nameChars + "."
+)
+
+func listenHost(host string, bracketed bool) bool {
+	if bracketed {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && (addr.Is4() || addr.Is6() && strings.Trim(addr.Zone(), zoneChars) == "")
+	}
+	if host == "" {
+		return true
+	}
+	if strings.Trim(host, digits+".") == "" {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is4()
+	}
+	name := strings.TrimSuffix(host, ".")
+	if len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.Trim(label, nameChars) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (c Config) Validate() error {
+	if err := CheckListen(c.Listen); err != nil {
 		return err
 	}
+	host, _, _ := net.SplitHostPort(c.Listen)
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("both TLS certificate and key are required")
 	}

@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -78,7 +81,7 @@ func Host(_, _ string, argv []string) Manager {
 	return autostartManager{
 		value:   registryValue{runKey, "Iris"},
 		command: strings.Join(parts, " "),
-		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), url: "http://" + listen + "/v1/status"},
+		process: detachedHub{argv: argv, dir: filepath.Dir(db), stem: hubStem(db), addr: probeAddress(listen)},
 		legacy:  scheduledTask{ExecRunner{}},
 	}
 }
@@ -94,9 +97,11 @@ func hubStem(db string) string {
 	return base + ".hub"
 }
 
+// detachedHub is a hub this user started. addr is the host:port the readiness probe
+// asks, or empty when the saved listen address may not be probed.
 type detachedHub struct {
-	argv           []string
-	dir, stem, url string
+	argv            []string
+	dir, stem, addr string
 }
 type processIdentity struct {
 	PID     uint32
@@ -131,14 +136,68 @@ func (p detachedHub) record(process *os.Process, created func(*os.Process) (uint
 	}
 	return err
 }
+
+// readinessNotProbed is the only text status shows when the listen address cannot
+// be probed: it is not valid, or it names no fixed host and port. It does not
+// include that address, which may carry credentials.
+const readinessNotProbed = "the saved listen address is not a valid fixed host and port; readiness not probed"
+
+// probeTransport keeps no connection alive, so no idle connection is left for Go
+// to read in the background and log what arrives on it. A test replaces it to
+// observe whether a request is made.
+var probeTransport http.RoundTripper = &http.Transport{DisableKeepAlives: true}
+
+// readinessClient does not follow redirects. A Location can carry credentials,
+// and the probe only needs the status of the first response.
+func readinessClient() *http.Client {
+	return &http.Client{
+		Transport: probeTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// probeAddress is the saved listen address, rebuilt from its host and decimal
+// port, when config.CheckListen accepts it and it names both a host and a
+// non-zero decimal port. It is empty otherwise: a service name is not looked up,
+// and an empty or zero port asks for a free port, which the probe cannot know.
+// The transport would send a request for an empty port to port 80, where another
+// server could pass for Iris. Rebuilding drops
+// the brackets around an IPv4 literal and leading zeros in the port. The probe
+// URL is built from the result as a struct, never parsed from text, so it has no
+// userinfo, query or other path, and an older install's credential-bearing
+// --listen is never sent anywhere.
+func probeAddress(listen string) string {
+	if config.CheckListen(listen) != nil {
+		return ""
+	}
+	host, port, _ := net.SplitHostPort(listen)
+	// A failed parse can still return a number: 65535 for an out-of-range port
+	// such as "65536http", which is a service name, not a port.
+	n, err := strconv.ParseUint(port, 10, 16)
+	if host == "" || err != nil || n == 0 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.FormatUint(n, 10))
+}
+
+func (p detachedHub) ReadinessNote() string {
+	if p.addr != "" {
+		return ""
+	}
+	return readinessNotProbed
+}
+
 func (p detachedHub) Responds(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
-	if err != nil {
+	if p.addr == "" {
 		return false
 	}
-	res, err := http.DefaultClient.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	u := &url.URL{Scheme: "http", Host: p.addr, Path: "/v1/status"}
+	req := (&http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: make(http.Header)}).WithContext(ctx)
+	res, err := readinessClient().Do(req)
 	if err != nil {
 		return false
 	}

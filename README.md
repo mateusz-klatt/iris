@@ -103,7 +103,9 @@ iris setup
 iris doctor
 ```
 
-Setup shows the hub and client configuration before writing it. To join an existing hub,
+Setup shows the hub and client configuration before writing it. A hub URL must not
+include a user name or password: Iris refuses one and does not print, store or send it.
+To join an existing hub,
 follow [Joining a hub](docs/join-hub.md) for the token location and platform-specific steps.
 `make build` rebuilds the console before compiling the binary. Generated console files
 are ignored, so building a clean checkout leaves its source state clean without cleanup.

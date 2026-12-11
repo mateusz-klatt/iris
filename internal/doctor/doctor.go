@@ -311,7 +311,7 @@ func (r Result) ExitCode() int {
 func (r Result) Format() string {
 	var b strings.Builder
 	if r.HubURL != "" {
-		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", r.HubURL, r.HubSource)
+		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
 	}
 	state := "unreachable"
 	if r.HubUp {
@@ -407,7 +407,7 @@ func (r Result) Format() string {
 	} else if r.StoreError != "" {
 		fmt.Fprintf(&b, "stored: no (%s)\n", r.StoreError)
 	}
-	return b.String()
+	return hubclient.Sanitize(b.String())
 }
 
 func checkClient(ctx context.Context, opt Options, c integrate.Client) (row ClientReport) {
@@ -966,9 +966,11 @@ type hubProbe struct {
 // doctor attaches one: the scope probe, the stored report, last-hook times
 // and the case warning. The target must pass
 // hubclient.ValidateURL first, the same rule as the probe (https, or http only
-// for the literal hosts 127.0.0.1 and ::1). Anything else is refused before
+// for the literal hosts 127.0.0.1 and ::1, and never a URL that carries
+// credentials). Anything else is refused before
 // the header is set and before the client runs. The check cannot see a
-// redirect a transport might apply later; NoRedirects refuses every redirect.
+// redirect a transport might apply later; Exchange refuses every redirect
+// and returns an error that does not include the Location.
 // It cannot catch a bearer attached anywhere else, and a refusal does not
 // recall a token that has already left the machine.
 func hubRequest(ctx context.Context, method, target, token string, body io.Reader, hc *http.Client) (*http.Response, error) {
@@ -988,7 +990,7 @@ func hubRequest(ctx context.Context, method, target, token string, body io.Reade
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// The token must not follow a redirect to another scheme, host or port.
-	return hubclient.NoRedirects(hc).Do(req)
+	return hubclient.Exchange(hc, req)
 }
 
 func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc *http.Client) hubProbe {
@@ -999,6 +1001,10 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 	}
 	root := strings.TrimRight(base, "/")
 	res, err := hubRequest(ctx, http.MethodGet, root+"/v1/status", "", nil, hc)
+	if errors.Is(err, hubclient.ErrRedirect) {
+		probe.detail = err.Error()
+		return probe
+	}
 	if err != nil {
 		probe.detail = "hub unreachable"
 		return probe
@@ -1118,10 +1124,11 @@ func putReport(ctx context.Context, base, token string, report Report, hc *http.
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, res.Body)
 	if res.StatusCode == http.StatusBadRequest {
-		return fmt.Errorf("PUT /v1/ui/doctor: %s: %w", res.Status, errReportRefused)
+		return fmt.Errorf("PUT /v1/ui/doctor: %s: %w", hubclient.StatusLine(res.StatusCode), errReportRefused)
 	}
+	// The status is rendered from its code: a received reason phrase can carry a credential.
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("PUT /v1/ui/doctor: %s", res.Status)
+		return fmt.Errorf("PUT /v1/ui/doctor: %s", hubclient.StatusLine(res.StatusCode))
 	}
 	return nil
 }

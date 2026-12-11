@@ -49,9 +49,6 @@ func TestStatusNamesEachFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`not json`))
 	}))
 	defer broken.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
 	cases := []struct {
 		name       string
 		cfg        statusConfig
@@ -61,7 +58,7 @@ func TestStatusNamesEachFailure(t *testing.T) {
 		{"unreadable config", statusConfig{url: broken.URL, err: errors.New("read client.json: bad")}, "config", "client.json"},
 		{"no hub URL", statusConfig{token: "t"}, "config", "no hub URL"},
 		{"cleartext remote hub", statusConfig{url: "http://hub.example", token: "t"}, "config", "refusing cleartext"},
-		{"hub not listening", statusConfig{url: deadURL, token: "t"}, "unreachable", "/v1/status"},
+		{"credentials and no token", statusConfig{url: "https://user:s3cret@hub.example/"}, "config", "must not contain credentials"},
 		{"hub error", statusConfig{url: broken.URL, token: "envelope"}, "hub_error", "database is locked"},
 		{"not JSON", statusConfig{url: broken.URL, token: "t"}, "hub_error", "invalid character"},
 	}
@@ -75,21 +72,86 @@ func TestStatusNamesEachFailure(t *testing.T) {
 	}
 }
 
-// Credentials written into the hub URL appear neither in the report's hub nor in an error
-// message that quotes the URL.
+// Credentials written into the hub URL are refused before a request. They appear neither in the
+// report's hub nor in the error, which names the problem and the host.
 func TestStatusNeverShowsCredentialsInTheHubURL(t *testing.T) {
-	dead := httptest.NewServer(http.NotFoundHandler())
-	host := strings.TrimPrefix(dead.URL, "http://")
-	dead.Close()
-	got := Status(context.Background(), statusConfig{url: "http://user:secret@" + host + "/", token: "t"})
-	if got.Hub != "http://"+host+"/" || got.Error == nil || got.Error.Code != "unreachable" {
-		t.Fatalf("%+v %+v", got, got.Error)
+	const secretURL = "https://user:s3cret@hub.example/"
+	var requested []string
+	got := Status(context.Background(), statusConfig{url: secretURL, token: "t"})
+	if got.Hub != "https://hub.example/" || got.Error == nil || got.Error.Code != "config" {
+		t.Fatalf("hub %q code %v", got.Hub, got.Error)
 	}
-	if strings.Contains(got.Error.Message, "secret") || strings.Contains(got.Error.Message, "user") || !strings.Contains(got.Error.Message, host) {
-		t.Fatalf("message: %s", got.Error.Message)
+	if strings.Contains(got.Error.Message, "s3cret") || strings.Contains(got.Error.Message, "user:") || !strings.Contains(got.Error.Message, "hub.example") {
+		t.Fatalf("message leaked or omitted the host")
 	}
-	if redact("://bad") != "://bad" {
-		t.Fatal("an unparsable URL was changed")
+	const broken = "https://us%zzer:p@ss w0rd@hub.example/"
+	hidden := Status(context.Background(), statusConfig{url: broken, token: "t"})
+	if hidden.Hub != unparsedHubURL || hidden.Error == nil || hidden.Error.Code != "config" || hidden.Error.Message != "hub url is not valid" || secretFragment(hidden.Hub) || secretFragment(hidden.Error.Message) {
+		t.Fatalf("unparseable hub leaked: %+v", hidden)
+	}
+	tokenless := Status(context.Background(), statusConfig{url: "https://user:s3cret@hub.example/"})
+	if tokenless.Error == nil || tokenless.Error.Code != "config" || secretFragment(tokenless.Error.Message) || secretFragment(tokenless.Hub) {
+		t.Fatalf("tokenless credential url was not a config failure: %+v", tokenless)
+	}
+	err := (&Client{Config: statusConfig{url: secretURL, token: "t"}, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		return nil, errors.New("sent")
+	})}}).Do(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") || len(requested) != 0 {
+		t.Fatalf("request %v error leaked", requested)
+	}
+}
+
+// A hub error body is a diagnostic. Userinfo in it is removed before either
+// status rendering. A dial error is a transport failure shown as fixed text,
+// whatever its own text says.
+func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"see (https://u:s3cret@x/)."}}`))
+	}))
+	defer srv.Close()
+	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
+	if got.Error == nil || got.Error.Code != "hub_error" || secretFragment(got.Error.Message) || !strings.Contains(got.Error.Message, "see (https://x/).") {
+		t.Fatalf("%+v", got.Error)
+	}
+	opaque := Sanitize("see https:u:s3cret@host")
+	if secretFragment(opaque) || !strings.Contains(opaque, unparsedHubURL) {
+		t.Fatal(opaque)
+	}
+	const cause = "dial tcp: user@gateway via https://hub.example: i/o timeout"
+	dialed := statusReport(context.Background(), statusConfig{url: "http://127.0.0.1:9", token: "t"}, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New(cause)
+	})})
+	if dialed.Error == nil || dialed.Error.Code != "unreachable" || dialed.Error.Message != "hub unreachable, or its answer was not valid HTTP" {
+		t.Fatalf("%+v", dialed.Error)
+	}
+	if Sanitize(".") != "." {
+		t.Fatal(Sanitize("."))
+	}
+}
+
+// Decoration around a URL is split off by offsets. A token of a million opening
+// brackets and as many closing ones is a few megabytes, which a quadratic split
+// would copy about a million times; the linear one finishes well inside a second
+// even under the race detector.
+func TestTrimURLDecorIsLinear(t *testing.T) {
+	const n = 1 << 20
+	token := strings.Repeat("(", n) + "https://u:s3cret@x/" + strings.Repeat(")", n)
+	start := time.Now()
+	prefix, core, suffix := trimURLDecor(token)
+	if len(prefix) != n || core != "https://u:s3cret@x/" || len(suffix) != n {
+		t.Fatalf("split %d, %q, %d", len(prefix), core, len(suffix))
+	}
+	got := Sanitize("see " + token)
+	if secretFragment(got) || got != "see "+strings.Repeat("(", n)+"https://x/"+strings.Repeat(")", n) {
+		t.Fatal("the decorated URL kept its userinfo or lost its decoration")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("trimming took %v", elapsed)
+	}
+	if p, c, s := trimURLDecor("(["); p != "([" || c != "" || s != "" {
+		t.Fatalf("%q %q %q", p, c, s)
 	}
 }
 
@@ -103,7 +165,7 @@ func TestStatusGivesUpOnASilentHub(t *testing.T) {
 	StatusTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { StatusTimeout = old })
 	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
-	if got.Error == nil || got.Error.Code != "unreachable" || !strings.Contains(got.Error.Message, "deadline exceeded") {
+	if got.Error == nil || got.Error.Code != "unreachable" || got.Error.Message != "hub request timed out" {
 		t.Fatalf("%+v", got.Error)
 	}
 }

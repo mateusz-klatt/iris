@@ -28,6 +28,45 @@ func TestValidateURL(t *testing.T) {
 	}
 }
 
+// A hub URL that carries credentials is refused. The error names the problem and at most the
+// host, including when the URL does not parse.
+func TestValidateURLRejectsCredentials(t *testing.T) {
+	withHost := ValidateURL("https://user:s3cret@hub.example/")
+	if withHost == nil || withHost.Error() != "hub url must not contain credentials (host hub.example)" {
+		t.Fatal("credentials with a host were accepted or the error quoted them")
+	}
+	if err := ValidateURL("http://user:s3cret@127.0.0.1:7878/"); err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
+		t.Fatal("loopback http did not refuse credentials")
+	}
+	if err := ValidateURL("https://user:s3cret@"); err == nil || err.Error() != "hub url must not contain credentials" {
+		t.Fatal("credentials without a host were accepted or the error quoted them")
+	}
+	broken := "https://us%zzer:p@ss w0rd@hub.example/"
+	err := ValidateURL(broken)
+	if err == nil || err.Error() != "hub url is not valid" || secretFragment(err.Error()) {
+		t.Fatal("a malformed hub url echoed its credentials")
+	}
+	if got := RedactURL(broken); got != unparsedHubURL || secretFragment(got) {
+		t.Fatal("redaction left credentials in an unparsable hub url")
+	}
+	opaque := "https:u:s3cret@host"
+	if err := ValidateURL(opaque); err == nil || err.Error() != "hub url is not valid" || secretFragment(err.Error()) {
+		t.Fatal("an opaque hub url was accepted or quoted")
+	}
+	if got := RedactURL(opaque); got != unparsedHubURL || secretFragment(got) {
+		t.Fatalf("opaque url displayed as %q", got)
+	}
+}
+
+func secretFragment(text string) bool {
+	for _, frag := range []string{"s3cret", "user:", "us%zz", "p@ss", "w0rd", "zzer"} {
+		if strings.Contains(text, frag) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestEnvConfig(t *testing.T) {
 	cfg := EnvConfig{Getenv: func(k string) string {
 		switch k {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,8 +51,8 @@ func capture(t *testing.T, fn func()) (stdout, stderr string) {
 }
 
 func TestMainReportsTheVersionAndRejectsAnUnknownCommand(t *testing.T) {
-	origExit, origArgs := exitProcess, os.Args
-	t.Cleanup(func() { exitProcess = origExit; os.Args = origArgs })
+	origExit, origArgs, origLog := exitProcess, os.Args, log.Writer()
+	t.Cleanup(func() { exitProcess = origExit; os.Args = origArgs; log.SetOutput(origLog) })
 	exitProcess = func(code int) {
 		if code != 0 {
 			t.Errorf("exit %d", code)
@@ -69,6 +70,10 @@ func TestMainReportsTheVersionAndRejectsAnUnknownCommand(t *testing.T) {
 	})
 	if strings.TrimSpace(out) != buildinfo.String() {
 		t.Fatal(out)
+	}
+	// main filters what net/http logs about unsolicited bytes before any command runs.
+	if filter, ok := log.Writer().(hubclient.IdleLogFilter); !ok || filter.W != origLog {
+		t.Fatalf("log output %T", log.Writer())
 	}
 
 	_, errText := capture(t, func() {

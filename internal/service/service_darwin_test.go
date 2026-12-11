@@ -54,7 +54,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 		t.Fatalf("%s %v", body, err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail == "" {
+	if err != nil || !st.Installed || !st.Active || st.Detail != "state = running\npid = 23019" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if err := m.Start(ctx); err != nil {
@@ -197,8 +197,117 @@ func TestLaunchdStatusReadsTheJobStateNotTheLoad(t *testing.T) {
 	m := launchManager(t.TempDir(), &launchRun{print: printCrashed})
 	writePlist(t, m)
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || st.Active || !strings.Contains(st.Detail, "last exit code = 1") {
+	if err != nil || !st.Installed || st.Active || st.Detail != "state = spawn scheduled\nruns = 2\nlast exit code = 1" {
 		t.Fatalf("a hub that keeps exiting is not active: %+v %v", st, err)
+	}
+}
+
+// A legacy multiline --listen argument can imitate top-level job fields. Its raw lines are
+// not indented as arguments, so every field after the arguments block is of unknown origin:
+// status keeps only the state, which launchctl prints before any argument.
+func TestLaunchdStatusShowsOnlyTheJobState(t *testing.T) {
+	const out = `gui/501/iris = {
+	active count = 1
+	type = LaunchAgent
+	state = running
+	program = /opt/iris
+	arguments = {
+		/opt/iris
+		serve
+		--listen
+		user:s3cret@127.0.0.1:7878
+	state = running s3cret
+	pid = 42 s3cret
+	runs = 3 s3cret
+	last exit code = -1 s3cret
+	}
+	pid = 023019
+	runs = 3
+	last exit code = -1
+	endpoints = {
+		state = active
+	}
+}`
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || !st.Active || st.Detail != "state = running" {
+		t.Fatal("status did not render only recognized states and parsed numbers")
+	}
+}
+
+// A stopped hub whose legacy multiline argument carries a running state line, printed inside
+// the arguments block with the indentation of a job field, is still reported as stopped.
+func TestLaunchdStatusIgnoresAStateInsideTheArguments(t *testing.T) {
+	const out = `gui/501/iris = {
+	active count = 0
+	type = LaunchAgent
+	state = not running
+	program = /opt/iris
+	arguments = {
+		/opt/iris
+		serve
+		--listen
+		127.0.0.1:7878
+	state = running
+	pid = 42
+	}
+	runs = 1
+	last exit code = 0
+}`
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || st.Active {
+		t.Fatalf("a stopped hub was reported as running: %+v %v", st, err)
+	}
+	if st.Detail != "state = not running" {
+		t.Fatalf("%q", st.Detail)
+	}
+}
+
+// Only the fields before the first nested block count. Whatever follows the arguments block,
+// launchd's own pid, runs and last exit code included, may come from a multiline argument, so
+// none of it is shown. Each case is the summary and whether the hub is running.
+func TestLaunchdSummaryTrustsOnlyTheStructure(t *testing.T) {
+	const head = "gui/501/iris = {\n\ttype = LaunchAgent\n\tstate = not running\n\n\tprogram = /opt/iris\n\targuments = {\n\t\t/opt/iris\n\t\tserve\n"
+	for _, tc := range []struct {
+		name, out, want string
+		running         bool
+	}{
+		{"numbers after the arguments", head + "\t}\n\n\truns = 4\n\tlast exit code = 0\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n", "state = not running", false},
+		// The argument "user:s3cret@x\n\t}\n\tpid = 42\n\truns = 9" closes the block early.
+		{"an early closer in an argument", head + "\t\tuser:s3cret@x\n\t}\n\tpid = 42\n\truns = 9\n\t}\n\truns = 4\n}", "state = not running", false},
+		// The argument "x\n\t}\n\tpid = 42\n\tstate = running\n\tother = {" also opens a block
+		// that launchd's own closer ends, so the structure balances.
+		{"a balanced replacement block", head + "\t\tx\n\t}\n\tpid = 42\n\tstate = running\n\tother = {\n\t}\n\truns = 4\n}", "state = not running", false},
+		{"numbers before the first block", "gui/501/iris = {\n\tstate = running\n\tpid = 23019\n\truns = 4\n\tlast exit code = (never exited)\n\tendpoints = {\n\t}\n}", "state = running\npid = 23019\nruns = 4", true},
+		{"a repeated key", "gui/501/iris = {\n\tstate = running\n\tpid = 7\n\tpid = 8\n\truns = 4\n}", "state = running\nruns = 4", true},
+		{"a state after a nested block", "gui/501/iris = {\n\targuments = {\n\t\t/opt/iris\n\t}\n\tstate = running\n\tpid = 7\n}", "", false},
+		{"a line that is not a field", "gui/501/iris = {\n\tstate = running\n\tuser:s3cret@x\n\tpid = 7\n}", "state = running", true},
+		{"an unindented field", "gui/501/iris = {\n\tstate = running\npid = 7\n}", "state = running", true},
+		{"a doubly indented field", "gui/501/iris = {\n\tstate = running\n\t\tpid = 7\n}", "state = running", true},
+		{"no job block", "\tstate = running\n\tpid = 42", "", false},
+		{"no output", "", "", false},
+	} {
+		fields := jobFields(tc.out)
+		if got := jobSummary(fields); got != tc.want || (fields["state"] == "running") != tc.running {
+			t.Errorf("%s: %q, running %v", tc.name, got, fields["state"] == "running")
+		}
+	}
+}
+
+// launchd may add states Iris does not know. The summary says so without copying the word.
+func TestLaunchdStatusRendersAnUnknownStateAsOther(t *testing.T) {
+	const out = "gui/501/iris = {\n\tstate = exiting s3cret\n\tpid = 7\n}"
+	m := launchManager(t.TempDir(), &launchRun{print: out})
+	writePlist(t, m)
+	st, err := m.Status(context.Background())
+	if err != nil || !st.Installed || st.Active || st.Detail != "state = other\npid = 7" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if strings.Contains(st.Detail, "s3cret") || strings.Contains(st.Detail, "exiting") {
+		t.Fatal("the state text was copied")
 	}
 }
 
