@@ -541,7 +541,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		return nil, fail("bad_request", "invalid thread sort")
 	}
 	// FTS5's BM25 uses corpus-wide statistics, even when SQL filters its results.
-	canRank := t.console == nil || t.console.Role == "operator"
+	canRank := t.seesAllMail()
 	if !canRank {
 		r.Sort = "newest"
 	}
@@ -554,6 +554,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	humanScope, humanArgs := t.repositoryVisibleSQL("a.repository_id")
 	match := literalMatch(r.Q)
+	var search textSearch
 	limit := boundedLimit(r.Limit, 50, 100)
 	var out []map[string]any
 	var nextCursor string
@@ -566,10 +567,21 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	} else {
 		q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM Message m WHERE ` + visible
 		args := append([]any{}, visibleArgs...)
-		if match != "" {
+		if match != "" && canRank {
 			search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
 			q += " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
 			args = append(append(args, match), searchArgs...)
+		} else if match != "" {
+			var err error
+			if search, err = newTextSearch(r.Q); err != nil {
+				return nil, err
+			}
+			threads, err := t.threadsMatching(search, r.RepositoryID)
+			if err != nil {
+				return nil, err
+			}
+			q += " AND m.thread_id IN (SELECT value FROM json_each(?))"
+			args = append(args, threads)
 		}
 		if r.Agent != "" {
 			participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
@@ -710,7 +722,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if match != "" {
-			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
+			if err = t.threadMatch(th, match, r.RepositoryID, canRank, search); err != nil {
 				return nil, err
 			}
 		}
@@ -786,22 +798,66 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
-	search, searchArgs := t.consoleMatchIn("ms", repo)
-	order := "ms.created_ms DESC,ms.id DESC"
-	if canRank {
-		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+// threadsMatching lists, as JSON, the threads in which a caller who may not see all mail
+// has a message that the search finds. It reads only that caller's mail and tests it in
+// Go, so that hidden mail costs the search nothing (see textSearch).
+func (t *transaction) threadsMatching(search textSearch, repo string) (string, error) {
+	visible, visibleArgs := t.visibleIn("ms", repo)
+	narrow, narrowArgs := t.visibleRows("ms")
+	rows, err := t.rows(`SELECT ms.thread_id,ms.subject,ms.body FROM Message ms WHERE `+narrow+` AND `+visible, append(narrowArgs, visibleArgs...)...)
+	if err != nil {
+		return "", err
 	}
-	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
-		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
-		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
-		` ORDER BY ` + order + ` LIMIT 1`
-	args := append([]any{match, thread["id"]}, searchArgs...)
-	var messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
-	var created int64
-	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
+	defer func() { _ = rows.Close() }()
+	found := map[string]bool{}
+	threads := []string{}
+	for rows.Next() {
+		var thread, subject, body string
+		rows.Scan(&thread, &subject, &body)
+		if !found[thread] && search.matches(subject, body) {
+			found[thread] = true
+			threads = append(threads, thread)
+		}
+	}
+	raw, _ := json.Marshal(threads)
+	return string(raw), rows.Err()
+}
+
+// threadMatch is the thread's best visible message for the search: by BM25 where the
+// caller sees all mail, otherwise its newest, found without the shared index.
+func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool, search textSearch) error {
+	visible, visibleArgs := t.consoleMatchIn("ms", repo)
+	text, from, where, order := "ms.body", "Message ms", "", "ms.created_ms DESC,ms.id DESC"
+	args := append([]any{thread["id"]}, visibleArgs...)
+	if canRank {
+		text, from, where, order = "snippet(MessageSearch,-1,'','','…',16)", "MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid", "MessageSearch MATCH ? AND ", "bm25(MessageSearch,2.0,1.0) ASC,"+order+" LIMIT 1"
+		args = append([]any{match}, args...)
+	}
+	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,ms.subject,` + text + `,COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
+		` FROM ` + from + ` JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+		` WHERE ` + where + `ms.thread_id=? AND ` + visible +
+		` ORDER BY ` + order
+	rows, err := t.rows(q, args...)
+	if err != nil {
 		return matchError(err)
 	}
+	defer func() { _ = rows.Close() }()
+	var messageID, sender, subject, snippet, accountID, username, displayName, correspondence, connector string
+	var created int64
+	for rows.Next() {
+		rows.Scan(&messageID, &sender, &created, &subject, &snippet, &accountID, &username, &displayName, &correspondence, &connector)
+		if canRank {
+			break
+		}
+		if search.matches(subject, snippet) {
+			snippet = search.snippet(subject, snippet)
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return matchError(err)
+	}
+	_ = rows.Close()
 	if len(snippet) > consoleMessageSnippetLimit {
 		const ellipsis = "…"
 		snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis

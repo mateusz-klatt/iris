@@ -2143,6 +2143,12 @@ On `modernc.org/sqlite`, with real concurrency:
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through
   the FTS index's corpus-wide BM25 scores.
+- Mail hidden from a searcher does not change the work its search does. Only the internal
+  unscoped view and operators, from whom no mail is hidden, use the shared FTS index. Agent
+  history and member searches read the messages the caller may see and test each against the
+  terms in Go, with a copy of SQLite's unicode61 tokenizer that a test checks against SQLite for
+  every character. A word that occurs only in hidden mail reads the pages a word that occurs
+  nowhere reads (issue #665). The work still grows with the caller's own mail.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

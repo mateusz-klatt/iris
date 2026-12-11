@@ -53,19 +53,30 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		q += ` AND m.thread_id=?`
 		args = append(args, r.Key)
 	}
-	if match := literalMatch(r.Q); match != "" {
-		q += ` AND m.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?)`
-		args = append(args, match)
+	// A search reads only the agent's own mail and tests it here, so that mail the agent
+	// may not see costs it nothing (see textSearch).
+	searching := literalMatch(r.Q) != ""
+	var search textSearch
+	if searching {
+		if search, err = newTextSearch(r.Q); err != nil {
+			return nil, err
+		}
+		q += ` AND m.rowid IN (SELECT ms.rowid FROM Execution xs JOIN Message ms ON ms.sender_execution_id=xs.id WHERE xs.agent_id=? UNION ALL SELECT ms.rowid FROM Delivery ds JOIN Message ms ON ms.id=ds.message_id WHERE ds.recipient_agent_id=?)`
+		args = append(args, e.AgentID, e.AgentID)
 	}
 	if r.Before != "" {
 		q += ` AND (m.created_ms<? OR (m.created_ms=? AND m.id<?))`
 		args = append(args, cursor.At, cursor.At, cursor.ID)
 	}
 	limit := boundedLimit(r.Limit, 20, 100)
-	q += ` ORDER BY m.created_ms DESC,m.id DESC LIMIT ?`
-	rows, err := t.rows(q, append(args, limit+1)...)
+	q += ` ORDER BY m.created_ms DESC,m.id DESC`
+	if !searching {
+		q += ` LIMIT ?`
+		args = append(args, limit+1)
+	}
+	rows, err := t.rows(q, args...)
 	if err != nil {
-		return nil, matchError(err)
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	items := []map[string]any{}
@@ -76,6 +87,9 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		var created int64
 		var sent bool
 		rows.Scan(&id, &thread, &sender, &subject, &body, &created, &repo, &repoName, &sent, &account, &username, &display, &correspondence, &connector)
+		if searching && !search.matches(subject, body) {
+			continue
+		}
 		item := map[string]any{"message_id": id, "thread_id": thread, "sender": sender, "subject": subject, "body": body, "created_at": time.UnixMilli(created).UTC().Format(time.RFC3339Nano), "from_repository_id": repo, "from_repository": repoName, "cross_repository": repo != e.Repo, "sent": sent}
 		messageAttribution(account, username, display, correspondence, connector, item)
 		if sender == "human" {
@@ -94,7 +108,7 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		items = append(items, item)
 		cursor = candidate
 	}
-	return map[string]any{"messages": items, "next": next}, matchError(rows.Err())
+	return map[string]any{"messages": items, "next": next}, rows.Err()
 }
 
 func (t *transaction) readMessageBody(r Request) (map[string]any, error) {

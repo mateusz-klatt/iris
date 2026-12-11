@@ -11,6 +11,21 @@ func (t *transaction) repositoryVisibleSQL(column string) (string, []any) {
 	return `EXISTS(SELECT 1 FROM ConsoleRepositoryAccess cg WHERE cg.account_id=? AND cg.repository_id=` + column + ` AND cg.mode IN ('ro','rw'))`, []any{t.console.ID}
 }
 
+// seesAllMail is true for the internal unscoped view and for operators, the callers
+// no message is hidden from. Only they may search the shared full-text index, whose
+// cost and BM25 statistics depend on every message in it (issue #665).
+func (t *transaction) seesAllMail() bool {
+	return t.console == nil || t.console.Role == "operator"
+}
+
+// visibleRows narrows a member's search to the messages of the repositories it may read,
+// found through their indexes, so that it does not read every other message only to set
+// it aside. visibleIn still decides what the member sees.
+func (t *transaction) visibleRows(alias string) (string, []any) {
+	return alias + `.rowid IN (SELECT mv.rowid FROM ConsoleRepositoryAccess gv JOIN Message mv ON mv.repository_id=gv.repository_id WHERE gv.account_id=? AND gv.mode IN ('ro','rw')
+ UNION SELECT mv.rowid FROM ConsoleRepositoryAccess gv JOIN Agent av ON av.repository_id=gv.repository_id JOIN Delivery dv ON dv.recipient_agent_id=av.id JOIN Message mv ON mv.id=dv.message_id WHERE gv.account_id=? AND gv.mode IN ('ro','rw'))`, []any{t.console.ID, t.console.ID}
+}
+
 // visibleIn combines ADR 004's per-message envelope with the account predicate;
 // a reply or a shared thread identifier never widens the repository grant.
 func (t *transaction) visibleIn(alias, repo string) (string, []any) {
