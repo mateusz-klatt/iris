@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, getOverview, type Repository } from "./api";
 import { decideConnectorRequest, getConnectorRequest, type AccountSession, type ConnectorConsent } from "./accountApi";
 import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
+import { recordName } from "./recordName";
 import "./account.css";
 
 const scopeKeys: Record<string, string> = {
@@ -30,6 +31,42 @@ function callbackHost(redirectURI: string): string {
   } catch {
     return redirectURI;
   }
+}
+
+/** A list longer than this starts closed, so Approve and Deny stay near. */
+const openListLimit = 5;
+
+/** Where a repository is, to tell it from others with its name. Hosts report it, so it proves nothing. */
+function repositoryPlace(repository: Repository): string {
+  for (const prefix of ["remote:", "local:"]) {
+    const alias = repository.aliases.find((item) => item.startsWith(prefix));
+    if (alias !== undefined) return alias.slice(prefix.length);
+  }
+  return "";
+}
+
+/** A counted list that a person can open. `all` is every repository on the page, to find repeated names. */
+function RepositoryList({ title, repositories, all }: { title: string; repositories: Repository[]; all: Repository[] }) {
+  const { t } = useTranslation();
+  const listId = useId();
+  const [open, setOpen] = useState(repositories.length <= openListLimit);
+  const label = `${title} (${repositories.length})`;
+  if (repositories.length === 0) return <div className="iris-connect-repositories"><h2>{label}</h2></div>;
+  return <div className="iris-connect-repositories">
+    <h2><button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>{label}</button></h2>
+    {/* The list scrolls within the page, so the keyboard must be able to reach it. */}
+    <ul id={listId} hidden={!open} tabIndex={0} aria-label={title}>{repositories.map((repository) => {
+      const name = recordName(repository, t);
+      const repeated = all.filter((other) => recordName(other, t) === name).length > 1;
+      // The name and the place are untrusted text: bdi keeps their writing direction from reordering
+      // what is around them. Names can look the same without being equal, so every row shows the
+      // hub's own ID.
+      return <li key={repository.id}>
+        <bdi>{name}</bdi>{" "}
+        <small><code>{repository.id.slice(0, 11)}</code>{repeated ? <> <bdi>{repositoryPlace(repository)}</bdi></> : null}</small>
+      </li>;
+    })}</ul>
+  </div>;
 }
 
 /**
@@ -89,6 +126,9 @@ export default function Connect({ request, session, onDone }: { request: string;
     }
   };
 
+  /** Whether a box on the page is empty. People need both ticks, as in decide. */
+  const unticked = (scopes: string[]) => (scopes.includes("iris.send") && !allowSend) || (scopes.includes("iris.people") && !(allowSend && allowPeople));
+
   const { display_name: displayName, username } = session.account;
   const account = displayName ? `${displayName} (${username})` : username;
   return <main className="content">
@@ -103,31 +143,36 @@ export default function Connect({ request, session, onDone }: { request: string;
         </div>
       </> : null}
       {loaded.kind === "ready" ? <>
-        <p>{t("connect.request", { client: loaded.consent.client_name, account })}</p>
-        <p>{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
+        <p className="iris-connect-who">{t("connect.request", { client: loaded.consent.client_name, account })}</p>
+        <p className="iris-connect-who">{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
+        {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived")}</p>}
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
-        {loaded.consent.scopes.includes("iris.send") ? <label className="iris-connect-send">
-          <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
-        </label> : null}
+        {loaded.consent.scopes.includes("iris.send") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
+          </label>
+          <RepositoryList title={t("connect.sendRepositoriesTitle")} repositories={loaded.repositories.filter((repository) => repository.console_access === "rw")} all={loaded.repositories} />
+        </> : null}
         {loaded.consent.scopes.includes("iris.people") ? <>
           <label className="iris-connect-send">
             <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> {t("connect.scopePeople")}
           </label>
           <p id="iris-connect-people-note">{t("connect.peopleNote")}</p>
         </> : null}
-        <h2>{t("connect.repositoriesTitle")}</h2>
-        {loaded.repositories.length === 0
-          ? <p>{t("connect.noRepositories")}</p>
-          : <ul>{loaded.repositories.map((repository) => <li key={repository.id}>
-            {repository.name}{repository.console_access !== undefined ? ` · ${t(`access.${repository.console_access}`)}` : ""}
-          </li>)}</ul>}
+        {/* What the assistant gets. The account's own rw would look like leave to send. */}
+        <RepositoryList title={t("connect.repositoriesTitle")} repositories={loaded.repositories} all={loaded.repositories} />
+        {loaded.repositories.length === 0 ? <p>{t("connect.noRepositories")}</p> : null}
+        {/* The hub checks the account's access on each call, so the lists do not limit the grant. */}
+        <p>{t("connect.accessNow")}</p>
         <p>{t("connect.limit")}</p>
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
         {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}
+        {/* Always present, so that a screen reader hears its text come back when a box is unticked. */}
+        <p id="iris-connect-unticked" role="status">{unticked(loaded.consent.scopes) ? t("connect.unticked") : ""}</p>
         <div className="iris-connect-actions">
-          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
+          <button type="button" className="primary-button" aria-describedby={unticked(loaded.consent.scopes) ? "iris-connect-unticked" : undefined} disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
           <button type="button" disabled={deciding} onClick={() => void decide(false, loaded.consent.redirect_uri)}>{t("connect.deny")}</button>
         </div>
       </> : null}

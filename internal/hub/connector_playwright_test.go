@@ -53,14 +53,19 @@ func TestServeConnectorPlaywright(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registered, err := s.Call(t.Context(), "sessions", store.Request{
-		Client: "codex", Host: "browser-fixture", SessionID: "connect", Cwd: "/iris", Worktree: "/iris", Source: "hook",
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Enough repositories to push the page's buttons out of view if their list were open.
+	grants := []store.ConsoleGrant{}
+	for i := range 30 {
+		worktree := fmt.Sprintf("/project-%d", i)
+		registered, err := s.Call(t.Context(), "sessions", store.Request{
+			Client: "codex", Host: "browser-fixture", SessionID: fmt.Sprintf("connect-%d", i), Cwd: worktree, Worktree: worktree, Source: "hook",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		grants = append(grants, store.ConsoleGrant{RepositoryID: registered["repository_id"].(string), Mode: "ro"})
 	}
-	_, err = s.ReplaceConsoleAccess(t.Context(), person.ID, person.EditRevision, person.Role, false,
-		[]store.ConsoleGrant{{RepositoryID: registered["repository_id"].(string), Mode: "ro"}})
+	_, err = s.ReplaceConsoleAccess(t.Context(), person.ID, person.EditRevision, person.Role, false, grants)
 	if err != nil {
 		t.Fatal(err)
 	}
