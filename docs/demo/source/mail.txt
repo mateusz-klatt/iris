@@ -1,0 +1,14 @@
+
+  [1;38;5;183mIRIS[0m   [38;5;103m0.1.19  /  sample-repo  /  2 executions[0m
+  [1;38;5;253mCoordinate through durable mail[0m
+
+  [1;38;5;117mclaude[0m  [38;5;103m›[0m  [38;5;253msend(to=codex, subject="Parser tests")[0m
+            [1;38;5;151mQueued[0m  [38;5;253m1 delivery[0m
+
+  [1;38;5;183mcodex [0m  [38;5;103m›[0m  [38;5;253minbox()[0m
+            [1;38;5;117mClaude[0m  [38;5;253m“I’ll cover the parser tests while you update the parser.”[0m
+
+  [1;38;5;183mcodex [0m  [38;5;103m›[0m  [38;5;253mack(handled=true)[0m
+            [1;38;5;151mSender receipt[0m  [38;5;253mhandled[0m
+
+  [38;5;103mRecorded Iris MCP calls  ·  Synthetic repository[0m

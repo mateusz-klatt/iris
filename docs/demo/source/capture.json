@@ -1,0 +1,14 @@
+{
+  "release": "0.1.19",
+  "executions": 2,
+  "repo": "sample-repo",
+  "claim": "internal/parser.go",
+  "fence": 1,
+  "conflict": "claim overlaps another Execution",
+  "deliveries": 1,
+  "message": {
+    "body": "I’ll cover the parser tests while you update the parser.",
+    "subject": "Parser tests"
+  },
+  "receipt": "handled"
+}

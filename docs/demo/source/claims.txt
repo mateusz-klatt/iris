@@ -1,0 +1,11 @@
+
+  [1;38;5;183mIRIS[0m   [38;5;103m0.1.19  /  sample-repo  /  2 executions[0m
+  [1;38;5;253mClaim before editing[0m
+
+  [1;38;5;183mcodex [0m  [38;5;103m›[0m  [38;5;253mclaim("internal/parser.go")[0m
+            [1;38;5;151mGranted[0m  [38;5;253mexact claim · fence 1[0m
+
+  [1;38;5;117mclaude[0m  [38;5;103m›[0m  [38;5;253mclaim("internal/parser.go")[0m
+            [1;38;5;211mConflict[0m  [38;5;253mclaim overlaps another Execution · codex holds it[0m
+
+  [38;5;103mRecorded Iris MCP calls  ·  Synthetic repository[0m
