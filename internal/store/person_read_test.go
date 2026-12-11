@@ -228,6 +228,10 @@ func TestThreadsToYouNameTheNewestMessagesOfALongThread(t *testing.T) {
 	f := newPersonFixture(t)
 	var parent, last string
 	for i := range threadToYouMessages + 1 {
+		if i == threadToYouMessages {
+			// The last arrives after the clock stepped back before all the others.
+			f.s.clock.(*fakeClock).wall = f.s.clock.Now().Add(-time.Hour)
+		}
 		sent := f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: fmt.Sprint(i), People: []string{f.reader.ID}, Body: "again", ReplyTo: parent})
 		last = sent["message_id"].(string)
 		if parent == "" {

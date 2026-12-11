@@ -5,12 +5,17 @@
 CREATE TABLE IF NOT EXISTS PersonDelivery (
  message_id TEXT NOT NULL REFERENCES Message(id),
  account_id TEXT NOT NULL REFERENCES ConsoleAccount(id),
+ thread_id TEXT NOT NULL,
  read_ms INTEGER,
  PRIMARY KEY(message_id,account_id)
 );
 -- One account's deliveries, unread first: the overview counts those, and the list of threads to
 -- a person holds the read ones too.
 CREATE INDEX IF NOT EXISTS person_delivery_account ON PersonDelivery(account_id,read_ms,message_id);
+-- One account's deliveries in one thread, in the order they were stored, so that a reader with
+-- little mail in a long thread does not walk it. A message never changes thread, so the copy of
+-- its thread_id cannot go stale.
+CREATE INDEX IF NOT EXISTS person_delivery_thread ON PersonDelivery(account_id,thread_id);
 
 -- mail_to_you counts arrivals for one account, apart from person_mail, which counts mail to a
 -- repository's shared human address. Regaining access moves neither counter, so old mail is

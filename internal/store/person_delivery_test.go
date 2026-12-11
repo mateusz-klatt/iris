@@ -178,7 +178,7 @@ func TestPersonDeliveryMigrationStartsEveryAccountUnannounced(t *testing.T) {
 		"message": {"ms_missing", account.ID},
 		"account": {sent["message_id"], "ca_missing"},
 	} {
-		if _, err = reopened.db.Exec("INSERT INTO PersonDelivery(message_id,account_id) VALUES(?,?)", values...); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		if _, err = reopened.db.Exec("INSERT INTO PersonDelivery(message_id,account_id,thread_id) VALUES(?,?,?)", append(values, sent["thread_id"])...); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
 			t.Errorf("a delivery with no %s was stored: %v", name, err)
 		}
 	}

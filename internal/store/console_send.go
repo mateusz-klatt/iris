@@ -214,7 +214,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		result.Deliveries = append(result.Deliveries, d)
 	}
 	for _, account := range people {
-		if _, err = t.exec("INSERT INTO PersonDelivery(message_id,account_id) VALUES(?,?)", message, account); err != nil {
+		if _, err = t.exec("INSERT INTO PersonDelivery(message_id,account_id,thread_id) VALUES(?,?,?)", message, account, thread); err != nil {
 			return nil, err
 		}
 	}
