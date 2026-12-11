@@ -1594,7 +1594,7 @@ names it is refused with `invalid_scope`.
 
 `GET /mcp/authorize` takes the query parameters `client_id`, `redirect_uri`, `response_type=code`,
 `code_challenge` (43 base64url characters), `code_challenge_method=S256`, `resource` (the issuer,
-byte for byte), and optionally `state` (at most 512 bytes of printable UTF-8) and `scope`. A
+byte for byte), and optionally `state` (at most 4096 bytes of printable UTF-8) and `scope`. A
 missing `scope` means `iris.read offline_access`. The hub checks first that `client_id` and
 `redirect_uri` each appear once, that the client exists, and that the URI is one it registered.
 If any of that fails, it answers `400` with `invalid_request`, `invalid_client` or
@@ -1602,9 +1602,11 @@ If any of that fails, it answers `400` with `invalid_request`, `invalid_client` 
 `error`, `error_description`, `iss` and `state`: a repeated parameter or a bad
 PKCE value or state is `invalid_request`, another `response_type` is
 `unsupported_response_type`, a bad scope or `iris.send` is `invalid_scope`, another resource is
-`invalid_target`, and a storage failure is `server_error`. `state` is returned on every
-response, error or success, when the request carried a non-empty one; an empty `state` is treated
-as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
+`invalid_target`, and a storage failure is `server_error`. A non-empty `state` is
+returned on every response, error or success, with one exception: the hub keeps each `Location`
+on this endpoint within 8,000 bytes, because Apache refuses a longer header, so an error leaves
+out a `state` that would not fit. A request whose consent link would not fit is refused with
+`invalid_request`. An empty `state` is treated as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
 with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
 The value uses unpadded base64url with a limit of 32,768 characters.
 The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,
