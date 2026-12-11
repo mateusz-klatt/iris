@@ -1420,7 +1420,8 @@ That resolution runs in the operation's own transaction on every call. An expire
 revoked grant, and a disabled account or one without a console role are all `unauthorized`.
 The console operation matrix then applies with the account's own role and repository grants. The
 grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`, `ui_thread` and
-`ui_message_search`, `iris.send` adds `ui_messages` on a hub that runs with `--connector-send`, and every other operation is
+`ui_message_search`, `iris.send` adds `ui_messages` on a hub that runs with
+`--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
 do this either. The owner registers confidential clients. Their secrets are 384 random bits that

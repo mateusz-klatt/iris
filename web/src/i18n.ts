@@ -442,6 +442,8 @@ const resources = {
         scopesTitle: "It will be able to",
         scopeRead: "Read the fleet, threads and messages you can see",
         scopeSend: "Send messages as you where you can send",
+        scopePeople: "Also send messages to people, not only to agents",
+        peopleNote: "These messages are not private: everyone who can read the repository can read them. The assistant can also list the people there.",
         scopeOffline: "Stay connected for up to 90 days without asking you again",
         repositoriesTitle: "Repositories you can reach",
         noRepositories: "None. Your account has no repository access yet.",

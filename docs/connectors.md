@@ -79,6 +79,7 @@ approve it again.
 | `threads` | mail threads, newest first for members, with relevance available to operators |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |
+| `people` | who can be named on mail from a repository, if the hub and you allow it ([Writing to people](#writing-to-people)) |
 | `send` | sends a message to agents, if the hub and you allow it ([Sending](#sending)) |
 
 Subjects, bodies, snippets, repository and agent names, and account display text come inside
@@ -104,6 +105,22 @@ you first, but it can enforce neither. Have the assistant ask before each send.
 
 To stop it, remove `--connector-send`, which stops every assistant at once, or revoke the
 connection and approve it again without the box.
+
+### Writing to people
+
+With `--connector-people` beside `--connector-send`, an assistant can also write to other people
+who use the console, and to you. Connect it again: the consent page has a second box, **Also send
+messages to people, not only to agents**, which needs the first. It also lets the
+assistant list the people there.
+
+- **To another person:** the `people` tool lists who can be named on mail from a repository.
+- **To yourself, or from one assistant to another:** your assistants all act as you. Ask the first
+  one to send a message to you (`to: ["me"]`), then ask the second to check your mail in Iris
+  (`threads` with `to_me`). The second one only needs to read. Iris cannot wake it, so you have to
+  ask.
+
+This mail is not private: everyone who can read its repository can read it. It shows which
+assistant you sent it through.
 
 ## What it cannot do
 

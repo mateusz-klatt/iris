@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Beidh sé in ann",
     scopeRead: "An cabhlach, na snáitheanna agus na teachtaireachtaí a fheiceann tú a léamh",
     scopeSend: "Teachtaireachtaí a sheoladh thar do cheann san áit ar féidir leat seoladh",
+    scopePeople: "Teachtaireachtaí a sheoladh chuig daoine freisin, ní chuig gníomhairí amháin",
+    peopleNote: "Níl na teachtaireachtaí seo príobháideach: is féidir le gach duine atá in ann an stór a léamh iad a léamh. Is féidir leis an gcúntóir liosta na ndaoine ann a fheiceáil freisin.",
     scopeOffline: "Fanacht ceangailte suas le 90 lá gan fiafraí díot arís",
     repositoriesTitle: "Stórtha ar féidir leat rochtain a fháil orthu",
     noRepositories: "Dada. Níl rochtain ar aon stór ag do chuntas fós.",

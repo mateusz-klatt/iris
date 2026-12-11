@@ -333,6 +333,8 @@ const translation = {
     scopesTitle: "Poderá",
     scopeRead: "Ler a frota, os tópicos e as mensagens que vê",
     scopeSend: "Enviar mensagens em seu nome onde pode enviar",
+    scopePeople: "Enviar mensagens também a pessoas, não só a agentes",
+    peopleNote: "Estas mensagens não são privadas: qualquer pessoa que possa ler o repositório pode lê-las. O assistente também pode ver a lista das pessoas que lá estão.",
     scopeOffline: "Manter-se ligado até 90 dias sem voltar a perguntar",
     repositoriesTitle: "Repositórios a que tem acesso",
     noRepositories: "Nenhum. A sua conta ainda não tem acesso a repositórios.",

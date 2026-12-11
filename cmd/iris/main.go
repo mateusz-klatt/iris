@@ -120,6 +120,7 @@ func run(args []string) error {
 	accessLog := flags.Bool("access-log", false, "log every authenticated request, not only each token's first use")
 	connectors := flags.Bool("connectors", false, "serve the remote MCP connector's OAuth routes and consent page (needs --public-url; ADR 045)")
 	connectorSend := flags.Bool("connector-send", false, "let connectors send mail for a person who allows it (needs --connectors; ADR 045)")
+	connectorPeople := flags.Bool("connector-people", false, "let connectors that send also write to people (needs --connector-send; ADR 046)")
 	limits := hub.RateLimitFlags(flags)
 	var hosts string
 	flags.StringVar(&hosts, "allowed-hosts", "", "additional allowed Host authorities, including ports")
@@ -154,6 +155,9 @@ func run(args []string) error {
 	}
 	if *connectorSend && !*connectors {
 		return errors.New("--connector-send needs --connectors")
+	}
+	if *connectorPeople && !*connectorSend {
+		return errors.New("--connector-people needs --connector-send")
 	}
 	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
 		return err
@@ -194,6 +198,9 @@ func run(args []string) error {
 	}
 	if *connectorSend {
 		handler.EnableConnectorSend()
+	}
+	if *connectorPeople {
+		handler.EnableConnectorPeople()
 	}
 	if *connectors {
 		// The public origin was checked above, so this cannot fail.
