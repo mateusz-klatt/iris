@@ -1112,6 +1112,7 @@ func TestConsoleListsAndRevokesAPersonsAssistants(t *testing.T) {
 	for _, c := range []struct{ code, want int }{
 		{revoke(id, header, nil), http.StatusUnauthorized},
 		{revoke(id, http.Header{"Origin": {connectorOrigin}}, b.cookie), http.StatusForbidden},
+		{revoke(id, http.Header{"X-Iris-Csrf": {b.csrf}}, b.cookie), http.StatusForbidden},
 		{revoke(`{"id":1}`, header, b.cookie), http.StatusBadRequest},
 		{revoke(`{"id":"cg_unknown"}`, header, b.cookie), http.StatusNotFound},
 	} {
