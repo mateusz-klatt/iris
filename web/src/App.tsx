@@ -20,6 +20,8 @@ import {
   type DoctorReport,
   type DoctorReports,
   type DoctorStatus,
+  type OutgoingMail,
+  type OutgoingMessage,
   type Overview,
   type Person,
   type ThreadDetail,
@@ -151,8 +153,12 @@ interface Draft {
    * mail elsewhere meanwhile does not move it. A reply is sent from the view it is written in.
    */
   origin?: string;
-  /** The repository the key was first sent from. A send from another view is another send. */
-  sentFrom?: string;
+  /**
+   * What the key was first sent with. A retry sends it again unchanged, whatever a refresh or a
+   * merge would now infer. Choosing another repository is an edit, and so another send; a reply
+   * draft belongs to one view.
+   */
+  sent?: SendRequest;
   /** When this key was first sent, in milliseconds. The hub's one-copy promise runs from then. */
   firstTried?: number;
   /**
@@ -161,6 +167,8 @@ interface Draft {
    */
   offered?: boolean;
 }
+
+type SendRequest = { route: "mail"; mail: OutgoingMail } | { route: "messages"; message: OutgoingMessage };
 
 function newDraft(fields: Partial<Draft> = {}): Draft {
   return { to: "", people: [], subject: "", body: "", replyTo: "", ...fields, key: humanKey() };
@@ -241,7 +249,7 @@ function unreadForOperator(detail: ThreadDetail): boolean {
 }
 
 function edited(draft: Draft, change: Partial<Draft>): Draft {
-  return { ...draft, ...change, key: humanKey(), firstTried: undefined, offered: false };
+  return { ...draft, ...change, key: humanKey(), firstTried: undefined, sent: undefined, offered: false };
 }
 
 // threadFilters names the filters a thread list was opened under.
@@ -1544,29 +1552,29 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (inFlight.current) {
       return;
     }
-    // The message belongs to the repository being read (ADR 004), and the hub refuses a key
-    // reused for another repository. A retry from another view therefore gets a new key, and
-    // the draft keeps it for its own retries.
+    // A retry sends what the key was first sent with, repository included (ADR 004), since the
+    // hub refuses a key reused for anything else.
     const expired = start.firstTried !== undefined && Date.now() - start.firstTried >= accountRetryWindow;
     if (expired) {
-      keep(edited(start, { sentFrom: undefined }));
+      keep(edited(start, {}));
       setFormError(t("accountUi.retryExpired"));
       return;
     }
-    const keyed = start.sentFrom === undefined || start.sentFrom === from ? { ...start, sentFrom: from } : { ...start, key: humanKey(), firstTried: undefined, sentFrom: from };
-    const draft = { ...keyed, firstTried: keyed.firstTried ?? Date.now() };
+    const key = start.key;
+    const content = { key, subject: start.subject, body: start.body, reply_to: start.replyTo };
+    // People go through a route of their own, so a hub that cannot name them refuses the whole
+    // message rather than sending it to the agents alone.
+    const request: SendRequest = start.sent !== undefined ? start.sent : start.people.length > 0
+      ? { route: "mail", mail: { ...content, repository_id: from, agents: recipientsOf(start.to), people: start.people } }
+      : { route: "messages", message: { ...content, to: recipientsOf(start.to), ...(from === "" ? {} : { repository_id: from }) } };
+    const draft = { ...start, sent: request, firstTried: start.firstTried ?? Date.now() };
     keep(draft);
     inFlight.current = true;
     setSending(true);
     setFormError("");
     setNotice("");
     try {
-      const content = { key: draft.key, subject: draft.subject, body: draft.body, reply_to: draft.replyTo };
-      // People go through a route of their own, so a hub that cannot name them refuses the whole
-      // message rather than sending it to the agents alone.
-      await (draft.people.length > 0
-        ? sendMail({ ...content, repository_id: from, agents: recipientsOf(draft.to), people: draft.people })
-        : sendMessage({ ...content, to: recipientsOf(draft.to), ...(from === "" ? {} : { repository_id: from }) }));
+      await (request.route === "mail" ? sendMail(request.mail) : sendMessage(request.message));
       clear(draft);
       setNotice(t("operator.sent"));
       setThreadRevision((value) => value + 1);

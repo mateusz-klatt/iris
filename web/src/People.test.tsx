@@ -331,6 +331,31 @@ describe("replying to people", () => {
     await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { repository_id: "rp_iris", agents: [], people: ["ca_anna"], reply_to: "ms_root" } }]));
   });
 
+  it("retries a lost send with what it first sent, though a merge moved the parent", async () => {
+    hub.people.rp_other = [me, anna];
+    let lose = true;
+    server.use(http.post("*/v1/ui/mail", async ({ request }) => {
+      hub.sent.push({ route: "mail", body: await request.json() as Record<string, unknown> });
+      return lose ? HttpResponse.error() : new HttpResponse(null, { status: 204 });
+    }));
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    await waitFor(() => expect(thread.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    await user.type(thread.getByRole("textbox", { name: "Message" }), "Yes");
+    await reviewAndSend(user, thread, "Reply");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The result is unknown.");
+    hub.thread = { ...hub.thread, messages: [message({ ...fromAnna, repository_id: "rp_other" })] };
+    const shown = hub.shown;
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(hub.shown).toBeGreaterThan(shown));
+    lose = false;
+    await reviewAndSend(user, thread, "Reply");
+    await waitFor(() => expect(hub.sent).toHaveLength(2));
+    expect(hub.sent[1]).toEqual(hub.sent[0]);
+    expect(hub.sent[0]!.body).toMatchObject({ repository_id: "rp_iris" });
+  });
+
   it("lets the person change who is named", async () => {
     const user = userEvent.setup();
     open();
