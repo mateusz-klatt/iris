@@ -55,7 +55,10 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 	if h.connectorPeople {
 		instructions = connectorPeopleInstructions
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "iris", Version: buildinfo.String()}, &mcp.ServerOptions{
+	// A client may show this icon beside the connector. Those that do not read it look for
+	// /favicon.ico on the same host, which the console also serves.
+	icon := mcp.Icon{Source: "https://" + h.publicURL.Host + "/iris-icon.png", MIMEType: "image/png", Sizes: []string{"256x256"}}
+	server := mcp.NewServer(&mcp.Implementation{Name: "iris", Version: buildinfo.String(), Icons: []mcp.Icon{icon}}, &mcp.ServerOptions{
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
