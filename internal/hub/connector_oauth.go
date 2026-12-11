@@ -41,7 +41,10 @@ func (h *Hub) connectorScopesSupported() []string {
 
 // EnableConnectorSend lets a connector ask for iris.send and use the send tool (iris serve
 // --connector-send). Call it before EnableConnectors.
-func (h *Hub) EnableConnectorSend() { h.connectorSend = true }
+func (h *Hub) EnableConnectorSend() {
+	h.connectorSend = true
+	h.store.EnableConnectorSend()
+}
 
 // EnableConnectors serves the connector's OAuth routes and consent API (iris serve --connectors).
 // Configure it after SetPublicURL and before serving.

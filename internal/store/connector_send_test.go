@@ -78,10 +78,9 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	f.clock.advance(9 * time.Minute)
 	r := f.mail("once")
 	first := f.send(t, p, r)
-	// The retry falls in the next ten-minute window, two minutes later.
 	f.clock.advance(2 * time.Minute)
 	if again := f.send(t, p, r); again["message_id"] != first["message_id"] {
-		t.Fatal("a retry across the window's edge sent again")
+		t.Fatal("a retry two minutes later sent again")
 	}
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 1 {
 		t.Fatal("messages", n)
@@ -98,6 +97,67 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	if other := f.send(t, f.sender(t, 2), f.mail("once")); other["message_id"] == first["message_id"] {
 		t.Fatal("another grant's message was taken for a retry")
 	}
+}
+
+func TestConnectorRetrySendsOnceAfterTheClockStepsBack(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	first := f.send(t, p, f.mail("once"))
+	f.clock.advance(-time.Hour)
+	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
+		t.Fatal("a retry after the wall clock stepped back sent again")
+	}
+}
+
+func TestConnectorTokensLeaveSendOutWhileTheHubDoesNotAllowIt(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, connectorSendScopes+" offline_access", 1)
+	code := f.code(t, connectorSendScopes, 2)
+	f.s.connectorSend = false
+	p := ConnectorPrincipalFor(issued.AccessToken, connectorTestResource)
+	identity, err := f.s.AuthenticateConnectorToken(t.Context(), issued.AccessToken, connectorTestResource)
+	if err != nil || strings.Join(identity.Scopes, " ") != "iris.read offline_access" {
+		t.Fatal("a token still reports sending", identity.Scopes, err)
+	}
+	f.sendRefused(t, p, f.mail("x"), "insufficient_scope")
+	refreshed, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil || refreshed.Scope != "iris.read offline_access" {
+		t.Fatal("a refresh gave sending", refreshed.Scope, err)
+	}
+	exchanged, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, code)
+	if err != nil || exchanged.Scope != "iris.read" {
+		t.Fatal("a pending code gave sending", exchanged.Scope, err)
+	}
+}
+
+func TestConnectorSendTellsAHiddenAgentFromNoneNothing(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	hidden := call(t, f.s, "sessions", Request{Client: "codex", Host: "host", Cwd: "/other", Worktree: "/other", RemoteURL: "https://example.com/team/hidden.git", RootCommit: "hidden", SessionID: "hidden", Source: "hook"})
+	refusal := func(to string) string {
+		r := f.mail("x")
+		r.To = []string{to}
+		_, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", r)
+		consoleError(t, err, "not_found")
+		return err.Error()
+	}
+	if known, unknown := refusal(hidden["agent"].(map[string]any)["id"].(string)), refusal("ag_unknown"); known != unknown {
+		t.Fatalf("a hidden agent answers %q and no agent %q", known, unknown)
+	}
+}
+
+func TestConnectorPastItsLimitLeavesThePersonTheirs(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	for i := range connectorSendLimit {
+		f.send(t, p, f.mail(fmt.Sprint(i)))
+	}
+	for i := range crossLimit {
+		f.sendRefused(t, p, f.mail(fmt.Sprint("refused ", i)), "rate_limited")
+	}
+	r := f.mail("typed by hand")
+	r.Key = "console"
+	consoleCall(t, f.s, f.person, "ui_messages", r)
 }
 
 func TestConnectorSendsTheSameWordsAgainAfterTenMinutes(t *testing.T) {
@@ -187,4 +247,19 @@ func TestApprovingWithoutSendLeavesTheScopeOut(t *testing.T) {
 	refresh.Scope = connectorSendScopes
 	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, refresh)
 	consoleError(t, err, "invalid_scope")
+}
+
+func TestConnectorSendFailsWhenItsRetryRecordCannotBeRead(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	if _, err := f.s.db.Exec("ALTER TABLE ConsoleOperation RENAME TO Gone"); err != nil {
+		t.Fatal(err)
+	}
+	// Taking the failure for a first call could send the message twice.
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil {
+		t.Fatal("sent without knowing whether it is a retry")
+	}
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 0 {
+		t.Fatal("messages", n)
+	}
 }

@@ -2,9 +2,10 @@ package store
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"strconv"
 	"time"
 )
 
@@ -17,21 +18,30 @@ const (
 	connectorSendWindow = 10 * time.Minute
 )
 
-// connectorSendKeys are the retry keys a connector's send may have been stored under: the
-// previous window's and the current one's, so a retry across a window's edge is still found.
-func (t *transaction) connectorSendKeys(request [32]byte) []string {
-	keys := []string{}
-	window := t.s.clock.Now().UnixMilli() / connectorSendWindow.Milliseconds()
-	for _, w := range []int64{window - 1, window} {
-		sum := sha256.Sum256([]byte(t.connector.grant + " " + strconv.FormatInt(w, 10) + " " + string(request[:])))
-		keys = append(keys, "connector:"+hex.EncodeToString(sum[:16]))
+// connectorSendKey is the retry key of a connector's send: the one a first call within
+// connectorSendWindow was stored under, or else a new one. It holds the connector clock, which a
+// step back of the wall clock does not move. A key from after now counts too, because a restart
+// can resume that clock earlier.
+func (t *transaction) connectorSendKey(request [32]byte) (string, error) {
+	sum := sha256.Sum256([]byte(t.connector.grant + " " + string(request[:])))
+	prefix := "connector:" + hex.EncodeToString(sum[:16]) + ":"
+	now := t.connectorNow()
+	var key string
+	err := t.row("SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? ORDER BY key DESC LIMIT 1",
+		t.console.ID, fmt.Sprintf("%s%020d", prefix, now-connectorSendWindow.Milliseconds()), prefix+";").Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Sprintf("%s%020d", prefix, now), nil
 	}
-	return keys
+	return key, err
 }
 
 // consoleWriteRepository checks current records, including on a retry after a
 // repair. An old request's repository ID is never authority for a new message.
 func (t *transaction) consoleWriteRepository(repo string) error {
+	return t.consoleWritable(repo, "unknown writable repository")
+}
+
+func (t *transaction) consoleWritable(repo, refusal string) error {
 	var allowed bool
 	err := t.row(`SELECT EXISTS(SELECT 1 FROM Repository r WHERE r.id=? AND (?='operator' OR EXISTS
  (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode='rw')))`, repo, t.console.Role, t.console.ID).Scan(&allowed)
@@ -39,7 +49,7 @@ func (t *transaction) consoleWriteRepository(repo string) error {
 		return err
 	}
 	if !allowed {
-		return fail("not_found", "unknown writable repository")
+		return fail("not_found", refusal)
 	}
 	return nil
 }
@@ -68,20 +78,20 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if r.ReplyTo != "" {
 		operation = "reply"
 	}
-	// An assistant brings no retry key it could be trusted to keep, so the store derives one.
-	keys := []string{r.Key}
 	if t.connector != nil {
-		keys = t.connectorSendKeys(consoleFingerprint(operation, request))
-		r.Key = keys[len(keys)-1]
-	}
-	for _, key := range keys {
-		saved, err := t.consoleOperation(t.console.ID, key, operation, request)
+		// An assistant brings no retry key it could be trusted to keep, so the store derives one.
+		key, err := t.connectorSendKey(consoleFingerprint(operation, request))
 		if err != nil {
 			return nil, err
 		}
-		if saved != nil && (t.connector == nil || t.s.clock.Now().Sub(time.UnixMilli(saved.CreatedMS)) < connectorSendWindow) {
-			return t.consoleReplay(saved)
-		}
+		r.Key = key
+	}
+	saved, err := t.consoleOperation(t.console.ID, r.Key, operation, request)
+	if err != nil {
+		return nil, err
+	}
+	if saved != nil {
+		return t.consoleReplay(saved)
 	}
 	if len(r.Body) > 16384 || len(r.Subject) > 1024 {
 		return nil, fail("too_large", "body is limited to 16 KiB and subject to 1024 bytes")
@@ -96,7 +106,6 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	// A connector names the sending repository and each agent by its ID, whatever the person's
 	// role, so a name in a message can never pick who receives the mail.
 	explicit := t.console.Role == "member" || t.connector != nil
-	var err error
 	if explicit {
 		if repo == "" {
 			return nil, fail("bad_request", "repository_id is required: name the sending repository")
@@ -124,7 +133,8 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = t.consoleWriteRepository(a.repo); err != nil {
+		// The refusal is an unknown ID's, so it does not confirm that a hidden agent exists.
+		if err = t.consoleWritable(a.repo, "unknown recipient"); err != nil {
 			return nil, err
 		}
 		if !seen[a.id] {
@@ -149,11 +159,12 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	// Account identity survives logout/relogin. Retries consume no send quota.
 	// Both quotas are conservative on a subsequent storage failure, as machine
 	// cross-repository quotas already are, and are intentionally reset on restart.
-	if !t.s.allowCross("console-send:"+t.console.ID, 1, t.s.clock.Now()) {
-		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
-	}
+	// The grant's limit comes first, so an assistant past it does not use up the person's own.
 	if t.connector != nil && !t.s.allowWindow("connector-send:"+t.connector.grant, 1, connectorSendLimit, t.s.clock.Now()) {
 		return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
+	}
+	if !t.s.allowCross("console-send:"+t.console.ID, 1, t.s.clock.Now()) {
+		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
 	}
 	if cross > 0 && !t.s.allowCross("console-cross:"+t.console.ID, cross, t.s.clock.Now()) {
 		return nil, crossRefused()

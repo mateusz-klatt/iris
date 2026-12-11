@@ -44,6 +44,7 @@ type connectorFixture struct {
 func newConnectorFixture(t *testing.T) *connectorFixture {
 	t.Helper()
 	s, clock, file := testStore(t)
+	s.EnableConnectorSend()
 	_, registered := session(t, s, 1)
 	f := &connectorFixture{s: s, clock: clock, file: file, repo: registered["repository_id"].(string), agent: registered["agent"].(map[string]any)["id"].(string)}
 	f.account = newSessionAccount(t, s, "connector person", "member")
