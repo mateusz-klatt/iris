@@ -118,7 +118,7 @@ func setup(args []string, env setupEnv) int {
 			name = strings.TrimSpace(name)
 			c, ok := integrate.ByName(name)
 			if !ok {
-				_, _ = fmt.Fprintf(env.errw, "unknown client %q\n", name)
+				_, _ = fmt.Fprintf(env.errw, "unknown client %q\n", hubclient.Sanitize(name))
 				return 2
 			}
 			selected[c.Name()] = true

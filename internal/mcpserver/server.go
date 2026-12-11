@@ -330,24 +330,11 @@ func toolError(err error, succession bool) *mcp.CallToolResult {
 	// The error leaves through one redaction step, the same one the CLI's diagnostics use, so
 	// a hub's or a proxy's text never shows a URL's credentials, in the text or the structured
 	// copy. An error without one keeps its bytes.
-	typed = &hubclient.Error{Code: hubclient.Sanitize(typed.Code), Message: hubclient.Sanitize(typed.Message), Details: redactedDetails(typed.Details)}
+	typed = &hubclient.Error{Code: hubclient.Sanitize(typed.Code), Message: hubclient.Sanitize(typed.Message), Details: hubclient.Redact(typed.Details)}
 	out := map[string]any{"error": typed}
 	raw, _ := json.Marshal(out)
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}
-}
 
-// redactedDetails returns details unchanged unless their JSON holds a URL with credentials;
-// then it returns them read back from the redacted JSON. Redaction stops at a quotation mark
-// or a backslash, so the JSON stays valid.
-func redactedDetails(details any) any {
-	raw, _ := json.Marshal(details)
-	redacted := hubclient.Sanitize(string(raw))
-	if redacted == string(raw) {
-		return details
-	}
-	var out any
-	_ = json.Unmarshal([]byte(redacted), &out)
-	return out
 }
 
 // receiptDeadline bounds the receipt a fetch posts before its tool result goes back (ADR 010).

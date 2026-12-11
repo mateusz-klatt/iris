@@ -44,7 +44,7 @@ func statusReport(ctx context.Context, cfg Config, hc *http.Client) StatusReport
 	if failure != nil {
 		report.Error = failure
 	} else {
-		report.Status = doc
+		report.Status = Redact(doc).(map[string]any)
 	}
 	return report
 }
@@ -102,28 +102,52 @@ func RedactURL(hub string) string {
 // errors. A token that is not a URL, or a URL with no userinfo, is kept, including a dial error
 // that merely contains "@" or "://".
 //
-// It works in two passes. The first removes the userinfo of every authority that follows "://"
-// anywhere, whatever precedes it (a field prefix such as "upstream=") and whatever it contains
-// (an apostrophe, which Go accepts in userinfo). The second parses each token that stands alone
-// and hides an opaque URL that carries "@", which has no authority to cut.
+// It works in two passes. The first removes the userinfo of every authority that follows "//",
+// with or without a scheme, whatever precedes it (a field prefix such as "upstream=") and
+// whatever it contains (an apostrophe, which Go accepts in userinfo). The second parses each
+// token, split also at "=", and hides an opaque URL that carries "@", which has no authority to
+// cut. Text that does not parse as a URL is not recognised as one.
 func Sanitize(message string) string {
 	return sanitizeTokens(stripAuthorityUserinfo(message))
 }
 
+// Redact applies Sanitize to every string in a value decoded from JSON, map keys included,
+// and returns a copy. Other values are kept as they are.
+func Redact(value any) any {
+	switch v := value.(type) {
+	case string:
+		return Sanitize(v)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[Sanitize(key)] = Redact(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = Redact(item)
+		}
+		return out
+	}
+	return value
+}
+
 // stripAuthorityUserinfo removes everything up to and including the last "@" of each
-// authority after "://". An authority ends at "/", "?" or "#", or at a byte that a URL never
+// authority after "//". An authority ends at "/", "?" or "#", or at a byte that a URL never
 // holds unescaped, such as a space or a quotation mark. The scan moves forward only, so it is
-// linear in the message.
+// linear in the message. Text such as a path with "//" in it may lose a part that only looks
+// like userinfo; a diagnostic rather shows less than a credential.
 func stripAuthorityUserinfo(message string) string {
 	var b strings.Builder
 	rest := message
 	for {
-		i := strings.Index(rest, "://")
+		i := strings.Index(rest, "//")
 		if i < 0 {
 			b.WriteString(rest)
 			return b.String()
 		}
-		start := i + len("://")
+		start := i + len("//")
 		b.WriteString(rest[:start])
 		rest = rest[start:]
 		end := strings.IndexFunc(rest, endsAuthority)
@@ -160,7 +184,7 @@ func sanitizeTokens(message string) string {
 }
 
 func isURLSeparator(r rune) bool {
-	return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '<' || r == '>'
+	return unicode.IsSpace(r) || strings.ContainsRune("\"'<>=", r)
 }
 
 // sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose

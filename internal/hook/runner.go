@@ -786,7 +786,7 @@ func decisionFromTouch(t hubclient.TouchResponse) Decision {
 
 func (r Runner) finish(state *runState, ev Event, out Output) Output {
 	if ev.UnknownTool && ev.ToolName != "" {
-		name := strings.ReplaceAll(strings.ReplaceAll(ev.ToolName, "\n", " "), "\r", " ")
+		name := hubclient.Sanitize(strings.ReplaceAll(strings.ReplaceAll(ev.ToolName, "\n", " "), "\r", " "))
 		out.Stderr = append(out.Stderr, []byte("iris: unknown tool "+name+"\n")...)
 		// stderr reaches nobody who keeps it, so doctor gets it from the log too (C4).
 		state.observe("unknown tool " + toolLabel(ev.ToolName))

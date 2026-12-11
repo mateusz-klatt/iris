@@ -2,6 +2,7 @@ package hubclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -134,6 +135,8 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		`proxy="http://user:p@ss@hub.example"`:                 `proxy="http://hub.example"`,
 		"at https://hub.example/a@b and mail me@example.com":   "at https://hub.example/a@b and mail me@example.com",
 		"ends with ://user:s3cret@host":                        "ends with ://host",
+		"relative //user:s3cret@hub.example/path":              "relative //hub.example/path",
+		"upstream=https:user:s3cret@hub.example":               "upstream=" + unparsedHubURL,
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
@@ -180,5 +183,20 @@ func TestStatusGivesUpOnASilentHub(t *testing.T) {
 	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
 	if got.Error == nil || got.Error.Code != "unreachable" || got.Error.Message != "hub request timed out" {
 		t.Fatalf("%+v", got.Error)
+	}
+}
+
+// A status document is redacted value by value, map keys and lists included, before it is
+// printed as text or JSON. Other values keep their type.
+func TestStatusRedactsTheHubsDocument(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"stream":"s","proxy":"via https://user:s3cret@proxy.example/","peers":["https://user:s3cret@a.example/",2],"https://user:s3cret@k.example/":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
+	raw, _ := json.Marshal(got)
+	if got.Error != nil || secretFragment(string(raw)) || got.Status["proxy"] != "via https://proxy.example/" ||
+		got.Status["peers"].([]any)[0] != "https://a.example/" || got.Status["peers"].([]any)[1] != float64(2) || got.Status["https://k.example/"] != true {
+		t.Fatal(string(raw))
 	}
 }

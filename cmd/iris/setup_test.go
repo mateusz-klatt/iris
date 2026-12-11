@@ -619,6 +619,11 @@ func TestSetupClientsStillRefuseAnUnknownName(t *testing.T) {
 	if code != 2 || !strings.Contains(text, `unknown client "emacs"`) {
 		t.Fatalf("code %d\n%s", code, text)
 	}
+	// The name is echoed through the redaction step.
+	text, code = declinedSetup(t, []string{"--clients", "https://user:s3cret@x.example/"}, nil, nil)
+	if code != 2 || strings.Contains(text, "s3cret") || !strings.Contains(text, `unknown client "https://x.example/"`) {
+		t.Fatalf("code %d\n%s", code, text)
+	}
 }
 
 func TestSetupRefusesAnInvalidLocalListenBeforePlanning(t *testing.T) {

@@ -342,6 +342,7 @@ func TestOnlyAFollowableAnswerIsARedirect(t *testing.T) {
 	}{
 		{http.StatusNotModified, "", false},
 		{http.StatusFound, "", false},
+		{http.StatusFound, " ", true},
 		{http.StatusMultipleChoices, "/elsewhere", false},
 		{http.StatusUseProxy, "/elsewhere", false},
 		{http.StatusMovedPermanently, "/elsewhere", true},
@@ -349,10 +350,7 @@ func TestOnlyAFollowableAnswerIsARedirect(t *testing.T) {
 		{http.StatusTemporaryRedirect, "/elsewhere", true},
 		{http.StatusPermanentRedirect, "/elsewhere", true},
 	} {
-		header := http.Header{}
-		if tc.location != "" {
-			header.Set("Location", tc.location)
-		}
+		header := http.Header{"Location": {tc.location}}
 		rt := stopRedirects{base: roundTrip(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: tc.code, Header: header, Body: io.NopCloser(strings.NewReader(""))}, nil
 		})}

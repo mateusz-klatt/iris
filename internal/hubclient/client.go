@@ -483,7 +483,8 @@ func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 func redirects(res *http.Response) bool {
 	switch res.StatusCode {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		return len(res.Header.Values("Location")) != 0
+		// net/http treats an empty Location as none and returns the answer.
+		return res.Header.Get("Location") != ""
 	}
 	return false
 }

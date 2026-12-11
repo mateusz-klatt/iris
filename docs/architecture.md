@@ -46,9 +46,10 @@ before sending a request.
 
 What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
 the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
-doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+doctor, restore-check and the watch and wake stream handshakes, refuses a redirect (a 301,
+302, 303, 307 or 308 with a non-empty `Location`, the answers net/http would follow) in the
 transport, before the client interprets `Location` as a URL, and reports a fixed redirect
-error. An error status is shown as its number and Go's own phrase for it, never the received
+error. Any other 3xx is an ordinary answer, and Go neither follows nor quotes its `Location`. An error status is shown as its number and Go's own phrase for it, never the received
 reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
 header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
 fixed text, because the HTTP client's own error quotes the request URL and the malformed
@@ -59,11 +60,11 @@ that log line with fixed text. The filter matches Go's wording of the message, s
 release that rewords it would pass it through.
 
 The guarantee does not cover free-form text inside a response body: a hub error message, or
-a status field that healthcheck prints. Every client diagnostic, MCP tool errors included,
-passes that text through one redaction step on its way out. It removes the userinfo of every
-authority after `://`, wherever the URL starts in the text, and hides an opaque URL that
-carries `@`. It cannot recognise credentials written without a scheme, such as `user:pass@host`
-on its own. Iris does not control records kept by a proxy, the hub, or the operating
+a status field that healthcheck prints. That text leaves the client through one redaction step:
+the CLI's error line, status in text and JSON, healthcheck, doctor including a live run's
+client output, setup, the hook's unknown-tool line and MCP tool errors. It removes the userinfo
+of every authority after `//`, wherever the URL starts in the text, and hides an opaque URL
+that carries `@`. Text that does not parse as a URL is not recognised as one. Iris does not control records kept by a proxy, the hub, or the operating
 system, or what Go itself writes outside these paths.
 
 On Windows, `iris service status` probes the saved listen address for readiness only when it

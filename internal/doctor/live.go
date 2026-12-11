@@ -357,7 +357,7 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	// the file with a tool no pre-edit hook sees. A failed run already shows it.
 	failed := !res.HookFired || !res.ClaimReached || !res.ToolsAnswered || !res.FileEdited
 	if failed && runErr == nil && !timedOut {
-		notes = append(notes, "client output: "+clip(out))
+		notes = append(notes, "client output: "+clip([]byte(hubclient.Sanitize(string(out)))))
 	}
 	res.Detail = strings.Join(notes, "; ")
 	return res

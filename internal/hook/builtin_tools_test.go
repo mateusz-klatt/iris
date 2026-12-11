@@ -584,3 +584,22 @@ func TestANearNameStaysUnknown(t *testing.T) {
 		}
 	}
 }
+
+// An unknown tool's name comes from the client and is echoed only through the redaction step.
+func TestUnknownToolLineHidesURLCredentials(t *testing.T) {
+	payload := `{"session_id":"s1","cwd":"/workspace/project","hook_event_name":"PreToolUse","tool_name":"https://user:s3cret@x.example/","tool_input":{},"tool_use_id":"t1"}`
+	env := failureEnv(t)
+	out := Runner{
+		ClientName: "claude",
+		EventName:  "PreToolUse",
+		Stdin:      strings.NewReader(payload),
+		Getenv:     env,
+		Hub:        &countingHub{fn: func() {}},
+		after:      never,
+		logAfter:   never,
+	}.Run()
+	assertAllow(t, ClientClaude, out)
+	if string(out.Stderr) != "iris: unknown tool https://x.example/\n" {
+		t.Fatalf("stderr %q", out.Stderr)
+	}
+}
