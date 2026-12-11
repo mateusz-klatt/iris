@@ -94,7 +94,7 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 		t.Fatal("a different message was taken for a retry")
 	}
 	// Another assistant of the same person is not a retry of this one.
-	if other := f.send(t, f.sender(t, 2), f.mail("once")); other["message_id"] == first["message_id"] {
+	if other := f.send(t, f.anotherAssistant(t).sender(t, 2), f.mail("once")); other["message_id"] == first["message_id"] {
 		t.Fatal("another grant's message was taken for a retry")
 	}
 }
@@ -214,7 +214,7 @@ func TestConnectorSendNeedsCurrentWriteAccess(t *testing.T) {
 
 func TestConnectorSendLimitIsPerGrant(t *testing.T) {
 	f := newConnectorFixture(t)
-	p, other := f.sender(t, 1), f.sender(t, 2)
+	p, other := f.sender(t, 1), f.anotherAssistant(t).sender(t, 2)
 	var first map[string]any
 	for i := range connectorSendLimit {
 		out := f.send(t, p, f.mail(fmt.Sprint(i)))
