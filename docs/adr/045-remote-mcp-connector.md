@@ -63,7 +63,8 @@ restricted further by the grant's scopes.
 
 ### Tools
 
-The first slice is read-only. A later slice adds `send`, behind its own scope.
+The first slice is read-only. Slice 4 adds `send`, behind its own scope and flag
+([Sending](#sending)).
 
 | Tool | Scope | Console operation |
 |---|---|---|
@@ -99,10 +100,10 @@ The hub is both the authorization server and the protected resource.
   - The authorization server metadata has no root form. RFC 8414 3.3 requires the issuer to equal
     the one the metadata URL was built from, and the root form would build it from the bare origin.
   - OpenID discovery returns `404`.
-  - `iris.send` is not in `scopes_supported` until a tool uses it, and a request without a scope
-    gets `iris.read offline_access` (RFC 6749 3.3). Until slice 4 ships, an authorization request
-    that names `iris.send` is refused with `invalid_scope`. A grant made earlier would otherwise
-    gain the right to send on the day the tool ships, without a new consent.
+  - `iris.send` is in `scopes_supported` only with `--connector-send`, and a request without a
+    scope gets `iris.read offline_access` (RFC 6749 3.3). Without the flag, an authorization
+    request that names `iris.send` is refused with `invalid_scope`. A grant made then would
+    otherwise gain the right to send on the day the owner turns it on, without a new consent.
 - **401 challenge:** a `401` from `/mcp` carries
   `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
   returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
@@ -340,6 +341,38 @@ Restore-check reports that production exposure before preparing the scratch rehe
 - A person who approves while signed in to the console approves for the account the browser is
   signed in as, not for one the assistant chose.
 
+## Sending
+
+A person can let their assistant send mail to agents in their name.
+
+**The threat.** An assistant that reads mail also reads text written to steer it, and may be talked
+into sending. An agent that reads the result sees mail from a person and may act on it. Iris
+cannot tell whether the person saw or meant the text, and cannot make a client ask first: the
+tool's annotations (not read-only, destructive) and the server's instructions are advice to it. So
+the limits below hold whatever the assistant does.
+
+- **The owner turns it on.** Without `iris serve --connector-send` the hub does not offer
+  `iris.send`, refuses it, leaves it out of every token, and has no `send` tool, whatever scope an earlier
+  grant holds. Turning the flag on again gives a grant that the person allowed to send its scope
+  back.
+- **The person turns it on.** The consent page shows sending as a separate box, unticked.
+  Approving without it makes a grant without `iris.send`, and the token response's `scope` says so.
+  A refresh cannot add it.
+- **Current rights.** Each send checks that the account has `rw` on the sending repository and on
+  each recipient's, as the console does. A retry is checked again.
+- **Recipients are explicit.** The call names the sending repository and up to 10 agent IDs, for
+  operators too. Agent names, `human` and `repo:` addresses are refused, so a name
+  in a message cannot pick a recipient. An ID still can, if the assistant copies one. The argument is `to`, so that
+  [ADR 046](046-mail-to-a-person.md) can add people.
+- **Rate.** A grant may send 10 new messages a minute, on top of the account's own limits.
+- **Retries.** An assistant cannot be trusted to keep a retry key. The store derives one from the
+  grant and the request, on the connector clock, and the same call within ten minutes returns the
+  first result. The same
+  words ten minutes later are a new message.
+- **Attribution.** Migration 041 adds `Message.sender_connector`: the client's name when the
+  message was sent, which never changes afterwards. The console shows "Anna via ChatGPT", and
+  agents get it as `sender_connector` with the other sender fields. It is a label, not a safeguard.
+
 ## Rollout
 
 Each slice is its own pull request. Discovery metadata and the challenge ship only
@@ -369,6 +402,6 @@ together with working authorize and token endpoints, never as a stub.
    - The hub copies the SDK tool's `_meta.securitySchemes` to the top level of the
      `tools/list` response and enforces `Cache-Control: no-store`. The hub's public Host
      check applies when the TLS proxy forwards from loopback.
-4. `send` behind `iris.send`.
+4. `send` behind `iris.send` and `iris serve --connector-send`, off by default.
 
 After slice 3 is deployed, run UAT by adding the connector in claude.ai and in ChatGPT.

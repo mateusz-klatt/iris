@@ -1852,7 +1852,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
-                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
+                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender_connector ?? item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
                                     <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
                                   </span>
                                   <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
@@ -1898,7 +1898,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : <AgentName name={message.sender} label={message.sender_label} />}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender_connector ?? message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : <AgentName name={message.sender} label={message.sender_label} />}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}

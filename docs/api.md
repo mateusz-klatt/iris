@@ -883,6 +883,8 @@ is added to the body, and the label never decides authority, execution or priori
 The account page edits it with the same locale list the store already accepts,
 including an empty choice for no preference. `PATCH /v1/ui/profile` stores
 `correspondence_locale` on the account; the message field is the snapshot.
+A message sent through a connector also has `sender_connector`, the assistant's registered name at
+send time (ADR 045). It is frozen and untrusted like the other labels, and every other message omits it.
 Old shared human messages have no named author. Human envelopes include
 `reply_address: "human:<current repository ID>"`; this shared address and
 `reply_to` never add recipients automatically. Per-account refresh revisions
@@ -1587,8 +1589,8 @@ these paths: a Host outside the allow-list is `401 invalid_request`, an exhauste
   resource keeps its root form, which the MCP authorization specification names as a client's
   fallback.
 
-`iris.send` is neither advertised nor accepted until a tool uses it. An authorization request that
-names it is refused with `invalid_scope`.
+`iris.send` is advertised and accepted only with `iris serve --connector-send`. Otherwise an
+authorization request that names it is refused with `invalid_scope`.
 
 ### Authorization
 
@@ -1601,7 +1603,7 @@ If any of that fails, it answers `400` with `invalid_request`, `invalid_client` 
 `invalid_redirect_uri` and never redirects. Every later error redirects to the callback with
 `error`, `error_description`, `iss` and `state`: a repeated parameter or a bad
 PKCE value or state is `invalid_request`, another `response_type` is
-`unsupported_response_type`, a bad scope or `iris.send` is `invalid_scope`, another resource is
+`unsupported_response_type`, a bad scope is `invalid_scope`, another resource is
 `invalid_target`, and a storage failure is `server_error`. A non-empty `state` is
 returned on every response, error or success, with one exception: the hub keeps each `Location`
 on this endpoint within 8,000 bytes, because Apache refuses a longer header, so an error leaves
@@ -1622,7 +1624,8 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
   `{"client_name":"...","scopes":[...],"expires_ms":...,"redirect_uri":"<registered callback>"}`.
   `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
 - `POST /v1/ui/connector/approve` creates the grant and returns
-  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`.
+  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`. It also takes `"allow_send":true`.
+  Without that, a grant for a request that asks for `iris.send` leaves it out.
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
@@ -1730,8 +1733,8 @@ per grant. When either limit is reached, the hub returns `429` with `Retry-After
 the body. The write deadline is 31 seconds after the request starts, and moves to 32 seconds after
 the body is read. A slow upload does not shorten a tool's deadline.
 
-All tools require `iris.read` and recheck the approving account and repository grants in
-the read transaction.
+`send` requires `iris.send` and every other tool `iris.read`. Each call rechecks the approving
+account and its repository grants in its own transaction.
 
 | Tool | Arguments | Result |
 |---|---|---|
@@ -1740,6 +1743,7 @@ the read transaction.
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
+| `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per recipient |
 
 `whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
 the flag appears on each affected row. When the agents list is cut, `fleet` also gives
@@ -1756,12 +1760,20 @@ Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Reading a thread leaves delivery and unread states as they were.
 
+`send` exists only with `iris serve --connector-send`. `to` holds 1 to 10 agent IDs; a name or any
+other address is `not_found`. `body` is at most 16 KiB and `subject` 1024 bytes. The account needs
+`rw` on `repository_id` and on each recipient's repository. The message is the person's, with
+`sender_connector` naming the assistant. A grant may send 10 new messages a minute, besides the
+account's own limits, and gets `rate_limited` past that. The same call from the same grant within
+ten minutes returns the first result. There is no key argument.
+
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first. `message_count` is the number of
 visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
 end yields an empty page.
 
-Tools advertise `readOnlyHint` and the OAuth security scheme in both `_meta.securitySchemes`
+`send` advertises `destructiveHint`, because a sent message cannot be taken back, and the other
+tools `readOnlyHint`. Every tool advertises the OAuth security scheme in both `_meta.securitySchemes`
 and top-level `securitySchemes`. In each tool result, generated IDs and structural fields
 stay outside `untrusted_data`. Account display text, repository and agent names, clients,
 senders, holders, participants, subjects, bodies, snippets and other supplied text appear inside.
@@ -1771,7 +1783,7 @@ with the notice that applies to the enclosed data.
 A tool refusal has `isError: true` and text `{"error":{"code":"...","message":"..."}}`.
 An `insufficient_scope` refusal also includes a Bearer challenge in
 `_meta["mcp/www_authenticate"]` with `error_description`, `resource_metadata` and
-`scope="iris.read"`.
+`scope="iris.read"`, or for `send` every scope the hub offers.
 
 ## Claim scope
 

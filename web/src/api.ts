@@ -125,6 +125,8 @@ export interface MessageAuthor {
   sender_display_name?: string;
   /** Frozen correspondence language of a person-written message. Absent when unset. */
   sender_correspondence_locale?: string;
+  /** The assistant a person sent the message through, frozen when it was sent. */
+  sender_connector?: string;
 }
 
 export interface ThreadsPage {

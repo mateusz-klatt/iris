@@ -70,7 +70,7 @@ it("reads the request once, shows what it asks for and returns the approval to t
 
   await user.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
-  expect(decisions).toEqual([{ action: "approve", body: { request }, csrf: operatorSession.csrf }]);
+  expect(decisions).toEqual([{ action: "approve", body: { request, allow_send: false }, csrf: operatorSession.csrf }]);
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
 });
@@ -123,12 +123,33 @@ it("returns a denial to the assistant and names any other scope as it is", async
     http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, repositories: [] })),
   );
   render(<App connect={() => () => {}} />);
-  expect(await screen.findByText("Send messages as you where you can send")).toBeVisible();
+  // Sending is asked for separately, and nothing is ticked for the person.
+  expect(await screen.findByRole("checkbox", { name: "Send messages as you where you can send" })).not.toBeChecked();
   expect(screen.getByText("iris.future")).toBeVisible();
   expect(screen.getByText("None. Your account has no repository access yet.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Deny" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
   expect(decisions.map((d) => d.action)).toEqual(["deny"]);
+});
+
+it.each([true, false])("sends the person's own choice about sending when they approve: %s", async (allow) => {
+  const user = userEvent.setup();
+  const decisions: { body: unknown }[] = [];
+  consentHandlers(decisions);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox", { name: "Send messages as you where you can send" });
+  if (allow) await user.click(send);
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
+  expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: allow }]);
+});
+
+it("does not mention sending when the assistant does not ask for it", async () => {
+  consentHandlers();
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeVisible();
+  expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
 it("asks a signed-out person to sign in first and then shows the request", async () => {

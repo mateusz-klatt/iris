@@ -105,7 +105,7 @@ func (t *transaction) threadAuthors(thread map[string]any, visible string, args 
 		var accountID, username, displayName, correspondence string
 		rows.Scan(&accountID, &username, &displayName, &correspondence)
 		author := map[string]any{}
-		messageAttribution(accountID, username, displayName, correspondence, author)
+		messageAttribution(accountID, username, displayName, correspondence, "", author)
 		authors = append(authors, author)
 	}
 	thread["authors"] = authors

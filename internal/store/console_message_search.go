@@ -34,7 +34,7 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	q := `SELECT m.id,m.thread_id,m.subject,snippet(MessageSearch,-1,'','','…',16),m.created_ms,` + mailAgentLabel + `,
- COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+ COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM MessageSearch JOIN Message m ON m.rowid=MessageSearch.rowid JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
  WHERE MessageSearch MATCH ? AND ` + visible
 	args := append([]any{match}, visibleArgs...)
@@ -62,9 +62,9 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 			page["next"] = base64.RawURLEncoding.EncodeToString(raw)
 			break
 		}
-		var message, thread, subject, snippet, sender, accountID, username, displayName, correspondence string
+		var message, thread, subject, snippet, sender, accountID, username, displayName, correspondence, connector string
 		var created int64
-		rows.Scan(&message, &thread, &subject, &snippet, &created, &sender, &accountID, &username, &displayName, &correspondence)
+		rows.Scan(&message, &thread, &subject, &snippet, &created, &sender, &accountID, &username, &displayName, &correspondence, &connector)
 		if len(snippet) > consoleMessageSnippetLimit {
 			const ellipsis = "…"
 			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
@@ -77,7 +77,7 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
 			"sender":     sender,
 			"created_at": time.UnixMilli(created).UTC().Format(time.RFC3339Nano),
 		}
-		messageAttribution(accountID, username, displayName, correspondence, hit)
+		messageAttribution(accountID, username, displayName, correspondence, connector, hit)
 		results = append(results, hit)
 		cursor.At, cursor.ID = created, message
 	}

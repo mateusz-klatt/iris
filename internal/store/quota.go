@@ -32,6 +32,11 @@ type crossWindow struct {
 // allowCross records n cross-repository recipients for principal, or refuses the
 // whole send when they would pass the limit. A refused send records nothing.
 func (s *Store) allowCross(principal string, n int, now time.Time) bool {
+	return s.allowWindow(principal, n, crossLimit, now)
+}
+
+// allowWindow records n in principal's current minute, or refuses them all past the limit.
+func (s *Store) allowWindow(principal string, n, limit int, now time.Time) bool {
 	if s.cross == nil {
 		s.cross = map[string]crossWindow{}
 	}
@@ -39,7 +44,7 @@ func (s *Store) allowCross(principal string, n int, now time.Time) bool {
 	if !now.Before(w.start.Add(time.Minute)) {
 		w = crossWindow{start: now}
 	}
-	if w.count+n > crossLimit {
+	if w.count+n > limit {
 		return false
 	}
 	w.count += n

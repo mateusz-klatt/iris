@@ -30,9 +30,21 @@ const (
 	maxConnectorLocation = 8000
 )
 
-// connectorScopesSupported is what discovery offers. iris.send is not offered until a tool
-// uses it, so an assistant that asks for everything it is offered does not ask for it.
-var connectorScopesSupported = []string{store.ConnectorScopeRead, store.ConnectorScopeOffline}
+// connectorScopesSupported is what discovery offers. Without --connector-send it leaves out
+// iris.send, so an assistant that asks for everything it is offered does not ask for it.
+func (h *Hub) connectorScopesSupported() []string {
+	if h.connectorSend {
+		return []string{store.ConnectorScopeRead, store.ConnectorScopeSend, store.ConnectorScopeOffline}
+	}
+	return []string{store.ConnectorScopeRead, store.ConnectorScopeOffline}
+}
+
+// EnableConnectorSend lets a connector ask for iris.send and use the send tool (iris serve
+// --connector-send). Call it before EnableConnectors.
+func (h *Hub) EnableConnectorSend() {
+	h.connectorSend = true
+	h.store.EnableConnectorSend()
+}
 
 // EnableConnectors serves the connector's OAuth routes and consent API (iris serve --connectors).
 // Configure it after SetPublicURL and before serving.
@@ -164,7 +176,7 @@ func (h *Hub) connectorResourceMetadata(w http.ResponseWriter, _ *http.Request) 
 	writeJSON(w, map[string]any{
 		"resource":                 issuer,
 		"authorization_servers":    []string{issuer},
-		"scopes_supported":         connectorScopesSupported,
+		"scopes_supported":         h.connectorScopesSupported(),
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "Iris",
 	})
@@ -185,7 +197,7 @@ func (h *Hub) connectorServerMetadata(w http.ResponseWriter, _ *http.Request) {
 		"code_challenge_methods_supported":               []string{"S256"},
 		"token_endpoint_auth_methods_supported":          methods,
 		"revocation_endpoint_auth_methods_supported":     methods,
-		"scopes_supported":                               connectorScopesSupported,
+		"scopes_supported":                               h.connectorScopesSupported(),
 		"authorization_response_iss_parameter_supported": true,
 	})
 }
@@ -267,10 +279,10 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = connectorDefaultScope
 	}
-	// No tool uses iris.send until slice 4 of ADR 045, so no grant may hold it yet: a grant
-	// made now would gain the right to send the day the tool ships, without a new consent.
-	if slices.Contains(strings.Split(scope, " "), store.ConnectorScopeSend) {
-		refuse("invalid_scope", "iris.send is not offered yet")
+	// A grant made while sending is off would gain it, without a new consent, the day the owner
+	// turns it on.
+	if !h.connectorSend && slices.Contains(strings.Split(scope, " "), store.ConnectorScopeSend) {
+		refuse("invalid_scope", "this hub does not let connectors send")
 		return
 	}
 	request, err := h.store.RequestConnectorAuthorization(r.Context(), issuer, store.ConnectorAuthorization{
@@ -452,7 +464,8 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	var input struct {
-		Request string `json:"request"`
+		Request   string `json:"request"`
+		AllowSend bool   `json:"allow_send"`
 	}
 	if !consoleDecode(w, r, &input) {
 		return
@@ -466,7 +479,12 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 		writeJSON(w, consent)
 		return
 	}
-	decide := h.store.ApproveConnectorRequest
+	// A request for iris.send asks; only the person's own tick for it, which the consent page
+	// sends as allow_send, grants it.
+	decide := h.store.ApproveConnectorRequestWithoutSend
+	if input.AllowSend {
+		decide = h.store.ApproveConnectorRequest
+	}
 	if action == "deny" {
 		decide = h.store.DenyConnectorRequest
 	}

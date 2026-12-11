@@ -215,6 +215,7 @@ describe("named console", () => {
       messages: [
         { ...threadDetail.messages[0], ...authored, sender_correspondence_locale: "pl" },
         { ...threadDetail.messages[0], ...authored, id: "ms_plain" },
+        { ...threadDetail.messages[0], ...authored, id: "ms_assistant", sender_connector: "ChatGPT" },
       ],
     })));
     const user = userEvent.setup();
@@ -223,6 +224,7 @@ describe("named console", () => {
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
     expect(await screen.findByText("Author via human (pl)")).toBeVisible();
     expect(screen.getByText("Author via human")).toBeVisible();
+    expect(screen.getByText("Author via ChatGPT")).toBeVisible();
   });
 
   it("requires an explicit recipient when a cross-repository sender is outside the writable directory", async () => {

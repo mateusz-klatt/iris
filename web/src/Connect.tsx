@@ -9,7 +9,6 @@ import "./account.css";
 
 const scopeKeys: Record<string, string> = {
   "iris.read": "connect.scopeRead",
-  "iris.send": "connect.scopeSend",
   offline_access: "connect.scopeOffline",
 };
 
@@ -46,6 +45,7 @@ export default function Connect({ request, session, onDone }: { request: string;
   const [attempt, setAttempt] = useState(0);
   const [deciding, setDeciding] = useState(false);
   const [decisionFailed, setDecisionFailed] = useState(false);
+  const [allowSend, setAllowSend] = useState(false);
   const [badCallback, setBadCallback] = useState(false);
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export default function Connect({ request, session, onDone }: { request: string;
     setDeciding(true);
     setDecisionFailed(false);
     try {
-      const callback = await decideConnectorRequest(request, approve);
+      const callback = await decideConnectorRequest(request, approve, allowSend);
       try {
         const target = new URL(callback);
         const registered = new URL(redirectURI);
@@ -105,7 +105,11 @@ export default function Connect({ request, session, onDone }: { request: string;
         <p>{t("connect.request", { client: loaded.consent.client_name, account })}</p>
         <p>{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
-        <ul>{loaded.consent.scopes.map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
+        <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
+        {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
+        {loaded.consent.scopes.includes("iris.send") ? <label className="iris-connect-send">
+          <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
+        </label> : null}
         <h2>{t("connect.repositoriesTitle")}</h2>
         {loaded.repositories.length === 0
           ? <p>{t("connect.noRepositories")}</p>

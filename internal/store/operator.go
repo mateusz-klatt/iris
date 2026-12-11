@@ -644,18 +644,18 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
-		var subject, sender, accountID, username, displayName, correspondence string
+		var subject, sender, accountID, username, displayName, correspondence, connector string
 		// A thread is titled by its earliest message visible here, because its first message
 		// may belong to another repository's view, or have been removed by forget.
-		if err := t.row(`SELECT m.subject,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+		if err := t.row(`SELECT m.subject,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
  WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).
-			Scan(&subject, &sender, &accountID, &username, &displayName, &correspondence); err != nil {
+			Scan(&subject, &sender, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
 			return nil, err
 		}
 		th["subject"] = subject
 		th["sender"] = sender
-		messageAttribution(accountID, username, displayName, correspondence, th)
+		messageAttribution(accountID, username, displayName, correspondence, connector, th)
 		names := []string{}
 		participantLabels := map[string]string{}
 		// Participants of the messages visible here only, not of the whole thread.
@@ -770,14 +770,14 @@ func (t *transaction) threadMatch(thread map[string]any, match, repo string, can
 	if canRank {
 		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
 	}
-	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,'')` +
+	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
 		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
 		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
 		` ORDER BY ` + order + ` LIMIT 1`
 	args := append([]any{match, thread["id"]}, searchArgs...)
-	var messageID, sender, snippet, accountID, username, displayName, correspondence string
+	var messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
 	var created int64
-	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence); err != nil {
+	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
 		return matchError(err)
 	}
 	if len(snippet) > consoleMessageSnippetLimit {
@@ -790,7 +790,7 @@ func (t *transaction) threadMatch(thread map[string]any, match, repo string, can
 		"created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}),
 		"snippet":    snippet,
 	}
-	messageAttribution(accountID, username, displayName, correspondence, hit)
+	messageAttribution(accountID, username, displayName, correspondence, connector, hit)
 	thread["match"] = hit
 	return nil
 }
@@ -821,7 +821,7 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	} else {
 		messageArgs = append(append(messageArgs, id), args...)
 	}
-	rows, err := t.rows(prefix+`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),m.rowid FROM `+source+` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`+filter+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
+	rows, err := t.rows(prefix+`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,''),m.rowid FROM `+source+` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`+filter+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -833,10 +833,10 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	var highWaterRowID int64
 	var highWaterID string
 	for rows.Next() {
-		var mid, sender, senderLabel, subject, body, repo, accountID, username, displayName, correspondence string
+		var mid, sender, senderLabel, subject, body, repo, accountID, username, displayName, correspondence, connector string
 		var at, rowID int64
 		var reply sql.NullString
-		rows.Scan(&mid, &sender, &senderLabel, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &correspondence, &rowID)
+		rows.Scan(&mid, &sender, &senderLabel, &subject, &body, &at, &reply, &repo, &accountID, &username, &displayName, &correspondence, &connector, &rowID)
 		if rowID > highWaterRowID {
 			highWaterRowID = rowID
 			highWaterID = mid
@@ -850,7 +850,7 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 				message["reply_address"] = "human:" + repo
 			}
 		}
-		messageAttribution(accountID, username, displayName, correspondence, message)
+		messageAttribution(accountID, username, displayName, correspondence, connector, message)
 		messages = append(messages, message)
 	}
 	err = rows.Err()

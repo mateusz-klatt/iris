@@ -514,6 +514,24 @@ it("shows agent labels and correspondence language labels on search match author
         snippet: "Matching person note",
       },
     },
+    {
+      id: "ms_assistant",
+      subject: "Assistant match",
+      participants: ["human", "claude-host"],
+      count: 1,
+      last_at: "2026-11-06T10:00:00Z",
+      unread: 0,
+      match: {
+        message_id: "ms_assistant_hit",
+        sender: "human",
+        sender_account_id: "ca_grace",
+        sender_username: "grace",
+        sender_display_name: "Grace Hopper",
+        sender_connector: "ChatGPT",
+        created_at: "2026-11-06T10:00:00Z",
+        snippet: "Matching assistant note",
+      },
+    },
   ];
   server.use(
     http.get("*/v1/ui/threads", ({ request }) => {
@@ -531,4 +549,5 @@ it("shows agent labels and correspondence language labels on search match author
   expect(agentMeta).toHaveTextContent("codex-host agent label: Zebra");
   expect(within(agentMeta).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
   expect(screen.getByText("Grace Hopper via human (pl)", { selector: ".thread-match-meta span" })).toBeVisible();
+  expect(screen.getByText("Grace Hopper via ChatGPT", { selector: ".thread-match-meta span" })).toBeVisible();
 });

@@ -32,11 +32,14 @@ func connectorChallenge(verifier string) string {
 }
 
 // connectorSetup is a hub behind its public origin, as claude.ai and ChatGPT reach it.
-func connectorSetup(t *testing.T) (*Hub, string) {
+func connectorSetup(t *testing.T, configure ...func(*Hub)) (*Hub, string) {
 	t.Helper()
 	h, _, file := consoleSetup(t)
 	if err := h.SetPublicURL(connectorOrigin); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range configure {
+		f(h)
 	}
 	if err := h.EnableConnectors(); err != nil {
 		t.Fatal(err)
@@ -884,7 +887,7 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 		{"unsupported_response_type", func(q url.Values) { q.Set("response_type", "token") }},
 		{"invalid_request", func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.admin") }},
-		// No tool sends yet, so no grant may hold iris.send (ADR 045 slice 4).
+		// This hub does not let connectors send, so no grant may hold iris.send (ADR 045).
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.read iris.send") }},
 		{"invalid_scope", func(q url.Values) { q.Set("scope", "iris.send") }},
 		{"invalid_target", func(q url.Values) { q.Set("resource", connectorOrigin) }},

@@ -64,7 +64,7 @@ func TestMessageWrappersKeepNamedAuthorsInsideUntrustedData(t *testing.T) {
 func TestHistoryThreadAndReadKeepCorrespondenceLocale(t *testing.T) {
 	for _, name := range []string{"history", "thread", "read"} {
 		t.Run(name, func(t *testing.T) {
-			message := map[string]any{"id": "d", "message_id": "m", "thread_id": "t", "sender": "human", "sender_account_id": "ca_person", "sender_username": "Person", "sender_display_name": "Untrusted person label", "sender_correspondence_locale": "pl", "reply_address": "human:rp_origin", "subject": "subject", "body": "body"}
+			message := map[string]any{"id": "d", "message_id": "m", "thread_id": "t", "sender": "human", "sender_account_id": "ca_person", "sender_username": "Person", "sender_display_name": "Untrusted person label", "sender_correspondence_locale": "pl", "sender_connector": "ChatGPT", "reply_address": "human:rp_origin", "subject": "subject", "body": "body"}
 			result := map[string]any{}
 			args := map[string]any{}
 			switch name {
@@ -89,6 +89,9 @@ func TestHistoryThreadAndReadKeepCorrespondenceLocale(t *testing.T) {
 			untrusted := item["untrusted_data"].(map[string]any)
 			if item["sender_correspondence_locale"] != "pl" || untrusted["sender_correspondence_locale"] != "pl" {
 				t.Fatal("wrapper dropped the frozen correspondence locale", item["sender_correspondence_locale"], untrusted["sender_correspondence_locale"])
+			}
+			if untrusted["sender_connector"] != "ChatGPT" {
+				t.Fatal("wrapper dropped the assistant the person wrote through")
 			}
 			if untrusted["sender_account_id"] != "ca_person" || untrusted["body"] != "body" {
 				t.Fatal("wrapper lost the person or the message text")

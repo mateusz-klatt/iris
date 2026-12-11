@@ -23,7 +23,7 @@ const deliveriesSQL = `SELECT m.id,m.thread_id,m.subject,m.created_ms,a.name,
  CASE WHEN d.execution_id IS NULL THEN 'pending' ELSE 'inflight' END,
  COALESCE((SELECT x.state FROM Execution x WHERE x.agent_id=a.id ORDER BY x.rowid DESC LIMIT 1),'none'),
  EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),
- COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+ COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM Delivery d JOIN Message m ON m.id=d.message_id
  JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=d.recipient_agent_id
  WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id)
@@ -55,10 +55,10 @@ func (t *transaction) deliveries(r Request) (map[string]any, error) {
 	byID := map[string]map[string]any{}
 	more := false
 	for rows.Next() {
-		var id, thread, subject, name, state, latest, accountID, username, displayName, correspondence string
+		var id, thread, subject, name, state, latest, accountID, username, displayName, correspondence, connector string
 		var created int64
 		var reachable bool
-		rows.Scan(&id, &thread, &subject, &created, &name, &state, &latest, &reachable, &accountID, &username, &displayName, &correspondence)
+		rows.Scan(&id, &thread, &subject, &created, &name, &state, &latest, &reachable, &accountID, &username, &displayName, &correspondence, &connector)
 		reason := "unreachable"
 		if reachable {
 			if now.Sub(time.UnixMilli(created)) <= deliveryWait {
@@ -75,7 +75,7 @@ func (t *transaction) deliveries(r Request) (map[string]any, error) {
 				break
 			}
 			m = map[string]any{"id": id, "thread_id": thread, "subject": subject, "created_at": timestamp(sql.NullInt64{Int64: created, Valid: true}), "recipients": []map[string]any{}}
-			messageAttribution(accountID, username, displayName, correspondence, m)
+			messageAttribution(accountID, username, displayName, correspondence, connector, m)
 			byID[id] = m
 			messages = append(messages, m)
 		}

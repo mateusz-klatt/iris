@@ -1,8 +1,47 @@
 package store
 
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// What a connector grant may send, on top of the account's own limits (ADR 045). A hostile
+// message can talk an assistant into sending, and these bound how far that goes.
+const (
+	connectorSendLimit      = 10 // new messages a minute
+	connectorSendRecipients = 10
+	// connectorSendWindow is how long the same call from the same grant counts as a retry.
+	connectorSendWindow = 10 * time.Minute
+)
+
+// connectorSendKey is the retry key of a connector's send: the one a first call within
+// connectorSendWindow was stored under, or else a new one. It holds the connector clock, which a
+// step back of the wall clock does not move. A key from after now counts too, because a restart
+// can resume that clock earlier.
+func (t *transaction) connectorSendKey(request [32]byte) (string, error) {
+	sum := sha256.Sum256([]byte(t.connector.grant + " " + string(request[:])))
+	prefix := "connector:" + hex.EncodeToString(sum[:16]) + ":"
+	now := t.connectorNow()
+	var key string
+	err := t.row("SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? ORDER BY key DESC LIMIT 1",
+		t.console.ID, fmt.Sprintf("%s%020d", prefix, now-connectorSendWindow.Milliseconds()), prefix+";").Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Sprintf("%s%020d", prefix, now), nil
+	}
+	return key, err
+}
+
 // consoleWriteRepository checks current records, including on a retry after a
 // repair. An old request's repository ID is never authority for a new message.
 func (t *transaction) consoleWriteRepository(repo string) error {
+	return t.consoleWritable(repo, "unknown writable repository")
+}
+
+func (t *transaction) consoleWritable(repo, refusal string) error {
 	var allowed bool
 	err := t.row(`SELECT EXISTS(SELECT 1 FROM Repository r WHERE r.id=? AND (?='operator' OR EXISTS
  (SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=? AND g.repository_id=r.id AND g.mode='rw')))`, repo, t.console.Role, t.console.ID).Scan(&allowed)
@@ -10,7 +49,7 @@ func (t *transaction) consoleWriteRepository(repo string) error {
 		return err
 	}
 	if !allowed {
-		return fail("not_found", "unknown writable repository")
+		return fail("not_found", refusal)
 	}
 	return nil
 }
@@ -19,13 +58,16 @@ func (t *transaction) consoleWriteRepository(repo string) error {
 // shared mail deliberately has no person attributed to it. An empty
 // correspondence language is omitted so agent-written mail and unlabeled
 // person mail do not grow a field.
-func messageAttribution(account, username, display, correspondence string, out map[string]any) {
+func messageAttribution(account, username, display, correspondence, connector string, out map[string]any) {
 	if account != "" {
 		out["sender_account_id"] = account
 		out["sender_username"] = username
 		out["sender_display_name"] = display
 		if correspondence != "" {
 			out["sender_correspondence_locale"] = correspondence
+		}
+		if connector != "" {
+			out["sender_connector"] = connector
 		}
 	}
 }
@@ -35,6 +77,14 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	operation := "send"
 	if r.ReplyTo != "" {
 		operation = "reply"
+	}
+	if t.connector != nil {
+		// An assistant brings no retry key it could be trusted to keep, so the store derives one.
+		key, err := t.connectorSendKey(consoleFingerprint(operation, request))
+		if err != nil {
+			return nil, err
+		}
+		r.Key = key
 	}
 	saved, err := t.consoleOperation(t.console.ID, r.Key, operation, request)
 	if err != nil {
@@ -49,11 +99,18 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if len(r.To) == 0 || len(r.To) > 100 {
 		return nil, fail("bad_request", "provide 1 to 100 recipients")
 	}
-	repo := r.RepositoryID
-	if t.console.Role == "member" && repo == "" {
-		return nil, fail("bad_request", "member sends require an explicit repository_id")
+	if t.connector != nil && len(r.To) > connectorSendRecipients {
+		return nil, fail("bad_request", fmt.Sprintf("a connector message takes at most %d recipients", connectorSendRecipients))
 	}
-	if t.console.Role == "operator" {
+	repo := r.RepositoryID
+	// A connector names the sending repository and each agent by its ID, whatever the person's
+	// role, so a name in a message can never pick who receives the mail.
+	explicit := t.console.Role == "member" || t.connector != nil
+	if explicit {
+		if repo == "" {
+			return nil, fail("bad_request", "repository_id is required: name the sending repository")
+		}
+	} else {
 		repo, err = t.operatorRepository(r)
 		if err != nil {
 			return nil, err
@@ -67,7 +124,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	seen := map[string]bool{}
 	for _, address := range r.To {
 		var a recipient
-		if t.console.Role == "member" {
+		if explicit {
 			err = t.row("SELECT id,name,repository_id FROM Agent WHERE id=? AND client<>'human' AND retired_ms IS NULL", address).Scan(&a.id, &a.name, &a.repo)
 			err = missing(err, "unknown recipient")
 		} else {
@@ -76,7 +133,8 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = t.consoleWriteRepository(a.repo); err != nil {
+		// The refusal is an unknown ID's, so it does not confirm that a hidden agent exists.
+		if err = t.consoleWritable(a.repo, "unknown recipient"); err != nil {
 			return nil, err
 		}
 		if !seen[a.id] {
@@ -101,18 +159,26 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	// Account identity survives logout/relogin. Retries consume no send quota.
 	// Both quotas are conservative on a subsequent storage failure, as machine
 	// cross-repository quotas already are, and are intentionally reset on restart.
+	// The grant's limit comes first, so an assistant past it does not use up the person's own.
+	if t.connector != nil && !t.s.allowWindow("connector-send:"+t.connector.grant, 1, connectorSendLimit, t.s.clock.Now()) {
+		return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
+	}
 	if !t.s.allowCross("console-send:"+t.console.ID, 1, t.s.clock.Now()) {
 		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
 	}
 	if cross > 0 && !t.s.allowCross("console-cross:"+t.console.ID, cross, t.s.clock.Now()) {
 		return nil, crossRefused()
 	}
+	connector := ""
+	if t.connector != nil {
+		connector = t.connector.clientName
+	}
 	e, err := t.operatorSender(repo)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = t.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale)
- VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,NULLIF(?,''))`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, r.ReplyTo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale); err != nil {
+	if _, err = t.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale,sender_connector)
+ VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,NULLIF(?,''),NULLIF(?,''))`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, r.ReplyTo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector); err != nil {
 		return nil, err
 	}
 	result := consoleSendResult{MessageID: message, ThreadID: thread, Deliveries: []consoleDeliveryResult{}}
@@ -136,22 +202,22 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if err = t.rememberConsoleOperation(t.console.ID, r.Key, operation, request, result); err != nil {
 		return nil, err
 	}
-	return consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale), nil
+	return consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector), nil
 }
 
-func consoleSendProjection(result consoleSendResult, repo, account, username, display, correspondence string) map[string]any {
+func consoleSendProjection(result consoleSendResult, repo, account, username, display, correspondence, connector string) map[string]any {
 	deliveries := []map[string]any{}
 	for _, d := range result.Deliveries {
 		deliveries = append(deliveries, map[string]any{"id": d.ID, "recipient": d.Recipient, "repository_id": d.RepositoryID, "queued": d.Queued})
 	}
 	out := map[string]any{"message_id": result.MessageID, "thread_id": result.ThreadID, "deliveries": deliveries, "reply_address": "human:" + repo}
-	messageAttribution(account, username, display, correspondence, out)
+	messageAttribution(account, username, display, correspondence, connector, out)
 	return out
 }
 
 func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, error) {
-	var repo, account, username, display, correspondence string
-	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,''),COALESCE(sender_correspondence_locale,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display, &correspondence); err != nil {
+	var repo, account, username, display, correspondence, connector string
+	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,''),COALESCE(sender_correspondence_locale,''),COALESCE(sender_connector,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display, &correspondence, &connector); err != nil {
 		return nil, missing(err, "unknown accepted message")
 	}
 	if err := t.consoleWriteRepository(repo); err != nil {
@@ -184,17 +250,17 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 			return nil, err
 		}
 	}
-	return consoleSendProjection(saved.Result, repo, account, username, display, correspondence), nil
+	return consoleSendProjection(saved.Result, repo, account, username, display, correspondence, connector), nil
 }
 
 // The nullable columns are coalesced at query boundaries, keeping legacy mail
 // unattributed while the helper also serves paged body projections.
-func attributedBody(r Request, idField, sender, body, repo, account, username, display, correspondence string) (map[string]any, error) {
+func attributedBody(r Request, idField, sender, body, repo, account, username, display, correspondence, connector string) (map[string]any, error) {
 	out, err := bodyPart(r, idField, sender, body)
 	if err != nil {
 		return nil, err
 	}
-	messageAttribution(account, username, display, correspondence, out)
+	messageAttribution(account, username, display, correspondence, connector, out)
 	if sender == "human" {
 		out["reply_address"] = "human:" + repo
 	}

@@ -295,8 +295,18 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			if on != (code == http.StatusOK && strings.Contains(body, `"issuer":"https://iris.example/mcp"`)) {
 				t.Fatalf("connectors %t: discovery answered %d %q", on, code, body)
 			}
+			if strings.Contains(body, "iris.send") {
+				t.Fatalf("sending is offered without --connector-send: %q", body)
+			}
 		})
 	}
+	t.Run("connector-send-on", func(t *testing.T) {
+		addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", "--public-url", "https://iris.example", "--connectors", "--connector-send")
+		defer shutdown()
+		if _, body := doHostRequest(t, client, "http://"+addr+"/.well-known/oauth-authorization-server/mcp", "iris.example", ""); !strings.Contains(body, "iris.send") {
+			t.Fatalf("--connector-send does not offer sending: %q", body)
+		}
+	})
 }
 
 func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {

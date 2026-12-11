@@ -27,6 +27,11 @@
   margin-top: 0;
 }
 
+.iris-connect-send {
+  display: block;
+  margin-top: 0.75rem;
+}
+
 .iris-connect-actions {
   display: flex;
   flex-wrap: wrap;
