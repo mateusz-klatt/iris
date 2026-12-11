@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,8 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"relative //user:s3cret@hub.example/path":              "relative //hub.example/path",
 		"https:u:s3cret=x@hub.example":                         unparsedHubURL,
 		"a=b=https:u:s3cret@hub.example":                       "a=b=" + unparsedHubURL,
+		"outer=upstream=https:u:s3cret@hub.example=1":          "outer=upstream=" + unparsedHubURL,
+		"plain token with a colon: at@home":                    "plain token with a colon: at@home",
 		"a=https:u:s3cret@hub.example=b":                       "a=" + unparsedHubURL,
 		"upstream=https:user:s3cret@hub.example":               "upstream=" + unparsedHubURL,
 	} {
@@ -210,8 +213,33 @@ func TestStatusRedactsTheHubsDocument(t *testing.T) {
 func TestRedactDecodesRawJSONAndKeepsEveryKey(t *testing.T) {
 	got := Redact(json.RawMessage(`{"via":"https://us\u0026er:s3cret@h.example/","n":9007199254740993,"//u:s3cret@k":1,"//k":2}`))
 	raw, _ := json.Marshal(got)
-	if string(raw) != `{"//k":2,"//k (redacted)":1,"n":9007199254740993,"via":"https://h.example/"}` {
+	if string(raw) != `{"//k":2,"//k (redacted 1)":1,"n":9007199254740993,"via":"https://h.example/"}` {
 		t.Fatal(string(raw))
+	}
+	// Many keys that redact alike are numbered in one pass each, not by growing suffixes.
+	many := map[string]any{"//k": 0}
+	for i := range 2000 {
+		many["//u"+strconv.Itoa(i)+":s3cret@k"] = i
+	}
+	numbered := Redact(many).(map[string]any)
+	if len(numbered) != len(many) || numbered["//k (redacted 2000)"] == nil {
+		t.Fatalf("%d keys", len(numbered))
+	}
+	// Nothing to redact keeps the value itself, so its bytes, escapes and order, do not change;
+	// absent details stay null.
+	clean := json.RawMessage(`{"b":"\u00e9","a":1}`)
+	if got, ok := Redact(clean).(json.RawMessage); !ok || string(got) != string(clean) {
+		t.Fatalf("%#v", Redact(clean))
+	}
+	if raw, _ := json.Marshal(map[string]any{"details": Redact(json.RawMessage(nil))}); string(raw) != `{"details":null}` {
+		t.Fatal(string(raw))
+	}
+	list := []any{"plain", 1.0}
+	if got := Redact(list).([]any); &got[0] != &list[0] {
+		t.Fatal("an unchanged list was copied")
+	}
+	if got := Redact(json.RawMessage(`not json`)); string(got.(json.RawMessage)) != "not json" {
+		t.Fatalf("%#v", got)
 	}
 	if got := Redact(json.RawMessage(`{"via":"https://u:s3cret@h/"`)); got != `{"via":"https://h/"` {
 		t.Fatalf("%#v", got)

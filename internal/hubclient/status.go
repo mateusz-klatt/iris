@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -107,53 +108,89 @@ func RedactURL(hub string) string {
 //
 // It works in two passes. The first removes the userinfo of every authority that follows "//",
 // with or without a scheme, whatever precedes it (a field prefix such as "upstream=") and
-// whatever it contains (an apostrophe, which Go accepts in userinfo). The second parses each
-// token, split also at "=", and hides an opaque URL that carries "@", which has no authority to
-// cut. Text that does not parse as a URL is not recognised as one.
+// whatever it contains (an apostrophe, which Go accepts in userinfo). The second hides, in each
+// token, an opaque URL that carries "@" (sanitizeToken). Neither pass parses, so text that only
+// looks like a URL may lose a part, and credentials in any other form are not recognised.
 func Sanitize(message string) string {
 	return sanitizeTokens(stripAuthorityUserinfo(message))
 }
 
-// Redact applies Sanitize to every string in a value decoded from JSON, map keys included,
-// and returns a copy. Raw JSON, as a hub's error details arrive, is decoded first, keeping
-// numbers exact; text that is not JSON becomes a redacted string. Two keys that redact to the same text are both kept: the later one in sorted
-// order gets " (redacted)" appended until it is free. Other values are kept as they are.
+// Redact applies Sanitize to every string in a value decoded from JSON, map keys included.
+// A value with nothing to redact is returned as it is, so its bytes do not change. Raw JSON, as
+// a hub's error details arrive, is decoded with exact numbers to be redacted, and raw text that
+// is not JSON is returned as a redacted string. Two keys that redact to the same text are both
+// kept: in sorted order, a later one is numbered, as in "key (redacted 1)".
 func Redact(value any) any {
+	out, _ := redact(value)
+	return out
+}
+
+func redact(value any) (any, bool) {
 	switch v := value.(type) {
 	case json.RawMessage:
 		decoder := json.NewDecoder(bytes.NewReader(v))
 		decoder.UseNumber()
 		var decoded any
 		if decoder.Decode(&decoded) != nil {
-			// Not JSON after all: it is kept as redacted text, which always marshals.
-			return Sanitize(string(v))
-		}
-		return Redact(decoded)
-	case string:
-		return Sanitize(v)
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		out := make(map[string]any, len(v))
-		for _, key := range keys {
-			redacted := Sanitize(key)
-			for _, taken := out[redacted]; taken; _, taken = out[redacted] {
-				redacted += " (redacted)"
+			text := Sanitize(string(v))
+			if text == string(v) {
+				return value, false
 			}
-			out[redacted] = Redact(v[key])
+			return text, true
 		}
-		return out
+		if out, changed := redact(decoded); changed {
+			return out, true
+		}
+		return value, false
+	case string:
+		text := Sanitize(v)
+		return text, text != v
+	case map[string]any:
+		return redactMap(v)
 	case []any:
 		out := make([]any, len(v))
+		changed := false
 		for i, item := range v {
-			out[i] = Redact(item)
+			var c bool
+			out[i], c = redact(item)
+			changed = changed || c
 		}
-		return out
+		if !changed {
+			return value, false
+		}
+		return out, true
 	}
-	return value
+	return value, false
+}
+
+func redactMap(v map[string]any) (any, bool) {
+	keys := make([]string, 0, len(v))
+	for key := range v {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(map[string]any, len(v))
+	next := map[string]int{}
+	changed := false
+	for _, key := range keys {
+		name := Sanitize(key)
+		changed = changed || name != key
+		if _, taken := out[name]; taken {
+			base := name
+			for taken {
+				next[base]++
+				name = base + " (redacted " + strconv.Itoa(next[base]) + ")"
+				_, taken = out[name]
+			}
+		}
+		var c bool
+		out[name], c = redact(v[key])
+		changed = changed || c
+	}
+	if !changed {
+		return v, false
+	}
+	return out, true
 }
 
 // stripAuthorityUserinfo removes everything up to and including the last "@" of each
@@ -211,17 +248,34 @@ func isURLSeparator(r rune) bool {
 }
 
 // sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose
-// userinfo has no authority to be cut from. The authority pass has already removed every
-// other userinfo. The URL may be the whole token or follow its first or last "=", as in
-// "upstream=https:user:pass@host"; three parses keep it linear.
+// userinfo has no authority to be cut from; the authority pass has already removed every other
+// userinfo. Such a URL is a scheme (a letter, then letters, digits, "+", "-" or "."), a colon
+// not followed by "/", and an "@" later in the token. It may start anywhere in the token, as in
+// "outer=upstream=https:user:pass@host", and is hidden from its scheme to the token's end. One
+// forward scan keeps it linear.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
-	for _, at := range []int{0, strings.IndexByte(core, '=') + 1, strings.LastIndexByte(core, '=') + 1} {
-		if u, err := url.Parse(core[at:]); err == nil && strings.Contains(u.Opaque, "@") {
-			return prefix + core[:at] + unparsedHubURL + suffix
+	lastAt := strings.LastIndexByte(core, '@')
+	schemeStart := -1
+	for i := 0; i < lastAt; i++ {
+		c := core[i]
+		switch {
+		case isLetter(c):
+			if schemeStart < 0 {
+				schemeStart = i
+			}
+		case schemeStart >= 0 && (c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'):
+		case c == ':' && schemeStart >= 0 && core[i+1] != '/':
+			return prefix + core[:schemeStart] + unparsedHubURL + suffix
+		default:
+			schemeStart = -1
 		}
 	}
 	return token
+}
+
+func isLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // trimURLDecor splits brackets and punctuation around a URL from it. It moves
