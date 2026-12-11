@@ -438,6 +438,7 @@ const resources = {
         title: "Connect an assistant",
         loading: "Loading the request…",
         request: "{{client}} asks to use Iris as {{account}}.",
+        callback: "Your answer goes to {{host}}.",
         scopesTitle: "It will be able to",
         scopeRead: "Read the fleet, threads and messages you can see",
         scopeSend: "Send messages as you where you can send",

@@ -70,7 +70,7 @@ CREATE TRIGGER keep_legacy_grant BEFORE DELETE ON ConnectorGrant BEGIN SELECT RA
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	err = s.db.QueryRow("PRAGMA user_version").Scan(&version)
-	if err != nil || version != 39 {
+	if err != nil || version != latestVersion {
 		t.Fatalf("opened schema version %d: %v", version, err)
 	}
 	for _, table := range []string{"ConnectorClient", "ConnectorGrant", "ConnectorCode", "ConnectorRefresh", "ConnectorRequestUsed"} {
@@ -114,11 +114,14 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 		sql, index string
 		args       []any
 	}{
-		{deleteStaleConnectorGrants, "connector_refresh_unspent_grant", []any{now, now, now}},
-		{"DELETE FROM ConnectorRefresh WHERE expires_ms<=?", "connector_refresh_expiry", []any{now}},
-		{"DELETE FROM ConnectorCode WHERE expires_ms<=?", "connector_code_expiry", []any{now}},
-		{"DELETE FROM ConnectorRequestUsed WHERE expires_ms<=?", "connector_request_used_expiry", []any{now}},
-		{"DELETE FROM ConnectorAccessHistory WHERE expires_ms<=?", "connector_access_history_expiry", []any{now}},
+		{"SELECT g.id FROM ConnectorGrant g WHERE " + liveConnectorGrant, "connector_refresh_unspent_grant", []any{now}},
+		{"SELECT MAX(spent_ms) FROM ConnectorRefresh WHERE grant_id=? AND spent_ms IS NOT NULL", "connector_refresh_grant_spent", []any{"cg_spent"}},
+		{connectorGrantsTied, "connector_grant_expiry", []any{0, 0, connectorSweepBatch}},
+		{connectorGrantsLater, "connector_grant_expiry", []any{0, now, connectorSweepBatch}},
+		{expiredConnectorBatch("ConnectorRefresh"), "connector_refresh_expiry", []any{now, connectorSweepBatch}},
+		{expiredConnectorBatch("ConnectorCode"), "connector_code_expiry", []any{now, connectorSweepBatch}},
+		{expiredConnectorBatch("ConnectorRequestUsed"), "connector_request_used_expiry", []any{now, connectorSweepBatch}},
+		{expiredConnectorBatch("ConnectorAccessHistory"), "connector_access_history_expiry", []any{now, connectorSweepBatch}},
 	} {
 		rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+probe.sql, probe.args...)
 		if err != nil {
@@ -147,9 +150,86 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 	if err != nil || len(clients) != 1 || clients[0].Grants != 1 {
 		t.Fatalf("sweep kept the wrong grants: %+v, %v", clients, err)
 	}
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	var count, expired int
 	err = f.s.db.QueryRow("SELECT COUNT(*),SUM(expires_ms<=?) FROM ConnectorRefresh", now).Scan(&count, &expired)
-	if err != nil || count != 1501 || expired != 0 {
+	if err != nil || count != 6001-3000 || expired != 0 {
 		t.Fatalf("sweep kept %d rows including %d expired: %v", count, expired, err)
+	}
+}
+
+// Each time that a retained row proves has passed counts towards the floor the upgrade starts
+// from, so a clock set back during the upgrade revives nothing that had expired by then.
+func TestConnectorExpiryFloorUpgradeStartsFromRetainedCredentials(t *testing.T) {
+	const access, request = int64(ConnectorAccessLifetime / time.Millisecond), int64(ConnectorRequestLifetime / time.Millisecond)
+	for name, tc := range map[string]struct {
+		sql      string
+		lifetime int64
+	}{
+		"grant approved":      {"UPDATE ConnectorGrant SET created_ms=?", 0},
+		"access issued":       {"UPDATE ConnectorGrant SET access_expires_ms=?", access},
+		"access replaced":     {"INSERT INTO ConnectorAccessHistory(digest,grant_id,expires_ms) SELECT randomblob(32),id,? FROM ConnectorGrant", access},
+		"code issued":         {"UPDATE ConnectorCode SET created_ms=?1,expires_ms=?1+1", 0},
+		"code redeemed":       {"UPDATE ConnectorCode SET used_ms=?", 0},
+		"refresh issued":      {"UPDATE ConnectorRefresh SET created_ms=?", 0},
+		"refresh spent":       {"UPDATE ConnectorRefresh SET spent_ms=?", 0},
+		"request decided":     {"UPDATE ConnectorRequestUsed SET expires_ms=?", request},
+		"nothing more recent": {"", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConnectorFixture(t)
+			f.tokens(t, "iris.read offline_access", 1)
+			want := f.clock.Now().UnixMilli()
+			if tc.sql != "" {
+				want += time.Hour.Milliseconds()
+				if _, err := f.s.db.Exec(tc.sql, want+tc.lifetime); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;`); err != nil {
+				t.Fatal(err)
+			}
+			f.rollBack(t, time.Minute)
+			var floor int64
+			if err := f.s.db.QueryRow("SELECT floor_ms FROM ConnectorRequestExpiry").Scan(&floor); err != nil || floor != want {
+				t.Fatalf("the upgrade set the floor to %d, want %d: %v", floor, want, err)
+			}
+			if now := f.s.connectorNow(); now < want {
+				t.Fatalf("the connector clock resumed at %d, before %d", now, want)
+			}
+		})
+	}
+}
+
+func TestConnectorExpiryFloorUpgradePreservesGrants(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	pending := f.request(t, ConnectorScopeRead, 2)
+	if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = upgraded.Close() })
+	_, err = upgraded.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, pending)
+	consoleError(t, err, "not_found")
+	if _, err := upgraded.AuthenticateConnectorToken(t.Context(), issued.AccessToken, connectorTestResource); err != nil {
+		t.Fatal("the upgrade revoked an already issued grant", err)
+	}
+	if _, err := upgraded.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken)); err != nil {
+		t.Fatal("the upgrade discarded the registered client or its refresh token", err)
 	}
 }

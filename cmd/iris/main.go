@@ -193,7 +193,10 @@ func run(args []string) error {
 		_ = handler.EnableConnectors()
 	}
 	handler.SetUI(webui.Handler())
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	// Over HTTP/2 a response's write deadline cannot unblock a full socket, so a client that stops
+	// reading would hold its handler. This closes a connection that takes no data.
+	http2 := &http.HTTP2Config{WriteByteTimeout: 30 * time.Second}
+	server := &http.Server{Handler: handler, HTTP2: http2, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := serveContext()
 	defer stop()
 	done := make(chan struct{})

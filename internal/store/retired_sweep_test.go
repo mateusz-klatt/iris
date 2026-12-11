@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -273,13 +274,16 @@ func TestSweepSerializesWithRegistrationAndIncomingMail(t *testing.T) {
 					request = sendTo(sender, "competing-mail", "incoming", agentName(old))
 				}
 
+				// The sweep's connector cleanup takes the writer again afterwards, so each
+				// signal fires once.
 				firstReady, secondReady, committed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				readyFirst, readySecond, commit := sync.OnceFunc(func() { close(firstReady) }), sync.OnceFunc(func() { close(secondReady) }), sync.OnceFunc(func() { close(committed) })
 				first := withLockObserver(t.Context(), lockObserver{
-					beforeLock:  func() { close(firstReady); <-secondReady },
-					afterUnlock: func(time.Duration, time.Duration) { close(committed) },
+					beforeLock:  func() { readyFirst(); <-secondReady },
+					afterUnlock: func(time.Duration, time.Duration) { commit() },
 				})
 				second := withLockObserver(t.Context(), lockObserver{
-					beforeLock:  func() { close(secondReady); <-firstReady; <-committed },
+					beforeLock:  func() { readySecond(); <-firstReady; <-committed },
 					afterUnlock: func(time.Duration, time.Duration) {},
 				})
 				sweepCtx, requestCtx := second, first

@@ -807,8 +807,9 @@ review state and backups before re-enabling the console.
 The hub logs every failed authentication, and the first use of each token since it started,
 by name and peer, never the secret. `serve --access-log` adds one line, about 120 bytes, for every
 authenticated machine request. It is off by default, because at that rate a busy hub fills its
-log in days. Enabled connector paths always log the method, escaped path and HTTP response
-status. Those access lines omit the query string, request headers and body.
+log in days. Enabled connector paths log a fixed method and route label with the HTTP status,
+never the path. They sample refusals once per minute (see [Remote connectors](#remote-connectors)).
+Those access lines omit the query string, request headers and body.
 
 Named console accounts have repository authorization; machine processes still
 share their host's bearer authority. Failed-auth logs may be flooded; use edge
@@ -824,6 +825,24 @@ The OAuth routes, consent page and MCP endpoint (`POST /mcp`) for claude.ai and 
 flag every connector path is an unknown path, and the console's `#/connect` page says that
 connectors are off. Registered clients and their grants stay in the database either way, so
 removing the flag stops the routes but revokes nothing; `iris connector client remove` does.
+Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
+path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
+consent. Start a fresh authorization for any consent page left open during the upgrade.
+Connector logging uses fixed route labels and samples refusals once per minute after the Host
+check. Refusals include OAuth errors redirected to the callback (`302`), and the MCP
+`subscriptions/listen` refusal, tool calls over a grant's limit and replies over the size caps,
+which answer `200`. A sampled refusal line ends with `suppressed=N`, the
+refusals left out since the previous one, so a refusal flood shows in the log without filling it.
+Every other connector response logs one line, bounded only by the rate windows. The hub caps MCP
+requests at four concurrent response slots, three per grant, from the body read to the last
+write, and applies a write deadline to every reply. The startup and hourly retention sweeps prune
+connector history in short transactions of up to 256 rows per table, repeating while a batch is
+full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub
+runs, so a wall clock that steps back revives nothing. Each connector write and cleanup persists
+that clock. After a restart with the wall clock set back, a credential that expired after the
+last persisted time can work again for at most its own lifetime (ADR 045, Clock rollback). A
+restart ends any consent page left open. Refusals sent before the
+whole body is read close the connection without waiting for the rest.
 The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Check that nothing at
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in

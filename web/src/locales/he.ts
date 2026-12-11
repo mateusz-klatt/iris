@@ -329,6 +329,7 @@ const translation = {
     title: "חיבור עוזר",
     loading: "טוען את הבקשה…",
     request: "{{client}} מבקש להשתמש ב-Iris בתור {{account}}.",
+    callback: "התשובה שלך תישלח אל {{host}}.",
     scopesTitle: "הוא יוכל",
     scopeRead: "לקרוא את הצי, השרשורים וההודעות שאתם רואים",
     scopeSend: "לשלוח הודעות בשמכם היכן שאתם יכולים לשלוח",

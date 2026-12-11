@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -19,7 +21,7 @@ import (
 // unless the owner turns them on, and only a hub with a public URL can: without one there is no
 // stable issuer, and claude.ai and ChatGPT reach a hub only through its public HTTPS origin.
 const (
-	connectorResourcePath = "/mcp"
+	connectorResourcePath = store.ConnectorResourcePath
 	// connectorDefaultScope is used when an authorization request names no scope (RFC 6749
 	// 3.3). A connector without offline_access would have to ask again every 15 minutes.
 	connectorDefaultScope = store.ConnectorScopeRead + " " + store.ConnectorScopeOffline
@@ -36,30 +38,86 @@ func (h *Hub) EnableConnectors() error {
 		return errors.New("--connectors needs --public-url: the OAuth issuer is the public origin")
 	}
 	h.connectors = true
+	// Tokens of a former public URL can never be accepted, so admission forgets them.
+	h.store.RetainConnectorAccess(h.connectorIssuer())
+	h.mcpAuthWait = connectorAuthWait
 	h.mcpAuthSlots = make(chan struct{}, 2)
+	h.mcpResponsesByGrant = make(map[string]int)
+	h.mcpAuthenticating = make(map[string]*connectorAuthGate)
 	h.mcpToolCounts = make(map[string]int)
 	h.mcpEndpoint = h.connectorMCPHandler()
+	h.connectorOAuthRoutes()
 	return nil
 }
 
-// connectorPath is a path an enabled connector owns. These paths skip the same-origin Origin
-// check and refuse control characters before routing. While connectors are off they are
-// ordinary unknown paths.
+// connectorPath is a path an enabled connector owns, the bare discovery root included, as the
+// router registers it. These paths skip the same-origin Origin check and refuse control
+// characters before routing. While connectors are off they are ordinary unknown paths.
 func (h *Hub) connectorPath(path string) bool {
-	return h.connectors && (path == connectorResourcePath || strings.HasPrefix(path, connectorResourcePath+"/") || strings.HasPrefix(path, "/.well-known/"))
+	return h.connectors && (path == connectorResourcePath || strings.HasPrefix(path, connectorResourcePath+"/") ||
+		path == "/.well-known" || strings.HasPrefix(path, "/.well-known/"))
 }
 
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
-// connectorAccessResponse records the status for the connector's path-only access log.
+// connectorAccessResponse records the status for the connector's access log. refused marks a
+// refusal answered below 400, such as an OAuth error redirected to the callback, so the access
+// log samples it with the other refusals. A tool can set it from the SDK's goroutine, so it is
+// atomic.
 type connectorAccessResponse struct {
 	http.ResponseWriter
-	status int
+	status  int
+	refused atomic.Bool
+}
+
+// markConnectorRefusal records that w answers a refusal whatever its HTTP status.
+func markConnectorRefusal(w http.ResponseWriter) {
+	if observed, ok := w.(*connectorAccessResponse); ok {
+		observed.refused.Store(true)
+	}
 }
 
 func (w *connectorAccessResponse) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *connectorAccessResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func connectorRouteLabel(path string) string {
+	switch path {
+	case connectorResourcePath:
+		return "mcp"
+	case "/mcp/authorize":
+		return "authorize"
+	case "/mcp/token":
+		return "token"
+	case "/mcp/revoke":
+		return "revoke"
+	case connectorMetadataPath, "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource":
+		return "protected_resource"
+	case "/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server":
+		return "authorization_server"
+	default:
+		return "unknown"
+	}
+}
+
+// sampleConnectorRefusal allows one access line per minute across all refused
+// connector requests, including MCP refusals that precede quota checks. A sampled
+// line carries the number of refusals left out since the previous one, so a flood
+// stays visible while the log stays bounded.
+func (h *Hub) sampleConnectorRefusal() (suppressed int, sampled bool) {
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
+	now := h.now()
+	if now.Before(h.connectorRefusalLogUntil) {
+		h.connectorRefusalsDropped++
+		return 0, false
+	}
+	h.connectorRefusalLogUntil = now.Add(time.Minute)
+	suppressed, h.connectorRefusalsDropped = h.connectorRefusalsDropped, 0
+	return suppressed, true
 }
 
 func (h *Hub) connectorIssuer() string { return "https://" + h.publicURL.Host + connectorResourcePath }
@@ -70,18 +128,6 @@ func oauthError(w http.ResponseWriter, status int, code, description string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": description})
 }
 
-// connectorOAuth guards every connector route: while connectors are off, the path is answered
-// exactly as any unknown path is.
-func (h *Hub) connectorOAuth(f http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.connectors {
-			h.unknownRoute(w, r)
-			return
-		}
-		f(w, r)
-	}
-}
-
 func (h *Hub) connectorOAuthRoutes() {
 	notFound := func(w http.ResponseWriter, _ *http.Request) {
 		oauthError(w, http.StatusNotFound, "not_found", "unknown connector route")
@@ -89,11 +135,12 @@ func (h *Hub) connectorOAuthRoutes() {
 	// OpenID discovery, every other well-known path and every unknown path under /mcp/ are
 	// absent. Without these the console's static handler would answer them.
 	// ServeHTTP handles the canonical /mcp URL before routing.
-	h.mux.HandleFunc("/.well-known/", h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath, h.connectorOAuth(notFound))
-	h.mux.HandleFunc(connectorResourcePath+"/", h.connectorOAuth(notFound))
+	h.mux.HandleFunc("/.well-known", notFound)
+	h.mux.HandleFunc("/.well-known/", notFound)
+	h.mux.HandleFunc(connectorResourcePath, notFound)
+	h.mux.HandleFunc(connectorResourcePath+"/", notFound)
 	for _, path := range []string{"/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"} {
-		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorResourceMetadata))
+		h.mux.HandleFunc("GET "+path, h.connectorResourceMetadata)
 	}
 	// RFC 8414 3.3: the issuer must equal the one the metadata URL was built from. Inserting the
 	// well-known segment before /mcp, or appending it after /mcp, both build it from <origin>/mcp.
@@ -101,11 +148,11 @@ func (h *Hub) connectorOAuthRoutes() {
 	// keeps its root form: the MCP authorization specification names it as the fallback a client
 	// tries when a 401 carries no resource_metadata.
 	for _, path := range []string{"/.well-known/oauth-authorization-server/mcp", "/mcp/.well-known/oauth-authorization-server"} {
-		h.mux.HandleFunc("GET "+path, h.connectorOAuth(h.connectorServerMetadata))
+		h.mux.HandleFunc("GET "+path, h.connectorServerMetadata)
 	}
-	h.mux.HandleFunc("GET /mcp/authorize", h.connectorOAuth(h.connectorAuthorize))
-	h.mux.HandleFunc("POST /mcp/token", h.connectorOAuth(h.connectorToken))
-	h.mux.HandleFunc("POST /mcp/revoke", h.connectorOAuth(h.connectorRevoke))
+	h.mux.HandleFunc("GET /mcp/authorize", h.connectorAuthorize)
+	h.mux.HandleFunc("POST /mcp/token", h.connectorToken)
+	h.mux.HandleFunc("POST /mcp/revoke", h.connectorRevoke)
 }
 
 // connectorResourceMetadata is RFC 9728 protected resource metadata.
@@ -188,6 +235,7 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	issuer := h.connectorIssuer()
 	refuse := func(code, description string) {
+		markConnectorRefusal(w)
 		params := withState(url.Values{"error": {code}, "error_description": {description}, "iss": {issuer}}, values.Get("state"))
 		w.Header().Set("Location", callbackURL(redirect, params))
 		w.WriteHeader(http.StatusFound)
@@ -294,6 +342,11 @@ func connectorClientRefused(w http.ResponseWriter) {
 
 // connectorTokenError answers a refusal from the store in the shape of RFC 6749 5.2.
 func connectorTokenError(w http.ResponseWriter, err error) {
+	var retry store.ConnectorRetryAfter
+	if errors.As(err, &retry) {
+		connectorRateLimited(w, int(retry))
+		return
+	}
 	var domain *store.Error
 	if !errors.As(err, &domain) {
 		oauthError(w, http.StatusInternalServerError, "server_error", "the request could not be completed")
@@ -315,9 +368,20 @@ func (h *Hub) connectorToken(w http.ResponseWriter, r *http.Request) {
 	var required []string
 	switch form.Get("grant_type") {
 	case "authorization_code":
-		required = []string{"code", "code_verifier", "redirect_uri", "resource"}
+		// OAuth 2.1 drops redirect_uri from the code exchange, so an assistant may omit it. The
+		// code stays bound to its own redirect URI, and one that is sent must match it exactly.
+		required = []string{"code", "code_verifier", "resource"}
+		if form.Has("redirect_uri") && form.Get("redirect_uri") == "" {
+			oauthError(w, http.StatusBadRequest, "invalid_request", "redirect_uri must not be empty when sent")
+			return
+		}
 	case "refresh_token":
-		required = []string{"refresh_token", "resource"}
+		// RFC 8707 lets a client omit resource here, and Gemini may. The grant keeps its own.
+		required = []string{"refresh_token"}
+		if form.Has("resource") && form.Get("resource") == "" {
+			oauthError(w, http.StatusBadRequest, "invalid_target", "resource must not be empty when sent")
+			return
+		}
 	case "":
 		oauthError(w, http.StatusBadRequest, "invalid_request", "grant_type is required")
 		return

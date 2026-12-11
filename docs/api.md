@@ -1508,7 +1508,9 @@ The OAuth endpoints, the consent API and the MCP endpoint are below.
 `{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
 and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes of printable
 UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
-host, without userinfo or a fragment, and appears once. The hub stores the URIs and compares them
+host, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
+`error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
+Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
 when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
 response, as 64 base64url characters. The database stores only its SHA-256 digest. Invalid input
@@ -1516,8 +1518,8 @@ returns `400 bad_request`.
 
 `GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
 `auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
-still hold a live access token, refresh token or unused code. The listing deletes grants that hold
-none. The response never contains a secret or its digest. A stored row the hub cannot read fails
+still hold a live access token, refresh token or unused code. Cleanup runs in retention batches,
+separately from listings and credential requests. The response never contains a secret or its digest. A stored row the hub cannot read fails
 the request rather than being skipped.
 
 `DELETE /v1/connector/clients/{id}` removes the client and every grant it holds, with their codes
@@ -1531,8 +1533,8 @@ The hub is the OAuth 2.1 authorization server and the protected resource for the
 `iris serve --connectors` turns it on, and it needs `--public-url`, because the issuer and the
 resource are both `<public-url>/mcp`, with no trailing slash. The public URL has a 1024-byte cap
 before and after normalization. The hub refuses to start with
-`--connectors` alone. While connectors are off, every path below behaves exactly like any other
-unknown path: the console's static handler answers it, under the normal `Origin` check, and the
+`--connectors` alone. Connector routes are registered only when enabled. When disabled, the
+console's static handler answers unknown paths, including `/.well-known`, under the normal `Origin` check, and the
 consent API answers `404 not_found` (`unknown console route`). `GET /v1/ui/session` reports
 `"connectors": true|false`, and the console's `#/connect` page says connectors are off without
 calling the hub.
@@ -1543,12 +1545,23 @@ server and reach the authorization endpoint by a top-level navigation from their
 `Host` allow-list and the 64 KiB body cap still apply. These paths skip machine bearer
 authentication and use a separate OAuth rate window. Their responses
 carry `Cache-Control: no-store`, `Pragma: no-cache` and `Referrer-Policy: no-referrer`. A path
-with a control character gets `400 invalid_request` before routing. Connector access lines
-record method, escaped path and HTTP status, omitting query strings, headers and bodies.
+with a control character gets `400 invalid_request` before routing. After the Host check,
+connector access lines record a fixed method and route label with the HTTP status or `panic`.
+The hub samples refusals once per minute across connector routes: HTTP error responses, OAuth
+errors redirected to the callback (`302`), the `subscriptions/listen` refusal, a tool call over
+the grant's two-call limit, a tool result over the text cap and the `-32000` reply over the
+response cap (all `200`). A
+sampled line ends with `suppressed=N`, the number of refusals left out since the previous sampled
+line. Every other response logs one line, so the rate windows bound them. A Host refusal,
+including one for the bare `/.well-known`, comes before the access log and is neither logged nor
+counted. The lines omit request paths, query strings, headers and bodies.
+A connector refusal sent before the whole body is read, including a `413`, carries
+`Connection: close`, and the hub closes the connection without reading the rest.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
-these paths: an exhausted rate window is `429 temporarily_unavailable` with `Retry-After`, and an
-oversized or unreadable body is `413` or `400` with `invalid_request`.
+these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
+`429 temporarily_unavailable` with `Retry-After`, and an oversized or unreadable body is `413` or
+`400` with `invalid_request`.
 
 ### Discovery
 
@@ -1566,7 +1579,8 @@ oversized or unreadable body is `413` or `400` with `invalid_request`.
   `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`
   `["client_secret_basic","client_secret_post"]`, the same `scopes_supported`, and
   `authorization_response_iss_parameter_supported` `true`.
-- OpenID discovery and every other path under `/.well-known/` return `404 not_found`. So does
+- OpenID discovery, the bare `/.well-known` and every other path under `/.well-known/` return
+  `404 not_found`. So does
   every path under `/mcp/` that is not listed in this section. That includes the root
   `/.well-known/oauth-authorization-server`: RFC 8414 section 3.3 requires the issuer to match the
   one the URL was built from, and the root form would build it from the bare origin. The protected
@@ -1598,7 +1612,7 @@ so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothi
 database.
 
 The console reads the value once and removes it from the address bar. It signs the person in if
-needed and shows their display name and username on the consent page. Each console route needs
+needed and shows the callback's host and the person's display name and username on the consent page. Each console route needs
 a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
 `{"request":"<value>"}`:
 
@@ -1610,11 +1624,15 @@ a signed-in session, the session CSRF token and the exact console `Origin`. Each
 - `POST /v1/ui/connector/deny` returns
   `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
 
-Each route checks the value's MAC in constant time, its expiry and its resource against the
-currently configured MCP endpoint. An invalid, expired or previously decided value is
-`404 not_found`. A value whose client or redirect URI was removed
+Each route checks the value's MAC in constant time, that the hub has not restarted since it
+signed the value, its expiry and its resource against the
+currently configured MCP endpoint. An invalid, expired or previously decided value, or one from
+before a restart, is `404 not_found`. A value whose client or redirect URI was removed
 since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record the value's nonce
-until it expires, so one value is decided once. The page parses `redirect_to` and navigates to it
+until it expires. Every connector expiry check uses the connector clock, which follows
+monotonic time while the hub runs and never goes back. Each connector write and retention
+cleanup batch persists it, and a start resumes from it. A wall-clock rollback therefore keeps
+previously decided values, codes and tokens expired, within the restart limit in ADR 045. The page parses `redirect_to` and navigates to it
 only when it uses `https:` and its origin and pathname exactly match those of the parsed
 `redirect_uri` from the request details. Otherwise the page shows the bad-callback message.
 The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
@@ -1635,21 +1653,33 @@ authenticates with exactly one method, which must be the one it registered:
 A request carrying a console session cookie is `400 invalid_request`. Failed client
 authentication is `401 invalid_client` with `WWW-Authenticate: Basic realm="iris"`. The hub
 compares the SHA-256 digest of the presented secret with the stored one in constant time.
-Invalid clients are refused in a read transaction. The hub rechecks authentication in the
-transaction that modifies grants.
+Invalid clients are refused in a read transaction. So are an unknown, expired or foreign code
+or refresh token, a refresh for another resource or an added scope, and a rotation before the
+five-minute interval. The hub rechecks authentication in the transaction that modifies grants.
+Each authenticated client has at most two requests in or waiting for the writer. Additional
+requests get `429 temporarily_unavailable` with `Retry-After`.
 
 The token endpoint takes `grant_type=authorization_code` with `code`, `code_verifier`,
-`redirect_uri` and `resource`, or `grant_type=refresh_token` with `refresh_token`, `resource` and
-an optional narrower `scope`. A missing parameter is `invalid_request` and another grant type is
+`resource` and an optional `redirect_uri`, or `grant_type=refresh_token` with `refresh_token`,
+an optional `resource` and an optional narrower `scope`. Without `resource` the refresh stays
+bound to the grant's resource, and an empty one is `invalid_target`. Without `redirect_uri` the code stays bound to the
+redirect URI it was issued for (OAuth 2.1). A sent `redirect_uri` must match that URI byte for
+byte (`invalid_grant`), and an empty one is `invalid_request`. A missing parameter is `invalid_request` and another grant type is
 `unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
 `invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
-`refresh_token` is present only for a grant with `offline_access`. Both the requested and stored
-resource must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
+`refresh_token` is present only for a grant with `offline_access`. The stored resource, and any
+requested one, must match the currently configured MCP endpoint. A mismatch is `invalid_target`.
+Foreign and unknown codes and refresh tokens receive the same `invalid_grant` body. The first
+refresh can happen immediately. Each grant receives `429 temporarily_unavailable` with
+`Retry-After` if it attempts another rotation within five minutes. That refusal leaves the refresh
+token unspent and the access token valid, so the client can retry later. Presenting an unexpired spent
+refresh token still triggers grant revocation.
 
 The revocation endpoint (RFC 7009) takes `token`, an access or refresh token, and ignores
 `token_type_hint`. It revokes the whole grant and returns `200 {}`, also for a token it does not
-know or one issued to another client. An access token replaced by refresh can still revoke its
+know or one issued to another client. Unknown, expired and foreign tokens return from the read
+transaction. An access token replaced by refresh can still revoke its
 grant until the token's original expiry.
 
 ### MCP endpoint
@@ -1662,7 +1692,8 @@ Send `Content-Type: application/json` and list both `application/json` and
 list change notifications.
 
 A supplied `Origin` must exactly match the configured public origin,
-`https://claude.ai` or `https://chatgpt.com`. Other supplied values return `403`.
+`https://claude.ai`, `https://chatgpt.com` or `https://gemini.google.com`. Other supplied values
+return `403`.
 Server-to-server requests may omit the header. The check cannot stop a non-browser client
 from omitting or forging it.
 
@@ -1675,11 +1706,14 @@ header returns `400 invalid_request`. A storage failure checking the bearer retu
 `500 server_error`. Responses carry the OAuth cache and referrer headers.
 
 Authentication skips the machine token path. The hub checks the token's shape and its in-memory
-index of committed digests before reading SQLite. Missing, malformed and unknown bearers use
-the OAuth `--address-rate` window without a database lookup. Candidates wait up to 200 ms
-within the request's deadline for one of two read-only lookups, each with a one-second deadline.
-A valid grant only consumes its own `--token-rate` window. An exhausted rate window or lookup
-wait returns `429 temporarily_unavailable` with `Retry-After`.
+index of committed digests before reading SQLite. Missing, malformed, expired and unknown
+bearers and bearers for another resource use the OAuth `--address-rate` window without a
+database lookup. The index supplies a candidate's own `--token-rate` window. An over-quota
+candidate never takes a lookup slot. Requests for one grant take turns: one at a time queues for
+one of two read-only SQLite lookups, each with a one-second deadline. A request waits up to 200 ms
+within the request's deadline for both its grant's turn and a lookup slot, so parallel tool calls
+on one grant wait for each other instead of failing. A wait that has ended never starts a lookup.
+An exhausted window or slot wait returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
 
@@ -1688,7 +1722,11 @@ Malformed, ambiguous, duplicate-key, trailing-data and batch inputs return HTTP 
 JSON-RPC error `-32600`. `subscriptions/listen` returns HTTP 200 with `-32601`. Tools
 have a 30-second deadline and return `unavailable` if they run out. Tool text over 1,984 KiB
 after JSON escaping returns a `response_too_large` tool error. The whole response has a 4 MiB
-cap enforced with JSON-RPC error `-32000`.
+cap enforced with JSON-RPC error `-32000`. Four response slots cover reading the body, dispatch and
+writing, early refusals such as `-32600` and `subscriptions/listen` included, with at most three
+per grant. When either limit is reached, the hub returns `429` with `Retry-After` before reading
+the body. The write deadline is 31 seconds after the request starts, and moves to 32 seconds after
+the body is read. A slow upload does not shorten a tool's deadline.
 
 All tools require `iris.read` and recheck the approving account and repository grants in
 the read transaction.
@@ -1696,7 +1734,7 @@ the read transaction.
 | Tool | Arguments | Result |
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
-| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries |
+| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. The MCP projection omits message sequence and claim fence counters. |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
