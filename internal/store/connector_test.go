@@ -59,6 +59,39 @@ func newConnectorFixture(t *testing.T) *connectorFixture {
 	return f
 }
 
+// anotherAssistant is the same person with another client.
+func (f *connectorFixture) anotherAssistant(t *testing.T) *connectorFixture {
+	t.Helper()
+	client, secret, err := f.s.AddConnectorClient(t.Context(), "Another", []string{connectorTestRedirect}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *f
+	other.client, other.auth = client, ConnectorClientAuth{ID: client.ID, Secret: secret, Method: ConnectorSecretBasic}
+	return &other
+}
+
+// legacyTwin is a second live grant of the same person and client, as one from before a new
+// approval replaced the earlier ones can be after an upgrade.
+func (f *connectorFixture) legacyTwin(t *testing.T, scope string, n byte) ConnectorTokens {
+	t.Helper()
+	other := f.anotherAssistant(t)
+	tokens := other.tokens(t, scope, n)
+	if _, err := f.s.db.Exec("UPDATE ConnectorGrant SET client_id=? WHERE client_id=?", f.client.ID, other.client.ID); err != nil {
+		t.Fatal(err)
+	}
+	return tokens
+}
+
+// anotherPerson uses the same client.
+func (f *connectorFixture) anotherPerson(t *testing.T, n byte) *connectorFixture {
+	t.Helper()
+	other := *f
+	other.account = newSessionAccount(t, f.s, "person "+string(rune('a'+n)), "member")
+	other.person = issueTestSession(t, f.s, other.account, 100+n)
+	return &other
+}
+
 func (f *connectorFixture) authorization(scope string, n byte) ConnectorAuthorization {
 	_, challenge := pkcePair(n)
 	return ConnectorAuthorization{ClientID: f.client.ID, RedirectURI: connectorTestRedirect, CodeChallenge: challenge, CodeChallengeMethod: "S256", State: "state-1", Scope: scope, Resource: connectorTestResource}
@@ -479,7 +512,7 @@ func TestExpiredConnectorAccessStaysDeadWhenTheClockStepsBackBetweenSweeps(t *te
 	}
 	// A connector write persists the clock, so a restart resumes from it even if the wall
 	// clock is further back still.
-	later := f.tokens(t, ConnectorScopeRead, 2)
+	later := f.anotherPerson(t, 2).tokens(t, ConnectorScopeRead, 2)
 	f.rollBack(t, 5*time.Minute)
 	if _, err := f.s.AuthenticateConnectorToken(t.Context(), early.AccessToken, connectorTestResource); err == nil {
 		t.Error("a restart behind the last persisted write revived an expired access token")
@@ -744,18 +777,19 @@ func TestConnectorAdmissionKeepsOnlyTheConfiguredAudience(t *testing.T) {
 	f := newConnectorFixture(t)
 	current := f.tokens(t, ConnectorScopeRead, 1)
 	const formerResource = "https://old-hub.example/mcp"
-	authorization := f.authorization(ConnectorScopeRead, 2)
+	other := f.anotherPerson(t, 2)
+	authorization := other.authorization(ConnectorScopeRead, 2)
 	authorization.Resource = formerResource
 	request, err := f.s.RequestConnectorAuthorization(t.Context(), formerResource, authorization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	approved, err := f.s.ApproveConnectorRequest(t.Context(), formerResource, f.person, request)
+	approved, err := f.s.ApproveConnectorRequest(t.Context(), formerResource, other.person, request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	verifier, _ := pkcePair(2)
-	former, err := f.s.ExchangeConnectorCode(t.Context(), formerResource, f.auth, ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: formerResource})
+	former, err := f.s.ExchangeConnectorCode(t.Context(), formerResource, other.auth, ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: formerResource})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +850,7 @@ func TestConnectorTokenTrafficBoundsHistoryAndWriterUse(t *testing.T) {
 
 func TestConnectorWriterAdmissionBoundsEachAuthenticatedClient(t *testing.T) {
 	f := newConnectorFixture(t)
-	codes := []ConnectorExchange{f.code(t, ConnectorScopeRead, 1), f.code(t, ConnectorScopeRead, 2), f.code(t, ConnectorScopeRead, 3)}
+	codes := []ConnectorExchange{f.code(t, ConnectorScopeRead, 1), f.anotherPerson(t, 2).code(t, ConnectorScopeRead, 2), f.anotherPerson(t, 3).code(t, ConnectorScopeRead, 3)}
 	f.s.mu.Lock()
 	unlock := sync.OnceFunc(f.s.mu.Unlock)
 	defer unlock()
@@ -1085,8 +1119,7 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(next.RefreshToken))
 	consoleError(t, err, "invalid_grant")
 	// Retention clears expired credentials while preserving those subsequently issued.
-	f.person = issueTestSession(t, f.s, f.account, 2)
-	f.tokens(t, "iris.read offline_access", 2)
+	f.anotherPerson(t, 2).tokens(t, "iris.read offline_access", 2)
 	if _, err := f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1098,7 +1131,7 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 func TestConnectorRevocation(t *testing.T) {
 	f := newConnectorFixture(t)
 	byAccess := f.tokens(t, "iris.read", 1)
-	byRefresh := f.tokens(t, "iris.read offline_access", 2)
+	byRefresh := f.anotherPerson(t, 2).tokens(t, "iris.read offline_access", 2)
 	other, secret, err := f.s.AddConnectorClient(t.Context(), "Other", []string{connectorTestRedirect}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1170,7 +1203,7 @@ func TestRevokingReplacedAccessTokenRevokesItsSuccessorsUntilExpiry(t *testing.T
 func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	f := newConnectorFixture(t)
 	read := f.tokens(t, "iris.read", 1)
-	send := f.tokens(t, "iris.read iris.send", 2)
+	send := f.anotherAssistant(t).tokens(t, "iris.read iris.send", 2)
 	reader := ConnectorPrincipalFor(read.AccessToken, connectorTestResource)
 	for _, operation := range []string{"ui_overview", "ui_threads"} {
 		if _, err := f.s.CallAuthorized(t.Context(), reader, operation, Request{}); err != nil {
@@ -1606,13 +1639,17 @@ func TestConnectorReuseRevocationIsAtomic(t *testing.T) {
 				f := newConnectorFixture(t)
 				last = f
 				tokens := f.tokens(t, "iris.read offline_access", 1)
-				exchange := f.code(t, "iris.read", 2)
+				other := f.anotherPerson(t, 2)
+				exchange := other.code(t, "iris.read", 2)
 				if _, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, exchange); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(tokens.RefreshToken)); err != nil {
 					t.Fatal(err)
 				}
+				// Each person also has a newer approval of the same client, not yet redeemed.
+				f.code(t, "iris.read", 3)
+				other.code(t, "iris.read", 4)
 				return f, func() error {
 					if operation == "code" {
 						_, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, exchange)
@@ -1623,7 +1660,7 @@ func TestConnectorReuseRevocationIsAtomic(t *testing.T) {
 				}
 			})
 			consoleError(t, err, "invalid_grant")
-			if connectorRows(t, last.s, "ConnectorGrant") != 1 {
+			if connectorRows(t, last.s, "ConnectorGrant") != 3 {
 				t.Fatal("reuse did not revoke exactly its own grant")
 			}
 		})
@@ -1815,7 +1852,7 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
 	f := newConnectorFixture(t)
 	f.tokens(t, "iris.read", 1)
-	f.tokens(t, "iris.read offline_access", 2)
+	f.anotherAssistant(t).tokens(t, "iris.read offline_access", 2)
 	f.code(t, "iris.read", 3)
 	before := databaseState(t, f.s)
 	snapshotTime := f.clock.Now()
@@ -1842,7 +1879,7 @@ func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
 func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
 	f := newConnectorFixture(t)
 	f.tokens(t, "iris.read", 1)
-	f.tokens(t, "iris.read offline_access", 2)
+	f.legacyTwin(t, "iris.read offline_access", 2)
 	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
@@ -1915,5 +1952,40 @@ func TestParallelRefreshesWithOneTokenRevokeTheGrant(t *testing.T) {
 	f.revoked(t, results[winner])
 	if connectorRows(t, f.s, "ConnectorGrant") != 0 || connectorRows(t, f.s, "ConnectorRefresh") != 0 {
 		t.Fatal("a raced refresh left the grant")
+	}
+}
+
+func TestConnectorApprovalReplacesThePersonsEarlierOnesForThatClient(t *testing.T) {
+	f := newConnectorFixture(t)
+	earlier := f.tokens(t, connectorSendScopes+" offline_access", 1)
+	otherClient := f.anotherAssistant(t).tokens(t, "iris.read", 2)
+	otherPerson := f.anotherPerson(t, 3).tokens(t, "iris.read", 3)
+	works := func(tokens ConnectorTokens) bool {
+		_, err := f.s.AuthenticateConnectorToken(t.Context(), tokens.AccessToken, connectorTestResource)
+		return err == nil
+	}
+	// Approving is not enough: the client may never come back for its code.
+	older := f.code(t, "iris.read", 4)
+	newer := f.code(t, "iris.read", 5)
+	if !works(earlier) {
+		t.Fatal("an approval the client has not redeemed ended its connection")
+	}
+	replaced, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.revoked(t, earlier)
+	_, err = f.s.CallAuthorized(t.Context(), ConnectorPrincipalFor(earlier.AccessToken, connectorTestResource), "ui_messages", f.mail("x"))
+	consoleError(t, err, "unauthorized")
+	if !works(replaced) || !works(otherClient) || !works(otherPerson) {
+		t.Fatal("the approval ended a connection that is not its own")
+	}
+	// The newer approval was still there to redeem, and replaces this one.
+	latest, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if works(replaced) || !works(latest) {
+		t.Fatal("the latest approval is not the one that holds")
 	}
 }
