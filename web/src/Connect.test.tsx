@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -65,7 +65,9 @@ it("reads the request once, shows what it asks for and returns the approval to t
   expect(screen.getByText("Your answer goes to claude.ai.")).toBeVisible();
   expect(screen.getByText("Read the fleet, threads and messages you can see")).toBeVisible();
   expect(screen.getByText("Stay connected for up to 90 days without asking you again")).toBeVisible();
-  expect(screen.getByText("iris · Read (ro)")).toBeVisible();
+  // Two repositories are few enough to list without asking.
+  expect(screen.getByRole("heading", { name: "Repositories it can read (2)" })).toBeVisible();
+  expect(screen.getByText("iris")).toBeVisible();
   expect(screen.getByText("web")).toBeVisible();
   expect(screen.getByText(/Iris cannot see or limit what the assistant does/)).toBeVisible();
 
@@ -94,7 +96,9 @@ it.each(["first-person", "second-person"])("identifies %s when two accounts shar
     account: { ...operatorSession.account, id: `ca_${username}`, username, display_name: "Shared name" },
   })));
   render(<App connect={() => () => {}} />);
-  expect(await screen.findByText(sentence(`Claude asks to use Iris as Shared name (${username}).`))).toBeVisible();
+  const request = await screen.findByText(sentence(`Claude asks to use Iris as Shared name (${username}).`));
+  // The display name has a <bdi> of its own inside the account's, apart from the username.
+  expect(request.querySelector("bdi > bdi")?.textContent).toBe("Shared name");
 });
 
 it.each([
@@ -170,11 +174,194 @@ it("sends mail to people only with its own tick, and only beside sending", async
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: true, allow_people: true }]);
 });
 
+const unticked = "If you leave a box unticked, the assistant may keep asking you to connect again.";
+
+it("warns about a box left empty until every box the assistant asks for is ticked", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "iris.people", "offline_access"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox", { name: "Send messages as you where you can send" });
+  const people = screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" });
+  const notice = screen.getByRole("status");
+  const approve = screen.getByRole("button", { name: "Approve" });
+  expect(notice).toHaveTextContent(unticked);
+  expect(approve).toHaveAccessibleDescription(unticked);
+  // The notice is the last thing before the decision.
+  expect(notice.nextElementSibling).toContainElement(approve);
+  await user.click(send);
+  // Sending is ticked, but writing to people is not.
+  expect(people).not.toBeChecked();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(people);
+  expect(notice).toBeEmptyDOMElement();
+  expect(approve).not.toHaveAttribute("aria-describedby");
+  // Sending carries the other box with it.
+  await user.click(send);
+  expect(notice).toHaveTextContent(unticked);
+});
+
+it("warns about an empty sending box when that is the only one", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "offline_access"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox");
+  expect(screen.getByText(unticked)).toBeVisible();
+  await user.click(send);
+  expect(screen.queryByText(unticked)).toBeNull();
+});
+
+it("gives neither notice when the assistant asks to read and to stay connected", async () => {
+  consentHandlers();
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeVisible();
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  expect(screen.queryByText(/15 minutes/)).toBeNull();
+});
+
+it("says that a connection that does not ask to stay may ask again soon, under what it may do", async () => {
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read"] })));
+  render(<App connect={() => () => {}} />);
+  const notice = await screen.findByText("The assistant did not ask to stay connected, so it may ask you again in 15 minutes.");
+  expect(notice).toBeVisible();
+  expect(notice.previousElementSibling).toHaveTextContent("Read the fleet, threads and messages you can see");
+});
+
 it("does not mention sending when the assistant does not ask for it", async () => {
   consentHandlers();
   render(<App connect={() => () => {}} />);
   expect(await screen.findByRole("button", { name: "Approve" })).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+/** The list under a heading, as its repositories' text. */
+function listed(heading: string): (string | null)[] {
+  const list = screen.getByRole("heading", { name: heading }).parentElement!;
+  return within(list).getAllByRole("listitem", { hidden: true }).map((item) => item.textContent);
+}
+
+it("closes a long list, counts it and opens it when asked, without the account's own rw", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview,
+    repositories: Array.from({ length: 30 }, (_, index) => ({ id: `rp_${index}`, name: `project-${index}`, aliases: [], console_access: "rw" })),
+  })));
+  render(<App connect={() => () => {}} />);
+  const heading = await screen.findByRole("heading", { name: "Repositories it can read (30)" });
+  const toggle = within(heading).getByRole("button");
+  const list = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(within(list).getByText("project-29")).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Deny" })).toBeVisible();
+
+  // The keyboard opens the list, reaches it to scroll it, and goes on to the decision.
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(within(list).getByText("project-0")).toBeVisible();
+  expect(within(list).getByText("project-29")).toBeVisible();
+  await user.tab();
+  expect(list).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
+  // The assistant asks only to read, so nothing says or suggests that it could send.
+  expect(screen.queryByText(/\brw\b/)).toBeNull();
+  expect(screen.queryByText(/send/i)).toBeNull();
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(list).not.toBeVisible();
+});
+
+it.each([["iris.read"], ["iris.read iris.send"]])("says once that the lists are as of now and access follows the account, for %s", async (scopes) => {
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: scopes.split(" ") })));
+  render(<App connect={() => () => {}} />);
+  // getBy and findBy fail on a second one.
+  expect(await screen.findByText("Repositories as of now. When your access changes, the assistant’s changes with it.")).toBeVisible();
+});
+
+it("shows every repository's ID, so names that only look the same differ", async () => {
+  consentHandlers();
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview,
+    repositories: [
+      { id: "rp_11111111aaaaaaaaaaaaaaaaaaaaaaaa", name: "iris", aliases: [], console_access: "ro" },
+      { id: "rp_22222222aaaaaaaaaaaaaaaaaaaaaaaa", name: "ir\u200bis", aliases: [], console_access: "ro" },
+      { id: "rp_33333333aaaaaaaaaaaaaaaaaaaaaaaa", name: "\u202esiri", aliases: [], console_access: "ro" },
+    ],
+  })));
+  render(<App connect={() => () => {}} />);
+  await screen.findByRole("heading", { name: "Repositories it can read (3)" });
+  for (const id of ["rp_11111111", "rp_22222222", "rp_33333333"]) {
+    expect(screen.getByText(id)).toBeVisible();
+  }
+});
+
+it("says where repositories with the same name are and leaves the others alone", async () => {
+  consentHandlers();
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
+    ...sessionOverview,
+    repositories: [
+      { id: "rp_0000000000000000000000000000aaaa", name: "iris", aliases: ["local:wsl:/work/iris"], console_access: "rw" },
+      { id: "rp_11111111aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", aliases: ["local:wsl:/home/a/memories", "remote:github.com/a/memories"], console_access: "rw" },
+      { id: "rp_22222222aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", aliases: ["gitdir:wsl:/tmp/x/.git", "local:wsl:/tmp/x"], console_access: "ro" },
+      { id: "rp_33333333aaaaaaaaaaaaaaaaaaaaaaaa", name: "memories", aliases: [], console_access: "ro" },
+      { id: "rp_44444444aaaaaaaaaaaaaaaaaaaaaaaa", name: "", aliases: ["outside:wsl"], kind: "outside", host: "wsl", console_access: "ro" },
+    ],
+  })));
+  render(<App connect={() => () => {}} />);
+  await screen.findByRole("heading", { name: "Repositories it can read (5)" });
+  expect(listed("Repositories it can read (5)")).toEqual([
+    "iris rp_00000000",
+    "memories rp_11111111 github.com/a/memories",
+    "memories rp_22222222 wsl:/tmp/x",
+    "memories rp_33333333 ",
+    "outside git · wsl rp_44444444",
+  ]);
+});
+
+it("names the repositories that sending would cover, whether or not the box is ticked", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send"] })),
+    http.get("*/v1/ui/overview", () => HttpResponse.json({
+      ...sessionOverview,
+      repositories: [
+        { id: "rp_11111111a", name: "memories", aliases: [], console_access: "rw" },
+        { id: "rp_22222222a", name: "memories", aliases: [], console_access: "ro" },
+        { id: "rp_33333333a", name: "web", aliases: [], console_access: "ro" },
+      ],
+    })),
+  );
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox");
+  expect(send).not.toBeChecked();
+  const heading = "Repositories it can send messages to if you tick the box (1)";
+  // Only one of the two with this name can be sent to, so it still says which.
+  expect(listed(heading)).toEqual(["memories rp_11111111 "]);
+  expect(listed("Repositories it can read (3)")).toHaveLength(3);
+  await user.click(send);
+  expect(send).toBeChecked();
+  expect(listed(heading)).toEqual(["memories rp_11111111 "]);
+});
+
+it("says that sending would cover no repository when the account can only read", async () => {
+  consentHandlers();
+  server.use(
+    http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send"] })),
+    http.get("*/v1/ui/overview", () => HttpResponse.json({
+      ...sessionOverview, repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "ro" }],
+    })),
+  );
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("heading", { name: "Repositories it can send messages to if you tick the box (0)" })).toBeVisible();
+  expect(listed("Repositories it can read (1)")).toEqual(["iris rp_iris"]);
 });
 
 it("asks a signed-out person to sign in first and then shows the request", async () => {

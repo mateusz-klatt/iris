@@ -1764,7 +1764,8 @@ an optional `resource` and an optional narrower `scope`. Without `resource` the 
 bound to the grant's resource, and an empty one is `invalid_target`. Without `redirect_uri` the code stays bound to the
 redirect URI it was issued for (OAuth 2.1). A sent `redirect_uri` must match that URI byte for
 byte (`invalid_grant`), and an empty one is `invalid_request`. A missing parameter is `invalid_request` and another grant type is
-`unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
+`unsupported_grant_type`. Redeeming a code also revokes the account's earlier grants for that client
+(ADR 045). Store refusals keep their codes (`invalid_grant`, `invalid_target`,
 `invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
 `refresh_token` is present only for a grant with `offline_access`. The stored resource, and any
@@ -1856,7 +1857,8 @@ Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
 the argument and the rule, such as `argument body does not meet maxLength in the tool's input
-schema`, and never repeats the value. Reading a thread leaves delivery and unread states as they were.
+schema` or `argument body is required`, and never repeats the value. A call to a tool that does
+not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent. Reading a thread leaves delivery and unread states as they were.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold

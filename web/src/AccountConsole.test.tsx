@@ -178,7 +178,7 @@ describe("named console", () => {
     serveAccount();
     server.use(http.get("*/v1/ui/threads", () => HttpResponse.json({ ...threadsPage, threads: threadsPage.threads.map((thread) => ({ ...thread, authors: [{ sender_account_id: "ca_author", sender_username: "at-send-name", sender_display_name: displayName }] })) })));
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText(`· ${displayName || "at-send-name"}`)).toBeVisible();
+    expect(await screen.findByText(sentence(`· ${displayName || "at-send-name"}`))).toBeVisible();
   });
 
   it("lists each distinct at-send author of one account without a duplicate key", async () => {
@@ -195,8 +195,10 @@ describe("named console", () => {
       })),
     })));
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText("· Before rename (pl)")).toBeVisible();
-    expect(screen.getByText("· After rename (pl)")).toBeVisible();
+    expect(await screen.findByText(sentence("· Before rename (pl)"))).toBeVisible();
+    expect(screen.getByText(sentence("· After rename (pl)"))).toBeVisible();
+    // The name sits apart from the language label, so a direction control in it cannot move the label.
+    expect(screen.getByText("Before rename", { selector: ".thread-author > bdi" })).toBeVisible();
     expect(errors.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
     errors.mockRestore();
   });
@@ -221,7 +223,7 @@ describe("named console", () => {
     })));
     const user = userEvent.setup();
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText("· At-send person (pl)")).toBeVisible();
+    expect(await screen.findByText(sentence("· At-send person (pl)"))).toBeVisible();
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
     expect(await screen.findByText(sentence("Author via human (pl)"))).toBeVisible();
     expect(screen.getByText(sentence("Author via human"))).toBeVisible();

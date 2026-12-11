@@ -69,10 +69,20 @@ test("a person approves a connector and the browser goes back to the assistant",
   const card = page.getByRole("region", { name: "Connect an assistant" });
   await expect(card).toBeVisible();
   await expect(card.getByText("Claude asks to use Iris as A person (person).")).toBeVisible();
-  await expect(card.getByText("iris · Read (ro)")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
+  // Thirty repositories start closed, so the decision is in view.
   const approve = card.getByRole("button", { name: "Approve" });
   await expect(approve).toBeInViewport();
+  const toggle = card.getByRole("button", { name: "Repositories it can read (30)" });
+  const list = card.getByRole("list", { name: "Repositories it can read" });
+  await expect(list).toBeHidden();
+  // The keyboard opens the list and Tab reaches it. It scrolls by itself, so it stays short.
+  await toggle.press("Enter");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(list).toBeFocused();
+  await expect(list.getByRole("listitem")).toHaveCount(30);
+  expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await approve.click();
   await expect(page).toHaveTitle("assistant");
   const returned = new URL(page.url());

@@ -27,7 +27,7 @@ func TestConnectorHandsMailToThePersonsOtherAssistant(t *testing.T) {
 		t.Fatal("result", sent)
 	}
 	// Another assistant of the same person, allowed only to read, finds it.
-	reader := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 2).AccessToken, connectorTestResource)
+	reader := ConnectorPrincipalFor(f.anotherAssistant(t).tokens(t, ConnectorScopeRead, 2).AccessToken, connectorTestResource)
 	page, err := f.s.CallAuthorized(t.Context(), reader, "ui_threads", Request{ToYou: true})
 	if err != nil {
 		t.Fatal(err)

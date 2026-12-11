@@ -17,6 +17,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/untrusted"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -62,8 +63,9 @@ func (h *Hub) connectorMCPHandler() http.Handler {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	server.AddReceivingMiddleware(connectorArgumentErrors)
-	h.connectorTools(server)
+	required := map[string][]string{}
+	server.AddReceivingMiddleware(connectorArgumentErrors(required))
+	h.connectorTools(server, required)
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, PropagateRequestCancellation: true})
 }
@@ -513,9 +515,15 @@ type connectorSendInput struct {
 	ReplyTo      string   `json:"reply_to,omitempty"`
 }
 
-func (h *Hub) connectorTools(server *mcp.Server) {
+// connectorTools adds the tools and records each one's required arguments in required, so that a
+// refusal can name the one that is missing.
+func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
+	declare := func(t *mcp.Tool) *mcp.Tool {
+		required[t.Name], _ = t.InputSchema.(map[string]any)["required"].([]string)
+		return t
+	}
 	tool := func(name, description string, schema map[string]any) *mcp.Tool {
-		return &mcp.Tool{Name: name, Description: description, InputSchema: schema, Annotations: connectorReads, Meta: connectorToolMeta(store.ConnectorScopeRead)}
+		return declare(&mcp.Tool{Name: name, Description: description, InputSchema: schema, Annotations: connectorReads, Meta: connectorToolMeta(store.ConnectorScopeRead)})
 	}
 	mcp.AddTool(server, tool("whoami", "Show the approving account, its role, the grant's scopes and up to 100 readable repositories. truncated indicates that more repositories are available.", connectorSchema(map[string]any{})),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
@@ -559,14 +567,14 @@ func (h *Hub) connectorTools(server *mcp.Server) {
 		recipients = "agents or people"
 		ids = "The recipients: ids of agents from fleet, ids of people from people, or \"me\" for the person who approved this connector. Names are refused. People need the grant's iris.people scope."
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: "Send a message to " + recipients + " as the person who approved this connector. It is mail in the person's name, marked with this connector's name, and an agent that reads it may act on it, so send only what the person asked for. It cannot be taken back. Sending the same message again within ten minutes does not send it twice; the first result is returned.",
+	mcp.AddTool(server, declare(&mcp.Tool{Name: "send", Description: "Send a message to " + recipients + " as the person who approved this connector. It is mail in the person's name, marked with this connector's name, and an agent that reads it may act on it, so send only what the person asked for. It cannot be taken back. Sending the same message again within ten minutes does not send it twice; the first result is returned.",
 		Annotations: connectorSends, Meta: connectorToolMeta(store.ConnectorScopeSend), InputSchema: connectorSchema(map[string]any{
 			"repository_id": boundedString("The id of the repository the message belongs to, from whoami. The person needs write access to it and to each recipient agent's repository.", 128),
 			"to":            map[string]any{"type": "array", "minItems": 1, "maxItems": 10, "items": map[string]any{"type": "string", "maxLength": 128}, "description": ids},
 			"subject":       boundedString("A short subject, at most 1024 bytes.", 1024),
 			"body":          map[string]any{"type": "string", "minLength": 1, "maxLength": 16384, "description": "The message, at most 16 KiB."},
 			"reply_to":      boundedString("The id of the message this answers, from thread, to stay in its thread. A message to people only, answered to an agent, starts a new thread instead.", 128),
-		}, "repository_id", "to", "body")}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorSendInput) (*mcp.CallToolResult, any, error) {
+		}, "repository_id", "to", "body")}), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorSendInput) (*mcp.CallToolResult, any, error) {
 		r := store.Request{RepositoryID: in.RepositoryID, To: in.To, Subject: in.Subject, Body: in.Body, ReplyTo: in.ReplyTo}
 		operation := "ui_messages"
 		if h.connectorPeople {
@@ -643,25 +651,47 @@ func (h *Hub) connectorCall(ctx context.Context, operation string, r store.Reque
 // connectorArgumentErrors replaces the SDK's own refusal of a tool's arguments. The SDK checks
 // them against the input schema before Iris's handler runs, and its error quotes the offending
 // value, a whole 16 KiB body included, outside untrusted_data. Iris's own refusals are JSON
-// objects with an error field; any other error result of a tool call is the SDK's.
-func connectorArgumentErrors(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		result, err := next(ctx, method, req)
-		call, _ := result.(*mcp.CallToolResult)
-		if call == nil || !call.IsError || len(call.Content) != 1 {
+// objects with an error field; any other error result of a tool call is the SDK's. A call to a
+// tool that does not exist is a JSON-RPC error whose message would repeat the name the client
+// sent, so it keeps its code and gets a fixed message. required holds each tool's required
+// arguments, as connectorTools declared them.
+func connectorArgumentErrors(required map[string][]string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, req)
+			if wire, ok := errors.AsType[*jsonrpc.Error](err); ok && method == "tools/call" && strings.HasPrefix(wire.Message, "unknown tool ") {
+				return nil, &jsonrpc.Error{Code: wire.Code, Message: "unknown tool"}
+			}
+			call, _ := result.(*mcp.CallToolResult)
+			if call == nil || !call.IsError || len(call.Content) != 1 {
+				return result, err
+			}
+			if text, _ := call.Content[0].(*mcp.TextContent); text != nil && !strings.HasPrefix(text.Text, `{"error":`) {
+				params := req.(*mcp.CallToolRequest).Params
+				return connectorArgumentError(text.Text, connectorMissing(required[params.Name], params.Arguments)), err
+			}
 			return result, err
 		}
-		if text, _ := call.Content[0].(*mcp.TextContent); text != nil && !strings.HasPrefix(text.Text, `{"error":`) {
-			return connectorArgumentError(text.Text), err
-		}
-		return result, err
 	}
+}
+
+// connectorMissing is the first of a tool's declared required arguments that the call lacks.
+func connectorMissing(required []string, arguments json.RawMessage) string {
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(arguments, &present) // arguments that are not an object fail on their type first
+	for _, name := range required {
+		if _, ok := present[name]; !ok {
+			return name
+		}
+	}
+	return ""
 }
 
 // connectorArgumentError is a short bad_request that names the argument and the rule it broke,
 // when the SDK's text gives them. Both come from the schema's paths and keywords, which lead the
-// text before any value, so nothing a client sent is repeated.
-func connectorArgumentError(sdk string) *mcp.CallToolResult {
+// text before any value, so nothing a client sent is repeated. missing is the declared required
+// argument the call lacks, if any.
+func connectorArgumentError(sdk, missing string) *mcp.CallToolResult {
 	message := "the arguments do not match the tool's input schema"
 	rest, _ := strings.CutPrefix(sdk, `validating "arguments": `)
 	field := ""
@@ -682,8 +712,8 @@ func connectorArgumentError(sdk string) *mcp.CallToolResult {
 		message = "argument " + field + " does not meet " + rule + " in the tool's input schema"
 	case strings.HasPrefix(rest, "unexpected additional properties"):
 		message = "an argument is not in the tool's input schema"
-	case strings.HasPrefix(rest, "required: "):
-		message = "a required argument is missing"
+	case strings.HasPrefix(rest, "required: ") && missing != "":
+		message = "argument " + missing + " is required"
 	}
 	raw, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "bad_request", "message": message}})
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}

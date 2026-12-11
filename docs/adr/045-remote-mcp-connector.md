@@ -113,7 +113,9 @@ The hub is both the authorization server and the protected resource.
   It includes an `error_description`, `resource_metadata` and the required scope.
   Arguments outside a tool's input schema are refused by the MCP SDK before Iris's handler runs,
   and its error quotes the value, a whole body included, outside `untrusted_data`. The hub replaces
-  that error with a `bad_request` that names only the argument and the schema rule.
+  that error with a `bad_request` that names only the argument and the schema rule, or the missing
+  argument from the tool's declared `required` list. An unknown tool keeps the SDK's `-32602` with
+  the fixed message `unknown tool`, since the SDK's own repeats the name the client sent.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request and the code exchange.
   A refresh may omit it and stays bound to the resource of its grant. A value that is sent must
@@ -208,6 +210,10 @@ The hub is both the authorization server and the protected resource.
 - **Audit:** code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
+- **One grant per person and client.** Redeeming a code revokes the account's earlier grants for that
+  client, so approving again with less takes the rest away. It waits for the redemption, because a
+  client may never come back for its code and should then keep the connection it has. A person who
+  uses one assistant from two accounts needs a client for each, or the two replace each other.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
   operator can see and revoke an account's grants in the console. These revoke all of an
   account's grants in the same transaction that ends its console sessions:
