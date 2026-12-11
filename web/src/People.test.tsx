@@ -1,0 +1,619 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "./App";
+import type { Overview, Person, ThreadDetail, ThreadMessage, ThreadSummary, WatchFrame } from "./api";
+import * as sounds from "./notificationSound";
+import { soundPreferenceKey } from "./notificationSound";
+import { reviewAndSend } from "./test/send";
+import { operatorSession, server, sessionOverview } from "./test/server";
+
+const me: Person = { id: "ca_operator", username: "operator", display_name: "Iris operator" };
+const anna: Person = { id: "ca_anna", username: "anna", display_name: "Anna" };
+const bob: Person = { id: "ca_bob", username: "bob", display_name: "" };
+const notPrivate = "Mail to people is not private. Everyone who can read the repository can read it.";
+const fromAnna = { sender: "human", sender_account_id: "ca_anna", sender_username: "anna", sender_display_name: "Anna" };
+
+function message(fields: Partial<ThreadMessage>): ThreadMessage {
+  return { id: "ms_root", sender: "human", repository_id: "rp_iris", recipients: [], subject: "Lunch", body: "At noon?", created_at: "2026-12-11T10:00:00Z", ...fields };
+}
+
+// The hub of one test. Tests change its fields; every request reads them anew.
+let hub: {
+  overview: Overview;
+  people: Record<string, Person[]>;
+  thread: ThreadDetail;
+  rows: ThreadSummary[];
+  sent: { route: string; body: Record<string, unknown> }[];
+  marked: { thread: string; body: unknown }[];
+  acknowledged: number;
+  listed: URLSearchParams[];
+  shown: number;
+  refuseMark: boolean;
+};
+let onFrame: (frame: WatchFrame) => void;
+
+beforeEach(() => {
+  hub = {
+    overview: {
+      ...sessionOverview,
+      human_unread: 0,
+      unread_to_you: 0,
+      repositories: [...sessionOverview.repositories, { id: "rp_other", name: "other", aliases: [] }],
+    },
+    people: { rp_iris: [me, anna, bob], rp_other: [me] },
+    thread: { id: "ms_root", high_water_message_id: "ms_root", messages: [message(fromAnna)] },
+    rows: [{ id: "ms_root", subject: "Lunch", participants: ["human"], count: 1, last_at: "2026-12-11T10:00:00Z", unread: 0 }],
+    sent: [], marked: [], acknowledged: 0, listed: [], shown: 0, refuseMark: false,
+  };
+  server.use(
+    http.get("*/v1/ui/overview", () => HttpResponse.json(hub.overview)),
+    http.get("*/v1/ui/people", ({ request }) => {
+      const people = hub.people[new URL(request.url).searchParams.get("repository_id")!];
+      return people === undefined ? HttpResponse.json({}, { status: 404 }) : HttpResponse.json({ people });
+    }),
+    http.get("*/v1/ui/threads", ({ request }) => {
+      hub.listed.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ threads: hub.rows });
+    }),
+    http.get("*/v1/ui/threads/:id", () => {
+      hub.shown++;
+      return HttpResponse.json(hub.thread);
+    }),
+    http.post("*/v1/ui/threads/:id/read/:message", () => {
+      hub.acknowledged++;
+      return HttpResponse.json({ read: 1 });
+    }),
+    http.post("*/v1/ui/threads/:id/read-to-you", async ({ params, request }) => {
+      hub.marked.push({ thread: String(params.id), body: await request.json() });
+      hub.overview = { ...hub.overview, unread_to_you: 0 };
+      return HttpResponse.json({ read: 1 }, { status: hub.refuseMark ? 500 : 200 });
+    }),
+    ...["mail", "messages"].map((route) => http.post(`*/v1/ui/${route}`, async ({ request }) => {
+      hub.sent.push({ route, body: await request.json() as Record<string, unknown> });
+      return new HttpResponse(null, { status: 204 });
+    })),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.localStorage.removeItem(soundPreferenceKey);
+});
+
+function open(hash = "") {
+  window.history.replaceState(null, "", `/${hash}`);
+  return render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+}
+
+function signInAsMember() {
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: { ...operatorSession.account, role: "member" } })));
+}
+
+async function openThread(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /Lunch/ }));
+  return within(await screen.findByRole("article", { name: "Lunch" }));
+}
+
+async function composePeople() {
+  await screen.findByRole("heading", { name: "New message", level: 1 });
+  const form = within(screen.getByRole("region", { name: "New message" }));
+  return { form, picker: within(form.getByRole("group", { name: "People" })) };
+}
+
+describe("naming people in a new message", () => {
+  it("sends to the agents and people chosen, yourself included, from the chosen repository", async () => {
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    expect(picker.getByText(notPrivate)).toBeVisible();
+    // Without a repository nobody can be named, so nobody is offered.
+    expect(picker.getByText("To choose people, first choose the repository to send from.")).toBeVisible();
+    expect(picker.queryByRole("checkbox")).toBeNull();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    await user.click(await picker.findByRole("checkbox", { name: /^Iris operator \(you\)/ }));
+    await user.click(picker.getByRole("checkbox", { name: /^Anna/ }));
+    await user.click(picker.getByRole("checkbox", { name: /^bob/ }));
+    await user.click(picker.getByRole("checkbox", { name: /^bob/ }));
+    await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
+    expect(form.getByText("Selected 3 (maximum 100)")).toBeVisible();
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Lunch");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "At noon?");
+    await user.click(form.getByRole("button", { name: "Review" }));
+    const review = within(form.getByRole("region", { name: "Check before sending" }));
+    expect(review.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["claude-host (ag_claude)", "Iris operator (operator)", "Anna (anna)"]);
+    // Only the agent is a session that may wake.
+    expect(review.getByText(/^Sessions receiving this message: 1\./)).toBeVisible();
+    await user.click(review.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Sent.")).toBeVisible();
+    expect(hub.sent).toEqual([{ route: "mail", body: {
+      key: expect.stringMatching(/^human:/) as string, repository_id: "rp_iris", agents: ["ag_claude"], people: ["ca_operator", "ca_anna"],
+      subject: "Lunch", body: "At noon?", reply_to: "",
+    } }]);
+  });
+
+  it("sends to people alone, and to agents alone by the route every hub knows", async () => {
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    const write = async () => {
+      await user.type(form.getByRole("textbox", { name: "Subject" }), "Hi");
+      await user.type(form.getByRole("textbox", { name: "Message" }), "Hello");
+      await reviewAndSend(user, form, "Send");
+    };
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
+    await write();
+    await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { agents: [], people: ["ca_anna"] } }]));
+    await waitFor(() => expect(picker.getByRole("checkbox", { name: /^Anna/ })).not.toBeChecked());
+    await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
+    await write();
+    await waitFor(() => expect(hub.sent[1]).toMatchObject({ route: "messages", body: { to: ["ag_claude"], repository_id: "rp_iris" } }));
+    expect(hub.sent[1]!.body).not.toHaveProperty("people");
+  });
+
+  it("finds people by name or username", async () => {
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    await picker.findByRole("checkbox", { name: /^Anna/ });
+    await user.type(picker.getByRole("searchbox", { name: "Find people" }), " BOB ");
+    expect(picker.getAllByRole("checkbox")).toHaveLength(1);
+    await user.type(picker.getByRole("searchbox", { name: "Find people" }), "by");
+    expect(picker.queryByRole("checkbox")).toBeNull();
+    expect(picker.getByText("No people match this search.")).toBeVisible();
+  });
+
+  it("blocks review while someone chosen cannot be named in the repository now chosen", async () => {
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    const repository = form.getByRole("combobox", { name: "Send from repository" });
+    await user.selectOptions(repository, "rp_iris");
+    await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Lunch");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "At noon?");
+    expect(form.getByRole("button", { name: "Review" })).toBeEnabled();
+    for (const other of ["rp_other", ""]) {
+      await user.selectOptions(repository, other);
+      expect(await picker.findByRole("alert")).toHaveTextContent("Some chosen people cannot get mail from this repository.");
+      expect(form.getByRole("button", { name: "Review" })).toBeDisabled();
+    }
+    await user.click(picker.getByRole("button", { name: "Clear selection" }));
+    expect(picker.queryByRole("alert")).toBeNull();
+    expect(form.getByText("Selected 0 (maximum 100)")).toBeVisible();
+  });
+
+  it("counts people against the limit of 100 recipients", async () => {
+    const user = userEvent.setup();
+    hub.overview.agents = Array.from({ length: 100 }, (_, index) => ({ ...sessionOverview.agents[0]!, id: `ag_${index}`, name: `agent-${index}` }));
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Hi");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "Hello");
+    await user.click(form.getByRole("button", { name: "Select all shown" }));
+    expect(form.getByRole("button", { name: "Review" })).toBeEnabled();
+    await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
+    expect(form.getByRole("alert")).toHaveTextContent("Selected 101 (maximum 100)");
+    expect(form.getByRole("button", { name: "Review" })).toBeDisabled();
+    expect(form.getByRole("button", { name: "Review" })).toHaveAccessibleDescription(/Selected 101/);
+  });
+
+  it("lists every page of people", async () => {
+    const user = userEvent.setup();
+    const asked: (string | null)[] = [];
+    server.use(http.get("*/v1/ui/people", ({ request }) => {
+      const before = new URL(request.url).searchParams.get("before");
+      asked.push(before);
+      return HttpResponse.json(before === null ? { people: [anna], next: "YW5uYQ" } : { people: [bob] });
+    }));
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    expect(await picker.findByRole("checkbox", { name: /^bob/ })).toBeVisible();
+    expect(picker.getByRole("checkbox", { name: /^Anna/ })).toBeVisible();
+    expect(asked).toEqual([null, "YW5uYQ"]);
+  });
+
+  it("says when people could not be loaded, and keeps the list it has", async () => {
+    const user = userEvent.setup();
+    let status = 500;
+    server.use(http.get("*/v1/ui/people", () => status === 200 ? HttpResponse.json({ people: [anna] }) : HttpResponse.json({}, { status })));
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    expect(await picker.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    status = 200;
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
+    expect(picker.queryByRole("alert")).toBeNull();
+    status = 500;
+    act(() => onFrame({ cursor: 3, kind: "changed" }));
+    expect(await picker.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(picker.getByRole("checkbox", { name: /^Anna/ })).toBeChecked();
+    // A hub that refuses the list names nobody.
+    status = 404;
+    act(() => onFrame({ cursor: 4, kind: "changed" }));
+    expect(await picker.findByText("No people match this search.")).toBeVisible();
+    expect(picker.getByRole("alert")).toHaveTextContent("Some chosen people cannot get mail from this repository.");
+  });
+
+  it("offers nothing on a hub that knows no mail to people", async () => {
+    delete hub.overview.unread_to_you;
+    const user = userEvent.setup();
+    open("#/compose");
+    await screen.findByRole("heading", { name: "New message", level: 1 });
+    expect(screen.queryByRole("group", { name: "People" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^My messages/ }));
+    expect(screen.queryByRole("button", { name: /^Mail to you/ })).toBeNull();
+    const thread = await openThread(user);
+    expect(thread.queryByRole("group", { name: "People" })).toBeNull();
+  });
+});
+
+describe("replying to people", () => {
+  it("suggests the parent's author and sends from its repository", async () => {
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    const picker = within(thread.getByRole("group", { name: "People" }));
+    await waitFor(() => expect(picker.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    expect(picker.getByRole("checkbox", { name: /^bob/ })).not.toBeChecked();
+    expect(picker.getByText(notPrivate)).toBeVisible();
+    await user.type(thread.getByRole("textbox", { name: "Message" }), "Yes");
+    await reviewAndSend(user, thread, "Reply");
+    await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { repository_id: "rp_iris", agents: [], people: ["ca_anna"], reply_to: "ms_root" } }]));
+  });
+
+  it("lets the person change who is named", async () => {
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    const picker = within(thread.getByRole("group", { name: "People" }));
+    await waitFor(() => expect(picker.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    await user.click(picker.getByRole("checkbox", { name: /^Anna/ }));
+    await user.click(picker.getByRole("checkbox", { name: /^bob/ }));
+    await user.type(thread.getByRole("textbox", { name: "Message" }), "Yes");
+    await reviewAndSend(user, thread, "Reply");
+    await waitFor(() => expect(hub.sent).toMatchObject([{ body: { people: ["ca_bob"] } }]));
+  });
+
+  it("suggests nobody who can no longer be named", async () => {
+    hub.people.rp_iris = [me, bob];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    const picker = within(thread.getByRole("group", { name: "People" }));
+    expect(await picker.findByRole("checkbox", { name: /^bob/ })).not.toBeChecked();
+    expect(picker.queryByRole("alert")).toBeNull();
+  });
+
+  it("answers one's own message to those it named, and brings no agent into mail between people", async () => {
+    hub.thread.messages = [
+      message({ id: "ms_root", sender: "claude-host", recipients: [{ name: "human", state: "acked" }] }),
+      message({ id: "ms_two", sender_account_id: "ca_operator", sender_username: "operator", people: [me, bob] }),
+    ];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    const picker = within(thread.getByRole("group", { name: "People" }));
+    await waitFor(() => expect(picker.getByRole("checkbox", { name: /^bob/ })).toBeChecked());
+    expect(picker.getByRole("checkbox", { name: /^Iris operator/ })).not.toBeChecked();
+    expect(thread.getByRole("textbox", { name: "Recipients" })).toHaveValue("");
+  });
+
+  it("keeps suggesting the agents one wrote to, and names nobody the message did not", async () => {
+    hub.thread.messages = [message({ sender_account_id: "ca_operator", recipients: [{ name: "claude-host", state: "acked" }] })];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    await thread.findByRole("checkbox", { name: /^Anna/ });
+    expect(thread.getByRole("textbox", { name: "Recipients" })).toHaveValue("claude-host");
+    for (const box of thread.getAllByRole("checkbox")) {
+      expect(box).not.toBeChecked();
+    }
+    await user.type(thread.getByRole("textbox", { name: "Message" }), "More");
+    await reviewAndSend(user, thread, "Reply");
+    await waitFor(() => expect(hub.sent).toHaveLength(1));
+    expect(hub.sent[0]!.route).toBe("messages");
+    expect(hub.sent[0]!.body).not.toHaveProperty("repository_id");
+  });
+
+  it("offers a member people where they can write, and no reply elsewhere", async () => {
+    signInAsMember();
+    hub.overview.repositories = [{ ...sessionOverview.repositories[0]!, console_access: "rw" }];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    expect(thread.queryByRole("group", { name: "People" })).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
+    const inRepository = await openThread(user);
+    await waitFor(() => expect(inRepository.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+  });
+
+  it("names nobody when the parent's repository is unknown", async () => {
+    hub.thread.messages = [message({ ...fromAnna, repository_id: undefined })];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    expect(thread.getByText("To choose people, first choose the repository to send from.")).toBeVisible();
+  });
+});
+
+describe("mail to you", () => {
+  it("shows whom a message is addressed to, and marks the one to you", async () => {
+    hub.thread.messages = [
+      message({ ...fromAnna, people: [me, bob], to_you: { read_at: null }, recipients: [{ name: "claude-host", state: "acked" }] }),
+      message({ ...fromAnna, id: "ms_two", people: [anna] }),
+    ];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    expect(thread.getByText("To: claude-host (Accepted), Iris operator (you), bob")).toBeVisible();
+    expect(thread.getByText("To: Anna")).toBeVisible();
+    expect(thread.getAllByText("To you")).toHaveLength(1);
+  });
+
+  it("says only that it is to you when the hub does not name the people", async () => {
+    hub.thread.messages = [message({ ...fromAnna, to_you: { read_at: "2026-12-11T11:00:00Z" } })];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    expect(thread.getByText("To you")).toBeVisible();
+    expect(thread.queryByText(/^To:/)).toBeNull();
+  });
+
+  it("counts it apart from the shared mail and lists only its threads", async () => {
+    hub.overview.human_unread = 5;
+    hub.overview.unread_to_you = 2;
+    hub.rows[0] = { ...hub.rows[0]!, people: [anna, bob], to_you: { count: 3, unread: 2 } };
+    const user = userEvent.setup();
+    open();
+    const mine = await screen.findByRole("button", { name: "My messages5" });
+    const toYou = screen.getByRole("button", { name: "Mail to you2" });
+    const row = await screen.findByRole("button", { name: /Lunch/ });
+    expect(row).toHaveTextContent("To: Anna, bob");
+    expect(row).toHaveTextContent("To you: 2 unread0 unread");
+    expect(row).toHaveAttribute("data-unread", "yes");
+    expect(hub.listed.at(-1)!.get("agent")).toBe("human");
+    expect(hub.listed.at(-1)!.has("to_you")).toBe(false);
+
+    hub.rows = [];
+    await user.click(toYou);
+    expect(await screen.findByText("No threads in this view.")).toBeVisible();
+    expect(screen.queryByText(/^Messages sent to human/)).toBeNull();
+    expect(screen.getByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
+    expect(within(document.querySelector<HTMLElement>(".console-heading")!).getByText(notPrivate)).toBeVisible();
+    expect(toYou).toHaveAttribute("aria-current", "page");
+    expect(mine).not.toHaveAttribute("aria-current");
+    expect(window.location.hash).toBe("#/messages?to_you=1");
+    expect(hub.listed.at(-1)!.get("to_you")).toBe("1");
+    expect(hub.listed.at(-1)!.has("agent")).toBe(false);
+
+    await user.click(mine);
+    expect(await screen.findByRole("heading", { name: "My messages", level: 1 })).toBeVisible();
+    expect(window.location.hash).toBe("#/messages");
+    await waitFor(() => expect(hub.listed.at(-1)!.has("to_you")).toBe(false));
+  });
+
+  it("opens from its address, and follows the browser's history", async () => {
+    hub.rows[0] = { ...hub.rows[0]!, to_you: { count: 1, unread: 0 } };
+    open("#/messages?to_you=1");
+    expect(await screen.findByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
+    const row = await screen.findByRole("button", { name: /Lunch/ });
+    expect(row).toHaveTextContent("To you: 0 unread");
+    expect(row).toHaveAttribute("data-unread", "no");
+    act(() => {
+      window.history.replaceState(null, "", "/#/messages");
+      window.dispatchEvent(new Event("popstate"));
+    });
+    expect(await screen.findByRole("heading", { name: "My messages", level: 1 })).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "/#/messages?to_you=1");
+      window.dispatchEvent(new Event("popstate"));
+    });
+    expect(await screen.findByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
+  });
+
+  it("gives a member the same list under the same name", async () => {
+    signInAsMember();
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole("button", { name: /^Mail to you/ }));
+    expect(screen.getByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Messages/ }));
+    expect(screen.getByRole("heading", { name: "Messages", level: 1 })).toBeVisible();
+  });
+});
+
+describe("marking mail to you read", () => {
+  const unread = { to_you: { read_at: null } };
+
+  it("marks the messages an opened thread shows, for a member too, and no shared mail", async () => {
+    signInAsMember();
+    hub.overview.unread_to_you = 1;
+    hub.thread.messages = [
+      message({ ...unread, recipients: [{ name: "human", state: "pending" }] }),
+      message({ id: "ms_read", to_you: { read_at: "2026-12-11T11:00:00Z" } }),
+      message({ id: "ms_other" }),
+      message({ id: "ms_far", repository_id: "rp_other", ...unread }),
+    ];
+    const user = userEvent.setup();
+    open();
+    await openThread(user);
+    await waitFor(() => expect(hub.marked).toEqual([{ thread: "ms_root", body: { repository_id: "", message_ids: ["ms_root", "ms_far"] } }]));
+    expect(hub.acknowledged).toBe(0);
+    // It refreshes the counts.
+    expect(await screen.findByRole("button", { name: "Mail to you0" })).toBeVisible();
+    // Mail that a refresh brings was not opened, so it stays unread until it is.
+    hub.thread = { ...hub.thread, messages: [message({ id: "ms_new", ...unread })] };
+    const shown = hub.shown;
+    act(() => onFrame({ cursor: 9, kind: "changed" }));
+    await waitFor(() => expect(hub.shown).toBeGreaterThan(shown));
+    expect(hub.marked).toHaveLength(1);
+  });
+
+  it("marks only what was sent from the repository in view", async () => {
+    hub.thread.messages = [message(unread), message({ id: "ms_far", repository_id: "rp_other", ...unread })];
+    const user = userEvent.setup();
+    open("#/messages?repository_id=rp_other");
+    await openThread(user);
+    await waitFor(() => expect(hub.marked).toEqual([{ thread: "ms_root", body: { repository_id: "rp_other", message_ids: ["ms_far"] } }]));
+  });
+
+  it("marks shared mail and one's own separately, and one refusal leaves the other", async () => {
+    hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
+    hub.refuseMark = true;
+    const user = userEvent.setup();
+    open();
+    await openThread(user);
+    await waitFor(() => expect(hub.acknowledged).toBe(1));
+    await waitFor(() => expect(hub.marked).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("marks more than a hundred messages a hundred at a time", async () => {
+    hub.thread.messages = Array.from({ length: 101 }, (_, index) => message({ id: `ms_${index}`, body: "x", ...unread }));
+    const user = userEvent.setup();
+    open();
+    await openThread(user);
+    await waitFor(() => expect(hub.marked).toHaveLength(2));
+    const sizes = hub.marked.map(({ body }) => (body as { message_ids: string[] }).message_ids);
+    expect(sizes.map((ids) => ids.length)).toEqual([100, 1]);
+    expect(new Set(sizes.flat()).size).toBe(101);
+  });
+
+  it("offers to mark read a thread opened by its address, whose mail it has not marked", async () => {
+    hub.thread.messages = [message(unread)];
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    const button = await screen.findByRole("button", { name: "Mark as read" });
+    expect(screen.getByText("To you: 1 unread")).toBeVisible();
+    expect(hub.marked).toEqual([]);
+    await user.click(button);
+    await waitFor(() => expect(hub.marked).toEqual([{ thread: "ms_root", body: { repository_id: "", message_ids: ["ms_root"] } }]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull());
+    expect(hub.acknowledged).toBe(0);
+  });
+
+  it("marks both kinds with the one button", async () => {
+    hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(hub.marked).toHaveLength(1));
+    expect(hub.acknowledged).toBe(1);
+  });
+});
+
+describe("the alert for mail to you", () => {
+  const newest = { id: "ms_new", thread_id: "ms_root", repository_id: "rp_iris", sender_account_id: "ca_anna", sender_username: "anna", sender_display_name: "Anna" };
+
+  async function arrive(change: Partial<Overview>, kinds: string[] = ["mail_to_you"]) {
+    await screen.findByRole("button", { name: /Lunch/ });
+    hub.overview = { ...hub.overview, ...change };
+    act(() => kinds.forEach((kind, index) => onFrame({ cursor: index + 2, kind })));
+  }
+
+  function listen(mode = "on") {
+    window.localStorage.setItem(soundPreferenceKey, mode);
+    return vi.spyOn(sounds, "playNotificationTone").mockImplementation(() => {});
+  }
+
+  it("names the sender, plays one tone, and opens the thread in its repository", async () => {
+    const play = listen();
+    const user = userEvent.setup();
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: newest });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("To you: Anna wrote");
+    expect(play.mock.calls).toEqual([["chime"]]);
+    await user.click(within(banner).getByRole("button", { name: "Open the conversation" }));
+    expect(await screen.findByRole("heading", { name: "Lunch" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("rp_iris");
+  });
+
+  it("alerts once for mail that also went to the shared address", async () => {
+    const play = listen();
+    open();
+    await arrive({
+      unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: { thread_id: "ms_root", sender: "human" },
+    }, ["mail_to_you", "person_mail", "visible_mail", "changed"]);
+    const banner = await screen.findByRole("status");
+    await waitFor(() => expect(screen.getByRole("button", { name: "My messages1" })).toBeVisible());
+    expect(banner).toHaveTextContent(/^To you: Anna wroteOpen the conversation$/);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows both when other mail reached the shared address meanwhile", async () => {
+    listen();
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: { thread_id: "ms_else", sender: "claude-host" } });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("To you: Anna wrote");
+    expect(banner).toHaveTextContent("claude-host wrote");
+  });
+
+  it("leaves the tone to the sound for every message, which hears this one too", async () => {
+    const play = listen("all");
+    hub.overview.recent_mail = [];
+    open();
+    await arrive({
+      unread_to_you: 1, newest_to_you: newest, recent_mail: [{ id: "ms_new", thread_id: "ms_root", seq: 7, sender: "human" }],
+    }, ["mail_to_you", "visible_mail"]);
+    expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+  });
+
+  it("stays silent with sound off, and shows the assistant it came through", async () => {
+    const play = listen("off");
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: { ...newest, sender_display_name: "", sender_connector: "ChatGPT" } });
+    expect(await screen.findByRole("status")).toHaveTextContent("To you: anna via ChatGPT wrote");
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("does not announce old mail shown again when access returns", async () => {
+    const play = listen();
+    open();
+    await arrive({ unread_to_you: 3, newest_to_you: newest }, ["changed"]);
+    expect(await screen.findByRole("button", { name: "Mail to you3" })).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("announces nothing when the mail was read elsewhere first", async () => {
+    listen();
+    open();
+    await arrive({ unread_to_you: 0, agents: [] });
+    expect(await screen.findByText("Active agents")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fleet0" })).toBeVisible());
+    expect(screen.queryByRole("status")).toBeNull();
+    // A later refresh does not announce it either.
+    await arrive({ unread_to_you: 1, newest_to_you: newest }, ["changed"]);
+    expect(await screen.findByRole("button", { name: "Mail to you1" })).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("waits for an overview asked for after the frame", async () => {
+    listen();
+    open();
+    await screen.findByRole("button", { name: /Lunch/ });
+    const answers: ((overview: Overview) => void)[] = [];
+    server.use(http.get("*/v1/ui/overview", () => new Promise<Response>((resolve) => answers.push((overview) => resolve(HttpResponse.json(overview))))));
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // The first was asked for before the mail came, so it cannot show it.
+    act(() => answers[0]!({ ...hub.overview, human_unread: 0, agents: [], newest_to_you: { ...newest, sender_display_name: "Older" }, unread_to_you: 1 }));
+    expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => answers[1]!({ ...hub.overview, unread_to_you: 2, newest_to_you: newest }));
+    expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
+  });
+});

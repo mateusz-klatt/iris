@@ -306,6 +306,16 @@ const translation = {
     saved: "已保存标签和音色。",
     error: "无法保存标签和音色。",
   },
+  people: {
+    search: "搜索人员",
+    empty: "没有匹配的人员。",
+    notPrivate: "发给人员的邮件并非私密。所有能读取该仓库的人都能读取。",
+    needRepository: "要选择人员，请先选择发送来源仓库。",
+    missing: "部分所选人员无法接收来自此仓库的邮件。请清除选择后重新选择。",
+    you: "{{name}}（你）",
+    toYou: "发给你",
+    mail: "发给你的邮件",
+  },
   arrival: {
     one: "{{sender}} 写了",
     many: "{{sender}} 写了，{{count}} 封新的",

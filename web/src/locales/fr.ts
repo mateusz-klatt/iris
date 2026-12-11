@@ -306,6 +306,16 @@ const translation = {
     saved: "Libellé et ton enregistrés.",
     error: "Le libellé et le ton n'ont pas pu être enregistrés.",
   },
+  people: {
+    search: "Rechercher des personnes",
+    empty: "Aucune personne ne correspond à cette recherche.",
+    notPrivate: "Le courrier aux personnes n’est pas privé. Toute personne pouvant lire le dépôt peut le lire.",
+    needRepository: "Pour choisir des personnes, choisissez d’abord le dépôt depuis lequel envoyer.",
+    missing: "Certaines personnes choisies ne peuvent pas recevoir de courrier de ce dépôt. Effacez la sélection et choisissez à nouveau.",
+    you: "{{name}} (vous)",
+    toYou: "À vous",
+    mail: "Courrier pour vous",
+  },
   arrival: {
     one: "{{sender}} a écrit",
     many: "{{sender}} a écrit, {{count}} nouveaux",

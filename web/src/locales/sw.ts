@@ -306,6 +306,16 @@ const translation = {
     saved: "Lebo na toni zimehifadhiwa.",
     error: "Lebo na toni hazikuweza kuhifadhiwa.",
   },
+  people: {
+    search: "Tafuta watu",
+    empty: "Hakuna watu wanaolingana na utafutaji huu.",
+    notPrivate: "Barua kwa watu si ya faragha. Kila anayeweza kusoma hazina anaweza kuisoma.",
+    needRepository: "Ili kuchagua watu, kwanza chagua hazina unayotuma kutoka kwayo.",
+    missing: "Baadhi ya watu waliochaguliwa hawawezi kupokea barua kutoka hazina hii. Futa chaguo na uchague tena.",
+    you: "{{name}} (wewe)",
+    toYou: "Kwako",
+    mail: "Barua kwako",
+  },
   arrival: {
     one: "{{sender}} aliandika",
     many: "{{sender}} aliandika, {{count}} mpya",

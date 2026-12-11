@@ -306,6 +306,16 @@ const translation = {
     saved: "Oznaka i ton su spremljeni.",
     error: "Oznaku i ton nije bilo moguće spremiti.",
   },
+  people: {
+    search: "Pronađite osobe",
+    empty: "Nijedna osoba ne odgovara ovoj pretrazi.",
+    notPrivate: "Pošta osobama nije privatna. Može je čitati svatko tko može čitati repozitorij.",
+    needRepository: "Da biste odabrali osobe, prvo odaberite repozitorij iz kojeg šaljete.",
+    missing: "Neke odabrane osobe ne mogu primati poštu iz ovog repozitorija. Poništite odabir i odaberite ponovno.",
+    you: "{{name}} (vi)",
+    toYou: "Vama",
+    mail: "Pošta za vas",
+  },
   arrival: {
     one: "{{sender}} je napisao",
     many: "{{sender}} je napisao, {{count}} novih",

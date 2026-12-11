@@ -415,6 +415,16 @@ const resources = {
         saved: "Label and tone saved.",
         error: "The label and tone could not be saved.",
       },
+      people: {
+        search: "Find people",
+        empty: "No people match this search.",
+        notPrivate: "Mail to people is not private. Everyone who can read the repository can read it.",
+        needRepository: "To choose people, first choose the repository to send from.",
+        missing: "Some chosen people cannot get mail from this repository. Clear the selection and choose again.",
+        you: "{{name}} (you)",
+        toYou: "To you",
+        mail: "Mail to you",
+      },
       arrival: {
         one: "{{sender}} wrote",
         many: "{{sender}} wrote, {{count}} new",

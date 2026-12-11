@@ -306,6 +306,16 @@ const translation = {
     saved: "Bezeichnung und Ton wurden gespeichert.",
     error: "Bezeichnung und Ton konnten nicht gespeichert werden.",
   },
+  people: {
+    search: "Personen finden",
+    empty: "Keine Person passt zu dieser Suche.",
+    notPrivate: "Post an Personen ist nicht privat. Alle, die das Repository lesen können, können sie lesen.",
+    needRepository: "Um Personen auszuwählen, wählen Sie zuerst das Repository, aus dem Sie senden.",
+    missing: "Einige ausgewählte Personen können aus diesem Repository keine Post erhalten. Heben Sie die Auswahl auf und wählen Sie erneut.",
+    you: "{{name}} (Sie)",
+    toYou: "An Sie",
+    mail: "Post an Sie",
+  },
   arrival: {
     one: "{{sender}} hat geschrieben",
     many: "{{sender}} hat geschrieben, {{count}} neue",

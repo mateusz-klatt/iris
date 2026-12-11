@@ -306,6 +306,16 @@ const translation = {
     saved: "A felirat és a hang elmentve.",
     error: "A feliratot és a hangot nem sikerült menteni.",
   },
+  people: {
+    search: "Személyek keresése",
+    empty: "Egy személy sem felel meg a keresésnek.",
+    notPrivate: "A személyeknek küldött levél nem privát. Bárki elolvashatja, aki olvashatja a tárolót.",
+    needRepository: "Személyek kiválasztásához előbb válassza ki a tárolót, amelyből küld.",
+    missing: "Néhány kiválasztott személy nem kaphat levelet ebből a tárolóból. Törölje a kijelölést, és válasszon újra.",
+    you: "{{name}} (Ön)",
+    toYou: "Önnek",
+    mail: "Önnek szóló levelek",
+  },
   arrival: {
     one: "{{sender}} írt",
     many: "{{sender}} írt, {{count}} új",

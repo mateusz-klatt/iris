@@ -306,6 +306,16 @@ const translation = {
     saved: "已儲存標籤與音色。",
     error: "無法儲存標籤與音色。",
   },
+  people: {
+    search: "搜尋人員",
+    empty: "沒有符合搜尋的人員。",
+    notPrivate: "寄給人員的郵件並非私密。所有能讀取該存放庫的人都能讀取。",
+    needRepository: "若要選擇人員，請先選擇傳送來源存放庫。",
+    missing: "部分選取的人員無法接收來自此存放庫的郵件。請清除選取項目後重新選擇。",
+    you: "{{name}}（您）",
+    toYou: "給您",
+    mail: "寄給您的郵件",
+  },
   arrival: {
     one: "{{sender}} 寫了",
     many: "{{sender}} 寫了，{{count}} 則新的",

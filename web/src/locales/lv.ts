@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiķete un tonis saglabāti.",
     error: "Etiķeti un toni neizdevās saglabāt.",
   },
+  people: {
+    search: "Atrast cilvēkus",
+    empty: "Meklējumam neatbilst neviens cilvēks.",
+    notPrivate: "Cilvēkiem sūtītais pasts nav privāts. To var lasīt visi, kas var lasīt repozitoriju.",
+    needRepository: "Lai izvēlētos cilvēkus, vispirms izvēlieties repozitoriju, no kura sūtāt.",
+    missing: "Daži izvēlētie cilvēki nevar saņemt pastu no šī repozitorija. Notīriet atlasi un izvēlieties vēlreiz.",
+    you: "{{name}} (jūs)",
+    toYou: "Jums",
+    mail: "Jums adresētais pasts",
+  },
   arrival: {
     one: "{{sender}} rakstīja",
     many: "{{sender}} rakstīja, {{count}} jauni",

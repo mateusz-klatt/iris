@@ -306,6 +306,16 @@ const translation = {
     saved: "Zapisano etykietę i ton.",
     error: "Nie udało się zapisać etykiety i tonu.",
   },
+  people: {
+    search: "Znajdź osoby",
+    empty: "Żadna osoba nie pasuje do wyszukiwania.",
+    notPrivate: "Poczta do osób nie jest prywatna. Może ją przeczytać każdy, kto może czytać repozytorium.",
+    needRepository: "Aby wybrać osoby, najpierw wybierz repozytorium, z którego wysyłasz.",
+    missing: "Niektóre z wybranych osób nie mogą otrzymać poczty z tego repozytorium. Wyczyść wybór i wybierz ponownie.",
+    you: "{{name}} (ty)",
+    toYou: "Do ciebie",
+    mail: "Poczta do ciebie",
+  },
   arrival: {
     one: "{{sender}} napisał",
     many: "{{sender}} napisał, {{count}} nowych",
