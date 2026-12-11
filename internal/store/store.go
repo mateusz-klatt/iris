@@ -206,6 +206,11 @@ type Store struct {
 	connectorClockMu   sync.Mutex
 	connectorClockMS   int64
 	connectorClockTick int64
+	// The retention clock (retentionNow) is the last time retention used, in milliseconds,
+	// and the monotonic tick when it was. Opening the store seeds it from the wall clock.
+	// Only Sweep, under the writer lock, reads and moves it.
+	retentionMS   int64
+	retentionTick int64
 	// connectorGrantCursor is where grant cleanup resumes its scan: the expiry and rowid of
 	// the last grant it examined. The zero cursor starts from the beginning.
 	connectorGrantCursor connectorGrantCursor
@@ -405,6 +410,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	reads, stopReads := context.WithCancel(startup)
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
+	s.retentionMS, s.retentionTick = clock.Now().UnixMilli(), clock.Tick()
 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
 	s.connectorAccessByGrant = make(map[string][32]byte)
 	s.connectorWriters = make(map[string]int)
@@ -1114,7 +1120,8 @@ func (t *transaction) remember(e execution, key, route string, request Request, 
 	if err != nil {
 		return err
 	}
-	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash, string(body), t.s.clock.Now().UnixMilli())
+	// Like a console retry record, it takes its time from the clock that never steps back.
+	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash, string(body), t.connectorNow())
 	return err
 }
 

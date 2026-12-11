@@ -91,6 +91,8 @@ func (t *transaction) consoleOperation(account, key, operation string, request c
 // message/deliveries. Resolve origin and recipients from those accepted records,
 // rather than trusting addresses or recording a legacy message as someone's work.
 // result is the hub-owned send result from that transaction, never a wire input.
+// The record's time comes from the connector clock, which a step back of the wall clock
+// does not move back, so retention (retentionNow) never finds it older than it is.
 func (t *transaction) rememberConsoleOperation(account, key, operation string, request consoleMessageRequest, result consoleSendResult) error {
 	if account == "" || key == "" || operation == "" {
 		return fail("bad_request", "account, operation and retry key are required")
@@ -100,7 +102,7 @@ func (t *transaction) rememberConsoleOperation(account, key, operation string, r
 	res, err := t.exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,message_id,result_json,recipient_ids_json,created_ms)
  SELECT ?,?,?,m.repository_id,m.id,?,
  (SELECT json_group_array(recipient_agent_id) FROM (SELECT recipient_agent_id FROM Delivery WHERE message_id=m.id ORDER BY recipient_agent_id)),?
- FROM Message m WHERE m.id=? AND m.sender_account_id=? AND (EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=m.id))`, account, key, hash[:], string(raw), t.s.clock.Now().UnixMilli(), result.MessageID, account)
+ FROM Message m WHERE m.id=? AND m.sender_account_id=? AND (EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=m.id))`, account, key, hash[:], string(raw), t.connectorNow(), result.MessageID, account)
 	if err != nil {
 		return err
 	}

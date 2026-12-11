@@ -44,6 +44,19 @@ const removableRepositories = `SELECT r.id FROM Repository r
   json_tree(CASE WHEN json_valid(o.result_json) THEN o.result_json END) j
   WHERE j.key='repository_id' AND j.type='text')`
 
+// retentionNow is the wall clock, but never further ahead of the last time it gave than the
+// monotonic clock has moved since. A forward step of the wall clock therefore does not age
+// anything, while a step back is followed. The retry records rely on it: a client retries
+// for ten minutes after a lost response, and a step of a day must not delete its record in
+// that time and let the retry send again (issue #665). Across a restart the store cannot
+// tell how long it was down, so a step during that time is taken as time that passed.
+func (s *Store) retentionNow() time.Time {
+	tick := s.clock.Tick()
+	now := min(s.clock.Now().UnixMilli(), s.retentionMS+tick-s.retentionTick)
+	s.retentionMS, s.retentionTick = now, tick
+	return time.UnixMilli(now)
+}
+
 // Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
 // repositories that have been empty long enough (ADR 006). It preserves mail and the records
 // it still names. A failed coordination sweep leaves the database and stream notifications
@@ -53,13 +66,14 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	err := s.transact(ctx, func(t *transaction) error {
 		now := t.s.clock.Now()
 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+		retry := t.s.retentionNow().Add(-operationHorizon).UnixMilli()
 		steps := []struct {
 			name, query string
 			args        []any
 		}{
 			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
-			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{ms(operationHorizon)}},
-			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<?`, []any{ms(operationHorizon)}},
+			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{retry}},
+			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<?`, []any{retry}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {

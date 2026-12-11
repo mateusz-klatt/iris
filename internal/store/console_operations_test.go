@@ -244,3 +244,35 @@ func TestConsoleRetryStorageRefusesMissingIdentityAndCorruptResults(t *testing.T
 		}
 	}
 }
+
+// A step of the wall clock does not age a retry record: a retry minutes later, after the
+// clock jumped a day ahead and retention ran, returns the first send instead of sending
+// again. Retention removes the record once a day has really passed (issue #665).
+func TestAClockStepDoesNotLetARetrySendAgain(t *testing.T) {
+	s, clock, _ := testStore(t)
+	_, registered := session(t, s, 1)
+	repo := registered["repository_id"].(string)
+	a := createTestConsoleAccount(t, s, "Author", "operator")
+	send := Request{RepositoryID: repo, Key: "lost-response", To: []string{agentName(registered)}, Body: "once"}
+	first := mustNamedSend(t, s, a, send)
+	clock.wall = clock.wall.Add(25 * time.Hour)
+	clock.tick += time.Minute.Milliseconds()
+	sweep(t, s)
+	retry := mustNamedSend(t, s, a, send)
+	if retry["message_id"] != first["message_id"] || rowCount(t, s, "SELECT COUNT(*) FROM Message") != 1 {
+		t.Fatalf("the retry sent again: %v then %v", first, retry)
+	}
+	// A day after the send, by the monotonic clock, the record goes.
+	clock.advance(24 * time.Hour)
+	if got := sweep(t, s); got["operations"] != 1 || rowCount(t, s, "SELECT COUNT(*) FROM ConsoleOperation") != 0 {
+		t.Fatal("the record outlived a day", got)
+	}
+	// A step back is followed, so records made after it are not kept a day too short.
+	clock.wall = clock.wall.Add(-48 * time.Hour)
+	mustNamedSend(t, s, a, Request{RepositoryID: repo, Key: "after-step-back", To: send.To, Body: "later"})
+	clock.wall = clock.wall.Add(48 * time.Hour)
+	clock.tick += time.Hour.Milliseconds()
+	if got := sweep(t, s); got["operations"] != 0 {
+		t.Fatal("a record an hour old went", got)
+	}
+}

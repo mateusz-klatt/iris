@@ -2151,6 +2151,9 @@ On `modernc.org/sqlite`, with real concurrency:
   nowhere reads (issue #665). The work still grows with the caller's own mail.
 - `GET /v1/status` gives counts and the database size to the owner only. A host token gets the
   version, stream id and boot epoch, not a figure that another account's send changes.
+- A step of the wall clock does not let retention remove a retry record early. Records take
+  their time from a clock that never steps back, and retention ages them by a clock that does
+  not follow a step forward. Across a hub restart a step counts as time that passed.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is
