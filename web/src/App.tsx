@@ -204,8 +204,9 @@ function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agen
     return null;
   }
   const parent = messages.at(-1)!;
-  // A reply to mail between people suggests no agent: bringing one in would start another thread.
-  const onlyPeople = parent.people !== undefined && parent.recipients.length === 0;
+  // A reply to a person's message that reached no agent suggests none: bringing one in would start
+  // another thread. Whom it named may no longer be shown, so that cannot decide.
+  const onlyPeople = parent.sender_account_id !== undefined && parent.recipients.length === 0;
   const suggestion = { ...draft, ...(onlyPeople ? { to: "" } : {}), people: suggestedPeople(parent, me, people) };
   if (!member) {
     return suggestion;

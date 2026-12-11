@@ -307,6 +307,18 @@ describe("replying to people", () => {
     expect(thread.getByRole("textbox", { name: "Recipients" })).toHaveValue("");
   });
 
+  it("suggests no agent in reply to a person's message that reached none, though it shows no one it named", async () => {
+    hub.thread.messages = [
+      message({ id: "ms_root", sender: "claude-host", recipients: [{ name: "human", state: "acked" }] }),
+      message({ ...fromAnna, id: "ms_two" }),
+    ];
+    const user = userEvent.setup();
+    open();
+    const thread = await openThread(user);
+    await waitFor(() => expect(thread.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    expect(thread.getByRole("textbox", { name: "Recipients" })).toHaveValue("");
+  });
+
   it("keeps suggesting the agents one wrote to, and names nobody the message did not", async () => {
     hub.thread.messages = [message({ sender_account_id: "ca_operator", recipients: [{ name: "claude-host", state: "acked" }] })];
     const user = userEvent.setup();
