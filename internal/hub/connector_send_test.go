@@ -11,9 +11,9 @@ import (
 const connectorSendScope = "iris.read iris.send offline_access"
 
 // connectorSendSetup is a hub that lets connectors send, with an agent the person may write to.
-func connectorSendSetup(t *testing.T) (h *Hub, repo, agent string) {
+func connectorSendSetup(t *testing.T, configure ...func(*Hub)) (h *Hub, repo, agent string) {
 	t.Helper()
-	h, file := connectorSetup(t, (*Hub).EnableConnectorSend)
+	h, file := connectorSetup(t, append(configure, (*Hub).EnableConnectorSend)...)
 	person := consoleAccount(t, h, "Person", "member")
 	session := connectorSession(t, h, "alpha")
 	repo, agent = session["repository_id"].(string), session["agent"].(map[string]any)["id"].(string)
@@ -25,8 +25,13 @@ func connectorSendSetup(t *testing.T) (h *Hub, repo, agent string) {
 // separate question with the given body field.
 func connectorSendToken(t *testing.T, h *Hub, allow string) map[string]any {
 	t.Helper()
+	return connectorScopeToken(t, h, connectorSendScope, allow)
+}
+
+func connectorScopeToken(t *testing.T, h *Hub, scope, allow string) map[string]any {
+	t.Helper()
 	client, secret := addConnectorClient(t, h, connectorCallback, "")
-	request := pendingRequest(t, h, client.ID, func(q url.Values) { q.Set("scope", connectorSendScope) })
+	request := pendingRequest(t, h, client.ID, func(q url.Values) { q.Set("scope", scope) })
 	b := connectorBrowser(t, h, "Person")
 	w := connectorCall(h, "POST", "/v1/ui/connector/approve", `{"request":"`+request+`"`+allow+`}`,
 		http.Header{"Origin": {connectorOrigin}, "X-Iris-Csrf": {b.csrf}}, b.cookie)

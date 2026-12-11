@@ -196,7 +196,9 @@ type Store struct {
 	connectorAccessByGrant  map[string][32]byte
 	connectorWriterMu       sync.Mutex
 	// connectorSend is whether connectors may send at all. Set before serving.
-	connectorSend    bool
+	connectorSend bool
+	// connectorPeople is whether connectors that may send may also name people (ADR 046).
+	connectorPeople  bool
 	connectorWriters map[string]int
 	// The connector clock (connectorNow) is the last connector time handed out, in
 	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted

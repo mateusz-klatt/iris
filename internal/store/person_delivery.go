@@ -124,9 +124,9 @@ const markedPeopleSQL = `SELECT pd.message_id,a.id,a.username,a.display_name,pd.
  WHERE pd.message_id IN (SELECT value FROM json_each(?3)) AND (a.id=?1 OR lists) ORDER BY a.login_key`
 
 // peopleReader is the role that decides which people this reader is shown. A connector needs
-// iris.people to be shown any but its own person, and no grant holds that yet, so it has none.
+// iris.people to be shown any but its own person.
 func (t *transaction) peopleReader() string {
-	if t.connector != nil {
+	if t.connector != nil && !scopeHas(t.connector.scopes, ConnectorScopePeople) {
 		return "connector"
 	}
 	return t.console.Role

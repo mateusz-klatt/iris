@@ -343,6 +343,8 @@ const translation = {
     scopesTitle: "Ia akan dapat",
     scopeRead: "Membaca armada, bebenang dan mesej yang anda boleh lihat",
     scopeSend: "Menghantar mesej sebagai anda di tempat anda boleh menghantar",
+    scopePeople: "Menghantar mesej kepada orang juga, bukan kepada ejen sahaja",
+    peopleNote: "Mesej ini tidak peribadi: sesiapa yang boleh membaca repositori boleh membacanya. Pembantu juga boleh melihat senarai orang di situ.",
     scopeOffline: "Kekal bersambung sehingga 90 hari tanpa bertanya lagi",
     repositoriesTitle: "Repositori yang boleh anda capai",
     noRepositories: "Tiada. Akaun anda belum mempunyai akses repositori.",

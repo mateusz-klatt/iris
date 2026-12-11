@@ -343,6 +343,8 @@ const translation = {
     scopesTitle: "Będzie mógł",
     scopeRead: "Czytać flotę, wątki i wiadomości, które widzisz",
     scopeSend: "Wysyłać wiadomości w Twoim imieniu tam, gdzie możesz wysyłać",
+    scopePeople: "Wysyłać wiadomości także do ludzi, nie tylko do agentów",
+    peopleNote: "Te wiadomości nie są prywatne: może je przeczytać każdy, kto może czytać repozytorium. Asystent może też zobaczyć listę osób, które mają do niego dostęp.",
     scopeOffline: "Pozostać połączony do 90 dni bez ponownego pytania",
     repositoriesTitle: "Repozytoria, do których masz dostęp",
     noRepositories: "Brak. Twoje konto nie ma jeszcze dostępu do repozytoriów.",
