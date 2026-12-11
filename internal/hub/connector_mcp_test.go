@@ -1815,7 +1815,7 @@ func TestConnectorSecuritySchemesLeaveOtherShapesAlone(t *testing.T) {
 // Recipients, notices and escaping are not in the store's page budget, so at the worst case a
 // full page passes the response cap. Every message must still be reachable.
 func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
-	h, _ := connectorSetup(t)
+	h, _ := connectorSetup(t, (*Hub).EnableConnectorSend, (*Hub).EnableConnectorPeople)
 	consoleAccount(t, h, "Person", "operator")
 	var repo string
 	var agents, people []string
@@ -1846,7 +1846,8 @@ func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
 		thread = sent["thread_id"].(string)
 		want = append(want, sent["message_id"].(string))
 	}
-	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	// Only a grant with iris.people is shown everyone a message names.
+	access := connectorScopeToken(t, h, connectorPeopleScope, `,"allow_send":true,"allow_people":true`)["access_token"].(string)
 	readAll := func() {
 		t.Helper()
 		var got []string
@@ -1856,6 +1857,9 @@ func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
 				t.Fatalf("offset %d: %s", offset, text)
 			}
 			for _, m := range out["messages"].([]any) {
+				if named, _ := m.(map[string]any)["people"].([]any); len(named) != len(people) {
+					t.Fatalf("fixture: a message shows %d people", len(named))
+				}
 				got = append(got, m.(map[string]any)["id"].(string))
 			}
 			next, more := out["next_offset"].(float64)
