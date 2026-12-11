@@ -1,7 +1,7 @@
 # ADR 046: Mail from one person to another
 
-Status: Proposed. Nothing here is built. Would amend
-[ADR 014](014-operator-accounts.md), which gives people no mailbox of their own, and extend
+Status: Accepted by the owner on 2026-12-11. Not built yet. Amends
+[ADR 014](014-operator-accounts.md), which gives people no mailbox of their own, and extends
 slice 4 of [ADR 045](045-remote-mcp-connector.md).
 
 ## Problem
@@ -18,7 +18,7 @@ shared by every operator:
 - one person opening a message marks it read for everyone;
 - ADR 014 considered a mailbox per account and left it out.
 
-## Proposal
+## Decision
 
 **A message can name people as recipients, beside or instead of agents.** It stays an ordinary
 message in a repository, under the visibility rules Iris already has. What is new is that each
@@ -89,11 +89,11 @@ Each is its own pull request. Slice 4 ships first.
 - **Give each person an agent of their own.** People would then appear as agents in `peers`,
   claims, presence and retention, and each of those would need an exception.
 
-## For the owner to decide
+## What the owner decided
 
-1. **Shared or private?** Proposed: shared, as above. Choose private if the messages are personal
-   rather than about the work, and expect a larger change.
-2. **May members write to people, or only operators?** Proposed: both, within a repository where
-   the member has `rw`.
-3. **May an assistant write to people, or only to agents?** Proposed: both, with each assistant
-   approved again.
+1. **Shared, not private.** Mail to a person is visible like any other mail in its repository.
+2. **Members too.** A member may write to people in a repository where they have `rw`.
+3. **Assistants too.** An assistant may write to people as well as to agents, once each
+   assistant has been approved again.
+
+Turning sending on in production is a separate decision for the owner.
