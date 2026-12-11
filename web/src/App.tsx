@@ -170,6 +170,15 @@ interface Draft {
 
 type SendRequest = { route: "mail"; mail: OutgoingMail } | { route: "messages"; message: OutgoingMessage };
 
+// sendingFrom is the repository a draft goes from: once its key has been sent, what it was sent
+// with, since a retry sends that again; until then, the repository it would go from now.
+function sendingFrom(draft: Draft, now: string): string {
+  if (draft.sent === undefined) {
+    return now;
+  }
+  return draft.sent.route === "mail" ? draft.sent.mail.repository_id : draft.sent.message.repository_id ?? "";
+}
+
 function newDraft(fields: Partial<Draft> = {}): Draft {
   return { to: "", people: [], subject: "", body: "", replyTo: "", ...fields, key: humanKey() };
 }
@@ -651,6 +660,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
   const peopleLabels = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id)).map((person) => `${personName(person)} (${person.username})`);
+  const composeFrom = sendingFrom(compose, composeRepository);
+  const replyFrom = sendingFrom(reply, reply.people.length > 0 ? replyRepository : repositoryId);
   const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
   const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
@@ -2060,7 +2071,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       review={replyReview}
                       recipients={replyRecipients}
                       people={peopleLabels(reply.people)}
-                      from={reply.people.length > 0 || repositoryId !== "" ? repositoryName(overview, reply.people.length > 0 ? replyRepository : repositoryId, t) : undefined}
+                      from={replyFrom === "" ? undefined : repositoryName(overview, replyFrom, t)}
                       subject={reply.subject}
                       body={reply.body}
                       sendable={replySendable}
@@ -2237,7 +2248,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     return agent ? `${agent.name} (${id})` : id;
                   })}
                   people={peopleLabels(compose.people)}
-                  from={composeRepository === "" ? t("console.automaticRepository") : repositoryName(overview, composeRepository, t)}
+                  from={composeFrom === "" ? t("console.automaticRepository") : repositoryName(overview, composeFrom, t)}
                   subject={compose.subject}
                   body={compose.body}
                   sendable={composeSendable}

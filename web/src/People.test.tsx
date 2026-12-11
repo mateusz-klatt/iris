@@ -349,6 +349,9 @@ describe("replying to people", () => {
     const shown = hub.shown;
     act(() => onFrame({ cursor: 2, kind: "changed" }));
     await waitFor(() => expect(hub.shown).toBeGreaterThan(shown));
+    // The review shows where the retry goes: where the first attempt went, not where it would now.
+    const review = within(thread.getByRole("region", { name: "Check before sending" }));
+    expect(review.getByText("Send from repository").nextElementSibling).toHaveTextContent("iris");
     lose = false;
     await reviewAndSend(user, thread, "Reply");
     await waitFor(() => expect(hub.sent).toHaveLength(2));
