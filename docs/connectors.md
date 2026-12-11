@@ -151,6 +151,8 @@ assistant you sent it through.
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes. A grant can refresh immediately the first time and
   once every five minutes after that. Follow `Retry-After` if the hub returns `429`.
+- A connection made without `offline_access` stops after 15 minutes, and the assistant asks you
+  to connect again. The consent page then doesn't offer to stay connected.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
 - Revoke a connection with `iris connector client remove` or by disabling the account. Removing

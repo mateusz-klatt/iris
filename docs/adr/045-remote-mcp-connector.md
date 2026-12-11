@@ -105,7 +105,10 @@ The hub is both the authorization server and the protected resource.
     request that names `iris.send` is refused with `invalid_scope`. A grant made then would
     otherwise gain the right to send on the day the owner turns it on, without a new consent.
 - **401 challenge:** a `401` from `/mcp` carries
-  `WWW-Authenticate: Bearer resource_metadata="…"`. A tool outside the granted scopes
+  `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`, where the scope is
+  `scopes_supported`. Each tool's `securitySchemes` also name `offline_access`, which no tool
+  needs: ChatGPT appears to ask for the scopes it finds there, and a connection without
+  `offline_access` ends with its first access token. A tool outside the granted scopes
   returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
   It includes an `error_description`, `resource_metadata` and the required scope.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The

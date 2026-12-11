@@ -134,7 +134,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	}
 
 	// tools/list carries the scheme in _meta and at the top level.
-	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read"}}}
+	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read", "offline_access"}}}
 	tools := mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})["tools"].([]any)
 	var names []string
 	for _, item := range tools {
@@ -479,8 +479,9 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := mcpRequest("tools/list", 1, map[string]any{})
-	challenge := `Bearer resource_metadata="` + connectorMetadata + `"`
-	invalid := `Bearer error="invalid_token", resource_metadata="` + connectorMetadata + `"`
+	// The challenge names offline_access, or the next connection could end with its access token.
+	challenge := `Bearer resource_metadata="` + connectorMetadata + `", scope="iris.read offline_access"`
+	invalid := `Bearer error="invalid_token", resource_metadata="` + connectorMetadata + `", scope="iris.read offline_access"`
 	refused := func(why string, w *httptest.ResponseRecorder, status int, authenticate string) {
 		t.Helper()
 		if w.Code != status || w.Header().Get("WWW-Authenticate") != authenticate || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
@@ -1719,7 +1720,7 @@ func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
 	}
 	before := h.store.TransactionCount()
 	restarted.ServeHTTP(w, r)
-	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `"`
+	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `", scope="iris.read offline_access"`
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != want {
 		t.Fatalf("old audience: status %d, challenge %q", w.Code, w.Header().Get("WWW-Authenticate"))
 	}

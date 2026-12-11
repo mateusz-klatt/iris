@@ -66,7 +66,7 @@ func TestConnectorSendIsOfferedOnlyWhenTheHubEnablesIt(t *testing.T) {
 	// The client is told that the tool changes something, so it can ask the person first.
 	annotations := send["annotations"].(map[string]any)
 	if annotations["readOnlyHint"] == true || annotations["destructiveHint"] != true ||
-		!reflect.DeepEqual(send["securitySchemes"], []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.send"}}}) {
+		!reflect.DeepEqual(send["securitySchemes"], []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.send", "offline_access"}}}) {
 		t.Fatal("send", send)
 	}
 }
