@@ -1736,13 +1736,17 @@ the read transaction.
 | Tool | Arguments | Result |
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
-| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. The MCP projection omits message sequence and claim fence counters. |
+| `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
 
 `whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
-the flag appears on each affected row. The hub keeps the flag outside `untrusted_data`.
+the flag appears on each affected row. When the agents list is cut, `fleet` also gives
+`agent_count`, the number of agents the account may read. The hub keeps both fields outside
+`untrusted_data`. An agent is live while its latest session holds its lease or is within the
+recovery window after a hub restart. An agent whose lease ran out can still show `state: "active"`
+until the hub next expires leases, but it is not listed as live.
 
 Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments

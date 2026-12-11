@@ -338,7 +338,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	queryArgs := agentArgs
 	if t.connector != nil {
 		query = connectorFleetAgentsSQL(agentScope)
-		queryArgs = slices.Concat(agentArgs, []any{connectorFleetLimit + 1})
+		queryArgs = slices.Concat([]any{t.s.clock.Now().UnixMilli(), t.s.epoch, t.s.clock.Tick()}, agentArgs, []any{connectorFleetLimit + 1})
 	}
 	rows, err := t.rows(query, queryArgs...)
 	if err != nil {
@@ -346,8 +346,9 @@ func (t *transaction) overview() (map[string]any, error) {
 	}
 	defer func(rows *queryRows) { _ = rows.Close() }(rows)
 	nameLabel := map[string]string{}
+	agentsCut := false
 	for rows.Next() {
-		if t.connectorTruncated(out, len(agents)+1, connectorFleetLimit) {
+		if agentsCut = t.connectorTruncated(out, len(agents)+1, connectorFleetLimit); agentsCut {
 			break
 		}
 		var id, name, client, host, repo, worktree, branch, state, label, tone string
@@ -380,6 +381,13 @@ func (t *transaction) overview() (map[string]any, error) {
 	_ = rows.Close()
 	if err != nil {
 		return nil, err
+	}
+	if agentsCut {
+		var total int
+		if err = t.row(connectorAgentCountSQL+agentScope, agentArgs...).Scan(&total); err != nil {
+			return nil, err
+		}
+		out["agent_count"] = total
 	}
 	for _, c := range claims {
 		if t.connector != nil {

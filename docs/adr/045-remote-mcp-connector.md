@@ -356,8 +356,9 @@ together with working authorize and token endpoints, never as a stub.
    - `whoami` projects the live account, its grant scopes and up to 100 readable repositories
      in the operation's own snapshot. `fleet` selects up to 100 repositories, agents and
      live claims each, and 32 recent mail entries. The MCP projection omits message sequence
-     and claim fence counters. The connector roster is selected before
-     presence and mail counts are loaded.
+     and claim fence counters. The connector roster is selected live agents first, then
+     most recently seen, then by name, before mail counts are loaded. A cut roster also
+     gives `agent_count`, the total the account may read.
    - `threads` loads up to 32 participants and 32 authors per row. Members get chronological
      matches and cursors, because FTS5's BM25 uses statistics from the entire index.
      When a list is cut, `whoami` and `fleet` mark the result and `threads` marks the affected
