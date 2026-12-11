@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Seguir conectado hasta 90 días sin volver a preguntar",
     repositoriesTitle: "Repositorios que el asistente puede leer",
     sendRepositoriesTitle: "Repositorios a los que el asistente puede enviar mensajes si usted marca la casilla",
+    unticked: "{{client}} no podrá hacer lo que usted deje sin marcar. En ese caso, puede que le pida una y otra vez que lo conecte de nuevo.",
+    shortLived: "{{client}} no pidió seguir conectado, así que puede volver a preguntarle en 15 minutos.",
     accessNow: "Estos son los repositorios en este momento. Si cambia su acceso, también cambia el del asistente.",
     noRepositories: "Ninguno. Su cuenta aún no tiene acceso a repositorios.",
     limit: "Iris no puede ver ni limitar lo que el asistente hace con lo que lee. Puede revocar la conexión más tarde.",

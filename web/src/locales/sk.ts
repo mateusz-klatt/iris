@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Zostať pripojený až 90 dní bez opätovného pýtania",
     repositoriesTitle: "Repozitáre, ktoré môže asistent čítať",
     sendRepositoriesTitle: "Repozitáre, do ktorých môže asistent posielať správy, ak políčko začiarknete",
+    unticked: "Čo nezačiarknete, to {{client}} nebude môcť robiť. Potom vás môže opakovane žiadať o nové pripojenie.",
+    shortLived: "{{client}} nepožiadal o to, aby zostal pripojený, takže sa vás o 15 minút môže opýtať znova.",
     accessNow: "Toto sú repozitáre v tejto chvíli. Keď sa zmení váš prístup, zmení sa aj prístup asistenta.",
     noRepositories: "Žiadne. Váš účet zatiaľ nemá prístup k repozitárom.",
     limit: "Iris nevidí ani neobmedzuje, čo asistent urobí s tým, čo prečíta. Pripojenie môžete neskôr odvolať.",

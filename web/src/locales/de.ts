@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Bis zu 90 Tage verbunden bleiben, ohne erneut zu fragen",
     repositoriesTitle: "Repositorys, die der Assistent lesen kann",
     sendRepositoriesTitle: "Repositorys, an die der Assistent Nachrichten senden kann, wenn Sie das Kästchen ankreuzen",
+    unticked: "Was Sie nicht ankreuzen, kann {{client}} nicht tun. Dann bittet er Sie möglicherweise immer wieder, ihn neu zu verbinden.",
+    shortLived: "{{client}} hat nicht darum gebeten, verbunden zu bleiben, und fragt Sie daher möglicherweise in 15 Minuten erneut.",
     accessNow: "Das sind die Repositorys im Moment. Ändert sich Ihr Zugriff, ändert sich auch der des Assistenten.",
     noRepositories: "Keine. Ihr Konto hat noch keinen Repository-Zugriff.",
     limit: "Iris kann nicht sehen oder begrenzen, was der Assistent mit dem Gelesenen tut. Sie können die Verbindung später widerrufen.",

@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Tetap terhubung hingga 90 hari tanpa bertanya lagi",
     repositoriesTitle: "Repositori yang dapat dibaca asisten",
     sendRepositoriesTitle: "Repositori yang dapat dikirimi pesan oleh asisten jika Anda mencentang kotak",
+    unticked: "Yang tidak Anda centang tidak akan dapat dilakukan {{client}}. Asisten ini mungkin kemudian terus meminta Anda menghubungkannya lagi.",
+    shortLived: "{{client}} tidak meminta untuk tetap terhubung, jadi mungkin akan bertanya lagi kepada Anda dalam 15 menit.",
     accessNow: "Ini repositori saat ini. Jika akses Anda berubah, akses asisten juga berubah.",
     noRepositories: "Tidak ada. Akun Anda belum memiliki akses repositori.",
     limit: "Iris tidak dapat melihat atau membatasi apa yang dilakukan asisten dengan apa yang dibacanya. Anda dapat mencabut koneksi nanti.",

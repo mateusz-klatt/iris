@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Förbli ansluten i upp till 90 dagar utan att fråga igen",
     repositoriesTitle: "Arkiv som assistenten kan läsa",
     sendRepositoriesTitle: "Arkiv som assistenten kan skicka meddelanden till om du kryssar i rutan",
+    unticked: "Det du inte kryssar i kan {{client}} inte göra. Då kan den be dig om och om igen att ansluta den.",
+    shortLived: "{{client}} bad inte om att förbli ansluten, så den kan fråga dig igen om 15 minuter.",
     accessNow: "Det här är arkiven just nu. När din åtkomst ändras, ändras även assistentens.",
     noRepositories: "Inga. Ditt konto har ännu ingen åtkomst till arkiv.",
     limit: "Iris kan inte se eller begränsa vad assistenten gör med det den läser. Du kan återkalla anslutningen senare.",

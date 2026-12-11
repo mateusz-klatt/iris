@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Kubaki imeunganishwa hadi siku 90 bila kukuuliza tena",
     repositoriesTitle: "Hazina ambazo msaidizi anaweza kusoma",
     sendRepositoriesTitle: "Hazina ambako msaidizi anaweza kutuma ujumbe ukiweka alama kwenye kisanduku",
+    unticked: "{{client}} haitaweza kufanya mambo usiyoyawekea alama. Kisha inaweza kuendelea kukuomba uiunganishe tena.",
+    shortLived: "{{client}} haikuomba kubaki imeunganishwa, kwa hiyo inaweza kukuuliza tena baada ya dakika 15.",
     accessNow: "Hizi ni hazina za sasa. Ufikiaji wako ukibadilika, wa msaidizi pia hubadilika.",
     noRepositories: "Hakuna. Akaunti yako bado haina ufikiaji wa hazina.",
     limit: "Iris haiwezi kuona wala kuzuia kile msaidizi anachofanya na anachosoma. Unaweza kubatilisha muunganisho baadaye.",

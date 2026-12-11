@@ -37,6 +37,10 @@
   font-weight: 650;
 }
 
+.iris-connect > p:empty {
+  margin: 0;
+}
+
 .iris-connect-repositories {
   margin-top: 0.75rem;
 }

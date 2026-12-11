@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Kekal bersambung sehingga 90 hari tanpa bertanya lagi",
     repositoriesTitle: "Repositori yang boleh dibaca oleh pembantu",
     sendRepositoriesTitle: "Repositori yang pembantu boleh hantar mesej kepadanya jika anda menanda kotak",
+    unticked: "{{client}} tidak akan dapat melakukan perkara yang anda tidak tandakan. Ia mungkin kemudian terus meminta anda menyambungkannya semula.",
+    shortLived: "{{client}} tidak meminta untuk kekal bersambung, jadi ia mungkin bertanya kepada anda lagi dalam masa 15 minit.",
     accessNow: "Ini repositori pada masa ini. Apabila akses anda berubah, akses pembantu turut berubah.",
     noRepositories: "Tiada. Akaun anda belum mempunyai akses repositori.",
     limit: "Iris tidak dapat melihat atau mengehadkan apa yang dilakukan pembantu dengan apa yang dibacanya. Anda boleh membatalkan sambungan kemudian.",

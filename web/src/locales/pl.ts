@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Pozostać połączony do 90 dni bez ponownego pytania",
     repositoriesTitle: "Repozytoria, które asystent może czytać",
     sendRepositoriesTitle: "Repozytoria, do których asystent może wysyłać wiadomości, jeśli zaznaczysz pole",
+    unticked: "{{client}} nie będzie mógł robić tego, czego nie zaznaczysz. Może wtedy wciąż prosić o ponowne połączenie.",
+    shortLived: "{{client}} nie poprosił o pozostanie połączonym, więc za 15 minut może zapytać ponownie.",
     accessNow: "To repozytoria w tej chwili. Gdy zmieni się Twój dostęp, zmieni się też dostęp asystenta.",
     noRepositories: "Brak. Twoje konto nie ma jeszcze dostępu do repozytoriów.",
     limit: "Iris nie widzi i nie ogranicza, co asystent robi z tym, co przeczyta. Połączenie możesz później cofnąć.",

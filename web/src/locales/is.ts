@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Haldist tengdur í allt að 90 daga án þess að spyrja aftur",
     repositoriesTitle: "Geymslur sem aðstoðarmaðurinn getur lesið",
     sendRepositoriesTitle: "Geymslur sem aðstoðarmaðurinn getur sent skilaboð í ef þú hakar í reitinn",
+    unticked: "{{client}} getur ekki gert það sem þú hakar ekki við. Þá gæti hann beðið þig aftur og aftur um að tengja sig.",
+    shortLived: "{{client}} bað ekki um að haldast tengdur, svo hann gæti spurt þig aftur eftir 15 mínútur.",
     accessNow: "Þetta eru geymslurnar núna. Þegar aðgangur þinn breytist, breytist aðgangur aðstoðarmannsins líka.",
     noRepositories: "Engin. Aðgangurinn þinn hefur enn engan aðgang að geymslum.",
     limit: "Iris getur hvorki séð né takmarkað hvað aðstoðarmaðurinn gerir við það sem hann les. Þú getur afturkallað tenginguna síðar.",

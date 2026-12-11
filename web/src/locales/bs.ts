@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Ostati povezan do 90 dana bez ponovnog pitanja",
     repositoriesTitle: "Repozitoriji koje asistent može čitati",
     sendRepositoriesTitle: "Repozitoriji u koje asistent može slati poruke ako označite kvadratić",
+    unticked: "{{client}} neće moći raditi ono što ne označite. Tada od vas može stalno tražiti da ga ponovo povežete.",
+    shortLived: "{{client}} nije tražio da ostane povezan, pa vas može ponovo pitati za 15 minuta.",
     accessNow: "Ovo su trenutni repozitoriji. Kad se vaš pristup promijeni, mijenja se i pristup asistenta.",
     noRepositories: "Nijedan. Vaš račun još nema pristup repozitorijima.",
     limit: "Iris ne može vidjeti niti ograničiti šta asistent radi s onim što pročita. Vezu možete kasnije opozvati.",

@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Legfeljebb 90 napig kapcsolódva maradni újabb kérdés nélkül",
     repositoriesTitle: "Tárolók, amelyeket az asszisztens olvashat",
     sendRepositoriesTitle: "Tárolók, ahová az asszisztens üzeneteket küldhet, ha ön bejelöli a négyzetet",
+    unticked: "Amit ön nem jelöl be, azt {{client}} nem teheti meg. Ilyenkor újra meg újra kérheti, hogy csatlakoztassa.",
+    shortLived: "{{client}} nem kérte, hogy kapcsolódva maradjon, ezért 15 perc múlva újra megkérdezheti önt.",
     accessNow: "Ezek a tárolók jelenleg. Ha az ön hozzáférése változik, az asszisztensé is változik.",
     noRepositories: "Nincs. A fiókja még nem fér hozzá egyetlen tárolóhoz sem.",
     limit: "Az Iris nem látja és nem korlátozza, mit kezd az asszisztens azzal, amit olvas. A kapcsolatot később visszavonhatja.",

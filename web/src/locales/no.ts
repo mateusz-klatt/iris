@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Forbli tilkoblet i opptil 90 dager uten å spørre igjen",
     repositoriesTitle: "Depoter assistenten kan lese",
     sendRepositoriesTitle: "Depoter assistenten kan sende meldinger til hvis du krysser av i boksen",
+    unticked: "Det du ikke krysser av for, kan ikke {{client}} gjøre. Da kan den be deg om å koble til igjen og igjen.",
+    shortLived: "{{client}} ba ikke om å forbli tilkoblet, så den kan spørre deg igjen om 15 minutter.",
     accessNow: "Dette er depotene akkurat nå. Når tilgangen din endres, endres assistentens også.",
     noRepositories: "Ingen. Kontoen din har ennå ikke tilgang til noen depoter.",
     limit: "Iris kan ikke se eller begrense hva assistenten gjør med det den leser. Du kan trekke tilbake tilkoblingen senere.",

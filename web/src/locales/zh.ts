@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "最多保持连接 90 天，期间不再询问",
     repositoriesTitle: "助手可以读取的仓库",
     sendRepositoriesTitle: "勾选后助手可以发送消息的仓库",
+    unticked: "你没有勾选的事项，{{client}} 将无法执行。之后它可能会反复要求你重新连接。",
+    shortLived: "{{client}} 没有请求保持连接，因此可能会在 15 分钟后再次询问你。",
     accessNow: "这是当前的仓库。你的访问权限变化时，助手的访问权限也会随之变化。",
     noRepositories: "无。你的账户尚未获得任何仓库访问权限。",
     limit: "Iris 无法看到或限制助手如何处理它读到的内容。你之后可以撤销此连接。",

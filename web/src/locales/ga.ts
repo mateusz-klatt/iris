@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Fanacht ceangailte suas le 90 lá gan fiafraí díot arís",
     repositoriesTitle: "Stórtha ar féidir leis an gcúntóir iad a léamh",
     sendRepositoriesTitle: "Stórtha ar féidir leis an gcúntóir teachtaireachtaí a sheoladh chucu má chuireann tú tic sa bhosca",
+    unticked: "Ní bheidh {{client}} in ann aon rud nach gcuireann tú tic leis a dhéanamh. D’fhéadfadh sé ansin iarraidh ort arís agus arís eile é a cheangal.",
+    shortLived: "Níor iarr {{client}} fanacht ceangailte, mar sin d’fhéadfadh sé fiafraí díot arís i gceann 15 nóiméad.",
     accessNow: "Seo iad na stórtha faoi láthair. Nuair a athraíonn do rochtain, athraíonn rochtain an chúntóra freisin.",
     noRepositories: "Dada. Níl rochtain ar aon stór ag do chuntas fós.",
     limit: "Ní féidir le Iris a fheiceáil ná a theorannú cad a dhéanann an cúntóir lena léann sé. Is féidir leat an ceangal a chúlghairm níos déanaí.",

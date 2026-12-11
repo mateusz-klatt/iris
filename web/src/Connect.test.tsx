@@ -171,6 +171,58 @@ it("sends mail to people only with its own tick, and only beside sending", async
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: true, allow_people: true }]);
 });
 
+const unticked = "What you leave unticked, Claude won’t be able to do. It may then keep asking you to connect again.";
+
+it("warns about a box left empty until every box the assistant asks for is ticked", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "iris.people", "offline_access"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox", { name: "Send messages as you where you can send" });
+  const people = screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" });
+  const notice = screen.getByRole("status");
+  expect(notice).toHaveTextContent(unticked);
+  // The notice is the last thing before the decision.
+  expect(notice.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Approve" }));
+  await user.click(send);
+  // Sending is ticked, but writing to people is not.
+  expect(people).not.toBeChecked();
+  expect(notice).toHaveTextContent(unticked);
+  await user.click(people);
+  expect(notice).toBeEmptyDOMElement();
+  // Sending carries the other box with it.
+  await user.click(send);
+  expect(notice).toHaveTextContent(unticked);
+});
+
+it("warns about an empty sending box when that is the only one", async () => {
+  const user = userEvent.setup();
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read", "iris.send", "offline_access"] })));
+  render(<App connect={() => () => {}} />);
+  const send = await screen.findByRole("checkbox");
+  expect(screen.getByText(unticked)).toBeVisible();
+  await user.click(send);
+  expect(screen.queryByText(unticked)).toBeNull();
+});
+
+it("gives neither notice when the assistant asks to read and to stay connected", async () => {
+  consentHandlers();
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeVisible();
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  expect(screen.queryByText(/15 minutes/)).toBeNull();
+});
+
+it("says that a connection that does not ask to stay may ask again soon, under what it may do", async () => {
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read"] })));
+  render(<App connect={() => () => {}} />);
+  const notice = await screen.findByText("Claude did not ask to stay connected, so it may ask you again in 15 minutes.");
+  expect(notice).toBeVisible();
+  expect(notice.previousElementSibling).toHaveTextContent("Read the fleet, threads and messages you can see");
+});
+
 it("does not mention sending when the assistant does not ask for it", async () => {
   consentHandlers();
   render(<App connect={() => () => {}} />);

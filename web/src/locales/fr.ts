@@ -338,6 +338,8 @@ const translation = {
     scopeOffline: "Rester connecté jusqu’à 90 jours sans vous redemander",
     repositoriesTitle: "Dépôts que l’assistant peut lire",
     sendRepositoriesTitle: "Dépôts vers lesquels l’assistant peut envoyer des messages si vous cochez la case",
+    unticked: "{{client}} ne pourra pas faire ce que vous ne cochez pas. Il risque alors de vous demander sans cesse de le reconnecter.",
+    shortLived: "{{client}} n’a pas demandé à rester connecté, il pourra donc vous solliciter à nouveau dans 15 minutes.",
     accessNow: "Ce sont les dépôts en ce moment. Si votre accès change, celui de l’assistant change aussi.",
     noRepositories: "Aucun. Votre compte n’a encore accès à aucun dépôt.",
     limit: "Iris ne peut ni voir ni limiter ce que l’assistant fait de ce qu’il lit. Vous pourrez révoquer la connexion plus tard.",

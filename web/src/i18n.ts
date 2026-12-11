@@ -447,6 +447,8 @@ const resources = {
         scopeOffline: "Stay connected for up to 90 days without asking you again",
         repositoriesTitle: "Repositories it can read",
         sendRepositoriesTitle: "Repositories it can send messages to if you tick the box",
+        unticked: "What you leave unticked, {{client}} won’t be able to do. It may then keep asking you to connect again.",
+        shortLived: "{{client}} did not ask to stay connected, so it may ask you again in 15 minutes.",
         accessNow: "Repositories as of now. When your access changes, the assistant’s changes with it.",
         noRepositories: "None. Your account has no repository access yet.",
         limit: "Iris cannot see or limit what the assistant does with what it reads. You can revoke the connection later.",
