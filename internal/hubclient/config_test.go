@@ -24,7 +24,7 @@ func TestConfigPrecedence(t *testing.T) {
 	if r.HubURL() != DefaultHubURL || r.Source != "default" {
 		t.Fatal(r)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
 		t.Fatal(err)
 	}
 	reads = 0
@@ -69,7 +69,7 @@ func TestConfigFlagOverridesBeatEnvironmentAndConfigFile(t *testing.T) {
 	if err := os.WriteFile(flagToken, []byte("flag-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(flagDir, "client.json"), FileConfig{
+	if err := UpdateConfig(filepath.Join(flagDir, "client.json"), FileConfig{
 		Hub:       "https://file.example",
 		TokenFile: "other.token",
 	}); err != nil {
@@ -165,7 +165,7 @@ func TestBaseAndEnvTokenPathSkipClientConfig(t *testing.T) {
 	if got, fromEnv, err := withoutEnv.BaseTokenPath(); err != nil || fromEnv || got != token {
 		t.Fatalf("BaseTokenPath() = (%q, %v, %v), want (%q, false, nil)", got, fromEnv, err, token)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://file.example", TokenFile: "other.token"}); err != nil {
 		t.Fatal(err)
 	}
 	withFile := EnvConfig{
@@ -223,12 +223,12 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 
 	// Missing client.json defaults OFF.
 	r := e.Load()
-	if r.SuccessionEnabled() || e.SuccessionEnabled() {
+	if r.SuccessionEnabledContext(context.Background()) || reloadSuccession(e) {
 		t.Fatal("missing client.json enabled session_succession")
 	}
 
 	// Omitted session_succession preserves byte-identical JSON without the key.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: "hub.token"}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://hub.example", TokenFile: "hub.token"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(cfgPath)
@@ -255,7 +255,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		if gotTok, terr := loaded.Token(); terr != nil || gotTok != "tok-secret" {
 			t.Fatalf("bad session_succession (%s) broke Token: (%q, %v)", bad, gotTok, terr)
 		}
-		if loaded.SuccessionEnabled() || e.SuccessionEnabled() {
+		if loaded.SuccessionEnabledContext(context.Background()) || reloadSuccession(e) {
 			t.Fatalf("bad session_succession (%s) enabled succession", bad)
 		}
 	}
@@ -264,7 +264,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`["not-an-object"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("array JSON enabled succession")
 	}
 
@@ -277,7 +277,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		t.Helper()
 		var enabled bool
 		synctest.Test(t, func(*testing.T) {
-			enabled = resolved.SuccessionEnabled()
+			enabled = resolved.SuccessionEnabledContext(context.Background())
 		})
 		return enabled
 	}
@@ -285,7 +285,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 		t.Helper()
 		var enabled bool
 		synctest.Test(t, func(*testing.T) {
-			enabled = e.SuccessionEnabled()
+			enabled = reloadSuccession(e)
 		})
 		return enabled
 	}
@@ -324,14 +324,14 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 			},
 		}
 		loaded := mem.Load()
-		if !loaded.SuccessionEnabled() || !mem.SuccessionEnabled() {
+		if !loaded.SuccessionEnabledContext(context.Background()) || !reloadSuccession(mem) {
 			t.Fatal("in-memory session_succession: true disabled a SuccessionEnabled wrapper")
 		}
 		mem.ReadFile = func(string) ([]byte, error) {
 			return []byte(`{"session_succession":false}`), nil
 		}
 		loaded = mem.Load()
-		if loaded.SuccessionEnabled() || mem.SuccessionEnabled() {
+		if loaded.SuccessionEnabledContext(context.Background()) || reloadSuccession(mem) {
 			t.Fatal("in-memory explicit false enabled a SuccessionEnabled wrapper")
 		}
 	})
@@ -339,7 +339,7 @@ func TestSessionSuccessionDefaultsOffAndParsesIndependently(t *testing.T) {
 
 func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T) {
 	// Empty ConfigFile, nil context, cancelled context, and failed BaseTokenPath all fail OFF.
-	if (Resolved{}).SuccessionEnabled() {
+	if (Resolved{}).SuccessionEnabledContext(context.Background()) {
 		t.Fatal("empty Resolved enabled succession")
 	}
 	//nolint:staticcheck // Deliberately testing nil context defensive fail-OFF handling.
@@ -355,7 +355,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("AppData", "")
-	if emptyHomeEnv.SuccessionEnabled() {
+	if reloadSuccession(emptyHomeEnv) {
 		t.Fatal("empty BaseTokenPath enabled succession")
 	}
 
@@ -386,7 +386,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	go func() {
 		<-entered
 	}()
-	if stalledEnv.SuccessionEnabledContext(ctx) {
+	if (Resolved{ConfigFile: cfgPath, configReadFile: stalledEnv.ReadFile}).SuccessionEnabledContext(ctx) {
 		t.Fatal("stalled config enabled succession")
 	}
 
@@ -398,7 +398,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 			return append([]byte(`{"session_succession":true,"pad":"`), bytes.Repeat([]byte("a"), maxConfigBytes)...), nil
 		},
 	}
-	if oversizedEnv.SuccessionEnabled() {
+	if reloadSuccession(oversizedEnv) {
 		t.Fatal("oversized config enabled succession")
 	}
 
@@ -408,21 +408,31 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 		t.Fatal(err)
 	}
 	e := EnvConfig{DefaultTokenFile: token, Getenv: func(string) string { return "" }}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) || e.Load().SnapshotSuccession() {
 		t.Fatal("oversized disk file enabled succession")
 	}
 
 	if runtime.GOOS != "windows" {
 		realCfg := filepath.Join(dir, "real.json")
-		if err := os.WriteFile(realCfg, []byte(`{"session_succession":true}`), 0o600); err != nil {
+		if err := os.WriteFile(realCfg, []byte(`{"hub_url":"https://linked.example","session_succession":true}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Remove(cfgPath)
 		if err := os.Symlink(realCfg, cfgPath); err != nil {
 			t.Fatal(err)
 		}
-		if e.SuccessionEnabled() {
+		linked := e.Load()
+		if reloadSuccession(e) || linked.SnapshotSuccession() {
 			t.Fatal("symlink client.json enabled succession")
+		}
+		if linked.HubURL() != "https://linked.example" {
+			t.Fatalf("symlink lost its hub URL: %q", linked.HubURL())
+		}
+		if err := os.Remove(realCfg); err != nil {
+			t.Fatal(err)
+		}
+		if dangling := e.Load(); dangling.SnapshotSuccession() || dangling.HubURL() != DefaultHubURL {
+			t.Fatalf("dangling client.json link did not fall back: %q", dangling.HubURL())
 		}
 		_ = os.Remove(cfgPath)
 	}
@@ -440,7 +450,7 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 	configOpen = func(string, configFileID) (*os.File, configFileID, error) {
 		return nil, configFileID{}, os.ErrPermission
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("configOpen error enabled succession")
 	}
 	configOpen = func(p string, expected configFileID) (*os.File, configFileID, error) {
@@ -450,29 +460,77 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
 		}
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("Stat error on closed fd enabled succession")
 	}
 	configOpen = func(_ string, expected configFileID) (*os.File, configFileID, error) {
 		f, err := os.Open(dir)
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("directory handle from configOpen enabled succession")
 	}
 	configOpen = func(p string, expected configFileID) (*os.File, configFileID, error) {
 		f, err := os.OpenFile(p, os.O_WRONLY, 0)
 		return f, expected, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("write-only fd enabled succession")
 	}
 	configOpen = origOpen
 	afterConfigStat = func() {
 		_ = os.WriteFile(cfgPath, append([]byte(`{"session_succession":true,"pad":"`), append(bytes.Repeat([]byte("a"), maxConfigBytes), `"}`...)...), 0o600)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("grown >64KiB file after Stat enabled succession")
+	}
+}
+
+// A strict read that fails, here because the file ID no longer matches the one the check saw,
+// turns only session_succession off. The hub URL and token file still come from client.json.
+func TestLoadKeepsHubAndTokenWhenStrictReadFails(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "client.json")
+	raw := `{"hub_url":"https://file.example","token_file":"file.token","session_succession":true}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}
+	if strict := e.Load(); !strict.SnapshotSuccession() {
+		t.Fatal("regular client.json did not enable succession")
+	}
+	origOpen := configOpen
+	t.Cleanup(func() { configOpen = origOpen })
+	var strictErr error
+	configOpen = func(p string, _ configFileID) (*os.File, configFileID, error) {
+		f, id, err := origOpen(p, configFileID{})
+		strictErr = err
+		return f, id, err
+	}
+	r := e.Load()
+	if strictErr == nil || !strings.Contains(strictErr.Error(), "replaced concurrently") {
+		t.Fatalf("strict open did not see an ID mismatch: %v", strictErr)
+	}
+	if err := r.ConfigErr(); err != nil {
+		t.Fatalf("strict read failure failed Load: %v", err)
+	}
+	if r.HubURL() != "https://file.example" || r.TokenFile != filepath.Join(dir, "file.token") {
+		t.Fatalf("hub or token lost: %q, %q", r.HubURL(), r.TokenFile)
+	}
+	if r.SnapshotSuccession() {
+		t.Fatal("strict read failure left succession on")
+	}
+
+	// A file removed after the strict check reads as absent, so the defaults apply.
+	configOpen = func(p string, _ configFileID) (*os.File, configFileID, error) {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		return nil, configFileID{}, errors.New("client config replaced concurrently")
+	}
+	r = e.Load()
+	if err := r.ConfigErr(); err != nil || r.HubURL() != DefaultHubURL || r.TokenFile != e.DefaultTokenFile || r.SnapshotSuccession() {
+		t.Fatalf("removed client.json: %v, hub %q, token %q", err, r.HubURL(), r.TokenFile)
 	}
 }
 
@@ -491,7 +549,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "client.json")
 
-	// Validation, privateDir, and lock errors on WriteConfig & UpdateConfig.
+	// Validation, privateDir, and lock errors on UpdateConfig.
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "http://example.com"}); err == nil {
 		t.Fatal("expected ValidateURL error")
 	}
@@ -506,25 +564,19 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(lockBlockDir, "client.json.lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(lockBlockDir, "client.json"), FileConfig{Hub: "https://hub.example"}); err == nil {
-		t.Fatal("expected WriteConfig lock OpenFile error")
-	}
 	if err := UpdateConfig(filepath.Join(lockBlockDir, "client.json"), FileConfig{Hub: "https://hub.example"}); err == nil {
 		t.Fatal("expected UpdateConfig lock OpenFile error")
 	}
 	origLock := configFileLock
 	t.Cleanup(func() { configFileLock = origLock })
 	configFileLock = func(*os.File) error { return errors.New("flock failed") }
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://hub.example"}); err == nil {
-		t.Fatal("expected WriteConfig lockConfigFile error")
-	}
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://hub.example"}); err == nil {
 		t.Fatal("expected UpdateConfig lockConfigFile error")
 	}
 	configFileLock = origLock
 
 	// Preserve true when untouched on disk.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://new.example", TokenFile: "hub.token"}); err != nil {
@@ -563,7 +615,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 		{name: "key removal swapped after open", ownerContent: `{"hub_url":"https://old.example"}`, wantNil: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+			if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 				t.Fatal(err)
 			}
 			origAfterRead := afterConfigRead
@@ -626,7 +678,7 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	beforeConfigRename = origBefore
 
 	// Exact race: owner false swapped in right after the CAS compare before os.Rename.
-	if err := WriteConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
+	if err := UpdateConfig(cfgPath, FileConfig{Hub: "https://old.example", SessionSuccession: boolPtr(true)}); err != nil {
 		t.Fatal(err)
 	}
 	origAfterCompare := afterConfigCompare
@@ -679,4 +731,13 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 	if err := UpdateConfig(dirTarget, FileConfig{Hub: "https://fresh.example"}); !errors.Is(err, errConfigUnreadable) {
 		t.Fatalf("update did not reject a config directory: %v", err)
 	}
+}
+
+// reloadSuccession is what a long-lived process does with the profile it resolved at start: read
+// session_succession again from that client.json within the default budget. The profile is
+// resolved here as if client.json were absent, so a FIFO or stalled reader is met only by the
+// bounded reload under test.
+func reloadSuccession(e EnvConfig) bool {
+	resolved := e.load(func(string) ([]byte, bool, error) { return nil, false, os.ErrNotExist })
+	return resolved.SuccessionEnabledContext(context.Background())
 }

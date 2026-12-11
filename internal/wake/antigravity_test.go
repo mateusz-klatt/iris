@@ -754,7 +754,7 @@ func TestAntigravityChildHandshakeValidationSpoofRejectionAndEndToEndWakeAndCont
 	// Spoofed IRIS_AGY_HELPER without parent PublishAntigravityHelper fails closed within handshakeTimeout!
 	childReject("spoofed unpublished handshake", validHS, func(*antigravityOptions) {})
 
-	if err := hubclient.WriteConfig(filepath.Join(h.configDir, "client.json"), hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(filepath.Join(h.configDir, "client.json"), hubclient.FileConfig{
 		Hub: h.hubURL, HostID: "test-host",
 	}); err != nil {
 		t.Fatal(err)

@@ -184,8 +184,13 @@ func TestDoctorUsesResolvedHostAndKeepsLocalChecksOnInvalidHostID(t *testing.T) 
 			if tc.wantHost != "" && (!scoped || !uploaded || !res.TokenOK) {
 				t.Fatal("doctor did not check and report the resolved host")
 			}
-			if tc.wantHost == "" && (scoped || uploaded || res.TokenOK || !strings.Contains(res.Format(), "set a valid host_id") || strings.Contains(res.Format(), "SECRET_INVALID")) {
-				t.Fatal("invalid host was disclosed or accepted")
+			if tc.wantHost == "" {
+				formatted := res.Format()
+				want := "Correct or remove the invalid host_id in " + filepath.Join(layout.Home, "client.json") + " by hand."
+				if scoped || uploaded || res.TokenOK || !strings.Contains(formatted, want) ||
+					strings.Contains(formatted, "iris setup --host-id") || strings.Contains(formatted, "SECRET_INVALID") {
+					t.Fatalf("doctor gave the wrong repair or disclosed an invalid host:\n%s", formatted)
+				}
 			}
 			bundle := NewBundle(res, "v1.0.0", time.Now())
 			if bundle.Hub.TokenScope != string(tc.wantScope) {
@@ -212,7 +217,7 @@ func TestDoctorWithoutAValidHostIDAsksWithoutAHost(t *testing.T) {
 		{"old hub, legacy ok", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusOK, true, false, TokenScopeUnverified, "token: ok"},
 		{"old hub, legacy rejects", http.StatusNotFound, `{"error":{"code":"not_found","message":"unknown API route"}}`, http.StatusUnauthorized, false, false, TokenScopeUnverified, "token was rejected"},
 		{"rejected", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"no"}}`, 0, false, false, TokenScopeRefused, "token was rejected"},
-		{"current hub refuses no host", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`, 0, false, true, TokenScopeUnavailable, "set a valid host_id"},
+		{"current hub refuses no host", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"invalid host ID"}}`, 0, false, true, TokenScopeUnavailable, "iris setup --host-id ID"},
 		{"other 404", http.StatusNotFound, `{"error":{"code":"not_found","message":"no such thing"}}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
 		{"server error", http.StatusBadGateway, `{}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
 		{"scope for no host", http.StatusOK, `{"scope":"bound"}`, 0, false, true, TokenScopeUnavailable, "token scope check failed"},
@@ -229,7 +234,7 @@ func TestDoctorWithoutAValidHostIDAsksWithoutAHost(t *testing.T) {
 			if err := os.WriteFile(tokenFile, []byte("TEST_TOKEN\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(layout.Home, "client.json"), []byte(`{"hub_url":"https://hub.example","host_id":"SECRET_INVALID HOST"}`), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(layout.Home, "client.json"), []byte(`{"hub_url":"https://hub.example"}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			var legacy, uploaded bool
@@ -256,7 +261,7 @@ func TestDoctorWithoutAValidHostIDAsksWithoutAHost(t *testing.T) {
 				}
 				return scopeResponse(http.StatusOK, `{}`)
 			})}
-			res, err := Run(t.Context(), Options{Layout: layout, Dir: layout.Home, Host: "Fallback", HTTP: hc})
+			res, err := Run(t.Context(), Options{Layout: layout, Dir: layout.Home, Host: "SECRET_INVALID HOST", HTTP: hc})
 			if err != nil {
 				t.Fatal(err)
 			}

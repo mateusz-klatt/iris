@@ -1604,6 +1604,30 @@ func TestConnectorMCPTruncationFlagStaysOutsideTheEnvelope(t *testing.T) {
 	}
 }
 
+func TestConnectorFleetDescribesItsAgentOrderAndCount(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		return map[string]any{"truncated": true, "agent_count": 140, "subject": "untrusted marker"}, nil
+	}
+	out, _, _ := mcpTool(t, h, access, "fleet", nil)
+	if out["agent_count"] != float64(140) || out["untrusted_data"].(map[string]any)["agent_count"] != nil {
+		t.Error("the hub's own agent count moved into untrusted_data")
+	}
+	for _, item := range mcpResult(t, h, "/mcp", access, "tools/list", nil)["tools"].([]any) {
+		tool := item.(map[string]any)
+		if tool["name"] != "fleet" {
+			continue
+		}
+		for _, want := range []string{"live first, then most recently seen, then by name", "agent_count"} {
+			if !strings.Contains(tool["description"].(string), want) {
+				t.Errorf("fleet does not describe %q", want)
+			}
+		}
+	}
+}
+
 func TestConnectorMCPRejectsOversizedRequestBodies(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")

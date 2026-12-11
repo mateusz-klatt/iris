@@ -156,14 +156,13 @@ func TestCompatM2c_OFF_V0115_SessionEndErrorKeepsProof(t *testing.T) {
 
 	outStart := Runner{
 		ClientName: "claude", EventName: "SessionStart",
-		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
-		Hub:               seedClient,
-		Memory:            m,
-		Getenv:            getenv,
-		Host:              func() string { return "compat-host" },
-		SuccessionEnabled: func(context.Context) bool { return false },
-		after:             never,
-		logAfter:          never,
+		Stdin:    strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+		Hub:      seedClient,
+		Memory:   m,
+		Getenv:   getenv,
+		Host:     func() string { return "compat-host" },
+		after:    never,
+		logAfter: never,
 	}.Run()
 	if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
 		t.Fatalf("SessionStart exit=%d out=%s", outStart.Exit, outStart.Stdout)
@@ -180,14 +179,13 @@ func TestCompatM2c_OFF_V0115_SessionEndErrorKeepsProof(t *testing.T) {
 	}))
 	outEnd := Runner{
 		ClientName: "claude", EventName: "SessionEnd",
-		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionEnd"}`),
-		Hub:               failEndClient,
-		Memory:            m,
-		Getenv:            getenv,
-		Host:              func() string { return "compat-host" },
-		SuccessionEnabled: func(context.Context) bool { return false },
-		after:             never,
-		logAfter:          never,
+		Stdin:    strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionEnd"}`),
+		Hub:      failEndClient,
+		Memory:   m,
+		Getenv:   getenv,
+		Host:     func() string { return "compat-host" },
+		after:    never,
+		logAfter: never,
 	}.Run()
 	assertAllow(t, ClientClaude, outEnd)
 	if got := m.Recall("claude", "s1"); got != 2 {
@@ -212,17 +210,15 @@ func TestCompatM2c_ON_AdmitsV0115AndStage1aWithoutExactProof(t *testing.T) {
 			getenv := compatHookEnv(t, liveHub)
 			m := sessionsFor(getenv)
 			client := compatClient(getenv, nil)
-			on := func(context.Context) bool { return true }
 
 			outStart := Runner{
 				ClientName: "claude", EventName: "SessionStart",
-				Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
-				Hub:               client,
-				Memory:            m,
-				Getenv:            getenv,
-				SuccessionEnabled: on,
-				after:             never,
-				logAfter:          never,
+				Stdin:    strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+				Hub:      client,
+				Memory:   m,
+				Getenv:   successionProfile(t, getenv, true),
+				after:    never,
+				logAfter: never,
 			}.Run()
 			if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
 				t.Fatalf("%s ON SessionStart exit=%d out=%s", refName, outStart.Exit, outStart.Stdout)
@@ -230,23 +226,21 @@ func TestCompatM2c_ON_AdmitsV0115AndStage1aWithoutExactProof(t *testing.T) {
 
 			outEdit := Runner{
 				ClientName: "claude", EventName: "PreToolUse",
-				Stdin:             strings.NewReader(editPayload(ClientClaude, repoDir)),
-				Hub:               client,
-				Memory:            m,
-				Getenv:            getenv,
-				SuccessionEnabled: on,
-				after:             never,
-				logAfter:          never,
+				Stdin:    strings.NewReader(editPayload(ClientClaude, repoDir)),
+				Hub:      client,
+				Memory:   m,
+				Getenv:   successionProfile(t, getenv, true),
+				after:    never,
+				logAfter: never,
 			}.Run()
 			assertAllow(t, ClientClaude, outEdit)
 
 			outShell := Runner{
 				ClientName: "claude", EventName: "PreToolUse",
-				Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
-				Hub:               client,
-				Memory:            m,
-				Getenv:            getenv,
-				SuccessionEnabled: on,
+				Stdin:  strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+				Hub:    client,
+				Memory: m,
+				Getenv: successionProfile(t, getenv, true),
 				Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 					return map[string]string{}, nil
 				},
@@ -273,7 +267,6 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 	root := compatRepoRoot(t)
 	bin := compatBuildBinary(t, root, compatHistoricalRefs["m1"])
 	liveHub := startLiveCompatHub(t, bin)
-	off := func(context.Context) bool { return false }
 
 	t.Run("combined three-key reply rejected with zero writes", func(t *testing.T) {
 		repoDir := gitRepo(t)
@@ -283,11 +276,10 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 
 		out := Runner{
 			ClientName: "claude", EventName: "PreToolUse",
-			Stdin:             strings.NewReader(`{"session_id":"s-comb","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
-			Hub:               client,
-			Memory:            m,
-			Getenv:            getenv,
-			SuccessionEnabled: off,
+			Stdin:  strings.NewReader(`{"session_id":"s-comb","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+			Hub:    client,
+			Memory: m,
+			Getenv: getenv,
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
@@ -316,13 +308,12 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 
 		outStart := Runner{
 			ClientName: "claude", EventName: "SessionStart",
-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
-			Hub:               client,
-			Memory:            m,
-			Getenv:            getenv,
-			SuccessionEnabled: off,
-			after:             never,
-			logAfter:          never,
+			Stdin:    strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+			Hub:      client,
+			Memory:   m,
+			Getenv:   getenv,
+			after:    never,
+			logAfter: never,
 		}.Run()
 		if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
 			t.Fatalf("OFF M1 SessionStart exit=%d out=%s", outStart.Exit, outStart.Stdout)
@@ -330,11 +321,10 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 
 		outShell := Runner{
 			ClientName: "claude", EventName: "PreToolUse",
-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
-			Hub:               compatSplitWrapper{c: client},
-			Memory:            m,
-			Getenv:            getenv,
-			SuccessionEnabled: off,
+			Stdin:  strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+			Hub:    compatSplitWrapper{c: client},
+			Memory: m,
+			Getenv: getenv,
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
@@ -346,13 +336,12 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 
 		outEdit := Runner{
 			ClientName: "claude", EventName: "PreToolUse",
-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":` + quote(filepath.Join(repoDir, "a.go")) + `,"content":"x"}}`),
-			Hub:               client,
-			Memory:            m,
-			Getenv:            getenv,
-			SuccessionEnabled: off,
-			after:             never,
-			logAfter:          never,
+			Stdin:    strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":` + quote(filepath.Join(repoDir, "a.go")) + `,"content":"x"}}`),
+			Hub:      client,
+			Memory:   m,
+			Getenv:   getenv,
+			after:    never,
+			logAfter: never,
 		}.Run()
 		assertAllow(t, ClientClaude, outEdit)
 

@@ -75,7 +75,7 @@ approve it again.
 | Tool | What it returns |
 |---|---|
 | `whoami` | the approving account, its role, the granted scopes and up to 100 readable repositories |
-| `fleet` | up to 100 readable repositories, agents and live claims each, with presence and unread counts |
+| `fleet` | up to 100 readable repositories, agents and live claims each, with presence and unread counts; live agents come first |
 | `threads` | mail threads, newest first for members, with relevance available to operators |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |

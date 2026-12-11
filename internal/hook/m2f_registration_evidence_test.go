@@ -46,7 +46,7 @@ func TestM2fRegistrationRechecksExactEvidenceBeforeDispatch(t *testing.T) {
 			}
 			out := Runner{
 				ClientName: "claude", EventName: tc.event, Stdin: strings.NewReader(payload),
-				Getenv: getenv, Hub: h, Memory: m, SuccessionEnabled: func(context.Context) bool { return true },
+				Getenv: successionProfile(t, getenv, true), Hub: h, Memory: m,
 				after: never, logAfter: never,
 				Find: func(string) (gitinfo.Repo, error) {
 					if tc.name != "retry after refusal" {

@@ -201,7 +201,7 @@ func TestMCPObserverDoesNotReadStalledClientConfig(t *testing.T) {
 	}
 	relocatedToken := filepath.Join(relocatedDir, "hub.token")
 	cfgPath := filepath.Join(filepath.Dir(defaultToken), "client.json")
-	if err := hubclient.WriteConfig(cfgPath, hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(cfgPath, hubclient.FileConfig{
 		Hub:       "http://127.0.0.1:1",
 		TokenFile: relocatedToken,
 	}); err != nil {

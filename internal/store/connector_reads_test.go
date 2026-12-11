@@ -128,6 +128,141 @@ func TestConnectorReadProjectionsBoundSQLRows(t *testing.T) {
 	})
 }
 
+func TestConnectorFleetListsLiveAgentsFirst(t *testing.T) {
+	f := newConnectorFixture(t)
+	agentID := func(out map[string]any) string { return out["agent"].(map[string]any)["id"].(string) }
+	rename := func(id, name string) {
+		t.Helper()
+		if _, err := f.s.db.Exec("UPDATE Agent SET name=? WHERE id=?", name, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 1
+	register := func(name string) Request {
+		t.Helper()
+		n++
+		r, out := session(t, f.s, n)
+		rename(agentID(out), name)
+		return r
+	}
+	rename(f.agent, "y-recovering")
+	// Ended sessions, each seen a second after the one before. They sort first by name.
+	for i := range 100 {
+		f.clock.advance(time.Second)
+		call(t, f.s, "end", register(fmt.Sprintf("a-ended-%03d", i)))
+	}
+	f.clock.advance(time.Second)
+	register("b-lapsed") // its lease runs out below and no writer marks it lost
+	f.clock.advance(14 * time.Minute)
+	call(t, f.s, "end", register("c-ended-last"))
+	register("x-live-tied")
+	register("z-live-older")
+	register("w-live-tied")
+	if _, err := f.s.db.Exec(`UPDATE Execution SET last_seen_ms=last_seen_ms-1 WHERE agent_id=(SELECT id FROM Agent WHERE name='z-live-older')`); err != nil {
+		t.Fatal(err)
+	}
+	// A retired agent is in no list or count.
+	call(t, f.s, "end", register("r-retired"))
+	if _, err := f.s.db.Exec("UPDATE Agent SET retired_ms=1 WHERE name='r-retired'"); err != nil {
+		t.Fatal(err)
+	}
+	// A live agent of a repository the account may not read.
+	_, hidden := thirdReadRepository(t, f.s, "unreadable")
+	rename(agentID(hidden), "v-hidden")
+	f.clock.advance(2 * time.Minute)
+	// A session from before a hub restart, within its recovery window.
+	if _, err := f.s.db.Exec("UPDATE Execution SET state='active',recovery_deadline=?,boot_epoch=boot_epoch-1 WHERE agent_id=?", f.clock.Now().Add(time.Minute).UnixMilli(), f.agent); err != nil {
+		t.Fatal(err)
+	}
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	fleet := func() (map[string]any, []string) {
+		t.Helper()
+		out, err := f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, agent := range out["agents"].([]map[string]any) {
+			names = append(names, agent["name"].(string))
+		}
+		return out, names
+	}
+	verify := func(count any, first ...string) {
+		t.Helper()
+		want := first
+		for i := 99; len(want) < connectorFleetLimit; i-- {
+			want = append(want, fmt.Sprintf("a-ended-%03d", i))
+		}
+		out, names := fleet()
+		if !slices.Equal(names, want) {
+			t.Errorf("fleet order\n got %v\nwant %v", names, want)
+		}
+		if out["truncated"] != true || out["agent_count"] != count {
+			t.Errorf("fleet says truncated=%v agent_count=%v, want true and %v", out["truncated"], out["agent_count"], count)
+		}
+	}
+	verify(106, "w-live-tied", "x-live-tied", "z-live-older", "y-recovering", "c-ended-last", "b-lapsed")
+
+	// The hidden agent enters the list and the count only with a grant.
+	grantNamed(t, f.s, f.account, hidden["repository_id"].(string), "ro")
+	verify(107, "v-hidden", "w-live-tied", "x-live-tied", "z-live-older", "y-recovering", "c-ended-last", "b-lapsed")
+	if _, err := f.s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE repository_id=?", hidden["repository_id"]); err != nil {
+		t.Fatal(err)
+	}
+
+	// Once the recovery window closes, that agent is the least recently seen of all: cut.
+	f.clock.advance(time.Minute)
+	verify(106, "w-live-tied", "x-live-tied", "z-live-older", "c-ended-last", "b-lapsed")
+
+	console, err := f.s.CallConsole(t.Context(), f.person, "ui_overview", Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := console["agents"].([]map[string]any)
+	if len(agents) != 106 || console["agent_count"] != nil || console["truncated"] != nil ||
+		!slices.IsSortedFunc(agents, func(a, b map[string]any) int {
+			return strings.Compare(a["name"].(string), b["name"].(string))
+		}) {
+		t.Error("the console's overview is no longer the whole roster by name")
+	}
+
+	// A count that cannot be read fails the call rather than leave the list unexplained.
+	tracer := traceConnectorReads(t, f)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tracer.setQueryHook(func(q string) {
+		if strings.HasPrefix(q, connectorAgentCountSQL) {
+			cancel()
+		}
+	})
+	if out, err := f.s.CallAuthorized(ctx, p, "ui_overview", Request{}); out != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("fleet answered without its agent count: %v", err)
+	}
+	tracer.setQueryHook(nil)
+
+	// Exactly the limit is a whole list, with no flag or count.
+	if _, err := f.s.db.Exec("UPDATE Agent SET retired_ms=1 WHERE name IN ('a-ended-000','a-ended-001','a-ended-002','a-ended-003','a-ended-004','y-recovering')"); err != nil {
+		t.Fatal(err)
+	}
+	if out, names := fleet(); len(names) != connectorFleetLimit || out["truncated"] != nil || out["agent_count"] != nil {
+		t.Errorf("a whole list of %d agents has truncated=%v agent_count=%v", len(names), out["truncated"], out["agent_count"])
+	}
+}
+
+func TestConnectorFleetSelectsItsRosterWithoutScanningHistory(t *testing.T) {
+	s, clock, _ := testStore(t)
+	details := queryPlan(t, s, connectorFleetAgentsSQL("1=1"), clock.Now().UnixMilli(), s.epoch, clock.Tick(), connectorFleetLimit+1)
+	if !slices.Contains(details, "MATERIALIZE picked") {
+		t.Errorf("the roster is not selected first: %v", details)
+	}
+	for _, detail := range details {
+		// Agent and the picked roster, both called a, are the only tables read whole.
+		if strings.HasPrefix(detail, "SCAN ") && detail != "SCAN a" && !strings.HasPrefix(detail, "SCAN a ") {
+			t.Errorf("fleet scans history: %v", details)
+		}
+	}
+}
+
 func TestConnectorFleetUnreadQueryUsesOnlyVisibilityArguments(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)

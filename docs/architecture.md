@@ -1081,7 +1081,8 @@ Changes from the reference schema:
    registration with its process tuple to reattach after a restart. Un-opted clients retain the
    v0.1.15 heartbeat recovery path.
 
-   `session_succession` defaults to off and is reloaded when used. Before the owner sets it to
+   `session_succession` defaults to off. A hook uses its profile snapshot for the invocation, and
+   long-lived processes reload the setting when they use it. Before the owner sets it to
    `true` in local `client.json`, upgrade every process that writes or prunes the shared sessions
    directory, including hooks, shims and watchers, or isolate older clients in a separate
    sessions directory. Once a hookless child exists, roll back the hub with a build that

@@ -113,14 +113,21 @@ func TestValidateURLRejectsABlankHTTPSHost(t *testing.T) {
 	}
 }
 
-func TestWriteConfigRefusesCredentialsBeforeWriting(t *testing.T) {
+func TestUpdateConfigRefusesCredentialsBeforeWriting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.json")
 	const secretURL = "https://user:s3cret@hub.example/"
-	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
+	previewed := func(path string, f FileConfig) error {
+		return UpdateConfigIfPreviewed(path, f, ConfigPreview{})
+	}
+	for _, write := range []func(string, FileConfig) error{UpdateConfig, previewed} {
 		err := write(path, FileConfig{Hub: secretURL, TokenFile: "hub.token"})
 		if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
 			t.Fatal("credentials were stored or echoed")
+		}
+		// The empty preview would be refused too, so this must be the URL check that refused.
+		if want := ValidateURL(secretURL); want == nil || err.Error() != want.Error() {
+			t.Fatalf("refused with %v, want %v", err, want)
 		}
 		if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatal("config was written", statErr)
@@ -128,7 +135,7 @@ func TestWriteConfigRefusesCredentialsBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestLoadAndWriteConfigFailures(t *testing.T) {
+func TestLoadAndUpdateConfigFailures(t *testing.T) {
 	dir := t.TempDir()
 	token := filepath.Join(dir, "hub.token")
 	if err := os.WriteFile(filepath.Join(dir, "client.json"), bytesOf(65<<10), 0600); err != nil {
@@ -157,10 +164,10 @@ func TestLoadAndWriteConfigFailures(t *testing.T) {
 	if err := os.WriteFile(parent, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(parent, "client.json"), FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(filepath.Join(parent, "client.json"), FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("wrote through a file")
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "http://example.com"}); err == nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "http://example.com"}); err == nil {
 		t.Fatal("cleartext accepted")
 	}
 
@@ -211,7 +218,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
-		if err := WriteConfig(filepath.Join(locked, "client.json"), FileConfig{Hub: "https://iris.example"}); err == nil {
+		if err := UpdateConfig(filepath.Join(locked, "client.json"), FileConfig{Hub: "https://iris.example"}); err == nil {
 			t.Fatal("created a config in a read-only directory")
 		}
 	}
@@ -220,7 +227,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	t.Cleanup(func() { prepareConfigWrite, prepareConfigClose = origWrite, origClose })
 	dest := filepath.Join(t.TempDir(), "client.json")
 	prepareConfigWrite = func(f *os.File) { _ = f.Close() }
-	if err := WriteConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("write to a closed file succeeded")
 	}
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
@@ -228,7 +235,7 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	}
 	prepareConfigWrite = func(*os.File) {}
 	prepareConfigClose = func(f *os.File) { _ = f.Close() }
-	if err := WriteConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
+	if err := UpdateConfig(dest, FileConfig{Hub: "https://iris.example", TokenFile: "t"}); err == nil {
 		t.Fatal("closing twice succeeded")
 	}
 	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {

@@ -18,7 +18,7 @@ func TestSessionSuccessionRejectsFIFOPipeAndSwapRace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(cfgPath) })
 	e := EnvConfig{DefaultTokenFile: token, Getenv: func(string) string { return "" }}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("FIFO client.json enabled succession")
 	}
 	_ = os.Remove(cfgPath)
@@ -52,7 +52,7 @@ func TestSessionSuccessionRejectsFIFOPipeAndSwapRace(t *testing.T) {
 		}
 		return origOpen(p, flag, perm)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("accepted swapped file between Lstat and open")
 	}
 	// Open failure, Stat failure, and non-regular opened file inside openRegularConfig.
@@ -63,19 +63,19 @@ func TestSessionSuccessionRejectsFIFOPipeAndSwapRace(t *testing.T) {
 		}
 		return f, err
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("accepted closed fd inside openRegularConfig")
 	}
 	unixConfigOpen = func(string, int, os.FileMode) (*os.File, error) {
 		return os.Open(dir)
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("accepted directory fd inside openRegularConfig")
 	}
 	unixConfigOpen = func(string, int, os.FileMode) (*os.File, error) {
 		return nil, os.ErrPermission
 	}
-	if e.SuccessionEnabled() {
+	if reloadSuccession(e) {
 		t.Fatal("accepted open error inside openRegularConfig")
 	}
 }

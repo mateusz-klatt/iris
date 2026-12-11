@@ -106,7 +106,7 @@ func TestGrokSessionStartWritesThePidFileAndASubagentDoesNotReplaceIt(t *testing
 
 	// A nested SessionStart is not how Grok reports a subagent today. The file still belongs
 	// to the top-level session when a parent id is present.
-	r := Runner{Getenv: env, Ancestor: anc}
+	r := Runner{Getenv: env, Ancestor: anc}.withHubProfile()
 	r.recordGrokSession(Event{Client: ClientGrok, Kind: KindSessionStart, SessionID: child, ParentSessionID: grokSession})
 	if got, _ := os.ReadFile(file); strings.TrimSpace(string(got)) != grokSession {
 		t.Fatalf("nested start replaced the session: %q", got)

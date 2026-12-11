@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,32 +91,107 @@ func TestInvalidClientHostIDCannotFallBack(t *testing.T) {
 	}
 }
 
-func TestConfigWriteAndUpdatePreserveHostID(t *testing.T) {
+func TestConfigUpdatePreservesHostID(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "client.json")
 	e := EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}
 	first := FileConfig{Hub: "https://old.example", HostID: "Pinned-İ"}
-	if err := WriteConfig(path, first); err != nil {
+	if err := UpdateConfig(path, first); err != nil {
 		t.Fatal(err)
 	}
-	// Both writing entry points preserve a saved host when the caller edits
-	// only the URL or token path.
-	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
-		if err := write(path, FileConfig{Hub: "https://new.example", TokenFile: "client.token"}); err != nil {
-			t.Fatal(err)
-		}
-		profile := e.Load()
-		if host, err := profile.EffectiveHost(nil); err != nil || host != first.HostID || profile.HubURL() != "https://new.example" {
-			t.Fatalf("host ID changed while editing the connection: %q, %v", host, err)
-		}
+	// An update preserves a saved host when the caller edits only the URL or token path.
+	if err := UpdateConfig(path, FileConfig{Hub: "https://new.example", TokenFile: "client.token"}); err != nil {
+		t.Fatal(err)
 	}
-	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
-		if err := write(path, FileConfig{Hub: "https://new.example", HostID: "bad host"}); !errors.Is(err, ErrInvalidHostID) {
-			t.Fatalf("invalid host ID on write: %v", err)
-		}
+	profile := e.Load()
+	if host, err := profile.EffectiveHost(nil); err != nil || host != first.HostID || profile.HubURL() != "https://new.example" {
+		t.Fatalf("host ID changed while editing the connection: %q, %v", host, err)
+	}
+	if err := UpdateConfig(path, FileConfig{Hub: "https://new.example", HostID: "bad host"}); !errors.Is(err, ErrInvalidHostID) {
+		t.Fatalf("invalid host ID on write: %v", err)
 	}
 	if host, _ := e.Load().EffectiveHost(nil); host != first.HostID {
 		t.Fatal("an invalid change modified the saved identity")
+	}
+}
+
+func TestConfigUpdateRechecksThePreviewedHostIDOnCASRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = `{"hub_url":"https://old.example","host_id":"changed","future":true}`
+	original := afterConfigCompare
+	t.Cleanup(func() { afterConfigCompare = original })
+	afterConfigCompare = func(p string) {
+		atomicSwapFile(t, p, replacement)
+	}
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	previewed := "previewed"
+	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
+	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, preview)
+	var changed *HostIDChangedError
+	if !errors.As(err, &changed) || changed.Current != "changed" ||
+		err.Error() != "saved host_id changed while setup was waiting for confirmation" {
+		t.Fatalf("update returned %v, want the replacement ID to confirm", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
+		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+	}
+}
+
+// The connection settings are compared on every CAS attempt, so a token path changed between
+// the first read and the rename is not overwritten either, though host_id stayed the same.
+func TestConfigUpdateRechecksThePreviewedConnectionOnCASRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = `{"hub_url":"https://old.example","host_id":"previewed","token_file":"other.token"}`
+	original := afterConfigCompare
+	t.Cleanup(func() { afterConfigCompare = original })
+	afterConfigCompare = func(p string) {
+		atomicSwapFile(t, p, replacement)
+	}
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	previewed := "previewed"
+	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
+	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://old.example", TokenFile: env.DefaultTokenFile, HostID: "proposed"}, preview)
+	if !errors.Is(err, ErrConnectionChanged) {
+		t.Fatalf("update returned %v, want ErrConnectionChanged", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
+		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+	}
+}
+
+func TestConfigUpdateKeepsPreservedSettingsWithinTheReadLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	const prefix = `{"hub_url":"https://old.example","token_file":"hub.token","host_id":"old","padding":"`
+	const suffix = `"}`
+	padding := strings.Repeat("x", maxConfigBytes-len(prefix)-len(suffix)-1)
+	if err := os.WriteFile(path, []byte(prefix+padding+suffix), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	update := FileConfig{Hub: "https://new.example", TokenFile: "hub.token", HostID: "new"}
+	if err := UpdateConfig(path, update); err != nil {
+		t.Fatal(err)
+	}
+	profile := (EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}).Load()
+	if host, err := profile.EffectiveHost(nil); err != nil || host != "new" {
+		t.Fatalf("updated profile could not be loaded: host=%q, %v", host, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte(padding)) {
+		t.Fatalf("update dropped padding or left an unreadable file: %v", err)
+	}
+	update.HostID = "longer"
+	if err := UpdateConfig(path, update); !errors.Is(err, errConfigTooLarge) {
+		t.Fatalf("update returned %v, want the size limit error", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, raw) {
+		t.Fatalf("oversized update changed the profile: %v", err)
 	}
 }
 
@@ -125,13 +201,13 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 		replacement string
 		wantErr     error
 	}{
-		{"valid concurrent change", `{"hub_url":"https://old.example","host_id":"New-Μ"}`, nil},
+		{"valid concurrent change", `{"hub_url":"https://old.example","host_id":"New-Μ","future":true}`, nil},
 		{"invalid concurrent change", `{"hub_url":"https://old.example","host_id":null}`, ErrInvalidHostID},
 		{"unreadable concurrent change", `{"host_id":`, errConfigUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "client.json")
-			if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
+			if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
 				t.Fatal(err)
 			}
 			original := afterConfigCompare
@@ -157,8 +233,9 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 				}
 				return
 			}
-			if !bytes.Contains(raw, []byte(`"host_id": "New-Μ"`)) || !bytes.Contains(raw, []byte("https://changed.example")) {
-				t.Fatal("update did not merge against the newer host ID")
+			if !bytes.Contains(raw, []byte(`"host_id": "New-Μ"`)) || !bytes.Contains(raw, []byte("https://changed.example")) ||
+				!bytes.Contains(raw, []byte(`"future": true`)) {
+				t.Fatalf("update did not merge against the newer configuration: %s", raw)
 			}
 		})
 	}
@@ -167,7 +244,7 @@ func TestConfigUpdatePreservesReplacedHostIDAndRefusesAnInvalidOne(t *testing.T)
 func TestConfigUpdatePreservesExistingSettingsWhenRenameFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client.json")
 	e := EnvConfig{DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token"), Getenv: func(string) string { return "" }}
-	if err := WriteConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
+	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "Old-Μ"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -223,5 +300,20 @@ func TestClientEffectiveHostFollowsItsProfile(t *testing.T) {
 	want, wantErr := os.Hostname()
 	if got, err := (*Client)(nil).EffectiveHost(nil); got != want || (err == nil) != (wantErr == nil) {
 		t.Fatalf("default host = %q, %v, want %q, %v", got, err, want, wantErr)
+	}
+}
+
+// A preview taken before client.json existed still matches while it is absent, so the first
+// interactive setup writes it.
+func TestConfigUpdateMatchesAPreviewOfAnAbsentConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	none := ""
+	preview := ConfigPreview{Env: env, HostID: &none, TokenFile: env.DefaultTokenFile, InheritedHub: DefaultHubURL}
+	if err := UpdateConfigIfPreviewed(path, FileConfig{Hub: DefaultHubURL, TokenFile: env.DefaultTokenFile, HostID: "desk"}, preview); err != nil {
+		t.Fatal(err)
+	}
+	if host, err := env.Load().EffectiveHost(nil); err != nil || host != "desk" {
+		t.Fatalf("saved host %q (%v), want desk", host, err)
 	}
 }

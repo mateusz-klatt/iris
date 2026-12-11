@@ -720,17 +720,14 @@ func (r Runner) antigravityTokenPath() string {
 	return token
 }
 
-// tokenPath is this run's token path. A run with a hub profile reads it from that one snapshot,
-// so every file beside the token follows the same client.json read as the hub requests do.
-// Without a profile, it resolves the path from the environment.
+// tokenPath is this run's token path, read from the run's one profile snapshot, so every file
+// beside the token follows the same client.json read as the hub requests do. A run without an
+// environment has no profile and no token path.
 func (r Runner) tokenPath() (string, error) {
-	if r.profile != nil {
-		return r.profile.TokenPath()
-	}
-	if r.Getenv == nil {
+	if r.profile == nil {
 		return "", nil
 	}
-	return (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath()
+	return r.profile.TokenPath()
 }
 
 func (r Runner) antigravityConfigMatchesPinned(configDir string) bool {

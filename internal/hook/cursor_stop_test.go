@@ -317,7 +317,7 @@ func TestCursorStopStaysQuietWhenWakeIsOffOrTheHubFails(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if (Runner{Getenv: failureEnv(t)}).cursorFollow(ctx, Event{Client: ClientCursor, SessionID: "s"}, *now, 0) {
+	if (Runner{Getenv: failureEnv(t)}).withHubProfile().cursorFollow(ctx, Event{Client: ClientCursor, SessionID: "s"}, *now, 0) {
 		t.Fatal("a cancelled hook followed up")
 	}
 	if (Runner{}).cursorWakeEnabled() != cursorWakeOn(os.Getenv) {
@@ -332,7 +332,7 @@ func TestCursorStopStaysQuietWhenWakeIsOffOrTheHubFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if (Runner{Getenv: locked, logAfter: never}).cursorFollow(context.Background(), Event{Client: ClientCursor, SessionID: "s"}, pending, 0) {
+	if (Runner{Getenv: locked, logAfter: never}).withHubProfile().cursorFollow(context.Background(), Event{Client: ClientCursor, SessionID: "s"}, pending, 0) {
 		release()
 		t.Fatal("a held sessions lock still followed up")
 	}
