@@ -2149,6 +2149,8 @@ On `modernc.org/sqlite`, with real concurrency:
   terms in Go, with a copy of SQLite's unicode61 tokenizer that a test checks against SQLite for
   every character. A word that occurs only in hidden mail reads the pages a word that occurs
   nowhere reads (issue #665). The work still grows with the caller's own mail.
+- `GET /v1/status` gives counts and the database size to the owner only. A host token gets the
+  version, stream id and boot epoch, not a figure that another account's send changes.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

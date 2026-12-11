@@ -57,8 +57,13 @@ func TestMachineHTTPAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		status := machineHTTPTestRequest(t, h, token, http.MethodGet, "/v1/status", nil, http.StatusOK)
-		if status["counts"] == nil || status["stream"] == nil {
-			t.Fatalf("authenticated status lost its details: %v", status)
+		// A host token learns the hub's identity, not how much mail others have sent.
+		if status["stream"] == nil || status["version"] == nil || status["counts"] != nil || status["database_bytes"] != nil {
+			t.Fatalf("host status: %v", status)
+		}
+		owner := machineHTTPTestRequest(t, h, "local-owner", http.MethodGet, "/v1/status", nil, http.StatusOK)
+		if owner["stream"] != status["stream"] || owner["counts"] == nil || owner["database_bytes"] == nil {
+			t.Fatalf("owner status: %v", owner)
 		}
 
 		call := h.call
