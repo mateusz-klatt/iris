@@ -1109,23 +1109,33 @@ func TestConsoleListsAndRevokesAPersonsAssistants(t *testing.T) {
 		t.Fatal(grants)
 	}
 	id := `{"id":"` + grants[0].(map[string]any)["id"].(string) + `"}`
-	for want, code := range map[int]int{
-		http.StatusUnauthorized: revoke(id, header, nil),
-		http.StatusForbidden:    revoke(id, http.Header{"Origin": {connectorOrigin}}, b.cookie),
-		http.StatusBadRequest:   revoke(`{"id":1}`, header, b.cookie),
-		http.StatusNotFound:     revoke(`{"id":"cg_unknown"}`, header, b.cookie),
+	for _, c := range []struct{ code, want int }{
+		{revoke(id, header, nil), http.StatusUnauthorized},
+		{revoke(id, http.Header{"Origin": {connectorOrigin}}, b.cookie), http.StatusForbidden},
+		{revoke(`{"id":1}`, header, b.cookie), http.StatusBadRequest},
+		{revoke(`{"id":"cg_unknown"}`, header, b.cookie), http.StatusNotFound},
 	} {
-		if code != want {
-			t.Errorf("revoke answered %d, want %d", code, want)
+		if c.code != c.want {
+			t.Errorf("revoke answered %d, want %d", c.code, c.want)
 		}
+	}
+	// Another site with the person's cookie and token is refused too.
+	if code := revoke(id, http.Header{"Origin": {"https://elsewhere.example"}, "X-Iris-Csrf": {b.csrf}}, b.cookie); code == http.StatusOK || len(list()) != 1 {
+		t.Error("another origin revoked a grant", code)
 	}
 	if w := connectorCall(h, "GET", "/v1/ui/connector/grants", "", nil); w.Code != http.StatusUnauthorized {
 		t.Error("a visitor listed grants", w.Code)
 	}
 	// Removing --connectors leaves grants valid, so a person can still end one.
 	h.connectors = false
+	if len(list()) != 1 {
+		t.Fatal("the list hid a grant while connectors are off")
+	}
 	if code := revoke(id, header, b.cookie); code != http.StatusOK || len(list()) != 0 {
 		t.Fatal("the grant was not revoked", code)
+	}
+	if h.store.ConnectorTokenCandidate(access, connectorIssuer) != "" {
+		t.Fatal("the access index still admits the revoked token")
 	}
 	h.connectors = true
 	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(access)); w.Code != http.StatusUnauthorized {

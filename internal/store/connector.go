@@ -1233,6 +1233,10 @@ func (s *Store) RevokeConnectorGrant(ctx context.Context, p Principal, grantID s
 		if err := t.row("SELECT account_id FROM ConnectorGrant WHERE id=?", grantID).Scan(&account); err != nil {
 			return missing(err, "unknown connector grant")
 		}
+		// A revocation persists the connector clock like every connector write.
+		if _, err := t.persistConnectorClock(); err != nil {
+			return err
+		}
 		if err := t.revokeConnectorGrants("id=?", grantID); err != nil {
 			return err
 		}
@@ -1251,6 +1255,9 @@ func (s *Store) RevokeOwnConnectorGrant(ctx context.Context, p Principal, grantI
 		var known bool
 		if err = t.row("SELECT 1 FROM ConnectorGrant WHERE id=? AND account_id=?", grantID, account.ID).Scan(&known); err != nil {
 			return missing(err, "unknown connector grant")
+		}
+		if _, err = t.persistConnectorClock(); err != nil {
+			return err
 		}
 		return t.revokeConnectorGrantAudited(grantID, account.ID, "connector_revoke")
 	})

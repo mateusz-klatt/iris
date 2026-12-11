@@ -2009,8 +2009,13 @@ func TestAPersonListsAndRevokesOnlyTheirOwnConnections(t *testing.T) {
 	_, err = f.s.OwnConnectorGrants(t.Context(), connector)
 	consoleError(t, err, "unauthorized")
 	consoleError(t, f.s.RevokeOwnConnectorGrant(t.Context(), connector, grants[0].ID), "unauthorized")
+	f.clock.advance(time.Minute)
 	if err := f.s.RevokeOwnConnectorGrant(t.Context(), f.person, grants[0].ID); err != nil {
 		t.Fatal(err)
+	}
+	// Like every connector write, it persists the clock a restart resumes from.
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRequestExpiry WHERE floor_ms>=?", f.clock.Now().UnixMilli()) != 1 {
+		t.Fatal("the revocation did not persist the connector clock")
 	}
 	f.revoked(t, mine)
 	if _, err := f.s.AuthenticateConnectorToken(t.Context(), theirs.AccessToken, connectorTestResource); err != nil {
@@ -2019,7 +2024,7 @@ func TestAPersonListsAndRevokesOnlyTheirOwnConnections(t *testing.T) {
 	if grants, err := f.s.OwnConnectorGrants(t.Context(), f.person); err != nil || len(grants) != 0 {
 		t.Fatal(grants, err)
 	}
-	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_revoke'") != 1 {
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_revoke' AND actor_account_id=?1 AND target_account_id=?1", f.account.ID) != 1 {
 		t.Fatal("the revocation is not in the audit trail")
 	}
 }
