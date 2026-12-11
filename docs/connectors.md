@@ -151,6 +151,8 @@ assistant you sent it through.
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes. A grant can refresh immediately the first time and
   once every five minutes after that. Follow `Retry-After` if the hub returns `429`.
+- A connection made without `offline_access` stops after 15 minutes. You can tell from the
+  consent page: it doesn't say that the assistant can stay connected.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
 - Revoke a connection with `iris connector client remove` or by disabling the account. Removing
@@ -161,13 +163,11 @@ assistant you sent it through.
   grants that can survive production startup before it cleans up the rehearsal.
 - Iris cannot see or limit what the assistant does with what it reads.
 
-## Not yet verified
+## Seen in production
 
-These steps follow the assistants' published documentation and the OAuth and MCP standards. They
-have been tested against the hub's own HTTP handler, not yet end to end against claude.ai,
-ChatGPT or Gemini. In particular, the menu names above, the ChatGPT callback URL, whether ChatGPT
-accepts a pre-registered client without dynamic registration, whether Gemini sends the required
-`resource` when it redeems the code, which `Origin` each one sends, if any, how Gemini sends its
-secret, which metadata path each one fetches first, and whether ChatGPT honours the tools'
-`securitySchemes` and the `insufficient_scope` challenge are unconfirmed until the UAT after this
-release is deployed.
+- **Claude, ChatGPT and Gemini** connect with a client registered beforehand, and read.
+- **Scopes:** ChatGPT asks for those in the tools' `securitySchemes` and in an
+  `insufficient_scope` challenge. Gemini keeps the ones from when its app was created, so
+  after the hub allows a new one, delete the app and add it again with a new client.
+- **A new tool** needs only a refresh of the tools in the assistant. A new permission needs a
+  new consent.

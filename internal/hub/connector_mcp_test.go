@@ -125,6 +125,10 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 
 	// initialize names the server and tells the model what the data is and what it cannot do.
 	initialized := mcpResult(t, h, "/mcp", access, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-ai", "version": "1"}})
+	icons, _ := initialized["serverInfo"].(map[string]any)["icons"].([]any)
+	if len(icons) != 1 || icons[0].(map[string]any)["src"] != connectorOrigin+"/iris-icon.png" {
+		t.Fatal("icons", icons)
+	}
 	instructions, _ := initialized["instructions"].(string)
 	if initialized["serverInfo"].(map[string]any)["name"] != "iris" || !strings.Contains(instructions, untrusted.Instruction) || !strings.Contains(instructions, "read-only") || !strings.Contains(instructions, "acts as the person") {
 		t.Fatal("initialize", initialized)
@@ -134,7 +138,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	}
 
 	// tools/list carries the scheme in _meta and at the top level.
-	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read"}}}
+	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read", "offline_access"}}}
 	tools := mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})["tools"].([]any)
 	var names []string
 	for _, item := range tools {
