@@ -34,9 +34,42 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A remote hub therefore means TLS or an SSH tunnel. The database
-stays on a local disk of the hub, never a network or `drvfs` mount, because WAL does not work
-across those.
+address without a certificate. A listen address is a host and a port. The host is empty, a hostname, an IPv4 address or a
+bracketed IPv4 or IPv6 address. The port is decimal, empty, which like 0 asks for a free
+port, or a service name such as `http-alt` (ASCII letters in either case, digits and
+hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
+address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
+
+Hub URL validation refuses userinfo before saving the configuration or sending a request. The
+unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
+before sending a request.
+
+What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
+the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
+doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+transport, before the client interprets `Location` as a URL, and reports a fixed redirect
+error. An error status is shown as its number and Go's own phrase for it, never the received
+reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
+header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
+fixed text, because the HTTP client's own error quotes the request URL and the malformed
+line, and a `Location` in that line can carry credentials. net/http also logs, quoted, bytes a peer sends when no request
+is waiting for them. Hub clients keep no connection alive, which leaves only the moment
+before a fresh connection's first request is registered, and the `iris` process replaces
+that log line with fixed text. The filter matches Go's wording of the message, so a Go
+release that rewords it would pass it through.
+
+The guarantee does not cover free-form text inside a response body: a hub error message, or
+a status field that healthcheck prints. Some client diagnostics pass that text through a
+best-effort filter for URLs with credentials; MCP tool results do not. Closing that gap is
+tracked in #616. Iris does not control records kept by a proxy, the hub, or the operating
+system, or what Go itself writes outside these paths.
+
+On Windows, `iris service status` probes the saved listen address for readiness only when it
+has a host and a non-zero decimal port; for any other value, a named port included, status
+shows a fixed note instead. The probe's client stops at the first response through
+`CheckRedirect`, keeps no connection alive, uses only the status code, and discards any
+request error unread. The database stays on a local disk of the hub, because WAL does not work across
+network or `drvfs` mounts.
 
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
 per-session `iris mcp` and `iris watch` processes.
@@ -1485,7 +1518,24 @@ Start is a no-op if the hub responds, and the database OS lock still guards agai
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,
-and 1 when the state cannot be read.
+and 1 when the state cannot be read. A listen address has a hostname, an IPv4 address, a
+bracketed IPv4 or IPv6 address, or an empty host for a wildcard bind. Hostname labels can contain ASCII
+letters, digits, underscores and hyphens, so container service names such as `iris_hub` work.
+An optional IPv6 zone can also contain dots. The port is decimal from 0 to 65535, with 0 or
+an empty port requesting an ephemeral port, or a service name of ASCII letters in either case, digits and
+hyphens with at least one letter. `iris serve`, local `iris setup`, and `iris service install`
+and `start` refuse invalid addresses with fixed text. The Windows readiness probe also requires
+an address that passes this check, has a nonempty host and a non-zero decimal port. Older Run
+commands, plists and units can still hold an invalid address with credentials. Status shows a
+fixed registration line on Windows and the `systemctl is-active` result on Linux. On macOS it
+reads only the `key = value` lines at the top of the `launchctl print` block, up to the first
+nested block. Later lines may come from a legacy multiline argument, which can close the
+arguments block and imitate fields, so they are not used, even where launchd prints pid, runs
+and the last exit code there. A key that appears twice is omitted. The running check uses that
+state, and the summary renders a recognized state, or the fixed `state = other`, and parsed
+integers for pid, runs and last exit code when they appear in those lines. Reinstalling
+replaces saved service definitions. The operating system's own tools can still show their contents
+until then.
 
 Writes are idempotent, backed up and validated before saving, which matters because Kimi drops
 its entire hooks section over one bad key (measured).

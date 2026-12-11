@@ -3,7 +3,6 @@ package doctor
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,22 +15,28 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
-// trapHub is a server that fails the test if any request reaches it, and a
-// client that delivers every dial to that server. A refused URL must not
-// arrive here even though the client would otherwise carry it.
+// trapHub fails the test if the doctor makes any request. A dialer that sends
+// TLS to a plaintext server never sees an https attempt, so this transport
+// rejects the call itself.
+type trapTransport struct{ t *testing.T }
+
+func (tr trapTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.t.Error("doctor contacted the hub")
+	return nil, errors.New("doctor contacted the hub")
+}
+
 func trapHub(t *testing.T) *http.Client {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("doctor contacted %s %s", r.Method, r.URL.Path)
-	}))
-	t.Cleanup(srv.Close)
-	return &http.Client{Transport: &http.Transport{
-		Proxy: func(*http.Request) (*url.URL, error) { return nil, nil },
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, network, srv.Listener.Addr().String())
-		},
-	}}
+	return &http.Client{Transport: trapTransport{t: t}}
+}
+
+func secretLeaked(text string) bool {
+	for _, frag := range []string{"s3cret", "user:", "us%zz", "p@ss", "w0rd", "zzer"} {
+		if strings.Contains(text, frag) {
+			return true
+		}
+	}
+	return false
 }
 
 func runDoctor(t *testing.T, hubURL, dir string, hc *http.Client, getenv func(string) string) Result {
@@ -80,6 +85,19 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 		{name: "localhost is not literal loopback", hubURL: "http://localhost:9", source: "command line"},
 		{name: "unsupported scheme", hubURL: "ftp://hub.example", source: "command line"},
 		{name: "https without a host", hubURL: "https://", source: "command line"},
+		{name: "command line credentials", hubURL: "https://user:s3cret@hub.example/", source: "command line"},
+		{name: "unparseable userinfo", hubURL: "https://us%zzer:p@ss w0rd@hub.example/", source: "command line"},
+		{name: "opaque userinfo", hubURL: "https:u:s3cret@host", source: "command line"},
+		{
+			name:   "environment credentials",
+			source: "environment (IRIS_HUB_URL)",
+			getenv: func(key string) string {
+				if key == "IRIS_HUB_URL" {
+					return "https://user:s3cret@hub.example/"
+				}
+				return ""
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := tc.hubURL
@@ -94,13 +112,55 @@ func TestDoctorRefusedHubURLSendsNoRequest(t *testing.T) {
 			if res.HubUp || res.TokenOK || res.ExitCode() != 1 || res.HubSource != tc.source || res.HubDetail != want.Error() {
 				t.Fatalf("source=%s detail=%s up=%v token=%v exit=%d", res.HubSource, res.HubDetail, res.HubUp, res.TokenOK, res.ExitCode())
 			}
-			if !strings.Contains(res.Format(), "hub: unreachable ("+want.Error()+")") {
-				t.Fatal(res.Format())
+			text := res.Format()
+			if !strings.Contains(text, "hub: unreachable ("+want.Error()+")") {
+				t.Fatal("report omitted the refusal")
+			}
+			if secretLeaked(text) || secretLeaked(res.HubDetail) {
+				t.Fatal("the report echoed hub credentials")
+			}
+			if (strings.Contains(raw, "us%zz") || strings.Contains(raw, "https:u:")) && !strings.Contains(text, "(hub URL not shown)") {
+				t.Fatal("an unparseable hub url was shown")
 			}
 			if res.Stored || res.StoreError != "" {
 				t.Fatalf("stored=%v %s", res.Stored, res.StoreError)
 			}
 		})
+	}
+}
+
+// A hub URL stored in client.json is reported without its credentials and is not requested.
+func TestDoctorFileHubURLWithCredentialsIsNotPrintedOrSent(t *testing.T) {
+	layout := emptyLayout(t)
+	token := filepath.Join(layout.Home, "hub.token")
+	layout.Getenv = func(key string) string {
+		if key == "IRIS_TOKEN_FILE" {
+			return token
+		}
+		return ""
+	}
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(layout.Home, "client.json")
+	original := []byte(`{"hub_url":"https://user:s3cret@hub.example/"}`)
+	if err := os.WriteFile(configPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), Options{Layout: layout, Dir: gitRepoFolding(t, "false"), HTTP: trapHub(t), Host: "this-host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := res.Format()
+	if res.HubSource != "file ("+configPath+")" || res.HubUp || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || strings.Contains(res.HubDetail, "s3cret") || strings.Contains(res.HubDetail, "user:") {
+		t.Fatal("a configured hub url was sent or echoed")
+	}
+	if !strings.Contains(text, "https://hub.example/") || !strings.Contains(text, "must not contain credentials") {
+		t.Fatal("the report omitted the host or the refusal")
+	}
+	stored, err := os.ReadFile(configPath)
+	if err != nil || string(stored) != string(original) {
+		t.Fatal("doctor rewrote client.json")
 	}
 }
 
@@ -352,4 +412,48 @@ func TestBearerRequestsRefuseAnUnvalidatedURL(t *testing.T) {
 			t.Fatalf("hit=%v status=%d", hit, res.StatusCode)
 		}
 	})
+}
+
+// A credential-bearing Location, and a malformed one, stay out of the error
+// doctor prints, and the redirect target is not requested.
+func TestHubRequestRedirectOmitsTheLocation(t *testing.T) {
+	var reached int
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
+	defer target.Close()
+	cred, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.User = url.UserPassword("user", "s3cret")
+	malformed := "/%zz"
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loc := cred.String()
+		if r.URL.Path == "/bad" {
+			loc = malformed
+		}
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer hub.Close()
+	for _, path := range []string{"/cred", "/bad"} {
+		reached = 0
+		_, err := hubRequest(context.Background(), http.MethodGet, hub.URL+path, "secret", nil, hub.Client())
+		if err == nil {
+			t.Fatalf("%s followed or succeeded", path)
+		}
+		text := err.Error() + Result{StoreError: err.Error()}.Format()
+		if secretLeaked(text) || reached != 0 {
+			t.Fatalf("%s hits %d: %s", path, reached, text)
+		}
+		if path == "/cred" && !errors.Is(err, hubclient.ErrRedirect) {
+			t.Fatal(err)
+		}
+		if err.Error() != hubclient.ErrRedirect.Error() || strings.Contains(err.Error(), "%zz") {
+			t.Fatal(err)
+		}
+	}
+	rendered := Result{StoreError: "see https://u:s3cret@x/"}.Format()
+	if secretLeaked(rendered) || !strings.Contains(rendered, "https://x/") {
+		t.Fatal(rendered)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/webui"
 )
@@ -35,6 +37,8 @@ var serveContext = func() (context.Context, context.CancelFunc) {
 }
 
 func main() {
+	// Before any command runs, so every hub request and the Windows probe are covered.
+	log.SetOutput(hubclient.IdleLogFilter{W: log.Writer()})
 	exitProcess(dispatch(os.Args[1:]))
 }
 

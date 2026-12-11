@@ -421,8 +421,13 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
 		return &hubclient.Error{Code: "unauthorized", Message: "the hub rejected the watch stream's token"}
 	}
+	if err != nil && resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+		return &hubclient.StatusError{Path: "/v1/watch", Code: resp.StatusCode, Status: hubclient.StatusLine(resp.StatusCode)}
+	}
+	// A redirect is refused with no response. The dial error quotes the URL and any
+	// malformed header line, so RequestError shows fixed text instead.
 	if err != nil {
-		return err
+		return hubclient.RequestError(err)
 	}
 	r.opened = r.now()
 	defer func() { _ = conn.CloseNow() }()

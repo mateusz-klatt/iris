@@ -19,6 +19,9 @@ type background interface {
 	Start(context.Context) error
 	Stop(context.Context) error
 	Responds(context.Context) bool
+	// ReadinessNote is empty when a probe may run. Otherwise it is fixed text,
+	// with no address in it, and status adds it after the registration summary.
+	ReadinessNote() string
 }
 
 // retired is autostart registered by an earlier release.
@@ -70,8 +73,21 @@ func (m autostartManager) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	return Status{Installed: value != "", Active: m.process.Responds(ctx), Detail: value}, nil
+	// The saved command can carry an --listen value with credentials, written by a
+	// release that did not check it. Status prints fixed text, never that command.
+	var lines []string
+	if value != "" {
+		lines = append(lines, registeredDetail)
+	}
+	if note := m.process.ReadinessNote(); note != "" {
+		lines = append(lines, note)
+	}
+	return Status{Installed: value != "", Active: m.process.Responds(ctx), Detail: strings.Join(lines, "\n")}, nil
 }
+
+// registeredDetail is all status says about the registration. The command itself
+// is not shown; regedit shows it to a user who needs it.
+const registeredDetail = `registered: HKCU\Software\Microsoft\Windows\CurrentVersion\Run, value Iris (command not shown)`
 
 // scheduledTask is the logon task from before ADR 001. Upgrading leaves it behind, and
 // it would keep starting a hub after uninstall. schtasks prints localized text, so only

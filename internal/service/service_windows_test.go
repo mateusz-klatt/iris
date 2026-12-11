@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,14 +68,14 @@ func TestDetachedHubHelper(t *testing.T) {
 }
 
 // helperHub describes a real detached child of this test binary.
-func helperHub(t *testing.T, dir, stem, url string) detachedHub {
+func helperHub(t *testing.T, dir, stem, addr string) detachedHub {
 	t.Helper()
 	t.Setenv("IRIS_SERVICE_TEST_CHILD", "1")
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return detachedHub{argv: []string{bin, "-test.run=^TestDetachedHubHelper$"}, dir: dir, stem: stem, url: url}
+	return detachedHub{argv: []string{bin, "-test.run=^TestDetachedHubHelper$"}, dir: dir, stem: stem, addr: addr}
 }
 
 // helperProcess runs the child directly and never leaves it behind.
@@ -181,7 +183,7 @@ func TestHostUsesTheGivenDatabaseAndAddress(t *testing.T) {
 		t.Fatalf("%s\nwant %s", m.command, want)
 	}
 	hub := m.process.(detachedHub)
-	if hub.dir != `C:\Data Dir` || hub.stem != "other.db.hub" || hub.url != "http://127.0.0.1:9/v1/status" {
+	if hub.dir != `C:\Data Dir` || hub.stem != "other.db.hub" || hub.addr != "127.0.0.1:9" {
 		t.Fatalf("%+v", hub)
 	}
 	if _, ok := m.legacy.(scheduledTask); !ok {
@@ -192,7 +194,7 @@ func TestHostUsesTheGivenDatabaseAndAddress(t *testing.T) {
 func TestHostDefaultsKeepTheOriginalFileNames(t *testing.T) {
 	m := Host("", "", []string{"iris", "serve", "--db"}).(autostartManager)
 	hub := m.process.(detachedHub)
-	if hub.stem != "hub" || !strings.HasSuffix(hub.url, "/v1/status") {
+	if hub.stem != "hub" || hub.addr != "127.0.0.1:7878" {
 		t.Fatalf("%+v", hub)
 	}
 	if hubStem(filepath.Join("dir", "hub")) == "hub" {
@@ -202,8 +204,8 @@ func TestHostDefaultsKeepTheOriginalFileNames(t *testing.T) {
 
 func TestTwoHubsInOneDirectoryKeepSeparateIdentities(t *testing.T) {
 	dir := t.TempDir()
-	first := helperHub(t, dir, hubStem("first.db"), "http://127.0.0.1:1/v1/status")
-	second := helperHub(t, dir, hubStem("second.db"), "http://127.0.0.1:1/v1/status")
+	first := helperHub(t, dir, hubStem("first.db"), "127.0.0.1:1")
+	second := helperHub(t, dir, hubStem("second.db"), "127.0.0.1:1")
 	ctx := context.Background()
 	for _, p := range []detachedHub{first, second} {
 		if err := p.Start(ctx); err != nil {
@@ -228,7 +230,7 @@ func TestRealAutostartLifecycle(t *testing.T) {
 	addr := freeAddress(t)
 	t.Setenv("IRIS_SERVICE_TEST_ADDR", addr)
 	dir := t.TempDir()
-	hub := helperHub(t, dir, "hub", "http://"+addr+"/v1/status")
+	hub := helperHub(t, dir, "hub", addr)
 	task := &recordingRunner{}
 	m := autostartManager{value: registryValue{testKey(t), "Iris"}, command: "iris service start", process: hub, legacy: scheduledTask{task}}
 	ctx := context.Background()
@@ -237,7 +239,7 @@ func TestRealAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail != "iris service start" {
+	if err != nil || !st.Installed || !st.Active || st.Detail != registeredDetail {
 		t.Fatalf("%+v %v", st, err)
 	}
 	raw, err := os.ReadFile(hub.path(".pid"))
@@ -267,25 +269,163 @@ func TestResponds(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
 	defer srv.Close()
 	ctx := context.Background()
-	if !(detachedHub{url: srv.URL}).Responds(ctx) {
+	if !(detachedHub{addr: srv.Listener.Addr().String()}).Responds(ctx) {
 		t.Fatal("healthy hub")
 	}
 	code = http.StatusInternalServerError
-	if (detachedHub{url: srv.URL}).Responds(ctx) {
+	if (detachedHub{addr: srv.Listener.Addr().String()}).Responds(ctx) {
 		t.Fatal("a failing hub counted as up")
 	}
-	if (detachedHub{url: "http://%zz"}).Responds(ctx) {
-		t.Fatal("unparseable address")
+	if (detachedHub{}).Responds(ctx) {
+		t.Fatal("no address counted as up")
 	}
-	if (detachedHub{url: "http://127.0.0.1:1/"}).Responds(ctx) {
+	if (detachedHub{addr: "127.0.0.1:1"}).Responds(ctx) {
 		t.Fatal("closed port")
+	}
+}
+
+// countingTrip records every request. An invalid listen must leave calls at zero.
+type countingTrip struct {
+	calls int
+	fn    func(*http.Request) (*http.Response, error)
+}
+
+func (c *countingTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.calls++
+	return c.fn(r)
+}
+
+func useProbeTransport(t *testing.T, rt http.RoundTripper) {
+	t.Helper()
+	prev := probeTransport
+	probeTransport = rt
+	t.Cleanup(func() { probeTransport = prev })
+}
+
+// The probe keeps no connection alive, so Go has no idle connection to read in
+// the background and log from.
+func TestTheProbeKeepsNoConnectionAlive(t *testing.T) {
+	if tr, ok := readinessClient().Transport.(*http.Transport); !ok || !tr.DisableKeepAlives {
+		t.Fatalf("%+v", readinessClient().Transport)
+	}
+}
+
+func TestInvalidListenIsNotProbed(t *testing.T) {
+	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
+		t.Errorf("probed %s", r.URL.Redacted())
+		return nil, errors.New("probed")
+	}}
+	useProbeTransport(t, trip)
+	db := filepath.Join(t.TempDir(), "hub.db")
+	// Probing requires a valid listen address with a host. Invalid saved values
+	// are neither sent nor included in the status.
+	for _, listen := range []string{
+		"user:s3cret@127.0.0.1:7878",
+		"https://user:s3cret@hub.example/",
+		"127.0.0.1:7878/s3cret",
+		"127.0.0.1:7878?s3cret",
+		"127.0.0.1:7878#s3cret",
+		"127.0.0.1",
+		":7878",
+		// An empty or zero port asks for a free one. The transport would send a
+		// request for an empty port to port 80, where any server could answer.
+		"127.0.0.1:",
+		"127.0.0.1:0",
+		"127.0.0.1:000",
+		"[::1]:",
+		"[127.0.0.1]:0",
+		// A service name binds, but the probe only asks a decimal port.
+		"127.0.0.1:http-alt",
+		"127.0.0.1:HTTP",
+		// A service name that starts with an out-of-range number.
+		"127.0.0.1:65536http",
+		"127.0.0.1:65536",
+		"127.0.0.1:7878%40user:s3cret",
+		"[s3cret]:7878",
+	} {
+		m := Host("", "", []string{`C:\iris.exe`, "serve", "--listen", listen, "--db", db}).(autostartManager)
+		hub := m.process.(detachedHub)
+		if hub.Responds(context.Background()) {
+			t.Fatal("invalid listen counted as up")
+		}
+		note := hub.ReadinessNote()
+		if note != readinessNotProbed || strings.Contains(note, "s3cret") || strings.Contains(note, "user:") {
+			t.Fatalf("note %q", note)
+		}
+		saved := &memoryValue{text: "iris service start"}
+		task := &memoryTask{}
+		managed := autostartManager{value: saved, command: saved.text, process: hub, legacy: task}
+		st, err := managed.Status(context.Background())
+		want := registeredDetail + "\n" + readinessNotProbed
+		if err != nil || st.Active || st.Detail != want || strings.Contains(st.Detail, "s3cret") {
+			t.Fatalf("%+v %v", st, err)
+		}
+		if err := managed.Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := managed.Uninstall(context.Background()); err != nil || saved.text != "" || task.removed != 1 {
+			t.Fatalf("uninstall %v value %q removed %d", err, saved.text, task.removed)
+		}
+	}
+	if trip.calls != 0 {
+		t.Fatalf("requests %d", trip.calls)
+	}
+}
+
+// A valid listen is probed at its host and port, at the status path and nothing
+// else. A bracketed IPv4 literal, which net.Listen accepts, loses its brackets,
+// and a port loses its leading zeros.
+func TestValidListenIsProbedAsSaved(t *testing.T) {
+	var got []string
+	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
+		got = append(got, r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}}
+	useProbeTransport(t, trip)
+	for _, tc := range []struct{ listen, addr string }{
+		{"127.0.0.1:7878", "127.0.0.1:7878"},
+		{"[::1]:7879", "[::1]:7879"},
+		{"[fe80::1%12]:7880", "[fe80::1%12]:7880"},
+		{"[127.0.0.1]:7881", "127.0.0.1:7881"},
+		{"127.0.0.1:07882", "127.0.0.1:7882"},
+	} {
+		hub := Host("", "", []string{`C:\iris.exe`, "serve", "--listen", tc.listen}).(autostartManager).process.(detachedHub)
+		if hub.addr != tc.addr || hub.ReadinessNote() != "" || !hub.Responds(context.Background()) {
+			t.Fatalf("%q: %+v", tc.listen, hub)
+		}
+	}
+	want := []string{"http://127.0.0.1:7878/v1/status", "http://[::1]:7879/v1/status", "http://[fe80::1%2512]:7880/v1/status", "http://127.0.0.1:7881/v1/status", "http://127.0.0.1:7882/v1/status"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestProbeDoesNotFollowARedirect(t *testing.T) {
+	trip := &countingTrip{fn: func(r *http.Request) (*http.Response, error) {
+		if r.URL.User != nil {
+			t.Error("request carried userinfo")
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {"http://user:s3cret@127.0.0.1:9/stolen"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    r,
+		}, nil
+	}}
+	useProbeTransport(t, trip)
+	hub := detachedHub{addr: "127.0.0.1:7878"}
+	if hub.ReadinessNote() != "" {
+		t.Fatal("valid listen was refused")
+	}
+	if hub.Responds(context.Background()) || trip.calls != 1 {
+		t.Fatalf("redirect followed or counted as ready, calls %d", trip.calls)
 	}
 }
 
 func TestStartLeavesARespondingHubAlone(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
-	p := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", url: srv.URL}
+	p := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", addr: srv.Listener.Addr().String()}
 	if err := p.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -335,22 +475,22 @@ func TestLockedReleasesTheFileAfterAnOperationFails(t *testing.T) {
 
 func TestStartReportsWhatStopsIt(t *testing.T) {
 	ctx := context.Background()
-	closed := "http://127.0.0.1:1/v1/status"
-	p := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", url: closed}
+	closed := "127.0.0.1:1"
+	p := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", addr: closed}
 	if err := p.Start(ctx); err == nil {
 		t.Fatal("started a missing binary")
 	}
 	if _, err := os.Stat(p.path(".pid")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recorded a process that never ran: %v", err)
 	}
-	unlogged := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", url: closed}
+	unlogged := detachedHub{argv: []string{"does-not-exist"}, dir: t.TempDir(), stem: "hub", addr: closed}
 	if err := os.Mkdir(unlogged.path(".log"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := unlogged.Start(ctx); err == nil || !strings.Contains(err.Error(), "hub.log") {
 		t.Fatalf("started without a log: %v", err)
 	}
-	corrupt := detachedHub{dir: t.TempDir(), stem: "hub", url: closed}
+	corrupt := detachedHub{dir: t.TempDir(), stem: "hub", addr: closed}
 	if err := os.WriteFile(corrupt.path(".pid"), []byte("not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +549,7 @@ func TestOpenRecordedRejectsWhatIsNotTheHub(t *testing.T) {
 }
 
 func TestStaleIdentityIsReplacedByANewHub(t *testing.T) {
-	p := helperHub(t, t.TempDir(), "hub", "http://127.0.0.1:1/v1/status")
+	p := helperHub(t, t.TempDir(), "hub", "127.0.0.1:1")
 	writePID(t, p, processIdentity{PID: 0xFFFFFFF0, Created: 1})
 	ctx := context.Background()
 	if err := p.Start(ctx); err != nil {
@@ -528,7 +668,7 @@ func TestDetachedHubIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := detachedHub{argv: []string{bin, "-test.run=^TestDetachedHubHelper$"}, dir: t.TempDir(), stem: "hub", url: "http://127.0.0.1:1/v1/status"}
+	p := detachedHub{argv: []string{bin, "-test.run=^TestDetachedHubHelper$"}, dir: t.TempDir(), stem: "hub", addr: "127.0.0.1:1"}
 	ctx := context.Background()
 	if err := p.Start(ctx); err != nil {
 		t.Fatal(err)
