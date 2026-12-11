@@ -1,6 +1,9 @@
 package store
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	connectorFleetLimit        = 100
@@ -86,6 +89,17 @@ const connectorLiveSQL = `e.state='active' AND ((e.recovery_deadline IS NOT NULL
 
 func (t *transaction) connectorLiveArgs() []any {
 	return []any{t.s.clock.Now().UnixMilli(), t.s.epoch, t.s.clock.Tick()}
+}
+
+// connectorFleetClaims lists up to limit of a repository's claims that are in force by their
+// stored deadlines. A hub stall the next expiry would credit can make it omit a claim that
+// expiry would keep. Only the fleet read may use it: every decision about a claim holds until
+// expiry revokes it.
+func (t *transaction) connectorFleetClaims(repo string, limit int) ([]map[string]any, error) {
+	live := t.connectorLiveArgs()
+	now := live[0] // one wall-clock sample decides both the holder and the claim
+	args := slices.Concat([]any{repo}, live, []any{now, limit})
+	return t.listClaims(repo, claimsSQL+" AND "+connectorLiveSQL+" AND (c.expires_ms IS NULL OR c.expires_ms>?) ORDER BY c.fence LIMIT ?", args...)
 }
 
 // connectorFleetAgentsSQL lists live agents first, then the most recently seen, then by name,

@@ -316,6 +316,88 @@ func TestConnectorFleetOmitsLapsedClaimsBeforeTheLimit(t *testing.T) {
 	verify("live-no-expiry-00")
 }
 
+// The fleet's filter is for showing claims. A connector's send runs expiry first, and the
+// waiters that wakes are decided by the claims expiry left in force, not by the fleet's filter.
+func TestConnectorSendWakesNoWaiterBeforeItsPathIsReleased(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, "iris.read iris.send", 0).AccessToken, connectorTestResource)
+	first, _ := session(t, f.s, 2)
+	second, _ := session(t, f.s, 3)
+	waiter, waiterOut := session(t, f.s, 4)
+	call(t, f.s, "claim", claimRequest(first, "first", "src/a.go", "exact"))
+	call(t, f.s, "claim", claimRequest(second, "second", "src/b.go", "exact"))
+	expectError(t, f.s, "claim", claimRequest(waiter, "w", "src", "prefix"), "conflict")
+	// The first claim lapses now and the second a millisecond later, which passes while
+	// the send's expiry is already under way.
+	now := f.clock.Now().UnixMilli()
+	for r, expires := range map[string]int64{first.ExecutionID: now, second.ExecutionID: now + 1} {
+		if _, err := f.s.db.Exec("UPDATE Claim SET expires_ms=? WHERE execution_id=?", expires, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracer := &sqlTracer{}
+	writer, err := openSQLite(registerTraceDriver(tracer), f.file, 1, "PRAGMA foreign_keys=ON")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.s.db = writer
+	wakes := 0
+	tracer.setQueryHook(func(q string) {
+		if strings.HasPrefix(q, "SELECT w.execution_id,e.agent_id") {
+			wakes++
+			f.clock.advance(time.Millisecond)
+		}
+	})
+	if _, err = f.s.CallAuthorized(t.Context(), p, "ui_messages", Request{
+		RepositoryID: f.repo, Key: "send", To: []string{waiterOut["agent"].(map[string]any)["id"].(string)}, Body: "hello",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tracer.setQueryHook(nil)
+	if wakes != 1 {
+		t.Fatalf("the send's expiry looked for waiters %d times, want once for the lapsed claim", wakes)
+	}
+	if woken(t, f.s, waiter) != 0 || waiting(t, f.s) != 1 {
+		t.Fatal("the waiter was woken while a claim that expiry had not revoked still held its path")
+	}
+	call(t, f.s, "expire", Request{})
+	if woken(t, f.s, waiter) != 1 {
+		t.Fatal("the waiter was not woken when expiry released its path")
+	}
+}
+
+// steppingClock moves a millisecond each time the wall clock is read.
+type steppingClock struct{ *fakeClock }
+
+func (c steppingClock) Now() time.Time {
+	c.advance(time.Millisecond)
+	return c.fakeClock.Now()
+}
+
+func TestConnectorFleetJudgesAClaimAndItsHolderAtOneMoment(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	tracer := traceConnectorReads(t, f)
+	f.s.clock = steppingClock{f.clock}
+	tracer.reset(true)
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{}); err != nil {
+		t.Fatal(err)
+	}
+	records := tracer.snapshot()
+	i := slices.IndexFunc(records, func(r sqlStatementRecord) bool { return strings.HasPrefix(r.SQL, claimsSQL) })
+	if i < 0 {
+		t.Fatal("fleet did not read claims")
+	}
+	// The arguments are the repository, the recovery window's now, the boot epoch, the tick,
+	// the claim expiry's now and the limit.
+	if args := records[i].Args; len(args) != 6 || args[1] != args[4] {
+		t.Errorf("the holder and the claim were judged at different times: %v", args)
+	}
+}
+
 func TestConnectorFleetSelectsItsRosterWithoutScanningHistory(t *testing.T) {
 	s, clock, _ := testStore(t)
 	details := queryPlan(t, s, connectorFleetAgentsSQL("1=1"), clock.Now().UnixMilli(), s.epoch, clock.Tick(), connectorFleetLimit+1)

@@ -315,12 +315,13 @@ func (t *transaction) overview() (map[string]any, error) {
 	agents := []map[string]any{}
 	claims := []map[string]any{}
 	for _, repo := range repos {
-		var limit []int
-		if t.connector != nil {
-			limit = []int{connectorFleetLimit - len(claims) + 1}
-		}
 		id := repo["id"].(string)
-		cs, err := t.claims(id, limit...)
+		var cs []map[string]any
+		if t.connector != nil {
+			cs, err = t.connectorFleetClaims(id, connectorFleetLimit-len(claims)+1)
+		} else {
+			cs, err = t.claims(id)
+		}
 		if err != nil {
 			return nil, err
 		}
