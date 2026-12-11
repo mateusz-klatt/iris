@@ -2256,8 +2256,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   sending={sending}
                   sendLabel={t("operator.send")}
                   onSend={() => void submit(compose, composeRepository, setCompose, (sent) => {
-                    // The next message starts from the same repository.
-                    const cleared = newDraft({ origin: sent.origin });
+                    // A blank draft goes from the mailbox's repository until it is written.
+                    const cleared = newDraft();
                     setCompose((current) => current.key === sent.key ? cleared : current);
                   })}
                 />

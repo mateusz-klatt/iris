@@ -163,6 +163,22 @@ describe("naming people in a new message", () => {
     await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { repository_id: "rp_iris", people: ["ca_anna"] } }]));
   });
 
+  it("starts a blank draft from the mailbox's repository, after one sent from another", async () => {
+    const user = userEvent.setup();
+    open("#/messages?repository_id=rp_iris");
+    await user.click(await screen.findByRole("button", { name: "+ New message" }));
+    const { form } = await composePeople();
+    const repository = form.getByRole("combobox", { name: "Send from repository" });
+    expect(repository).toHaveValue("rp_iris");
+    await user.selectOptions(repository, "rp_other");
+    await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Hi");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "Hello");
+    await reviewAndSend(user, form, "Send");
+    await waitFor(() => expect(hub.sent).toMatchObject([{ body: { repository_id: "rp_other" } }]));
+    await waitFor(() => expect(repository).toHaveValue("rp_iris"));
+  });
+
   it("moves a member's draft from a repository they can no longer write to", async () => {
     signInAsMember();
     const access = (other: "ro" | "rw") => [
@@ -209,7 +225,8 @@ describe("naming people in a new message", () => {
     await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
     await write();
     await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { agents: [], people: ["ca_anna"] } }]));
-    await waitFor(() => expect(picker.getByRole("checkbox", { name: /^Anna/ })).not.toBeChecked());
+    await waitFor(() => expect(form.getByRole("textbox", { name: "Subject" })).toHaveValue(""));
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
     await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
     await write();
     await waitFor(() => expect(hub.sent[1]).toMatchObject({ route: "messages", body: { to: ["ag_claude"], repository_id: "rp_iris" } }));
