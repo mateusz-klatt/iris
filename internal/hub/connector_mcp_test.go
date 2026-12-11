@@ -125,6 +125,10 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 
 	// initialize names the server and tells the model what the data is and what it cannot do.
 	initialized := mcpResult(t, h, "/mcp", access, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-ai", "version": "1"}})
+	icons, _ := initialized["serverInfo"].(map[string]any)["icons"].([]any)
+	if len(icons) != 1 || icons[0].(map[string]any)["src"] != connectorOrigin+"/iris-icon.png" {
+		t.Fatal("icons", icons)
+	}
 	instructions, _ := initialized["instructions"].(string)
 	if initialized["serverInfo"].(map[string]any)["name"] != "iris" || !strings.Contains(instructions, untrusted.Instruction) || !strings.Contains(instructions, "read-only") || !strings.Contains(instructions, "acts as the person") {
 		t.Fatal("initialize", initialized)
