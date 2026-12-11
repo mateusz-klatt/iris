@@ -77,14 +77,28 @@ func (t *transaction) connectorRepositories(out map[string]any, identityOnly boo
 	return repositories, rows.Err()
 }
 
+// connectorLiveSQL is whether an agent's latest Execution holds its lease or is within its
+// recovery window: what expireExecutionsSQL would not mark lost. Console reads run no expiry,
+// so state='active' alone can be stale. Its arguments are the wall clock, boot epoch and tick.
+const connectorLiveSQL = `e.state='active' AND ((e.recovery_deadline IS NOT NULL AND e.recovery_deadline>?) OR
+ (e.recovery_deadline IS NULL AND e.boot_epoch=? AND e.deadline_tick_ms>?))`
+
+// connectorFleetAgentsSQL lists live agents first, then the most recently seen, then by name,
+// so that the limit omits the agents that matter least. Agent names are unique. The arguments
+// are connectorLiveSQL's, the scope's and the limit.
 func connectorFleetAgentsSQL(scope string) string {
-	// Select the roster before reading presence or calculating per-agent mail counts.
-	return `WITH picked AS MATERIALIZED (SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,a.label,a.tone
- FROM Agent a WHERE ` + overviewAgentFilterSQL + scope + ` ORDER BY a.name LIMIT ?) ` +
+	// Select the roster before calculating per-agent mail counts. An agent with no Execution
+	// has NULL sort keys, which SQLite orders last here.
+	return `WITH picked AS MATERIALIZED (SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,a.label,a.tone,e.id AS latest_execution_id,` + connectorLiveSQL + ` AS live
+ FROM Agent a` + overviewLatestExecutionSQL + ` WHERE ` + overviewAgentFilterSQL + scope + ` ORDER BY live DESC,e.last_seen_ms DESC,a.name LIMIT ?) ` +
 		overviewAgentIdentitySQL + `COALESCE((SELECT MAX(m.created_ms) FROM Execution se JOIN Message m ON m.sender_execution_id=se.id WHERE se.agent_id=a.id),0),
  (SELECT COUNT(*) FROM Delivery d WHERE d.recipient_agent_id=a.id AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id)),
- a.label,a.tone FROM picked a` + overviewLatestExecutionSQL + ` ORDER BY a.name`
+ a.label,a.tone FROM picked a LEFT JOIN Execution e ON e.id=a.latest_execution_id ORDER BY a.live DESC,e.last_seen_ms DESC,a.name`
 }
+
+// connectorAgentCountSQL counts the agents a cut roster was taken from; the caller appends the
+// same repository scope, so agents the account cannot read are never counted.
+const connectorAgentCountSQL = `SELECT COUNT(*) FROM Agent a WHERE ` + overviewAgentFilterSQL
 
 func (t *transaction) connectorThreadCount(id, visible string, args []any) (int, error) {
 	var total int
