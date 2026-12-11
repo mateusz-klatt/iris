@@ -188,12 +188,28 @@ const threadsToYouSQL = ` AND m.thread_id IN (SELECT m.thread_id
 // unread say when there are more.
 const threadToYouMessages = 32
 
-// threadToYouMessagesSQL is the newest of those deliveries in each thread, as stored.
-const threadToYouMessagesSQL = `SELECT thread_id,id,read_ms FROM (SELECT m.thread_id,m.id,pd.read_ms,m.rowid AS stored,
- ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.rowid DESC) AS place
- FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
- WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3))
- WHERE place<=?4 ORDER BY stored DESC`
+// threadToYouMessagesSQL is the newest of those deliveries in one thread. CROSS JOIN makes it
+// walk the thread from its newest message and stop at the limit, with nothing to sort.
+const threadToYouMessagesSQL = `SELECT m.id,pd.read_ms
+ FROM Message m CROSS JOIN PersonDelivery pd ON pd.message_id=m.id AND pd.account_id=?1 JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE m.thread_id=?2 AND (?3='' OR m.repository_id=?3) ORDER BY m.created_ms DESC,m.rowid DESC LIMIT ?4`
+
+// threadToYouList names the newest messages of one thread that are to the reader.
+func (t *transaction) threadToYouList(thread, repo string) ([]map[string]any, error) {
+	rows, err := t.rows(threadToYouMessagesSQL, t.console.ID, thread, repo, threadToYouMessages)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	messages := []map[string]any{}
+	for rows.Next() {
+		var message string
+		var read sql.NullInt64
+		rows.Scan(&message, &read)
+		messages = append(messages, map[string]any{"message_id": message, "read_at": timestamp(read)})
+	}
+	return messages, rows.Err()
+}
 
 // markThreadPeople adds to each thread the people it names and how much of it is to the reader.
 func (t *transaction) markThreadPeople(threads []map[string]any, r Request) error {
@@ -233,20 +249,13 @@ func (t *transaction) markThreadPeople(threads []map[string]any, r Request) erro
 	if err = rows.Err(); err != nil || !r.ToYou {
 		return err
 	}
-	rows, err = t.rows(threadToYouMessagesSQL, t.console.ID, string(ids), r.RepositoryID, threadToYouMessages)
-	if err != nil {
-		return err
+	for id, thread := range byID {
+		toYou := thread["to_you"].(map[string]any)
+		if toYou["messages"], err = t.threadToYouList(id, r.RepositoryID); err != nil {
+			return err
+		}
 	}
-	defer func(rows *queryRows) { _ = rows.Close() }(rows)
-	for rows.Next() {
-		var id, message string
-		var read sql.NullInt64
-		rows.Scan(&id, &message, &read)
-		toYou := byID[id]["to_you"].(map[string]any)
-		messages, _ := toYou["messages"].([]map[string]any)
-		toYou["messages"] = append(messages, map[string]any{"message_id": message, "read_at": timestamp(read)})
-	}
-	return rows.Err()
+	return nil
 }
 
 const toYouFromSQL = ` FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `

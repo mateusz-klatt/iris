@@ -1293,7 +1293,7 @@ empty, so it counts what marking the thread read in that view would mark.
 
 `GET /v1/ui/threads?to_you=1` keeps only the threads that hold mail to the reader. The other
 parameters, the order and the pages are as before. Each row's `to_you` then also names those messages,
-the newest stored first, at most 32:
+newest first, at most 32:
 
 ```json
 {"threads":[{"id":"ms_...","to_you":{"count":1,"unread":1,

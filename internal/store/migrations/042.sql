@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS PersonDelivery (
  read_ms INTEGER,
  PRIMARY KEY(message_id,account_id)
 );
-CREATE INDEX IF NOT EXISTS person_delivery_unread ON PersonDelivery(account_id,message_id) WHERE read_ms IS NULL;
+-- One account's deliveries, unread first: the overview counts those, and the list of threads to
+-- a person holds the read ones too.
+CREATE INDEX IF NOT EXISTS person_delivery_account ON PersonDelivery(account_id,read_ms,message_id);
 
 -- mail_to_you counts arrivals for one account, apart from person_mail, which counts mail to a
 -- repository's shared human address. Regaining access moves neither counter, so old mail is
