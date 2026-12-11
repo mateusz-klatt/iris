@@ -1859,8 +1859,8 @@ account's own limits, and gets `rate_limited` past that. The same call from the 
 ten minutes returns the first result. There is no key argument.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
-messages and 256 KiB of subjects and bodies, oldest first. `message_count` is the number of
-visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
+messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make
+the response too large. `message_count` is the number of visible messages. Pass `next_offset` as `offset` while it is present. An offset past the
 end yields an empty page.
 
 `send` advertises `destructiveHint`, because a sent message cannot be taken back, and the other
