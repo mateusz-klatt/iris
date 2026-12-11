@@ -118,6 +118,8 @@ interface DraftReviewProps {
   recipients: string[];
   /** The people it names. They are no sessions, so nothing wakes for them. */
   people?: string[];
+  /** The repository it is sent from, when the console chose it. */
+  from?: string;
   subject: string;
   body: string;
   /** Whether the hub can take the draft as it is; the caller keeps the byte limits. */
@@ -133,7 +135,7 @@ interface DraftReviewProps {
  * DraftReview is the form's last step. Closed, it is the submit button that opens the review.
  * Open, it shows each recipient, the subject and the rendered body, and only then offers Send.
  */
-export function DraftReview({ review, recipients, people = [], subject, body, sendable, blockedBy, sending, sendLabel, onSend }: DraftReviewProps) {
+export function DraftReview({ review, recipients, people = [], from, subject, body, sendable, blockedBy, sending, sendLabel, onSend }: DraftReviewProps) {
   const { t } = useTranslation();
   const send = useRef<HTMLButtonElement>(null);
   const title = useId();
@@ -165,6 +167,10 @@ export function DraftReview({ review, recipients, people = [], subject, body, se
             ))}
           </ul>
         </dd>
+        {from === undefined ? null : <>
+          <dt>{t("console.composeRepository")}</dt>
+          <dd>{from}</dd>
+        </>}
         <dt>{t("operator.subject")}</dt>
         <dd>{subject}</dd>
       </dl>

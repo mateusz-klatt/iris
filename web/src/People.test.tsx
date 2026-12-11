@@ -105,7 +105,7 @@ async function openThread(user: ReturnType<typeof userEvent.setup>) {
 
 async function composePeople() {
   await screen.findByRole("heading", { name: "New message", level: 1 });
-  const form = within(screen.getByRole("region", { name: "New message" }));
+  const form = within(await screen.findByRole("region", { name: "New message" }));
   return { form, picker: within(form.getByRole("group", { name: "People" })) };
 }
 
@@ -138,6 +138,62 @@ describe("naming people in a new message", () => {
       key: expect.stringMatching(/^human:/) as string, repository_id: "rp_iris", agents: ["ag_claude"], people: ["ca_operator", "ca_anna"],
       subject: "Lunch", body: "At noon?", reply_to: "",
     } }]);
+  });
+
+  it("keeps the repository a draft began in while mail elsewhere is read, and shows it in review", async () => {
+    hub.people.rp_other = [me, anna];
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form, picker } = await composePeople();
+    await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
+    await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Lunch");
+    // Mail to the person from another repository is opened in that repository's view.
+    hub.overview = { ...hub.overview, unread_to_you: 1, newest_to_you: { id: "ms_new", thread_id: "ms_root", repository_id: "rp_other", sender_username: "anna", sender_display_name: "Anna" } };
+    act(() => onFrame({ cursor: 2, kind: "mail_to_you" }));
+    await user.click(await screen.findByRole("button", { name: "Open the conversation" }));
+    expect(await screen.findByRole("combobox", { name: "Repository" })).toHaveValue("rp_other");
+    await user.click(screen.getByRole("button", { name: "+ New message" }));
+    expect(form.getByRole("combobox", { name: "Send from repository" })).toHaveValue("rp_iris");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "At noon?");
+    await user.click(form.getByRole("button", { name: "Review" }));
+    const review = within(form.getByRole("region", { name: "Check before sending" }));
+    expect(review.getByText("Send from repository").nextElementSibling).toHaveTextContent("iris");
+    await user.click(review.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(hub.sent).toMatchObject([{ route: "mail", body: { repository_id: "rp_iris", people: ["ca_anna"] } }]));
+  });
+
+  it("moves a member's draft from a repository they can no longer write to", async () => {
+    signInAsMember();
+    const access = (other: "ro" | "rw") => [
+      { ...sessionOverview.repositories[0]!, console_access: "rw" as const },
+      { id: "rp_other", name: "other", aliases: [], console_access: other },
+    ];
+    hub.overview.repositories = access("rw");
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form } = await composePeople();
+    const repository = form.getByRole("combobox", { name: "Send from repository" });
+    await user.selectOptions(repository, "rp_other");
+    hub.overview = { ...hub.overview, repositories: access("ro") };
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(repository).toHaveValue("rp_iris"));
+    await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Hi");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "Hello");
+    await reviewAndSend(user, form, "Send");
+    await waitFor(() => expect(hub.sent).toMatchObject([{ body: { repository_id: "rp_iris" } }]));
+  });
+
+  it("shows in review that a message with no repository goes from its first recipient's", async () => {
+    const user = userEvent.setup();
+    open("#/compose");
+    const { form } = await composePeople();
+    await user.click(form.getByRole("checkbox", { name: /claude-host/ }));
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "Hi");
+    await user.type(form.getByRole("textbox", { name: "Message" }), "Hello");
+    await user.click(form.getByRole("button", { name: "Review" }));
+    expect(within(form.getByRole("region", { name: "Check before sending" })).getByText("Send from repository").nextElementSibling).toHaveTextContent("Use the first recipient's repository");
   });
 
   it("sends to people alone, and to agents alone by the route every hub knows", async () => {

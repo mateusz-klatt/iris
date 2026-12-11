@@ -146,6 +146,11 @@ interface Draft {
   body: string;
   replyTo: string;
   key: string;
+  /**
+   * The repository a new message is sent from, fixed when it is first written, so that reading
+   * mail elsewhere meanwhile does not move it. A reply is sent from the view it is written in.
+   */
+  origin?: string;
   /** The repository the key was first sent from. A send from another view is another send. */
   sentFrom?: string;
   /** When this key was first sent, in milliseconds. The hub's one-copy promise runs from then. */
@@ -612,6 +617,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     [overview],
   );
   const canSend = !member || writableRepositories.some((repository) => repository.id === repositoryId);
+  const composeRepository = compose.origin ?? repositoryId;
+  const composeCanSend = !member || writableRepositories.some((repository) => repository.id === composeRepository);
+  const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
   const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
@@ -622,7 +630,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const hubNamesPeople = overview?.unread_to_you !== undefined;
   // A reply from the view of every repository that names people is sent from its parent's.
   const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
-  const peopleRepository = !hubNamesPeople || !canSend ? "" : activeView === "compose" ? repositoryId : activeView === "messages" && thread !== null ? replyRepository : "";
+  const peopleRepository = !hubNamesPeople ? "" : activeView === "compose" ? composeCanSend ? composeRepository : ""
+    : canSend && activeView === "messages" && thread !== null ? replyRepository : "";
   const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
   // An address for mail to you on a hub without it opens the ordinary mailbox.
   useEffect(() => {
@@ -634,7 +643,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
   const peopleLabels = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id)).map((person) => `${personName(person)} (${person.username})`);
-  const composeSendable = canSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
+  const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
   const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
   const replySendable = loadedThread?.opening === openedThread && sendable(reply, replyRecipients)
@@ -951,6 +960,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       if (member && !writableRepositories.some((repository) => repository.id === repositoryId)) {
         setRepositoryId(writableRepositories[0]!.id);
       }
+      // A member's draft from a repository they can no longer write to moves, as a new send.
+      if (member && compose.origin !== undefined && !writableRepositories.some((repository) => repository.id === compose.origin)) {
+        setCompose((draft) => edited(draft, { origin: writableRepositories[0]!.id }));
+      }
     }
     const current = resolveConsoleHash(window.location.hash, { member, isOperator, canSend: canCompose });
     const desired = canonicalRouteHash({
@@ -964,7 +977,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, isOperator, mailScope, member, openedThread, query, repositoryId, searchSort, showInactive, toYou, view, writableRepositories]);
+  }, [activeView, agent, canCompose, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -2039,6 +2052,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       review={replyReview}
                       recipients={replyRecipients}
                       people={peopleLabels(reply.people)}
+                      from={reply.people.length > 0 || repositoryId !== "" ? repositoryName(overview, reply.people.length > 0 ? replyRepository : repositoryId, t) : undefined}
                       subject={reply.subject}
                       body={reply.body}
                       sendable={replySendable}
@@ -2193,20 +2207,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 }}
               >
                 <label>{t("console.composeRepository")}
-                  <select id="iris-compose-repository" name="compose_repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); resetThread(); }}>
+                  <select id="iris-compose-repository" name="compose_repository_id" value={composeRepository} onChange={(event) => editCompose({ origin: event.target.value })}>
                     {!member ? <option value="">{t("console.automaticRepository")}</option> : null}
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => setCompose(edited(compose, { to: ids.join(", ") }))} />
-                {hubNamesPeople ? <PeoplePicker repositoryId={repositoryId} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => setCompose(edited(compose, { people: ids }))} /> : null}
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} />
+                {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
                 <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>
                   {t("operator.subject")}
-                  <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => setCompose(edited(compose, { subject: event.target.value }))} />
+                  <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => editCompose({ subject: event.target.value })} />
                 </label>
                 <SubjectSize subject={compose.subject} />
-                <DraftBody value={compose.body} onChange={(body) => setCompose(edited(compose, { body }))} />
+                <DraftBody value={compose.body} onChange={(body) => editCompose({ body })} />
                 <p>{t("markdown.byteCount", { count: byteLength(compose.body), maximum: maximumBodyBytes })}</p>
                 <DraftReview
                   review={composeReview}
@@ -2215,14 +2229,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     return agent ? `${agent.name} (${id})` : id;
                   })}
                   people={peopleLabels(compose.people)}
+                  from={composeRepository === "" ? t("console.automaticRepository") : repositoryName(overview, composeRepository, t)}
                   subject={compose.subject}
                   body={compose.body}
                   sendable={composeSendable}
                   blockedBy={composeRecipients.length + compose.people.length > maximumRecipients ? "iris-compose-recipient-count" : undefined}
                   sending={sending}
                   sendLabel={t("operator.send")}
-                  onSend={() => void submit(compose, repositoryId, setCompose, (sent) => {
-                    const cleared = newDraft();
+                  onSend={() => void submit(compose, composeRepository, setCompose, (sent) => {
+                    // The next message starts from the same repository.
+                    const cleared = newDraft({ origin: sent.origin });
                     setCompose((current) => current.key === sent.key ? cleared : current);
                   })}
                 />
