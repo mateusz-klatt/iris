@@ -1127,6 +1127,14 @@ func TestConsoleListsAndRevokesAPersonsAssistants(t *testing.T) {
 	if w := connectorCall(h, "GET", "/v1/ui/connector/grants", "", nil); w.Code != http.StatusUnauthorized {
 		t.Error("a visitor listed grants", w.Code)
 	}
+	// A session that has ended lists nothing either.
+	ended := connectorBrowser(t, h, "Person")
+	if w := connectorCall(h, "POST", "/v1/ui/logout", "", http.Header{"Origin": {connectorOrigin}, "X-Iris-Csrf": {ended.csrf}}, ended.cookie); w.Code != http.StatusOK {
+		t.Fatal("sign-out failed", w.Code)
+	}
+	if w := connectorCall(h, "GET", "/v1/ui/connector/grants", "", nil, ended.cookie); w.Code != http.StatusUnauthorized {
+		t.Error("an ended session listed grants", w.Code)
+	}
 	// Removing --connectors leaves grants valid, so a person can still end one.
 	h.connectors = false
 	if len(list()) != 1 {
