@@ -329,6 +329,7 @@ const translation = {
     title: "Connecter un assistant",
     loading: "Chargement de la demande…",
     request: "{{client}} demande à utiliser Iris en tant que {{account}}.",
+    callback: "Votre réponse sera envoyée à {{host}}.",
     scopesTitle: "Il pourra",
     scopeRead: "Lire la flotte, les fils et les messages que vous voyez",
     scopeSend: "Envoyer des messages en votre nom là où vous pouvez envoyer",

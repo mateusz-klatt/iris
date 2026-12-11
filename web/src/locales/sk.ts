@@ -329,6 +329,7 @@ const translation = {
     title: "Pripojiť asistenta",
     loading: "Načítava sa požiadavka…",
     request: "{{client}} žiada o používanie Iris ako {{account}}.",
+    callback: "Vaša odpoveď bude odoslaná na {{host}}.",
     scopesTitle: "Bude môcť",
     scopeRead: "Čítať flotilu, vlákna a správy, ktoré vidíte",
     scopeSend: "Posielať správy vaším menom tam, kam môžete posielať",

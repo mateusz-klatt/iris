@@ -7,12 +7,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 const (
@@ -256,6 +259,17 @@ func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
 	if _, err := f.s.ConnectorConsentRequest(t.Context(), in.Resource, f.person, value); err != nil {
 		t.Fatal("consent refused a bounded link", err)
 	}
+	for _, resource := range []string{
+		strings.TrimSuffix(in.Resource, "/mcp") + "x/mcp",
+		scheme + strings.Repeat("&", 32_768) + "/mcp",
+	} {
+		in.Resource = resource
+		value, err := f.s.RequestConnectorAuthorization(t.Context(), resource, in)
+		var domain *Error
+		if value != "" || !errors.As(err, &domain) || domain.Code != "invalid_target" {
+			t.Errorf("store signed an oversized resource or returned the wrong error, signed length %d", len(value))
+		}
+	}
 }
 
 func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) {
@@ -322,11 +336,526 @@ func TestSignedConnectorRequestsExpireAndCannotBeForgedOrReplayed(t *testing.T) 
 	}
 	// The nonce is kept only while its value could still be presented.
 	f.clock.advance(ConnectorRequestLifetime)
-	if _, err = f.s.ListConnectorClients(t.Context()); err != nil {
+	if _, err = f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
 		t.Fatal("an expired nonce was kept")
+	}
+}
+
+func TestDecidedConnectorRequestStaysSpentAfterClockRollback(t *testing.T) {
+	f := newConnectorFixture(t)
+	request := f.request(t, ConnectorScopeRead, 1)
+	if _, err := f.s.DenyConnectorRequest(t.Context(), connectorTestResource, f.person, request); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(ConnectorRequestLifetime)
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+		t.Fatal("the expired nonce was not pruned")
+	}
+	f.clock.wall = f.clock.wall.Add(-time.Minute)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if _, err = reopened.ApproveConnectorRequest(t.Context(), connectorTestResource, f.person, request); err == nil {
+		t.Fatal("clock rollback reopened a decided request after nonce cleanup and restart")
+	}
+	consoleError(t, err, "not_found")
+	f.s = reopened
+	fresh := f.request(t, ConnectorScopeRead, 2)
+	if _, err := reopened.ApproveConnectorRequest(t.Context(), connectorTestResource, f.person, fresh); err != nil {
+		t.Fatal("a fresh request with expiry above the floor did not work", err)
+	}
+}
+
+// rollBack moves the wall clock back, as a bad NTP step or a restored VM would, and
+// reopens the store so only the persisted floor can remember the later time.
+func (f *connectorFixture) rollBack(t *testing.T, d time.Duration) {
+	t.Helper()
+	f.clock.wall = f.clock.wall.Add(-d)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(f.file, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	f.s = reopened
+}
+
+// Signing a request writes nothing, so only the start that signed it can vouch for its expiry.
+func TestUndecidedConnectorRequestEndsWithTheHubThatSignedIt(t *testing.T) {
+	f := newConnectorFixture(t)
+	// The last connector write, if any, is long past when the link is signed.
+	f.clock.advance(time.Hour)
+	request := f.request(t, ConnectorScopeRead, 1)
+	f.clock.advance(2 * ConnectorRequestLifetime)
+	f.rollBack(t, 3*ConnectorRequestLifetime)
+	person := issueTestSession(t, f.s, f.account, 2)
+	_, err := f.s.ConnectorConsentRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	_, err = f.s.DenyConnectorRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	_, err = f.s.ApproveConnectorRequest(t.Context(), connectorTestResource, person, request)
+	consoleError(t, err, "not_found")
+	if _, err = f.s.ApproveConnectorRequest(t.Context(), connectorTestResource, person, f.request(t, ConnectorScopeRead, 2)); err != nil {
+		t.Fatal("a request signed after the restart did not work", err)
+	}
+}
+
+func TestExpiredConnectorAccessStaysDeadAfterClockRollback(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	exchange := f.code(t, ConnectorScopeRead, 2)
+	f.clock.advance(ConnectorAccessLifetime + time.Minute)
+	// One row per table: the redeemed code goes, and the pending one stays behind.
+	f.s.connectorSweepBatch, f.s.connectorSweepBatches = 1, 1
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The grant stays live through its refresh token, so its expired access digest is not pruned.
+	if connectorRows(t, f.s, "ConnectorGrant") != 2 || connectorRows(t, f.s, "ConnectorCode") != 1 ||
+		rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorCode WHERE digest=?", connectorDigest(exchange.Code)) != 1 {
+		t.Fatal("the bounded sweep did not keep the live grant and the second code")
+	}
+	f.rollBack(t, ConnectorAccessLifetime)
+	if f.s.ConnectorTokenCandidate(issued.AccessToken, connectorTestResource) != "" {
+		t.Error("admission accepted an access token that expired before the rollback")
+	}
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), issued.AccessToken, connectorTestResource); err == nil {
+		t.Error("clock rollback revived an expired access token")
+	}
+	_, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, exchange)
+	consoleError(t, err, "invalid_grant")
+	if err := f.s.RevokeConnectorToken(t.Context(), f.auth, issued.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_token_revoke'") != 0 {
+		t.Error("an expired access token still revoked its grant after the rollback")
+	}
+	// Tokens issued after the rollback count from the floor, so they are usable at once.
+	fresh, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), fresh.AccessToken, connectorTestResource); err != nil {
+		t.Fatal("a token issued after the rollback was born expired", err)
+	}
+}
+
+func TestExpiredConnectorAccessStaysDeadWhenTheClockStepsBackBetweenSweeps(t *testing.T) {
+	f := newConnectorFixture(t)
+	early := f.tokens(t, "iris.read offline_access", 1)
+	f.clock.advance(ConnectorAccessLifetime + time.Minute)
+	// No sweep runs. The wall clock steps back into the token's lifetime while the hub runs.
+	f.clock.wall = f.clock.wall.Add(-10 * time.Minute)
+	if f.s.ConnectorTokenCandidate(early.AccessToken, connectorTestResource) != "" {
+		t.Error("admission accepted an access token after the wall clock stepped back")
+	}
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), early.AccessToken, connectorTestResource); err == nil {
+		t.Error("a backward step of the wall clock revived an expired access token")
+	}
+	// A connector write persists the clock, so a restart resumes from it even if the wall
+	// clock is further back still.
+	later := f.tokens(t, ConnectorScopeRead, 2)
+	f.rollBack(t, 5*time.Minute)
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), early.AccessToken, connectorTestResource); err == nil {
+		t.Error("a restart behind the last persisted write revived an expired access token")
+	}
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), later.AccessToken, connectorTestResource); err != nil {
+		t.Fatal("the token issued at the persisted time stopped working", err)
+	}
+}
+
+func TestConnectorCodeRedemptionMayOmitTheRedirectURI(t *testing.T) {
+	f := newConnectorFixture(t)
+	exchange := f.code(t, ConnectorScopeRead, 1)
+	exchange.RedirectURI = ""
+	if _, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, exchange); err != nil {
+		t.Fatal("a redemption without redirect_uri was refused", err)
+	}
+	mismatched := f.code(t, ConnectorScopeRead, 2)
+	mismatched.RedirectURI = connectorTestRedirect + "/other"
+	_, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, mismatched)
+	consoleError(t, err, "invalid_grant")
+}
+
+func TestConnectorGrantCleanupResumesABoundedScan(t *testing.T) {
+	f := newConnectorFixture(t)
+	now := f.clock.Now().UnixMilli()
+	// Four grants whose access tokens expired but whose refresh tokens live, ahead of one
+	// grant with nothing left.
+	for i := range 5 {
+		grant := fmt.Sprintf("cg_scan%d", i)
+		if _, err := f.s.db.Exec(`INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms,access_digest,access_scopes,access_expires_ms)
+ VALUES(?,?,?,'iris.read offline_access',?,1,randomblob(32),'iris.read',?)`, grant, f.client.ID, f.account.ID, connectorTestResource, i+1); err != nil {
+			t.Fatal(err)
+		}
+		if i < 4 {
+			if _, err := f.s.db.Exec("INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms) VALUES(randomblob(32),?,1,?)", grant, now+time.Hour.Milliseconds()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, scan := range []struct {
+		sql, seek string
+		args      []any
+	}{
+		{connectorGrantsTied, "connector_grant_expiry (<expr>=? AND rowid>?)", []any{0, 0, 2}},
+		{connectorGrantsLater, "connector_grant_expiry (<expr>>? AND <expr><?)", []any{0, now, 2}},
+	} {
+		rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+scan.sql, scan.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var details []string
+		for rows.Next() {
+			var id, parent, reserved int
+			var detail string
+			if err := rows.Scan(&id, &parent, &reserved, &detail); err != nil {
+				t.Fatal(err)
+			}
+			details = append(details, detail)
+		}
+		_ = rows.Close()
+		if joined := strings.Join(details, "\n"); !strings.Contains(joined, scan.seek) || strings.Contains(joined, "TEMP B-TREE") {
+			t.Fatalf("the scan does not seek to %s in index order: %v", scan.seek, details)
+		}
+	}
+	f.s.connectorSweepBatch, f.s.connectorSweepBatches = 2, 1
+	stale := func() int { return rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorGrant WHERE id='cg_scan4'") }
+	for run, want := range []struct {
+		stale  int
+		cursor int64
+	}{{1, 2}, {1, 4}, {0, 0}} {
+		if _, err := f.s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if stale() != want.stale || f.s.connectorGrantCursor.expiresMS != want.cursor {
+			t.Fatalf("run %d: stale grant present=%d, cursor at expiry %d", run, stale(), f.s.connectorGrantCursor.expiresMS)
+		}
+	}
+	if connectorRows(t, f.s, "ConnectorGrant") != 4 {
+		t.Fatal("cleanup removed a grant that still holds a refresh token")
+	}
+}
+
+// Grants awaiting redemption all share expiry 0. A batch deep among them reads no more pages
+// than the first one does, and successive batches examine each of them once.
+func TestConnectorGrantCleanupSeeksPastTiedExpiries(t *testing.T) {
+	f := newConnectorFixture(t)
+	const grants = 20_000
+	if _, err := f.s.db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms)
+ SELECT printf('cg_tied%06d',n),?,?,'iris.read',?,1 FROM seq`, grants, f.client.ID, f.account.ID, connectorTestResource); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec(`INSERT INTO ConnectorCode(digest,grant_id,redirect_uri,code_challenge,created_ms,expires_ms)
+ SELECT randomblob(32),id,'','',1,? FROM ConnectorGrant`, f.clock.Now().Add(ConnectorCodeLifetime).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// batch cleans up one batch of two and returns the pages SQLite fetched for it.
+	batch := func() int {
+		t.Helper()
+		var pages int
+		err := f.s.transact(t.Context(), func(tx *transaction) error {
+			fetched := func() (total int, err error) {
+				err = tx.conn.Raw(func(dc any) error {
+					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+						n, _, err := dc.(sqlite.DBStatus).Status(op, true)
+						if err != nil {
+							return err
+						}
+						total += n
+					}
+					return nil
+				})
+				return total, err
+			}
+			if _, err := fetched(); err != nil { // resets the counters
+				return err
+			}
+			if _, err := tx.sweepConnectorGrants(f.s.connectorNow(), 2); err != nil {
+				return err
+			}
+			var err error
+			pages, err = fetched()
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pages
+	}
+	row := func(n int) int64 {
+		t.Helper()
+		var rowid int64
+		if err := f.s.db.QueryRow("SELECT rowid FROM ConnectorGrant WHERE id=?", fmt.Sprintf("cg_tied%06d", n)).Scan(&rowid); err != nil {
+			t.Fatal(err)
+		}
+		return rowid
+	}
+	batch() // warms the page cache and the schema
+	f.s.connectorGrantCursor = connectorGrantCursor{}
+	first := batch()
+	if f.s.connectorGrantCursor != (connectorGrantCursor{rowid: row(2)}) {
+		t.Fatalf("the first batch left the cursor at %+v", f.s.connectorGrantCursor)
+	}
+	f.s.connectorGrantCursor.rowid = row(grants - 4)
+	if deep := batch(); deep > first+10 {
+		t.Fatalf("a batch behind %d tied grants fetched %d pages, and the first one %d", grants-4, deep, first)
+	}
+	if f.s.connectorGrantCursor.rowid != row(grants-2) {
+		t.Fatalf("a deep batch left the cursor at %+v", f.s.connectorGrantCursor)
+	}
+	// The last tied grants fill the batch. The next one finds nothing left and starts again.
+	batch()
+	batch()
+	if f.s.connectorGrantCursor != (connectorGrantCursor{}) || connectorRows(t, f.s, "ConnectorGrant") != grants {
+		t.Fatalf("the pass ended at %+v", f.s.connectorGrantCursor)
+	}
+}
+
+func TestConnectorSuccessorStaysDeadAfterPartialSweepAndRollback(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	successor, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(ConnectorRefreshLifetime)
+	f.s.connectorSweepBatch, f.s.connectorSweepBatches = 1, 1
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRefresh WHERE digest=?", connectorDigest(successor.RefreshToken)) != 1 ||
+		rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRefresh WHERE digest=?", connectorDigest(issued.RefreshToken)) != 0 {
+		t.Fatal("the bounded sweep did not prune the spent token before its successor")
+	}
+	f.rollBack(t, time.Hour)
+	if _, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(successor.RefreshToken)); err == nil {
+		t.Fatal("clock rollback revived an expired successor whose predecessor was pruned")
+	}
+	if err := f.s.RevokeConnectorToken(t.Context(), f.auth, successor.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	clients, err := f.s.ListConnectorClients(t.Context())
+	if err != nil || clients[0].Grants != 0 || rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_token_revoke'") != 0 {
+		t.Fatalf("the expired grant was counted or revoked as live: %+v, %v", clients, err)
+	}
+	if count, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, f.clock.Now()); err != nil || count != 0 {
+		t.Fatalf("restore check counted %d expired grants as live after the rollback: %v", count, err)
+	}
+}
+
+func TestDefiniteConnectorRefusalsNeverWaitForTheWriter(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	rotated, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := ConnectorExchange{Code: "unissued code", CodeVerifier: strings.Repeat("a", 43), RedirectURI: connectorTestRedirect, Resource: connectorTestResource}
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	for range 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		before := f.s.TransactionCount()
+		_, err := f.s.ExchangeConnectorCode(ctx, connectorTestResource, f.auth, unknown)
+		consoleError(t, err, "invalid_grant")
+		_, err = f.s.RefreshConnectorToken(ctx, connectorTestResource, f.auth, f.refresh("unissued refresh token"))
+		consoleError(t, err, "invalid_grant")
+		_, err = f.s.RefreshConnectorToken(ctx, connectorTestResource, f.auth, f.refresh(rotated.RefreshToken))
+		var busy ConnectorRetryAfter
+		if !errors.As(err, &busy) || time.Duration(busy)*time.Second != ConnectorRefreshInterval {
+			t.Errorf("an early refresh waited for the writer: %v", err)
+		}
+		if got := f.s.TransactionCount() - before; got != 3 {
+			t.Errorf("three definite refusals opened %d transactions, want three reads", got)
+		}
+		cancel()
+	}
+}
+
+func TestConnectorSweepDrainsABacklogInShortTransactions(t *testing.T) {
+	f := newConnectorFixture(t)
+	expired := func(n int) {
+		t.Helper()
+		if _, err := f.s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO ConnectorRequestUsed SELECT randomblob(16),? FROM n`, n, f.clock.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The default run drains far more than one batch.
+	expired(3*connectorSweepBatch + 1)
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := connectorRows(t, f.s, "ConnectorRequestUsed"); n != 0 {
+		t.Fatalf("the sweep left %d expired rows of a backlog", n)
+	}
+	// Each batch is its own transaction, and a run stops at its cap.
+	f.s.connectorSweepBatch, f.s.connectorSweepBatches = 4, 3
+	expired(20)
+	before := f.s.TransactionCount()
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.TransactionCount() - before; got != 1+3 {
+		t.Errorf("a capped catch-up opened %d transactions, want the retention one and three batches", got)
+	}
+	if n := connectorRows(t, f.s, "ConnectorRequestUsed"); n != 8 {
+		t.Errorf("a capped catch-up left %d rows, want 8", n)
+	}
+	// Without a backlog, one batch ends the run.
+	f.s.connectorSweepBatches = 10
+	before = f.s.TransactionCount()
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.TransactionCount() - before; got != 1+3 || connectorRows(t, f.s, "ConnectorRequestUsed") != 0 {
+		t.Errorf("draining 8 rows in batches of 4 opened %d transactions", got)
+	}
+}
+
+func TestConnectorAdmissionKeepsOnlyTheConfiguredAudience(t *testing.T) {
+	f := newConnectorFixture(t)
+	current := f.tokens(t, ConnectorScopeRead, 1)
+	const formerResource = "https://old-hub.example/mcp"
+	authorization := f.authorization(ConnectorScopeRead, 2)
+	authorization.Resource = formerResource
+	request, err := f.s.RequestConnectorAuthorization(t.Context(), formerResource, authorization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := f.s.ApproveConnectorRequest(t.Context(), formerResource, f.person, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, _ := pkcePair(2)
+	former, err := f.s.ExchangeConnectorCode(t.Context(), formerResource, f.auth, ConnectorExchange{Code: approved.Code, CodeVerifier: verifier, RedirectURI: connectorTestRedirect, Resource: formerResource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.s.connectorAccessByDigest) != 2 {
+		t.Fatal("the index did not hold both audiences before the change")
+	}
+	f.s.RetainConnectorAccess(connectorTestResource)
+	want := [sha256.Size]byte(connectorDigest(current.AccessToken))
+	candidate, ok := f.s.connectorAccessByDigest[want]
+	if len(f.s.connectorAccessByDigest) != 1 || len(f.s.connectorAccessByGrant) != 1 || !ok || f.s.connectorAccessByGrant[candidate.grantID] != want {
+		t.Fatalf("the index kept another audience: %d digests, %d grants", len(f.s.connectorAccessByDigest), len(f.s.connectorAccessByGrant))
+	}
+	if f.s.ConnectorTokenCandidate(former.AccessToken, formerResource) != "" || f.s.ConnectorTokenCandidate(current.AccessToken, connectorTestResource) == "" {
+		t.Fatal("admission did not follow the configured audience")
+	}
+}
+
+func TestConnectorTokenTrafficBoundsHistoryAndWriterUse(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, "iris.read offline_access", 1)
+	rotated, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(issued.RefreshToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(rotated.RefreshToken))
+	var busy ConnectorRetryAfter
+	if !errors.As(err, &busy) || time.Duration(busy)*time.Second != ConnectorRefreshInterval || !strings.Contains(err.Error(), "retry later") {
+		t.Error("an immediate second refresh did not report the retry interval")
+	}
+	if n := connectorRows(t, f.s, "ConnectorRefresh"); n != 2 {
+		t.Errorf("immediate refresh left %d rows, want two", n)
+	}
+	const expired = 257
+	if _, err := f.s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO ConnectorRequestUsed SELECT randomblob(16),? FROM n`, expired, f.clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	before := f.s.TransactionCount()
+	if err := f.s.RevokeConnectorToken(t.Context(), f.auth, "unissued token"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.TransactionCount() - before; got != 1 {
+		t.Errorf("unknown revoke opened %d transactions, want one read", got)
+	}
+	countExpired := func() int {
+		return rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRequestUsed WHERE expires_ms<=?", f.clock.Now().UnixMilli())
+	}
+	if got := countExpired(); got != expired {
+		t.Errorf("request path pruned expired rows, leaving %d", got)
+	}
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countExpired(); got != 0 {
+		t.Errorf("background sweep left %d expired rows, want its batches to drain them", got)
+	}
+}
+
+func TestConnectorWriterAdmissionBoundsEachAuthenticatedClient(t *testing.T) {
+	f := newConnectorFixture(t)
+	codes := []ConnectorExchange{f.code(t, ConnectorScopeRead, 1), f.code(t, ConnectorScopeRead, 2), f.code(t, ConnectorScopeRead, 3)}
+	f.s.mu.Lock()
+	unlock := sync.OnceFunc(f.s.mu.Unlock)
+	defer unlock()
+	queued := make(chan struct{}, 2)
+	done := make(chan error, 2)
+	for _, code := range codes[:2] {
+		go func() {
+			ctx := withLockObserver(t.Context(), lockObserver{beforeLock: func() { queued <- struct{}{} }, afterUnlock: func(time.Duration, time.Duration) {}})
+			_, err := f.s.ExchangeConnectorCode(ctx, connectorTestResource, f.auth, code)
+			done <- err
+		}()
+	}
+	for range 2 {
+		select {
+		case <-queued:
+		case <-time.After(3 * time.Second):
+			t.Fatal("an admitted request did not reach the writer queue")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := f.s.ExchangeConnectorCode(ctx, connectorTestResource, f.auth, codes[2])
+	var busy ConnectorRetryAfter
+	if !errors.As(err, &busy) || busy != 1 {
+		t.Errorf("the third request did not get a retry after one second: %v", err)
+	}
+	if err := f.s.RevokeConnectorToken(ctx, f.auth, "unissued token"); err != nil {
+		t.Error("unknown revocation had to wait for the writer", err)
+	}
+	unlock()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal("admitted exchange failed", err)
+		}
+	}
+	if _, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, codes[2]); err != nil {
+		t.Fatal("the refusal consumed the code or held admission open", err)
+	}
+}
+
+func TestConnectorRevocationRechecksTokenBeforeWriting(t *testing.T) {
+	f := newConnectorFixture(t)
+	issued := f.tokens(t, ConnectorScopeRead, 1)
+	var other error
+	ctx := withLockObserver(t.Context(), lockObserver{
+		beforeLock:  func() { other = f.s.RevokeConnectorToken(t.Context(), f.auth, issued.AccessToken) },
+		afterUnlock: func(time.Duration, time.Duration) {},
+	})
+	err := f.s.RevokeConnectorToken(ctx, f.auth, issued.AccessToken)
+	if err != nil || other != nil || rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_token_revoke'") != 1 {
+		t.Errorf("racing revocation did not succeed with one audit action: %v, %v", err, other)
 	}
 }
 
@@ -494,6 +1023,7 @@ func TestConnectorRefreshRotatesAndDetectsReuse(t *testing.T) {
 	_, err = f.s.CallAuthorized(t.Context(), ConnectorPrincipalFor(second.AccessToken, connectorTestResource), "ui_messages", Request{})
 	consoleError(t, err, "insufficient_scope")
 	// The grant still holds iris.send, so a later refresh can ask for it again.
+	f.clock.advance(ConnectorRefreshInterval)
 	third, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(second.RefreshToken))
 	if err != nil || third.Scope != "iris.read iris.send offline_access" {
 		t.Fatalf("full refresh %+v, %v", third, err)
@@ -517,7 +1047,6 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 		code   string
 		change func(*ConnectorRefreshRequest)
 	}{
-		{"invalid_target", func(r *ConnectorRefreshRequest) { r.Resource = "" }},
 		{"invalid_target", func(r *ConnectorRefreshRequest) { r.Resource = connectorTestResource + "/" }},
 		{"invalid_scope", func(r *ConnectorRefreshRequest) { r.Scope = "iris.read iris.send" }},
 		{"invalid_scope", func(r *ConnectorRefreshRequest) { r.Scope = "offline_access" }},
@@ -543,9 +1072,12 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 	f.clock.advance(time.Millisecond)
 	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(next.RefreshToken))
 	consoleError(t, err, "invalid_grant")
-	// A later refresh clears the expired rows. The browser session has long expired too.
+	// Retention clears expired credentials while preserving those subsequently issued.
 	f.person = issueTestSession(t, f.s, f.account, 2)
 	f.tokens(t, "iris.read offline_access", 2)
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if connectorRows(t, f.s, "ConnectorRefresh") != 1 {
 		t.Fatalf("expired refresh tokens remain: %d", connectorRows(t, f.s, "ConnectorRefresh"))
 	}
@@ -837,8 +1369,8 @@ func TestARestoreRevokesEveryConnectorGrant(t *testing.T) {
 	}
 }
 
-// Every start keeps the request signing key, and a restore replaces it, so a request signed
-// before the backup cannot be decided on the copy, even after the nonces were forgotten.
+// Every start keeps the request signing key and ends the undecided requests of the last one. A
+// restore replaces the key, so nothing signed before the backup can be decided on the copy.
 func TestTheRequestSigningKeyOutlivesRestartsButNotARestore(t *testing.T) {
 	f := newConnectorFixture(t)
 	key := func(s *Store) []byte {
@@ -862,9 +1394,8 @@ func TestTheRequestSigningKeyOutlivesRestartsButNotARestore(t *testing.T) {
 	if !slices.Equal(key(reopened), first) {
 		t.Fatal("a restart replaced the key")
 	}
-	if _, err = reopened.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, request); err != nil {
-		t.Fatal("a restart refused a pending request", err)
-	}
+	_, err = reopened.ConnectorConsentRequest(t.Context(), connectorTestResource, f.person, request)
+	consoleError(t, err, "not_found")
 	if err = reopened.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -954,7 +1485,7 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 		t.Fatal("could not trace the admission load before startup commits", err)
 	}
 	load := slices.IndexFunc(trace.trace, func(q string) bool {
-		return strings.HasPrefix(q, "SELECT id,access_digest,resource,access_expires_ms FROM ConnectorGrant")
+		return strings.HasPrefix(q, "SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant")
 	})
 	if load < 0 {
 		t.Fatal("startup did not read persisted connector digests")
@@ -971,11 +1502,11 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if !reopened.ConnectorTokenCandidate(token, connectorTestResource) || reopened.ConnectorTokenCandidate(token, connectorTestResource+"/other") {
+	if reopened.ConnectorTokenCandidate(token, connectorTestResource) == "" || reopened.ConnectorTokenCandidate(token, connectorTestResource+"/other") != "" {
 		t.Fatal("restart did not preserve the issued bearer and its audience")
 	}
 	f.clock.advance(ConnectorAccessLifetime)
-	if reopened.ConnectorTokenCandidate(token, connectorTestResource) {
+	if reopened.ConnectorTokenCandidate(token, connectorTestResource) != "" {
 		t.Fatal("an expired access token still qualifies for lookup")
 	}
 }
@@ -984,7 +1515,7 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 // and the retry succeeds.
 func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 	for _, operation := range []string{"add", "list", "remove", "request", "consent", "approve", "deny", "exchange", "exchange-offline", "refresh",
-		"revoke", "revoke-unknown", "authenticate", "call", "list-grants", "revoke-grant", "disable"} {
+		"revoke", "revoke-unknown", "authenticate", "call", "list-grants", "revoke-grant", "disable", "sweep"} {
 		t.Run(operation, func(t *testing.T) {
 			err := sweepConnectorFaults(t, func(t *testing.T) (*connectorFixture, func() error) {
 				f := newConnectorFixture(t)
@@ -1039,6 +1570,10 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 						err = f.s.RevokeConnectorGrant(t.Context(), op, grants[0].ID)
 					case "disable":
 						_, err = f.s.ReplaceConsoleAccess(t.Context(), f.account.ID, current.EditRevision, "member", true, nil)
+					case "sweep":
+						// The redeemed codes expire, so the connector batch has rows to remove.
+						f.clock.advance(ConnectorCodeLifetime)
+						_, err = f.s.Sweep(t.Context())
 					}
 					return err
 				}
@@ -1224,8 +1759,8 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 	f.clock.advance(ConnectorCodeLifetime)
 	operator := newSessionAccount(t, f.s, "operator", "operator")
 	grants, err := f.s.ListConnectorGrants(t.Context(), issueTestSession(t, f.s, operator, 9), f.account.ID)
-	if err != nil || len(grants) != 0 || count() != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 {
-		t.Fatalf("an unredeemed expired code left its grant: %+v, %v", grants, err)
+	if err != nil || len(grants) != 0 || count() != 0 || connectorRows(t, f.s, "ConnectorCode") != 1 {
+		t.Fatalf("listing counted or pruned an expired code's grant: %+v, %v", grants, err)
 	}
 	// A used code replayed after it expired is unknown and revokes nothing.
 	exchange := f.code(t, "iris.read", 2)
@@ -1254,8 +1789,14 @@ func TestConnectorGrantsWithoutALiveCredentialAreSwept(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.advance(ConnectorRefreshLifetime)
-	if count() != 0 || connectorRows(t, f.s, "ConnectorRefresh") != 0 {
-		t.Fatal("an expired refresh token kept its grant")
+	if count() != 0 {
+		t.Fatal("the list counted a grant with only expired tokens")
+	}
+	if _, err := f.s.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if connectorRows(t, f.s, "ConnectorRefresh") != 0 || connectorRows(t, f.s, "ConnectorCode") != 0 || connectorRows(t, f.s, "ConnectorGrant") != 0 {
+		t.Fatal("retention kept expired credentials or their empty grants")
 	}
 }
 
@@ -1282,6 +1823,25 @@ func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
 	}
 	if databaseState(t, f.s) != before {
 		t.Fatal("reading grant exposure changed the snapshot")
+	}
+}
+
+// A copy from a hub at schema 39 has no connector clock floor, and its grants are kept.
+func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read", 1)
+	f.tokens(t, "iris.read offline_access", 2)
+	if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;`); err != nil {
+		t.Fatal(err)
+	}
+	for elapsed, want := range map[time.Duration]int{0: 2, ConnectorAccessLifetime: 1, ConnectorRefreshLifetime: 0} {
+		count, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, f.clock.Now().Add(elapsed))
+		if err != nil || count != want {
+			t.Errorf("after %v the schema 39 snapshot has %d live grants, want %d: %v", elapsed, count, want, err)
+		}
 	}
 }
 

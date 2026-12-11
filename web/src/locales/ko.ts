@@ -329,6 +329,7 @@ const translation = {
     title: "어시스턴트 연결",
     loading: "요청을 불러오는 중…",
     request: "{{client}}이(가) {{account}}(으)로 Iris를 사용하도록 요청합니다.",
+    callback: "응답은 {{host}}(으)로 전송됩니다.",
     scopesTitle: "가능해지는 일",
     scopeRead: "내가 볼 수 있는 플릿, 스레드, 메시지 읽기",
     scopeSend: "내가 보낼 수 있는 곳에 나로서 메시지 보내기",

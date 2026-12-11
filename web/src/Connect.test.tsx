@@ -61,6 +61,7 @@ it("reads the request once, shows what it asks for and returns the approval to t
   expect(window.history.state).toBeNull();
   expect(document.location.hash).toBe("");
   expect(screen.getByRole("heading", { name: "Connect an assistant" })).toBeVisible();
+  expect(screen.getByText("Your answer goes to claude.ai.")).toBeVisible();
   expect(screen.getByText("Read the fleet, threads and messages you can see")).toBeVisible();
   expect(screen.getByText("Stay connected for up to 90 days without asking you again")).toBeVisible();
   expect(screen.getByText("iris · Read (ro)")).toBeVisible();
@@ -72,6 +73,17 @@ it("reads the request once, shows what it asks for and returns the approval to t
   expect(decisions).toEqual([{ action: "approve", body: { request }, csrf: operatorSession.csrf }]);
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+});
+
+it.each([
+  ["a port", "https://assistant.example:8443/cb?x=1", "assistant.example:8443"],
+  ["letters that look like another host's", "https://сlaude.ai/cb", "xn--laude-0ye.ai"],
+  ["an address the browser cannot read", "https://assistant.example:port/cb", "https://assistant.example:port/cb"],
+])("shows where the answer goes for %s", async (_, uri, host) => {
+  consentHandlers();
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, redirect_uri: uri })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText(`Your answer goes to ${host}.`)).toBeVisible();
 });
 
 it.each(["first-person", "second-person"])("identifies %s when two accounts share a display name", async (username) => {

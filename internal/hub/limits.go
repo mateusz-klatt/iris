@@ -34,9 +34,11 @@ type window struct {
 
 // allowRate counts one request against key's window. It returns 0 when the request is allowed,
 // and otherwise the seconds to wait, which the caller answers in its own error shape.
+// The windows have their own lock, held only here: other routes hold Hub.mu across store calls,
+// and a quota check must not wait for them.
 func (h *Hub) allowRate(key string, limit int) (retry int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.rateMu.Lock()
+	defer h.rateMu.Unlock()
 	now := h.now()
 	bucket := h.rates[key]
 	if !now.Before(bucket.start.Add(time.Minute)) {

@@ -329,6 +329,7 @@ const translation = {
     title: "Koble til en assistent",
     loading: "Laster forespørselen…",
     request: "{{client}} ber om å bruke Iris som {{account}}.",
+    callback: "Svaret ditt sendes til {{host}}.",
     scopesTitle: "Den vil kunne",
     scopeRead: "Lese flåten, tråder og meldinger du kan se",
     scopeSend: "Sende meldinger som deg der du kan sende",

@@ -329,6 +329,7 @@ const translation = {
     title: "Yhdistä avustaja",
     loading: "Ladataan pyyntöä…",
     request: "{{client}} pyytää käyttää Irisiä käyttäjänä {{account}}.",
+    callback: "Vastauksesi lähetetään osoitteeseen {{host}}.",
     scopesTitle: "Se voi",
     scopeRead: "Lukea laivaston, ketjut ja viestit, jotka näet",
     scopeSend: "Lähettää viestejä puolestasi, missä sinä voit lähettää",

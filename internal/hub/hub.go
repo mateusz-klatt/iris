@@ -52,27 +52,38 @@ type Hub struct {
 	// start is logged; authentication failures are logged either way.
 	AccessLog bool
 	// Log receives the hub's log lines; nil uses the standard logger.
-	Log           *log.Logger
-	usedMu        sync.Mutex
-	used          map[string]bool
-	publicURL     *url.URL
-	connectors    bool
-	mcpEndpoint   http.Handler
-	mcpDeadline   time.Duration
-	mcpAuthSlots  chan struct{}
-	mcpToolCounts map[string]int
-	monitors      map[string]bool
-	ui            http.Handler
-	store         *store.Store
-	token         string
-	hosts         map[string]bool
-	mux           *http.ServeMux
-	mu            sync.Mutex
-	tickets       map[string]ticket
-	now           func() time.Time
-	streamMu      sync.Mutex
-	streams       *streamWakes
-	ticketChanged chan struct{}
+	Log        *log.Logger
+	usedMu     sync.Mutex
+	used       map[string]bool
+	publicURL  *url.URL
+	connectors bool
+	// rateMu guards rates and nothing else.
+	rateMu sync.Mutex
+	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across
+	// store calls, so the connector never waits for it here.
+	connectorMu              sync.Mutex
+	connectorRefusalLogUntil time.Time
+	connectorRefusalsDropped int
+	mcpEndpoint              http.Handler
+	mcpDeadline              time.Duration
+	mcpAuthWait              time.Duration
+	mcpAuthSlots             chan struct{}
+	mcpResponses             int
+	mcpResponsesByGrant      map[string]int
+	mcpAuthenticating        map[string]*connectorAuthGate
+	mcpToolCounts            map[string]int
+	monitors                 map[string]bool
+	ui                       http.Handler
+	store                    *store.Store
+	token                    string
+	hosts                    map[string]bool
+	mux                      *http.ServeMux
+	mu                       sync.Mutex
+	tickets                  map[string]ticket
+	now                      func() time.Time
+	streamMu                 sync.Mutex
+	streams                  *streamWakes
+	ticketChanged            chan struct{}
 }
 
 func New(s *store.Store, token string, allowedHosts []string) *Hub {
@@ -112,7 +123,6 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	h.mux.HandleFunc("/", h.unknownRoute)
 	h.tokenRoutes()
 	h.connectorRoutes()
-	h.connectorOAuthRoutes()
 	h.ownerAccountsRoutes()
 	h.mux.HandleFunc("GET /v1/watch", h.watch)
 	h.mux.HandleFunc("POST /v1/wake-tickets", h.wakeTicket)
@@ -130,20 +140,49 @@ func (h *Hub) unknownRoute(w http.ResponseWriter, r *http.Request) {
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connector := h.connectorPath(r.URL.Path)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// A connector refusal before the body is read closes the connection without reading it
+	// (abandonUnreadBody). /mcp and the body read below take this over.
+	unread := connector
+	if connector {
+		w.Header().Set("Connection", "close")
+	}
+	defer func() {
+		if unread {
+			abandonUnreadBody(w)
+		}
+	}()
+	host := strings.ToLower(r.Host)
+	if !h.hosts[host] {
+		const reason = "Host is not allowed"
+		if connector {
+			writeOAuthRefusal(w, &store.Error{Code: "unauthorized", Message: reason})
+		} else {
+			h.reject(w, r, reason)
+		}
+		return
+	}
 	if connector {
 		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
 		w = response
-		method, path := r.Method, r.URL.EscapedPath()
+		method, route := r.Method, connectorRouteLabel(r.URL.EscapedPath())
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost:
+		default:
+			method = "other"
+		}
 		defer func() {
-			h.logger().Printf("connector access: method=%q path=%q status=%d", method, path, response.status)
+			if cause := recover(); cause != nil {
+				h.logger().Printf("connector access: method=%q route=%q status=panic", method, route)
+				panic(cause) // net/http still owns connection teardown
+			}
+			if response.status < http.StatusBadRequest && !response.refused.Load() {
+				h.logger().Printf("connector access: method=%q route=%q status=%d", method, route, response.status)
+			} else if suppressed, sampled := h.sampleConnectorRefusal(); sampled {
+				h.logger().Printf("connector access: method=%q route=%q status=%d suppressed=%d", method, route, response.status, suppressed)
+			}
 		}()
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	host := strings.ToLower(r.Host)
-	if !h.hosts[host] {
-		h.reject(w, r, "Host is not allowed")
-		return
 	}
 	// The connector's OAuth responses carry codes and tokens, and its callbacks must not leak
 	// them in a Referer (ADR 045).
@@ -159,6 +198,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.EscapedPath() == connectorResourcePath && host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+			unread = false // connectorMCP decides when it reads the body
 			h.connectorMCP(w, r)
 			return
 		}
@@ -192,7 +232,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
-		return
+		return // a connector's body is still unread, in whole or in part
+	}
+	if connector {
+		unread = false
+		w.Header().Del("Connection")
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
@@ -233,7 +277,7 @@ func (h *Hub) readRequestBody(w http.ResponseWriter, r *http.Request, refuse fun
 	// Keep net/http's oversized-body connection handling through the access log wrapper.
 	limitWriter := w
 	if observed, ok := w.(*connectorAccessResponse); ok {
-		limitWriter = observed.ResponseWriter
+		limitWriter = observed.Unwrap()
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(limitWriter, r.Body, limit))
 	if err != nil {

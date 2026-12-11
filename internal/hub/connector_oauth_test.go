@@ -183,6 +183,22 @@ func TestConnectorsAreOffByDefault(t *testing.T) {
 	}
 }
 
+func TestDisabledConnectorDiscoveryRootMatchesUnknownPath(t *testing.T) {
+	h, _, _ := consoleSetup(t)
+	if err := h.SetPublicURL(connectorOrigin); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"GET", "HEAD", "POST"} {
+		want := connectorCall(h, method, "/unknown-path", "", nil)
+		for _, path := range []string{"/.well-known", "/.well-known/", "/mcp", "/mcp/"} {
+			got := connectorCall(h, method, path, "", nil)
+			if got.Code != want.Code || !reflect.DeepEqual(got.Header(), want.Header()) || got.Body.String() != want.Body.String() {
+				t.Errorf("disabled %s %s returned %d, want the unknown-path response (%d)", method, path, got.Code, want.Code)
+			}
+		}
+	}
+}
+
 func TestConnectorDiscovery(t *testing.T) {
 	h, _ := connectorSetup(t)
 	resource := map[string]any{
@@ -248,10 +264,10 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	h.Log, h.AccessLog = log.New(&logs, "", 0), true
 
 	// A navigation from the assistant's site logs the redirect even if an owner bearer
-	// happens to be present. The access line carries only the request's path.
+	// happens to be present. The access line carries the fixed authorize label.
 	w := connectorCall(h, "GET", authorizeQuery(client.ID, nil), "", http.Header{"Origin": {"https://claude.ai"}, "Authorization": {"Bearer test-secret"}})
-	if w.Code != http.StatusFound || logs.String() != "connector access: method=\"GET\" path=\"/mcp/authorize\" status=302\n" {
-		t.Fatalf("authorize %d, expected one path-only redirect log", w.Code)
+	if w.Code != http.StatusFound || logs.String() != "connector access: method=\"GET\" route=\"authorize\" status=302\n" {
+		t.Fatalf("authorize %d, expected one redirect log with the authorize label", w.Code)
 	}
 	request := pendingRequest(t, h, client.ID, nil)
 
@@ -327,6 +343,11 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
 	if w.Code != 200 || rotated["refresh_token"] == tokens["refresh_token"] || rotated["access_token"] == tokens["access_token"] {
 		t.Fatalf("refresh %d %v", w.Code, rotated)
 	}
+	refresh.Set("refresh_token", rotated["refresh_token"].(string))
+	w = connectorCall(h, "POST", "/mcp/token", refresh.Encode(), header)
+	if w.Code != http.StatusTooManyRequests || connectorJSON(t, w)["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("immediate refresh did not send a retryable quota refusal, status %d", w.Code)
+	}
 
 	// Revocation answers 200 for a token it does not know and revokes the grant of one it does.
 	for _, token := range []string{"unknown", tokens["access_token"].(string)} {
@@ -349,27 +370,321 @@ func TestConnectorAccessLogOmitsQueriesAndCredentials(t *testing.T) {
 	h, _ := connectorSetup(t)
 	var logs bytes.Buffer
 	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
 	header := http.Header{
 		"Authorization": {"Bearer synthetic-private-credential"},
 		"X-Private":     {"synthetic-private-header"},
 	}
 	for _, tc := range []struct {
-		method, target, path string
-		status               int
+		method, target, route string
+		status                int
 	}{
-		{"GET", "/.well-known/oauth-protected-resource?state=synthetic-private-query", "/.well-known/oauth-protected-resource", 200},
-		{"GET", "/mcp/authorize?code=synthetic-private-query", "/mcp/authorize", 400},
-		{"POST", "/mcp", "/mcp", 401},
-		{"POST", "/mcp?token=synthetic-private-query", "/mcp", 404},
-		{"GET", "/mcp/%0Aauthorize?code=synthetic-private-query", "/mcp/%0Aauthorize", 400},
+		{"GET", "/.well-known/oauth-protected-resource?state=synthetic-private-query", "protected_resource", 200},
+		{"GET", "/mcp/authorize?code=synthetic-private-query", "authorize", 400},
+		{"POST", "/mcp", "mcp", 401},
+		{"POST", "/mcp?token=synthetic-private-query", "mcp", 404},
+		{"GET", "/mcp/%0Aauthorize?code=synthetic-private-query", "unknown", 400},
 	} {
 		logs.Reset()
 		if w := connectorCall(h, tc.method, tc.target, "", header); w.Code != tc.status {
-			t.Fatalf("%s %s returned %d, want %d", tc.method, tc.path, w.Code, tc.status)
+			t.Fatalf("%s %s returned %d, want %d", tc.method, tc.route, w.Code, tc.status)
 		}
-		want := fmt.Sprintf("connector access: method=%q path=%q status=%d\n", tc.method, tc.path, tc.status)
+		want := fmt.Sprintf("connector access: method=%q route=%q status=%d\n", tc.method, tc.route, tc.status)
+		if tc.status >= http.StatusBadRequest {
+			want = fmt.Sprintf("connector access: method=%q route=%q status=%d suppressed=0\n", tc.method, tc.route, tc.status)
+		}
 		if logs.String() != want {
-			t.Errorf("%s %s did not emit exactly one path-only log with status %d", tc.method, tc.path, tc.status)
+			t.Errorf("%s %s did not emit one route-labeled log with status %d", tc.method, tc.route, tc.status)
+		}
+		now = now.Add(time.Minute)
+	}
+}
+
+func TestConnectorAccessLogRecordsPanics(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	const path = "/mcp/panic"
+	cause := fmt.Errorf("synthetic panic cause")
+	h.mux.HandleFunc("GET "+path, func(http.ResponseWriter, *http.Request) { panic(cause) })
+	defer func() {
+		if recovered := recover(); recovered != cause {
+			t.Errorf("net/http would recover %v, want the original panic", recovered)
+		}
+		if logs.String() != "connector access: method=\"GET\" route=\"unknown\" status=panic\n" {
+			t.Error("access log did not record a route-labeled panic outcome")
+		}
+	}()
+	connectorCall(h, "GET", path, "", nil)
+}
+
+func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
+	h, _ := connectorSetup(t)
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	h.Limits.AddressPerMinute = 1
+	const discovery = "/.well-known/oauth-protected-resource"
+	for range 24 {
+		r := httptest.NewRequest("GET", "http://wrong.example"+discovery, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		// The Host refusal uses the RFC 6749 5.2 shape like every other connector refusal.
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Content-Type") != "application/json" ||
+			!reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
+			t.Fatalf("wrong Host returned %d %q, want a 401 OAuth refusal", w.Code, w.Body.String())
+		}
+	}
+	if logs.Len() != 0 {
+		t.Error("requests refused by the Host check wrote to the log")
+	}
+	logs.Reset()
+	// Each window logs its first refusal with the count left out since the previous line:
+	// none before the first window, then the 47 refusals after the first window's sample.
+	for window, suppressed := range []int{0, 47} {
+		if w := connectorCall(h, "GET", discovery, "", nil); w.Code != http.StatusOK {
+			t.Fatalf("discovery got %d, want 200", w.Code)
+		}
+		for i := range 24 {
+			if w := connectorCall(h, "GET", discovery, "", nil); w.Code != http.StatusTooManyRequests {
+				t.Fatalf("over-quota discovery got %d, want 429", w.Code)
+			}
+			if w := connectorCall(h, "GET", "/mcp", "", nil); w.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("MCP request %d with a refused method got %d, want 405", i, w.Code)
+			}
+		}
+		want := fmt.Sprintf("connector access: method=\"GET\" route=\"protected_resource\" status=200\n"+
+			"connector access: method=\"GET\" route=\"protected_resource\" status=429 suppressed=%d\n", suppressed)
+		if logs.String() != want {
+			t.Errorf("window %d logged %q, want one success and one sampled refusal carrying suppressed=%d", window, logs.String(), suppressed)
+		}
+		logs.Reset()
+		now = now.Add(time.Minute)
+	}
+}
+
+// A refusal that answers below 400, and the bare discovery root, share the refusal sampler.
+func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, clientID, _ := connectorAccessToken(t, h, "Person")
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	for range 24 {
+		r := httptest.NewRequest("GET", "http://wrong.example/.well-known", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized || !reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
+			t.Fatalf("the discovery root with a wrong Host returned %d %q, want a 401 OAuth refusal", w.Code, w.Body.String())
+		}
+	}
+	if logs.Len() != 0 {
+		t.Errorf("the discovery root's Host refusals wrote %q", logs.String())
+	}
+	refusedAuthorize := authorizeQuery(clientID, func(q url.Values) { q.Del("response_type") })
+	listen := mcpRequest("subscriptions/listen", 1, nil)
+	fleet := mcpRequest("tools/call", 1, map[string]any{"name": "fleet", "arguments": map[string]any{}})
+	grant := h.store.ConnectorTokenCandidate(access, connectorIssuer)
+	const flood = 12
+	suppressed := 0
+	for _, tc := range []struct {
+		method, route string
+		status        int
+		send          func() *httptest.ResponseRecorder
+	}{
+		{"GET", "unknown", http.StatusNotFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", "/.well-known", "", nil) }},
+		{"GET", "authorize", http.StatusFound, func() *httptest.ResponseRecorder { return connectorCall(h, "GET", refusedAuthorize, "", nil) }},
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder { return connectorCall(h, "POST", "/mcp", listen, mcpHeader(access)) }},
+		// The grant already runs its two tools, so the call is refused with a tool error.
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder {
+			h.connectorMu.Lock()
+			h.mcpToolCounts[grant] = 2
+			h.connectorMu.Unlock()
+			w := connectorCall(h, "POST", "/mcp", fleet, mcpHeader(access))
+			if !strings.Contains(w.Body.String(), "rate_limited") {
+				t.Fatalf("the busy grant's tool call returned %s", w.Body.String())
+			}
+			return w
+		}},
+		// A reply over the response cap is replaced by a JSON-RPC error.
+		{"POST", "mcp", http.StatusOK, func() *httptest.ResponseRecorder {
+			h.connectorMu.Lock()
+			delete(h.mcpToolCounts, grant)
+			h.connectorMu.Unlock()
+			h.mcpEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(strings.Repeat("x", connectorResponseLimit+1)))
+			})
+			w := connectorCall(h, "POST", "/mcp", fleet, mcpHeader(access))
+			if !strings.Contains(w.Body.String(), "-32000") {
+				t.Fatalf("the oversized reply returned %s", w.Body.String())
+			}
+			return w
+		}},
+	} {
+		logs.Reset()
+		for range flood {
+			if w := tc.send(); w.Code != tc.status {
+				t.Fatalf("%s refusal returned %d, want %d", tc.route, w.Code, tc.status)
+			}
+		}
+		want := fmt.Sprintf("connector access: method=%q route=%q status=%d suppressed=%d\n", tc.method, tc.route, tc.status, suppressed)
+		if logs.String() != want {
+			t.Errorf("a %s refusal flood logged %q, want one sampled line", tc.route, logs.String())
+		}
+		suppressed = flood - 1
+		now = now.Add(time.Minute)
+	}
+}
+
+// OAuth 2.1 drops redirect_uri from the code exchange. Without it the code stays bound to its
+// own redirect URI. A sent one must match byte for byte, and an empty one is refused.
+func TestConnectorCodeExchangeMayOmitRedirectURI(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	client, secret := addConnectorClient(t, h, connectorCallback, "")
+	browser := connectorBrowser(t, h, "Person")
+	code := func() string {
+		t.Helper()
+		redirect, err := url.Parse(connectorJSON(t, browser.consent(h, "approve", pendingRequest(t, h, client.ID, nil)))["redirect_to"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return redirect.Query().Get("code")
+	}
+	exchange := func(redirect []string) *httptest.ResponseRecorder {
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {code()}, "code_verifier": {connectorVerifier}, "resource": {connectorIssuer}}
+		if redirect != nil {
+			form["redirect_uri"] = redirect
+		}
+		return connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(client.ID, secret))
+	}
+	w := exchange(nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("a redemption without redirect_uri got %d %s", w.Code, w.Body.String())
+	}
+	mcpTool(t, h, connectorJSON(t, w)["access_token"].(string), "whoami", nil)
+	for _, tc := range []struct {
+		redirect []string
+		code     string
+	}{
+		{[]string{connectorCallback + "?other"}, "invalid_grant"},
+		{[]string{""}, "invalid_request"},
+	} {
+		w := exchange(tc.redirect)
+		if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != tc.code {
+			t.Errorf("redirect_uri %q got %d %s, want %s", tc.redirect[0], w.Code, w.Body.String(), tc.code)
+		}
+	}
+}
+
+func TestConnectorRefreshMayOmitResource(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	_, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer + "/other"}}
+	// A resource that is sent must match, and refusing another one spends nothing.
+	w := connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(clientID, secret))
+	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
+		t.Fatalf("a refresh for another resource got %d %s", w.Code, w.Body.String())
+	}
+	form.Del("resource")
+	w = connectorCall(h, "POST", "/mcp/token", form.Encode(), basicAuth(clientID, secret))
+	if w.Code != http.StatusOK {
+		t.Fatalf("a refresh without resource got %d %s", w.Code, w.Body.String())
+	}
+	// The new token is still bound to the grant's resource.
+	access := connectorJSON(t, w)["access_token"].(string)
+	mcpTool(t, h, access, "whoami", nil)
+	if _, err := h.store.AuthenticateConnectorToken(t.Context(), access, connectorIssuer+"/other"); err == nil {
+		t.Fatal("the new token authenticated for another resource")
+	}
+}
+
+func TestConnectorFloodBoundsAccessLogVolume(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	token, _, _, _ := connectorAccessToken(t, h, "Person")
+	var logs bytes.Buffer
+	h.Log = log.New(&logs, "", 0)
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	h.rates = map[string]window{}
+	h.Limits.TokenPerMinute = 1
+	h.Limits.AddressPerMinute = 1
+	list := mcpRequest("tools/list", 1, nil)
+	path := "/mcp/" + strings.Repeat("synthetic-segment", 256)
+	if got := connectorCall(h, strings.Repeat("SYNTHETIC", 32), path, "", nil).Code; got != 404 {
+		t.Fatalf("unknown route status %d", got)
+	}
+	if got := logs.String(); got != "connector access: method=\"other\" route=\"unknown\" status=404 suppressed=0\n" {
+		t.Error("unknown path did not get a fixed-size route label")
+	}
+	logs.Reset()
+	now = now.Add(time.Minute)
+	for i := range 40 {
+		want := http.StatusTooManyRequests
+		if i == 0 {
+			want = http.StatusOK
+		}
+		if got := connectorCall(h, "POST", "/mcp", list, mcpHeader(token)).Code; got != want {
+			t.Fatalf("allowed Host request %d returned %d, want %d", i, got, want)
+		}
+	}
+	const want = "connector access: method=\"POST\" route=\"mcp\" status=200\nconnector access: method=\"POST\" route=\"mcp\" status=429 suppressed=0\n"
+	if logs.String() != want {
+		t.Error("allowed Host flood did not log one success and one sampled 429 with fixed route labels")
+	}
+}
+
+func TestConnectorRejectsReservedCallbackQueryKeys(t *testing.T) {
+	h, file := connectorSetup(t)
+	for _, key := range []string{"state", "iss", "code", "error", "error_description", "error_uri", "%73tate", "error%5furi", "iss%zz", "x=1;state"} {
+		callback := connectorCallback + "?" + key + "=value"
+		body, _ := json.Marshal(map[string]any{"name": "Callback", "redirect_uris": []string{callback}})
+		w := connectorCall(h, "POST", "/v1/connector/clients", string(body), http.Header{"Authorization": {"Bearer test-secret"}})
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("owner registration accepted query key %q with status %d", key, w.Code)
+		}
+	}
+	addConnectorClient(t, h, connectorCallback+"?return=%2Fwelcome%3Fstate%3Dset&%78=1", "")
+	client, _ := addConnectorClient(t, h, connectorCallback, "")
+	legacy := connectorCallback + "?%63ode=legacy"
+	callbacks, _ := json.Marshal([]string{legacy})
+	consoleDB(t, file, "UPDATE ConnectorClient SET redirect_uris=? WHERE id=?", string(callbacks), client.ID)
+	w := connectorCall(h, "GET", authorizeQuery(client.ID, func(q url.Values) { q.Set("redirect_uri", legacy) }), "", nil)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Error("authorize redirected to a legacy callback that conflicts with OAuth response keys")
+	}
+}
+
+func TestConnectorForeignAndUnknownCredentialsReturnSameError(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	_, refresh, issuedTo, _ := connectorAccessToken(t, h, "Person")
+	client, secret := addConnectorClient(t, h, connectorCallback, "")
+	w := connectorBrowser(t, h, "Person").consent(h, "approve", pendingRequest(t, h, issuedTo, nil))
+	redirect, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		form       url.Values
+		key, value string
+	}{
+		{url.Values{"grant_type": {"authorization_code"}, "code_verifier": {connectorVerifier}, "redirect_uri": {connectorCallback}, "resource": {connectorIssuer}}, "code", redirect.Query().Get("code")},
+		{url.Values{"grant_type": {"refresh_token"}, "resource": {connectorIssuer}}, "refresh_token", refresh},
+	} {
+		call := func(value string) *httptest.ResponseRecorder {
+			tc.form.Set(tc.key, value)
+			return connectorCall(h, "POST", "/mcp/token", tc.form.Encode(), basicAuth(client.ID, secret))
+		}
+		foreign, unknown := call(tc.value), call("unissued-credential")
+		if foreign.Code != 400 || unknown.Code != 400 || connectorJSON(t, unknown)["error"] != "invalid_grant" || foreign.Body.String() != unknown.Body.String() {
+			t.Errorf("foreign and unknown %s did not get identical invalid_grant responses", tc.key)
 		}
 	}
 }
@@ -490,8 +805,11 @@ func TestConnectorCredentialsAreBoundToTheCurrentPublicOrigin(t *testing.T) {
 	if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
 		t.Errorf("code for the former origin: %d", w.Code)
 	}
-	for _, resource := range []string{connectorIssuer, nextOrigin + "/mcp"} {
+	for _, resource := range []string{connectorIssuer, nextOrigin + "/mcp", "absent"} {
 		refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "resource": {resource}}
+		if resource == "absent" {
+			refresh.Del("resource")
+		}
 		w = atNextOrigin("POST", "/mcp/token", refresh.Encode(), header, nil)
 		if w.Code != http.StatusBadRequest || connectorJSON(t, w)["error"] != "invalid_target" {
 			t.Errorf("refresh for resource %s: %d", resource, w.Code)
@@ -648,7 +966,8 @@ func TestConnectorTokenRequestShape(t *testing.T) {
 		"no grant type":      {"/mcp/token", "resource=x", withBasic(nil), false, 400, "invalid_request"},
 		"password grant":     {"/mcp/token", "grant_type=password", withBasic(nil), false, 400, "unsupported_grant_type"},
 		"no verifier":        {"/mcp/token", "grant_type=authorization_code&code=x&redirect_uri=y&resource=z", withBasic(nil), false, 400, "invalid_request"},
-		"no resource":        {"/mcp/token", "grant_type=refresh_token&refresh_token=x", withBasic(nil), false, 400, "invalid_request"},
+		"no resource":        {"/mcp/token", "grant_type=authorization_code&code=x&code_verifier=y", withBasic(nil), false, 400, "invalid_request"},
+		"empty resource":     {"/mcp/token", "grant_type=refresh_token&refresh_token=x&resource=", withBasic(nil), false, 400, "invalid_target"},
 		"unknown refresh":    {"/mcp/token", grant.Encode() + "&client_id=" + client.ID, withBasic(nil), false, 400, "invalid_grant"},
 		"revoke no token":    {"/mcp/revoke", "token_type_hint=refresh_token", withBasic(nil), false, 400, "invalid_request"},
 		"revoke no client":   {"/mcp/revoke", "token=x", formHeader(), false, 401, "invalid_client"},

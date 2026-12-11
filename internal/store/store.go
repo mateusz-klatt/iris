@@ -141,6 +141,9 @@ var connectorSchema string
 //go:embed migrations/039.sql
 var connectorOAuthSchema string
 
+//go:embed migrations/040.sql
+var connectorRetentionSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -185,6 +188,24 @@ type Store struct {
 	connectorAccessMu       sync.RWMutex
 	connectorAccessByDigest map[[32]byte]connectorAccessCandidate
 	connectorAccessByGrant  map[string][32]byte
+	connectorWriterMu       sync.Mutex
+	connectorWriters        map[string]int
+	// The connector clock (connectorNow) is the last connector time handed out, in
+	// milliseconds, and the monotonic tick when it was. Startup seeds it from the persisted
+	// floor in ConnectorRequestExpiry.
+	connectorClockMu   sync.Mutex
+	connectorClockMS   int64
+	connectorClockTick int64
+	// connectorGrantCursor is where grant cleanup resumes its scan: the expiry and rowid of
+	// the last grant it examined. The zero cursor starts from the beginning.
+	connectorGrantCursor connectorGrantCursor
+	// Connector cleanup deletes up to connectorSweepBatch rows per table in each short
+	// transaction, and at most connectorSweepBatches of them in one retention run.
+	connectorSweepBatch   int
+	connectorSweepBatches int
+	// connectorBoot is random for each start. A signed authorization request carries it, so a
+	// restart ends every undecided request.
+	connectorBoot [16]byte
 	// reads is cancelled when Close begins. readMu guards readsClosed and admission
 	// onto readWG. Close waits out the reads it cancelled before it closes either
 	// pool or releases the database lock: sql.DB.Close does not wait for a Conn
@@ -226,6 +247,9 @@ type transaction struct {
 	// Publish these changes only if the write transaction commits. A nil entry
 	// forgets the grant's current digest.
 	connectorAccessChanges map[string]*connectorAccessCandidate
+	// connectorGrantCursor, when set, is published after COMMIT, so a failed cleanup batch
+	// does not skip the grants it examined.
+	connectorGrantCursor *connectorGrantCursor
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
 	conn      *sql.Conn
@@ -373,7 +397,10 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
 	s.connectorAccessByGrant = make(map[string][32]byte)
+	s.connectorWriters = make(map[string]int)
+	s.connectorSweepBatch, s.connectorSweepBatches = connectorSweepBatch, connectorSweepBatches
 	_, _ = rand.Read(s.invitationKey[:]) // crypto/rand.Read never returns an error
+	_, _ = rand.Read(s.connectorBoot[:])
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -451,13 +478,16 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if _, err := t.execQuiet(ensureConnectorKeySQL, newConnectorKey()); err != nil {
 			return err
 		}
-		if err := t.loadConnectorAccess(); err != nil {
-			return err
-		}
 		if _, err := t.exec("UPDATE Meta SET boot_epoch=boot_epoch+1 WHERE id=1"); err != nil {
 			return err
 		}
-		if err := t.row("SELECT stream_id,boot_epoch FROM Meta WHERE id=1").Scan(&s.stream, &s.epoch); err != nil {
+		// The connector clock floor survives restarts, so a clock that went back while the hub
+		// was down cannot revive a connector credential that had expired (ADR 045).
+		if err := t.row("SELECT m.stream_id,m.boot_epoch,e.floor_ms FROM Meta m JOIN ConnectorRequestExpiry e ON e.id=1 WHERE m.id=1").Scan(&s.stream, &s.epoch, &s.connectorClockMS); err != nil {
+			return err
+		}
+		s.connectorClockTick = clock.Tick()
+		if err := t.loadConnectorAccess(); err != nil {
 			return err
 		}
 		if _, err := t.exec("UPDATE Execution SET recovery_deadline=? WHERE state='active' AND recovery_deadline IS NULL", clock.Now().Add(120*time.Second).UnixMilli()); err != nil {
@@ -763,6 +793,9 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)
+	if tx.connectorGrantCursor != nil {
+		s.connectorGrantCursor = *tx.connectorGrantCursor // only cleanup, holding the writer, uses it
+	}
 	if tx.hasExpireTick {
 		s.lastExpireTick = tx.expireTick
 	}

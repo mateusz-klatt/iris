@@ -329,6 +329,7 @@ const translation = {
     title: "アシスタントを接続",
     loading: "リクエストを読み込んでいます…",
     request: "{{client}} が {{account}} として Iris を使うことを求めています。",
+    callback: "回答は {{host}} に送信されます。",
     scopesTitle: "できるようになること",
     scopeRead: "あなたが見られるフリート、スレッド、メッセージを読む",
     scopeSend: "あなたが送信できる場所で、あなたとしてメッセージを送る",

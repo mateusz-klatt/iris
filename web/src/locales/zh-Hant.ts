@@ -329,6 +329,7 @@ const translation = {
     title: "連接助理",
     loading: "正在載入請求…",
     request: "{{client}} 要求以 {{account}} 的身分使用 Iris。",
+    callback: "您的回覆將傳送至 {{host}}。",
     scopesTitle: "它將能夠",
     scopeRead: "讀取您能看到的機群、討論串與訊息",
     scopeSend: "在您可以傳送的地方以您的名義傳送訊息",
