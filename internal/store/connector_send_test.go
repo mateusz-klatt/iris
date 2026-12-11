@@ -15,6 +15,14 @@ func (f *connectorFixture) sender(t *testing.T, n byte) Principal {
 	return ConnectorPrincipalFor(f.tokens(t, connectorSendScopes, n).AccessToken, connectorTestResource)
 }
 
+// writer is another person who may write in the repository and uses the same client.
+func (f *connectorFixture) writer(t *testing.T, n byte) *connectorFixture {
+	t.Helper()
+	other := f.anotherPerson(t, n)
+	grantNamed(t, f.s, other.account, f.repo, "rw")
+	return other
+}
+
 func (f *connectorFixture) mail(body string) Request {
 	return Request{RepositoryID: f.repo, To: []string{f.agent}, Subject: "from an assistant", Body: body}
 }
@@ -93,9 +101,12 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	if other := f.send(t, p, f.mail("twice")); other["message_id"] == first["message_id"] {
 		t.Fatal("a different message was taken for a retry")
 	}
-	// Another assistant of the same person is not a retry of this one.
-	if other := f.send(t, f.anotherAssistant(t).sender(t, 2), f.mail("once")); other["message_id"] == first["message_id"] {
-		t.Fatal("another grant's message was taken for a retry")
+	// Neither another assistant of the same person nor the same assistant of another person
+	// is a retry of this one.
+	for _, other := range []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3)} {
+		if again := f.send(t, other, f.mail("once")); again["message_id"] == first["message_id"] {
+			t.Fatal("another grant's message was taken for a retry")
+		}
 	}
 }
 
@@ -214,7 +225,7 @@ func TestConnectorSendNeedsCurrentWriteAccess(t *testing.T) {
 
 func TestConnectorSendLimitIsPerGrant(t *testing.T) {
 	f := newConnectorFixture(t)
-	p, other := f.sender(t, 1), f.anotherAssistant(t).sender(t, 2)
+	p, others := f.sender(t, 1), []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3)}
 	var first map[string]any
 	for i := range connectorSendLimit {
 		out := f.send(t, p, f.mail(fmt.Sprint(i)))
@@ -226,7 +237,9 @@ func TestConnectorSendLimitIsPerGrant(t *testing.T) {
 	if again := f.send(t, p, f.mail("0")); again["message_id"] != first["message_id"] {
 		t.Fatal("a retry over the limit was not answered")
 	}
-	f.send(t, other, f.mail("from another assistant"))
+	for _, other := range others {
+		f.send(t, other, f.mail("from another grant"))
+	}
 	f.clock.advance(time.Minute)
 	f.send(t, p, f.mail("one too many"))
 }

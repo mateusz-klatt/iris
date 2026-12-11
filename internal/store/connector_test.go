@@ -500,7 +500,7 @@ func TestExpiredConnectorAccessStaysDeadWhenTheClockStepsBackBetweenSweeps(t *te
 	}
 	// A connector write persists the clock, so a restart resumes from it even if the wall
 	// clock is further back still.
-	later := f.tokens(t, ConnectorScopeRead, 2)
+	later := f.anotherPerson(t, 2).tokens(t, ConnectorScopeRead, 2)
 	f.rollBack(t, 5*time.Minute)
 	if _, err := f.s.AuthenticateConnectorToken(t.Context(), early.AccessToken, connectorTestResource); err == nil {
 		t.Error("a restart behind the last persisted write revived an expired access token")
@@ -765,14 +765,14 @@ func TestConnectorAdmissionKeepsOnlyTheConfiguredAudience(t *testing.T) {
 	f := newConnectorFixture(t)
 	current := f.tokens(t, ConnectorScopeRead, 1)
 	const formerResource = "https://old-hub.example/mcp"
-	other := f.anotherAssistant(t)
+	other := f.anotherPerson(t, 2)
 	authorization := other.authorization(ConnectorScopeRead, 2)
 	authorization.Resource = formerResource
 	request, err := f.s.RequestConnectorAuthorization(t.Context(), formerResource, authorization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	approved, err := f.s.ApproveConnectorRequest(t.Context(), formerResource, f.person, request)
+	approved, err := f.s.ApproveConnectorRequest(t.Context(), formerResource, other.person, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1107,8 +1107,7 @@ func TestConnectorRefreshRefusals(t *testing.T) {
 	_, err = f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(next.RefreshToken))
 	consoleError(t, err, "invalid_grant")
 	// Retention clears expired credentials while preserving those subsequently issued.
-	f.person = issueTestSession(t, f.s, f.account, 2)
-	f.tokens(t, "iris.read offline_access", 2)
+	f.anotherPerson(t, 2).tokens(t, "iris.read offline_access", 2)
 	if _, err := f.s.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1636,6 +1635,9 @@ func TestConnectorReuseRevocationIsAtomic(t *testing.T) {
 				if _, err := f.s.RefreshConnectorToken(t.Context(), connectorTestResource, f.auth, f.refresh(tokens.RefreshToken)); err != nil {
 					t.Fatal(err)
 				}
+				// Each person also has a newer approval of the same client, not yet redeemed.
+				f.code(t, "iris.read", 3)
+				other.code(t, "iris.read", 4)
 				return f, func() error {
 					if operation == "code" {
 						_, err := f.s.ExchangeConnectorCode(t.Context(), connectorTestResource, f.auth, exchange)
@@ -1646,7 +1648,7 @@ func TestConnectorReuseRevocationIsAtomic(t *testing.T) {
 				}
 			})
 			consoleError(t, err, "invalid_grant")
-			if connectorRows(t, last.s, "ConnectorGrant") != 1 {
+			if connectorRows(t, last.s, "ConnectorGrant") != 3 {
 				t.Fatal("reuse did not revoke exactly its own grant")
 			}
 		})
