@@ -1745,8 +1745,12 @@ the read transaction.
 the flag appears on each affected row. When the agents list is cut, `fleet` also gives
 `agent_count`, the number of agents the account may read. The hub keeps both fields outside
 `untrusted_data`. An agent is live while its latest session holds its lease or is within the
-recovery window after a hub restart. An agent whose lease ran out can still show `state: "active"`
-until the hub next expires leases, but it is not listed as live.
+recovery window after a hub restart. A claim is live while the session that holds it is, and
+until its own expiry if it has one. `fleet` decides both from the stored deadlines, while `state`
+is the stored state. So an agent whose lease ran out can still show `state: "active"` until the
+hub next expires leases, but it is not listed as live. After the hub itself stalls, `fleet` can
+rank a session as not live, and omit its claims, although the next expiry run would extend its
+lease to make up for the stall.
 
 Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments

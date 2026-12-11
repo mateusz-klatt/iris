@@ -77,8 +77,14 @@ func claimConflictText(c map[string]any, place string) string {
 }
 
 func (t *transaction) claimRows(repo string, limit ...int) ([]claim, error) {
-	q := `SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,'') FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active' ORDER BY c.fence`
+	q := `SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,'') FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active'`
 	args := []any{repo}
+	if t.connector != nil {
+		// A connector read runs no expiry, so it leaves out what the next one would revoke.
+		q += " AND " + connectorLiveSQL + " AND (c.expires_ms IS NULL OR c.expires_ms>?)"
+		args = append(append(args, t.connectorLiveArgs()...), t.s.clock.Now().UnixMilli())
+	}
+	q += " ORDER BY c.fence"
 	if len(limit) > 0 {
 		q += " LIMIT ?"
 		args = append(args, limit[0])

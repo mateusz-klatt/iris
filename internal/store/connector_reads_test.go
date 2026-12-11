@@ -249,6 +249,73 @@ func TestConnectorFleetListsLiveAgentsFirst(t *testing.T) {
 	}
 }
 
+func TestConnectorFleetOmitsLapsedClaimsBeforeTheLimit(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
+	now, tick, epoch := f.clock.Now().UnixMilli(), f.clock.Tick(), f.s.epoch
+	const lease = "UPDATE Execution SET recovery_deadline=?,boot_epoch=?,deadline_tick_ms=? WHERE id=?"
+	const expiry = "UPDATE Claim SET expires_ms=? WHERE execution_id=?"
+	// Each holder is put one way on one side of a deadline. A deadline that is now has
+	// lapsed, and one that is a millisecond away has not.
+	holders := []struct {
+		name, sql string
+		args      []any
+		claims    int
+	}{
+		{"lapsed-lease", lease, []any{nil, epoch, tick}, 30},
+		{"lapsed-earlier-boot", lease, []any{nil, epoch - 1, tick + 60000}, 30},
+		{"lapsed-recovery", lease, []any{now, epoch, tick + 60000}, 30},
+		{"lapsed-claim", expiry, []any{now}, 30},
+		{"live-lease", lease, []any{nil, epoch, tick + 1}, 1},
+		{"live-recovery", lease, []any{now + 1, epoch - 1, tick}, 1},
+		{"live-claim", expiry, []any{now + 1}, 1},
+		{"live-no-expiry", lease, []any{nil, epoch, tick + 60000}, 1},
+	}
+	// Every claim is made first: a writer's own expiry would revoke the lapsed ones.
+	var all []string
+	ids := make([]string, len(holders))
+	for i, h := range holders {
+		r, _ := session(t, f.s, 2+i)
+		ids[i] = r.ExecutionID
+		for n := range h.claims {
+			path := fmt.Sprintf("%s-%02d", h.name, n)
+			call(t, f.s, "claim", claimRequest(r, path, path, "exact"))
+			all = append(all, path)
+		}
+	}
+	for i, h := range holders {
+		if _, err := f.s.db.Exec(h.sql, append(h.args, ids[i])...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := func(out map[string]any, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out["truncated"] != nil {
+			t.Error("a list with no live entry omitted says it is truncated")
+		}
+		var got []string
+		for _, c := range out["claims"].([]map[string]any) {
+			got = append(got, c["path"].(string))
+		}
+		return got
+	}
+	verify := func(want ...string) {
+		t.Helper()
+		if got := paths(f.s.CallAuthorized(t.Context(), p, "ui_overview", Request{})); !slices.Equal(got, want) {
+			t.Errorf("fleet claims\n got %v\nwant %v", got, want)
+		}
+		if got := paths(f.s.CallConsole(t.Context(), f.person, "ui_overview", Request{})); !slices.Equal(got, all) {
+			t.Errorf("console claims\n got %v\nwant %v", got, all)
+		}
+	}
+	verify("live-lease-00", "live-recovery-00", "live-claim-00", "live-no-expiry-00")
+	f.clock.advance(time.Millisecond)
+	verify("live-no-expiry-00")
+}
+
 func TestConnectorFleetSelectsItsRosterWithoutScanningHistory(t *testing.T) {
 	s, clock, _ := testStore(t)
 	details := queryPlan(t, s, connectorFleetAgentsSQL("1=1"), clock.Now().UnixMilli(), s.epoch, clock.Tick(), connectorFleetLimit+1)

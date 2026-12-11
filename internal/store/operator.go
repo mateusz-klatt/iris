@@ -338,7 +338,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	queryArgs := agentArgs
 	if t.connector != nil {
 		query = connectorFleetAgentsSQL(agentScope)
-		queryArgs = slices.Concat([]any{t.s.clock.Now().UnixMilli(), t.s.epoch, t.s.clock.Tick()}, agentArgs, []any{connectorFleetLimit + 1})
+		queryArgs = slices.Concat(t.connectorLiveArgs(), agentArgs, []any{connectorFleetLimit + 1})
 	}
 	rows, err := t.rows(query, queryArgs...)
 	if err != nil {
