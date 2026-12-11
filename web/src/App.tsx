@@ -734,17 +734,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         threadId: newestToYou.thread_id,
         repositoryId: newestToYou.repository_id,
       });
-      // Every-message mode plays this mail from recent_mail. The shared address's tone below has
-      // the same sender for mail to both, so the sender gap keeps it to one.
+      // Every-message mode plays this mail from recent_mail. The sender gap is the person's own,
+      // so mail from two people is two tones.
       if (inboxSoundRef.current === "mine") {
-        scheduleTones([{ sender: operatorName, tone: mailArrivalTone(undefined, overview.agents) }]);
+        scheduleTones([{ sender: newestToYou.sender_account_id!, tone: mailArrivalTone(undefined, overview.agents) }]);
       }
     }
     const previous = Number(document.body.dataset.humanUnread ?? "-1");
     const arrived = previous >= 0 ? overview.human_unread - previous : 0;
-    if (arrived > 0) {
-      // Mail to both is announced once, as the mail that names this person.
-      setArrival(newestToYou !== undefined && newestToYou.thread_id === overview.newest_mail?.thread_id ? null : {
+    // Mail to both is announced once, as the mail that names this person. The shared mail names no
+    // message, so its thread stands in for one.
+    if (arrived > 0 && newestToYou !== undefined && newestToYou.thread_id === overview.newest_mail?.thread_id) {
+      setArrival(null);
+    } else if (arrived > 0) {
+      setArrival({
         sender: overview.newest_mail?.sender ?? "",
         label: overview.newest_mail?.label,
         count: arrived,
