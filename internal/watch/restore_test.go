@@ -150,9 +150,23 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			go func() { defer close(done); _ = r.Run(runCtx) }()
 			t.Cleanup(func() { stop(); <-done })
 			h.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m1", To: []string{name}, Body: "before"})
-			high := cursorOf(h.call(t, "events", store.Request{ExecutionID: reader})["high_water"])
+			// The reader's own latest attention. The hub-wide high-water mark can be past it, after
+			// an event the reader is not sent, and the monitor then never saves that far.
+			attention := func(at realHub) int64 {
+				var cursor int64
+				for _, e := range at.call(t, "events", store.Request{ExecutionID: reader})["events"].([]map[string]any) {
+					if e["kind"] == "inbox_changed" {
+						cursor = cursorOf(e["cursor"])
+					}
+				}
+				return cursor
+			}
+			m1 := attention(h)
+			if m1 <= 0 {
+				t.Fatalf("m1's attention is at %d", m1)
+			}
 			within(t, "the live announcement and its save", func() bool {
-				return strings.Contains(out.String(), "1 new message") && remembered.Load() >= high
+				return strings.Contains(out.String(), "1 new message") && remembered.Load() >= m1
 			})
 			R := remembered.Load()
 
@@ -188,22 +202,13 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			}
 			// m2's attention lands at or below the monitor's cursor. Unrelated mail then moves the
 			// high-water mark past that cursor, so m3's attention lands above it.
-			attention := func() int64 {
-				var at int64
-				for _, e := range hb.call(t, "events", store.Request{ExecutionID: reader})["events"].([]map[string]any) {
-					if e["kind"] == "inbox_changed" {
-						at = cursorOf(e["cursor"])
-					}
-				}
-				return at
-			}
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m2", To: []string{name}, Body: "after"})
-			A := attention()
+			A := attention(hb)
 			for i := 0; cursorOf(hb.call(t, "events", store.Request{ExecutionID: reader})["high_water"]) <= R; i++ {
 				hb.call(t, "messages", store.Request{ExecutionID: other, Generation: otherGen, Key: fmt.Sprint("v", i), To: []string{senderName}, Body: "y"})
 			}
 			hb.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: "m3", To: []string{name}, Body: "later"})
-			B := attention()
+			B := attention(hb)
 			if A <= 0 || A > R || R >= B {
 				t.Fatalf("the case needs 0 < A ≤ R < B: A %d, R %d, B %d", A, R, B)
 			}

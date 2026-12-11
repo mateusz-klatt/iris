@@ -50,12 +50,13 @@ const (
 	ConnectorSecretBasic = "client_secret_basic"
 	ConnectorSecretPost  = "client_secret_post"
 
-	maxConnectorName  = 128
-	maxConnectorState = 512
+	maxConnectorName = 128
+	// Gemini was seen to send 1,079 characters of state, and is reported to send 1,400.
+	maxConnectorState = 4096
 	maxRedirectURI    = 2048
-	// Matches the console's connect hash limit. Even at sixfold JSON escaping
-	// for the bounded resource, redirect and state, the fixed fields and MAC
-	// leave the base64 value under 30 KiB.
+	// Matches the console's connect hash limit. A signed request is encoded without HTML
+	// escaping, so JSON at most doubles the bounded resource, redirect and state, and the
+	// base64 value stays under 20 KiB.
 	maxConnectorRequest = 32_768
 )
 
@@ -639,7 +640,7 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 			return fail("invalid_request", "a PKCE S256 code challenge is required")
 		}
 		if !connectorText(in.State, maxConnectorState) {
-			return fail("invalid_request", "state must be at most 512 bytes of printable UTF-8")
+			return fail("invalid_request", "state must be at most 4096 bytes of printable UTF-8")
 		}
 		scopes, err := connectorScopeSet(in.Scope)
 		if err != nil {
@@ -655,11 +656,16 @@ func (s *Store) RequestConnectorAuthorization(ctx context.Context, resource stri
 		nonce := make([]byte, 16)
 		_, _ = rand.Read(nonce) // crypto/rand.Read never returns an error
 		// Strings, an integer and bytes always encode.
-		payload, _ := json.Marshal(connectorRequest{
+		// HTML escaping would expand <, > and & sixfold and could pass maxConnectorRequest.
+		var encoded bytes.Buffer
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(connectorRequest{
 			ClientID: client.ID, RedirectURI: in.RedirectURI, Challenge: in.CodeChallenge, Scopes: scopes, Resource: in.Resource,
 			State: in.State, ExpiresMS: t.connectorNow() + ConnectorRequestLifetime.Milliseconds(), Nonce: nonce,
 			Boot: t.s.connectorBoot[:],
 		})
+		payload := encoded.Bytes()
 		value = base64.RawURLEncoding.EncodeToString(append(payload, connectorRequestMAC(key, payload)...))
 		return nil
 	})

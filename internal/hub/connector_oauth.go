@@ -25,6 +25,9 @@ const (
 	// connectorDefaultScope is used when an authorization request names no scope (RFC 6749
 	// 3.3). A connector without offline_access would have to ask again every 15 minutes.
 	connectorDefaultScope = store.ConnectorScopeRead + " " + store.ConnectorScopeOffline
+	// maxConnectorLocation bounds a redirect's Location. Apache, which fronts the hub in
+	// deploy/apache-iris.conf, answers 502 to a response header field over 8192 bytes.
+	maxConnectorLocation = 8000
 )
 
 // connectorScopesSupported is what discovery offers. iris.send is not offered until a tool
@@ -237,7 +240,12 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 	refuse := func(code, description string) {
 		markConnectorRefusal(w)
 		params := withState(url.Values{"error": {code}, "error_description": {description}, "iss": {issuer}}, values.Get("state"))
-		w.Header().Set("Location", callbackURL(redirect, params))
+		location := callbackURL(redirect, params)
+		if len(location) > maxConnectorLocation {
+			params.Del("state")
+			location = callbackURL(redirect, params)
+		}
+		w.Header().Set("Location", location)
 		w.WriteHeader(http.StatusFound)
 	}
 	for _, v := range values {
@@ -278,7 +286,12 @@ func (h *Hub) connectorAuthorize(w http.ResponseWriter, r *http.Request) {
 		refuse(domain.Code, domain.Message)
 		return
 	}
-	w.Header().Set("Location", "https://"+h.publicURL.Host+"/#/connect?request="+request)
+	location := "https://" + h.publicURL.Host + "/#/connect?request=" + request
+	if len(location) > maxConnectorLocation {
+		refuse("invalid_request", "state and redirect_uri are too long together")
+		return
+	}
+	w.Header().Set("Location", location)
 	w.WriteHeader(http.StatusFound)
 }
 

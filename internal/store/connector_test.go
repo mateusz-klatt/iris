@@ -185,6 +185,7 @@ func TestConnectorAuthorizationRequestChecksEveryParameter(t *testing.T) {
 		{"invalid_request", func(a *ConnectorAuthorization) { a.CodeChallengeMethod = "plain" }},
 		{"invalid_request", func(a *ConnectorAuthorization) { a.CodeChallenge = "short" }},
 		{"invalid_request", func(a *ConnectorAuthorization) { a.State = "line\nbreak" }},
+		{"invalid_request", func(a *ConnectorAuthorization) { a.State = strings.Repeat("s", 4097) }},
 		{"invalid_scope", func(a *ConnectorAuthorization) { a.Scope = "" }},
 		{"invalid_scope", func(a *ConnectorAuthorization) { a.Scope = "iris.read  iris.send" }},
 		{"invalid_scope", func(a *ConnectorAuthorization) { a.Scope = "iris.read iris.admin" }},
@@ -241,23 +242,33 @@ func signConnectorRequest(t *testing.T, s *Store, payload []byte) string {
 
 func TestConnectorAuthorizationBoundsConsentLinks(t *testing.T) {
 	f := newConnectorFixture(t)
-	in := f.authorization("iris.read iris.send offline_access", 1)
-	// JSON escaping can expand printable input beyond its byte length.
 	const scheme = "https://"
-	in.Resource = scheme + strings.Repeat("&", 1024-len(scheme)) + "/mcp"
-	redirect := "https://assistant.example/cb?x="
-	redirect += strings.Repeat("&", maxRedirectURI-len(redirect))
-	client, _, err := f.s.AddConnectorClient(t.Context(), "Long redirect", []string{redirect}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.ClientID, in.RedirectURI, in.State = client.ID, redirect, strings.Repeat("<", maxConnectorState)
-	value, err := f.s.RequestConnectorAuthorization(t.Context(), in.Resource, in)
-	if err != nil || len(value) > 32_768 {
-		t.Fatalf("maximum-sized consent fields produced %d characters: %v", len(value), err)
-	}
-	if _, err := f.s.ConnectorConsentRequest(t.Context(), in.Resource, f.person, value); err != nil {
-		t.Fatal("consent refused a bounded link", err)
+	var in ConnectorAuthorization
+	// JSON escaping can expand printable input beyond its byte length. The largest state, 4096
+	// bytes, has to survive the round trip too.
+	for _, fill := range []string{"<", "&", `"`, `\`, "\u2028", "é"} {
+		in = f.authorization("iris.read iris.send offline_access", 1)
+		full := func(prefix string, size int) string {
+			return prefix + strings.Repeat(fill, (size-len(prefix))/len(fill))
+		}
+		in.Resource = full(scheme, 1024) + "/mcp"
+		redirect := full("https://assistant.example/cb?x=", maxRedirectURI)
+		client, _, err := f.s.AddConnectorClient(t.Context(), "Long redirect", []string{redirect}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.ClientID, in.RedirectURI, in.State = client.ID, redirect, full("", 4096)
+		value, err := f.s.RequestConnectorAuthorization(t.Context(), in.Resource, in)
+		if err != nil || len(value) > 20<<10 {
+			t.Fatalf("maximum-sized consent fields of %q produced %d characters: %v", fill, len(value), err)
+		}
+		if _, err := f.s.ConnectorConsentRequest(t.Context(), in.Resource, f.person, value); err != nil {
+			t.Fatal("consent refused a bounded link", err)
+		}
+		denied, err := f.s.DenyConnectorRequest(t.Context(), in.Resource, f.person, value)
+		if err != nil || denied != (ConnectorRedirect{RedirectURI: redirect, State: in.State}) {
+			t.Fatalf("a state of %q did not come back whole: %v", fill, err)
+		}
 	}
 	for _, resource := range []string{
 		strings.TrimSuffix(in.Resource, "/mcp") + "x/mcp",
