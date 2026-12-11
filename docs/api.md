@@ -1594,7 +1594,7 @@ names it is refused with `invalid_scope`.
 
 `GET /mcp/authorize` takes the query parameters `client_id`, `redirect_uri`, `response_type=code`,
 `code_challenge` (43 base64url characters), `code_challenge_method=S256`, `resource` (the issuer,
-byte for byte), and optionally `state` (at most 512 bytes of printable UTF-8) and `scope`. A
+byte for byte), and optionally `state` (at most 4096 bytes of printable UTF-8) and `scope`. A
 missing `scope` means `iris.read offline_access`. The hub checks first that `client_id` and
 `redirect_uri` each appear once, that the client exists, and that the URI is one it registered.
 If any of that fails, it answers `400` with `invalid_request`, `invalid_client` or

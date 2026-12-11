@@ -17,20 +17,29 @@ mail and the Fleet the person sees in the console, and nothing else.
 3. On a machine with the owner token, register one client per assistant:
 
    ```sh
-   iris connector client add --name Claude --redirect-uri https://claude.ai/api/mcp/auth_callback
+   iris connector client add --name Claude --auth-method client_secret_post --redirect-uri https://claude.ai/api/mcp/auth_callback
    iris connector client add --name ChatGPT --redirect-uri '<callback ChatGPT shows>'
-   iris connector client add --name Gemini --redirect-uri '<callback Gemini shows>'
+   iris connector client add --name Gemini --auth-method client_secret_post --redirect-uri '<callback Gemini shows>'
    ```
 
+   Only the hub's owner token can register a client; a host token is refused.
+
    Each command prints a client ID and a secret. The secret is shown only this once and only its
-   SHA-256 digest is stored. `--auth-method client_secret_post` registers a client that
-   sends its secret in the form body instead of HTTP Basic. Use it only if the assistant asks for it.
+   SHA-256 digest is stored. Run it yourself rather than through an agent, whose transcript would
+   keep the secret.
+
+   The hub accepts a client's secret only the way it was registered. The default is HTTP Basic;
+   `--auth-method client_secret_post` is for an assistant that sends it in the form body. If the
+   way doesn't match, connecting fails with `invalid_client`. A client cannot be edited, so remove
+   it and add it again. Claude and Gemini are publicly reported to use the form body; neither
+   vendor documents it.
 
 ## In claude.ai
 
-1. Settings, Connectors, Add custom connector.
+1. Customize, Connectors, Add, then the custom connector.
 2. Server URL: `https://iris.klatt.ie/mcp`.
-3. Advanced settings: paste the client ID and the client secret.
+3. For authentication, choose your own OAuth client and paste the client ID and secret. These
+   cannot be changed afterwards: remove the connector and add it again.
 4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
    the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it reaches, then choose Approve or Deny.
 
@@ -39,10 +48,10 @@ one connector per server URL in an organization.
 
 ## In ChatGPT
 
-1. Settings, Apps and Connectors, create a connector (developer mode, where the plan requires it).
+1. Plugins, Add, Add custom MCP server (developer mode, where the plan requires it).
 2. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
-3. Under the advanced OAuth settings, paste the client ID and secret, and register the callback URL
-   ChatGPT shows with `iris connector client add`.
+3. Register the callback URL ChatGPT shows with `iris connector client add`, then paste the client
+   ID and secret. Change the token authentication method from `none` to `client_secret_basic`.
 4. Connect and approve in the Iris console as above. The host should be the one in the callback
    ChatGPT showed.
 
@@ -51,6 +60,11 @@ one connector per server URL in an organization.
 1. In the Gemini web app, open Settings, Connectors, and add a custom MCP server.
 2. Server URL: `https://iris.klatt.ie/mcp`.
 3. Copy the redirect URI Gemini shows, register it with `iris connector client add`, and paste the
+   client ID and secret. If Gemini shows none, enter any client ID and secret and connect: the hub
+   stops on an error page, and the browser's address bar holds the `redirect_uri`, percent-encoded.
+   Register it only if it starts with
+   `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-`, the form publicly
+   reported for Gemini; other addresses on that host belong to other projects. Then enter the real
    client ID and secret.
 4. Connect and approve in the Iris console as above. The host should be the one in that redirect
    URI.
