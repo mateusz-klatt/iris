@@ -548,6 +548,9 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	if err := t.validateConsoleThreadFilters(r); err != nil {
 		return nil, err
 	}
+	if r.ToYou && t.console == nil {
+		return nil, fail("forbidden", "a console account session is required")
+	}
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	humanScope, humanArgs := t.repositoryVisibleSQL("a.repository_id")
 	match := literalMatch(r.Q)
@@ -572,6 +575,10 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
 			q += " AND " + participant
 			args = append(args, participantArgs...)
+		}
+		if r.ToYou {
+			q += threadsToYouSQL
+			args = append(args, t.console.ID, r.RepositoryID, r.RepositoryID)
 		}
 		q += " GROUP BY m.thread_id"
 		if r.Before != "" {
@@ -708,7 +715,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			}
 		}
 	}
-	return page, t.markThreadPeople(out, r.RepositoryID)
+	return page, t.markThreadPeople(out, r)
 }
 
 func (t *transaction) threadsByRelevance(r Request, match, visible string, visibleArgs []any, limit int) ([]map[string]any, string, error) {
@@ -716,7 +723,11 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	if t.console != nil {
 		accountID = t.console.ID
 	}
-	rawScope, _ := json.Marshal([]string{"ui-threads-relevance", accountID, r.RepositoryID, r.Agent, r.Q})
+	scope := []string{"ui-threads-relevance", accountID, r.RepositoryID, r.Agent, r.Q}
+	if r.ToYou {
+		scope = append(scope, "to-you")
+	}
+	rawScope, _ := json.Marshal(scope)
 	cursor := threadRelevanceCursor{Version: 1, Scope: sha256.Sum256(rawScope)}
 	if r.Before != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
@@ -736,6 +747,10 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
 		q += " AND " + participant
 		args = append(args, participantArgs...)
+	}
+	if r.ToYou {
+		q += threadsToYouSQL
+		args = append(args, t.console.ID, r.RepositoryID, r.RepositoryID)
 	}
 	q += " GROUP BY m.thread_id,matched.score"
 	if r.Before != "" {

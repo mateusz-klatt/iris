@@ -534,6 +534,7 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 	req.Q, req.Sort, req.Agent, req.Before = r.URL.Query().Get("q"), r.URL.Query().Get("sort"), r.URL.Query().Get("agent"), r.URL.Query().Get("before")
+	req.ToYou = r.URL.Query().Get("to_you") == "1"
 	if key != "" {
 		req.Key = key
 	}

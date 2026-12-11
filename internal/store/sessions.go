@@ -94,6 +94,8 @@ type Request struct {
 	All      bool        `json:"all"`
 	Token    string      `json:"token"`
 	To       []string    `json:"to"`
+	// ToYou keeps only the threads that hold mail naming the reading account (ADR 046).
+	ToYou bool `json:"-"`
 	// People are the accounts a console send names (ADR 046). Only the route that carries them
 	// sets it, so no other request can name a person, and no retry hash includes it.
 	People        []string `json:"-"`

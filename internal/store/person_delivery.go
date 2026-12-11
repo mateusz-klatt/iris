@@ -119,22 +119,28 @@ func (t *transaction) peopleOnly(message string) (bool, error) {
 // on the messages in the JSON array ?3: all of them where it could list them for the message's
 // own repository, and otherwise only itself.
 const markedPeopleSQL = `SELECT pd.message_id,a.id,a.username,a.display_name,pd.read_ms,
- ?2='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw') AS lists
+ ?2='operator' OR (?2='member' AND EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw')) AS lists
  FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE pd.message_id IN (SELECT value FROM json_each(?3)) AND (a.id=?1 OR lists) ORDER BY a.login_key`
 
-// hidesPeople is whether this reader is told nothing about named people. A connector needs
-// iris.people for that, which no grant holds yet, and a read without an account is nobody's.
-func (t *transaction) hidesPeople() bool { return t.console == nil || t.connector != nil }
+// peopleReader is the role that decides which people this reader is shown. A connector needs
+// iris.people to be shown any but its own person, and no grant holds that yet, so it has none.
+func (t *transaction) peopleReader() string {
+	if t.connector != nil {
+		return "connector"
+	}
+	return t.console.Role
+}
 
 // markPeople adds to each message, by its ID, the people it names and the reader's own mark.
-// Other people's read marks are theirs, so they are not shown.
+// Other people's read marks are theirs, so they are not shown. A read without an account is
+// nobody's, and is told nothing.
 func (t *transaction) markPeople(messages map[string]map[string]any) error {
-	if t.hidesPeople() || len(messages) == 0 {
+	if t.console == nil || len(messages) == 0 {
 		return nil
 	}
 	ids, _ := json.Marshal(slices.Collect(maps.Keys(messages))) // strings always encode
-	rows, err := t.rows(markedPeopleSQL, t.console.ID, t.console.Role, string(ids))
+	rows, err := t.rows(markedPeopleSQL, t.console.ID, t.peopleReader(), string(ids))
 	if err != nil {
 		return err
 	}
@@ -162,7 +168,7 @@ func (t *transaction) markPeople(messages map[string]map[string]any) error {
 const threadPeopleSQL = `SELECT m.thread_id,a.id,a.username,a.display_name
  FROM Message m JOIN PersonDelivery pd ON pd.message_id=m.id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE m.thread_id IN (SELECT value FROM json_each(?3))
- AND (?2='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw'))
+ AND (?2='operator' OR (?2='member' AND EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw')))
  AND (?4='' OR m.repository_id=?4 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?4))
  GROUP BY m.thread_id,a.id ORDER BY a.login_key`
 
@@ -172,9 +178,26 @@ const threadToYouSQL = `SELECT m.thread_id,COUNT(*),SUM(pd.read_ms IS NULL)
  FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3) GROUP BY m.thread_id`
 
+// threadsToYouSQL keeps the threads that hold mail to account ? in repository view ?, the same
+// deliveries that threadToYouSQL counts.
+const threadsToYouSQL = ` AND m.thread_id IN (SELECT m.thread_id
+ FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=? AND (?='' OR m.repository_id=?))`
+
+// threadToYouMessages bounds the messages a filtered thread names one by one. Its count and
+// unread say when there are more.
+const threadToYouMessages = 32
+
+// threadToYouMessagesSQL is the newest of those deliveries in each thread, as stored.
+const threadToYouMessagesSQL = `SELECT thread_id,id,read_ms FROM (SELECT m.thread_id,m.id,pd.read_ms,m.rowid AS stored,
+ ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.rowid DESC) AS place
+ FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3))
+ WHERE place<=?4 ORDER BY stored DESC`
+
 // markThreadPeople adds to each thread the people it names and how much of it is to the reader.
-func (t *transaction) markThreadPeople(threads []map[string]any, repo string) error {
-	if t.hidesPeople() || len(threads) == 0 {
+func (t *transaction) markThreadPeople(threads []map[string]any, r Request) error {
+	if t.console == nil || len(threads) == 0 {
 		return nil
 	}
 	byID := map[string]map[string]any{}
@@ -182,7 +205,7 @@ func (t *transaction) markThreadPeople(threads []map[string]any, repo string) er
 		byID[thread["id"].(string)] = thread
 	}
 	ids, _ := json.Marshal(slices.Collect(maps.Keys(byID))) // strings always encode
-	rows, err := t.rows(threadPeopleSQL, t.console.ID, t.console.Role, string(ids), repo)
+	rows, err := t.rows(threadPeopleSQL, t.console.ID, t.peopleReader(), string(ids), r.RepositoryID)
 	if err != nil {
 		return err
 	}
@@ -196,16 +219,32 @@ func (t *transaction) markThreadPeople(threads []map[string]any, repo string) er
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	rows, err = t.rows(threadToYouSQL, t.console.ID, string(ids), repo)
+	rows, err = t.rows(threadToYouSQL, t.console.ID, string(ids), r.RepositoryID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
+	defer func(rows *queryRows) { _ = rows.Close() }(rows)
 	for rows.Next() {
 		var id string
 		var count, unread int64
 		rows.Scan(&id, &count, &unread)
 		byID[id]["to_you"] = map[string]any{"count": count, "unread": unread}
+	}
+	if err = rows.Err(); err != nil || !r.ToYou {
+		return err
+	}
+	rows, err = t.rows(threadToYouMessagesSQL, t.console.ID, string(ids), r.RepositoryID, threadToYouMessages)
+	if err != nil {
+		return err
+	}
+	defer func(rows *queryRows) { _ = rows.Close() }(rows)
+	for rows.Next() {
+		var id, message string
+		var read sql.NullInt64
+		rows.Scan(&id, &message, &read)
+		toYou := byID[id]["to_you"].(map[string]any)
+		messages, _ := toYou["messages"].([]map[string]any)
+		toYou["messages"] = append(messages, map[string]any{"message_id": message, "read_at": timestamp(read)})
 	}
 	return rows.Err()
 }
@@ -223,7 +262,7 @@ const newestToYouSQL = `SELECT m.id,m.thread_id,m.repository_id,m.sender_account
 // overviewToYou adds the reader's unread mail, apart from the shared human_unread and
 // newest_mail, whose meaning an older console tab relies on.
 func (t *transaction) overviewToYou(out map[string]any) error {
-	if t.hidesPeople() {
+	if t.console == nil {
 		return nil
 	}
 	var unread int

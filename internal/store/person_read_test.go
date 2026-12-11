@@ -112,31 +112,137 @@ func TestNamedPeopleAreShownOnlyToWhoeverCouldListThem(t *testing.T) {
 	}
 }
 
-func TestAConnectorReadsSharedMailWithoutThePeopleOnIt(t *testing.T) {
+func TestAConnectorReadsItsOwnPersonsMailAndNoOtherPeople(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 1).AccessToken, connectorTestResource)
-	sent := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "k", People: []string{f.account.ID}, Subject: "s", Body: "needle"})
+	// The person could list people here themselves, and is an operator or a writer.
+	other := createTestConsoleAccount(t, f.s, "Olga", "operator")
+	sent := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "k", People: []string{f.account.ID, other.ID}, Subject: "s", Body: "needle"})
+	elsewhere := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "other", People: []string{other.ID}, Subject: "s", Body: "needle"})
 	for operation, r := range map[string]Request{"ui_thread": {Key: sent["thread_id"].(string)}, "ui_threads": {}, "ui_message_search": {Q: "needle"}, "ui_overview": {}} {
 		out, err := f.s.CallAuthorized(t.Context(), p, operation, r)
 		if err != nil {
 			t.Fatal(operation, err)
 		}
 		text := fmt.Sprint(out)
-		if !strings.Contains(text, sent["thread_id"].(string)) {
-			t.Errorf("%s does not show the shared mail: %s", operation, text)
+		if strings.Count(text, "to_you:map[") != 1 && operation != "ui_overview" {
+			t.Errorf("%s does not say what is to the person: %s", operation, text)
 		}
-		for _, field := range []string{"people:", "to_you"} {
-			if strings.Contains(text, field) {
-				t.Errorf("%s tells a connector %s: %s", operation, field, text)
+		for _, hidden := range []string{"people:", other.ID, "Olga"} {
+			if strings.Contains(text, hidden) {
+				t.Errorf("%s tells a connector %s: %s", operation, hidden, text)
 			}
 		}
+	}
+	listed, err := f.s.CallAuthorized(t.Context(), p, "ui_threads", Request{ToYou: true})
+	if err != nil || len(listed["threads"].([]map[string]any)) != 1 || listed["threads"].([]map[string]any)[0]["id"] != sent["thread_id"] {
+		t.Fatalf("threads to the person: %v, %v; not %v", listed, err, elsewhere["thread_id"])
+	}
+	if text := fmt.Sprint(listed); strings.Contains(text, other.ID) || strings.Contains(text, "people:") {
+		t.Fatalf("the filter tells a connector about other people: %s", text)
 	}
 	for _, operation := range []string{"ui_receipts", "ui_read_to_you"} {
 		_, err := f.s.CallAuthorized(t.Context(), p, operation, Request{Key: sent["thread_id"].(string), LastMessageID: sent["message_id"].(string)})
 		consoleError(t, err, "insufficient_scope")
 	}
-	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM PersonDelivery WHERE read_ms IS NULL"); n != 1 {
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM PersonDelivery WHERE read_ms IS NOT NULL"); n != 0 {
 		t.Fatal("a connector's read marked personal mail")
+	}
+}
+
+func TestThreadsToYouListOnlyMailNamingTheReader(t *testing.T) {
+	f := newPersonFixture(t)
+	grantNamed(t, f.s, f.writer, f.repoB, "rw")
+	grantNamed(t, f.s, f.reader, f.repoB, "ro")
+	clock := f.s.clock.(*fakeClock)
+	var mine []string // oldest first
+	for i, repo := range []string{f.repoA, f.repoB, f.repoA} {
+		clock.advance(time.Second)
+		sent := f.mail(t, f.writer, Request{RepositoryID: repo, Key: fmt.Sprint("mine", i), To: []string{f.agentA}, People: []string{f.reader.ID}, Body: "needle"})
+		mine = append(mine, sent["message_id"].(string))
+		f.mail(t, f.writer, Request{RepositoryID: repo, Key: fmt.Sprint("theirs", i), People: []string{f.operator.ID}, Body: "needle"})
+		f.mail(t, f.writer, Request{RepositoryID: repo, Key: fmt.Sprint("agents", i), To: []string{f.agentA}, Body: "needle"})
+	}
+	clock.advance(time.Second)
+	// A reply to others brings its thread to the top, and adds nothing that is to the reader.
+	f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: "reply", To: []string{f.agentA}, People: []string{f.operator.ID}, Body: "needle", ReplyTo: mine[0]})
+	f.read(t, f.reader, map[string]any{"thread_id": mine[1], "message_id": mine[1]}, "")
+
+	list := func(account ConsoleAccount, r Request) []string {
+		t.Helper()
+		principal := readConsolePrincipal(t, f.s, account)
+		ids := []string{}
+		for r.ToYou = true; ; {
+			page := accountRead(t, f.s, principal, "ui_threads", r)
+			for _, th := range page["threads"].([]map[string]any) {
+				ids = append(ids, th["id"].(string))
+				messages := th["to_you"].(map[string]any)["messages"].([]map[string]any)
+				if len(messages) != 1 || (messages[0]["read_at"] != nil) != (th["id"] == mine[1]) && account.ID == f.reader.ID {
+					t.Errorf("which messages are unread: %v", th["to_you"])
+				}
+			}
+			next, _ := page["next"].(string)
+			if r.Before = next; next == "" {
+				return ids
+			}
+		}
+	}
+	newest := []string{mine[0], mine[2], mine[1]}
+	for name, r := range map[string]Request{"all": {}, "paged": {Limit: 1}, "search": {Q: "needle", Limit: 1}, "agent": {Agent: f.agentA}} {
+		if got := list(f.reader, r); !slices.Equal(got, newest) {
+			t.Errorf("%s: %v, want %v", name, got, newest)
+		}
+	}
+	if got := list(f.reader, Request{RepositoryID: f.repoB}); !slices.Equal(got, []string{mine[1]}) {
+		t.Errorf("B's view: %v", got)
+	}
+	if got := list(f.writer, Request{}); len(got) != 0 {
+		t.Errorf("the author's: %v", got)
+	}
+	// An operator may rank matches, and that order has the same filter and its own cursor.
+	if got := list(f.operator, Request{Q: "needle", Sort: "relevance", Limit: 2}); len(got) != 4 || slices.Contains(got, mine[1]) {
+		t.Errorf("ranked: %v", got)
+	}
+	operator := readConsolePrincipal(t, f.s, f.operator)
+	ranked := accountRead(t, f.s, operator, "ui_threads", Request{Q: "needle", Sort: "relevance", Limit: 2, ToYou: true})
+	_, err := f.s.CallConsole(t.Context(), operator, "ui_threads", Request{Q: "needle", Sort: "relevance", Limit: 2, Before: ranked["next"].(string)})
+	consoleError(t, err, "bad_request")
+	// What the reader can no longer read is gone from the list, and comes back as it was.
+	// This one it can still read, through the agent in B, but no longer as mail to itself.
+	clock.advance(time.Second)
+	across := f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: "across", To: []string{f.agentB}, People: []string{f.reader.ID}, Body: "across"})["message_id"].(string)
+	newest = []string{across, mine[0], mine[2], mine[1]}
+	f.reader = f.access(t, f.reader, "member", ConsoleGrant{f.repoB, "ro"})
+	accountRead(t, f.s, readConsolePrincipal(t, f.s, f.reader), "ui_thread", Request{Key: across})
+	if got := list(f.reader, Request{}); !slices.Equal(got, []string{mine[1]}) {
+		t.Errorf("after losing A: %v", got)
+	}
+	f.reader = f.access(t, f.reader, "member", ConsoleGrant{f.repoA, "ro"}, ConsoleGrant{f.repoB, "ro"})
+	if got := list(f.reader, Request{}); !slices.Equal(got, newest) {
+		t.Errorf("after regaining A: %v", got)
+	}
+	expectError(t, f.s, "ui_threads", Request{ToYou: true}, "forbidden")
+}
+
+func TestThreadsToYouNameTheNewestMessagesOfALongThread(t *testing.T) {
+	f := newPersonFixture(t)
+	var parent, last string
+	for i := range threadToYouMessages + 1 {
+		sent := f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: fmt.Sprint(i), People: []string{f.reader.ID}, Body: "again", ReplyTo: parent})
+		last = sent["message_id"].(string)
+		if parent == "" {
+			parent = last
+		}
+	}
+	row := accountRead(t, f.s, readConsolePrincipal(t, f.s, f.reader), "ui_threads", Request{ToYou: true})["threads"].([]map[string]any)[0]["to_you"].(map[string]any)
+	messages := row["messages"].([]map[string]any)
+	if row["count"] != int64(threadToYouMessages+1) || len(messages) != threadToYouMessages || messages[0]["message_id"] != last {
+		t.Fatalf("a long thread: %v", row)
+	}
+	for _, m := range messages {
+		if m["message_id"] == parent {
+			t.Fatal("the oldest message was kept instead of a newer one")
+		}
 	}
 }
 
@@ -377,6 +483,7 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 	before := databaseState(t, s)
 	for name, op := range map[string]func(*transaction) (map[string]any, error){
 		"threads":  func(tx *transaction) (map[string]any, error) { return tx.threads(Request{}) },
+		"to you":   func(tx *transaction) (map[string]any, error) { return tx.threads(Request{ToYou: true}) },
 		"thread":   func(tx *transaction) (map[string]any, error) { return tx.thread(Request{Key: id}) },
 		"search":   func(tx *transaction) (map[string]any, error) { return tx.consoleMessageSearch(Request{Q: "needle"}) },
 		"receipts": func(tx *transaction) (map[string]any, error) { return tx.consoleReceipts(Request{Key: id}) },

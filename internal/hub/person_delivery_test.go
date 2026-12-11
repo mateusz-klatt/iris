@@ -47,6 +47,14 @@ func TestPeopleRoutesSendListAndMarkRead(t *testing.T) {
 		t.Fatalf("overview: %v", overview)
 	}
 	thread, message := sent["thread_id"].(string), sent["message_id"].(string)
+	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/messages", fmt.Sprintf(`{"key":"agents","to":[%q],"body":"not to Olga"}`, agent), 200)
+	if all := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/threads", "", 200)["threads"].([]any); len(all) != 2 {
+		t.Fatalf("threads: %v", all)
+	}
+	wantToYou := map[string]any{"count": 1.0, "unread": 1.0, "messages": []any{map[string]any{"message_id": message, "read_at": nil}}}
+	if mine := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/threads?to_you=1", "", 200)["threads"].([]any); len(mine) != 1 || !reflect.DeepEqual(mine[0].(map[string]any)["to_you"], wantToYou) {
+		t.Fatalf("threads to Olga: %v", mine)
+	}
 	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you/", `{}`, 404)
 	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you", `{}`, 404)
 	// The path names how far was read. A field in the body cannot say otherwise.

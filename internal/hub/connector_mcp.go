@@ -613,6 +613,7 @@ var connectorHubFields = map[string]bool{
 	// structure
 	"agents": true, "claims": true, "repositories": true, "recent_mail": true, "newest_mail": true,
 	"threads": true, "messages": true, "results": true, "recipients": true, "match": true, "authors": true,
+	"to_you": true, "newest_to_you": true,
 	"account": true, "scopes": true, "truncated": true, "deliveries": true, "queued": true,
 	// ids the hub assigns
 	"id": true, "thread_id": true, "message_id": true, "repository_id": true, "sender_id": true,
@@ -621,7 +622,7 @@ var connectorHubFields = map[string]bool{
 	"fence": true,
 	// enums, counts and times
 	"role": true, "access": true, "state": true, "kind": true, "origin": true, "console_access": true, "claim_auto_scope": true,
-	"effective_scope": true, "count": true, "unread": true, "human_unread": true, "seq": true, "message_count": true, "agent_count": true,
+	"effective_scope": true, "count": true, "unread": true, "human_unread": true, "unread_to_you": true, "read_at": true, "seq": true, "message_count": true, "agent_count": true,
 	"last_at": true, "created_at": true, "last_seen": true, "hook_seen": true, "watch_seen": true, "last_sent": true, "expires_at": true,
 }
 
