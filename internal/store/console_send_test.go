@@ -317,21 +317,23 @@ func TestNamedSendsUseAccountQuotasAndDoNotChargeExactRetries(t *testing.T) {
 func TestNamedRetryRefusesAnInvisibleRecipientAsADeletedOne(t *testing.T) {
 	s, _, ar, _, br := crossRepo(t)
 	aRepo, bRepo := ar["repository_id"].(string), br["repository_id"].(string)
-	bID := br["agent"].(map[string]any)["id"].(string)
+	aID, bID := ar["agent"].(map[string]any)["id"].(string), br["agent"].(map[string]any)["id"].(string)
 	a := operationAccount(t, s, "Replay")
 	grantNamed(t, s, a, aRepo, "rw")
 	grantNamed(t, s, a, bRepo, "rw")
 	hidden := Request{RepositoryID: aRepo, Key: "hidden", To: []string{bID}, Body: "one"}
 	deleted := Request{RepositoryID: aRepo, Key: "deleted", To: []string{bID}, Body: "two"}
+	origin := Request{RepositoryID: bRepo, Key: "origin", To: []string{aID}, Body: "three"}
 	mustNamedSend(t, s, a, hidden)
 	mustNamedSend(t, s, a, deleted)
+	mustNamedSend(t, s, a, origin)
 	// What the delete triggers do to a retry record.
 	if _, err := s.db.Exec("UPDATE ConsoleOperation SET tombstone=1,result_json=NULL WHERE key='deleted'"); err != nil {
 		t.Fatal(err)
 	}
 	grantNamed(t, s, a, bRepo, "ro")
 	var refusals []string
-	for _, r := range []Request{hidden, deleted} {
+	for _, r := range []Request{hidden, deleted, origin} {
 		_, err := namedSend(s, a, r)
 		var domain *Error
 		if !errors.As(err, &domain) || domain.Code != "not_found" {
@@ -339,7 +341,7 @@ func TestNamedRetryRefusesAnInvisibleRecipientAsADeletedOne(t *testing.T) {
 		}
 		refusals = append(refusals, domain.Message)
 	}
-	if refusals[0] != refusals[1] {
+	if refusals[0] != refusals[1] || refusals[2] != refusals[1] {
 		t.Fatalf("the refusals differ: %q", refusals)
 	}
 }

@@ -16,6 +16,9 @@ const (
 	finishedHorizon  = 30 * 24 * time.Hour
 )
 
+// expireConnectorRetries deletes connector retry records a day old on the connector clock.
+const expireConnectorRetries = `DELETE FROM ConsoleOperation WHERE key GLOB ? AND CAST(substr(key,?,20) AS INTEGER)<?`
+
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
  AND NOT EXISTS (SELECT 1 FROM Execution x WHERE x.agent_id=Agent.id AND x.state='active')
@@ -53,6 +56,7 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	err := s.transact(ctx, func(t *transaction) error {
 		now := t.s.clock.Now()
 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+		connectorNow := t.connectorNow()
 		steps := []struct {
 			name, query string
 			args        []any
@@ -62,8 +66,7 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 			// A connector's retry record ages by the connector clock in its key, the clock its retry
 			// lookup uses, so a wall clock that was behind when it was stored cannot drop it early.
 			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<? AND key NOT GLOB ?`, []any{ms(operationHorizon), connectorKeyGlob}},
-			{"operations", `DELETE FROM ConsoleOperation WHERE key GLOB ? AND CAST(substr(key,?,20) AS INTEGER)<?`,
-				[]any{connectorKeyGlob, connectorKeyTime, t.connectorNow() - operationHorizon.Milliseconds()}},
+			{"operations", expireConnectorRetries, []any{connectorKeyGlob, connectorKeyTime, connectorNow - operationHorizon.Milliseconds()}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {
@@ -73,6 +76,14 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 			}
 			n, _ := res.RowsAffected() // modernc's sqlite always reports it
 			removed[step.name] += n
+			// The connector clock that made these records old enough is persisted in the
+			// transaction that deletes them. Otherwise a stop before the connector cleanup below
+			// could restart the clock behind them, and an identical retry would send again.
+			if step.query == expireConnectorRetries && n > 0 {
+				if _, err = t.persistConnectorClock(); err != nil {
+					return err
+				}
+			}
 		}
 		// An Execution is history while mail or another Execution names it, so it stays.
 		const gone = `SELECT id FROM Execution x WHERE x.state<>'active' AND x.last_seen_ms<?

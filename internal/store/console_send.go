@@ -2,7 +2,6 @@ package store
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -18,50 +17,65 @@ const (
 	connectorSendWindow = 10 * time.Minute
 )
 
-// A connector's retry key is connectorKeyPrefix, the grant's digest, the connector clock in
-// milliseconds as 20 digits and the request's digest, each after a colon. Only the store makes
-// keys in this namespace: consoleSend refuses one from the console. Grouping by grant
-// and then time lets one range of the primary key serve the retry lookup and the grant's limit,
-// so the limit survives a restart. An older key held one digest of grant and request, then the
-// time at the same offset, so retention ages both layouts by the connector clock.
+// A connector's retry key is connectorKeyPrefix, connectorRequestDigest of grant and request, a colon
+// and the connector clock in milliseconds as 20 digits. Hubs since ADR 045 slice 4 use this layout,
+// so an older and a newer hub each find the other's records, after an upgrade or a rollback. Only
+// the store makes keys in this namespace: consoleSend refuses one from the console.
 const (
 	connectorKeyPrefix = "connector:"
+	// connectorKeyEnd bounds the namespace: the character after the prefix's colon.
+	connectorKeyEnd = "connector;"
 	// connectorKeyTime is the 1-based offset of the time in the key, as SQLite's substr counts.
 	connectorKeyTime = len(connectorKeyPrefix) + 32 + 2
 )
 
-var (
-	connectorKeyDigits = strings.Repeat("[0-9]", 20)
-	connectorKeyHex    = strings.Repeat("[0-9a-f]", 32)
-	// connectorKeyGlob matches a key of either layout with a valid time. A key in the namespace
-	// that a console stored before it was reserved, without one, ages by the wall clock instead.
-	connectorKeyGlob = connectorKeyPrefix + connectorKeyHex + ":" + connectorKeyDigits + "*"
-)
+// connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
+// console stored before it was reserved, without one, is never read as a connector's and ages by
+// the wall clock.
+var connectorKeyGlob = connectorKeyPrefix + strings.Repeat("[0-9a-f]", 32) + ":" + strings.Repeat("[0-9]", 20)
 
-// connectorKeys is the namespace of one grant's retry keys.
-func (t *transaction) connectorKeys() string {
-	sum := sha256.Sum256([]byte(t.connector.grant))
-	return connectorKeyPrefix + hex.EncodeToString(sum[:16]) + ":"
+// connectorRequestDigest binds a request to the grant that sent it. A stored record carries the
+// request's digest, so the store can tell from it and the key which grant a record is from.
+func connectorRequestDigest(grant string, request []byte) string {
+	sum := sha256.Sum256([]byte(grant + " " + string(request)))
+	return hex.EncodeToString(sum[:16])
 }
 
 // connectorSendKey is the retry key of a connector's send: the one a first call within
 // connectorSendWindow was stored under, or else a new one at now, the connector clock. A step
 // back of the wall clock does not move that clock. A key from after now counts too, as one from a
-// hub that ran ahead would. sent is how many messages the grant sent in the last minute on that
-// clock, counted from its stored retry records: a restart does not reset it, and a refused
-// send, which stores none, adds nothing.
-func (t *transaction) connectorSendKey(grant string, request [32]byte, now int64) (key string, sent int, err error) {
-	digest := hex.EncodeToString(request[:16])
-	var found sql.NullString
-	err = t.row(`SELECT (SELECT key FROM ConsoleOperation WHERE account_id=?1 AND key>?2 AND key<?3 AND key GLOB ?4 ORDER BY key DESC LIMIT 1),
- (SELECT COUNT(*) FROM ConsoleOperation WHERE account_id=?1 AND key>?5 AND key<?3 AND key GLOB ?6)`,
-		t.console.ID, fmt.Sprintf("%s%020d;", grant, now-connectorSendWindow.Milliseconds()), grant+";",
-		grant+connectorKeyDigits+":"+digest,
-		fmt.Sprintf("%s%020d;", grant, now-time.Minute.Milliseconds()), grant+connectorKeyDigits+":"+connectorKeyHex).Scan(&found, &sent)
-	if !found.Valid {
-		found.String = fmt.Sprintf("%s%020d:%s", grant, now, digest)
+// hub that ran ahead would.
+//
+// sent is how many messages the grant sent in the last minute on that clock, counted from the
+// account's stored retry records whose key is this grant's digest of their own request. A restart
+// therefore does not reset it, and it counts what an older hub stored. A refused send stores no
+// record, so it adds nothing. The scan reads the account's records of the last ten minutes.
+func (t *transaction) connectorSendKey(request [32]byte, now int64) (key string, sent int, err error) {
+	mine := connectorKeyPrefix + connectorRequestDigest(t.connector.grant, request[:]) + ":"
+	rows, err := t.rows(`SELECT key,request_hash,CAST(substr(key,?2,20) AS INTEGER) AS at FROM ConsoleOperation
+ WHERE account_id=?1 AND key>?3 AND key<?4 AND key GLOB ?5 AND at>?6`,
+		t.console.ID, connectorKeyTime, connectorKeyPrefix, connectorKeyEnd, connectorKeyGlob, now-connectorSendWindow.Milliseconds())
+	if err != nil {
+		return "", 0, err
 	}
-	return found.String, sent, err
+	for rows.Next() {
+		var stored string
+		var hash []byte
+		var at int64
+		rows.Scan(&stored, &hash, &at)
+		if strings.HasPrefix(stored, mine) && stored > key { // the latest first call
+			key = stored
+		}
+		if at > now-time.Minute.Milliseconds() && stored[len(connectorKeyPrefix):len(connectorKeyPrefix)+32] == connectorRequestDigest(t.connector.grant, hash) {
+			sent++
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if key == "" {
+		key = fmt.Sprintf("%s%020d", mine, now)
+	}
+	return key, sent, err
 }
 
 // consoleWriteRepository checks current records, including on a retry after a
@@ -116,7 +130,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r.Key, connectorSent, err = t.connectorSendKey(t.connectorKeys(), consoleFingerprint(operation, request), now); err != nil {
+		if r.Key, connectorSent, err = t.connectorSendKey(consoleFingerprint(operation, request), now); err != nil {
 			return nil, err
 		}
 	} else if strings.HasPrefix(r.Key, connectorKeyPrefix) {
@@ -286,9 +300,10 @@ func consoleSendProjection(result consoleSendResult, repo, account, username, di
 func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, error) {
 	var repo, account, username, display, correspondence, connector string
 	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,''),COALESCE(sender_correspondence_locale,''),COALESCE(sender_connector,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display, &correspondence, &connector); err != nil {
-		return nil, missing(err, "unknown accepted message")
+		return nil, missing(err, consoleResultGone)
 	}
-	if err := t.consoleWriteRepository(repo); err != nil {
+	// Losing the right to write from the origin reads as a deleted result too.
+	if err := t.consoleWritable(repo, consoleResultGone); err != nil {
 		return nil, err
 	}
 	if err := t.recheckPeople(saved.MessageID); err != nil {

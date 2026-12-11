@@ -192,6 +192,33 @@ func TestConnectorRetryRecordAgesByTheConnectorClock(t *testing.T) {
 	}
 }
 
+// The connector clock ran a day past a send while the wall clock stayed behind. A sweep that
+// stops before it can persist that clock deletes no retry record, so a restart that resumes the
+// clock from its floor still answers an identical retry with the first result.
+func TestASweepThatStopsKeepsTheRetryRecordsItsClockWouldDrop(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	first := f.send(t, p, f.mail("once"))
+	f.clock.tick += (operationHorizon + time.Minute).Milliseconds()
+	if _, err := f.s.db.Exec("CREATE TRIGGER no_floor BEFORE UPDATE ON ConnectorRequestExpiry BEGIN SELECT RAISE(ABORT,'stopped'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Sweep(t.Context()); err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Fatal("the sweep did not stop", err)
+	}
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation"); n != 1 {
+		t.Fatal("the sweep deleted retry records without persisting its clock", n)
+	}
+	if _, err := f.s.db.Exec("DROP TRIGGER no_floor"); err != nil {
+		t.Fatal(err)
+	}
+	f.rollBack(t, 0)
+	f.s.EnableConnectorSend()
+	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
+		t.Fatal("an identical retry sent again")
+	}
+}
+
 // Only the store makes keys in the connector's namespace, and it reads only those with a time in
 // them, so no key from the console can stand in for an assistant's first call.
 func TestConnectorRetryKeysAreTheStoresOwn(t *testing.T) {
@@ -202,21 +229,74 @@ func TestConnectorRetryKeysAreTheStoresOwn(t *testing.T) {
 	consoleError(t, err, "bad_request")
 
 	p := f.sender(t, 1)
-	var grant string
-	if err = f.s.db.QueryRow("SELECT id FROM ConnectorGrant").Scan(&grant); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte(grant))
-	request := consoleFingerprint("send", consoleMessageRequest{RepositoryID: f.repo, To: []string{f.agent}, Subject: "from an assistant", Body: "planted"})
-	planted := connectorKeyPrefix + hex.EncodeToString(sum[:16]) + ":9999999999999999999x:" + hex.EncodeToString(request[:16])
-	if _, err = f.s.db.Exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms)
- VALUES(?,?,?,?,'[]',?)`, f.account.ID, planted, request[:], f.repo, f.clock.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
+	grant := f.grant(t)
+	// A key with no valid time, in the range the grant's retry lookup reads.
+	request := f.fingerprint("planted")
+	f.plant(t, oldConnectorKey(grant, request[:], "9999999999999999999x"), request[:])
+	// Keys with a valid time that are not this grant's digest of their own request.
+	for i := range connectorSendLimit {
+		other := f.fingerprint(fmt.Sprint("other ", i))
+		f.plant(t, oldConnectorKey(grant, []byte(fmt.Sprint("console ", i)), fmt.Sprintf("%020d", f.clock.Now().UnixMilli()+int64(i))), other[:])
 	}
 	f.send(t, p, f.mail("planted"))
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 1 {
 		t.Fatal("messages", n)
 	}
+}
+
+func (f *connectorFixture) grant(t *testing.T) string {
+	t.Helper()
+	var grant string
+	if err := f.s.db.QueryRow("SELECT id FROM ConnectorGrant ORDER BY created_ms,id LIMIT 1").Scan(&grant); err != nil {
+		t.Fatal(err)
+	}
+	return grant
+}
+
+func (f *connectorFixture) fingerprint(body string) [32]byte {
+	return consoleFingerprint("send", consoleMessageRequest{RepositoryID: f.repo, To: []string{f.agent}, Subject: "from an assistant", Body: body})
+}
+
+// plant stores a retry record with no message behind it, as a sweep or deletion leaves one.
+func (f *connectorFixture) plant(t *testing.T, key string, hash []byte) {
+	t.Helper()
+	if _, err := f.s.db.Exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms,tombstone)
+ VALUES(?,?,?,?,'[]',?,1)`, f.account.ID, key, hash, f.repo, f.clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oldConnectorKey spells out the layout hubs have used since connector sends began, independently
+// of the store's code, so a change to it fails here.
+func oldConnectorKey(grant string, request []byte, at string) string {
+	sum := sha256.Sum256([]byte(grant + " " + string(request)))
+	return "connector:" + hex.EncodeToString(sum[:16]) + ":" + at
+}
+
+// A hub keeps the retry keys of the hubs before it, so after an upgrade, and after a rollback, a
+// retry of a send whose answer was lost finds it, and the grant's earlier sends count.
+func TestConnectorSendReadsTheRecordsOfAnotherHubVersion(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	grant := f.grant(t)
+	first := f.send(t, p, f.mail("once"))
+	request := f.fingerprint("once")
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation WHERE key='"+oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().UnixMilli()))+"'"); n != 1 {
+		t.Fatal("the send's key is not in the layout older hubs read")
+	}
+	f.clock.advance(time.Minute)
+	f.rollBack(t, 0)
+	f.s.EnableConnectorSend()
+	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
+		t.Fatal("a retry after a restart sent again")
+	}
+	// Nine sends an older hub stored in the last minute leave room for one.
+	for i := range connectorSendLimit - 1 {
+		other := f.fingerprint(fmt.Sprint("before ", i))
+		f.plant(t, oldConnectorKey(grant, other[:], fmt.Sprintf("%020d", f.clock.Now().UnixMilli()-int64(i))), other[:])
+	}
+	f.send(t, p, f.mail("the tenth"))
+	f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
 }
 
 // A send that cannot record the connector clock it ran at sends nothing: after a restart its key
@@ -248,6 +328,11 @@ func TestOnlyAnAcceptedConnectorSendExpiresLeases(t *testing.T) {
 	active := func() int {
 		return rowCount(t, f.s, "SELECT COUNT(*) FROM Execution WHERE state='active'")
 	}
+	// Expiry would fail here, so a send that ran it would fail with this error rather than its
+	// own answer: a refusal rolls back, and its state alone could not show that expiry ran.
+	if _, err := f.s.db.Exec("CREATE TRIGGER no_expiry BEFORE UPDATE OF state ON Execution BEGIN SELECT RAISE(ABORT,'expiry ran'); END"); err != nil {
+		t.Fatal(err)
+	}
 	f.send(t, p, f.mail("once"))
 	r := f.mail("x")
 	r.To = nil
@@ -256,6 +341,9 @@ func TestOnlyAnAcceptedConnectorSendExpiresLeases(t *testing.T) {
 	f.sendRefused(t, p, f.mail("limited"), "rate_limited")
 	if active() != 1 {
 		t.Fatal("a repeated or refused send expired a lease")
+	}
+	if _, err := f.s.db.Exec("DROP TRIGGER no_expiry"); err != nil {
+		t.Fatal(err)
 	}
 	delete(f.s.cross, "console-send:"+f.account.ID)
 	sent := f.send(t, p, f.mail("new"))
