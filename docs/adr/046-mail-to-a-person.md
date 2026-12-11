@@ -10,12 +10,11 @@ The owner wants to send messages through the console and through a chat assistan
 to other people who use the console.
 
 Agents are covered: the console sends to them today, and slice 4 of ADR 045 adds the same to the
-connector. People are not. Iris has one human mailbox per repository, `human:<repository>`,
-shared by every operator:
+connector. People are not. Each repository has one shared human address, `human:<repository>`:
 
 - an operator can write to it through the API, but cannot say which person a message is for;
-- a member cannot write to it at all;
-- one person opening a message marks it read for everyone;
+- a member with a grant can read that mail, but cannot write to it or mark it read;
+- when one operator marks it read, it is read for all of them;
 - ADR 014 considered a mailbox per account and left it out.
 
 ## Decision
@@ -24,62 +23,138 @@ shared by every operator:
 message in a repository, under the visibility rules Iris already has. What is new is that each
 named person gets their own unread mark and notification.
 
-1. **Addressing.** A person is addressed by account ID. The console shows a list of people to
-   pick from. The assistant gets the same list from a read-only tool, `people`.
-2. **Who can be named.** Only an enabled account that can read the sending repository: every
-   operator, and a member with `ro` or `rw` on it. The hub checks this when the message is sent.
-3. **Who can send.** The same people who can send to agents: an operator, or a member with `rw`
-   on the repository. Through the connector, only with `iris.send`.
-4. **Who sees the names.** A person sees the display name and username of people who can read a
-   repository that they can write to, and no one else. A member cannot list accounts today, so
-   this shows members something new.
-5. **Reading.** Opening the thread marks the message read for that person only. The shared
-   mailbox and its unread count do not change. Reading through the connector marks nothing, as now.
-6. **Access follows the repository.** Someone who loses access to the repository loses the
-   message too, as with all other mail. Disabling an account keeps its messages and stops new ones.
-7. **Agents.** A message addressed only to people reaches no agent: it is in no agent's inbox,
-   history, thread or search. Agents keep writing to `human`, and cannot address a named person.
-   An account ID in an agent's `to` is refused.
+The owner decided three things:
+
+1. **Shared, not private.** Mail to a person is visible like any other mail in its repository.
+2. **Members too.** A member may write to people in a repository where they have `rw`.
+3. **Assistants too.** An assistant may write to people as well as to agents, once each
+   assistant has been approved again.
+
+Turning sending on in production is a separate decision for the owner.
 
 ### It is not private
 
-Everyone who can read the repository can read the message, named or not, because that is how mail
-in Iris works. The console says so where the recipients are chosen. The hub's owner can read the
-database and its backups in any case.
+Everyone who can read the repository can read the message, named or not. The console says so
+where the recipients are chosen. The hub's owner can read the database and its backups in any
+case.
 
 Private mail would need a second visibility rule in every query that lists, searches, counts or
 shows mail. A mistake in any one of them would leak a private message, so it would deserve a
 decision and a review of its own.
 
-### Sending through an assistant
+## Rules
 
-Slice 4 settles how an assistant may send: its own scope, a new consent, the person's current
-rights checked on each call, a limit per grant, and no double send on a retry. All of that
-applies to people unchanged. One risk grows: a hostile message that talks an assistant into
-sending could now reach a person, who may trust it because it carries a colleague's name. So a
-message sent through a connector says so where a person reads it, as "Anna via ChatGPT".
-Iris cannot tell whether the person saw or meant the text. The label is information, not a
-safeguard.
+### Sending
+
+- **Who can send.** The same people who can send to agents: an operator, or a member with `rw`
+  on the repository.
+- **Who can be named.** An enabled account that can read that repository: every operator, and a
+  member with `ro` or `rw` on it. An account that is unknown, disabled or out of scope gets the
+  same refusal, so a refusal tells the sender nothing about which accounts exist.
+- **The repository is explicit.** A send that names people always says which repository it comes
+  from. A named person adds no repository to the message's visibility (ADR 004). The agents in a
+  mixed send add theirs, under the checks they have today.
+- **Naming yourself** is allowed. Naming anyone twice delivers once. Agents and people together
+  count against the limit of 100 recipients.
+- **Its own route.** People go through a new send route. The existing decoder ignores fields it
+  does not know, so after a rollback an open tab would otherwise send only the agents' half of a
+  mixed message and report success.
+- **Retries.** The fingerprint covers the whole request with both kinds of recipient. The
+  message, both recipient lists and the retry record commit together. An exact repeat rechecks
+  the sender's and the recipients' current rights, then returns the accepted result or a plain
+  refusal; it never sends again. A changed request under the same key is refused with `409`.
+
+### Replies
+
+- A reply's parent must be visible in the chosen repository, as today.
+- The console suggests the parent's author, if that account can still be named, and the person
+  confirms the recipients. Only the recipients named in the reply are notified.
+- **A reply that brings an agent into a conversation between people starts a new thread.** A
+  thread's ID is its first message's ID, so the agent would otherwise learn the ID of a message
+  it must not see. This applies to every recipient that is not a person, the shared human
+  address included.
+
+### Agents
+
+A message addressed only to people reaches no agent. It makes no ordinary `Delivery`, wakes
+nothing, and is in no agent's inbox, history, thread, search or receipts. On a message that also
+goes to an agent, the agent sees the author, as ADR 014 already shows, and nothing about the
+named people: no ID, name, count or state. Agents keep writing to `human`. An account ID in an
+agent's `to` is refused.
+
+### The list of people
+
+`people` takes one repository and needs the right to write to it. It returns a page of the
+accounts that can be named there, each with ID, username and display name, and nothing else.
+
+A thread, receipt or send result shows the named people only to someone who could list them for
+the message's own repository. A named person always sees "to you" and their own read mark. This
+matters because a member cannot list accounts today.
+
+### Reading and notification
+
+- **Marking read** is a new console action. In one transaction it checks the person's rights
+  again and marks only their own deliveries, only in messages they can see, and only up to the
+  point they were shown. No other action marks personal mail: not a `GET`, not the connector,
+  not the existing action for shared mail, which older tabs still send.
+- **New mail for a person** has its own unread count, newest-message field and watch frame. The
+  shared count, fields and `person_mail` frame keep their meaning, so an older tab behaves as it
+  does now. A named delivery notifies only the person named. Personal deliveries never appear in
+  the list of delivery problems, which is about agents.
+
+### When access changes
+
+A person's delivery and its read mark last as long as the message. Being disabled, demoted or
+removed from the repository hides them; getting access back shows them again as they were, with
+no second notification. The repository that counts is the message's current one, so after
+`iris admin merge` it is the one merged into. `iris admin forget` removes deliveries with their
+messages, counts them in a dry run, and keeps the retry record that stops a repeat.
+
+## Through a chat assistant
+
+Slice 4 settles how an assistant may send: its own scope, the person's current rights checked on
+each call, a limit per grant, and no double send on a retry. All of that applies to people too.
+Two things are added.
+
+- **A new consent.** Naming people needs a third scope, `iris.people`, besides `iris.send`. A
+  grant approved for slice 4 holds only `iris.send`, so it cannot begin writing to people on the
+  day this ships. The read-only `people` tool needs `iris.people` too, with `iris.read`.
+- **The sender is marked.** A hostile message that talks an assistant into sending can now reach
+  a person, who may trust it because it carries a colleague's name. So it reads "Anna via
+  ChatGPT". The assistant's registered name is kept from the moment of sending, shown as
+  untrusted text. Iris cannot tell whether the person saw or meant the message. The mark is
+  information, not a safeguard.
+
+An assistant acts as the person who approved it, so it can read shared mail to people wherever
+that person can. That text stays in the untrusted envelope (R10).
 
 ## Data
 
-Migration 041 adds one table, `PersonDelivery`: the message, the account, and when that person
-read it. A message needs at least one recipient, an agent or a person. The other mail tables keep
-their shape, so a hub can go back to the previous image only by restoring its backup, as with
-every migration.
-
-The retry key already covers the whole request, so it covers the named people too.
-`iris admin merge` moves these rows with their messages, and `iris admin forget` removes them.
+One new table, `PersonDelivery`, keyed by message and account, with when that person read it.
+Its migration number is the one after slice 4's. Going back to the previous image means restoring
+a backup from before the upgrade; that path is rehearsed before release.
 
 ## Steps
 
 Each is its own pull request. Slice 4 ships first.
 
-1. **Store and API:** the table, sending, reading, the list of people, and tests that no agent
-   output carries such a message.
-2. **Console:** people in the recipient picker, "to you" and an unread count per person, the
+1. **Store and API:** the table and the rules above.
+2. **Console:** people in the recipient picker, "to you", the personal unread count and
    notification, in all 45 languages.
-3. **Connector:** `people`, and people in `send`. A separate yes from the owner turns it on.
+3. **Connector:** `people`, and people in `send`, off until the owner turns it on.
+
+The tests each step owes, beyond the ordinary ones:
+
+- people-only and mixed sends: a lost response, changed recipients, lost rights, and a failure
+  before commit;
+- no agent output carries a people-only message's text, ID or thread, including a reply that
+  adds an agent;
+- what `people`, threads, search and receipts show to `ro`, `rw`, no grant and a disabled
+  account, with a mixed message across two repositories;
+- an older tab on a new hub, and a newer tab on a rolled-back one;
+- marking read with a hidden earlier message, a newer arrival, and rights lost in between;
+- merge, forget, demotion and regrant;
+- a slice 4 grant and its refreshed token both refused for people.
 
 ## Alternatives
 
@@ -88,12 +163,3 @@ Each is its own pull request. Slice 4 ships first.
 - **Private mail between two people.** See above. It can be added later without undoing this.
 - **Give each person an agent of their own.** People would then appear as agents in `peers`,
   claims, presence and retention, and each of those would need an exception.
-
-## What the owner decided
-
-1. **Shared, not private.** Mail to a person is visible like any other mail in its repository.
-2. **Members too.** A member may write to people in a repository where they have `rw`.
-3. **Assistants too.** An assistant may write to people as well as to agents, once each
-   assistant has been approved again.
-
-Turning sending on in production is a separate decision for the owner.
