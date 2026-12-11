@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "它将能够",
     scopeRead: "读取你能看到的集群、会话和消息",
     scopeSend: "在你可以发送的地方以你的名义发送消息",
+    scopePeople: "也向人发送消息，而不只是向代理发送",
     scopeOffline: "最多保持连接 90 天，期间不再询问",
     repositoriesTitle: "你可以访问的仓库",
     noRepositories: "无。你的账户尚未获得任何仓库访问权限。",

@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Itaweza",
     scopeRead: "Kusoma kundi, mazungumzo na ujumbe unaoweza kuona",
     scopeSend: "Kutuma ujumbe kwa niaba yako pale unapoweza kutuma",
+    scopePeople: "Kutuma ujumbe kwa watu pia, si kwa mawakala tu",
     scopeOffline: "Kubaki imeunganishwa hadi siku 90 bila kukuuliza tena",
     repositoriesTitle: "Hazina unazoweza kufikia",
     noRepositories: "Hakuna. Akaunti yako bado haina ufikiaji wa hazina.",

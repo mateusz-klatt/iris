@@ -132,6 +132,10 @@ Two things are added.
   untrusted text. Iris cannot tell whether the person saw or meant the message. The mark is
   information, not a safeguard.
 
+The person's assistants all act as the person, so mail to oneself is also how one assistant hands
+something to another. For that, `send` takes `me` as a recipient, and `threads` takes `to_me` to
+keep the threads with mail to the approving person. That filter needs `iris.read` alone.
+
 With `iris.read`, an assistant can read shared mail to people wherever the person who approved it
 can. That text stays in the untrusted envelope (R10).
 
@@ -148,7 +152,8 @@ Each is its own pull request. Slice 4 ships first.
 1. **Store and API:** the table and the rules above.
 2. **Console:** people in the recipient picker, "to you", the personal unread count and
    notification, in all 45 languages.
-3. **Connector:** `people`, and people in `send`, off until the owner turns it on.
+3. **Connector:** `people`, and people in `send`, off until the owner turns it on with
+   `iris serve --connector-people`. It ships before step 2, so that assistants can use it sooner.
 
 The tests each step owes, beyond the ordinary ones:
 

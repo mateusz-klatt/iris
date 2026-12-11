@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Magagawa nitong",
     scopeRead: "Basahin ang fleet, mga thread at mga mensaheng nakikita mo",
     scopeSend: "Magpadala ng mga mensahe bilang ikaw kung saan ka puwedeng magpadala",
+    scopePeople: "Magpadala rin ng mga mensahe sa mga tao, hindi lang sa mga ahente",
     scopeOffline: "Manatiling nakakonekta nang hanggang 90 araw nang hindi ka muling tinatanong",
     repositoriesTitle: "Mga repository na naaabot mo",
     noRepositories: "Wala. Wala pang access sa repository ang iyong account.",

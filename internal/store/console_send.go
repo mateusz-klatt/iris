@@ -99,11 +99,11 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if count := len(r.To) + len(r.People); count == 0 || count > 100 {
 		return nil, fail("bad_request", "provide 1 to 100 recipients")
 	}
-	if t.connector != nil && len(r.To) > connectorSendRecipients {
+	if t.connector != nil && len(r.To)+len(r.People) > connectorSendRecipients {
 		return nil, fail("bad_request", fmt.Sprintf("a connector message takes at most %d recipients", connectorSendRecipients))
 	}
-	// Naming a person takes a consent of its own, which no connector grant can hold yet.
-	if t.connector != nil && len(r.People) > 0 {
+	// Naming a person takes a consent of its own (ADR 046).
+	if t.connector != nil && len(r.People) > 0 && !scopeHas(t.connector.scopes, ConnectorScopePeople) {
 		return nil, fail("insufficient_scope", "the connector's scopes do not allow this")
 	}
 	repo := r.RepositoryID

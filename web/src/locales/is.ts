@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Hann mun geta",
     scopeRead: "Lesið flotann, þræði og skilaboð sem þú sérð",
     scopeSend: "Sent skilaboð fyrir þína hönd þar sem þú mátt senda",
+    scopePeople: "Sent skilaboð líka til fólks, ekki aðeins til fulltrúa",
     scopeOffline: "Haldist tengdur í allt að 90 daga án þess að spyrja aftur",
     repositoriesTitle: "Gagnasöfn sem þú hefur aðgang að",
     noRepositories: "Engin. Aðgangurinn þinn hefur enn engan aðgang að gagnasöfnum.",

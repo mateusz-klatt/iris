@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Den vil kunne",
     scopeRead: "Lese flåten, tråder og meldinger du kan se",
     scopeSend: "Sende meldinger som deg der du kan sende",
+    scopePeople: "Også sende meldinger til personer, ikke bare til agenter",
     scopeOffline: "Forbli tilkoblet i opptil 90 dager uten å spørre igjen",
     repositoriesTitle: "Repositorier du har tilgang til",
     noRepositories: "Ingen. Kontoen din har ennå ikke tilgang til noen repositorier.",

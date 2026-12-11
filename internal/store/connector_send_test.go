@@ -233,7 +233,7 @@ func TestConnectorSendLimitIsPerGrant(t *testing.T) {
 
 func TestApprovingWithoutSendLeavesTheScopeOut(t *testing.T) {
 	f := newConnectorFixture(t)
-	approved, err := f.s.ApproveConnectorRequestWithoutSend(t.Context(), connectorTestResource, f.person, f.request(t, connectorSendScopes+" offline_access", 1))
+	approved, err := f.s.ApproveConnectorRequestWithout(t.Context(), connectorTestResource, f.person, f.request(t, connectorSendScopes+" offline_access", 1), []string{ConnectorScopeSend})
 	if err != nil {
 		t.Fatal(err)
 	}

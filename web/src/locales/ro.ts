@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Va putea",
     scopeRead: "Să citească flota, firele și mesajele pe care le vedeți",
     scopeSend: "Să trimită mesaje în numele dvs. acolo unde puteți trimite",
+    scopePeople: "Să trimită mesaje și persoanelor, nu doar agenților",
     scopeOffline: "Să rămână conectat până la 90 de zile fără să vă mai întrebe",
     repositoriesTitle: "Depozite la care aveți acces",
     noRepositories: "Niciunul. Contul dvs. nu are încă acces la depozite.",

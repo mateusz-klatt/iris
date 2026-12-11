@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "できるようになること",
     scopeRead: "あなたが見られるフリート、スレッド、メッセージを読む",
     scopeSend: "あなたが送信できる場所で、あなたとしてメッセージを送る",
+    scopePeople: "エージェントだけでなく、人にもメッセージを送る",
     scopeOffline: "再確認なしで最長 90 日間接続を保つ",
     repositoriesTitle: "アクセスできるリポジトリ",
     noRepositories: "なし。あなたのアカウントにはまだリポジトリへのアクセス権がありません。",

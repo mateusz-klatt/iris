@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "가능해지는 일",
     scopeRead: "내가 볼 수 있는 플릿, 스레드, 메시지 읽기",
     scopeSend: "내가 보낼 수 있는 곳에 나로서 메시지 보내기",
+    scopePeople: "에이전트뿐 아니라 사람에게도 메시지 보내기",
     scopeOffline: "다시 묻지 않고 최대 90일 동안 연결 유지",
     repositoriesTitle: "접근할 수 있는 저장소",
     noRepositories: "없음. 계정에 아직 저장소 접근 권한이 없습니다.",

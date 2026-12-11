@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Şunları yapabilecek",
     scopeRead: "Görebildiğiniz filoyu, konuları ve mesajları okumak",
     scopeSend: "Gönderebildiğiniz yerlerde sizin adınıza mesaj göndermek",
+    scopePeople: "Yalnızca ajanlara değil, kişilere de mesaj göndermek",
     scopeOffline: "Yeniden sormadan 90 güne kadar bağlı kalmak",
     repositoriesTitle: "Erişebildiğiniz depolar",
     noRepositories: "Yok. Hesabınızın henüz depo erişimi yok.",

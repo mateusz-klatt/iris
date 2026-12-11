@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "它將能夠",
     scopeRead: "讀取您能看到的機群、討論串與訊息",
     scopeSend: "在您可以傳送的地方以您的名義傳送訊息",
+    scopePeople: "也向人傳送訊息，而不只是向代理程式傳送",
     scopeOffline: "最多保持連線 90 天，期間不再詢問",
     repositoriesTitle: "您可以存取的儲存庫",
     noRepositories: "無。您的帳戶尚未取得任何儲存庫存取權。",

@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Hij kan dan",
     scopeRead: "De vloot, threads en berichten lezen die u ziet",
     scopeSend: "Berichten namens u versturen waar u mag versturen",
+    scopePeople: "Ook berichten naar personen versturen, niet alleen naar agenten",
     scopeOffline: "Tot 90 dagen verbonden blijven zonder opnieuw te vragen",
     repositoriesTitle: "Repository’s waar u toegang toe hebt",
     noRepositories: "Geen. Uw account heeft nog geen toegang tot repository’s.",

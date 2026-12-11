@@ -59,6 +59,8 @@ type Hub struct {
 	connectors bool
 	// connectorSend lets connectors send mail (iris serve --connector-send).
 	connectorSend bool
+	// connectorPeople lets connectors that send name people (iris serve --connector-people).
+	connectorPeople bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across

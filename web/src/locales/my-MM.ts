@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "၎င်းလုပ်နိုင်မည့်အရာများ",
     scopeRead: "သင်မြင်နိုင်သော fleet၊ thread နှင့် မက်ဆေ့ချ်များကို ဖတ်ရန်",
     scopeSend: "သင်ပို့နိုင်သည့်နေရာများတွင် သင့်ကိုယ်စား မက်ဆေ့ချ်ပို့ရန်",
+    scopePeople: "Agent များသာမက လူများထံသို့လည်း မက်ဆေ့ချ်ပို့ရန်",
     scopeOffline: "ထပ်မမေးဘဲ ရက် 90 အထိ ချိတ်ဆက်ထားရန်",
     repositoriesTitle: "သင်ဝင်ရောက်နိုင်သော repository များ",
     noRepositories: "မရှိပါ။ သင့်အကောင့်တွင် repository ဝင်ခွင့် မရှိသေးပါ။",

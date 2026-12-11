@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Tas varēs",
     scopeRead: "Lasīt floti, pavedienus un ziņas, ko redzat jūs",
     scopeSend: "Sūtīt ziņas jūsu vārdā tur, kur jūs varat sūtīt",
+    scopePeople: "Sūtīt ziņas arī cilvēkiem, ne tikai aģentiem",
     scopeOffline: "Palikt savienots līdz 90 dienām, nejautājot vēlreiz",
     repositoriesTitle: "Repozitoriji, kuriem varat piekļūt",
     noRepositories: "Neviena. Jūsu kontam vēl nav piekļuves repozitorijiem.",

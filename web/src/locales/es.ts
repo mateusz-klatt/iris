@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Podrá",
     scopeRead: "Leer la flota, los hilos y los mensajes que usted ve",
     scopeSend: "Enviar mensajes en su nombre donde usted puede enviar",
+    scopePeople: "Enviar mensajes también a personas, no solo a agentes",
     scopeOffline: "Seguir conectado hasta 90 días sin volver a preguntar",
     repositoriesTitle: "Repositorios a los que tiene acceso",
     noRepositories: "Ninguno. Su cuenta aún no tiene acceso a repositorios.",

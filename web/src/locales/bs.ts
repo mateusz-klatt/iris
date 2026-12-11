@@ -333,6 +333,7 @@ const translation = {
     scopesTitle: "Moći će",
     scopeRead: "Čitati flotu, niti i poruke koje vi vidite",
     scopeSend: "Slati poruke u vaše ime gdje vi možete slati",
+    scopePeople: "Slati poruke i ljudima, ne samo agentima",
     scopeOffline: "Ostati povezan do 90 dana bez ponovnog pitanja",
     repositoriesTitle: "Repozitoriji do kojih imate pristup",
     noRepositories: "Nijedan. Vaš račun još nema pristup repozitorijima.",
