@@ -831,6 +831,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   otherwise gets a new generation. Subagents link to a parent and do not conflict with it.
 - **Claim**: held by an Execution, with a monotonic fence token.
 - **Message** and **Delivery**: one Delivery per recipient, so groups need no second mechanism.
+- **PersonDelivery**: one per console account a message names
+  ([ADR 046](adr/046-mail-to-a-person.md)), with when that person read it. It reaches no agent,
+  and every use rechecks that the account can read the message's current repository.
 - **Event**: the ordered log and outbox. **Cursor** per consumer. **Operation** for idempotent
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
   different request returns 409.
@@ -1964,6 +1967,9 @@ never call the shared read/ACK action and have no revoke/diagnostics/admin
 controls. These controls describe current capabilities; every request remains
 subject to store authorization. Messages show immutable person attribution
 alongside the shared human transport and explain that replies use a shared mailbox.
+A message may also name people ([ADR 046](adr/046-mail-to-a-person.md)). Each of them, member or
+operator, marks their own mail read with an action of its own, which names the messages the console
+showed. The shared mail's action below, with its watermark, leaves it unread.
 
 An operator's explicit, visible thread open acknowledges only through a watermark. The console
 sends `high_water_message_id` from the detail response that open loaded: the visible message

@@ -67,6 +67,9 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(visibleMailSchema); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec(personDeliverySchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 41
+const latestVersion = 42
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()

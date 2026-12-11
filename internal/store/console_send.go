@@ -73,7 +73,7 @@ func messageAttribution(account, username, display, correspondence, connector st
 }
 
 func (t *transaction) consoleSend(r Request) (map[string]any, error) {
-	request := consoleMessageRequest{RepositoryID: r.RepositoryID, To: r.To, Subject: r.Subject, Body: r.Body, ReplyTo: r.ReplyTo}
+	request := consoleMessageRequest{RepositoryID: r.RepositoryID, To: r.To, Subject: r.Subject, Body: r.Body, ReplyTo: r.ReplyTo, People: r.People}
 	operation := "send"
 	if r.ReplyTo != "" {
 		operation = "reply"
@@ -96,21 +96,24 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if len(r.Body) > 16384 || len(r.Subject) > 1024 {
 		return nil, fail("too_large", "body is limited to 16 KiB and subject to 1024 bytes")
 	}
-	if len(r.To) == 0 || len(r.To) > 100 {
+	if count := len(r.To) + len(r.People); count == 0 || count > 100 {
 		return nil, fail("bad_request", "provide 1 to 100 recipients")
 	}
 	if t.connector != nil && len(r.To) > connectorSendRecipients {
 		return nil, fail("bad_request", fmt.Sprintf("a connector message takes at most %d recipients", connectorSendRecipients))
 	}
+	// Naming a person takes a consent of its own, which no connector grant can hold yet.
+	if t.connector != nil && len(r.People) > 0 {
+		return nil, fail("insufficient_scope", "the connector's scopes do not allow this")
+	}
 	repo := r.RepositoryID
 	// A connector names the sending repository and each agent by its ID, whatever the person's
 	// role, so a name in a message can never pick who receives the mail.
 	explicit := t.console.Role == "member" || t.connector != nil
-	if explicit {
-		if repo == "" {
-			return nil, fail("bad_request", "repository_id is required: name the sending repository")
-		}
-	} else {
+	if repo == "" && (explicit || len(r.People) > 0) {
+		return nil, fail("bad_request", "repository_id is required: name the sending repository")
+	}
+	if !explicit {
 		repo, err = t.operatorRepository(r)
 		if err != nil {
 			return nil, err
@@ -142,12 +145,23 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 			seen[a.id] = true
 		}
 	}
+	people, err := t.namedPeople(repo, r.People)
+	if err != nil {
+		return nil, err
+	}
 	message := id("ms_")
-	thread := message
+	thread, replyTo := message, r.ReplyTo
 	if r.ReplyTo != "" {
 		visible, args := visibleIn("m", repo)
 		if err = t.row("SELECT m.thread_id FROM Message m WHERE m.id=? AND "+visible, append([]any{r.ReplyTo}, args...)...).Scan(&thread); err != nil {
 			return nil, missing(err, "unknown reply in the sending repository")
+		}
+		private, err := t.peopleOnly(r.ReplyTo)
+		if err != nil {
+			return nil, err
+		}
+		if private && len(recipients) > 0 {
+			thread, replyTo = message, ""
 		}
 	}
 	cross := 0
@@ -178,7 +192,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if _, err = t.exec(`INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to,sender_account_id,sender_username,sender_display_name,sender_correspondence_locale,sender_connector)
- VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,NULLIF(?,''),NULLIF(?,''))`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, r.ReplyTo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector); err != nil {
+ VALUES(?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,NULLIF(?,''),NULLIF(?,''))`, message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), repo, thread, replyTo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector); err != nil {
 		return nil, err
 	}
 	result := consoleSendResult{MessageID: message, ThreadID: thread, Deliveries: []consoleDeliveryResult{}}
@@ -199,10 +213,16 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		}
 		result.Deliveries = append(result.Deliveries, d)
 	}
+	for _, account := range people {
+		if _, err = t.exec("INSERT INTO PersonDelivery(message_id,account_id,thread_id) VALUES(?,?,?)", message, account, thread); err != nil {
+			return nil, err
+		}
+	}
 	if err = t.rememberConsoleOperation(t.console.ID, r.Key, operation, request, result); err != nil {
 		return nil, err
 	}
-	return consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector), nil
+	out := consoleSendProjection(result, repo, t.console.ID, t.console.Username, t.console.DisplayName, t.console.CorrespondenceLocale, connector)
+	return out, t.markPeople(map[string]map[string]any{message: out})
 }
 
 func consoleSendProjection(result consoleSendResult, repo, account, username, display, correspondence, connector string) map[string]any {
@@ -221,6 +241,9 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 		return nil, missing(err, "unknown accepted message")
 	}
 	if err := t.consoleWriteRepository(repo); err != nil {
+		return nil, err
+	}
+	if err := t.recheckPeople(saved.MessageID); err != nil {
 		return nil, err
 	}
 	// Re-read current destinations without re-resolving request addresses. Repair
@@ -250,7 +273,8 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 			return nil, err
 		}
 	}
-	return consoleSendProjection(saved.Result, repo, account, username, display, correspondence, connector), nil
+	out := consoleSendProjection(saved.Result, repo, account, username, display, correspondence, connector)
+	return out, t.markPeople(map[string]map[string]any{saved.MessageID: out})
 }
 
 // The nullable columns are coalesced at query boundaries, keeping legacy mail

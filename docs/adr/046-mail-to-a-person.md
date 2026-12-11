@@ -95,12 +95,16 @@ the message's own repository; through the connector, that includes holding `iris
 named person sees "to you" and their own read mark for as long as they can read that repository.
 This matters because a member cannot list accounts today.
 
+An open tab may go on showing a person who can no longer be named until it next refreshes. That
+reader was already shown the name, and the hub checks every recipient again at the send.
+
 ### Reading and notification
 
 - **Marking read** is a new console action. In one transaction it checks the person's rights
   again and marks only their own deliveries, only in the thread and repository they have open,
-  and only up to the point they were shown, in order of insertion because a clock can step back.
-  Their other open tabs then refresh. No other action marks personal mail: not a `GET`, not the connector,
+  and only those the console showed, which it names one by one. A position in the thread would
+  not do: a merge can put mail before it that was never shown. Any other ID is ignored, without
+  saying which. Their other open tabs then refresh. No other action marks personal mail: not a `GET`, not the connector,
   not the existing action for shared mail, which older tabs still send.
 - **New mail for a person** has its own unread count, newest-message field and watch frame. The
   shared count, fields and `person_mail` frame keep their meaning, so an older tab behaves as it
@@ -159,8 +163,8 @@ The tests each step owes, beyond the ordinary ones:
 - what `people`, threads, search and receipts show to `ro`, `rw`, no grant and a disabled
   account, with a mixed message across two repositories;
 - an older tab on a new hub, and a newer tab on a rolled-back one;
-- marking read with a hidden earlier message, a newer arrival, rights lost in between, a clock
-  that steps back, and a second open tab;
+- marking read with a hidden earlier message, a newer arrival, rights lost in between, a merge
+  in between, and a second open tab;
 - merge, forget, demotion and regrant;
 - a slice 4 grant and its refreshed token both refused for people.
 

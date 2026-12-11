@@ -613,6 +613,7 @@ var connectorHubFields = map[string]bool{
 	// structure
 	"agents": true, "claims": true, "repositories": true, "recent_mail": true, "newest_mail": true,
 	"threads": true, "messages": true, "results": true, "recipients": true, "match": true, "authors": true,
+	"to_you": true, "newest_to_you": true,
 	"account": true, "scopes": true, "truncated": true, "deliveries": true, "queued": true,
 	// ids the hub assigns
 	"id": true, "thread_id": true, "message_id": true, "repository_id": true, "sender_id": true,
@@ -621,7 +622,7 @@ var connectorHubFields = map[string]bool{
 	"fence": true,
 	// enums, counts and times
 	"role": true, "access": true, "state": true, "kind": true, "origin": true, "console_access": true, "claim_auto_scope": true,
-	"effective_scope": true, "count": true, "unread": true, "human_unread": true, "seq": true, "message_count": true, "agent_count": true,
+	"effective_scope": true, "count": true, "unread": true, "human_unread": true, "unread_to_you": true, "read_at": true, "seq": true, "message_count": true, "agent_count": true,
 	"last_at": true, "created_at": true, "last_seen": true, "hook_seen": true, "watch_seen": true, "last_sent": true, "expires_at": true,
 }
 
@@ -653,6 +654,23 @@ func envelope(value any) {
 	}
 }
 
+// shortenThread halves a thread page that is too large to send, and moves next_offset to what it
+// drops. The store bounds a page by its subjects and bodies, but the recipients, the notices and
+// the escaping come on top, and without this the reader would have no smaller page to ask for.
+func shortenThread(out map[string]any) bool {
+	messages, _ := out["messages"].([]map[string]any)
+	if len(messages) < 2 {
+		return false
+	}
+	end, more := out["next_offset"].(int)
+	if !more {
+		end, _ = out["message_count"].(int)
+	}
+	keep := len(messages) / 2
+	out["messages"], out["next_offset"] = messages[:keep], end-len(messages)+keep
+	return true
+}
+
 // connectorResult is a tool's answer. A result that carries data from agents or people leads
 // with the stdio server's notice, so a client that keeps only a prefix still sees it.
 func (h *Hub) connectorResult(operation string, out map[string]any) *mcp.CallToolResult {
@@ -665,6 +683,9 @@ func (h *Hub) connectorResult(operation string, out map[string]any) *mcp.CallToo
 	// This compact JSON has already escaped control, HTML and JavaScript
 	// characters. The wire text adds quotes and escapes quotes and backslashes.
 	if text.overflow || len(raw)+bytes.Count(raw, []byte{'"'})+bytes.Count(raw, []byte{'\\'})+2 > connectorToolTextLimit {
+		if operation == "ui_thread" && shortenThread(out) {
+			return h.connectorResult(operation, out)
+		}
 		return h.connectorToolError(operation, &store.Error{Code: "response_too_large", Message: errConnectorResponseLimit.Error()})
 	}
 	if err != nil {
