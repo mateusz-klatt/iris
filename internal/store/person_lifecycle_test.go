@@ -165,3 +165,92 @@ func TestDemotionHidesPersonalMailUntilAccessReturns(t *testing.T) {
 		}
 	}
 }
+
+func TestMailAMergeBringsIntoAnOpenViewIsNotMarkedWithIt(t *testing.T) {
+	f := newPersonFixture(t)
+	// Olga has B's view of a thread open. It shows A's question to B's agent, and not A's aside.
+	question := f.mail(t, f.operator, Request{RepositoryID: f.repoA, Key: "question", To: []string{f.agentB}, Body: "for B"})
+	aside := f.mail(t, f.operator, Request{RepositoryID: f.repoA, Key: "aside", People: []string{f.operator.ID}, Body: "in A alone", ReplyTo: question["message_id"].(string)})
+	shown := f.mail(t, f.operator, Request{RepositoryID: f.repoB, Key: "shown", People: []string{f.operator.ID}, Body: "in B", ReplyTo: question["message_id"].(string)})
+	if aside["thread_id"] != question["thread_id"] || shown["thread_id"] != question["thread_id"] {
+		t.Fatal("fixture: not one thread")
+	}
+	if _, err := f.s.db.Exec("DELETE FROM ConsoleRepositoryAccess"); err != nil {
+		t.Fatal(err)
+	}
+	call(t, f.s, "merge", mergeRequest(f.repoA, f.repoB, false))
+	if n := f.read(t, f.operator, shown, f.repoB, question); n != int64(1) {
+		t.Fatalf("marked %v", n)
+	}
+	if n, newest := toYou(t, f.s, f.operator); n != 1 || newest != aside["message_id"] {
+		t.Fatalf("the aside was marked though it was never shown: %d unread, newest %v", n, newest)
+	}
+}
+
+func TestLosingOrRegainingAccessRefreshesWhoeverIsShownThePerson(t *testing.T) {
+	f := newPersonFixture(t)
+	second := createTestConsoleAccount(t, f.s, "Otto", "operator")
+	elsewhere := createTestConsoleAccount(t, f.s, "Elsa", "member")
+	grantNamed(t, f.s, elsewhere, f.repoB, "ro")
+	sent := f.mail(t, f.operator, Request{RepositoryID: f.repoA, Key: "k", People: []string{f.reader.ID, second.ID}, Body: "to both"})
+	names := func() int {
+		out := accountRead(t, f.s, readConsolePrincipal(t, f.s, f.writer), "ui_receipts", Request{Key: sent["message_id"].(string)})
+		return len(peopleNames(out))
+	}
+	state := func(account ConsoleAccount) (revision, mail int64) {
+		t.Helper()
+		if err := f.s.db.QueryRow("SELECT revision,person_mail+visible_mail+mail_to_you FROM ConsoleRevision WHERE account_id=?", account.ID).Scan(&revision, &mail); err != nil {
+			t.Fatal(err)
+		}
+		return revision, mail
+	}
+	none := []ConsoleGrant(nil)
+	inA := []ConsoleGrant{{f.repoA, "ro"}}
+	steps := []struct {
+		name     string
+		account  *ConsoleAccount
+		role     string
+		disabled bool
+		grants   []ConsoleGrant
+		shown    int  // how many of the two the writer is shown afterwards
+		writerB  bool // whether a writer of B, where the person could be named too, refreshes
+	}{
+		{"grant lost", &f.reader, "member", false, none, 1, false},
+		{"grant regained", &f.reader, "member", false, inA, 2, false},
+		{"disabled", &f.reader, "member", true, none, 1, false},
+		{"enabled", &f.reader, "member", false, inA, 2, false},
+		{"operator disabled", &second, "operator", true, none, 1, true},
+		{"operator enabled", &second, "operator", false, none, 2, true},
+		{"operator demoted", &second, "member", false, none, 1, true},
+		{"operator again", &second, "operator", false, none, 2, true},
+	}
+	for _, step := range steps {
+		type was struct{ revision, mail int64 }
+		before := map[string]was{}
+		watchers := map[string]ConsoleAccount{"writer": f.writer, "writer of B": f.outside, "reader of B": elsewhere}
+		for name, account := range watchers {
+			revision, mail := state(account)
+			before[name] = was{revision, mail}
+		}
+		current, err := f.s.GetConsoleAccount(t.Context(), step.account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.s.ReplaceConsoleAccess(t.Context(), current.ID, current.EditRevision, step.role, step.disabled, step.grants); err != nil {
+			t.Fatal(err)
+		}
+		if n := names(); n != step.shown {
+			t.Errorf("%s: the writer is shown %d people, want %d", step.name, n, step.shown)
+		}
+		want := map[string]bool{"writer": true, "writer of B": step.writerB, "reader of B": false}
+		for name, account := range watchers {
+			revision, mail := state(account)
+			if refreshed := revision != before[name].revision; refreshed != want[name] {
+				t.Errorf("%s: the %s's tabs refresh: %t", step.name, name, refreshed)
+			}
+			if mail != before[name].mail {
+				t.Errorf("%s: the %s is told of mail", step.name, name)
+			}
+		}
+	}
+}

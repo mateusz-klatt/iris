@@ -188,12 +188,28 @@ const threadsToYouSQL = ` AND m.thread_id IN (SELECT m.thread_id
 // unread say when there are more.
 const threadToYouMessages = 32
 
-// threadToYouMessagesSQL is the newest of those deliveries in each thread, as stored.
-const threadToYouMessagesSQL = `SELECT thread_id,id,read_ms FROM (SELECT m.thread_id,m.id,pd.read_ms,m.rowid AS stored,
- ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.rowid DESC) AS place
- FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
- WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3))
- WHERE place<=?4 ORDER BY stored DESC`
+// threadToYouMessagesSQL is the newest of those deliveries in one thread. CROSS JOIN makes it
+// walk the thread from its newest message and stop at the limit, with nothing to sort.
+const threadToYouMessagesSQL = `SELECT m.id,pd.read_ms
+ FROM Message m CROSS JOIN PersonDelivery pd ON pd.message_id=m.id AND pd.account_id=?1 JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE m.thread_id=?2 AND (?3='' OR m.repository_id=?3) ORDER BY m.created_ms DESC,m.rowid DESC LIMIT ?4`
+
+// threadToYouList names the newest messages of one thread that are to the reader.
+func (t *transaction) threadToYouList(thread, repo string) ([]map[string]any, error) {
+	rows, err := t.rows(threadToYouMessagesSQL, t.console.ID, thread, repo, threadToYouMessages)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	messages := []map[string]any{}
+	for rows.Next() {
+		var message string
+		var read sql.NullInt64
+		rows.Scan(&message, &read)
+		messages = append(messages, map[string]any{"message_id": message, "read_at": timestamp(read)})
+	}
+	return messages, rows.Err()
+}
 
 // markThreadPeople adds to each thread the people it names and how much of it is to the reader.
 func (t *transaction) markThreadPeople(threads []map[string]any, r Request) error {
@@ -233,20 +249,13 @@ func (t *transaction) markThreadPeople(threads []map[string]any, r Request) erro
 	if err = rows.Err(); err != nil || !r.ToYou {
 		return err
 	}
-	rows, err = t.rows(threadToYouMessagesSQL, t.console.ID, string(ids), r.RepositoryID, threadToYouMessages)
-	if err != nil {
-		return err
+	for id, thread := range byID {
+		toYou := thread["to_you"].(map[string]any)
+		if toYou["messages"], err = t.threadToYouList(id, r.RepositoryID); err != nil {
+			return err
+		}
 	}
-	defer func(rows *queryRows) { _ = rows.Close() }(rows)
-	for rows.Next() {
-		var id, message string
-		var read sql.NullInt64
-		rows.Scan(&id, &message, &read)
-		toYou := byID[id]["to_you"].(map[string]any)
-		messages, _ := toYou["messages"].([]map[string]any)
-		toYou["messages"] = append(messages, map[string]any{"message_id": message, "read_at": timestamp(read)})
-	}
-	return rows.Err()
+	return nil
 }
 
 const toYouFromSQL = ` FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
@@ -283,27 +292,25 @@ func (t *transaction) overviewToYou(out map[string]any) error {
 	return nil
 }
 
-// shownMessageSQL finds message ?4 of thread ?5, if account ?2 of role ?3 can read it and
-// repository view ?1 shows it: its own repository, or a recipient's (ADR 004).
-const shownMessageSQL = `SELECT m.rowid FROM Message m WHERE m.id=?4 AND m.thread_id=?5
- AND (?1='' OR m.repository_id=?1 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?1))
- AND (?3='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=?2 AND g.mode IN ('ro','rw')
-  AND (g.repository_id=m.repository_id OR g.repository_id IN (SELECT av.repository_id FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id))))`
-
 const readToYouSQL = `UPDATE PersonDelivery SET read_ms=?1 WHERE account_id=?2 AND read_ms IS NULL AND message_id IN
- (SELECT m.id FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
- WHERE m.thread_id=?3 AND m.rowid<=?4 AND (?5='' OR m.repository_id=?5))`
+ (SELECT m.id FROM json_each(?3) shown JOIN Message m ON m.id=shown.value JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
+ WHERE m.thread_id=?4 AND (?5='' OR m.repository_id=?5))`
 
-// readToYou marks the person's own mail in one thread and repository view as read, through the
-// last message the console showed, in the order the hub stored them. A named person adds no
-// repository to a message, so the view that marks it is the message's own repository or none.
-// Nothing else marks it: not reading it, not readThread and not a connector.
+// readToYouMessages bounds the messages one action marks read.
+const readToYouMessages = 100
+
+// readToYou marks read the person's own mail among the messages their console showed, in one
+// thread and repository view. It names each message, because no position in a thread says what
+// was shown: a merge can put mail before it that was not. A named person adds no repository to
+// a message, so the view that marks it is the message's own repository or none. An ID that is
+// not the person's to mark changes nothing, and is not pointed out. Nothing else marks this
+// mail: not reading it, not readThread and not a connector.
 func (t *transaction) readToYou(r Request) (map[string]any, error) {
-	var last int64
-	if err := t.row(shownMessageSQL, r.RepositoryID, t.console.ID, t.console.Role, r.LastMessageID, r.Key).Scan(&last); err != nil {
-		return nil, missing(err, "unknown message in thread")
+	if len(r.MessageIDs) == 0 || len(r.MessageIDs) > readToYouMessages {
+		return nil, fail("bad_request", "provide 1 to 100 message_ids")
 	}
-	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, r.Key, last, r.RepositoryID)
+	ids, _ := json.Marshal(r.MessageIDs) // strings always encode
+	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, string(ids), r.Key, r.RepositoryID)
 	if err != nil {
 		return nil, err
 	}

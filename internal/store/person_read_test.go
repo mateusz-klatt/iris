@@ -142,7 +142,7 @@ func TestAConnectorReadsItsOwnPersonsMailAndNoOtherPeople(t *testing.T) {
 		t.Fatalf("the filter tells a connector about other people: %s", text)
 	}
 	for _, operation := range []string{"ui_receipts", "ui_read_to_you"} {
-		_, err := f.s.CallAuthorized(t.Context(), p, operation, Request{Key: sent["thread_id"].(string), LastMessageID: sent["message_id"].(string)})
+		_, err := f.s.CallAuthorized(t.Context(), p, operation, Request{Key: sent["thread_id"].(string), MessageIDs: []string{sent["message_id"].(string)}})
 		consoleError(t, err, "insufficient_scope")
 	}
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM PersonDelivery WHERE read_ms IS NOT NULL"); n != 0 {
@@ -289,12 +289,16 @@ func TestPersonalMailHasItsOwnUnreadCountAndLeavesTheSharedOnesAlone(t *testing.
 	}
 }
 
-func (f *personFixture) read(t *testing.T, account ConsoleAccount, message map[string]any, repo string) any {
+func (f *personFixture) read(t *testing.T, account ConsoleAccount, message map[string]any, repo string, more ...map[string]any) any {
 	t.Helper()
-	return consoleCall(t, f.s, readConsolePrincipal(t, f.s, account), "ui_read_to_you", Request{Key: message["thread_id"].(string), LastMessageID: message["message_id"].(string), RepositoryID: repo})["read"]
+	r := Request{Key: message["thread_id"].(string), RepositoryID: repo}
+	for _, m := range append(more, message) {
+		r.MessageIDs = append(r.MessageIDs, m["message_id"].(string))
+	}
+	return consoleCall(t, f.s, readConsolePrincipal(t, f.s, account), "ui_read_to_you", r)["read"]
 }
 
-func TestMarkingReadTakesOnlyTheReadersMailThroughWhatWasShown(t *testing.T) {
+func TestMarkingReadTakesOnlyTheReadersMailAmongWhatWasShown(t *testing.T) {
 	f := newPersonFixture(t)
 	to := []string{f.reader.ID, f.writer.ID}
 	first := f.mail(t, f.writer, Request{RepositoryID: f.repoA, Key: "1", People: to, Body: "first"})
@@ -308,7 +312,7 @@ func TestMarkingReadTakesOnlyTheReadersMailThroughWhatWasShown(t *testing.T) {
 	reader := readConsolePrincipal(t, f.s, f.reader)
 	accountRead(t, f.s, reader, "ui_thread", Request{Key: first["thread_id"].(string)})
 	consoleCall(t, f.s, readConsolePrincipal(t, f.s, f.operator), "ui_read", Request{Key: first["thread_id"].(string), LastMessageID: third["message_id"].(string)})
-	expectError(t, f.s, "ui_read_to_you", Request{Key: first["thread_id"].(string), LastMessageID: third["message_id"].(string)}, "forbidden")
+	expectError(t, f.s, "ui_read_to_you", Request{Key: first["thread_id"].(string), MessageIDs: []string{third["message_id"].(string)}}, "forbidden")
 	if n, _ := toYou(t, f.s, f.reader); n != 4 {
 		t.Fatalf("%d unread before marking", n)
 	}
@@ -318,8 +322,8 @@ func TestMarkingReadTakesOnlyTheReadersMailThroughWhatWasShown(t *testing.T) {
 		before[account.ID] = consoleRevision(t, f.s, account)
 	}
 	changes := f.s.Changes()
-	// Through the second message: the third was stored later, though its time is earlier.
-	if n := f.read(t, f.reader, second, f.repoA); n != int64(2) {
+	// The third was not shown. The other thread's was, elsewhere, and this names only its own.
+	if n := f.read(t, f.reader, second, f.repoA, first, first, other); n != int64(2) {
 		t.Fatalf("marked %v", n)
 	}
 	for message, want := range map[string]string{"first": "Robert+,Wanda", "second": "Robert+,Wanda", "third": "Robert,Wanda", "other": "Robert,Wanda"} {
@@ -348,7 +352,7 @@ func TestMarkingReadTakesOnlyTheReadersMailThroughWhatWasShown(t *testing.T) {
 	}
 	stamp(&at)
 	f.s.clock.(*fakeClock).advance(time.Minute)
-	if n := f.read(t, f.reader, second, ""); n != int64(0) {
+	if n := f.read(t, f.reader, second, "", first); n != int64(0) {
 		t.Fatal("a second tab marked it again")
 	}
 	if stamp(&again); at != again {
@@ -381,32 +385,37 @@ func TestMarkingReadChecksTheThreadRepositoryAndRightsEachTime(t *testing.T) {
 	if inB["thread_id"] != inA["thread_id"] {
 		t.Fatal("fixture: not one thread")
 	}
-	mark := func(account ConsoleAccount, r Request, code string) {
-		t.Helper()
-		consoleError(t, f.refuse(t, account, "ui_read_to_you", r), code)
+	thread, ids := inA["thread_id"].(string), []string{inA["message_id"].(string), inB["message_id"].(string)}
+	for _, r := range []Request{{Key: thread}, {Key: thread, MessageIDs: slices.Repeat(ids, 51)}} {
+		consoleError(t, f.refuse(t, f.reader, "ui_read_to_you", r), "bad_request")
 	}
-	thread, last := inA["thread_id"].(string), inB["message_id"].(string)
-	mark(f.reader, Request{Key: "ms_missing", LastMessageID: last}, "not_found")
-	mark(f.reader, Request{Key: thread}, "not_found")
-	mark(f.reader, Request{Key: thread, LastMessageID: "ms_missing"}, "not_found")
-	mark(f.reader, Request{Key: thread, LastMessageID: last, RepositoryID: "rp_missing"}, "not_found")
-	// A shows no message from B, so it cannot be how far A's view was read.
-	mark(f.reader, Request{Key: thread, LastMessageID: last, RepositoryID: f.repoA}, "not_found")
-	// Nor can one the account cannot read, and that looks like one that does not exist.
-	hidden := createTestConsoleAccount(t, f.s, "Hana", "member")
-	grantNamed(t, f.s, hidden, f.repoA, "ro")
-	if got, missing := f.refuse(t, hidden, "ui_read_to_you", Request{Key: thread, LastMessageID: last}), f.refuse(t, hidden, "ui_read_to_you", Request{Key: thread, LastMessageID: "ms_missing"}); !reflect.DeepEqual(got, missing) {
-		t.Fatalf("a hidden message is told from a missing one: %v, %v", got, missing)
+	consoleError(t, f.refuse(t, f.reader, "ui_read_to_you", Request{Key: thread, MessageIDs: ids, RepositoryID: "rp_missing"}), "not_found")
+	// What is not the reader's to mark there changes nothing, and looks like what is missing.
+	for name, tc := range map[string]struct {
+		account ConsoleAccount
+		r       Request
+	}{
+		"missing message": {f.reader, Request{Key: thread, MessageIDs: []string{"ms_missing"}}},
+		"another thread":  {f.reader, Request{Key: "ms_missing", MessageIDs: ids}},
+		"another view":    {f.reader, Request{Key: thread, MessageIDs: ids[1:], RepositoryID: f.repoA}},
+		"another person":  {f.writer, Request{Key: thread, MessageIDs: ids}},
+		"unreadable":      {f.outside, Request{Key: thread, MessageIDs: ids[:1]}},
+	} {
+		principal := readConsolePrincipal(t, f.s, tc.account)
+		before := databaseState(t, f.s)
+		if out := consoleCall(t, f.s, principal, "ui_read_to_you", tc.r); !reflect.DeepEqual(out, map[string]any{"read": int64(0)}) || databaseState(t, f.s) != before {
+			t.Errorf("%s: %v", name, out)
+		}
 	}
 	// B's view shows A's message, and marks only B's own.
-	if n := f.read(t, f.reader, inB, f.repoB); n != int64(1) || personDeliveries(t, f.s, inA["message_id"]) != "Robert" {
+	if n := f.read(t, f.reader, inB, f.repoB, inA); n != int64(1) || personDeliveries(t, f.s, inA["message_id"]) != "Robert" {
 		t.Fatalf("B's view marked %v", n)
 	}
 	// Rights lost since the console showed it: the hidden message stays unread.
 	if _, err := f.s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=?", f.reader.ID, f.repoA); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.read(t, f.reader, inA, ""); n != int64(0) || personDeliveries(t, f.s, inA["message_id"]) != "Robert" {
+	if n := f.read(t, f.reader, inA, "", inB); n != int64(0) || personDeliveries(t, f.s, inA["message_id"]) != "Robert" {
 		t.Fatalf("marked %v that the reader can no longer read", n)
 	}
 	if n, newest := toYou(t, f.s, f.reader); n != 0 || newest != nil {
@@ -421,7 +430,7 @@ func TestMarkingReadChecksTheThreadRepositoryAndRightsEachTime(t *testing.T) {
 		t.Fatalf("A's view marked %v", n)
 	}
 	// An operator reads every repository, through its own name alone.
-	if n := f.read(t, f.operator, inB, ""); n != int64(0) {
+	if n := f.read(t, f.operator, inB, "", inA); n != int64(0) {
 		t.Fatalf("an operator marked %v of someone else's", n)
 	}
 }
@@ -481,17 +490,22 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 	id := sent["message_id"].(string)
 	fault := installFaultDriver(t, s, file)
 	before := databaseState(t, s)
-	for name, op := range map[string]func(*transaction) (map[string]any, error){
-		"threads":  func(tx *transaction) (map[string]any, error) { return tx.threads(Request{}) },
-		"to you":   func(tx *transaction) (map[string]any, error) { return tx.threads(Request{ToYou: true}) },
-		"thread":   func(tx *transaction) (map[string]any, error) { return tx.thread(Request{Key: id}) },
-		"search":   func(tx *transaction) (map[string]any, error) { return tx.consoleMessageSearch(Request{Q: "needle"}) },
-		"receipts": func(tx *transaction) (map[string]any, error) { return tx.consoleReceipts(Request{Key: id}) },
-		"overview": func(tx *transaction) (map[string]any, error) { return tx.overview() },
-		"read": func(tx *transaction) (map[string]any, error) {
-			return tx.readToYou(Request{Key: id, LastMessageID: id})
-		},
+	// Marking read comes last: it leaves the others no unread mail to look for.
+	for _, tc := range []struct {
+		name string
+		op   func(*transaction) (map[string]any, error)
+	}{
+		{"threads", func(tx *transaction) (map[string]any, error) { return tx.threads(Request{}) }},
+		{"to you", func(tx *transaction) (map[string]any, error) { return tx.threads(Request{ToYou: true}) }},
+		{"thread", func(tx *transaction) (map[string]any, error) { return tx.thread(Request{Key: id}) }},
+		{"search", func(tx *transaction) (map[string]any, error) { return tx.consoleMessageSearch(Request{Q: "needle"}) }},
+		{"receipts", func(tx *transaction) (map[string]any, error) { return tx.consoleReceipts(Request{Key: id}) }},
+		{"overview", func(tx *transaction) (map[string]any, error) { return tx.overview() }},
+		{"read", func(tx *transaction) (map[string]any, error) {
+			return tx.readToYou(Request{Key: id, MessageIDs: []string{id}})
+		}},
 	} {
+		name, op := tc.name, tc.op
 		t.Run(name, func(t *testing.T) {
 			invoke := func() error {
 				return s.transact(t.Context(), func(tx *transaction) error {
@@ -512,5 +526,32 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 				before = databaseState(t, s)
 			}
 		})
+	}
+}
+
+func TestTheOverviewFailsWhenItCannotFindTheNewestPersonalMail(t *testing.T) {
+	s, _, file := testStore(t)
+	_, out := session(t, s, 1)
+	olga := createTestConsoleAccount(t, s, "Olga", "operator")
+	mustNamedSend(t, s, olga, Request{RepositoryID: out["repository_id"].(string), Key: "k", People: []string{olga.ID}, Body: "unread"})
+	fault := installFaultDriver(t, s, file)
+	overview := func() error {
+		return s.transact(t.Context(), func(tx *transaction) error {
+			tx.console = &olga
+			_, err := tx.overview()
+			return err
+		})
+	}
+	if err := overview(); err != nil {
+		t.Fatal(err)
+	}
+	// The unread count succeeds, and the very next query is the one that fails.
+	step := slices.Index(fault.trace, newestToYouSQL)
+	if step < 1 || !slices.Contains(fault.trace[:step], unreadToYouSQL) {
+		t.Fatal("the overview does not count and then find the newest", step)
+	}
+	fault.at, fault.count = step+1, 0
+	if err := overview(); !errors.Is(err, errStorageFault) {
+		t.Fatal("the overview hid the failure:", err)
 	}
 }

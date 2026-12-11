@@ -1969,8 +1969,8 @@ controls. These controls describe current capabilities; every request remains
 subject to store authorization. Messages show immutable person attribution
 alongside the shared human transport and explain that replies use a shared mailbox.
 A message may also name people ([ADR 046](adr/046-mail-to-a-person.md)). Each of them, member or
-operator, marks their own mail read with an action of its own, bound to the thread, repository view
-and insertion-order watermark like the shared one below.
+operator, marks their own mail read with an action of its own, which names the messages the console
+showed. The shared mail's action below, with its watermark, leaves it unread.
 
 An operator's explicit, visible thread open acknowledges only through a watermark. The console
 sends `high_water_message_id` from the detail response that open loaded: the visible message

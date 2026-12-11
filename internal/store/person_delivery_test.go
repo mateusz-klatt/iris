@@ -171,10 +171,15 @@ func TestPersonDeliveryMigrationStartsEveryAccountUnannounced(t *testing.T) {
  (SELECT mail_to_you FROM ConsoleRevision WHERE account_id=?),(SELECT COUNT(*) FROM PersonDelivery)`, account.ID).Scan(&version, &mail, &rows); err != nil || version != latestVersion || mail != 0 || rows != 0 {
 		t.Fatalf("version=%d mail_to_you=%d rows=%d: %v", version, mail, rows, err)
 	}
-	// The message and the account are real ones.
-	for _, values := range []string{"('ms_missing','" + account.ID + "',NULL)", "('ms_missing','ca_missing',NULL)"} {
-		if _, err = reopened.db.Exec("INSERT INTO PersonDelivery VALUES" + values); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
-			t.Fatalf("an orphan delivery was stored: %v", err)
+	// Each of these is wrong in one way only, so each foreign key is what refuses it.
+	_, out := session(t, reopened, 1)
+	sent := mustNamedSend(t, reopened, account, Request{RepositoryID: out["repository_id"].(string), Key: "k", People: []string{account.ID}, Body: "real"})
+	for name, values := range map[string][]any{
+		"message": {"ms_missing", account.ID},
+		"account": {sent["message_id"], "ca_missing"},
+	} {
+		if _, err = reopened.db.Exec("INSERT INTO PersonDelivery(message_id,account_id) VALUES(?,?)", values...); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+			t.Errorf("a delivery with no %s was stored: %v", name, err)
 		}
 	}
 }
