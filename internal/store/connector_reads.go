@@ -1,6 +1,9 @@
 package store
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	connectorFleetLimit        = 100
@@ -77,11 +80,27 @@ func (t *transaction) connectorRepositories(out map[string]any, identityOnly boo
 	return repositories, rows.Err()
 }
 
-// connectorLiveSQL is whether an agent's latest Execution holds its lease or is within its
-// recovery window: what expireExecutionsSQL would not mark lost. Console reads run no expiry,
-// so state='active' alone can be stale. Its arguments are the wall clock, boot epoch and tick.
+// connectorLiveSQL is whether Execution e holds its lease or is within its recovery window:
+// what expireExecutionsSQL would not mark lost. Console reads run no expiry, so state='active'
+// alone can be stale. It reads the stored deadlines: it cannot tell that the next expiry would
+// first credit a hub stall. Its arguments are connectorLiveArgs.
 const connectorLiveSQL = `e.state='active' AND ((e.recovery_deadline IS NOT NULL AND e.recovery_deadline>?) OR
  (e.recovery_deadline IS NULL AND e.boot_epoch=? AND e.deadline_tick_ms>?))`
+
+func (t *transaction) connectorLiveArgs() []any {
+	return []any{t.s.clock.Now().UnixMilli(), t.s.epoch, t.s.clock.Tick()}
+}
+
+// connectorFleetClaims lists up to limit of a repository's claims that are in force by their
+// stored deadlines. A hub stall the next expiry would credit can make it omit a claim that
+// expiry would keep. Only the fleet read may use it: every decision about a claim holds until
+// expiry revokes it.
+func (t *transaction) connectorFleetClaims(repo string, limit int) ([]map[string]any, error) {
+	live := t.connectorLiveArgs()
+	now := live[0] // one wall-clock sample decides both the holder and the claim
+	args := slices.Concat([]any{repo}, live, []any{now, limit})
+	return t.listClaims(repo, claimsSQL+" AND "+connectorLiveSQL+" AND (c.expires_ms IS NULL OR c.expires_ms>?) ORDER BY c.fence LIMIT ?", args...)
+}
 
 // connectorFleetAgentsSQL lists live agents first, then the most recently seen, then by name,
 // so that the limit omits the agents that matter least. Agent names are unique. The arguments

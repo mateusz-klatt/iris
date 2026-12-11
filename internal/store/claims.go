@@ -76,13 +76,14 @@ func claimConflictText(c map[string]any, place string) string {
 	return text + "The claim has no fixed expiry and may end if the holder stops renewing."
 }
 
-func (t *transaction) claimRows(repo string, limit ...int) ([]claim, error) {
-	q := `SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,'') FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active' ORDER BY c.fence`
-	args := []any{repo}
-	if len(limit) > 0 {
-		q += " LIMIT ?"
-		args = append(args, limit[0])
-	}
+// claimsSQL selects a repository's unrevoked claims whose holder is recorded as active. The
+// caller appends any further condition and the order.
+const claimsSQL = `SELECT c.fence,c.execution_id,c.repository_id,c.kind,c.path,c.path_key,c.origin,a.name,c.boot_epoch,c.expires_ms,COALESCE(c.worktree_key,''),COALESCE(c.worktree_path,''),COALESCE(c.branch,''),COALESCE(e.host_id,'') FROM Claim c JOIN Execution e ON e.id=c.execution_id JOIN Agent a ON a.id=e.agent_id WHERE c.repository_id=? AND c.revoked_ms IS NULL AND e.state='active'`
+
+func (t *transaction) claimRows(repo string) ([]claim, error) {
+	return t.queryClaims(claimsSQL+" ORDER BY c.fence", repo)
+}
+func (t *transaction) queryClaims(q string, args ...any) ([]claim, error) {
 	rows, err := t.rows(q, args...)
 	if err != nil {
 		return nil, err
@@ -96,8 +97,13 @@ func (t *transaction) claimRows(repo string, limit ...int) ([]claim, error) {
 	}
 	return out, rows.Err()
 }
-func (t *transaction) claims(repo string, limit ...int) ([]map[string]any, error) {
-	cs, err := t.claimRows(repo, limit...)
+func (t *transaction) claims(repo string) ([]map[string]any, error) {
+	return t.listClaims(repo, claimsSQL+" ORDER BY c.fence", repo)
+}
+
+// listClaims shows the claims in repo that q selects.
+func (t *transaction) listClaims(repo, q string, args ...any) ([]map[string]any, error) {
+	cs, err := t.queryClaims(q, args...)
 	if err != nil {
 		return nil, err
 	}
