@@ -59,7 +59,11 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 		}{
 			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
 			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{ms(operationHorizon)}},
-			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<?`, []any{ms(operationHorizon)}},
+			// A connector's retry record ages by the connector clock in its key, the clock its retry
+			// lookup uses, so a wall clock that was behind when it was stored cannot drop it early.
+			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<? AND key NOT GLOB ?`, []any{ms(operationHorizon), connectorKeyGlob}},
+			{"operations", `DELETE FROM ConsoleOperation WHERE key GLOB ? AND CAST(substr(key,?,20) AS INTEGER)<?`,
+				[]any{connectorKeyGlob, connectorKeyTime, t.connectorNow() - operationHorizon.Milliseconds()}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {

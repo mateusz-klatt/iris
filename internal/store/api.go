@@ -35,8 +35,11 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 		// Within Call, only "expire" also cleans up console sessions by their expiry time.
 		// A merge plan and a refused merge must leave even expired leases and
 		// delivery attempts untouched. The merge checks liveness without expiring.
-		// An unalias plan likewise changes nothing.
-		if operation != "merge" && operation != "merge_outside" && operation != "unalias" && operation != "succeed" {
+		// An unalias plan likewise changes nothing. A console or connector send runs it
+		// itself once its checks and limits pass (consoleSend), so a refused or repeated
+		// send does no expiry work under the writer lock.
+		consoleSend := t.console != nil && (operation == "ui_messages" || operation == "ui_mail")
+		if operation != "merge" && operation != "merge_outside" && operation != "unalias" && operation != "succeed" && !consoleSend {
 			if err := t.expire(); err != nil {
 				return err
 			}

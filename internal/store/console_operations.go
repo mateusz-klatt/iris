@@ -43,6 +43,10 @@ type consoleOperation struct {
 	Tombstone          bool
 }
 
+// consoleResultGone refuses a retry whose accepted result was deleted, and one whose recipient
+// the account can no longer write to, alike.
+const consoleResultGone = "the accepted console result is no longer available"
+
 func consoleFingerprint(operation string, request consoleMessageRequest) [32]byte {
 	raw, _ := json.Marshal(struct {
 		Operation string
@@ -79,7 +83,7 @@ func (t *transaction) consoleOperation(account, key, operation string, request c
 		return nil, err
 	}
 	if saved.Tombstone || !message.Valid || !result.Valid {
-		return nil, fail("not_found", "the accepted console result is no longer available")
+		return nil, fail("not_found", consoleResultGone)
 	}
 	if err = json.Unmarshal([]byte(result.String), &saved.Result); err != nil {
 		return nil, err

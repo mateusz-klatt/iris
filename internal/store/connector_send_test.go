@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -99,13 +101,152 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	}
 }
 
+// Only the wall clock steps back, as a correction does; monotonic time goes on. The window then
+// ends by the connector clock: on the wall clock the first call would still be recent.
 func TestConnectorRetrySendsOnceAfterTheClockStepsBack(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := f.sender(t, 1)
 	first := f.send(t, p, f.mail("once"))
-	f.clock.advance(-time.Hour)
+	f.clock.wall = f.clock.wall.Add(-time.Hour)
+	f.clock.advance(connectorSendWindow - time.Minute)
 	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
 		t.Fatal("a retry after the wall clock stepped back sent again")
+	}
+	f.clock.advance(time.Minute)
+	if again := f.send(t, p, f.mail("once")); again["message_id"] == first["message_id"] {
+		t.Fatal("the retry window followed the wall clock")
+	}
+}
+
+// The grant's limit is counted from what it stored, so a restart does not give it a new minute.
+func TestConnectorSendLimitHoldsAcrossARestart(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	for i := range connectorSendLimit {
+		f.send(t, p, f.mail(fmt.Sprint(i)))
+	}
+	f.rollBack(t, 0)
+	f.s.EnableConnectorSend()
+	f.sendRefused(t, p, f.mail("after the restart"), "rate_limited")
+	f.clock.advance(time.Minute - time.Millisecond)
+	f.sendRefused(t, p, f.mail("still inside the minute"), "rate_limited")
+	f.clock.advance(time.Millisecond)
+	f.send(t, p, f.mail("a minute later"))
+}
+
+// A send the account's limits refuse does not use up the grant's.
+func TestConnectorSendRefusedByTheAccountCostsTheGrantNothing(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	f.s.chargeWindow("console-send:"+f.account.ID, crossLimit, f.clock.Now())
+	for i := range connectorSendLimit {
+		f.sendRefused(t, p, f.mail(fmt.Sprint(i)), "rate_limited")
+	}
+	delete(f.s.cross, "console-send:"+f.account.ID)
+	for i := range connectorSendLimit {
+		f.send(t, p, f.mail(fmt.Sprint(i)))
+	}
+	f.sendRefused(t, p, f.mail("one too many"), "rate_limited")
+}
+
+// A wall clock a day behind when the message was sent, then corrected, does not drop the retry
+// record early: it ages by the connector clock that its lookup uses.
+func TestConnectorRetryRecordAgesByTheConnectorClock(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	f.clock.wall = f.clock.wall.Add(-operationHorizon - time.Hour)
+	first := f.send(t, p, f.mail("once"))
+	f.clock.wall = f.clock.wall.Add(operationHorizon + time.Hour)
+	f.clock.advance(time.Minute)
+	sweep := func() {
+		t.Helper()
+		if _, err := f.s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
+		t.Fatal("the retry record went by the wall clock")
+	}
+	f.clock.advance(operationHorizon)
+	sweep()
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation"); n != 0 {
+		t.Fatal("a retry record outlived its day", n)
+	}
+}
+
+// Only the store makes keys in the connector's namespace, and it reads only those with a time in
+// them, so no key from the console can stand in for an assistant's first call.
+func TestConnectorRetryKeysAreTheStoresOwn(t *testing.T) {
+	f := newConnectorFixture(t)
+	r := f.mail("typed by hand")
+	r.Key = connectorKeyPrefix + "mine"
+	_, err := f.s.CallConsole(t.Context(), f.person, "ui_messages", r)
+	consoleError(t, err, "bad_request")
+
+	p := f.sender(t, 1)
+	var grant string
+	if err = f.s.db.QueryRow("SELECT id FROM ConnectorGrant").Scan(&grant); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(grant))
+	request := consoleFingerprint("send", consoleMessageRequest{RepositoryID: f.repo, To: []string{f.agent}, Subject: "from an assistant", Body: "planted"})
+	planted := connectorKeyPrefix + hex.EncodeToString(sum[:16]) + ":9999999999999999999x:" + hex.EncodeToString(request[:16])
+	if _, err = f.s.db.Exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms)
+ VALUES(?,?,?,?,'[]',?)`, f.account.ID, planted, request[:], f.repo, f.clock.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, p, f.mail("planted"))
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 1 {
+		t.Fatal("messages", n)
+	}
+}
+
+// A send that cannot record the connector clock it ran at sends nothing: after a restart its key
+// could otherwise fall outside the window, and a retry would send again.
+func TestConnectorSendFailsWhenItCannotRecordItsClock(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	if _, err := f.s.db.Exec("CREATE TRIGGER no_floor BEFORE UPDATE ON ConnectorRequestExpiry BEGIN SELECT RAISE(ABORT,'no floor'); END"); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(time.Millisecond)
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "no floor") {
+		t.Fatal("sent without recording the clock", err)
+	}
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 0 {
+		t.Fatal("messages", n)
+	}
+}
+
+// A refused or repeated send leaves expiry to the next operation; an accepted one runs it.
+func TestOnlyAnAcceptedConnectorSendExpiresLeases(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	f.send(t, p, f.mail("once"))
+	// The session's lease runs out now, while the access token is still good.
+	if _, err := f.s.db.Exec("UPDATE Execution SET deadline_tick_ms=?", f.clock.tick); err != nil {
+		t.Fatal(err)
+	}
+	active := func() int {
+		return rowCount(t, f.s, "SELECT COUNT(*) FROM Execution WHERE state='active'")
+	}
+	f.send(t, p, f.mail("once"))
+	r := f.mail("x")
+	r.To = nil
+	f.sendRefused(t, p, r, "bad_request")
+	f.s.chargeWindow("console-send:"+f.account.ID, crossLimit, f.clock.Now())
+	f.sendRefused(t, p, f.mail("limited"), "rate_limited")
+	if active() != 1 {
+		t.Fatal("a repeated or refused send expired a lease")
+	}
+	delete(f.s.cross, "console-send:"+f.account.ID)
+	sent := f.send(t, p, f.mail("new"))
+	if active() != 0 {
+		t.Fatal("an accepted send left an expired lease")
+	}
+	if !sent["deliveries"].([]map[string]any)[0]["queued"].(bool) {
+		t.Fatal("mail to a lost session was not queued", sent)
 	}
 }
 
