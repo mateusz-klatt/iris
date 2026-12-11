@@ -288,8 +288,8 @@ it("shows every repository's ID, so names that only look the same differ", async
     ...sessionOverview,
     repositories: [
       { id: "rp_11111111aaaaaaaaaaaaaaaaaaaaaaaa", name: "iris", aliases: [], console_access: "ro" },
-      { id: "rp_22222222aaaaaaaaaaaaaaaaaaaaaaaa", name: "ir​is", aliases: [], console_access: "ro" },
-      { id: "rp_33333333aaaaaaaaaaaaaaaaaaaaaaaa", name: "‮siri", aliases: [], console_access: "ro" },
+      { id: "rp_22222222aaaaaaaaaaaaaaaaaaaaaaaa", name: "ir\u200bis", aliases: [], console_access: "ro" },
+      { id: "rp_33333333aaaaaaaaaaaaaaaaaaaaaaaa", name: "\u202esiri", aliases: [], console_access: "ro" },
     ],
   })));
   render(<App connect={() => () => {}} />);
