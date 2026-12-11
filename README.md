@@ -89,7 +89,7 @@ Download a matching archive from [the latest release](https://github.com/mateusz
 or build the current source below. Package-manager uploads remain disabled. See
 [Snapshots and releases](docs/release.md) for artifact verification and distribution limits.
 
-Building the binary with the web console needs Go 1.27.4 or newer, Node.js 26 and npm,
+Building the binary with the web console needs Go 1.27.5 or newer, Node.js 26 and npm,
 and Make with a POSIX shell and utilities (Git Bash on Windows). From the repository root:
 
 ```sh
