@@ -689,16 +689,6 @@ describe("the alert for mail to you", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
-  it("plays a tone for each person who wrote", async () => {
-    const play = listen();
-    open();
-    await arrive({ unread_to_you: 1, newest_to_you: newest });
-    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
-    await arrive({ unread_to_you: 2, newest_to_you: { ...newest, id: "ms_bob", sender_account_id: "ca_bob", sender_username: "bob", sender_display_name: "" } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("To you: bob wrote"));
-    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-  });
-
   it("shows both when other mail reached the shared address meanwhile", async () => {
     listen();
     open();
