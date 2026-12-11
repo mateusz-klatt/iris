@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ThreadSummary, WatchFrame } from "./api";
 import { server, threadDetail, threadsPage } from "./test/server";
+import { sentence } from "./test/text";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -114,7 +115,7 @@ it("shows one row per matching thread with sender, time, and plain-text excerpt,
     await user.click(screen.getByRole("button", { name: "Older matches" }));
     expect(await screen.findByRole("button", { name: /Open thread: Release decision/ })).toBeVisible();
     expect(requests.at(-1)).toEqual({ q: "decision", agent: "human", sort: null, before: "newest-page-2" });
-    expect(screen.getByText("Grace Hopper via claude-host")).toBeVisible();
+    expect(screen.getByText(sentence("Grace Hopper via claude-host"))).toBeVisible();
     expect(document.querySelector(".message-search-snippet script")).toBeNull();
     expect(screen.getByText(relevantFirst.match!.snippet)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
@@ -226,7 +227,7 @@ it("renders matched author label using username fallback when display name is bl
   render(<App connect={() => () => {}} />);
   await user.type(await screen.findByRole("searchbox", { name: "Search mail" }), "Matched");
   await user.click(screen.getByRole("button", { name: "Search" }));
-  expect(await screen.findByText("alice via claude-host")).toBeVisible();
+  expect(await screen.findByText(sentence("alice via claude-host"))).toBeVisible();
 });
 
 it("removes old snippets and their cursor when a new repository scope is refused", async () => {
@@ -548,6 +549,6 @@ it("shows agent labels and correspondence language labels on search match author
   const agentMeta = screen.getByText("Zebra", { selector: ".thread-match-meta .agent-label" }).parentElement!;
   expect(agentMeta).toHaveTextContent("codex-host agent label: Zebra");
   expect(within(agentMeta).getByText("Zebra")).toHaveAccessibleDescription("Agent's self-chosen label");
-  expect(screen.getByText("Grace Hopper via human (pl)", { selector: ".thread-match-meta span" })).toBeVisible();
-  expect(screen.getByText("Grace Hopper via ChatGPT", { selector: ".thread-match-meta span" })).toBeVisible();
+  expect(screen.getByText(sentence("Grace Hopper via human (pl)"), { selector: ".thread-match-meta span" })).toBeVisible();
+  expect(screen.getByText(sentence("Grace Hopper via ChatGPT"), { selector: ".thread-match-meta span" })).toBeVisible();
 });

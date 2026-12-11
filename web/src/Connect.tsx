@@ -5,6 +5,7 @@ import { ApiError, getOverview, type Repository } from "./api";
 import { decideConnectorRequest, getConnectorRequest, type AccountSession, type ConnectorConsent } from "./accountApi";
 import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
+import { Isolated } from "./SharedAuthor";
 import "./account.css";
 
 const scopeKeys: Record<string, string> = {
@@ -103,7 +104,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         </div>
       </> : null}
       {loaded.kind === "ready" ? <>
-        <p>{t("connect.request", { client: loaded.consent.client_name, account })}</p>
+        <p><Isolated values={{ client: loaded.consent.client_name, account }} text={(slots) => t("connect.request", slots)} /></p>
         <p>{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>

@@ -223,8 +223,11 @@ func validRedirectURI(raw string) bool {
 }
 
 func validateConnectorClient(name string, redirects []string, method string) error {
-	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name {
-		return fail("bad_request", "client name must be 1-128 bytes of printable UTF-8 without surrounding spaces")
+	// The console shows the name inside a sentence about the person, so a direction control in it
+	// could reorder that sentence. The console isolates the name too, for names stored before this.
+	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name ||
+		strings.IndexFunc(name, func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }) >= 0 {
+		return fail("bad_request", "client name must be 1-128 bytes of printable UTF-8 without direction controls or surrounding spaces")
 	}
 	if method != ConnectorSecretBasic && method != ConnectorSecretPost {
 		return fail("bad_request", "auth method must be client_secret_basic or client_secret_post")

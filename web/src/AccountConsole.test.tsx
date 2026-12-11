@@ -8,6 +8,7 @@ import { clearAccountSession, type AccountSession } from "./accountApi";
 import i18n from "./i18n";
 import { clearUiLocale, uiLocalePreferenceKey } from "./preferences";
 import { server, sessionOverview, threadDetail, threadsPage } from "./test/server";
+import { sentence } from "./test/text";
 
 const accountSession: AccountSession = {
   csrf: "iris-session-csrf", created_ms: 1, expires_ms: 9999999999999,
@@ -163,7 +164,7 @@ describe("named console", () => {
     await screen.findByRole("heading", { name: "Messages" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
-    expect(await screen.findAllByText(/Author via|at-send via/)).toHaveLength(threadDetail.messages.length);
+    expect(await screen.findAllByText(sentence(/Author via|at-send via/))).toHaveLength(threadDetail.messages.length);
     const reply = screen.getByRole("heading", { name: "Reply" }).closest("form")!;
     expect(within(reply).queryByRole("checkbox", { name: /^human/ })).toBeNull();
     expect(within(reply).getByRole("checkbox", { name: /claude-host/ })).toBeVisible();
@@ -222,9 +223,9 @@ describe("named console", () => {
     render(<App connect={() => () => {}} />);
     expect(await screen.findByText("· At-send person (pl)")).toBeVisible();
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
-    expect(await screen.findByText("Author via human (pl)")).toBeVisible();
-    expect(screen.getByText("Author via human")).toBeVisible();
-    expect(screen.getByText("Author via ChatGPT")).toBeVisible();
+    expect(await screen.findByText(sentence("Author via human (pl)"))).toBeVisible();
+    expect(screen.getByText(sentence("Author via human"))).toBeVisible();
+    expect(screen.getByText(sentence("Author via ChatGPT"))).toBeVisible();
   });
 
   it("requires an explicit recipient when a cross-repository sender is outside the writable directory", async () => {
