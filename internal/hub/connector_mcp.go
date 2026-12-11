@@ -558,7 +558,7 @@ func (h *Hub) connectorTools(server *mcp.Server) {
 			"to":            map[string]any{"type": "array", "minItems": 1, "maxItems": 10, "items": map[string]any{"type": "string", "maxLength": 128}, "description": ids},
 			"subject":       boundedString("A short subject, at most 1024 bytes.", 1024),
 			"body":          map[string]any{"type": "string", "minLength": 1, "maxLength": 16384, "description": "The message, at most 16 KiB."},
-			"reply_to":      boundedString("The id of the message this answers, from thread, to stay in its thread.", 128),
+			"reply_to":      boundedString("The id of the message this answers, from thread, to stay in its thread. A message to people only, answered to an agent, starts a new thread instead.", 128),
 		}, "repository_id", "to", "body")}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorSendInput) (*mcp.CallToolResult, any, error) {
 		r := store.Request{RepositoryID: in.RepositoryID, To: in.To, Subject: in.Subject, Body: in.Body, ReplyTo: in.ReplyTo}
 		operation := "ui_messages"

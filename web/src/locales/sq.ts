@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Lexojë flotën, fijet dhe mesazhet që shihni ju",
     scopeSend: "Dërgojë mesazhe në emrin tuaj aty ku ju mund të dërgoni",
     scopePeople: "Dërgojë mesazhe edhe te njerëzit, jo vetëm te agjentët",
+    peopleNote: "Këto mesazhe nuk janë private: mund t’i lexojë kushdo që mund të lexojë depon. Asistenti mund të shohë edhe listën e njerëzve atje.",
     scopeOffline: "Qëndrojë i lidhur deri në 90 ditë pa ju pyetur përsëri",
     repositoriesTitle: "Depot ku keni qasje",
     noRepositories: "Asnjë. Llogaria juaj nuk ka ende qasje në depo.",

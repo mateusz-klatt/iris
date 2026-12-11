@@ -110,7 +110,8 @@ connection and approve it again without the box.
 
 With `--connector-people` beside `--connector-send`, an assistant can also write to other people
 who use the console, and to you. Connect it again: the consent page has a second box, **Also send
-messages to people, not only to agents**, which needs the first.
+messages to people, not only to agents**, which needs the first. It also lets the
+assistant list the people there.
 
 - **To another person:** the `people` tool lists who can be named on mail from a repository.
 - **To yourself, or from one assistant to another:** your assistants all act as you. Ask the first

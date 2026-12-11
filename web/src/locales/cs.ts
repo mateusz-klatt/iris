@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Číst flotilu, vlákna a zprávy, které vidíte",
     scopeSend: "Posílat zprávy vaším jménem tam, kam můžete posílat",
     scopePeople: "Posílat zprávy i lidem, nejen agentům",
+    peopleNote: "Tyto zprávy nejsou soukromé: může je číst každý, kdo může číst repozitář. Asistent může také vypsat lidi, kteří k němu mají přístup.",
     scopeOffline: "Zůstat připojen až 90 dní, aniž by se znovu ptal",
     repositoriesTitle: "Repozitáře, ke kterým máte přístup",
     noRepositories: "Žádné. Váš účet zatím nemá přístup k repozitářům.",

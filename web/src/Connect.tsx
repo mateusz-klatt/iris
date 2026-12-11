@@ -111,9 +111,12 @@ export default function Connect({ request, session, onDone }: { request: string;
         {loaded.consent.scopes.includes("iris.send") ? <label className="iris-connect-send">
           <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
         </label> : null}
-        {loaded.consent.scopes.includes("iris.people") ? <label className="iris-connect-send">
-          <input type="checkbox" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> {t("connect.scopePeople")}
-        </label> : null}
+        {loaded.consent.scopes.includes("iris.people") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" aria-describedby="iris-connect-people-note" checked={allowSend && allowPeople} disabled={deciding || !allowSend} onChange={(event) => setAllowPeople(event.target.checked)} /> {t("connect.scopePeople")}
+          </label>
+          <p id="iris-connect-people-note">{t("connect.peopleNote")}</p>
+        </> : null}
         <h2>{t("connect.repositoriesTitle")}</h2>
         {loaded.repositories.length === 0
           ? <p>{t("connect.noRepositories")}</p>

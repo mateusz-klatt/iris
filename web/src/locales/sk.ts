@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Čítať flotilu, vlákna a správy, ktoré vidíte",
     scopeSend: "Posielať správy vaším menom tam, kam môžete posielať",
     scopePeople: "Posielať správy aj ľuďom, nielen agentom",
+    peopleNote: "Tieto správy nie sú súkromné: môže ich čítať každý, kto môže čítať repozitár. Asistent môže tiež vidieť zoznam ľudí, ktorí k nemu majú prístup.",
     scopeOffline: "Zostať pripojený až 90 dní bez opätovného pýtania",
     repositoriesTitle: "Repozitáre, ku ktorým máte prístup",
     noRepositories: "Žiadne. Váš účet zatiaľ nemá prístup k repozitárom.",

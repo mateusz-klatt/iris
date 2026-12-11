@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Lire la flotte, les fils et les messages que vous voyez",
     scopeSend: "Envoyer des messages en votre nom là où vous pouvez envoyer",
     scopePeople: "Envoyer aussi des messages à des personnes, pas seulement aux agents",
+    peopleNote: "Ces messages ne sont pas privés : toute personne qui peut lire le dépôt peut les lire. L’assistant peut aussi voir la liste des personnes qui y ont accès.",
     scopeOffline: "Rester connecté jusqu’à 90 jours sans vous redemander",
     repositoriesTitle: "Dépôts auxquels vous avez accès",
     noRepositories: "Aucun. Votre compte n’a encore accès à aucun dépôt.",

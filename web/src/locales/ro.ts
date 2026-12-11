@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Să citească flota, firele și mesajele pe care le vedeți",
     scopeSend: "Să trimită mesaje în numele dvs. acolo unde puteți trimite",
     scopePeople: "Să trimită mesaje și persoanelor, nu doar agenților",
+    peopleNote: "Aceste mesaje nu sunt private: le poate citi oricine poate citi depozitul. Asistentul poate vedea și lista persoanelor de acolo.",
     scopeOffline: "Să rămână conectat până la 90 de zile fără să vă mai întrebe",
     repositoriesTitle: "Depozite la care aveți acces",
     noRepositories: "Niciunul. Contul dvs. nu are încă acces la depozite.",

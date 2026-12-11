@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Lese flåten, tråder og meldinger du kan se",
     scopeSend: "Sende meldinger som deg der du kan sende",
     scopePeople: "Også sende meldinger til personer, ikke bare til agenter",
+    peopleNote: "Disse meldingene er ikke private: Alle som kan lese depotet, kan lese dem. Assistenten kan også se en liste over personene der.",
     scopeOffline: "Forbli tilkoblet i opptil 90 dager uten å spørre igjen",
     repositoriesTitle: "Repositorier du har tilgang til",
     noRepositories: "Ingen. Kontoen din har ennå ikke tilgang til noen repositorier.",

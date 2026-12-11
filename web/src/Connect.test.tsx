@@ -155,6 +155,8 @@ it("sends mail to people only with its own tick, and only beside sending", async
   const people = screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" });
   expect(people).not.toBeChecked();
   expect(people).toBeDisabled();
+  // Someone writing to themselves could take it for private.
+  expect(people).toHaveAccessibleDescription("These messages are not private: everyone who can read the repository can read them. The assistant can also list the people there.");
   await user.click(send);
   expect(people).not.toBeChecked();
   await user.click(people);

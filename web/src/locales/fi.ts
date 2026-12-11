@@ -334,6 +334,7 @@ const translation = {
     scopeRead: "Lukea laivaston, ketjut ja viestit, jotka näet",
     scopeSend: "Lähettää viestejä puolestasi, missä sinä voit lähettää",
     scopePeople: "Lähettää viestejä myös ihmisille, ei vain agenteille",
+    peopleNote: "Nämä viestit eivät ole yksityisiä: kaikki, jotka voivat lukea tietovarastoa, voivat lukea ne. Avustaja voi myös nähdä luettelon sen ihmisistä.",
     scopeOffline: "Pysyä yhdistettynä enintään 90 päivää kysymättä uudelleen",
     repositoriesTitle: "Repositoriot, joihin sinulla on pääsy",
     noRepositories: "Ei yhtään. Tililläsi ei ole vielä pääsyä repositorioihin.",
