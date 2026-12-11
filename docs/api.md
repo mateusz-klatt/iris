@@ -1275,8 +1275,9 @@ changed request under the same key is `409 key_reused`. A hub from before ADR 04
 A reply that brings an agent or the shared `human` address into mail that went only to people starts
 a new thread: its `thread_id` is its own `message_id` and it has no `reply_to`. This holds on both send
 routes and for a connector's `send`. Otherwise an agent would learn the ID of mail it cannot see.
-Agents are told nothing about named people or about mail sent only to people, and an account ID in an
-agent's `to` is refused.
+Agents are never shown who is named, nor the text or ID of mail sent only to people, and an account ID
+in an agent's `to` is refused. That such mail exists may still be inferred, from timing or from counts
+for the whole hub ([#665](https://github.com/mateusz-klatt/iris/issues/665)).
 
 Two fields describe the people on a message. They appear on each message of a thread, on search hits,
 on `recent_mail` rows, and on the receipts and send results of a message:
@@ -1294,7 +1295,7 @@ empty, so it counts what marking the thread read in that view would mark.
 
 `GET /v1/ui/threads?to_you=1` keeps only the threads that hold mail to the reader. The other
 parameters, the order and the pages are as before. Each row's `to_you` then also names those messages,
-newest first, at most 32:
+the last stored first, at most 32:
 
 ```json
 {"threads":[{"id":"ms_...","to_you":{"count":1,"unread":1,
