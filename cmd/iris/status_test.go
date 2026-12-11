@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,11 +95,54 @@ func TestStatusFailureInBothModes(t *testing.T) {
 	}
 }
 
+func TestStatusOutputOmitsHubURLCredentials(t *testing.T) {
+	cfg := statusConfig{url: "https://user:s3cret@hub.example/", token: "t"}
+	for _, args := range [][]string{nil, {"--json"}} {
+		code, out, errOut := statusRun(t, cfg, args...)
+		text := out + errOut
+		if code != 1 || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(text, "hub.example") {
+			t.Fatalf("status printed hub credentials: exit %d", code)
+		}
+	}
+	for _, cfg := range []statusConfig{
+		{url: "https://us%zzer:p@ss w0rd@hub.example/", token: "t"},
+		{url: "https://user:s3cret@hub.example/"},
+	} {
+		code, out, errOut := statusRun(t, cfg, "--json")
+		text := out + errOut
+		if code != 1 || strings.Contains(text, "us%zz") || strings.Contains(text, "p@ss") || strings.Contains(text, "w0rd") || strings.Contains(text, "s3cret") || strings.Contains(text, "user:") || !strings.Contains(out, `"code":"config"`) {
+			t.Fatalf("status leaked a hub url: exit %d\n%s", code, text)
+		}
+	}
+}
+
 func TestStatusUsage(t *testing.T) {
 	if code, _, errOut := statusRun(t, statusConfig{}, "extra"); code != 2 || !strings.Contains(errOut, "usage: iris status") {
 		t.Fatal(code, errOut)
 	}
 	if code, _, _ := statusRun(t, statusConfig{}, "--nope"); code != 2 {
 		t.Fatal(code)
+	}
+}
+
+func TestStatusStripsCredentialsQuotedByTheHub(t *testing.T) {
+	const secret = "https://u:s3cret@x/"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":"internal","message":"see %s"}}`, secret)
+	}))
+	defer srv.Close()
+	cfg := statusConfig{url: srv.URL, token: "t"}
+	for _, args := range [][]string{nil, {"--json"}} {
+		code, out, errOut := statusRun(t, cfg, args...)
+		text := out + errOut
+		if code != 1 || strings.Contains(text, "s3cret") || strings.Contains(text, "u:s3cret") || !strings.Contains(text, "hub_error") || !strings.Contains(text, "https://x/") {
+			t.Fatalf("args %v exit %d\n%s", args, code, text)
+		}
+	}
+	code, out, errOut := statusRun(t, statusConfig{url: "https:u:s3cret@host", token: "t"}, "--json")
+	text := out + errOut
+	if code != 1 || strings.Contains(text, "s3cret") || !strings.Contains(out, "(hub URL not shown)") || !strings.Contains(out, `"code":"config"`) {
+		t.Fatalf("opaque status exit %d\n%s", code, text)
 	}
 }

@@ -199,5 +199,25 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 37 {
+		if _, err := t.exec(visibleMailSchema); err != nil {
+			return err
+		}
+	}
+	if version < 38 {
+		if _, err := t.exec(connectorSchema); err != nil {
+			return err
+		}
+	}
+	if version < 39 {
+		if _, err := t.exec(connectorOAuthSchema); err != nil {
+			return err
+		}
+	}
+	if version < 40 {
+		if _, err := t.exec(connectorRetentionSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

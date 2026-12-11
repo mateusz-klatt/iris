@@ -233,8 +233,17 @@ func TestStreamWakeCoalescesACommittedBurst(t *testing.T) {
 			t.Fatalf("%d commits and %d sockets made %d transactions", messages, watches+2, delta)
 		}
 		for _, socket := range consoles {
-			if frames, closed, err := socket.snapshot(); closed || len(frames) != 2 || len(frames[1]) != 2 || frames[1]["kind"] != "changed" || frames[1]["cursor"].(float64) <= frames[0]["cursor"].(float64) {
-				t.Fatalf("named console did not receive one coalesced scoped revision: %v %v %v", frames, closed, err)
+			frames, closed, err := socket.snapshot()
+			// Connecting emits one changed snapshot. The burst is then one
+			// visible_mail, cursor equal to the message count, and one changed
+			// after it. Mail between agents is not person_mail. Folding
+			// visible_mail into changed would hide the arrival the console
+			// refetches on.
+			if closed || err != nil || len(frames) != 3 ||
+				len(frames[0]) != 2 || frames[0]["kind"] != "changed" ||
+				len(frames[1]) != 2 || frames[1]["kind"] != "visible_mail" || frames[1]["cursor"].(float64) != messages ||
+				len(frames[2]) != 2 || frames[2]["kind"] != "changed" || frames[2]["cursor"].(float64) <= frames[0]["cursor"].(float64) {
+				t.Fatalf("named console did not receive one coalesced visible-mail frame and one revision: %v %v %v", frames, closed, err)
 			}
 		}
 	})

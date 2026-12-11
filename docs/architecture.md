@@ -34,12 +34,48 @@ WSL and container boundaries.
 Loopback is a default, not a topology. WSL in NAT mode, containers and other machines need a
 configured URL. The token must never travel in the clear, so clients refuse an `http` URL unless
 the host is literally `127.0.0.1` or `::1`, and `iris serve` refuses a non-loopback listen
-address without a certificate. A remote hub therefore means TLS or an SSH tunnel. The database
-stays on a local disk of the hub, never a network or `drvfs` mount, because WAL does not work
-across those.
+address without a certificate. A listen address is a host and a port. The host is empty, a hostname, an IPv4 address or a
+bracketed IPv4 or IPv6 address. The port is decimal, empty, which like 0 asks for a free
+port, or a service name such as `http-alt` (ASCII letters in either case, digits and
+hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
+address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
+
+Hub URL validation refuses userinfo before saving the configuration or sending a request. The
+unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
+before sending a request.
+
+What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
+the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
+doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+transport, before the client interprets `Location` as a URL, and reports a fixed redirect
+error. An error status is shown as its number and Go's own phrase for it, never the received
+reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
+header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
+fixed text, because the HTTP client's own error quotes the request URL and the malformed
+line, and a `Location` in that line can carry credentials. net/http also logs, quoted, bytes a peer sends when no request
+is waiting for them. Hub clients keep no connection alive, which leaves only the moment
+before a fresh connection's first request is registered, and the `iris` process replaces
+that log line with fixed text. The filter matches Go's wording of the message, so a Go
+release that rewords it would pass it through.
+
+The guarantee does not cover free-form text inside a response body: a hub error message, or
+a status field that healthcheck prints. Some client diagnostics pass that text through a
+best-effort filter for URLs with credentials; MCP tool results do not. Closing that gap is
+tracked in #616. Iris does not control records kept by a proxy, the hub, or the operating
+system, or what Go itself writes outside these paths.
+
+On Windows, `iris service status` probes the saved listen address for readiness only when it
+has a host and a non-zero decimal port; for any other value, a named port included, status
+shows a fixed note instead. The probe's client stops at the first response through
+`CheckRedirect`, keeps no connection alive, uses only the status code, and discards any
+request error unread. The database stays on a local disk of the hub, because WAL does not work across
+network or `drvfs` mounts.
 
 `iris agent`, the per-host process in early drafts, is deferred. Its jobs are done by the
 per-session `iris mcp` and `iris watch` processes.
+
+The public MCP connector reaches the same hub at the configured public origin's `/mcp` URL.
+It uses stateless Streamable HTTP with JSON replies and OAuth connector access tokens.
 
 ### D2. Four surfaces, each with an honest guarantee
 
@@ -66,6 +102,18 @@ Payloads have no schema version, and measured payloads have already diverged fro
 docs, so the captured fixtures in `internal/hook/testdata/` are the contract. Adapters require
 only a session id and tolerate everything else. Unknown tools pass through, and the hook
 reports their names so that `iris doctor` can show drift after a client update.
+
+Claude Code's `AskUserQuestion` and Codex's `request_user_input_async` carry questions and answer
+options. The hook allows them without calling the hub or recording an unknown tool. Each name is
+known only to the adapter for the client that produced its capture.
+
+- Claude Code 2.1.339 ran `claude -p` with Haiku and a scratch MCP permission host to make
+  `AskUserQuestion` available. The project-scoped hook saved `PreToolUse` and deferred the question,
+  so there was no `PostToolUse` event.
+- Codex CLI 0.174.0 ran `codex exec` with GPT-6 Luna and
+  `tools.experimental_request_user_input.enabled=true`. The project-scoped hooks captured
+  `PreToolUse` and `PostToolUse`. The tool response was an acknowledgement that Codex accepted the
+  question for delivery.
 
 Hard rules for `iris hook`, because failure semantics differ between clients:
 
@@ -346,6 +394,9 @@ names no cause and points to `iris doctor`.
 
 None of this is authority. Across a host the boundary is the OS user (D12), so binding gives
 correct attribution, not a security property.
+
+The remote MCP connector uses the approving console account and its live repository grants.
+It uses no Execution binding or lease.
 
 The session's hook is its registrar: one session is one Execution and one mailbox. An MCP server
 usually starts before the `SessionStart` hook has run, so when no rung finds the session its
@@ -1288,9 +1339,13 @@ explicit claims, null-key claims and a committing checkout without a key still r
 same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
 own-session submodule refusal is lifted when the claim and commit are in the same submodule
 checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
-A refusal explains the possible own-session case and gives the fence to release from the holding
-session before retrying. It is the strongest check Iris has, and it is cooperative. The check
-response always includes `claim_auto_scope` (`repository` or `worktree`). When the only overlaps
+A refusal names a worktree for the claim, and its branch when known (a detached HEAD has none),
+explains the possible own-session case and gives the fence to release from the holding session
+before retrying. When the claim records no
+single checkout, the worktree named is the holding session's, which may not be where the path was
+claimed. It is the strongest
+check Iris has, and it is cooperative. The check response always includes `claim_auto_scope`
+(`repository` or `worktree`). When the only overlaps
 are exempt, `message` stays empty and `advisories` names each one by path, holder, worktree,
 branch, repository and fence. `advisories` is omitted when there are none. A nonempty `message`
 remains a refusal; advisories do not weaken it. An older guard that reads only `message` allows
@@ -1354,6 +1409,48 @@ Activation clears named `ConsoleSession` rows. Restoring a database can revive
 named credentials, grants and sessions. An older binary can restore earlier
 browser authority and must remain behind the rollback filter.
 
+[ADR 045](adr/045-remote-mcp-connector.md) adds a fourth principal kind, `connector`, for a
+remote MCP connector in claude.ai or ChatGPT. Such a connector is a person, not an agent. Its
+opaque access token resolves to a grant and the grant to the console account that approved it.
+That resolution runs in the operation's own transaction on every call. An expired token, a
+revoked grant, and a disabled account or one without a console role are all `unauthorized`.
+The console operation matrix then applies with the account's own role and repository grants. The
+grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`, `ui_thread` and
+`ui_message_search`, `iris.send` adds `ui_messages`, and every other operation is
+`insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
+signed-in console session approves or denies a request, and no bearer can. A connector token cannot
+do this either. The owner registers confidential clients. Their secrets are 384 random bits that
+the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
+then rechecks the credential in the token transaction. A slow hash would let callers of the
+token endpoint fill the console's password work pool. The authorization endpoint stores nothing: it signs the request
+with HMAC-SHA256 under a key the hub makes at start, and the consent page sends the signed value
+back. A code and each refresh
+token are single use. A refresh token's successor never outlives it. Refresh replaces the
+access token immediately and retains its previous digest only for revocation until its
+original expiry. Reusing a code or a spent refresh token revokes
+the grant, and so does a retry with a refresh token whose response was lost. A refused code
+exchange revokes its grant too. An expired code or refresh token is unknown, so its replay revokes
+nothing. Revoking a grant deletes it with its codes and refresh tokens, so a revoked credential
+is simply unknown. Lists and counts show only grants that still hold a live credential. The
+startup and hourly retention sweep deletes expired credentials and grants left with none, in
+short batched transactions. Every connector expiry check uses a connector clock that follows
+monotonic time while the hub runs. Each connector write and cleanup batch persists it, and a
+start resumes from it. A wall clock that steps back revives no credential while the hub runs.
+Across a restart, a revived credential works for at most its own lifetime (ADR 045). Disabling an account, changing
+its password and an owner recovery revoke its grants in the transaction that ends its sessions.
+An owner console activation revokes every grant, and removing a client revokes its grants and
+refuses its signed requests. Approving or denying a signed request records its nonce until it
+expires, so it is decided once. A restart ends the undecided ones. Code reuse, refresh-token reuse and RFC 7009 revocation are audited as console
+actions without credential material. A restored
+database cannot know which grants were revoked after its backup. So the first start that consumes
+a restore marker, and `mark-restored --require-host-tokens`, forget every connector grant, code,
+refresh token, replaced access-token digest, decided nonce and the request signing key.
+The registered clients remain. An unmarked copy keeps its grants under either host-token
+policy. Restore-check reports that production exposure before the scratch rehearsal revokes
+credentials. Scopes limit what the hub returns.
+They cannot limit what the assistant's model does with that data afterwards.
+
 The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
 hold an independently revocable credential for audit and rate attribution, **not** cross-host
 isolation—the hub does not bind a bearer token's name to `Request.Host` or `Execution.host_id` on
@@ -1373,8 +1470,15 @@ and text-free wake frames.
   revoke host tokens, merge repositories, or remove records with `iris admin forget`;
   a host token gets `forbidden`.
   Otherwise a host could mint itself more tokens or lock other hosts out.
-- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` and `Origin`
-  on every route, against DNS rebinding and cross-site requests from browsers. No CORS. The web
+- **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
+  route. Validate a supplied `Origin` against the request's origin on console and machine
+  routes. OAuth discovery, authorization, token and revocation skip that check while
+  `--connectors` is on. Token and revocation require client credentials and refuse console
+  cookies. Authorization signs a request that a signed-in person approves in the same-origin
+  console. The canonical `POST /mcp` route accepts an absent `Origin` and validates a supplied
+  one against the public origin, `https://claude.ai`, `https://chatgpt.com` and
+  `https://gemini.google.com`. A non-browser
+  client can omit or forge it. MCP requires a connector bearer and refuses console cookies. The web
   UI signs in with a named password and uses an `HttpOnly`, `SameSite=Strict`
   opaque session cookie, also `Secure` for HTTPS. Plain HTTP named authentication
   requires literal loopback; a public origin requires the trusted loopback TLS
@@ -1383,9 +1487,17 @@ and text-free wake frames.
   integrate` writes user-level files only and never grants trust on a user's behalf. `iris doctor`
   reports trust state instead.
 - **Prompt injection.** Bodies of up to 16 KiB are data, marked by sender and delimited wherever
-  they reach a model. Sender names are restricted to a safe charset. Wake frames carry no text.
+  they reach a model. MCP tools place externally supplied text in `untrusted_data`, including
+  names, clients, senders, holders and participants. Search hits and thread titles carry their
+  message's sender attribution. Generated addressing IDs stay outside the envelope. The notice
+  cannot control how an assistant handles the data. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
-  can revoke any claim.
+  can revoke any claim. OAuth and unauthenticated MCP requests share a separate quota.
+  MCP checks bearer shape and its index of committed digests before admitting a read-only
+  snapshot. Candidates wait up to 200 ms for a lookup slot. Authenticated requests use their
+  grant's quota, and each grant admits two concurrent tool calls. SQL selects the thread page
+  before loading bodies and recipients. Capped Fleet and thread summary lists indicate omitted
+  entries. MCP caps encoded tool text at 1,984 KiB and the whole response at 4 MiB.
 
 ### D14. Install experience
 
@@ -1411,7 +1523,24 @@ Start is a no-op if the hub responds, and the database OS lock still guards agai
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,
-and 1 when the state cannot be read.
+and 1 when the state cannot be read. A listen address has a hostname, an IPv4 address, a
+bracketed IPv4 or IPv6 address, or an empty host for a wildcard bind. Hostname labels can contain ASCII
+letters, digits, underscores and hyphens, so container service names such as `iris_hub` work.
+An optional IPv6 zone can also contain dots. The port is decimal from 0 to 65535, with 0 or
+an empty port requesting an ephemeral port, or a service name of ASCII letters in either case, digits and
+hyphens with at least one letter. `iris serve`, local `iris setup`, and `iris service install`
+and `start` refuse invalid addresses with fixed text. The Windows readiness probe also requires
+an address that passes this check, has a nonempty host and a non-zero decimal port. Older Run
+commands, plists and units can still hold an invalid address with credentials. Status shows a
+fixed registration line on Windows and the `systemctl is-active` result on Linux. On macOS it
+reads only the `key = value` lines at the top of the `launchctl print` block, up to the first
+nested block. Later lines may come from a legacy multiline argument, which can close the
+arguments block and imitate fields, so they are not used, even where launchd prints pid, runs
+and the last exit code there. A key that appears twice is omitted. The running check uses that
+state, and the summary renders a recognized state, or the fixed `state = other`, and parsed
+integers for pid, runs and last exit code when they appear in those lines. Reinstalling
+replaces saved service definitions. The operating system's own tools can still show their contents
+until then.
 
 Writes are idempotent, backed up and validated before saving, which matters because Kimi drops
 its entire hooks section over one bad key (measured).
@@ -1924,9 +2053,10 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 
 ## 4. Known gaps
 
-- The test suite passes on Windows and macOS in CI, but no real client has run there yet. Hook
-  spawn cost under Defender, `cmd /c` quoting, and whether fail-open holds on those systems all
-  need real runs before any claim of support.
+- The test suite passes on Windows and macOS in CI, and some real clients have been measured
+  there (Claude Code on Windows, Grok on macOS), but not every client on every system. For the
+  combinations not yet measured, hook spawn cost under Defender, `cmd /c` quoting, and whether
+  fail-open holds need real runs before any claim of support.
 - Whether plugin monitors survive `--resume` and `/clear`, and at what rate monitors are stopped.
 - Grok's SessionStart `systemMessage` is kept as a hook annotation and does not enter the saved
   system prompt or chat history (measured on 1.0.77). The native skill carries what a
@@ -1940,18 +2070,11 @@ was measured, the tool was unknown to Iris, so its writes went unreconciled and 
 - A tool result the client drops after the MCP server confirmed the fetch leaves that mail quiet
   until something else makes the model look (ADR 010). A response lost before the MCP server
   holds it is recovered.
-- Shell reconciliation already claims only paths that still differ from HEAD or from the index
-  after a command, so a file git restored is never claimed. Two kinds of noise remain. A path that
-  left the status, because git restored it in this worktree, still draws a warning when someone
-  else holds it. And a path that differs only in the index, after `git reset --soft` or
-  `git cherry-pick -n`, is claimed although the working tree did not change. Claims hold across
-  checkouts of a repository by design (ADR 003, D10), so such noise reaches the other checkout.
-  claude-laptop-iris owns that work.
-- The guard's refusal names a claim's holder, but not the holder's branch or worktree, so the
-  person in another checkout cannot tell where to ask. Same owner as the item above.
+- Shell reconciliation can take an automatic claim on a staged-only difference. A command such
+  as `git reset --soft` can leave a new difference between the index and HEAD without rewriting
+  the working tree. The changed porcelain code makes the path eligible for a claim (D12).
 - Codex's built-in clock, collaboration and web tools are classified by the names iris hook
-  logged as unknown on a real host. No payload capture backs those names yet. Codex runs a new
-  hook only after a person trusts it in `/hooks`, so the capture waits for one. Claude Code's
+  logged as unknown on a real host. No payload capture backs those names yet. Claude Code's
   Monitor, TaskStop and ScheduleWakeup are backed by captures from 2.1.319 on Windows; Agent,
   PushNotification and SendUserFile are backed by captures from 2.1.331 on Linux/WSL. CronCreate
   and CronDelete also have 2.1.331 captures, but they remain unknown because durable jobs write
@@ -2002,6 +2125,16 @@ On `modernc.org/sqlite`, with real concurrency:
 - Expired, released, wrong-owner and old-epoch fence tokens fail. A lost lease cannot renew.
 - Retries cannot double-send or resurrect a claim. A key reused with a different request gets 409.
 - A failed transaction exposes nothing.
+- A connector token acts only as its approving console account, rechecked on each call. Its
+  scopes narrow the console matrix. Consent, exchange, refresh and connector calls require the
+  resource recorded at authorization to match the current public MCP URL. Reusing a code or a
+  spent refresh token revokes the grant. Revoking a replaced access token before its original
+  expiry revokes the whole grant.
+  Disabling the account, changing its password, an owner recovery or activation, and consuming
+  a restore marker each leave no connector grant of it usable (ADR 045).
+- In member thread searches, ordering, snippets and cursors are based on visible messages in
+  chronological order. Changes in unreadable mail cannot affect a returned cursor through
+  the FTS index's corpus-wide BM25 scores.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

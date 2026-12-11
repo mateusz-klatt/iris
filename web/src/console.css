@@ -110,6 +110,7 @@
 }
 
 .operator-console .console-heading {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: center;
@@ -598,6 +599,98 @@
   min-height: 18px;
 }
 
+.operator-console .quiet-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  border: 1px solid var(--console-border);
+  border-radius: 999px;
+  padding: 0.4rem 0.9rem;
+  color: var(--ink);
+  background: var(--panel);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.operator-console .quiet-chip[aria-pressed="true"] {
+  border-color: transparent;
+  color: #39306f;
+  background: var(--console-accent-soft);
+}
+
+.operator-console .quiet-settings-trigger {
+  flex: 0 0 auto;
+  min-height: 44px;
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 0.45rem 0.85rem;
+  color: var(--ink);
+  background: var(--panel);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.operator-console .quiet-settings-trigger[aria-expanded="true"] {
+  border-color: transparent;
+  background: var(--console-accent-soft);
+}
+
+/* The heading spans the content width, so the panel's inline end stays inside
+   the viewport in both directions. Anchoring to the button would let a short
+   row slide the panel off the inline start. Absolute positioning adds no gap. */
+.operator-console .quiet-settings-panel {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(28rem, 100%);
+  max-height: min(50dvh, 20rem);
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.85rem 1rem;
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.operator-console .quiet-settings-panel h2 {
+  margin: 0.85rem 0 0.35rem;
+  font-size: 0.95rem;
+}
+
+.operator-console .console-heading .quiet-settings-panel p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.operator-console .quiet-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+}
+
+.operator-console .quiet-after input {
+  width: 4.5rem;
+  flex: 0 0 auto;
+}
+
+.operator-console .session-activity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+}
+
+.operator-console .quiet-for {
+  font-weight: 750;
+}
+
 .operator-console .repository-details {
   min-width: 0;
   font-size: 0.8rem;
@@ -731,6 +824,9 @@
 }
 
 @media (min-width: 1101px) {
+  /* Two rows: the top bar, then the workspace. The skip link is fixed, so it
+     is not a grid item. Another child between the bar and the workspace takes
+     the 36rem row and leaves that much empty space above the mailbox. */
   .operator-console:has(.console-content[data-view="messages"]) {
     display: grid;
     height: 100dvh;
@@ -775,7 +871,8 @@
 
 @media (max-width: 700px) {
   .operator-console .topbar {
-    position: static;
+    /* Relative keeps the bar in normal flow on a narrow screen. */
+    position: relative;
     min-height: 72px;
     flex-direction: row;
     align-items: center;
@@ -822,6 +919,30 @@
     min-height: 44px;
     padding-inline: 0.65rem;
     font-size: 0.8rem;
+  }
+
+  .operator-console .stack-table.agents-table thead {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .operator-console .stack-table.agents-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--console-border);
+    padding: 0.35rem 0.45rem 0.55rem;
+  }
+
+  .operator-console .stack-table.agents-table thead th {
+    display: inline-block;
+    width: auto;
+    padding: 0.1rem 0;
+    font-size: 0.75rem;
   }
 
   .operator-console .console-content {

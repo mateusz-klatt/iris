@@ -85,11 +85,15 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 ## OFF parity release gate
 
 OFF == v0.1.15 except listed, released or reviewed non-succession changes. The full replay
-controls the hooks' client ancestry and checks 159 invocations and 92 hub requests per binary.
-The captured fixtures account for 141 invocations and 77 hub requests.
+controls the hooks' client ancestry and checks 162 invocations and 92 hub requests per binary.
+The captured fixtures account for 144 invocations and 77 hub requests.
 It compares complete stdout and stderr, using exact expectations for the listed changes.
 The M2-attributed differences list must be empty. The Grok cross-load test exercises foreign
 ancestry separately.
+
+Issue #608 adds three captured question-tool events. The replay checks the exact legacy
+unknown-tool warning for Claude Code's `AskUserQuestion` and Codex's `request_user_input_async`.
+The current hook emits no warning. Both versions allow all three events without hub requests.
 
 ### Released OFF parity exceptions
 

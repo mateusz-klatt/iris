@@ -257,7 +257,7 @@ func classifyTraceSQL(q string) string {
 		return "threads_unread_query"
 	case strings.HasPrefix(q, "SELECT m.thread_id,"):
 		return "threads_main_query"
-	case strings.HasPrefix(q, "SELECT m.subject FROM Message m"):
+	case strings.HasPrefix(q, "SELECT m.subject,"):
 		return "thread_subject_query"
 	case strings.HasPrefix(q, "SELECT DISTINCT CASE WHEN a.client='human'"):
 		return "thread_participants_query"

@@ -76,7 +76,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + "COMMIT;"); err != nil {
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + "COMMIT;"); err != nil {
 		t.Fatal(err)
 	}
 	var version int

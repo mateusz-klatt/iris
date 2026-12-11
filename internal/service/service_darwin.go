@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -46,11 +47,45 @@ func (m launchdManager) loaded(ctx context.Context) bool {
 	return err == nil
 }
 
-// running reads the job's own state from launchctl print. Apple documents that output as
-// not being API, so a format change reports an inactive hub rather than a live one. A loaded
-// job can be "spawn scheduled" while KeepAlive restarts a hub that keeps exiting.
-func running(detail string) bool {
-	return strings.Contains("\n"+detail+"\n", "\n\tstate = running\n")
+// jobFields returns the "key = value" lines at the top of the job's block, up to the first
+// line that is not one, such as the first nested block. Only those lines are certain to come
+// from launchd: launchctl prints each argument inside a nested arguments block, but a legacy
+// multiline argument's later lines are printed raw, and they can close that block, imitate
+// job fields and open a balanced block of their own. No rule over the text after the first
+// nested block can tell those lines from launchd's, so none of it is used, even where launchd
+// prints pid, runs or the last exit code there. A key that appears twice is omitted. Apple
+// does not document this output as an interface, so these rules lean towards showing less.
+func jobFields(out string) map[string]string {
+	lines := strings.Split(out, "\n")
+	key, open := strings.CutSuffix(lines[0], " = {")
+	if !open || !plainKey(key) {
+		return nil
+	}
+	count := map[string]int{}
+	kept := map[string]string{}
+	for _, line := range lines[1:] {
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, " = ")
+		key, tabbed := strings.CutPrefix(key, "\t")
+		if !ok || !tabbed || !plainKey(key) || value == "{" {
+			break
+		}
+		count[key]++
+		kept[key] = value
+	}
+	for key, n := range count {
+		if n > 1 {
+			delete(kept, key)
+		}
+	}
+	return kept
+}
+
+// plainKey is a launchctl field name: not empty, with no tab, brace or "=".
+func plainKey(key string) bool {
+	return key != "" && !strings.ContainsAny(key, "\t{}=")
 }
 
 // prepareLog runs before launchd opens the file. launchd does not create a missing directory,
@@ -112,7 +147,32 @@ func (m launchdManager) Status(ctx context.Context) (Status, error) {
 	_, err := os.Stat(m.plist)
 	installed := err == nil
 	out, runErr := m.run.Run(ctx, "launchctl", "print", m.target())
-	return Status{Installed: installed, Active: installed && runErr == nil && running(out), Detail: out}, nil
+	fields := jobFields(out)
+	// The job's own state, not the load: a loaded job can be "spawn scheduled" while KeepAlive
+	// restarts a hub that keeps exiting. A format change reports an inactive hub, never a live one.
+	active := installed && runErr == nil && fields["state"] == "running"
+	return Status{Installed: installed, Active: active, Detail: jobSummary(fields)}, nil
+}
+
+// jobSummary renders the job's state and numbers from its trusted fields. It never copies
+// text: a state it does not recognize becomes the fixed "state = other", and a number is
+// printed only after it parses.
+func jobSummary(fields map[string]string) string {
+	var kept []string
+	if state, ok := fields["state"]; ok {
+		switch state {
+		case "running", "not running", "spawn scheduled":
+		default:
+			state = "other"
+		}
+		kept = append(kept, "state = "+state)
+	}
+	for _, key := range []string{"pid", "runs", "last exit code"} {
+		if n, err := strconv.ParseInt(fields[key], 10, 64); err == nil {
+			kept = append(kept, key+" = "+strconv.FormatInt(n, 10))
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 func (m launchdManager) Start(ctx context.Context) error {

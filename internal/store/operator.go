@@ -2,11 +2,13 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -129,6 +131,9 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		r.Source = "operator"
 		return t.send(r)
 	case "ui_overview":
+		if t.connector != nil && r.ConnectorIdentityOnly {
+			return t.connectorWhoAmI()
+		}
 		return t.overview()
 	case "ui_deliveries":
 		return t.deliveries(r)
@@ -137,7 +142,7 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 	case "ui_read":
 		return t.readThread(r)
 	case "ui_thread":
-		return t.thread(r.Key, r.RepositoryID)
+		return t.thread(r)
 	case "ui_revoke":
 		var repo string
 		if err := t.row("SELECT repository_id FROM Claim WHERE fence=?", r.Fence).Scan(&repo); err != nil {
@@ -214,15 +219,20 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 // overviewAgentsSQL lists the console's agents with their latest Execution and unread mail;
 // the caller appends the repository scope. Unread mail is counted once for every recipient:
 // counted per agent, it read the whole Delivery table once for each one, which with 14,000
-// deliveries and 226 agents took 0.9 s of every overview.
-const overviewAgentsSQL = `SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.last_seen_ms,0),COALESCE(e.hook_seen_ms,0),COALESCE(e.watch_seen_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) LEFT JOIN (SELECT d.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY d.recipient_agent_id) u ON u.agent_id=a.id WHERE a.client<>'human' AND a.retired_ms IS NULL AND `
+// deliveries and 226 agents took 0.9 s of every overview. last_sent is the same kind of
+// single grouped read: the newest message this agent sent. The silence alert
+// uses that time and hook_seen only. A heartbeat refreshes last_seen and a
+// watch monitor refreshes watch_seen; neither is a work signal.
+const overviewAgentIdentitySQL = `SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,''),COALESCE(e.state,'offline'),COALESCE(e.last_seen_ms,0),COALESCE(e.hook_seen_ms,0),COALESCE(e.watch_seen_ms,0),`
+const overviewLatestExecutionSQL = ` LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1)`
+const overviewAgentFilterSQL = `a.client<>'human' AND a.retired_ms IS NULL AND `
+const overviewAgentsSQL = overviewAgentIdentitySQL + `COALESCE(sent.last_sent_ms,0),COALESCE(u.n,0),a.label,a.tone FROM Agent a` + overviewLatestExecutionSQL +
+	` LEFT JOIN (SELECT se.agent_id agent_id,MAX(m.created_ms) last_sent_ms FROM Message m JOIN Execution se ON se.id=m.sender_execution_id GROUP BY se.agent_id) sent ON sent.agent_id=a.id LEFT JOIN (SELECT d.recipient_agent_id agent_id,COUNT(*) n FROM Delivery d WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) GROUP BY d.recipient_agent_id) u ON u.agent_id=a.id WHERE ` + overviewAgentFilterSQL
 
 const overviewHumanUnreadSQL = `SELECT COUNT(*) FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE a.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
 
-func (t *transaction) overview() (map[string]any, error) {
+func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 	repos := []map[string]any{}
-	agents := []map[string]any{}
-	claims := []map[string]any{}
 	repositoryScope, repositoryArgs := t.repositoryVisibleSQL("id")
 	rows, err := t.rows("SELECT id FROM Repository WHERE "+repositoryScope+" ORDER BY id", repositoryArgs...)
 	if err != nil {
@@ -288,7 +298,29 @@ func (t *transaction) overview() (map[string]any, error) {
 			repository["console_access"] = access
 		}
 		repos = append(repos, repository)
-		cs, err := t.claims(id)
+	}
+	return repos, nil
+}
+
+func (t *transaction) overview() (map[string]any, error) {
+	out := map[string]any{}
+	loadRepositories := t.overviewRepositories
+	if t.connector != nil {
+		loadRepositories = func() ([]map[string]any, error) { return t.connectorRepositories(out, false) }
+	}
+	repos, err := loadRepositories()
+	if err != nil {
+		return nil, err
+	}
+	agents := []map[string]any{}
+	claims := []map[string]any{}
+	for _, repo := range repos {
+		var limit []int
+		if t.connector != nil {
+			limit = []int{connectorFleetLimit - len(claims) + 1}
+		}
+		id := repo["id"].(string)
+		cs, err := t.claims(id, limit...)
 		if err != nil {
 			return nil, err
 		}
@@ -296,19 +328,32 @@ func (t *transaction) overview() (map[string]any, error) {
 			c["repository_id"] = id
 			claims = append(claims, c)
 		}
+		if t.connectorTruncated(out, len(claims), connectorFleetLimit) {
+			claims = claims[:connectorFleetLimit]
+			break
+		}
 	}
 	agentScope, agentArgs := t.repositoryVisibleSQL("a.repository_id")
-	rows, err = t.rows(overviewAgentsSQL+agentScope+" ORDER BY a.name", agentArgs...)
+	query := overviewAgentsSQL + agentScope + " ORDER BY a.name"
+	queryArgs := agentArgs
+	if t.connector != nil {
+		query = connectorFleetAgentsSQL(agentScope)
+		queryArgs = slices.Concat(agentArgs, []any{connectorFleetLimit + 1})
+	}
+	rows, err := t.rows(query, queryArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer func(rows *queryRows) { _ = rows.Close() }(rows)
 	nameLabel := map[string]string{}
 	for rows.Next() {
+		if t.connectorTruncated(out, len(agents)+1, connectorFleetLimit) {
+			break
+		}
 		var id, name, client, host, repo, worktree, branch, state, label, tone string
-		var seen, hookSeen, watchSeen int64
+		var seen, hookSeen, watchSeen, lastSent int64
 		var unread int
-		rows.Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &unread, &label, &tone)
+		rows.Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &lastSent, &unread, &label, &tone)
 		agent := map[string]any{
 			"id":            id,
 			"name":          name,
@@ -321,6 +366,7 @@ func (t *transaction) overview() (map[string]any, error) {
 			"last_seen":     timestamp(sql.NullInt64{Int64: seen, Valid: seen > 0}),
 			"hook_seen":     timestamp(sql.NullInt64{Int64: hookSeen, Valid: hookSeen > 0}),
 			"watch_seen":    timestamp(sql.NullInt64{Int64: watchSeen, Valid: watchSeen > 0}),
+			"last_sent":     timestamp(sql.NullInt64{Int64: lastSent, Valid: lastSent > 0}),
 			"unread":        unread,
 		}
 		putText(agent, "label", label)
@@ -336,6 +382,9 @@ func (t *transaction) overview() (map[string]any, error) {
 		return nil, err
 	}
 	for _, c := range claims {
+		if t.connector != nil {
+			delete(c, "fence")
+		}
 		if label := nameLabel[c["holder"].(string)]; label != "" {
 			c["holder_label"] = label
 		}
@@ -344,7 +393,7 @@ func (t *transaction) overview() (map[string]any, error) {
 	if err = t.row(overviewHumanUnreadSQL+agentScope, agentArgs...).Scan(&unread); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"repositories": repos, "agents": agents, "claims": claims, "human_unread": unread}
+	out["repositories"], out["agents"], out["claims"], out["human_unread"] = repos, agents, claims, unread
 	// The person's newest unread mail. A cross-repository envelope keeps the
 	// sender's hub name and omits the label and tone (ADR 044).
 	humanScope, humanArgs := t.repositoryVisibleSQL("human.repository_id")
@@ -355,6 +404,81 @@ func (t *transaction) overview() (map[string]any, error) {
 	if mail != nil {
 		out["newest_mail"] = mail
 	}
+	// Recent visible messages, sender identity and tone only. The watch frame
+	// says that something arrived; this list says who, without the body.
+	recentLimit := recentVisibleMailLimit
+	if t.connector != nil {
+		recentLimit++
+	}
+	recent, err := t.recentVisibleMail(recentLimit)
+	if err != nil {
+		return nil, err
+	}
+	if t.connectorTruncated(out, len(recent), recentVisibleMailLimit) {
+		recent = recent[:recentVisibleMailLimit]
+	}
+	if t.connector != nil {
+		for _, mail := range recent {
+			delete(mail, "seq")
+		}
+	}
+	if len(recent) > 0 {
+		out["recent_mail"] = recent
+	}
+	return out, nil
+}
+
+// recentVisibleMailLimit is how many newest visible messages an overview
+// carries. A burst larger than this between two refetches keeps only the newest.
+const recentVisibleMailLimit = 32
+
+// recentMailVisibleSQL is which messages may enter the newest-arrival window.
+// An operator, and any read with no console principal, may see every message,
+// so the predicate is true. Folding that into visibleIn yields "1=1 OR EXISTS",
+// which still walks deliveries. A member keeps the same envelope as search.
+func (t *transaction) recentMailVisibleSQL() (string, []any) {
+	if t.console == nil || t.console.Role == "operator" {
+		return "1=1", nil
+	}
+	return t.visibleIn("picked", "")
+}
+
+// recentVisibleMailQuery picks the newest visible rowids first, then joins
+// those rows. Joining before the limit read every message, including its body,
+// and sorted that scan. seq is Message.rowid. The human mailbox has no
+// sender_id: its agent id is not a tone key. Subject and body are never selected.
+func recentVisibleMailQuery(senderScope, visible string) string {
+	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM Message picked WHERE ` + visible + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
+}
+
+func (t *transaction) recentVisibleMail(limit int) ([]map[string]any, error) {
+	visible, visibleArgs := t.recentMailVisibleSQL()
+	senderScope, senderArgs := t.repositoryVisibleSQL("a.repository_id")
+	q := recentVisibleMailQuery(senderScope, visible)
+	args := append(append(append([]any{}, senderArgs...), senderArgs...), senderArgs...)
+	args = append(append(args, visibleArgs...), limit)
+	rows, err := t.rows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []map[string]any
+	for rows.Next() {
+		var id, threadID, sender, senderID, label, tone string
+		var seq int64
+		rows.Scan(&id, &threadID, &seq, &sender, &senderID, &label, &tone)
+		mail := map[string]any{"id": id, "thread_id": threadID, "seq": seq, "sender": sender}
+		putText(mail, "sender_id", senderID)
+		putText(mail, "label", label)
+		putText(mail, "tone", tone)
+		out = append(out, mail)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Compare(b["seq"].(int64), a["seq"].(int64))
+	})
 	return out, nil
 }
 
@@ -399,6 +523,11 @@ type threadRelevanceCursor struct {
 func (t *transaction) threads(r Request) (map[string]any, error) {
 	if r.Sort != "" && r.Sort != "newest" && r.Sort != "relevance" {
 		return nil, fail("bad_request", "invalid thread sort")
+	}
+	// FTS5's BM25 uses corpus-wide statistics, even when SQL filters its results.
+	canRank := t.console == nil || t.console.Role == "operator"
+	if !canRank {
+		r.Sort = "newest"
 	}
 	if err := t.validateConsoleThreadFilters(r); err != nil {
 		return nil, err
@@ -506,13 +635,18 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("ar.repository_id")
 	for _, th := range out {
-		var subject string
+		var subject, sender, accountID, username, displayName, correspondence string
 		// A thread is titled by its earliest message visible here, because its first message
 		// may belong to another repository's view, or have been removed by forget.
-		if err := t.row(`SELECT m.subject FROM Message m WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).Scan(&subject); err != nil {
+		if err := t.row(`SELECT m.subject,`+mailAgentLabel+`,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+ FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
+ WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid LIMIT 1`, append([]any{th["id"]}, visibleArgs...)...).
+			Scan(&subject, &sender, &accountID, &username, &displayName, &correspondence); err != nil {
 			return nil, err
 		}
 		th["subject"] = subject
+		th["sender"] = sender
+		messageAttribution(accountID, username, displayName, correspondence, th)
 		names := []string{}
 		participantLabels := map[string]string{}
 		// Participants of the messages visible here only, not of the whole thread.
@@ -524,12 +658,15 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 		participantArgs = append(participantArgs, th["id"])
 		participantArgs = append(participantArgs, visibleArgs...)
 		participantArgs = append(participantArgs, recipientArgs...)
-		rows, err := t.rows(`SELECT DISTINCT `+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1`, participantArgs...)
+		rows, err := t.rows(`SELECT DISTINCT `+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END FROM Agent a WHERE a.id IN (SELECT e.agent_id FROM Message m JOIN Execution e ON e.id=m.sender_execution_id WHERE m.thread_id=? AND `+visible+` UNION SELECT d.recipient_agent_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent ar ON ar.id=d.recipient_agent_id WHERE m.thread_id=? AND `+visible+` AND `+recipientScope+`) ORDER BY 1,a.label,a.id LIMIT ?`, append(participantArgs, t.connectorListLimit(connectorThreadPeopleLimit))...)
 		if err != nil {
 			return nil, err
 		}
 		defer func(rows *queryRows) { _ = rows.Close() }(rows)
 		for rows.Next() {
+			if t.connectorTruncated(th, len(names)+1, connectorThreadPeopleLimit) {
+				break
+			}
 			var name, label string
 			rows.Scan(&name, &label)
 			names = append(names, name)
@@ -550,7 +687,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if match != "" {
-			if err = t.threadMatch(th, match, r.RepositoryID); err != nil {
+			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
 				return nil, err
 			}
 		}
@@ -618,12 +755,16 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
 	return out, nextCursor, nil
 }
 
-func (t *transaction) threadMatch(thread map[string]any, match, repo string) error {
+func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
 	search, searchArgs := t.consoleMatchIn("ms", repo)
+	order := "ms.created_ms DESC,ms.id DESC"
+	if canRank {
+		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+	}
 	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,'')` +
 		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
 		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
-		` ORDER BY bm25(MessageSearch,2.0,1.0) ASC,ms.created_ms DESC,ms.id DESC LIMIT 1`
+		` ORDER BY ` + order + ` LIMIT 1`
 	args := append([]any{match, thread["id"]}, searchArgs...)
 	var messageID, sender, snippet, accountID, username, displayName, correspondence string
 	var created int64
@@ -644,15 +785,34 @@ func (t *transaction) threadMatch(thread map[string]any, match, repo string) err
 	thread["match"] = hit
 	return nil
 }
-func (t *transaction) thread(id, repo string) (map[string]any, error) {
-	visible, args := t.visibleIn("m", repo)
+func (t *transaction) thread(r Request) (map[string]any, error) {
+	id := r.Key
+	visible, args := t.visibleIn("m", r.RepositoryID)
 	originScope, originArgs := t.repositoryVisibleSQL("m.repository_id")
 	labelScope, labelArgs := t.repositoryVisibleSQL("a.repository_id")
 	messageArgs := append([]any{}, labelArgs...)
 	messageArgs = append(messageArgs, originArgs...)
-	messageArgs = append(messageArgs, id)
-	messageArgs = append(messageArgs, args...)
-	rows, err := t.rows(`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),m.rowid FROM Message m JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE m.thread_id=? AND `+visible+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
+	source := "Message m"
+	filter := " WHERE m.thread_id=? AND " + visible
+	prefix := ""
+	out := map[string]any{"id": id}
+	offset := max(r.ConnectorThreadOffset, 0)
+	if t.connector != nil {
+		total, err := t.connectorThreadCount(id, visible, args)
+		if err != nil {
+			return nil, err
+		}
+		out["message_count"] = total
+		prefix = connectorThreadPageSQL(visible)
+		pageArgs := append(append([]any{id}, args...), connectorThreadMessages, offset, connectorThreadBytes)
+		messageArgs = append(pageArgs, messageArgs...)
+		// CROSS JOIN keeps the page as the outer loop, so only its rowids fetch bodies.
+		source = "page CROSS JOIN Message m ON m.rowid=page.rowid"
+		filter = ""
+	} else {
+		messageArgs = append(append(messageArgs, id), args...)
+	}
+	rows, err := t.rows(prefix+`SELECT m.id,`+mailAgentLabel+`,CASE WHEN `+labelScope+` THEN a.label ELSE '' END,m.subject,m.body,m.created_ms,m.reply_to,CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),m.rowid FROM `+source+` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`+filter+` ORDER BY m.created_ms,m.rowid`, messageArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -689,8 +849,14 @@ func (t *transaction) thread(id, repo string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(messages) == 0 {
+	if t.connector != nil {
+		if end := offset + len(messages); end < out["message_count"].(int) {
+			out["next_offset"] = end
+		}
+	} else if len(messages) == 0 {
 		return nil, fail("not_found", "unknown thread")
+	} else {
+		out["high_water_message_id"] = highWaterID
 	}
 	recipientScope, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
 	for _, m := range messages {
@@ -699,6 +865,7 @@ func (t *transaction) thread(id, repo string) (map[string]any, error) {
 		recipientQueryArgs := append([]any{}, recipientLabelArgs...)
 		recipientQueryArgs = append(recipientQueryArgs, m["id"])
 		recipientQueryArgs = append(recipientQueryArgs, recipientArgs...)
+		// Sends already limit a message to 100 recipients, so this is a complete list.
 		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
 		if err != nil {
 			return nil, err
@@ -718,7 +885,8 @@ func (t *transaction) thread(id, repo string) (map[string]any, error) {
 		}
 		m["recipients"] = recipients
 	}
-	return map[string]any{"id": id, "high_water_message_id": highWaterID, "messages": messages}, nil
+	out["messages"] = messages
+	return out, nil
 }
 
 // readThread acknowledges the operator's unread mail through the requested high-water

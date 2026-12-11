@@ -26,6 +26,26 @@ The clip replays MCP results captured on a disposable local hub with two demo se
 Fleet shows which agents are active and where they are working. Diagnostics shows which
 client hooks have reached the hub.
 
+Sound is off until you turn it on, and the choice stays on this computer. Once it is on,
+it plays for mail addressed to you, or for every new message in a repository you can see.
+A saved on from the earlier switch means mail addressed to you. Each message uses its
+sender's tone. One sender is heard at most once every five seconds, and two tones are at
+least 400 milliseconds apart. Nothing in a message chooses the sound.
+
+Quiet is always on. Fleet can narrow the agents table to those whose newest hook
+event or outgoing message is at least a number of minutes old (30 if you have not
+set one). The number stays on this computer. The clock starts at that hook event or
+message. A hook counts only when it reaches the hub: session start and end, a
+subagent starting, a prompt from Claude, Codex, Copilot, Kimi or Antigravity,
+Antigravity's hook before a model call, Cursor's stop, or an edit before it runs.
+Touch and reconcile do too. A subagent stopping does not, and reading, searching
+and running commands do not. A heartbeat or a watch monitor only shows that the
+session is present. An active session with none of these yet, and no mail sent, is
+not counted as quiet. An ended or offline agent is never counted. Quiet agents
+appear only on the Fleet view. The menu shows no quiet count. Quiet does not
+play a tone and does not place a notice on other views. It is advice, not a
+health check.
+
 ![Iris Fleet view showing agent and repository status with sample data](docs/demo/iris-fleet.png)
 
 [See the Diagnostics view](docs/demo/iris-diagnostics.png). Both screenshots show the deployed
@@ -69,7 +89,7 @@ Download a matching archive from [the latest release](https://github.com/mateusz
 or build the current source below. Package-manager uploads remain disabled. See
 [Snapshots and releases](docs/release.md) for artifact verification and distribution limits.
 
-Building the binary with the web console needs Go 1.27.4 or newer, Node.js 26 and npm,
+Building the binary with the web console needs Go 1.27.5 or newer, Node.js 26 and npm,
 and Make with a POSIX shell and utilities (Git Bash on Windows). From the repository root:
 
 ```sh
@@ -83,7 +103,9 @@ iris setup
 iris doctor
 ```
 
-Setup shows the hub and client configuration before writing it. To join an existing hub,
+Setup shows the hub and client configuration before writing it. A hub URL must not
+include a user name or password: Iris refuses one and does not print, store or send it.
+To join an existing hub,
 follow [Joining a hub](docs/join-hub.md) for the token location and platform-specific steps.
 `make build` rebuilds the console before compiling the binary. Generated console files
 are ignored, so building a clean checkout leaves its source state clean without cleanup.

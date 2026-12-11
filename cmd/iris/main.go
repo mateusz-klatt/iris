@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 	"github.com/mateusz-klatt/iris/internal/webui"
 )
@@ -35,6 +37,8 @@ var serveContext = func() (context.Context, context.CancelFunc) {
 }
 
 func main() {
+	// Before any command runs, so every hub request and the Windows probe are covered.
+	log.SetOutput(hubclient.IdleLogFilter{W: log.Writer()})
 	exitProcess(dispatch(os.Args[1:]))
 }
 
@@ -80,6 +84,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "token" {
 		return runToken(args[1:])
 	}
+	if len(args) > 0 && args[0] == "connector" {
+		return runConnector(args[1:])
+	}
 	if len(args) > 0 && args[0] == "guard" {
 		return runGuard(args[1:])
 	}
@@ -94,7 +101,7 @@ func run(args []string) error {
 		return nil
 	}
 	if len(args) == 0 || args[0] != "serve" {
-		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] [--require-host-tokens] [--host-token-marker path] | setup | doctor | status | healthcheck | service | token | admin | guard | hook | mcp | watch | integrate | version")
+		return errors.New("usage: iris serve [--listen address] [--db path] [--token-file path] [--console-key-file path] [--tls-cert path --tls-key path] [--allowed-hosts host:port,...] [--require-host-tokens] [--host-token-marker path] | setup | doctor | status | healthcheck | service | token | connector | admin | guard | hook | mcp | watch | integrate | version")
 	}
 	cfg, err := config.Default()
 	if err != nil {
@@ -111,6 +118,7 @@ func run(args []string) error {
 	flags.StringVar(&cfg.TLSKey, "tls-key", "", "TLS private key file")
 	publicURL := flags.String("public-url", "", "public https origin behind a trusted loopback TLS proxy")
 	accessLog := flags.Bool("access-log", false, "log every authenticated request, not only each token's first use")
+	connectors := flags.Bool("connectors", false, "serve the remote MCP connector's OAuth routes and consent page (needs --public-url; ADR 045)")
 	limits := hub.RateLimitFlags(flags)
 	var hosts string
 	flags.StringVar(&hosts, "allowed-hosts", "", "additional allowed Host authorities, including ports")
@@ -134,11 +142,14 @@ func run(args []string) error {
 	if *hostTokenMarker == "" {
 		*hostTokenMarker = filepath.Join(filepath.Dir(cfg.TokenFile), "host-tokens")
 	}
-	// Validate the public origin before creating any state.
+	// Validate the public origin, and that connectors have one, before creating any state.
 	if *publicURL != "" {
 		if err = hub.New(nil, "", nil).SetPublicURL(*publicURL); err != nil {
 			return err
 		}
+	}
+	if *connectors && *publicURL == "" {
+		return hub.New(nil, "", nil).EnableConnectors()
 	}
 	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
 		return err
@@ -177,8 +188,15 @@ func run(args []string) error {
 		// The same origin was accepted before the store was opened.
 		_ = handler.SetPublicURL(*publicURL)
 	}
+	if *connectors {
+		// The public origin was checked above, so this cannot fail.
+		_ = handler.EnableConnectors()
+	}
 	handler.SetUI(webui.Handler())
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	// Over HTTP/2 a response's write deadline cannot unblock a full socket, so a client that stops
+	// reading would hold its handler. This closes a connection that takes no data.
+	http2 := &http.HTTP2Config{WriteByteTimeout: 30 * time.Second}
+	server := &http.Server{Handler: handler, HTTP2: http2, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := serveContext()
 	defer stop()
 	done := make(chan struct{})

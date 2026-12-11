@@ -29,8 +29,9 @@ const removeSuccessionProvenanceSchema = removeProcessHookIndexSchema + "DROP IN
 const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER TABLE Execution DROP COLUMN lease_renewed_tick_ms;\n"
 
 // dropHistoricalWorktreeColumns removes the columns, triggers and tables historicalStore adds so
-// today's statements can name them. A fixture that then opens below version 36 must
-// drop the agent presence schema (036) and the correspondence label (035) first:
+// today's statements can name them. A fixture that then opens below version 37 must
+// drop visible mail (037), the agent presence schema (036) and the correspondence
+// label (035) first: migration 037 adds ConsoleRevision.visible_mail again,
 // migration 036 adds Agent label/tone and ConsoleRevision.person_mail again, and
 // migration 035 adds the correspondence column and updates both authorship triggers
 // after returning them to their migration-017 shape. Migrations 031-033 add the
@@ -38,7 +39,7 @@ const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER T
 // Repository update trigger before dropping auto_claim_scope. These fixtures still
 // have the version-18 claim trigger, which does not name the columns, so this is
 // not removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
-var dropHistoricalWorktreeColumns = removeAgentPresenceSchema + removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
+var dropHistoricalWorktreeColumns = removeVisibleMailSchema + removeAgentPresenceSchema + removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
 DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
@@ -459,10 +460,10 @@ func TestCorrespondenceLocaleMigrationLeavesOldMailUnlabeled(t *testing.T) {
 	r, out := session(t, s, 1)
 	repo := out["repository_id"].(string)
 	// A database that stopped at migration 034 has the message and neither 035's
-	// correspondence column nor 036's agent presence objects. The rewind removes 036
-	// first and restores both migration-017 authorship triggers. Reopening applies
-	// 035 and 036 without labeling mail that was already stored.
-	if _, err := s.db.Exec(removeAgentPresenceSchema + removeCorrespondenceLabelSchema + "PRAGMA user_version=34"); err != nil {
+	// correspondence column nor 036's agent presence objects. The rewind removes 037
+	// and 036 first and restores both migration-017 authorship triggers. Reopening
+	// applies 035, 036 and 037 without labeling mail that was already stored.
+	if _, err := s.db.Exec(removeVisibleMailSchema + removeAgentPresenceSchema + removeCorrespondenceLabelSchema + "PRAGMA user_version=34"); err != nil {
 		t.Fatal(err)
 	}
 	var rewoundVersion, column int

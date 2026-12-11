@@ -4,10 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 // SetUI supplies the embedded static handler. The frontend package owns its files.
@@ -38,6 +41,9 @@ func (h *Hub) SetPublicURL(raw string) error {
 		return errors.New("public URL must be an https origin without credentials, query or fragment")
 	}
 	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	if max(len(raw), len("https://")+len(u.Host)) > store.MaxConnectorOriginBytes {
+		return fmt.Errorf("public URL must be at most %d bytes", store.MaxConnectorOriginBytes)
+	}
 	h.publicURL = u
 	h.hosts[u.Host] = true
 	return nil

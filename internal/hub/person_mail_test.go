@@ -36,12 +36,16 @@ func TestPersonMailIsItsOwnFrameAfterTheFirstSnapshot(t *testing.T) {
 	msg["key"] = "arrived"
 	request(t, s, "POST", "/v1/messages", msg, 200)
 	person := readUIFrame(t, ctx, ws)
+	visible := readUIFrame(t, ctx, ws)
 	changed := readUIFrame(t, ctx, ws)
 	if len(person) != 2 || person["kind"] != "person_mail" || person["cursor"] == nil {
 		t.Fatalf("person mail frame: %v", person)
 	}
-	if len(changed) != 2 || changed["kind"] != "changed" || changed["cursor"] == person["cursor"] {
-		t.Fatalf("revision frame after person mail: %v", changed)
+	if len(visible) != 2 || visible["kind"] != "visible_mail" || visible["cursor"] == nil {
+		t.Fatalf("visible mail frame: %v", visible)
+	}
+	if len(changed) != 2 || changed["kind"] != "changed" || changed["cursor"] == person["cursor"] || changed["cursor"] == visible["cursor"] {
+		t.Fatalf("revision frame after mail: %v", changed)
 	}
 
 	claim := authority(a)
@@ -50,6 +54,39 @@ func TestPersonMailIsItsOwnFrameAfterTheFirstSnapshot(t *testing.T) {
 	follow := readUIFrame(t, ctx, ws)
 	if len(follow) != 2 || follow["kind"] != "changed" || follow["cursor"] == changed["cursor"] {
 		t.Fatalf("a claim announced itself as mail: %v", follow)
+	}
+}
+
+func TestVisibleMailFrameIsNotPersonMail(t *testing.T) {
+	h, s := setup(t)
+	h.console = newConsoleAuth(make([]byte, 32))
+	_, cookie, _ := routeConsoleAccount(t, h, "Fleet operator", "operator")
+	a := register(t, s, 1)
+	b := register(t, s, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.URL, "http")+"/v1/ui/watch", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {s.URL}, "Cookie": {cookie.String()}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.CloseNow() }()
+	first := readUIFrame(t, ctx, ws)
+	if len(first) != 2 || first["kind"] != "changed" {
+		t.Fatalf("connecting announced mail: %v", first)
+	}
+
+	msg := authority(a)
+	msg["key"] = "between-agents"
+	msg["to"] = []string{b["agent"].(map[string]any)["name"].(string)}
+	msg["body"] = "not for the person"
+	request(t, s, "POST", "/v1/messages", msg, 200)
+	visible := readUIFrame(t, ctx, ws)
+	changed := readUIFrame(t, ctx, ws)
+	if len(visible) != 2 || visible["kind"] != "visible_mail" || visible["cursor"] == nil {
+		t.Fatalf("agent mail frame: %v", visible)
+	}
+	if len(changed) != 2 || changed["kind"] != "changed" || changed["cursor"] == visible["cursor"] {
+		t.Fatalf("revision frame after agent mail: %v", changed)
 	}
 }
 

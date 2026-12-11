@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
@@ -87,6 +88,15 @@ func setup(args []string, env setupEnv) int {
 		_, _ = fmt.Fprintln(env.errw, err)
 		return 2
 	}
+	listen, local := loopbackListen(hubURL)
+	if local {
+		// The user gave a URL, not a listen address, so the message names the URL. It is fixed
+		// text and never quotes the input.
+		if config.CheckListen(listen) != nil {
+			_, _ = fmt.Fprintln(env.errw, errSetupHubPort)
+			return 2
+		}
+	}
 	layout := env.layout
 	found := env.detect(layout.LookPath)
 	if strings.TrimSpace(*clientsFlag) != "" {
@@ -123,10 +133,9 @@ func setup(args []string, env setupEnv) int {
 		}
 		files = append(files, list...)
 	}
-	listen, local := loopbackListen(hubURL)
 	var localService setupServicePlan
 	var serviceCommand string
-	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubURL)
+	_, _ = fmt.Fprintf(env.out, "Hub: %s\n", hubclient.RedactURL(hubURL))
 	if local {
 		settings, err := setupServiceSettings(listen, tokenFile, "")
 		if err != nil {
@@ -150,7 +159,7 @@ func setup(args []string, env setupEnv) int {
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
-		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
+		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", hubclient.RedactURL(override), hubclient.RedactURL(hubURL))
 	}
 	if !local && tokenMissing(tokenFile) {
 		_, _ = fmt.Fprintf(env.out, "Place the hub bearer token in %s (setup cannot fetch it).\n", tokenFile)
@@ -281,6 +290,9 @@ func shellCommand(args []string, goos string) string {
 	}
 	return strings.Join(quoted, " ")
 }
+
+// errSetupHubPort is the only text a local hub URL with an unusable host or port produces.
+var errSetupHubPort = errors.New("the hub URL must have a valid host and a decimal port from 0 to 65535")
 
 func loopbackListen(raw string) (string, bool) {
 	u, err := url.Parse(raw)

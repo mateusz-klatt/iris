@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 const (
@@ -45,12 +47,15 @@ func runHealthcheckIO(ctx context.Context, args []string, timeout time.Duration,
 		_, _ = fmt.Fprintln(stderr, healthcheckUsage)
 		return 2
 	}
-	if client == nil {
-		client = &http.Client{}
+	// Refuse userinfo before the transport can send it as Basic auth or a
+	// transport error can quote the user name.
+	if req.URL.User != nil {
+		_, _ = fmt.Fprintln(stderr, "iris healthcheck: the url must not contain a user name or password")
+		return 2
 	}
-	hc := *client
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := hc.Do(req)
+	// Exchange stops a 3xx before net/http parses Location, which it would
+	// otherwise quote, credentials included, when the header is malformed.
+	res, err := hubclient.Exchange(client, req)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "iris healthcheck: %v\n", err)
 		return 1
@@ -62,7 +67,9 @@ func runHealthcheckIO(ctx context.Context, args []string, timeout time.Duration,
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, healthcheckBodyLimit+1))
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "iris healthcheck: %v\n", err)
+		// Reading the body also parses a chunked answer's trailers, whose error quotes a
+		// malformed trailer line, so only fixed text is printed.
+		_, _ = fmt.Fprintf(stderr, "iris healthcheck: %v\n", hubclient.RequestError(err))
 		return 1
 	}
 	if len(raw) > healthcheckBodyLimit {

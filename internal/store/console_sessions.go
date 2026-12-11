@@ -156,6 +156,11 @@ func (t *transaction) changeConsolePassword(accountID, hash string, recoverOpera
 	if _, err := t.exec("DELETE FROM ConsoleSession WHERE account_id=?", accountID); err != nil {
 		return err
 	}
+	// A new password ends what the old one approved: whoever held the account may have
+	// approved a connector, and that grant would outlive the sessions (ADR 045).
+	if err := t.revokeConnectorGrants("account_id=?", accountID); err != nil {
+		return err
+	}
 	t.notify = true
 	return nil
 }
@@ -233,13 +238,14 @@ func (s *Store) AdmitConsoleFrame(ctx context.Context, p Principal, admit func(m
 		if err != nil {
 			return err
 		}
-		// person_mail is an admission counter, not part of the ui_events result.
-		// The console watch publishes it as its own frame.
-		var mail int64
-		if err = t.row("SELECT person_mail FROM ConsoleRevision WHERE account_id=?", t.console.ID).Scan(&mail); err != nil {
+		// person_mail and visible_mail are admission counters, not part of the
+		// ui_events result. The console watch publishes each as its own frame.
+		var mail, visible int64
+		if err = t.row("SELECT person_mail, visible_mail FROM ConsoleRevision WHERE account_id=?", t.console.ID).Scan(&mail, &visible); err != nil {
 			return err
 		}
 		frame["person_mail"] = mail
+		frame["visible_mail"] = visible
 		return admit(frame)
 	})
 }

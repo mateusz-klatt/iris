@@ -131,7 +131,7 @@ describe("a session's health", () => {
     expect(pcDoctor.dataset.stale).toBe("no");
 
     const codexRow = await row("on-mac-codex");
-    expect(within(codexRow).getByText("No activity recorded")).toBeVisible();
+    expect(within(codexRow).getByText("No activity signal yet")).toBeVisible();
     expect(within(codexRow).getByText("No report from this host")).toBeVisible();
 
     // Active Kimi print-mode delegate shows live Seen + Hook telemetry; stale host doctor report

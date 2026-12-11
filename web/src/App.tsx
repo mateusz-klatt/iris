@@ -33,6 +33,7 @@ import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
 import {
   canonicalRouteHash,
+  connectRequestFromHash,
   messageTargetToHash,
   resolveConsoleHash,
   routeToHash,
@@ -46,18 +47,30 @@ import {
 import LocalePicker from "./LocalePicker";
 import { MessageBody } from "./MessageBody";
 import {
+  cycleSoundMode,
   playNotificationTone,
-  setSoundEnabled,
-  soundEnabled,
+  setSoundMode,
+  soundMode,
+  type SoundMode,
 } from "./notificationSound";
+import {
+  activityMs,
+  defaultSilenceMinutes,
+  quietAgents,
+  setSilenceMinutes,
+  silenceMinutes,
+  type QuietAgent,
+} from "./silenceAlert";
 import { clearUiLocale, isSupportedLocale } from "./preferences";
 import { clearAccountSession, ConsoleClosedError, getSession, logout, updateProfile, type AccountSession } from "./accountApi";
 import Login from "./Login";
+import Connect from "./Connect";
 import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
 import { AgentName, MailArrival } from "./AgentName";
-import { mailArrivalTone } from "./mailArrival";
+import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
+import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
@@ -275,7 +288,7 @@ function isReportStale(report: DoctorReport): boolean {
   return report.checked_at === null || !(Date.now() - Date.parse(report.checked_at) <= staleAfter);
 }
 
-function SessionActivity({ agent }: { agent: Agent }) {
+function SessionActivity({ agent, quietMinutes }: { agent: Agent; quietMinutes?: number }) {
   const { t, i18n } = useTranslation();
   const parts: string[] = [];
   if (agent.last_seen) {
@@ -287,10 +300,17 @@ function SessionActivity({ agent }: { agent: Agent }) {
   if (agent.watch_seen) {
     parts.push(t("operator.watchSeenAt", { date: formatWhen(agent.watch_seen, i18n.language) }));
   }
-  if (parts.length === 0) {
+  const noSignal = agent.state === "active" && activityMs(agent) === null;
+  if (quietMinutes === undefined && !noSignal && parts.length === 0) {
     return <>{t("operator.noActivity")}</>;
   }
-  return <>{parts.join(" · ")}</>;
+  return (
+    <div className="session-activity">
+      {quietMinutes !== undefined ? <span className="quiet-for">{t("silence.quietFor", { minutes: quietMinutes })}</span> : null}
+      {noSignal ? <span>{t("silence.noSignal")}</span> : null}
+      {parts.length > 0 ? <span>{parts.join(" · ")}</span> : null}
+    </div>
+  );
 }
 
 function HostDoctorCell({ entry }: { entry: { report: DoctorReport; client: DoctorClient } | undefined }) {
@@ -365,6 +385,12 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const [session, setSession] = useState<AccountSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  // A connector consent link is read once. The page keeps the request in memory and removes
+  // it from the address bar, so it is not in history or a copied link (ADR 045).
+  const [connectRequest, setConnectRequest] = useState(() => connectRequestFromHash(window.location.hash));
+  useEffect(() => {
+    if (connectRequest !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  }, [connectRequest]);
   const sessionGeneration = useRef(0);
   const signedOut = useCallback((changed = false) => {
     sessionGeneration.current++;
@@ -405,6 +431,9 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const endSession = useCallback((changed?: boolean) => {
     if (currentGeneration === sessionGeneration.current) signedOut(changed);
   }, [currentGeneration, signedOut]);
+  if (session !== null && connectRequest !== null) {
+    return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
+  }
   if (session !== null) {
     return <Console key={session.account.id} connect={connect} refreshGap={refreshGap} session={session} onSession={updateSession} onSignedOut={endSession} />;
   }
@@ -421,7 +450,19 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
-  const [soundOn, setSoundOn] = useState(false);
+  const quietSettingsId = useId();
+  const quietSettingsButton = useRef<HTMLButtonElement>(null);
+  const [inboxSound, setInboxSound] = useState<SoundMode>("off");
+  const [silenceMinutesValue, setSilenceMinutesValue] = useState(defaultSilenceMinutes);
+  const [silenceMinutesDraft, setSilenceMinutesDraft] = useState(String(defaultSilenceMinutes));
+  const [quietOnly, setQuietOnly] = useState(false);
+  const [quietSettingsOpen, setQuietSettingsOpen] = useState(false);
+  const [fleetAnnouncement, setFleetAnnouncement] = useState("");
+  const inboxSoundRef = useRef<SoundMode>("off");
+  inboxSoundRef.current = inboxSound;
+  const heardSeq = useRef<number | null>(null);
+  const toneState = useRef(emptyToneThrottle());
+  const toneTimers = useRef(new Set<number>());
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
@@ -461,6 +502,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [listFocusVersion, setListFocusVersion] = useState(0);
   const lastThreadButton = useRef<{ threadId: string; button: HTMLButtonElement } | null>(null);
   const sessions = useMemo(() => overview?.agents ?? [], [overview]);
+  const quietById = useMemo(() => {
+    const found = new Map<string, QuietAgent>();
+    if (overview === null) {
+      return found;
+    }
+    for (const agent of quietAgents(overview.agents, Date.now(), silenceMinutesValue)) {
+      found.set(agent.id, agent);
+    }
+    return found;
+  }, [overview, silenceMinutesValue]);
   const replyAgents = member ? sessions : noAgents;
   const replyAgentsRef = useRef(replyAgents);
   replyAgentsRef.current = replyAgents;
@@ -549,15 +600,56 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     previousPermissions.current = permissions;
   }, [member, permissions, t]);
 
+  const clearToneTimers = useCallback(() => {
+    for (const id of toneTimers.current) {
+      window.clearTimeout(id);
+    }
+    toneTimers.current.clear();
+  }, []);
+
+  const scheduleTones = useCallback((requests: { sender: string; tone: string }[]) => {
+    const now = Date.now();
+    const planned = planTones(toneState.current, requests, now);
+    toneState.current = planned.state;
+    for (const tone of planned.planned) {
+      const delay = tone.at - now;
+      const play = () => {
+        try {
+          playNotificationTone(tone.tone);
+        } catch {
+          // A missing audio device never blocks the refresh.
+        }
+      };
+      if (delay === 0) {
+        play();
+      } else {
+        const id = window.setTimeout(() => {
+          toneTimers.current.delete(id);
+          play();
+        }, delay);
+        toneTimers.current.add(id);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     try {
-      setSoundOn(soundEnabled());
+      setInboxSound(soundMode());
+      setSilenceMinutesValue(silenceMinutes());
       const saved = isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en";
       void loadLocale(saved).then(() => setLocale(saved));
     } catch {
-      setSoundOn(false);
+      setInboxSound("off");
     }
   }, [session]);
+
+  useEffect(() => {
+    setSilenceMinutesDraft(String(silenceMinutesValue));
+  }, [silenceMinutesValue]);
+
+  useEffect(() => () => {
+    clearToneTimers();
+  }, [clearToneTimers]);
 
   useEffect(() => {
     if (overview === null) {
@@ -572,14 +664,46 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         count: arrived,
         threadId: overview.newest_mail?.thread_id,
       });
-      try {
-        playNotificationTone(mailArrivalTone(overview.newest_mail, overview.agents));
-      } catch {
-        // A missing audio device never blocks the refresh.
+      // Every-message mode plays this mail from recent_mail when the hub sent
+      // that list. An older hub has no list, so the person tone still plays.
+      // Mail addressed to the person goes through the tone gap. Off still calls
+      // the player, which itself stays silent, so a missing device is the same path.
+      const mode = inboxSoundRef.current;
+      const tone = mailArrivalTone(overview.newest_mail, overview.agents);
+      if (mode === "off") {
+        try {
+          playNotificationTone(tone);
+        } catch {
+          // A missing audio device never blocks the refresh.
+        }
+      } else if (mode === "mine" || !Array.isArray(overview.recent_mail)) {
+        scheduleTones([{ sender: overview.newest_mail?.sender ?? "", tone }]);
       }
     }
     document.body.dataset.humanUnread = String(overview.human_unread);
-  }, [overview]);
+  }, [overview, scheduleTones]);
+
+  useEffect(() => {
+    if (overview === null) {
+      return;
+    }
+    const recent = overview.recent_mail ?? [];
+    const maxSeq = recent.reduce((max, item) => Math.max(max, item.seq), 0);
+    const heard = heardSeq.current;
+    if (heard === null) {
+      heardSeq.current = maxSeq;
+      return;
+    }
+    const fresh = recent.filter((item) => item.seq > heard).sort((a, b) => a.seq - b.seq);
+    heardSeq.current = Math.max(heard, maxSeq);
+    if (inboxSoundRef.current !== "all" || fresh.length === 0) {
+      return;
+    }
+    scheduleTones(fresh.map((item) => ({
+      sender: toneSenderKey(item),
+      tone: recentMailTone(item, overview.agents),
+    })));
+  }, [overview, scheduleTones]);
 
   const flushRead = useCallback((deferReload = false) => {
     const rendered = renderedThread.current;
@@ -833,7 +957,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   }, [member]);
 
-  // Mail for the person refetches the overview only. It does not cancel a full
+  // A mail frame refetches the overview only. It does not cancel a full
   // reload, and a failure leaves the console where it is.
   const reloadOverview = useCallback(async () => {
     const order = ++overviewOrder.current;
@@ -1012,13 +1136,43 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Initial overview/doctor load stays active even if the tab opens in the background so first
     // paint and initial view latch succeed; follow-up polling and fallback remain paused until visible.
     runRefresh(false, false);
+    // person_mail refetches immediately, including while hidden. A visible_mail
+    // frame in that same burst must not start a second overview. visible_mail
+    // itself refetches only while every-message sound is on. It does not start
+    // the refresh gap, and it waits when a refresh is already inside that gap
+    // or the tab is hidden.
+    let mailOverviewAt = 0;
     const stop = connect((frame: WatchFrame) => {
-      // Mail for the person refetches the overview immediately, even while hidden.
-      // A kind this script does not know is ignored. An empty kind is one of those.
       if (frame.kind === "person_mail") {
+        mailOverviewAt = Date.now();
         void reloadOverview();
         return;
       }
+      if (frame.kind === "visible_mail") {
+        if (inboxSoundRef.current !== "all") {
+          return;
+        }
+        if (hidden || running) {
+          pending = true;
+          return;
+        }
+        if (mailOverviewAt !== 0 && Date.now() - mailOverviewAt < refreshGap) {
+          return;
+        }
+        const mailElapsed = lastScheduledStarted === 0 ? refreshGap : Date.now() - lastScheduledStarted;
+        if (cooldownTimer !== undefined || mailElapsed < refreshGap) {
+          pending = true;
+          scheduleCooldown();
+          return;
+        }
+        // The hub sends changed immediately after this frame. That frame
+        // refreshes the thread list and the fleet. Starting the gap here
+        // would postpone it by the refresh interval. This refetch is only
+        // so every-message sound can hear the new mail.
+        void reloadOverview();
+        return;
+      }
+      // A kind this script does not know is ignored. An empty kind is one of those.
       if (frame.kind !== "changed") {
         return;
       }
@@ -1253,12 +1407,39 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const toggleSound = () => {
-    const next = !soundOn;
-    setSoundOn(next);
+  const commitSilenceMinutes = () => {
+    const next = Number(silenceMinutesDraft);
+    if (!Number.isInteger(next) || next < 1) {
+      setSilenceMinutesDraft(String(silenceMinutesValue));
+      return;
+    }
+    setSilenceMinutesValue(next);
     try {
-      setSoundEnabled(next);
-      if (next) {
+      setSilenceMinutes(next);
+    } catch {
+      // The number stays on screen even when storage rejects it.
+    }
+  };
+
+  const toggleSound = () => {
+    const previous = inboxSoundRef.current;
+    const next = cycleSoundMode(previous);
+    // Off is only reached by leaving every-message sound, so that is the
+    // step that can still have a tone waiting.
+    if (previous === "all") {
+      clearToneTimers();
+    }
+    // Entering every-message sound takes the next overview as the baseline,
+    // so mail already on screen does not replay.
+    if (next === "all") {
+      heardSeq.current = null;
+      void reloadOverview();
+    }
+    setInboxSound(next);
+    try {
+      setSoundMode(next);
+      // The click that leaves silence is the gesture that unlocks audio.
+      if (previous === "off") {
         playNotificationTone();
       }
     } catch {
@@ -1342,8 +1523,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   for (const { name } of projects) {
     projectNameCounts.set(name, (projectNameCounts.get(name) ?? 0) + 1);
   }
-  const visibleAgents = sessions.filter((item) => (showInactive || item.state === "active") &&
-    `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(agentSearch.toLowerCase().trim()));
+  const listedAgents = (search: string, onlyQuiet: boolean) => sessions.filter((item) => {
+    if (!(showInactive || item.state === "active")) {
+      return false;
+    }
+    if (onlyQuiet && !quietById.has(item.id)) {
+      return false;
+    }
+    const needle = search.toLowerCase().trim();
+    if (needle === "") {
+      return true;
+    }
+    return `${item.name} ${item.host} ${item.client} ${item.branch} ${repositoryName(overview!, item.repository_id, t)}`.toLowerCase().includes(needle);
+  });
+  const visibleAgents = listedAgents(agentSearch, quietOnly);
   const clearThread = (overrides?: Parameters<typeof mailFiltersFor>[0]) => {
     resetThread();
     window.history.replaceState(null, "", routeToHash("messages", mailScope, mailFiltersFor(overrides)));
@@ -1490,12 +1683,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <button
             type="button"
             className="sound-toggle"
-            data-on={soundOn ? "yes" : "no"}
-            aria-pressed={soundOn}
-            aria-label={t(soundOn ? "notificationSoundOn" : "notificationSoundOff")}
+            data-on={inboxSound === "off" ? "no" : "yes"}
+            data-mode={inboxSound}
+            aria-pressed={inboxSound !== "off"}
+            aria-label={t(inboxSound === "off" ? "notificationSoundOff" : inboxSound === "mine" ? "notificationSoundMine" : "notificationSoundAll")}
             onClick={toggleSound}
           >
-            {soundOn ? "♪" : "♩"}
+            {inboxSound === "all" ? "♪♪" : inboxSound === "mine" ? "♪" : "♩"}
           </button>
         </div>
       </header>
@@ -1534,10 +1728,59 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ) : null}
         {phase === "ready" && overview !== null ? (
           <>
-            {activeView !== "account" && activeView !== "access" ? <header className="console-heading">
+            {activeView !== "account" && activeView !== "access" ? <header
+              className="console-heading"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !quietSettingsOpen) {
+                  return;
+                }
+                event.preventDefault();
+                setQuietSettingsOpen(false);
+                quietSettingsButton.current?.focus();
+              }}
+            >
               <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" ? t("accountUi.messages") : title}</h1>
                 <p>{activeView === "messages" ? t("accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
               </div>
+              {activeView === "fleet" ? (
+                <>
+                  <button
+                    ref={quietSettingsButton}
+                    type="button"
+                    className="quiet-settings-trigger"
+                    aria-expanded={quietSettingsOpen}
+                    aria-controls={quietSettingsId}
+                    onClick={() => setQuietSettingsOpen((open) => !open)}
+                  >
+                    {t("silence.settings")}
+                  </button>
+                  {quietSettingsOpen ? (
+                    <div id={quietSettingsId} className="quiet-settings-panel">
+                      <label className="quiet-after">
+                        {t("silence.after")}
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={silenceMinutesDraft}
+                          aria-label={t("silence.minutes")}
+                          onChange={(event) => setSilenceMinutesDraft(event.target.value)}
+                          onBlur={commitSilenceMinutes}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              commitSilenceMinutes();
+                            }
+                          }}
+                        />
+                        <span aria-hidden="true">{t("silence.unit")}</span>
+                      </label>
+                      <h2>{t("silence.measures")}</h2>
+                      <p>{t("silence.measuresBody")}</p>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </header> : null}
             <div className="console-notices">
               {member && overview.repositories.length === 0 ? <p role="status">{t("accountUi.noRepositories")}</p> : null}
@@ -1780,10 +2023,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                   <h2 id="iris-fleet-agents-title">{t("operator.agents")}</h2>
                 </div>
                 <div className="fleet-toolbar">
-                  <label>{t("console.findAgent")}<input id="iris-fleet-search" name="fleet_search" type="search" value={agentSearch} onChange={(event) => setAgentSearch(event.target.value)} /></label>
+                  <label>{t("console.findAgent")}<input id="iris-fleet-search" name="fleet_search" type="search" value={agentSearch} onChange={(event) => {
+                    const next = event.target.value;
+                    setAgentSearch(next);
+                    setFleetAnnouncement(t("silence.results", { count: listedAgents(next, quietOnly).length }));
+                  }} /></label>
+                  <button type="button" className="quiet-chip" aria-pressed={quietOnly} onClick={() => {
+                    const next = !quietOnly;
+                    setQuietOnly(next);
+                    setFleetAnnouncement(t("silence.results", { count: listedAgents(agentSearch, next).length }));
+                  }}>{t("silence.chip", { count: quietById.size })}</button>
                 </div>
+                {fleetAnnouncement === "" ? null : <p className="sr-only" role="status" aria-live="polite">{fleetAnnouncement}</p>}
                 {visibleAgents.length === 0 ? <p>{t("console.noAgentMatch")}</p> : (
-                  <table className="stack-table">
+                  <table className="stack-table agents-table">
                     <caption className="sr-only">{t("operator.agents")}</caption>
                     <thead>
                       <tr>
@@ -1805,7 +2058,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               {!member ? <AgentPresenceForm agent={item} onUnauthorized={onUnauthorized} onSaved={() => { void reload(); }} /> : null}
                             </td>
                             <td>{repositoryName(overview, item.repository_id, t)}</td>
-                            <td><SessionActivity agent={item} /></td>
+                            <td><SessionActivity agent={item} quietMinutes={quietById.get(item.id)?.quietMinutes} /></td>
                             {!member ? <HostDoctorCell entry={hostDoctor} /> : null}
                           </tr>
                         );

@@ -91,7 +91,18 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	case saved.active > 0:
 		c.check(false, "an enforced destination (%s) would start this copy, which has no restore marker, with %d copied bound credentials still active. Prepare the copy you restore with `iris admin mark-restored --require-host-tokens`, which revokes them.", strings.Join(sources, ", "), saved.active)
 	default:
-		c.check(true, "an enforced destination (%s) can start this copy: no copied credential is active", strings.Join(sources, ", "))
+		c.check(true, "an enforced destination (%s) can start this copy: no copied host credential is active", strings.Join(sources, ", "))
+	}
+	if marked {
+		c.line("the restore marker revokes every copied connector grant on the first successful startup")
+	} else {
+		grants, err := snapshotConnectorGrants(ctx, db)
+		switch {
+		case err != nil:
+			c.check(false, "count the backup's live connector grants: %v", err)
+		case grants > 0:
+			c.line("warn a production startup keeps %d live connector grant(s) if it accepts this unmarked backup. A grant revoked after the backup could work again. Run `iris admin mark-restored` on the copy you restore.", grants)
+		}
 	}
 
 	c.line("== recovery rehearsal on the scratch copy")
@@ -135,6 +146,19 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 		c.check(s.Restored() && status.Stream != "" && status.Stream != backedUp, "the backup carries a restore marker, and the restored hub runs on a new stream")
 	} else {
 		c.line("warn the backup has no restore marker, so the restored hub keeps its stream: a client that remembers a cursor of that stream can miss attention at or below it (ADR 006). Run `iris admin mark-restored` on the copy you restore, before its first start.")
+	}
+	// Consuming the marker or preparing an enforced rehearsal removes copied grants.
+	// The store's list counts only grants that can still act.
+	clients, err := s.ListConnectorClients(ctx)
+	grants := 0
+	for _, client := range clients {
+		grants += client.Grants
+	}
+	switch {
+	case err != nil:
+		c.check(false, "count the copy's connector grants: %v", err)
+	case marked || enforced:
+		c.check(grants == 0, "no connector grant copied from the backup is still active in the rehearsal")
 	}
 
 	floor := hubclient.SessionRequest{Client: "codex", Host: "restore-check", SessionID: "restore-floor-" + randomToken()[:16], CWD: "/restore-check", Worktree: "/restore-check", Source: "hook"}
@@ -302,6 +326,12 @@ func snapshotPolicy(path string) (policy, error) {
 	return p, err
 }
 
+func snapshotConnectorGrants(ctx context.Context, path string) (int, error) {
+	db, _ := sql.Open("sqlite", path) // the query reports open errors
+	defer func() { _ = db.Close() }()
+	return store.CountCopiedConnectorGrants(ctx, db, time.Now())
+}
+
 // digest is the backup's content, to show the check left it as it was. An unreadable file
 // digests as empty, which does not match a backup that was read.
 func digest(path string) [sha256.Size]byte {
@@ -352,15 +382,21 @@ func call(ctx context.Context, base, token, method, path string, status int, bod
 	req, _ := http.NewRequestWithContext(ctx, method, base+path, reader) // method and URL are this package's own
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := httpClient.Do(req)
+	res, err := hubclient.NoRedirects(httpClient).Do(req)
 	if err != nil {
-		return err
+		return hubclient.RequestError(err)
 	}
 	defer func() { _ = res.Body.Close() }()
+	// The status is rendered from its code, and a failed read, which can quote a malformed
+	// trailer, as fixed text: the report never repeats what the hub sent.
 	if res.StatusCode != status {
-		return fmt.Errorf("%s %s: %s", method, path, res.Status)
+		return fmt.Errorf("%s %s: %s", method, path, hubclient.StatusLine(res.StatusCode))
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		return hubclient.RequestError(err)
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func lostWithHighest(ctx context.Context, base, token string, reg hubclient.SessionRequest, highest int) bool {
@@ -411,7 +447,7 @@ func resets(ctx context.Context, base, token, execution string) bool {
 	url := "ws" + strings.TrimPrefix(base, "http") + "/v1/watch?execution_id=" + execution + "&after=1000000000&stream=from-before-the-restore"
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
+	conn, _, err := dialWatch(dial, url, &websocket.DialOptions{HTTPClient: hubclient.NoRedirects(httpClient), HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}, Subprotocols: []string{"iris.v1"}})
 	if err != nil {
 		return false
 	}

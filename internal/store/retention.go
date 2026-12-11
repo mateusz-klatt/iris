@@ -46,7 +46,8 @@ const removableRepositories = `SELECT r.id FROM Repository r
 
 // Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
 // repositories that have been empty long enough (ADR 006). It preserves mail and the records
-// it still names. A failed sweep leaves the database and stream notifications untouched.
+// it still names. A failed coordination sweep leaves the database and stream notifications
+// untouched. Connector cleanup follows in batches that each commit on their own.
 func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	removed := map[string]int64{}
 	err := s.transact(ctx, func(t *transaction) error {
@@ -126,6 +127,11 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	// Connector cleanup runs afterwards in short transactions of its own (ADR 045), so a backlog
+	// never holds the writer for long. A failure there leaves the committed sweep above in place.
+	if err = s.sweepConnectors(ctx); err != nil {
 		return nil, err
 	}
 	return removed, nil

@@ -123,11 +123,14 @@ func TestASilentPooledConnectionIsDroppedAndTheNextCallSucceeds(t *testing.T) {
 	}
 }
 
-// Every hub client without its own HTTP client gets that transport, and so does the hedge.
+// Every hub client without its own HTTP client, or with one that has no transport, gets that
+// transport, and so does the hedge. None keeps a connection alive.
 func TestEveryHubClientPingsAndDropsIdleConnections(t *testing.T) {
-	for name, rt := range map[string]http.RoundTripper{"default": NoRedirects(nil).Transport, "exported": HTTPClient().Transport, "hedge primary": HedgedClient().Transport.(hedge).primary, "hedge backup": HedgedClient().Transport.(hedge).backup} {
+	plain := NoRedirects(nil).Transport.(stopRedirects).base
+	bare := NoRedirects(&http.Client{}).Transport.(stopRedirects).base
+	for name, rt := range map[string]http.RoundTripper{"default": plain, "bare client": bare, "exported": HTTPClient().Transport, "hedge primary": HedgedClient().Transport.(hedge).primary, "hedge backup": HedgedClient().Transport.(hedge).backup} {
 		tr, ok := rt.(*http.Transport)
-		if !ok || tr.HTTP2 == nil || tr.HTTP2.SendPingTimeout != pingAfter || tr.HTTP2.PingTimeout != pingTimeout || tr.IdleConnTimeout != idleTimeout {
+		if !ok || !tr.DisableKeepAlives || tr.HTTP2 == nil || tr.HTTP2.SendPingTimeout != pingAfter || tr.HTTP2.PingTimeout != pingTimeout || tr.IdleConnTimeout != idleTimeout {
 			t.Fatalf("%s: %+v", name, rt)
 		}
 	}

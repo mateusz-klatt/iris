@@ -10,6 +10,10 @@ import (
 
 var windowsFullPathName = windows.GetFullPathName
 
+func hasWindowsNamespace(path string) bool {
+	return strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\??\`)
+}
+
 // extendedWindowsPath mirrors Go 1.27.4 src/os/path_windows.go:107-201. Short paths keep Win32's
 // own normalization; longer paths use GetFullPathName before the extended prefix is added. Unlike
 // addExtendedPrefix, namespace selection uses the resolved name so relative paths under UNC working
@@ -17,7 +21,7 @@ var windowsFullPathName = windows.GetFullPathName
 func extendedWindowsPath(path string) string {
 	original := path
 	path = strings.ReplaceAll(path, "/", `\`)
-	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\??\`) {
+	if hasWindowsNamespace(path) {
 		return path
 	}
 
@@ -48,7 +52,10 @@ func extendedWindowsPath(path string) string {
 		}
 	}
 	resolved := windows.UTF16ToString(buf)
-	if strings.HasPrefix(resolved, `\\`) && !strings.HasPrefix(resolved, `\\?\`) && !strings.HasPrefix(resolved, `\\.\`) {
+	if hasWindowsNamespace(resolved) {
+		return resolved
+	}
+	if strings.HasPrefix(resolved, `\\`) {
 		return `\\?\UNC\` + strings.TrimPrefix(resolved, `\\`)
 	}
 	return `\\?\` + resolved

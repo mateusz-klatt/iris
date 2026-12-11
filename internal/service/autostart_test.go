@@ -35,9 +35,11 @@ type memoryProcess struct {
 	up            bool
 	starts, stops int
 	err           error
+	note          string
 }
 
 func (p *memoryProcess) Responds(context.Context) bool { return p.up }
+func (p *memoryProcess) ReadinessNote() string         { return p.note }
 func (p *memoryProcess) Start(context.Context) error   { p.starts++; p.up = p.err == nil; return p.err }
 func (p *memoryProcess) Stop(context.Context) error    { p.stops++; p.up = false; return p.err }
 func TestAutostartLifecycle(t *testing.T) {
@@ -49,7 +51,7 @@ func TestAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := m.Status(ctx)
-	if err != nil || !st.Installed || !st.Active || st.Detail != m.command {
+	if err != nil || !st.Installed || !st.Active || st.Detail != registeredDetail {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if err := m.Start(ctx); err != nil || process.starts != 1 {
@@ -65,7 +67,7 @@ func TestAutostartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err = m.Status(ctx)
-	if err != nil || st.Installed || st.Active || process.stops != 2 {
+	if err != nil || st.Installed || st.Active || process.stops != 2 || st.Detail != "" {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
@@ -136,6 +138,40 @@ func TestOldTaskThatCannotBeRemovedIsReported(t *testing.T) {
 	}
 	if !errors.Is(m.Uninstall(context.Background()), denied) {
 		t.Fatal("uninstall hid the task")
+	}
+}
+
+func TestStatusReportsAnUnprobedListen(t *testing.T) {
+	const note = "the saved listen address is not a valid fixed host and port; readiness not probed"
+	process := &memoryProcess{note: note}
+	m := autostartManager{&memoryValue{text: "iris service start --listen secret"}, "iris service start --listen secret", process, &memoryTask{}}
+	st, err := m.Status(context.Background())
+	want := registeredDetail + "\n" + note
+	if err != nil || !st.Installed || st.Active || st.Detail != want || strings.Contains(st.Detail, "secret") {
+		t.Fatalf("%+v %v", st, err)
+	}
+	unregistered := autostartManager{&memoryValue{}, "", process, &memoryTask{}}
+	st, err = unregistered.Status(context.Background())
+	if err != nil || st.Installed || st.Active || st.Detail != note {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
+// An older release could save a Run command whose --listen holds credentials.
+// Status shows the same fixed line for every saved command, whatever its shape.
+func TestStatusNeverPrintsTheSavedCommand(t *testing.T) {
+	const secret = "s3cret"
+	for _, command := range []string{
+		`"C:\Program Files\Iris\iris.exe" service start --listen user:` + secret + `@127.0.0.1:7878 --db C:\Data\hub.db`,
+		`"C:\Users\` + secret + `\iris.exe" service start`,
+		`"C:\unclosed service start --listen user:` + secret,
+		"   \t",
+	} {
+		m := autostartManager{&memoryValue{text: command}, command, &memoryProcess{up: true}, &memoryTask{}}
+		st, err := m.Status(context.Background())
+		if err != nil || !st.Installed || !st.Active || st.Detail != registeredDetail || strings.Contains(st.Detail, secret) {
+			t.Fatalf("detail %q %v", st.Detail, err)
+		}
 	}
 }
 

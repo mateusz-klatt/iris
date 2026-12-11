@@ -81,8 +81,18 @@ Nothing here promises when a tone is heard.
 The announcement is one polite live region per overview fetch: the newest
 sender, and the count when several messages arrived together, plus a control
 that opens that thread. One tone plays, the sender's or the derived default,
-and only because mail addressed to the person increased. The console does not
-ask for browser notification permission.
+when mail addressed to the person increased. The console does not ask for
+browser notification permission.
+
+The console can also be set to play a tone for every visible message. That
+choice is off until chosen and stays on this computer. A message body still
+never selects a tone. Quiet is always measured, on this computer, from hooked
+tool calls and mail that reached the hub, not from a heartbeat or a watch
+monitor. The reader sets the threshold in minutes. An active session with
+neither signal yet is not counted as quiet. Fleet can filter to the quiet
+agents. Quiet agents appear only on that view. The menu shows no quiet count.
+Quiet does not play a tone and does not place a notice on other views.
+It is advice, not a health check.
 
 ## Consequences
 

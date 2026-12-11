@@ -113,6 +113,21 @@ func TestValidateURLRejectsABlankHTTPSHost(t *testing.T) {
 	}
 }
 
+func TestWriteConfigRefusesCredentialsBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	const secretURL = "https://user:s3cret@hub.example/"
+	for _, write := range []func(string, FileConfig) error{WriteConfig, UpdateConfig} {
+		err := write(path, FileConfig{Hub: secretURL, TokenFile: "hub.token"})
+		if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
+			t.Fatal("credentials were stored or echoed")
+		}
+		if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatal("config was written", statErr)
+		}
+	}
+}
+
 func TestLoadAndWriteConfigFailures(t *testing.T) {
 	dir := t.TempDir()
 	token := filepath.Join(dir, "hub.token")
@@ -184,7 +199,9 @@ func TestDoReadsABrokenBodyAndTouchReportsHubErrors(t *testing.T) {
 	c.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(boomReader{}), Header: make(http.Header), ContentLength: 1}, nil
 	})}
-	if err := c.Do(context.Background(), http.MethodGet, "/v1/events", nil, nil); err == nil || !strings.Contains(err.Error(), "cut") {
+	// A body that fails to read is a transport failure: fixed text, with the cause kept.
+	var cut *TransportError
+	if err := c.Do(context.Background(), http.MethodGet, "/v1/events", nil, nil); !errors.As(err, &cut) || cut.Unwrap().Error() != "cut" || err.Error() != "hub unreachable, or its answer was not valid HTTP" {
 		t.Fatal(err)
 	}
 
