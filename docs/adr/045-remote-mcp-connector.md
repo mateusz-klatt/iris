@@ -200,6 +200,10 @@ The hub is both the authorization server and the protected resource.
 - **Audit:** code reuse, refresh-token reuse and RFC 7009 revocation are recorded as console
   actions of the account (`connector_code_reuse`, `connector_refresh_reuse`,
   `connector_token_revoke`). The record names only the action, never a credential.
+- **One grant per person and client.** Redeeming a code revokes the account's earlier grants for that
+  client, so approving again with less takes the rest away. It waits for the redemption, because a
+  client may never come back for its code and should then keep the connection it has. A person who
+  uses one assistant from two accounts needs a client for each, or the two replace each other.
 - **Revocation:** RFC 7009 at `/mcp/revoke`. Revoking any token revokes its grant. An
   operator can see and revoke an account's grants in the console. These revoke all of an
   account's grants in the same transaction that ends its console sessions:
