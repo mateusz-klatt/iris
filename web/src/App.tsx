@@ -1221,7 +1221,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       if (frame.kind === "mail_to_you") {
         toYouFrom.current = orders.current + 1;
       }
-      if (frame.kind === "person_mail") {
+      if (frame.kind === "person_mail" || frame.kind === "mail_to_you") {
         mailOverviewAt = Date.now();
         void reloadOverview();
         return;

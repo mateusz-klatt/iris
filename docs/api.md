@@ -1371,7 +1371,10 @@ already on screen does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
-causes, so a console can alert once. A console that does not know the kind ignores it.
+causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
+overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
+such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
+the socket was down.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
