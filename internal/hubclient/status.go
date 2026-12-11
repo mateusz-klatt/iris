@@ -1,10 +1,13 @@
 package hubclient
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -112,15 +115,35 @@ func Sanitize(message string) string {
 }
 
 // Redact applies Sanitize to every string in a value decoded from JSON, map keys included,
-// and returns a copy. Other values are kept as they are.
+// and returns a copy. Raw JSON, as a hub's error details arrive, is decoded first, keeping
+// numbers exact; text that is not JSON becomes a redacted string. Two keys that redact to the same text are both kept: the later one in sorted
+// order gets " (redacted)" appended until it is free. Other values are kept as they are.
 func Redact(value any) any {
 	switch v := value.(type) {
+	case json.RawMessage:
+		decoder := json.NewDecoder(bytes.NewReader(v))
+		decoder.UseNumber()
+		var decoded any
+		if decoder.Decode(&decoded) != nil {
+			// Not JSON after all: it is kept as redacted text, which always marshals.
+			return Sanitize(string(v))
+		}
+		return Redact(decoded)
 	case string:
 		return Sanitize(v)
 	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
 		out := make(map[string]any, len(v))
-		for key, item := range v {
-			out[Sanitize(key)] = Redact(item)
+		for _, key := range keys {
+			redacted := Sanitize(key)
+			for _, taken := out[redacted]; taken; _, taken = out[redacted] {
+				redacted += " (redacted)"
+			}
+			out[redacted] = Redact(v[key])
 		}
 		return out
 	case []any:
@@ -184,19 +207,21 @@ func sanitizeTokens(message string) string {
 }
 
 func isURLSeparator(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune("\"'<>=", r)
+	return unicode.IsSpace(r) || strings.ContainsRune("\"'<>", r)
 }
 
 // sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose
 // userinfo has no authority to be cut from. The authority pass has already removed every
-// other userinfo.
+// other userinfo. The URL may be the whole token or follow its first or last "=", as in
+// "upstream=https:user:pass@host"; three parses keep it linear.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
-	u, err := url.Parse(core)
-	if err != nil || !strings.Contains(u.Opaque, "@") {
-		return token
+	for _, at := range []int{0, strings.IndexByte(core, '=') + 1, strings.LastIndexByte(core, '=') + 1} {
+		if u, err := url.Parse(core[at:]); err == nil && strings.Contains(u.Opaque, "@") {
+			return prefix + core[:at] + unparsedHubURL + suffix
+		}
 	}
-	return prefix + unparsedHubURL + suffix
+	return token
 }
 
 // trimURLDecor splits brackets and punctuation around a URL from it. It moves

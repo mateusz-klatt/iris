@@ -399,6 +399,11 @@ func TestToolErrorHidesURLCredentials(t *testing.T) {
 	if source.Message != "upstream=https://user:s3cret@proxy.example/ refused" {
 		t.Fatal("redaction changed the caller's error")
 	}
+	// Details from a hub arrive as raw JSON, and are redacted all the same.
+	fromHub := toolError(&hubclient.Error{Code: "unavailable", Message: "m", Details: json.RawMessage(`{"via":"https://us\u0026er:s3cret@proxy.example/"}`)}, false)
+	if text := fromHub.Content[0].(*mcp.TextContent).Text; text != `{"error":{"code":"unavailable","message":"m","details":{"via":"https://proxy.example/"}}}` {
+		t.Fatal(text)
+	}
 }
 
 // Only handled may go without an attempt; a plain ack without one is told what is missing.

@@ -357,7 +357,7 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 	// the file with a tool no pre-edit hook sees. A failed run already shows it.
 	failed := !res.HookFired || !res.ClaimReached || !res.ToolsAnswered || !res.FileEdited
 	if failed && runErr == nil && !timedOut {
-		notes = append(notes, "client output: "+clip([]byte(hubclient.Sanitize(string(out)))))
+		notes = append(notes, "client output: "+clip(out))
 	}
 	res.Detail = strings.Join(notes, "; ")
 	return res
@@ -769,8 +769,9 @@ func execLive(ctx context.Context, dir string, env []string, name string, args [
 	return combinedLiveOutput(ctx, cmd)
 }
 
+// clip is how a client's own output enters a diagnostic: redacted, then cut to 400 bytes.
 func clip(out []byte) string {
-	msg := strings.TrimSpace(string(out))
+	msg := strings.TrimSpace(hubclient.Sanitize(string(out)))
 	if len(msg) > 400 {
 		msg = msg[:400]
 	}

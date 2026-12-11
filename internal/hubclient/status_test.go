@@ -136,6 +136,9 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"at https://hub.example/a@b and mail me@example.com":   "at https://hub.example/a@b and mail me@example.com",
 		"ends with ://user:s3cret@host":                        "ends with ://host",
 		"relative //user:s3cret@hub.example/path":              "relative //hub.example/path",
+		"https:u:s3cret=x@hub.example":                         unparsedHubURL,
+		"a=b=https:u:s3cret@hub.example":                       "a=b=" + unparsedHubURL,
+		"a=https:u:s3cret@hub.example=b":                       "a=" + unparsedHubURL,
 		"upstream=https:user:s3cret@hub.example":               "upstream=" + unparsedHubURL,
 	} {
 		if got := Sanitize(in); got != want {
@@ -198,5 +201,19 @@ func TestStatusRedactsTheHubsDocument(t *testing.T) {
 	if got.Error != nil || secretFragment(string(raw)) || got.Status["proxy"] != "via https://proxy.example/" ||
 		got.Status["peers"].([]any)[0] != "https://a.example/" || got.Status["peers"].([]any)[1] != float64(2) || got.Status["https://k.example/"] != true {
 		t.Fatal(string(raw))
+	}
+}
+
+// Raw JSON, as a hub's error details arrive, is decoded before it is redacted, so an "&" that
+// JSON escapes cannot hide userinfo, and numbers stay exact. Keys that redact alike are both
+// kept, and text that is not JSON becomes a redacted string.
+func TestRedactDecodesRawJSONAndKeepsEveryKey(t *testing.T) {
+	got := Redact(json.RawMessage(`{"via":"https://us\u0026er:s3cret@h.example/","n":9007199254740993,"//u:s3cret@k":1,"//k":2}`))
+	raw, _ := json.Marshal(got)
+	if string(raw) != `{"//k":2,"//k (redacted)":1,"n":9007199254740993,"via":"https://h.example/"}` {
+		t.Fatal(string(raw))
+	}
+	if got := Redact(json.RawMessage(`{"via":"https://u:s3cret@h/"`)); got != `{"via":"https://h/"` {
+		t.Fatalf("%#v", got)
 	}
 }
