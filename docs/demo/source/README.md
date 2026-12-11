@@ -1,5 +1,7 @@
 # Iris terminal demo
 
+The source of [`../iris.webp`](../iris.webp), the clip in the main README.
+
 The clip shows two Iris v0.1.19 executions in a synthetic repository. Codex
 claims a file. Iris refuses Claude's overlapping claim. Claude sends a
 message about test coverage, Codex marks it handled, and Claude sees the
@@ -20,11 +22,11 @@ From the directory containing the tape, script and capture, run:
 
 ```sh
 vhs iris.tape
-ffmpeg -i iris.gif -c:v libwebp_anim -lossless 1 -compression_level 6 -loop 0 iris.webp
+ffmpeg -i iris.gif -c:v libwebp_anim -lossless 1 -compression_level 6 -loop 0 ../iris.webp
 ```
 
-The WebP is an optional smaller README asset. The GIF works as a standalone
-recording.
+The GIF is an intermediate that the tape recreates, so Git ignores it. Commit the
+WebP.
 
 To refresh the capture, put Iris v0.1.19 on PATH and run
 `python3 demo.py capture` from an ordinary WSL terminal outside the Codex or

@@ -16,3 +16,6 @@ copilot-extension.lcov
 *.cov
 *.coverprofile
 /$cp
+
+# Rendered by docs/demo/source/iris.tape on the way to iris.webp.
+/docs/demo/source/iris.gif
