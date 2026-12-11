@@ -336,6 +336,7 @@ const translation = {
     scopeOffline: "Duy trì kết nối tối đa 90 ngày mà không hỏi lại",
     repositoriesTitle: "Kho mã trợ lý có thể đọc",
     sendRepositoriesTitle: "Kho mã trợ lý có thể gửi tin nhắn đến nếu bạn đánh dấu ô",
+    accessNow: "Đây là các kho mã hiện tại. Khi quyền truy cập của bạn thay đổi, quyền của trợ lý cũng thay đổi.",
     noRepositories: "Không có. Tài khoản của bạn chưa có quyền truy cập kho mã nào.",
     limit: "Iris không thể thấy hay giới hạn việc trợ lý làm gì với những gì nó đọc. Bạn có thể thu hồi kết nối sau.",
     approve: "Chấp thuận",

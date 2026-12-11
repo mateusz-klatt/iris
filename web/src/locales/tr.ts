@@ -336,6 +336,7 @@ const translation = {
     scopeOffline: "Yeniden sormadan 90 güne kadar bağlı kalmak",
     repositoriesTitle: "Asistanın okuyabileceği depolar",
     sendRepositoriesTitle: "Kutuyu işaretlerseniz asistanın mesaj gönderebileceği depolar",
+    accessNow: "Bunlar şu anki depolar. Erişiminiz değişirse asistanın erişimi de değişir.",
     noRepositories: "Yok. Hesabınızın henüz depo erişimi yok.",
     limit: "Iris, asistanın okuduklarıyla ne yaptığını göremez ve sınırlayamaz. Bağlantıyı daha sonra iptal edebilirsiniz.",
     approve: "Onayla",

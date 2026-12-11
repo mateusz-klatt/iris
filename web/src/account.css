@@ -42,15 +42,37 @@
 }
 
 .iris-connect .iris-connect-repositories h2 {
-  display: inline;
   font: inherit;
   font-weight: 650;
 }
 
-.iris-connect-repositories summary {
+.iris-connect-repositories button {
+  display: flex;
+  width: 100%;
   min-height: 44px;
-  align-content: center;
+  align-items: center;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0 0.25rem;
+  color: inherit;
+  background: none;
+  text-align: start;
   cursor: pointer;
+}
+
+/* An arrow that points right while the list is closed and down while it is open. */
+.iris-connect-repositories button::before {
+  flex: none;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.iris-connect-repositories button[aria-expanded="true"]::before {
+  transform: rotate(45deg);
 }
 
 .iris-connect-repositories ul {
@@ -60,7 +82,6 @@
 }
 
 .iris-connect-repositories small {
-  display: block;
   color: var(--muted);
 }
 

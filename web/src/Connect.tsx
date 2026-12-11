@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, getOverview, type Repository } from "./api";
@@ -48,21 +48,25 @@ function repositoryPlace(repository: Repository): string {
 /** A counted list that a person can open. `all` is every repository on the page, to find repeated names. */
 function RepositoryList({ title, repositories, all }: { title: string; repositories: Repository[]; all: Repository[] }) {
   const { t } = useTranslation();
-  const heading = <h2>{title} ({repositories.length})</h2>;
-  if (repositories.length === 0) return <div className="iris-connect-repositories">{heading}</div>;
-  return <details className="iris-connect-repositories" open={repositories.length <= openListLimit}>
-    <summary>{heading}</summary>
+  const listId = useId();
+  const [open, setOpen] = useState(repositories.length <= openListLimit);
+  const label = `${title} (${repositories.length})`;
+  if (repositories.length === 0) return <div className="iris-connect-repositories"><h2>{label}</h2></div>;
+  return <div className="iris-connect-repositories">
+    <h2><button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>{label}</button></h2>
     {/* The list scrolls within the page, so the keyboard must be able to reach it. */}
-    <ul tabIndex={0} aria-label={title}>{repositories.map((repository) => {
+    <ul id={listId} hidden={!open} tabIndex={0} aria-label={title}>{repositories.map((repository) => {
       const name = recordName(repository, t);
       const repeated = all.filter((other) => recordName(other, t) === name).length > 1;
-      // Both are untrusted text: bdi keeps their writing direction from reordering what is around them.
+      // The name and the place are untrusted text: bdi keeps their writing direction from reordering
+      // what is around them. Names can look the same without being equal, so every row shows the
+      // hub's own ID.
       return <li key={repository.id}>
-        <bdi>{name}</bdi>
-        {repeated ? <small><code>{repository.id.slice(0, 11)}</code> <bdi>{repositoryPlace(repository)}</bdi></small> : null}
+        <bdi>{name}</bdi>{" "}
+        <small><code>{repository.id.slice(0, 11)}</code>{repeated ? <> <bdi>{repositoryPlace(repository)}</bdi></> : null}</small>
       </li>;
     })}</ul>
-  </details>;
+  </div>;
 }
 
 /**
@@ -149,6 +153,8 @@ export default function Connect({ request, session, onDone }: { request: string;
         {/* What the assistant gets. The account's own rw would look like leave to send. */}
         <RepositoryList title={t("connect.repositoriesTitle")} repositories={loaded.repositories} all={loaded.repositories} />
         {loaded.repositories.length === 0 ? <p>{t("connect.noRepositories")}</p> : null}
+        {/* The hub checks the account's access on each call, so the lists do not limit the grant. */}
+        <p>{t("connect.accessNow")}</p>
         <p>{t("connect.limit")}</p>
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
         {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}

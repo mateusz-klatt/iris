@@ -41,8 +41,10 @@ mail and the Fleet the person sees in the console, and nothing else.
    cannot be changed afterwards: remove the connector and add it again.
 4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
    the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it can read, then choose Approve or Deny.
-   A list of more than five repositories starts closed: select its title to open it. Repositories
-   with the same name also show a short ID and, if Iris knows it, where they are.
+   The list is as of now: the hub checks your access on each call, so the assistant's access changes
+   when yours does. A list of more than five repositories starts closed: select its title to open
+   it. Each repository shows a short ID from the hub. Those with the same name also show where a
+   host reported them to be.
 
 The callback claude.ai uses today is `https://claude.ai/api/mcp/auth_callback`. claude.ai allows
 one connector per server URL in an organization.

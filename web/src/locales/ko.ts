@@ -336,6 +336,7 @@ const translation = {
     scopeOffline: "다시 묻지 않고 최대 90일 동안 연결 유지",
     repositoriesTitle: "어시스턴트가 읽을 수 있는 저장소",
     sendRepositoriesTitle: "확인란을 선택하면 어시스턴트가 메시지를 보낼 수 있는 저장소",
+    accessNow: "현재 기준 저장소입니다. 내 접근 권한이 바뀌면 어시스턴트의 권한도 바뀝니다.",
     noRepositories: "없음. 계정에 아직 저장소 접근 권한이 없습니다.",
     limit: "어시스턴트가 읽은 내용으로 무엇을 하는지 Iris는 보거나 제한할 수 없습니다. 연결은 나중에 취소할 수 있습니다.",
     approve: "승인",
