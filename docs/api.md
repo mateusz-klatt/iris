@@ -681,7 +681,8 @@ monitor does not, so this is the last hook, not the last sign of life. A client 
 reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`.
 
 `GET /v1/status` returns only `{"status":"ok"}` without a valid bearer token. With a valid
-bearer token it returns version, stream id, boot epoch and counts.
+bearer token it returns version, stream id and boot epoch. With the owner's token it also
+returns counts and `database_bytes`, which another account's mail changes (issue #665).
 The version includes the build label, full commit and dirty state, exactly as `iris version`
 on the hub. Missing build metadata is reported as unknown.
 
@@ -1516,8 +1517,9 @@ read timeout, a 5-second header timeout and a 60-second idle timeout; upgraded s
 are independent of these deadlines.
 
 `GET /v1/status` without a valid bearer token returns only `{"status":"ok"}`. With a
-valid bearer token it returns the full status document described above. A UI cookie
-does not grant access to detailed status. Authentication failures are logged without
+valid bearer token it returns the status document described above: version, stream id and
+boot epoch for any token, and counts and `database_bytes` for the owner's token only. A UI
+cookie does not grant access to detailed status. Authentication failures are logged without
 credentials. All `/v1/` and `/ui/login` responses carry `Cache-Control: no-store`.
 The console has a restrictive Content-Security-Policy: scripts, styles and fonts are
 same-origin, images are same-origin or data, connections are same-origin HTTP and the

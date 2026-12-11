@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -57,8 +58,11 @@ func TestMachineHTTPAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		status := machineHTTPTestRequest(t, h, token, http.MethodGet, "/v1/status", nil, http.StatusOK)
-		if status["counts"] == nil || status["stream"] == nil {
-			t.Fatalf("authenticated status lost its details: %v", status)
+		// A legacy named token learns the hub's identity, not how much mail others have sent.
+		assertIdentityOnlyStatus(t, status)
+		owner := machineHTTPTestRequest(t, h, "local-owner", http.MethodGet, "/v1/status", nil, http.StatusOK)
+		if owner["stream"] != status["stream"] || owner["counts"] == nil || owner["database_bytes"] == nil {
+			t.Fatalf("owner status: %v", owner)
 		}
 
 		call := h.call
@@ -201,4 +205,39 @@ func TestBoundBodyHostRequiresValidJSONEncoding(t *testing.T) {
 			t.Fatalf("host encoding %s returned %d, want %d: %s", c.hostField, w.Code, c.status, w.Body)
 		}
 	}
+}
+
+// assertIdentityOnlyStatus requires exactly the fields a token that is not the owner's gets:
+// which hub and which start, and no figure that another account's mail changes (issue #665).
+func assertIdentityOnlyStatus(t *testing.T, status map[string]any) {
+	t.Helper()
+	if len(status) != 3 || status["version"] == nil || status["stream"] == nil || status["boot_epoch"] == nil {
+		t.Fatalf("status for a token that is not the owner's: %v", status)
+	}
+}
+
+func TestHostBoundStatusInEnforcedModeNamesOnlyTheHub(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	s, err := store.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.MarkRestoredWithHostTokens(t.Context(), path, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s, err = store.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	h := New(s, "local-owner", []string{"iris.test"})
+	issued := machineHTTPTestRequest(t, h, "local-owner", http.MethodPost, "/v1/tokens/host", map[string]string{"name": "client", "host_id": "workstation"}, http.StatusOK)
+	inventory := machineHTTPTestRequest(t, h, "local-owner", http.MethodGet, "/v1/tokens", nil, http.StatusOK)
+	if inventory["host_token_mode"] != "enforced" {
+		t.Fatalf("the hub is not enforcing host-bound tokens: %v", inventory)
+	}
+	assertIdentityOnlyStatus(t, machineHTTPTestRequest(t, h, issued["token"].(string), http.MethodGet, "/v1/status", nil, http.StatusOK))
 }

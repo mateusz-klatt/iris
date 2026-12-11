@@ -2143,6 +2143,8 @@ On `modernc.org/sqlite`, with real concurrency:
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through
   the FTS index's corpus-wide BM25 scores.
+- `GET /v1/status` gives counts and the database size to the owner only. A host token gets the
+  version, stream id and boot epoch, not a figure that another account's send changes.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

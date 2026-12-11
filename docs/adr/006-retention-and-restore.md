@@ -41,7 +41,7 @@ Execution that ended more than 30 days ago is deleted, with its cursors, waiters
 database therefore grows with mail. A message body is at most 16 KiB. At 500 messages a day of 2
 KiB on average, which is well above today's traffic, that is about 1 MB a day, or 0.4 GB a year,
 plus the Executions those messages keep. `iris doctor` and `GET /v1/status` report the database
-size, so growth is visible. Archiving old mail needs its own decision, about what the console and
+size to the owner, so growth is visible. Archiving old mail needs its own decision, about what the console and
 `receipts` may then still show, and gets an ADR when the size calls for it.
 
 **6. Disk pressure.** A write that fails because the disk is full fails like any storage error: the
