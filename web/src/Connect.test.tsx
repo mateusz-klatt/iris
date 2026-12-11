@@ -171,7 +171,7 @@ it("sends mail to people only with its own tick, and only beside sending", async
   expect(decisions.map((d) => d.body)).toEqual([{ request, allow_send: true, allow_people: true }]);
 });
 
-const unticked = "What you leave unticked, Claude won’t be able to do. It may then keep asking you to connect again.";
+const unticked = "If you leave a box unticked, the assistant may keep asking you to connect again.";
 
 it("warns about a box left empty until every box the assistant asks for is ticked", async () => {
   const user = userEvent.setup();
@@ -181,15 +181,18 @@ it("warns about a box left empty until every box the assistant asks for is ticke
   const send = await screen.findByRole("checkbox", { name: "Send messages as you where you can send" });
   const people = screen.getByRole("checkbox", { name: "Also send messages to people, not only to agents" });
   const notice = screen.getByRole("status");
+  const approve = screen.getByRole("button", { name: "Approve" });
   expect(notice).toHaveTextContent(unticked);
+  expect(approve).toHaveAccessibleDescription(unticked);
   // The notice is the last thing before the decision.
-  expect(notice.nextElementSibling).toContainElement(screen.getByRole("button", { name: "Approve" }));
+  expect(notice.nextElementSibling).toContainElement(approve);
   await user.click(send);
   // Sending is ticked, but writing to people is not.
   expect(people).not.toBeChecked();
   expect(notice).toHaveTextContent(unticked);
   await user.click(people);
   expect(notice).toBeEmptyDOMElement();
+  expect(approve).not.toHaveAttribute("aria-describedby");
   // Sending carries the other box with it.
   await user.click(send);
   expect(notice).toHaveTextContent(unticked);
@@ -218,7 +221,7 @@ it("says that a connection that does not ask to stay may ask again soon, under w
   consentHandlers();
   server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, scopes: ["iris.read"] })));
   render(<App connect={() => () => {}} />);
-  const notice = await screen.findByText("Claude did not ask to stay connected, so it may ask you again in 15 minutes.");
+  const notice = await screen.findByText("The assistant did not ask to stay connected, so it may ask you again in 15 minutes.");
   expect(notice).toBeVisible();
   expect(notice.previousElementSibling).toHaveTextContent("Read the fleet, threads and messages you can see");
 });

@@ -147,7 +147,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         <p className="iris-connect-who">{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
-        {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived", { client: loaded.consent.client_name })}</p>}
+        {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived")}</p>}
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
         {loaded.consent.scopes.includes("iris.send") ? <>
           <label className="iris-connect-send">
@@ -170,9 +170,9 @@ export default function Connect({ request, session, onDone }: { request: string;
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
         {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}
         {/* Always present, so that a screen reader hears its text come back when a box is unticked. */}
-        <p role="status">{unticked(loaded.consent.scopes) ? t("connect.unticked", { client: loaded.consent.client_name }) : ""}</p>
+        <p id="iris-connect-unticked" role="status">{unticked(loaded.consent.scopes) ? t("connect.unticked") : ""}</p>
         <div className="iris-connect-actions">
-          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
+          <button type="button" className="primary-button" aria-describedby={unticked(loaded.consent.scopes) ? "iris-connect-unticked" : undefined} disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
           <button type="button" disabled={deciding} onClick={() => void decide(false, loaded.consent.redirect_uri)}>{t("connect.deny")}</button>
         </div>
       </> : null}
