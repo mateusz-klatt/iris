@@ -1734,29 +1734,37 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     setMarkingRead(true);
     setFormError("");
-    try {
-      let read = 0;
-      if (shared && highWater !== "") {
+    // The two reads are independent: one that fails does not keep the other from being marked.
+    let read = 0;
+    let failed = false;
+    if (shared && highWater !== "") {
+      try {
         read += await readThread(currentOpening.id, repositoryId, highWater);
         setReadReloadKey(null);
         setAcknowledgedRead({ key, highWater });
+      } catch (error: unknown) {
+        if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+          setReadReloadKey(key);
+        } else {
+          failed = true;
+        }
       }
-      if (unreadNamed.length > 0) {
-        read += await readToYou(currentOpening.id, repositoryId, unreadNamed);
-      }
-      if (read > 0) {
-        setThreadRevision((value) => value + 1);
-        postReadRefresh.current?.();
-      }
-    } catch (error: unknown) {
-      if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
-        setReadReloadKey(key);
-        return;
-      }
-      setFormError(t("operator.loadError"));
-    } finally {
-      setMarkingRead(false);
     }
+    if (unreadNamed.length > 0) {
+      try {
+        read += await readToYou(currentOpening.id, repositoryId, unreadNamed);
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) {
+      setFormError(t("operator.loadError"));
+    }
+    if (read > 0) {
+      setThreadRevision((value) => value + 1);
+      postReadRefresh.current?.();
+    }
+    setMarkingRead(false);
   };
   const copyMessageLink = async (target: MessageTarget) => {
     const url = new URL(window.location.pathname, window.location.origin);

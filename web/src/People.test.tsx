@@ -665,6 +665,17 @@ describe("marking mail to you read", () => {
     expect(hub.acknowledged).toBe(1);
   });
 
+  it("marks mail to you though the shared mail cannot be acknowledged, and refreshes", async () => {
+    hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
+    server.use(http.post("*/v1/ui/threads/:id/read/:message", () => HttpResponse.json({}, { status: 500 })));
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(hub.marked).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText("To you: 1 unread")).toBeNull());
+  });
+
   it("marks both kinds with the one button", async () => {
     hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
     const user = userEvent.setup();
