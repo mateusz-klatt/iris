@@ -51,7 +51,7 @@ const (
 	ConnectorSecretPost  = "client_secret_post"
 
 	maxConnectorName = 128
-	// Gemini is reported to send about 1,400 bytes of state.
+	// Gemini was seen to send 1,079 characters of state, and is reported to send 1,400.
 	maxConnectorState = 4096
 	maxRedirectURI    = 2048
 	// Matches the console's connect hash limit. A signed request is encoded without HTML

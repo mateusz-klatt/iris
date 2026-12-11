@@ -31,8 +31,7 @@ mail and the Fleet the person sees in the console, and nothing else.
    The hub accepts a client's secret only the way it was registered. The default is HTTP Basic;
    `--auth-method client_secret_post` is for an assistant that sends it in the form body. If the
    way doesn't match, connecting fails with `invalid_client`. A client cannot be edited, so remove
-   it and add it again. Claude and Gemini are publicly reported to use the form body; neither
-   vendor documents it.
+   it and add it again. Claude was seen to use the form body. Gemini is only publicly reported to.
 
 ## In claude.ai
 
@@ -48,10 +47,11 @@ one connector per server URL in an organization.
 
 ## In ChatGPT
 
-1. Plugins, Add, Add custom MCP server (developer mode, where the plan requires it).
+1. Plugins, Add, Add custom MCP server.
 2. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
 3. Register the callback URL ChatGPT shows with `iris connector client add`, then paste the client
-   ID and secret. Change the token authentication method from `none` to `client_secret_basic`.
+   ID and secret. Then set the token authentication method to `client_secret_basic`: the form can
+   choose another one by itself.
 4. Connect and approve in the Iris console as above. The host should be the one in the callback
    ChatGPT showed.
 
@@ -59,13 +59,9 @@ one connector per server URL in an organization.
 
 1. In the Gemini web app, open Settings, Connectors, and add a custom MCP server.
 2. Server URL: `https://iris.klatt.ie/mcp`.
-3. Copy the redirect URI Gemini shows, register it with `iris connector client add`, and paste the
-   client ID and secret. If Gemini shows none, enter any client ID and secret and connect: the hub
-   stops on an error page, and the browser's address bar holds the `redirect_uri`, percent-encoded.
-   Register it only if it starts with
-   `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-`, the form publicly
-   reported for Gemini; other addresses on that host belong to other projects. Then enter the real
-   client ID and secret.
+3. Under Additional settings, Show more, choose Copy redirect URI. Register it with
+   `iris connector client add`, and paste the client ID and secret. Gemini clears both after a
+   failed attempt.
 4. Connect and approve in the Iris console as above. The host should be the one in that redirect
    URI.
 

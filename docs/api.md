@@ -1604,7 +1604,9 @@ PKCE value or state is `invalid_request`, another `response_type` is
 `unsupported_response_type`, a bad scope or `iris.send` is `invalid_scope`, another resource is
 `invalid_target`, and a storage failure is `server_error`. `state` is returned on every
 response, error or success, when the request carried a non-empty one; an empty `state` is treated
-as absent. A valid request is not stored. The hub encodes it as an opaque value, authenticated
+as absent. The hub keeps every `302` within 8,000 bytes, because Apache refuses a longer header:
+it refuses a request whose `state` and `redirect_uri` would not fit with `invalid_request`, and an
+error leaves out a `state` that would not. A valid request is not stored. The hub encodes it as an opaque value, authenticated
 with HMAC-SHA256 under a key of its own, that expires in five minutes and carries a random nonce.
 The value uses unpadded base64url with a limit of 32,768 characters.
 The answer is a `302` to `<public-url>/#/connect?request=<value>`. The value is in the fragment,

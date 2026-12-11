@@ -932,6 +932,50 @@ func TestConnectorAuthorizeRefusals(t *testing.T) {
 	}
 }
 
+// Every redirect fits the header a proxy passes on. Gemini's state was measured at 1079
+// characters, and the largest accepted one, 4096 bytes, reaches the consent page too.
+func TestConnectorAuthorizeRedirectsFitAProxyHeader(t *testing.T) {
+	h, _ := connectorSetup(t)
+	long := "https://assistant.example/cb?x=" + strings.Repeat("x", 2048-len("https://assistant.example/cb?x="))
+	consent, callback := connectorOrigin+"/#/connect?request=", connectorCallback+"?"
+	for name, tc := range map[string]struct {
+		redirect, state, prefix string
+		noType, keepsState      bool
+	}{
+		"Gemini's state":            {redirect: connectorCallback, state: strings.Repeat("s", 1079), prefix: consent},
+		"largest state":             {redirect: connectorCallback, state: strings.Repeat("s", 4096), prefix: consent},
+		"state too long":            {redirect: connectorCallback, state: strings.Repeat("s", 4097), prefix: callback, keepsState: true},
+		"too long together":         {redirect: long, state: strings.Repeat("s", 4096), prefix: long + "&", keepsState: true},
+		"state too long to return":  {redirect: connectorCallback, state: strings.Repeat("é", 2048), prefix: callback, noType: true},
+		"far too long to return":    {redirect: connectorCallback, state: strings.Repeat("s", 100_000), prefix: callback},
+		"too long together to keep": {redirect: long, state: strings.Repeat("é", 2048), prefix: long + "&"},
+	} {
+		client, _ := addConnectorClient(t, h, tc.redirect, "")
+		w := connectorCall(h, "GET", authorizeQuery(client.ID, func(q url.Values) {
+			q.Set("redirect_uri", tc.redirect)
+			q.Set("state", tc.state)
+			if tc.noType {
+				q.Del("response_type")
+			}
+		}), "", nil)
+		location := w.Header().Get("Location")
+		if w.Code != http.StatusFound || !strings.HasPrefix(location, tc.prefix) || len("Location: ")+len(location) > 8190 {
+			t.Fatalf("%s: %d, %d bytes", name, w.Code, len(location))
+		}
+		if tc.prefix == consent {
+			continue
+		}
+		parsed, err := url.Parse(location)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		q := parsed.Query()
+		if q.Get("error") != "invalid_request" || q.Get("iss") != connectorIssuer || q.Has("state") != tc.keepsState || (tc.keepsState && q.Get("state") != tc.state) {
+			t.Fatalf("%s: error %q, state kept %v", name, q.Get("error"), q.Has("state"))
+		}
+	}
+}
+
 func TestConnectorTokenRequestShape(t *testing.T) {
 	h, _ := connectorSetup(t)
 	client, secret := addConnectorClient(t, h, connectorCallback, "")
