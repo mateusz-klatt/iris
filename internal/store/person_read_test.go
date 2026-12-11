@@ -481,17 +481,22 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 	id := sent["message_id"].(string)
 	fault := installFaultDriver(t, s, file)
 	before := databaseState(t, s)
-	for name, op := range map[string]func(*transaction) (map[string]any, error){
-		"threads":  func(tx *transaction) (map[string]any, error) { return tx.threads(Request{}) },
-		"to you":   func(tx *transaction) (map[string]any, error) { return tx.threads(Request{ToYou: true}) },
-		"thread":   func(tx *transaction) (map[string]any, error) { return tx.thread(Request{Key: id}) },
-		"search":   func(tx *transaction) (map[string]any, error) { return tx.consoleMessageSearch(Request{Q: "needle"}) },
-		"receipts": func(tx *transaction) (map[string]any, error) { return tx.consoleReceipts(Request{Key: id}) },
-		"overview": func(tx *transaction) (map[string]any, error) { return tx.overview() },
-		"read": func(tx *transaction) (map[string]any, error) {
+	// Marking read comes last: it leaves the others no unread mail to look for.
+	for _, tc := range []struct {
+		name string
+		op   func(*transaction) (map[string]any, error)
+	}{
+		{"threads", func(tx *transaction) (map[string]any, error) { return tx.threads(Request{}) }},
+		{"to you", func(tx *transaction) (map[string]any, error) { return tx.threads(Request{ToYou: true}) }},
+		{"thread", func(tx *transaction) (map[string]any, error) { return tx.thread(Request{Key: id}) }},
+		{"search", func(tx *transaction) (map[string]any, error) { return tx.consoleMessageSearch(Request{Q: "needle"}) }},
+		{"receipts", func(tx *transaction) (map[string]any, error) { return tx.consoleReceipts(Request{Key: id}) }},
+		{"overview", func(tx *transaction) (map[string]any, error) { return tx.overview() }},
+		{"read", func(tx *transaction) (map[string]any, error) {
 			return tx.readToYou(Request{Key: id, LastMessageID: id})
-		},
+		}},
 	} {
+		name, op := tc.name, tc.op
 		t.Run(name, func(t *testing.T) {
 			invoke := func() error {
 				return s.transact(t.Context(), func(tx *transaction) error {
@@ -512,5 +517,32 @@ func TestPersonalMailStorageFailuresSurface(t *testing.T) {
 				before = databaseState(t, s)
 			}
 		})
+	}
+}
+
+func TestTheOverviewFailsWhenItCannotFindTheNewestPersonalMail(t *testing.T) {
+	s, _, file := testStore(t)
+	_, out := session(t, s, 1)
+	olga := createTestConsoleAccount(t, s, "Olga", "operator")
+	mustNamedSend(t, s, olga, Request{RepositoryID: out["repository_id"].(string), Key: "k", People: []string{olga.ID}, Body: "unread"})
+	fault := installFaultDriver(t, s, file)
+	overview := func() error {
+		return s.transact(t.Context(), func(tx *transaction) error {
+			tx.console = &olga
+			_, err := tx.overview()
+			return err
+		})
+	}
+	if err := overview(); err != nil {
+		t.Fatal(err)
+	}
+	// The unread count succeeds, and the very next query is the one that fails.
+	step := slices.Index(fault.trace, newestToYouSQL)
+	if step < 1 || !slices.Contains(fault.trace[:step], unreadToYouSQL) {
+		t.Fatal("the overview does not count and then find the newest", step)
+	}
+	fault.at, fault.count = step+1, 0
+	if err := overview(); !errors.Is(err, errStorageFault) {
+		t.Fatal("the overview hid the failure:", err)
 	}
 }
