@@ -382,6 +382,22 @@ func TestToolErrorHidesNothingButWrapsPlainErrors(t *testing.T) {
 	}
 }
 
+// A tool error leaves through the same redaction step as the CLI's, in its text and in its
+// structured copy.
+func TestToolErrorHidesURLCredentials(t *testing.T) {
+	source := &hubclient.Error{Code: "unavailable", Message: "upstream=https://user:s3cret@proxy.example/ refused",
+		Details: map[string]any{"via": "https://user:s3cret@proxy.example/"}}
+	res := toolError(source, false)
+	text := res.Content[0].(*mcp.TextContent).Text
+	e := res.StructuredContent.(map[string]any)["error"].(*hubclient.Error)
+	if strings.Contains(text, "s3cret") || e.Message != "upstream=https://proxy.example/ refused" || e.Details.(map[string]any)["via"] != "https://proxy.example/" {
+		t.Fatal(text, e)
+	}
+	if source.Message != "upstream=https://user:s3cret@proxy.example/ refused" {
+		t.Fatal("redaction changed the caller's error")
+	}
+}
+
 // Only handled may go without an attempt; a plain ack without one is told what is missing.
 func TestAPlainAckWithoutAnAttemptIsRefused(t *testing.T) {
 	f := &fakeHub{}

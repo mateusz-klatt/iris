@@ -126,6 +126,19 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 	if dialed.Error == nil || dialed.Error.Code != "unreachable" || dialed.Error.Message != "hub unreachable, or its answer was not valid HTTP" {
 		t.Fatalf("%+v", dialed.Error)
 	}
+	// A URL behind a field prefix, or with an apostrophe in its userinfo, which Go accepts,
+	// loses its userinfo as well. Text without a URL authority is kept as it is.
+	for in, want := range map[string]string{
+		"upstream=https://user:s3cret@proxy.example/x refused": "upstream=https://proxy.example/x refused",
+		"see 'https://us'er:s3cret@hub.example:8443/'":         "see 'https://hub.example:8443/'",
+		`proxy="http://user:p@ss@hub.example"`:                 `proxy="http://hub.example"`,
+		"at https://hub.example/a@b and mail me@example.com":   "at https://hub.example/a@b and mail me@example.com",
+		"ends with ://user:s3cret@host":                        "ends with ://host",
+	} {
+		if got := Sanitize(in); got != want {
+			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
+		}
+	}
 	if Sanitize(".") != "." {
 		t.Fatal(Sanitize("."))
 	}

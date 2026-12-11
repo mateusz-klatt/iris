@@ -97,11 +97,50 @@ func RedactURL(hub string) string {
 	return hub
 }
 
-// Sanitize removes userinfo from URL tokens in a diagnostic. Status, doctor and
-// setup run rendered response and transport text through it. A token that is not
-// a URL, or a URL with no userinfo, is kept, including a dial error that merely
-// contains "@" or "://".
+// Sanitize removes userinfo from URLs in a diagnostic. It is the one redaction step every
+// diagnostic leaves Iris through: the CLI's error line, status, doctor, setup and MCP tool
+// errors. A token that is not a URL, or a URL with no userinfo, is kept, including a dial error
+// that merely contains "@" or "://".
+//
+// It works in two passes. The first removes the userinfo of every authority that follows "://"
+// anywhere, whatever precedes it (a field prefix such as "upstream=") and whatever it contains
+// (an apostrophe, which Go accepts in userinfo). The second parses each token that stands alone
+// and hides an opaque URL that carries "@", which has no authority to cut.
 func Sanitize(message string) string {
+	return sanitizeTokens(stripAuthorityUserinfo(message))
+}
+
+// stripAuthorityUserinfo removes everything up to and including the last "@" of each
+// authority after "://". An authority ends at "/", "?" or "#", or at a byte that a URL never
+// holds unescaped, such as a space or a quotation mark. The scan moves forward only, so it is
+// linear in the message.
+func stripAuthorityUserinfo(message string) string {
+	var b strings.Builder
+	rest := message
+	for {
+		i := strings.Index(rest, "://")
+		if i < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		start := i + len("://")
+		b.WriteString(rest[:start])
+		rest = rest[start:]
+		end := strings.IndexFunc(rest, endsAuthority)
+		if end < 0 {
+			end = len(rest)
+		}
+		if at := strings.LastIndexByte(rest[:end], '@'); at >= 0 {
+			rest = rest[at+1:]
+		}
+	}
+}
+
+func endsAuthority(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("/?#\"<>`{}|\\^", r)
+}
+
+func sanitizeTokens(message string) string {
 	var b strings.Builder
 	start := 0
 	for i, r := range message {
@@ -124,27 +163,16 @@ func isURLSeparator(r rune) bool {
 	return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '<' || r == '>'
 }
 
+// sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose
+// userinfo has no authority to be cut from. The authority pass has already removed every
+// other userinfo.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
-	if core == "" {
-		return token
-	}
 	u, err := url.Parse(core)
-	if err != nil || !carriesUserinfo(u) {
+	if err != nil || !strings.Contains(u.Opaque, "@") {
 		return token
 	}
-	if u.Host == "" || u.Opaque != "" {
-		return prefix + unparsedHubURL + suffix
-	}
-	u.User = nil
-	return prefix + u.String() + suffix
-}
-
-func carriesUserinfo(u *url.URL) bool {
-	if u.User != nil {
-		return true
-	}
-	return u.Opaque != "" && strings.Contains(u.Opaque, "@")
+	return prefix + unparsedHubURL + suffix
 }
 
 // trimURLDecor splits brackets and punctuation around a URL from it. It moves
