@@ -32,6 +32,38 @@
   margin-top: 0.75rem;
 }
 
+.iris-connect .iris-connect-who {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.iris-connect-repositories {
+  margin-top: 0.75rem;
+}
+
+.iris-connect .iris-connect-repositories h2 {
+  display: inline;
+  font: inherit;
+  font-weight: 650;
+}
+
+.iris-connect-repositories summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+.iris-connect-repositories ul {
+  max-height: 14rem;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.iris-connect-repositories small {
+  display: block;
+  color: var(--muted);
+}
+
 .iris-connect-actions {
   display: flex;
   flex-wrap: wrap;

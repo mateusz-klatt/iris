@@ -5,6 +5,7 @@ import { ApiError, getOverview, type Repository } from "./api";
 import { decideConnectorRequest, getConnectorRequest, type AccountSession, type ConnectorConsent } from "./accountApi";
 import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
+import { recordName } from "./recordName";
 import "./account.css";
 
 const scopeKeys: Record<string, string> = {
@@ -30,6 +31,38 @@ function callbackHost(redirectURI: string): string {
   } catch {
     return redirectURI;
   }
+}
+
+/** A list longer than this starts closed, so Approve and Deny stay near. */
+const openListLimit = 5;
+
+/** Where a repository is, to tell it from others with its name. Hosts report it, so it proves nothing. */
+function repositoryPlace(repository: Repository): string {
+  for (const prefix of ["remote:", "local:"]) {
+    const alias = repository.aliases.find((item) => item.startsWith(prefix));
+    if (alias !== undefined) return alias.slice(prefix.length);
+  }
+  return "";
+}
+
+/** A counted list that a person can open. `all` is every repository on the page, to find repeated names. */
+function RepositoryList({ title, repositories, all }: { title: string; repositories: Repository[]; all: Repository[] }) {
+  const { t } = useTranslation();
+  const heading = <h2>{title} ({repositories.length})</h2>;
+  if (repositories.length === 0) return <div className="iris-connect-repositories">{heading}</div>;
+  return <details className="iris-connect-repositories" open={repositories.length <= openListLimit}>
+    <summary>{heading}</summary>
+    {/* The list scrolls within the page, so the keyboard must be able to reach it. */}
+    <ul tabIndex={0} aria-label={title}>{repositories.map((repository) => {
+      const name = recordName(repository, t);
+      const repeated = all.filter((other) => recordName(other, t) === name).length > 1;
+      // Both are untrusted text: bdi keeps their writing direction from reordering what is around them.
+      return <li key={repository.id}>
+        <bdi>{name}</bdi>
+        {repeated ? <small><code>{repository.id.slice(0, 11)}</code> <bdi>{repositoryPlace(repository)}</bdi></small> : null}
+      </li>;
+    })}</ul>
+  </details>;
 }
 
 /**
@@ -102,20 +135,20 @@ export default function Connect({ request, session, onDone }: { request: string;
         </div>
       </> : null}
       {loaded.kind === "ready" ? <>
-        <p>{t("connect.request", { client: loaded.consent.client_name, account })}</p>
-        <p>{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
+        <p className="iris-connect-who">{t("connect.request", { client: loaded.consent.client_name, account })}</p>
+        <p className="iris-connect-who">{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         {/* Sending acts in the person's name, so it is their separate, unticked choice. */}
-        {loaded.consent.scopes.includes("iris.send") ? <label className="iris-connect-send">
-          <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
-        </label> : null}
-        <h2>{t("connect.repositoriesTitle")}</h2>
-        {loaded.repositories.length === 0
-          ? <p>{t("connect.noRepositories")}</p>
-          : <ul>{loaded.repositories.map((repository) => <li key={repository.id}>
-            {repository.name}{repository.console_access !== undefined ? ` · ${t(`access.${repository.console_access}`)}` : ""}
-          </li>)}</ul>}
+        {loaded.consent.scopes.includes("iris.send") ? <>
+          <label className="iris-connect-send">
+            <input type="checkbox" checked={allowSend} disabled={deciding} onChange={(event) => setAllowSend(event.target.checked)} /> {t("connect.scopeSend")}
+          </label>
+          <RepositoryList title={t("connect.sendRepositoriesTitle")} repositories={loaded.repositories.filter((repository) => repository.console_access === "rw")} all={loaded.repositories} />
+        </> : null}
+        {/* What the assistant gets. The account's own rw would look like leave to send. */}
+        <RepositoryList title={t("connect.repositoriesTitle")} repositories={loaded.repositories} all={loaded.repositories} />
+        {loaded.repositories.length === 0 ? <p>{t("connect.noRepositories")}</p> : null}
         <p>{t("connect.limit")}</p>
         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
         {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}

@@ -69,7 +69,14 @@ test("a person approves a connector and the browser goes back to the assistant",
   const card = page.getByRole("region", { name: "Connect an assistant" });
   await expect(card).toBeVisible();
   await expect(card.getByText("Claude asks to use Iris as A person (person).")).toBeVisible();
-  await expect(card.getByText("iris · Read (ro)")).toBeVisible();
+  const repository = card.getByText("iris", { exact: true });
+  await expect(repository).toBeVisible();
+  // The keyboard closes and opens the list.
+  const toggle = card.locator("summary", { hasText: "Repositories it can read (1)" });
+  await toggle.press("Enter");
+  await expect(repository).toBeHidden();
+  await toggle.press("Enter");
+  await expect(repository).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   const approve = card.getByRole("button", { name: "Approve" });
   await expect(approve).toBeInViewport();
