@@ -174,9 +174,9 @@ const threadPeopleSQL = `SELECT m.thread_id,a.id,a.username,a.display_name
 
 // threadToYouSQL counts the reader's own deliveries in each thread. Like a read mark, it takes
 // the repository view as the message's own repository, so what it counts is what marking reads.
-const threadToYouSQL = `SELECT m.thread_id,COUNT(*),SUM(pd.read_ms IS NULL)
- FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
- WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3) GROUP BY m.thread_id`
+const threadToYouSQL = `SELECT pd.thread_id,COUNT(*),SUM(pd.read_ms IS NULL)
+ FROM PersonDelivery pd CROSS JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=?1 AND pd.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3) GROUP BY pd.thread_id`
 
 // threadsToYouSQL keeps the threads that hold mail to account ? in repository view ?, the same
 // deliveries that threadToYouSQL counts.
@@ -188,11 +188,12 @@ const threadsToYouSQL = ` AND m.thread_id IN (SELECT m.thread_id
 // unread say when there are more.
 const threadToYouMessages = 32
 
-// threadToYouMessagesSQL is the newest of those deliveries in one thread. CROSS JOIN makes it
-// walk the thread from its newest message and stop at the limit, with nothing to sort.
-const threadToYouMessagesSQL = `SELECT m.id,pd.read_ms
- FROM Message m CROSS JOIN PersonDelivery pd ON pd.message_id=m.id AND pd.account_id=?1 JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
- WHERE m.thread_id=?2 AND (?3='' OR m.repository_id=?3) ORDER BY m.created_ms DESC,m.rowid DESC LIMIT ?4`
+// threadToYouMessagesSQL is the last stored of those deliveries in one thread: the clock can
+// step back. CROSS JOIN makes it walk the reader's own from the newest and stop at the limit,
+// however long the thread is.
+const threadToYouMessagesSQL = `SELECT pd.message_id,pd.read_ms
+ FROM PersonDelivery pd CROSS JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=?1 AND pd.thread_id=?2 AND (?3='' OR m.repository_id=?3) ORDER BY pd.rowid DESC LIMIT ?4`
 
 // threadToYouList names the newest messages of one thread that are to the reader.
 func (t *transaction) threadToYouList(thread, repo string) ([]map[string]any, error) {
@@ -292,9 +293,11 @@ func (t *transaction) overviewToYou(out map[string]any) error {
 	return nil
 }
 
-const readToYouSQL = `UPDATE PersonDelivery SET read_ms=?1 WHERE account_id=?2 AND read_ms IS NULL AND message_id IN
- (SELECT m.id FROM json_each(?3) shown JOIN Message m ON m.id=shown.value JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
- WHERE m.thread_id=?4 AND (?5='' OR m.repository_id=?5))`
+// readToYouSQL finds the caller's own unread deliveries first, and looks at the message only for
+// those, so someone else's message costs what a missing one does.
+const readToYouSQL = `UPDATE PersonDelivery AS pd SET read_ms=?1
+ WHERE pd.account_id=?2 AND pd.read_ms IS NULL AND pd.message_id IN (SELECT value FROM json_each(?3)) AND pd.thread_id=?4
+ AND EXISTS(SELECT 1 FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + ` WHERE m.id=pd.message_id AND (?5='' OR m.repository_id=?5))`
 
 // readToYouMessages bounds the messages one action marks read.
 const readToYouMessages = 100
