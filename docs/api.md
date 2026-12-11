@@ -1763,7 +1763,8 @@ an optional `resource` and an optional narrower `scope`. Without `resource` the 
 bound to the grant's resource, and an empty one is `invalid_target`. Without `redirect_uri` the code stays bound to the
 redirect URI it was issued for (OAuth 2.1). A sent `redirect_uri` must match that URI byte for
 byte (`invalid_grant`), and an empty one is `invalid_request`. A missing parameter is `invalid_request` and another grant type is
-`unsupported_grant_type`. Store refusals keep their codes (`invalid_grant`, `invalid_target`,
+`unsupported_grant_type`. Redeeming a code also revokes the account's earlier grants for that client
+(ADR 045). Store refusals keep their codes (`invalid_grant`, `invalid_target`,
 `invalid_scope`) with status 400, and a storage failure is `500 server_error`. Success returns
 `{"access_token":"...","token_type":"Bearer","expires_in":900,"refresh_token":"...","scope":"..."}`.
 `refresh_token` is present only for a grant with `offline_access`. The stored resource, and any

@@ -937,6 +937,12 @@ func (s *Store) ExchangeConnectorCode(ctx context.Context, configuredResource st
 		if _, err = t.execQuiet("UPDATE ConnectorCode SET used_ms=? WHERE digest=?", now, digest); err != nil {
 			return ConnectorTokens{}, err
 		}
+		// The person approved this client anew, perhaps to allow it less, so this grant replaces the
+		// earlier ones. That waits until here: an approval the client never redeems leaves the
+		// connection it has. A newer approval is not this one's to end.
+		if err = t.revokeConnectorGrants(`account_id=?1 AND client_id=?2 AND rowid<(SELECT rowid FROM ConnectorGrant WHERE id=?3)`, c.account, auth.ID, c.grant); err != nil {
+			return ConnectorTokens{}, err
+		}
 		return t.issueConnectorTokens(c.grant, c.resource, c.scopes, c.scopes, now, now+ConnectorRefreshLifetime.Milliseconds())
 	})
 }

@@ -40,7 +40,11 @@ mail and the Fleet the person sees in the console, and nothing else.
 3. For authentication, choose your own OAuth client and paste the client ID and secret. These
    cannot be changed afterwards: remove the connector and add it again.
 4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
-   the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it reaches, then choose Approve or Deny.
+   the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it can read, then choose Approve or Deny.
+   The list is as of now: the hub checks your access on each call, so the assistant's access changes
+   when yours does. A list of more than five repositories starts closed: select its title to open
+   it. Each repository shows a short ID from the hub. Those with the same name also show where a
+   host reported them to be.
 
 The callback claude.ai uses today is `https://claude.ai/api/mcp/auth_callback`. claude.ai allows
 one connector per server URL in an organization.
@@ -92,7 +96,8 @@ By default an assistant only reads. To let it write to agents in your name:
 
 1. Run the hub with `--connector-send` beside `--connectors`.
 2. Connect the assistant again. The consent page shows **Send messages as you where you can send**
-   as its own box. Tick it, then approve. If you leave it unticked, the assistant only reads.
+   as its own box, and below it the repositories where you have `rw`, which sending would cover.
+   Tick it, then approve. If you leave it unticked, the assistant only reads.
 
 The assistant then has a `send` tool. It takes a repository ID, up to 10 agent IDs, a subject, a
 body and, for a reply, a message ID. You need `rw` on the repository and on each recipient's. It
