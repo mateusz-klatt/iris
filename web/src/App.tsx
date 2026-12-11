@@ -1735,27 +1735,31 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setMarkingRead(true);
     setFormError("");
     // The two reads are independent: one that fails does not keep the other from being marked.
+    // Both start now, under this session, so that neither can go out under the next one.
+    const sharedRead = shared && highWater !== "" ? readThread(currentOpening.id, repositoryId, highWater) : null;
+    const namedRead = unreadNamed.length > 0 ? readToYou(currentOpening.id, repositoryId, unreadNamed) : Promise.resolve(0);
+    const [sharedResult, namedResult] = await Promise.allSettled([sharedRead ?? Promise.resolve(0), namedRead]);
+    // A session that ended meanwhile owns nothing here any more: no refresh, no message.
+    if ([sharedResult, namedResult].some((result) => result.status === "rejected" && isAbort(result.reason))) {
+      return;
+    }
     let read = 0;
     let failed = false;
-    if (shared && highWater !== "") {
-      try {
-        read += await readThread(currentOpening.id, repositoryId, highWater);
+    if (sharedRead !== null) {
+      if (sharedResult.status === "fulfilled") {
+        read += sharedResult.value;
         setReadReloadKey(null);
         setAcknowledgedRead({ key, highWater });
-      } catch (error: unknown) {
-        if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
-          setReadReloadKey(key);
-        } else {
-          failed = true;
-        }
-      }
-    }
-    if (unreadNamed.length > 0) {
-      try {
-        read += await readToYou(currentOpening.id, repositoryId, unreadNamed);
-      } catch {
+      } else if (sharedResult.reason instanceof ApiError && (sharedResult.reason.status === 400 || sharedResult.reason.status === 404)) {
+        setReadReloadKey(key);
+      } else {
         failed = true;
       }
+    }
+    if (namedResult.status === "fulfilled") {
+      read += namedResult.value;
+    } else {
+      failed = true;
     }
     if (failed) {
       setFormError(t("operator.loadError"));

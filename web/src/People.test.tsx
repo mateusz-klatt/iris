@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
+import { setConsoleCsrf } from "./api";
 import type { Overview, Person, ThreadDetail, ThreadMessage, ThreadSummary, WatchFrame } from "./api";
 import * as sounds from "./notificationSound";
 import { soundPreferenceKey } from "./notificationSound";
@@ -366,6 +367,7 @@ describe("replying to people", () => {
     const shown = hub.shown;
     act(() => onFrame({ cursor: 2, kind: "changed" }));
     await waitFor(() => expect(hub.shown).toBeGreaterThan(shown));
+    await waitFor(() => expect(thread.getByText("other")).toBeVisible());
     // The review shows where the retry goes: where the first attempt went, not where it would now.
     const review = within(thread.getByRole("region", { name: "Check before sending" }));
     expect(review.getByText("Send from repository").nextElementSibling).toHaveTextContent("iris");
@@ -674,6 +676,39 @@ describe("marking mail to you read", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
     expect(hub.marked).toHaveLength(1);
     await waitFor(() => expect(screen.queryByText("To you: 1 unread")).toBeNull());
+  });
+
+  it("sends both reads under the session that asked, and drops them when it ends", async () => {
+    hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
+    let finish: () => void = () => {};
+    const sessions: (string | null)[] = [];
+    server.use(
+      http.post("*/v1/ui/threads/:id/read/:message", async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        return HttpResponse.json({ read: 1 });
+      }),
+      http.post("*/v1/ui/threads/:id/read-to-you", ({ request }) => {
+        sessions.push(request.headers.get("X-Iris-CSRF"));
+        return HttpResponse.json({ read: 1 });
+      }),
+    );
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    // The person signs out, and someone else signs in on the same tab.
+    act(() => window.dispatchEvent(new Event("iris:unauthorized")));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+    setConsoleCsrf("another-person-csrf");
+    const shown = hub.shown;
+    await act(async () => {
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(sessions).toEqual([operatorSession.csrf]);
+    expect(hub.shown).toBe(shown);
+    expect(screen.queryByRole("alert")).toBeNull();
+    setConsoleCsrf("");
   });
 
   it("marks both kinds with the one button", async () => {
