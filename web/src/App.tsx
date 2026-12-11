@@ -1691,22 +1691,27 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const currentThread = thread!;
     const key = openingKey(currentOpening);
     const highWater = currentThread.high_water_message_id ?? "";
-    if (highWater === "") {
+    // Shared mail is acknowledged up to a watermark. Mail to the reader is marked by the messages
+    // shown, so it needs none.
+    const shared = unreadCount > 0 && !alreadyAcknowledged;
+    if (shared && highWater === "") {
       setReadReloadKey(key);
-      return;
+      if (unreadNamed.length === 0) {
+        return;
+      }
     }
     setMarkingRead(true);
     setFormError("");
     try {
       let read = 0;
-      if (unreadCount > 0) {
+      if (shared && highWater !== "") {
         read += await readThread(currentOpening.id, repositoryId, highWater);
+        setReadReloadKey(null);
+        setAcknowledgedRead({ key, highWater });
       }
       if (unreadNamed.length > 0) {
         read += await readToYou(currentOpening.id, repositoryId, unreadNamed);
       }
-      setReadReloadKey(null);
-      setAcknowledgedRead({ key, highWater });
       if (read > 0) {
         setThreadRevision((value) => value + 1);
         postReadRefresh.current?.();
@@ -1738,7 +1743,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     && acknowledgedRead?.key === openingKey(openedThread)
     && acknowledgedRead.highWater === threadHighWater
     && threadHighWater !== "";
-  const showMarkAsRead = openedThread?.restored === true && (unreadCount > 0 || unreadNamed.length > 0) && !alreadyAcknowledged;
+  const showMarkAsRead = openedThread?.restored === true && ((unreadCount > 0 && !alreadyAcknowledged) || unreadNamed.length > 0);
   const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(toYou ? "people.mail" : mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
@@ -1969,7 +1974,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           <div className="thread-reader-actions">
                             {showMarkAsRead ? (
                               <>
-                                {unreadCount > 0 ? <span className="thread-unread-state">{t("operator.unread", { count: unreadCount })}</span> : null}
+                                {unreadCount > 0 && !alreadyAcknowledged ? <span className="thread-unread-state">{t("operator.unread", { count: unreadCount })}</span> : null}
                                 {unreadNamed.length > 0 ? <span className="thread-unread-state">{t("people.toYou")}: {t("operator.unread", { count: unreadNamed.length })}</span> : null}
                                 <button type="button" className="back-link" disabled={markingRead} onClick={() => void markThreadRead()}>
                                   {t(markingRead ? "operator.markingRead" : "operator.markAsRead")}

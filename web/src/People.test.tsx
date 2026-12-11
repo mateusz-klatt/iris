@@ -69,8 +69,13 @@ beforeEach(() => {
     }),
     http.post("*/v1/ui/threads/:id/read-to-you", async ({ params, request }) => {
       hub.marked.push({ thread: String(params.id), body: await request.json() });
+      if (hub.refuseMark) {
+        return HttpResponse.json({}, { status: 500 });
+      }
+      const ids = (hub.marked.at(-1)!.body as { message_ids: string[] }).message_ids;
+      hub.thread = { ...hub.thread, messages: hub.thread.messages.map((item) => ids.includes(item.id) ? { ...item, to_you: { read_at: "2026-12-11T12:00:00Z" } } : item) };
       hub.overview = { ...hub.overview, unread_to_you: 0 };
-      return HttpResponse.json({ read: 1 }, { status: hub.refuseMark ? 500 : 200 });
+      return HttpResponse.json({ read: ids.length });
     }),
     ...["mail", "messages"].map((route) => http.post(`*/v1/ui/${route}`, async ({ request }) => {
       hub.sent.push({ route, body: await request.json() as Record<string, unknown> });
@@ -519,6 +524,32 @@ describe("marking mail to you read", () => {
     await waitFor(() => expect(hub.marked).toEqual([{ thread: "ms_root", body: { repository_id: "", message_ids: ["ms_root"] } }]));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull());
     expect(hub.acknowledged).toBe(0);
+  });
+
+  it("offers it by the mail to you still unread, whatever the shared watermark says", async () => {
+    hub.thread = { id: "ms_root", messages: [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })] };
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(hub.marked).toEqual([{ thread: "ms_root", body: { repository_id: "", message_ids: ["ms_root"] } }]));
+    // The shared mail cannot be acknowledged without a watermark.
+    expect(screen.getByRole("alert")).toHaveTextContent("Reload the console to mark this thread read.");
+    expect(hub.acknowledged).toBe(0);
+  });
+
+  it("keeps offering it while mail to you is unread after the shared mail was acknowledged", async () => {
+    hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
+    hub.refuseMark = true;
+    const user = userEvent.setup();
+    open("#/messages/thread/ms_root");
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+    expect(hub.acknowledged).toBe(1);
+    expect(screen.queryByText("1 unread")).toBeNull();
+    hub.refuseMark = false;
+    await user.click(screen.getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(hub.marked).toHaveLength(2));
+    expect(hub.acknowledged).toBe(1);
   });
 
   it("marks both kinds with the one button", async () => {
