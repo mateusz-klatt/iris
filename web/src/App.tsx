@@ -652,10 +652,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
   // An address for mail to you on a hub without it opens the ordinary mailbox.
   useEffect(() => {
-    if (overview !== null && !hubNamesPeople) {
+    if (toYou && overview !== null && !hubNamesPeople) {
       setToYou(false);
     }
-  }, [hubNamesPeople, overview]);
+  }, [hubNamesPeople, overview, toYou]);
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
