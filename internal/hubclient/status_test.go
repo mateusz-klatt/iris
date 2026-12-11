@@ -140,6 +140,8 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"https:u:s3cret=x@hub.example":                         unparsedHubURL,
 		"a=b=https:u:s3cret@hub.example":                       "a=b=" + unparsedHubURL,
 		"outer=upstream=https:u:s3cret@hub.example=1":          "outer=upstream=" + unparsedHubURL,
+		"https://hub.example:8443/a@b":                         "https://hub.example:8443/a@b",
+		"see user@host:22":                                     "see user@host:22",
 		"plain token with a colon: at@home":                    "plain token with a colon: at@home",
 		"a=https:u:s3cret@hub.example=b":                       "a=" + unparsedHubURL,
 		"upstream=https:user:s3cret@hub.example":               "upstream=" + unparsedHubURL,
@@ -225,9 +227,9 @@ func TestRedactDecodesRawJSONAndKeepsEveryKey(t *testing.T) {
 	if len(numbered) != len(many) || numbered["//k (redacted 2000)"] == nil {
 		t.Fatalf("%d keys", len(numbered))
 	}
-	// Nothing to redact keeps the value itself, so its bytes, escapes and order, do not change;
-	// absent details stay null.
-	clean := json.RawMessage(`{"b":"\u00e9","a":1}`)
+	// Nothing to redact keeps the value itself, so the bytes of details as Go encodes them do
+	// not change; absent details stay null.
+	clean := json.RawMessage(`{"a":1,"b":"\u003cé\u003e","n":9007199254740993}`)
 	if got, ok := Redact(clean).(json.RawMessage); !ok || string(got) != string(clean) {
 		t.Fatalf("%#v", Redact(clean))
 	}
@@ -238,8 +240,16 @@ func TestRedactDecodesRawJSONAndKeepsEveryKey(t *testing.T) {
 	if got := Redact(list).([]any); &got[0] != &list[0] {
 		t.Fatal("an unchanged list was copied")
 	}
-	if got := Redact(json.RawMessage(`not json`)); string(got.(json.RawMessage)) != "not json" {
+	if got := Redact(json.RawMessage(`not json`)); got != "not json" {
 		t.Fatalf("%#v", got)
+	}
+	// A duplicate key, whose earlier value decoding drops, is never passed through as raw
+	// bytes, even when the earlier value hides its userinfo behind an escape.
+	for _, dup := range []string{`{"via":"https://u:s3cret@h/","via":"ok"}`, `{"via":"https://u\u0026:s3cret@h/","via":"ok"}`, `{"via":"ok"} trailing`} {
+		got, _ := json.Marshal(Redact(json.RawMessage(dup)))
+		if secretFragment(string(got)) || string(got) != `{"via":"ok"}` {
+			t.Fatalf("%s gave %s", dup, got)
+		}
 	}
 	if got := Redact(json.RawMessage(`{"via":"https://u:s3cret@h/"`)); got != `{"via":"https://h/"` {
 		t.Fatalf("%#v", got)

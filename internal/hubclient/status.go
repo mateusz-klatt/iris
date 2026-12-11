@@ -128,17 +128,23 @@ func Redact(value any) any {
 func redact(value any) (any, bool) {
 	switch v := value.(type) {
 	case json.RawMessage:
+		if len(v) == 0 {
+			return value, false // absent details stay null
+		}
 		decoder := json.NewDecoder(bytes.NewReader(v))
 		decoder.UseNumber()
 		var decoded any
 		if decoder.Decode(&decoded) != nil {
-			text := Sanitize(string(v))
-			if text == string(v) {
-				return value, false
-			}
-			return text, true
+			// Not JSON: a redacted string, which always marshals.
+			return Sanitize(string(v)), true
 		}
-		if out, changed := redact(decoded); changed {
+		out, changed := redact(decoded)
+		// The raw bytes are kept only when they are exactly what the decoded value encodes
+		// to. A duplicate key, whose earlier value decoding drops, or other spelling differs,
+		// so it is never passed through unseen.
+		var compact bytes.Buffer
+		canonical, _ := json.Marshal(decoded)
+		if changed || json.Compact(&compact, v) != nil || !bytes.Equal(compact.Bytes(), canonical) {
 			return out, true
 		}
 		return value, false
@@ -256,15 +262,22 @@ func isURLSeparator(r rune) bool {
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
 	lastAt := strings.LastIndexByte(core, '@')
+	// schemeStart is where the current run of scheme characters began, or -1 when there is
+	// none, or -2 inside a run that cannot be a scheme: a host after "//", a user name after
+	// "@" or a port after ":". A scheme starts the token or follows another separator.
 	schemeStart := -1
 	for i := 0; i < lastAt; i++ {
 		c := core[i]
 		switch {
-		case isLetter(c):
-			if schemeStart < 0 {
-				schemeStart = i
+		case isLetter(c) && schemeStart == -1:
+			schemeStart = i
+			if i > 0 && strings.IndexByte("/@:.", core[i-1]) >= 0 {
+				schemeStart = -2
 			}
-		case schemeStart >= 0 && (c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'):
+		case isLetter(c) || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
+			if schemeStart == -1 {
+				schemeStart = -2
+			}
 		case c == ':' && schemeStart >= 0 && core[i+1] != '/':
 			return prefix + core[:schemeStart] + unparsedHubURL + suffix
 		default:
