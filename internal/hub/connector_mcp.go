@@ -490,8 +490,11 @@ var (
 )
 
 // connectorToolMeta is each tool's security scheme. ChatGPT also needs it at the top level
-// of the tool, which withSecuritySchemes adds to tools/list.
+// of the tool, which withSecuritySchemes adds to tools/list. No tool needs offline_access, but
+// ChatGPT seems to ask for the scopes it finds here, and without that one its connection ends
+// with its first access token.
 func connectorToolMeta(scopes ...string) mcp.Meta {
+	scopes = append(scopes, store.ConnectorScopeOffline)
 	return mcp.Meta{"securitySchemes": []any{map[string]any{"type": "oauth2", "scopes": scopes}}}
 }
 

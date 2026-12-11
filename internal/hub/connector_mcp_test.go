@@ -138,7 +138,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	}
 
 	// tools/list carries the scheme in _meta and at the top level.
-	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read"}}}
+	scheme := []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read", "offline_access"}}}
 	tools := mcpResult(t, h, "/mcp", access, "tools/list", map[string]any{})["tools"].([]any)
 	var names []string
 	for _, item := range tools {

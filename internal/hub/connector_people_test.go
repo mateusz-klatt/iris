@@ -42,7 +42,7 @@ func TestConnectorPeopleAreOfferedOnlyWhenTheHubEnablesThem(t *testing.T) {
 	}
 	access = connectorScopeToken(t, h, connectorPeopleScope, `,"allow_send":true,"allow_people":true`)["access_token"].(string)
 	people := connectorToolNames(t, h, access)["people"]
-	if !reflect.DeepEqual(people["securitySchemes"], []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read", "iris.people"}}}) {
+	if !reflect.DeepEqual(people["securitySchemes"], []any{map[string]any{"type": "oauth2", "scopes": []any{"iris.read", "iris.people", "offline_access"}}}) {
 		t.Fatal("people", people)
 	}
 	initialized := mcpResult(t, h, "/mcp", access, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-ai", "version": "1"}})
