@@ -1869,7 +1869,10 @@ account IDs and `me`, the approving person, as well. `body` is at most 16 KiB an
 account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
 sends, so a restart does not reset the count, and a refused send counts toward no limit. The same
 call from the same grant within ten minutes returns the first result. Both periods are measured on
-the connector clock. There is no key argument.
+the connector clock. There is no key argument. Hubs from v0.12.0 on store these sends alike, so
+after an upgrade or a rollback the running hub still answers a retry with the first result.
+v0.12.0 and v0.13.0 keep the grant's count in memory only, so after a rollback to one of them a
+restart resets it, and their retry records age by the wall clock.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make
