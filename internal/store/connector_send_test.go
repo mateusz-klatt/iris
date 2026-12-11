@@ -15,6 +15,12 @@ func (f *connectorFixture) sender(t *testing.T, n byte) Principal {
 	return ConnectorPrincipalFor(f.tokens(t, connectorSendScopes, n).AccessToken, connectorTestResource)
 }
 
+// twinSender sends through a second live grant of the same person and client.
+func (f *connectorFixture) twinSender(t *testing.T, n byte) Principal {
+	t.Helper()
+	return ConnectorPrincipalFor(f.legacyTwin(t, connectorSendScopes, n).AccessToken, connectorTestResource)
+}
+
 // writer is another person who may write in the repository and uses the same client.
 func (f *connectorFixture) writer(t *testing.T, n byte) *connectorFixture {
 	t.Helper()
@@ -101,9 +107,9 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	if other := f.send(t, p, f.mail("twice")); other["message_id"] == first["message_id"] {
 		t.Fatal("a different message was taken for a retry")
 	}
-	// Neither another assistant of the same person nor the same assistant of another person
-	// is a retry of this one.
-	for _, other := range []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3)} {
+	// Another grant is never a retry of this one: another assistant of the same person, the same
+	// assistant of another person, or a second grant that both share.
+	for _, other := range []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3), f.twinSender(t, 4)} {
 		if again := f.send(t, other, f.mail("once")); again["message_id"] == first["message_id"] {
 			t.Fatal("another grant's message was taken for a retry")
 		}
@@ -225,7 +231,7 @@ func TestConnectorSendNeedsCurrentWriteAccess(t *testing.T) {
 
 func TestConnectorSendLimitIsPerGrant(t *testing.T) {
 	f := newConnectorFixture(t)
-	p, others := f.sender(t, 1), []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3)}
+	p, others := f.sender(t, 1), []Principal{f.anotherAssistant(t).sender(t, 2), f.writer(t, 3).sender(t, 3), f.twinSender(t, 4)}
 	var first map[string]any
 	for i := range connectorSendLimit {
 		out := f.send(t, p, f.mail(fmt.Sprint(i)))

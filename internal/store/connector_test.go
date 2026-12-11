@@ -71,6 +71,18 @@ func (f *connectorFixture) anotherAssistant(t *testing.T) *connectorFixture {
 	return &other
 }
 
+// legacyTwin is a second live grant of the same person and client, as one from before a new
+// approval replaced the earlier ones can be after an upgrade.
+func (f *connectorFixture) legacyTwin(t *testing.T, scope string, n byte) ConnectorTokens {
+	t.Helper()
+	other := f.anotherAssistant(t)
+	tokens := other.tokens(t, scope, n)
+	if _, err := f.s.db.Exec("UPDATE ConnectorGrant SET client_id=? WHERE client_id=?", f.client.ID, other.client.ID); err != nil {
+		t.Fatal(err)
+	}
+	return tokens
+}
+
 // anotherPerson uses the same client.
 func (f *connectorFixture) anotherPerson(t *testing.T, n byte) *connectorFixture {
 	t.Helper()
@@ -1867,7 +1879,7 @@ func TestCountCopiedConnectorGrantsWithoutChangingSnapshot(t *testing.T) {
 func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
 	f := newConnectorFixture(t)
 	f.tokens(t, "iris.read", 1)
-	f.anotherAssistant(t).tokens(t, "iris.read offline_access", 2)
+	f.legacyTwin(t, "iris.read offline_access", 2)
 	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
