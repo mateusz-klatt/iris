@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -148,11 +149,28 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 		if err := os.WriteFile(src, []byte("next\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, nil, nil); err != nil {
-			t.Fatalf("replaceSessionFileDeadline default = %v", err)
-		}
+		// A nil clock and a zero deadline: the default deadline comes from the defaulted
+		// clock. This is the one native rename here, into a destination that does not
+		// exist yet. Virtual time keeps the budget out of reach of host load.
+		synctest.Test(t, func(t *testing.T) {
+			if err := replaceSessionFileDeadline(src, dst, time.Time{}, false, nil, nil); err != nil {
+				t.Fatalf("replaceSessionFileDeadline nil clock, zero deadline = %v", err)
+			}
+		})
 		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
 			t.Fatalf("dst = %q, %v", raw, err)
+		}
+
+		// A nil clock defaults to time.Now. The deadline is long past, so the outcome does
+		// not depend on how fast the real clock runs.
+		if err := os.WriteFile(src, []byte("later\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceSessionFileDeadline(src, dst, time.Unix(1, 0), false, nil, nil); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("replaceSessionFileDeadline nil clock past deadline = %v, want ErrDeadlineExceeded", err)
+		}
+		if raw, err := os.ReadFile(dst); err != nil || string(raw) != "next\n" {
+			t.Fatalf("dst after expired replace = %q, %v", raw, err)
 		}
 	})
 
@@ -169,7 +187,8 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("pre-CreateFile expiry = %v, want ErrDeadlineExceeded", err)
 		}
 
-		// Path resolution consuming remaining budget stops cleanly before CreateFile.
+		// Expiry at the second clock read, after path resolution, stops a short-path rename
+		// before CreateFile. This direct call has no retry loop, so the count is stable.
 		pathClock := time.Unix(1_000, 0)
 		deadline := pathClock.Add(hookLockBudget)
 		calls := 0
@@ -180,6 +199,21 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			}
 			return pathClock
 		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) || calls != 2 {
+			t.Fatalf("short-path post-resolution expiry = %v after %d clock reads, want ErrDeadlineExceeded after 2", err, calls)
+		}
+
+		// Path resolution consuming remaining budget stops a long-path rename before CreateFile.
+		pathClock = time.Unix(1_000, 0)
+		origResolve := windowsFullPathName
+		t.Cleanup(func() { windowsFullPathName = origResolve })
+		windowsFullPathName = func(name *uint16, size uint32, buf *uint16, filePart **uint16) (uint32, error) {
+			n, err := origResolve(name, size, buf, filePart)
+			pathClock = deadline
+			return n, err
+		}
+		longPath := filepath.Join(t.TempDir(), strings.Repeat("a", 248), "source")
+		err = renameSessionFilePOSIXDeadline(longPath, "new", deadline, func() time.Time { return pathClock })
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("post-path-resolution expiry = %v, want ErrDeadlineExceeded", err)
 		}
@@ -257,17 +291,24 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("required pauses = %v, want [%v, 400µs]", pauses, sessionFileRenamePause)
 		}
 
-		// Required write with pause == nil defaults to time.Sleep on retry.
-		retryCalls := 0
-		if err := replaceSessionFileWithOpsDeadline("old", "new", time.Now().Add(hookLockBudget), true, time.Now, nil, func(string, string, time.Time, func() time.Time) error {
-			retryCalls++
-			if retryCalls == 1 {
-				return &os.LinkError{Op: "rename", Err: windows.ERROR_SHARING_VIOLATION}
+		// Required write with pause == nil defaults to time.Sleep on retry. Virtual time
+		// keeps host load out, and the gap between attempts must be the configured pause:
+		// a longer default sleep would spend the budget before the second attempt.
+		synctest.Test(t, func(t *testing.T) {
+			var attempts []time.Time
+			if err := replaceSessionFileWithOpsDeadline("old", "new", time.Now().Add(hookLockBudget), true, time.Now, nil, func(string, string, time.Time, func() time.Time) error {
+				attempts = append(attempts, time.Now())
+				if len(attempts) == 1 {
+					return &os.LinkError{Op: "rename", Err: windows.ERROR_SHARING_VIOLATION}
+				}
+				return nil
+			}, os.Rename); err != nil || len(attempts) != 2 {
+				t.Fatalf("default pause retry = %v after %d calls", err, len(attempts))
 			}
-			return nil
-		}, os.Rename); err != nil || retryCalls != 2 {
-			t.Fatalf("default pause retry = %v after %d calls", err, retryCalls)
-		}
+			if gap := attempts[1].Sub(attempts[0]); gap != sessionFileRenamePause {
+				t.Fatalf("default pause = %v, want %v", gap, sessionFileRenamePause)
+			}
+		})
 
 		// Required write hitting rem <= 0 immediately after rename returns without sleeping.
 		clock = time.Unix(1_000, 0)
@@ -360,4 +401,71 @@ func TestReplaceSessionFileDeadlineWindowsCheckpoints(t *testing.T) {
 			t.Fatalf("session B recall = G%d, want G5", got)
 		}
 	})
+}
+
+// TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry checks that a required .ended rename
+// retries one sharing violation and that the retry's extra clock reads do not move an expiry
+// set at a named step. The deadline expires when the proof is opened, so the proof must
+// survive. Without the retry the marker is not published and the test fails. Production code
+// matches the parent commit; the guard here is against tests that count clock reads, which
+// a retry shifts (#601).
+func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	deadline := start.Add(hookLockBudget)
+	clock := start
+	m := fileMemory{
+		dir:      filepath.Join(t.TempDir(), "sessions"),
+		now:      func() time.Time { return start },
+		mono:     func() time.Time { return clock },
+		restrict: config.OwnerOnly,
+		// Each pause sleeps for real, so a transient scanner handle has time to clear as in
+		// production, and moves the fake clock, so lock polling and rename retries end at
+		// the deadline rather than spinning on a frozen clock.
+		pause: func(d time.Duration) {
+			time.Sleep(d)
+			clock = clock.Add(d)
+		},
+	}
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	proof := m.name("claude", "s")
+	if err := os.WriteFile(proof, []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	create := winCreateFile
+	open := generationFileOpen
+	t.Cleanup(func() {
+		winCreateFile = create
+		generationFileOpen = open
+	})
+	injected := false
+	winCreateFile = func(name *uint16, access, share uint32, sa *windows.SecurityAttributes, disposition, flags uint32, template windows.Handle) (windows.Handle, error) {
+		if !injected {
+			injected = true
+			return 0, windows.ERROR_SHARING_VIOLATION
+		}
+		return create(name, access, share, sa, disposition, flags, template)
+	}
+	generationFileOpen = func(path string) (*os.File, error) {
+		f, err := open(path)
+		if path == proof {
+			clock = deadline
+		}
+		return f, err
+	}
+
+	if failed := m.forgetEvidence("claude", "s", 3, deadline, true); failed != "" {
+		t.Fatalf("marker replacement failed after one sharing violation: %s", failed)
+	}
+	if !injected || !clock.Equal(deadline) {
+		t.Fatalf("sharing violation injected = %v, proof read advanced the clock = %v", injected, clock.Equal(deadline))
+	}
+	if got, err := readGeneration(proof + ".ended"); err != nil || got != 3 {
+		t.Fatalf("ended marker = G%d, %v, want G3", got, err)
+	}
+	if got, err := readGeneration(proof); err != nil || got != 3 {
+		t.Fatalf("proof after cleanup budget expired = G%d, %v, want G3", got, err)
+	}
 }
