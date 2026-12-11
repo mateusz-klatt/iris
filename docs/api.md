@@ -1282,7 +1282,8 @@ Two fields describe the people on a message. They appear on each message of a th
 on `recent_mail` rows, and on the receipts and send results of a message:
 
 - `people`, in the form above, is who the message names and can be named there now. Only a reader who
-  could list people for the message's own repository gets it.
+  could list people for the message's own repository gets it. An open tab may go on showing someone
+  who can no longer be named until it next refreshes.
 - `to_you` is `{"read_at":"..."}`, or `{"read_at":null}` while unread. The named person gets it for as
   long as they can read the message's own repository. Nobody else is told whether they read it.
 

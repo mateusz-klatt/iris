@@ -22,4 +22,4 @@ var removeVisibleMailOnly string
 var removeConnectorSenderSchema string
 
 // removePersonDeliverySchema undoes only the mail-to-a-person migration (ADR 046).
-const removePersonDeliverySchema = "DROP TRIGGER console_nameable_account; DROP TRIGGER console_nameable_grant; DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"
+const removePersonDeliverySchema = "DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"

@@ -95,6 +95,9 @@ the message's own repository; through the connector, that includes holding `iris
 named person sees "to you" and their own read mark for as long as they can read that repository.
 This matters because a member cannot list accounts today.
 
+An open tab may go on showing a person who can no longer be named until it next refreshes. That
+reader was already shown the name, and the hub checks every recipient again at the send.
+
 ### Reading and notification
 
 - **Marking read** is a new console action. In one transaction it checks the person's rights
