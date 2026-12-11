@@ -1,7 +1,5 @@
 Output "iris.gif"
 
-Require python3
-
 Set Shell "bash"
 Set FontFamily "DejaVu Sans Mono"
 Set FontSize 19
@@ -18,7 +16,7 @@ Wait+Line@5s /^iris-demo [$] *$/
 Show
 Sleep 450ms
 
-Type "python3 demo.py claims" Enter
+Type "cat claims.txt" Enter
 Wait+Line@10s /^iris-demo [$] *$/
 Sleep 2.4s
 
@@ -28,6 +26,6 @@ Wait+Line@5s /^iris-demo [$] *$/
 Show
 Sleep 350ms
 
-Type "python3 demo.py mail" Enter
+Type "cat mail.txt" Enter
 Wait+Line@10s /^iris-demo [$] *$/
 Sleep 3.2s
