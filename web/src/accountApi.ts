@@ -158,8 +158,8 @@ export function getConnectorRequest(request: string, signal?: AbortSignal): Prom
 }
 
 /** Records the person's answer and returns the assistant's callback URL to navigate to. */
-export async function decideConnectorRequest(request: string, approve: boolean): Promise<string> {
-  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", { request });
+export async function decideConnectorRequest(request: string, approve: boolean, allowSend: boolean): Promise<string> {
+  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", { request, allow_send: allowSend });
   return result.redirect_to;
 }
 

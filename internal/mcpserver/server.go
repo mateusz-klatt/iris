@@ -631,7 +631,7 @@ func omitBlankCorrespondenceLocale(item map[string]any) {
 // Person labels are message data. Preserve them inside the untrusted envelope
 // with the message text. The source map is left unchanged.
 func copyMessageAuthor(source, destination map[string]any) {
-	for _, field := range []string{"sender_account_id", "sender_username", "sender_display_name", "sender_correspondence_locale"} {
+	for _, field := range []string{"sender_account_id", "sender_username", "sender_display_name", "sender_correspondence_locale", "sender_connector"} {
 		value, ok := source[field]
 		if !ok {
 			continue

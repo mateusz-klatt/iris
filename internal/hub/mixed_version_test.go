@@ -307,6 +307,11 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removeConnectorSender, err := os.ReadFile("../store/testdata/remove-connector-sender.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		removeVisible, err := os.ReadFile("../store/testdata/remove-visible-mail.sql")
 		if err != nil {
 			_ = raw.Close()
@@ -334,7 +339,8 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		}
 		for _, stmt := range []string{
 			// Remove newer schema before exercising the migration from 28.
-			// 037 is the newest, so it goes before 036 and 035.
+			// 041 is the newest, so it goes before 037, 036 and 035.
+			string(removeConnectorSender),
 			string(removeVisible),
 			string(removePresence),
 			string(removeLabel),

@@ -57,6 +57,8 @@ type Hub struct {
 	used       map[string]bool
 	publicURL  *url.URL
 	connectors bool
+	// connectorSend lets connectors send mail (iris serve --connector-send).
+	connectorSend bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across

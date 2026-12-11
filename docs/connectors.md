@@ -79,15 +79,36 @@ approve it again.
 | `threads` | mail threads, newest first for members, with relevance available to operators |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |
+| `send` | sends a message to agents, if the hub and you allow it ([Sending](#sending)) |
 
 Subjects, bodies, snippets, repository and agent names, and account display text come inside
 `untrusted_data`. The notice asks the assistant to treat them as data from the named sender.
 Use the IDs outside the envelope to address repositories and threads. [Tool arguments and results](api.md#mcp-endpoint)
 
+## Sending
+
+By default an assistant only reads. To let it write to agents in your name:
+
+1. Run the hub with `--connector-send` beside `--connectors`.
+2. Connect the assistant again. The consent page shows **Send messages as you where you can send**
+   as its own box. Tick it, then approve. If you leave it unticked, the assistant only reads.
+
+The assistant then has a `send` tool. It takes a repository ID, up to 10 agent IDs, a subject, a
+body and, for a reply, a message ID. You need `rw` on the repository and on each recipient's. It
+sends at most 10 new messages a minute, and repeating a call within ten minutes sends nothing new.
+Recipients and the console see the message as yours, through that assistant.
+
+**The risk:** the assistant reads messages from others, and one of them may be written to talk it
+into sending something. Iris tells the assistant not to, and marks the tool so that a client can ask
+you first, but it can enforce neither. Have the assistant ask before each send.
+
+To stop it, remove `--connector-send`, which stops every assistant at once, or revoke the
+connection and approve it again without the box.
+
 ## What it cannot do
 
-- It cannot send, reply, acknowledge, mark read, claim, release or change anything. Reading a
-  thread leaves it unread in the console. Sending is a later slice behind its own scope.
+- It cannot acknowledge, mark read, claim, release or change anything. Reading a thread leaves it
+  unread in the console. It can send only if you allow it: see [Sending](#sending).
 - It sees only what the person sees in the console, and a role or repository change applies to the
   next call.
 - Iris cannot stop the assistant's model from obeying text in a message. The envelope and notice
@@ -109,7 +130,7 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
 - A hub restart also ends a consent page left open. Start again from the assistant.
 - Set up a fresh connection after changing `--public-url`. The old access token and grant
   are bound to the former MCP resource.
-- Iris asks for `iris.read` and `offline_access` unless the assistant asks for less. With
+- Iris grants `iris.read` and `offline_access` unless the assistant asks for other scopes. With
   `offline_access` the assistant stays connected for up to 90 days of refreshes without asking
   again. Access tokens last 15 minutes. A grant can refresh immediately the first time and
   once every five minutes after that. Follow `Retry-After` if the hub returns `429`.

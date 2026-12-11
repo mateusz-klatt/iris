@@ -95,7 +95,7 @@ export function DeliveryProblems({ repositoryId, revision, onOpenThread }: Props
           <li key={message.id}>
             <button type="button" className="message-row" onClick={(event) => onOpenThread(message.thread_id, event.currentTarget)}>
               <strong>{message.subject}</strong>
-              {message.sender_account_id ? <span>{t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: "human" }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "")}</span> : null}
+              {message.sender_account_id ? <span>{t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender_connector ?? "human" }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "")}</span> : null}
               <small>
                 <time dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
               </small>

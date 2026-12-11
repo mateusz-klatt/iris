@@ -188,7 +188,7 @@ func TestConnectorExpiryFloorUpgradeStartsFromRetainedCredentials(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+			if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
 PRAGMA user_version=39;`); err != nil {
@@ -210,7 +210,7 @@ func TestConnectorExpiryFloorUpgradePreservesGrants(t *testing.T) {
 	f := newConnectorFixture(t)
 	issued := f.tokens(t, "iris.read offline_access", 1)
 	pending := f.request(t, ConnectorScopeRead, 2)
-	if _, err := f.s.db.Exec(`DROP TABLE ConnectorRequestExpiry;
+	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
 PRAGMA user_version=39;`); err != nil {

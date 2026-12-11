@@ -382,6 +382,9 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	if err := run([]string{"serve", "--connectors"}); err == nil || !strings.Contains(err.Error(), "--public-url") {
 		t.Fatal("connectors without a public URL", err)
 	}
+	if err := run([]string{"serve", "--connector-send"}); err == nil || !strings.Contains(err.Error(), "--connectors") {
+		t.Fatal("connector send without connectors", err)
+	}
 	if err := os.Mkdir(db, 0700); err != nil {
 		t.Fatal(err)
 	}

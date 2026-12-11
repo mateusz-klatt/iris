@@ -7,11 +7,11 @@ import "database/sql"
 func (t *transaction) consoleReceipts(r Request) (map[string]any, error) {
 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
 	originScope, originArgs := t.repositoryVisibleSQL("m.repository_id")
-	var repo, client, account, username, display, correspondence string
+	var repo, client, account, username, display, correspondence, connector string
 	err := t.row(`SELECT CASE WHEN `+originScope+` THEN m.repository_id ELSE '' END,x.client,
- COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,'')
+ COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
  FROM Message m JOIN Execution x ON x.id=m.sender_execution_id WHERE m.id=? AND `+visible,
-		append(append(originArgs, r.Key), visibleArgs...)...).Scan(&repo, &client, &account, &username, &display, &correspondence)
+		append(append(originArgs, r.Key), visibleArgs...)...).Scan(&repo, &client, &account, &username, &display, &correspondence, &connector)
 	if err != nil {
 		return nil, missing(err, "unknown message")
 	}
@@ -30,7 +30,7 @@ func (t *transaction) consoleReceipts(r Request) (map[string]any, error) {
 		recipients = append(recipients, map[string]any{"id": delivery, "recipient": name, "repository_id": repository, "state": state, "at": timestamp(at)})
 	}
 	out := map[string]any{"message_id": r.Key, "recipients": recipients}
-	messageAttribution(account, username, display, correspondence, out)
+	messageAttribution(account, username, display, correspondence, connector, out)
 	if repo != "" {
 		out["repository_id"] = repo
 		if client == "human" {

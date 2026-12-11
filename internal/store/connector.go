@@ -736,17 +736,24 @@ func (s *Store) ConnectorConsentRequest(ctx context.Context, resource string, p 
 }
 
 // ApproveConnectorRequest makes the signed-in person's grant for a signed request and returns
-// its single-use code. The request cannot be decided again.
+// its single-use code. The request cannot be decided again. The grant holds every scope the
+// request asks for.
 func (s *Store) ApproveConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, resource, p, request, true)
+	return s.decideConnectorRequest(ctx, resource, p, request, true, true)
+}
+
+// ApproveConnectorRequestWithoutSend is ApproveConnectorRequest for a person who did not allow
+// sending: the grant leaves out iris.send, and the token response says so in its scope.
+func (s *Store) ApproveConnectorRequestWithoutSend(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
+	return s.decideConnectorRequest(ctx, resource, p, request, true, false)
 }
 
 // DenyConnectorRequest answers a signed request without a grant. It cannot be decided again.
 func (s *Store) DenyConnectorRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorRedirect, error) {
-	return s.decideConnectorRequest(ctx, resource, p, request, false)
+	return s.decideConnectorRequest(ctx, resource, p, request, false, false)
 }
 
-func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve bool) (ConnectorRedirect, error) {
+func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p Principal, request string, approve, send bool) (ConnectorRedirect, error) {
 	var out ConnectorRedirect
 	err := s.transact(ctx, func(t *transaction) error {
 		account, err := t.connectorPerson(p)
@@ -768,9 +775,13 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if !approve {
 			return t.consoleAction(account.ID, account.ID, "connector_deny")
 		}
+		scopes := strings.Split(r.Scopes, " ")
+		if !send {
+			scopes = slices.DeleteFunc(scopes, func(scope string) bool { return scope == ConnectorScopeSend })
+		}
 		grant := id("cg_")
 		if _, err = t.execQuiet("INSERT INTO ConnectorGrant(id,client_id,account_id,scopes,resource,created_ms) VALUES(?,?,?,?,?,?)",
-			grant, client.ID, account.ID, r.Scopes, r.Resource, now); err != nil {
+			grant, client.ID, account.ID, strings.Join(scopes, " "), r.Resource, now); err != nil {
 			return err
 		}
 		code, digest := connectorToken()
@@ -1060,8 +1071,8 @@ func (t *transaction) revocableConnectorToken(clientID string, digest []byte) (g
 }
 
 type connectorAccess struct {
-	grant, client, scopes string
-	account               ConsoleAccount
+	grant, client, clientName, scopes string
+	account                           ConsoleAccount
 }
 
 const connectorAccountEligibleSQL = "a.disabled=0 AND a.role IN ('operator','member')"
@@ -1071,9 +1082,9 @@ const connectorAccountEligibleSQL = "a.disabled=0 AND a.role IN ('operator','mem
 func (t *transaction) connectorAccess(digest []byte, resource string) (connectorAccess, error) {
 	var a connectorAccess
 	var account string
-	err := t.row(`SELECT g.id,g.client_id,g.access_scopes,g.account_id FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND `+connectorAccountEligibleSQL,
-		digest, t.connectorNow(), resource).Scan(&a.grant, &a.client, &a.scopes, &account)
+	err := t.row(`SELECT g.id,g.client_id,c.name,g.access_scopes,g.account_id FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
+ JOIN ConnectorClient c ON c.id=g.client_id WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND `+connectorAccountEligibleSQL,
+		digest, t.connectorNow(), resource).Scan(&a.grant, &a.client, &a.clientName, &a.scopes, &account)
 	if err != nil {
 		return a, absent(err, "unauthorized", "the connector access token is not valid")
 	}
