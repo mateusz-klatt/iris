@@ -9,6 +9,7 @@ import * as sounds from "./notificationSound";
 import { soundPreferenceKey } from "./notificationSound";
 import { reviewAndSend } from "./test/send";
 import { operatorSession, server, sessionOverview } from "./test/server";
+import { toneGlobalGapMs } from "./toneThrottle";
 
 const me: Person = { id: "ca_operator", username: "operator", display_name: "Iris operator" };
 const anna: Person = { id: "ca_anna", username: "anna", display_name: "Anna" };
@@ -524,6 +525,11 @@ describe("the alert for mail to you", () => {
     return vi.spyOn(sounds, "playNotificationTone").mockImplementation(() => {});
   }
 
+  // A second tone would wait out the gap between tones.
+  async function passToneGap() {
+    await act(() => new Promise((resolve) => setTimeout(resolve, toneGlobalGapMs + 100)));
+  }
+
   it("names the sender, plays one tone, and opens the thread in its repository", async () => {
     const play = listen();
     const user = userEvent.setup();
@@ -547,6 +553,8 @@ describe("the alert for mail to you", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "My messages1" })).toBeVisible());
     expect(banner).toHaveTextContent(/^To you: Anna wroteOpen the conversation$/);
     expect(play).toHaveBeenCalledTimes(1);
+    await passToneGap();
+    expect(play).toHaveBeenCalledTimes(1);
   });
 
   it("shows both when other mail reached the shared address meanwhile", async () => {
@@ -567,6 +575,8 @@ describe("the alert for mail to you", () => {
     }, ["mail_to_you", "visible_mail"]);
     expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    await passToneGap();
+    expect(play).toHaveBeenCalledTimes(1);
   });
 
   it("stays silent with sound off, and shows the assistant it came through", async () => {
