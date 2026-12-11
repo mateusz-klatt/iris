@@ -239,7 +239,8 @@ The hub is both the authorization server and the protected resource.
 1. `GET /mcp/authorize` checks the client and the exact redirect URI first. If either is
    wrong, it returns `400` and never redirects.
 2. Every other error redirects to the callback with `error`, `state` and `iss`. A `state` too
-   long for the proxy to pass on is left out.
+   long for the proxy to pass on is left out, and a request whose consent link would be too long
+   is refused with `invalid_request`.
 3. A valid request is not stored. The authorization endpoint is open to anyone, and behind
    the proxy every request arrives from loopback, so no per-source limit could bound what it
    stores. Instead the hub encodes the request with the following fields and an HMAC-SHA256

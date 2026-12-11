@@ -129,7 +129,7 @@ These steps follow the assistants' published documentation and the OAuth and MCP
 have been tested against the hub's own HTTP handler, not yet end to end against claude.ai,
 ChatGPT or Gemini. In particular, the menu names above, the ChatGPT callback URL, whether ChatGPT
 accepts a pre-registered client without dynamic registration, whether Gemini sends the required
-`resource` when it asks for approval and redeems the code, which `Origin` each one sends, if any, which client authentication method each
-assistant uses, which metadata path each one fetches first, and whether ChatGPT honours the tools'
+`resource` when it redeems the code, which `Origin` each one sends, if any, how Gemini sends its
+secret, which metadata path each one fetches first, and whether ChatGPT honours the tools'
 `securitySchemes` and the `insufficient_scope` challenge are unconfirmed until the UAT after this
 release is deployed.
