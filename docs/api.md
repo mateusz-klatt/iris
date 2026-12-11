@@ -1305,11 +1305,18 @@ stored such message: `id`, `thread_id`, `repository_id` and its sender's named f
 `newest_mail` and each thread's `unread` still mean the shared human address alone. Mail to a person is
 never listed in `GET /v1/ui/deliveries`.
 
-`POST /v1/ui/threads/{id}/read-to-you/{message_id}` marks the reader's own mail in that thread read,
-through that message in the order the hub stored them. The body is `{"repository_id":"..."}`: with one,
-only messages sent from that repository; empty, from any. The message must be in the thread and
-visible in that view, or the answer is `not_found`. It returns `{"read": n}` and refreshes that
-person's open consoles. Nothing else marks this mail read, and there is no way back to unread.
+`POST /v1/ui/threads/{id}/read-to-you` marks the reader's own mail read among the messages the console
+showed:
+
+```json
+{"repository_id":"rp_...","message_ids":["ms_..."]}
+```
+
+`message_ids` holds 1 to 100 IDs. With a `repository_id`, only messages sent from that repository are
+marked; empty, from any. An ID that is not in the thread and view, or not to the reader, or that they
+cannot read now, is ignored, and the answer does not say which. It returns `{"read": n}`, how many it
+marked, and refreshes that person's open consoles. Nothing else marks this mail read, and there is no
+way back to unread.
 
 Losing access hides this mail and its mark; regaining access shows both as they were and announces
 nothing. After `iris admin merge`, the repository that counts is the one merged into.

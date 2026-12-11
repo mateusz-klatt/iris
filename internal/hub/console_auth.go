@@ -461,9 +461,6 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	if len(parts) == 4 && parts[0] == "threads" && parts[2] == "read" && parts[3] != "" && r.Method == http.MethodPost {
 		op, key, pathWatermark = "ui_read", parts[1], parts[3]
 	}
-	if len(parts) == 4 && parts[0] == "threads" && parts[2] == "read-to-you" && parts[3] != "" && r.Method == http.MethodPost {
-		op, key, pathWatermark = "ui_read_to_you", parts[1], parts[3]
-	}
 	if len(parts) == 3 {
 		switch {
 		case parts[0] == "threads" && parts[2] == "read" && r.Method == http.MethodPost:
@@ -487,6 +484,21 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 				return
 			}
 			out, err := h.store.CallConsole(r.Context(), p, "ui_presence", store.Request{Agent: parts[1], Label: input.Label, Tone: input.Tone})
+			if err != nil {
+				writeError(w, err)
+			} else {
+				writeJSON(w, out)
+			}
+			return
+		case parts[0] == "threads" && parts[2] == "read-to-you" && r.Method == http.MethodPost:
+			var input struct {
+				Repository string   `json:"repository_id"`
+				Messages   []string `json:"message_ids"`
+			}
+			if !consoleDecode(w, r, &input) {
+				return
+			}
+			out, err := h.store.CallConsole(r.Context(), p, "ui_read_to_you", store.Request{Key: parts[1], RepositoryID: input.Repository, MessageIDs: input.Messages})
 			if err != nil {
 				writeError(w, err)
 			} else {

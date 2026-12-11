@@ -283,27 +283,25 @@ func (t *transaction) overviewToYou(out map[string]any) error {
 	return nil
 }
 
-// shownMessageSQL finds message ?4 of thread ?5, if account ?2 of role ?3 can read it and
-// repository view ?1 shows it: its own repository, or a recipient's (ADR 004).
-const shownMessageSQL = `SELECT m.rowid FROM Message m WHERE m.id=?4 AND m.thread_id=?5
- AND (?1='' OR m.repository_id=?1 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?1))
- AND (?3='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=?2 AND g.mode IN ('ro','rw')
-  AND (g.repository_id=m.repository_id OR g.repository_id IN (SELECT av.repository_id FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id))))`
-
 const readToYouSQL = `UPDATE PersonDelivery SET read_ms=?1 WHERE account_id=?2 AND read_ms IS NULL AND message_id IN
- (SELECT m.id FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
- WHERE m.thread_id=?3 AND m.rowid<=?4 AND (?5='' OR m.repository_id=?5))`
+ (SELECT m.id FROM json_each(?3) shown JOIN Message m ON m.id=shown.value JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
+ WHERE m.thread_id=?4 AND (?5='' OR m.repository_id=?5))`
 
-// readToYou marks the person's own mail in one thread and repository view as read, through the
-// last message the console showed, in the order the hub stored them. A named person adds no
-// repository to a message, so the view that marks it is the message's own repository or none.
-// Nothing else marks it: not reading it, not readThread and not a connector.
+// readToYouMessages bounds the messages one action marks read.
+const readToYouMessages = 100
+
+// readToYou marks read the person's own mail among the messages their console showed, in one
+// thread and repository view. It names each message, because no position in a thread says what
+// was shown: a merge can put mail before it that was not. A named person adds no repository to
+// a message, so the view that marks it is the message's own repository or none. An ID that is
+// not the person's to mark changes nothing, and is not pointed out. Nothing else marks this
+// mail: not reading it, not readThread and not a connector.
 func (t *transaction) readToYou(r Request) (map[string]any, error) {
-	var last int64
-	if err := t.row(shownMessageSQL, r.RepositoryID, t.console.ID, t.console.Role, r.LastMessageID, r.Key).Scan(&last); err != nil {
-		return nil, missing(err, "unknown message in thread")
+	if len(r.MessageIDs) == 0 || len(r.MessageIDs) > readToYouMessages {
+		return nil, fail("bad_request", "provide 1 to 100 message_ids")
 	}
-	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, r.Key, last, r.RepositoryID)
+	ids, _ := json.Marshal(r.MessageIDs) // strings always encode
+	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, string(ids), r.Key, r.RepositoryID)
 	if err != nil {
 		return nil, err
 	}

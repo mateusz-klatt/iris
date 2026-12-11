@@ -165,3 +165,24 @@ func TestDemotionHidesPersonalMailUntilAccessReturns(t *testing.T) {
 		}
 	}
 }
+
+func TestMailAMergeBringsIntoAnOpenViewIsNotMarkedWithIt(t *testing.T) {
+	f := newPersonFixture(t)
+	// Olga has B's view of a thread open. It shows A's question to B's agent, and not A's aside.
+	question := f.mail(t, f.operator, Request{RepositoryID: f.repoA, Key: "question", To: []string{f.agentB}, Body: "for B"})
+	aside := f.mail(t, f.operator, Request{RepositoryID: f.repoA, Key: "aside", People: []string{f.operator.ID}, Body: "in A alone", ReplyTo: question["message_id"].(string)})
+	shown := f.mail(t, f.operator, Request{RepositoryID: f.repoB, Key: "shown", People: []string{f.operator.ID}, Body: "in B", ReplyTo: question["message_id"].(string)})
+	if aside["thread_id"] != question["thread_id"] || shown["thread_id"] != question["thread_id"] {
+		t.Fatal("fixture: not one thread")
+	}
+	if _, err := f.s.db.Exec("DELETE FROM ConsoleRepositoryAccess"); err != nil {
+		t.Fatal(err)
+	}
+	call(t, f.s, "merge", mergeRequest(f.repoA, f.repoB, false))
+	if n := f.read(t, f.operator, shown, f.repoB, question); n != int64(1) {
+		t.Fatalf("marked %v", n)
+	}
+	if n, newest := toYou(t, f.s, f.operator); n != 1 || newest != aside["message_id"] {
+		t.Fatalf("the aside was marked though it was never shown: %d unread, newest %v", n, newest)
+	}
+}

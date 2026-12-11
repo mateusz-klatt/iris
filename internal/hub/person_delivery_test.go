@@ -55,14 +55,22 @@ func TestPeopleRoutesSendListAndMarkRead(t *testing.T) {
 	if mine := consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/threads?to_you=1", "", 200)["threads"].([]any); len(mine) != 1 || !reflect.DeepEqual(mine[0].(map[string]any)["to_you"], wantToYou) {
 		t.Fatalf("threads to Olga: %v", mine)
 	}
-	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you/", `{}`, 404)
-	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you", `{}`, 404)
-	// The path names how far was read. A field in the body cannot say otherwise.
-	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you/ms_missing", `{"last_message_id":"`+message+`"}`, 404)
-	consoleRoute(t, h, s, otherCookie, otherCSRF, "POST", "/v1/ui/threads/"+thread+"/read-to-you/"+message, `{}`, 404)
+	path, shown := "/v1/ui/threads/"+thread+"/read-to-you", `{"message_ids":["`+message+`"]}`
+	for _, body := range []string{`{}`, `{"message_ids":[]}`, `{"message_ids":["` + strings.Repeat(`x","`, 100) + `x"]}`, `{"last_message_id":"` + message + `"}`} {
+		consoleRoute(t, h, s, cookie, csrf, "POST", path, body, 400)
+	}
+	consoleRoute(t, h, s, cookie, csrf, "POST", path+"/"+message, shown, 404)
+	for _, probe := range []string{`{"message_ids":["ms_missing"]}`, `{"message_ids":["ms_missing"],"repository_id":"` + repo + `"}`} {
+		if out := consoleRoute(t, h, s, cookie, csrf, "POST", path, probe, 200); !reflect.DeepEqual(out, map[string]any{"read": 0.0}) {
+			t.Fatalf("an unknown message: %v", out)
+		}
+	}
+	if out := consoleRoute(t, h, s, otherCookie, otherCSRF, "POST", path, shown, 200); !reflect.DeepEqual(out, map[string]any{"read": 0.0}) {
+		t.Fatalf("someone else's message: %v", out)
+	}
 	// The shared mail's action, which an older tab still sends, leaves it unread.
 	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read/"+message, `{"repository_id":""}`, 200)
-	if out := consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+thread+"/read-to-you/"+message, `{"repository_id":"`+repo+`"}`, 200); out["read"] != float64(1) {
+	if out := consoleRoute(t, h, s, cookie, csrf, "POST", path, `{"message_ids":["`+message+`","ms_missing"],"repository_id":"`+repo+`"}`, 200); out["read"] != float64(1) {
 		t.Fatalf("marked: %v", out)
 	}
 	if overview = consoleRoute(t, h, s, cookie, csrf, "GET", "/v1/ui/overview", "", 200); overview["unread_to_you"] != float64(0) || overview["newest_to_you"] != nil {
@@ -114,7 +122,7 @@ func TestMailToAPersonIsAFrameForThatPersonAlone(t *testing.T) {
 		t.Fatalf("another reader: %v", got)
 	}
 	// Marking it read refreshes the person's tabs and announces nothing.
-	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+sent["thread_id"].(string)+"/read-to-you/"+sent["message_id"].(string), `{}`, 200)
+	consoleRoute(t, h, s, cookie, csrf, "POST", "/v1/ui/threads/"+sent["thread_id"].(string)+"/read-to-you", `{"message_ids":["`+sent["message_id"].(string)+`"]}`, 200)
 	if got := kinds(named, 1); !reflect.DeepEqual(got, []any{"changed"}) {
 		t.Fatalf("a read mark: %v", got)
 	}
