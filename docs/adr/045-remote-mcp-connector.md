@@ -79,8 +79,8 @@ Every tool result puts user, host and agent text in `untrusted_data`, including 
 agent and client names and the approving account's display text. A thread title or search hit
 carries the source message's sender attribution. Generated IDs stay outside the envelope for
 addressing. The result leads with the stdio server's notice (R10). Tool annotations mark the
-read tools `readOnlyHint`. Each tool carries `securitySchemes` (oauth2 plus its scope),
-both in `_meta` and at the top level of the tool, because ChatGPT reads the top level.
+read tools `readOnlyHint`. Each tool carries `securitySchemes` (oauth2 plus its scopes and
+`offline_access`), both in `_meta` and at the top level of the tool, because ChatGPT reads the top level.
 
 ### OAuth 2.1
 
@@ -105,11 +105,11 @@ The hub is both the authorization server and the protected resource.
     request that names `iris.send` is refused with `invalid_scope`. A grant made then would
     otherwise gain the right to send on the day the owner turns it on, without a new consent.
 - **401 challenge:** a `401` from `/mcp` carries
-  `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`, where the scope is
-  `scopes_supported`. Each tool's `securitySchemes` also name `offline_access`, which no tool
-  needs: ChatGPT appears to ask for the scopes it finds there, and a connection without
-  `offline_access` ends with its first access token. A tool outside the granted scopes
-  returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
+  `WWW-Authenticate: Bearer resource_metadata="…"`. It names no scope, because MCP tells
+  clients to treat a challenge's scopes as required. Each tool's `securitySchemes` name
+  `offline_access` instead, which no tool needs: ChatGPT appears to ask for the scopes it
+  finds there, and a connection without `offline_access` ends with its first access token.
+  A tool outside the granted scopes returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
   It includes an `error_description`, `resource_metadata` and the required scope.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request and the code exchange.

@@ -479,9 +479,8 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := mcpRequest("tools/list", 1, map[string]any{})
-	// The challenge names offline_access, or the next connection could end with its access token.
-	challenge := `Bearer resource_metadata="` + connectorMetadata + `", scope="iris.read offline_access"`
-	invalid := `Bearer error="invalid_token", resource_metadata="` + connectorMetadata + `", scope="iris.read offline_access"`
+	challenge := `Bearer resource_metadata="` + connectorMetadata + `"`
+	invalid := `Bearer error="invalid_token", resource_metadata="` + connectorMetadata + `"`
 	refused := func(why string, w *httptest.ResponseRecorder, status int, authenticate string) {
 		t.Helper()
 		if w.Code != status || w.Header().Get("WWW-Authenticate") != authenticate || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
@@ -1720,7 +1719,7 @@ func TestConnectorMCPAccessTokenAudienceFollowsPublicURL(t *testing.T) {
 	}
 	before := h.store.TransactionCount()
 	restarted.ServeHTTP(w, r)
-	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `", scope="iris.read offline_access"`
+	want := `Bearer error="invalid_token", resource_metadata="` + newOrigin + connectorMetadataPath + `"`
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != want {
 		t.Fatalf("old audience: status %d, challenge %q", w.Code, w.Header().Get("WWW-Authenticate"))
 	}

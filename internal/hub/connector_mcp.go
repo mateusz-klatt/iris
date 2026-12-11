@@ -80,8 +80,7 @@ func (h *Hub) connectorUnauthorized(w http.ResponseWriter, challenge string) {
 		connectorRateLimited(w, retry)
 		return
 	}
-	// The new grant replaces the old one, so the challenge names everything it can hold.
-	w.Header().Set("WWW-Authenticate", `Bearer `+challenge+`resource_metadata="`+h.connectorMetadataURL()+`", scope="`+strings.Join(h.connectorScopesSupported(), " ")+`"`)
+	w.Header().Set("WWW-Authenticate", `Bearer `+challenge+`resource_metadata="`+h.connectorMetadataURL()+`"`)
 	oauthError(w, http.StatusUnauthorized, "invalid_token", "a live connector access token is required")
 }
 
