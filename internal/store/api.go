@@ -79,11 +79,15 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			if err == nil && t.console != nil && (operation == "ui_read" || operation == "ui_revoke") {
 				err = t.consoleAction(t.console.ID, "", operation)
 			}
-		case "ui_mail":
+		case "ui_mail", "ui_read_to_you":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
-			out, err = t.consoleSend(r)
+			if operation == "ui_mail" {
+				out, err = t.consoleSend(r)
+			} else {
+				out, err = t.readToYou(r)
+			}
 		case "reconcile", "reconcile_scoped":
 			if err = scopeFits(operation, r); err != nil {
 				return err

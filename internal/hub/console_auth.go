@@ -461,6 +461,9 @@ func (h *Hub) consoleOperation(w http.ResponseWriter, r *http.Request, p store.P
 	if len(parts) == 4 && parts[0] == "threads" && parts[2] == "read" && parts[3] != "" && r.Method == http.MethodPost {
 		op, key, pathWatermark = "ui_read", parts[1], parts[3]
 	}
+	if len(parts) == 4 && parts[0] == "threads" && parts[2] == "read-to-you" && parts[3] != "" && r.Method == http.MethodPost {
+		op, key, pathWatermark = "ui_read_to_you", parts[1], parts[3]
+	}
 	if len(parts) == 3 {
 		switch {
 		case parts[0] == "threads" && parts[2] == "read" && r.Method == http.MethodPost:

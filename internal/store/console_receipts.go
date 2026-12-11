@@ -37,5 +37,8 @@ func (t *transaction) consoleReceipts(r Request) (map[string]any, error) {
 			out["reply_address"] = "human:" + repo
 		}
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, t.markPeople(map[string]map[string]any{r.Key: out})
 }

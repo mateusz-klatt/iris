@@ -155,3 +155,119 @@ func (t *transaction) markPeople(messages map[string]map[string]any) error {
 	}
 	return rows.Err()
 }
+
+// threadPeopleSQL is the people named in each thread of the JSON array ?3, on the messages that
+// repository view ?4 shows and the reader could list people for. Such a reader can read the
+// message, so the account's own visibility needs no second check.
+const threadPeopleSQL = `SELECT m.thread_id,a.id,a.username,a.display_name
+ FROM Message m JOIN PersonDelivery pd ON pd.message_id=m.id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE m.thread_id IN (SELECT value FROM json_each(?3))
+ AND (?2='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw'))
+ AND (?4='' OR m.repository_id=?4 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?4))
+ GROUP BY m.thread_id,a.id ORDER BY a.login_key`
+
+// threadToYouSQL counts the reader's own deliveries in each thread. Like a read mark, it takes
+// the repository view as the message's own repository, so what it counts is what marking reads.
+const threadToYouSQL = `SELECT m.thread_id,COUNT(*),SUM(pd.read_ms IS NULL)
+ FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=?1 AND m.thread_id IN (SELECT value FROM json_each(?2)) AND (?3='' OR m.repository_id=?3) GROUP BY m.thread_id`
+
+// markThreadPeople adds to each thread the people it names and how much of it is to the reader.
+func (t *transaction) markThreadPeople(threads []map[string]any, repo string) error {
+	if t.hidesPeople() || len(threads) == 0 {
+		return nil
+	}
+	byID := map[string]map[string]any{}
+	for _, thread := range threads {
+		byID[thread["id"].(string)] = thread
+	}
+	ids, _ := json.Marshal(slices.Collect(maps.Keys(byID))) // strings always encode
+	rows, err := t.rows(threadPeopleSQL, t.console.ID, t.console.Role, string(ids), repo)
+	if err != nil {
+		return err
+	}
+	defer func(rows *queryRows) { _ = rows.Close() }(rows)
+	for rows.Next() {
+		var id, account, username, display string
+		rows.Scan(&id, &account, &username, &display)
+		people, _ := byID[id]["people"].([]map[string]any)
+		byID[id]["people"] = append(people, map[string]any{"id": account, "username": username, "display_name": display})
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	rows, err = t.rows(threadToYouSQL, t.console.ID, string(ids), repo)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var count, unread int64
+		rows.Scan(&id, &count, &unread)
+		byID[id]["to_you"] = map[string]any{"count": count, "unread": unread}
+	}
+	return rows.Err()
+}
+
+const toYouFromSQL = ` FROM PersonDelivery pd JOIN Message m ON m.id=pd.message_id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
+ WHERE pd.account_id=? AND pd.read_ms IS NULL`
+
+const unreadToYouSQL = `SELECT COUNT(*)` + toYouFromSQL
+
+// Only an account names people, so the message always has an author. The newest is the last
+// stored, because the clock can step back.
+const newestToYouSQL = `SELECT m.id,m.thread_id,m.repository_id,m.sender_account_id,m.sender_username,m.sender_display_name,
+ COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')` + toYouFromSQL + ` ORDER BY m.rowid DESC LIMIT 1`
+
+// overviewToYou adds the reader's unread mail, apart from the shared human_unread and
+// newest_mail, whose meaning an older console tab relies on.
+func (t *transaction) overviewToYou(out map[string]any) error {
+	if t.hidesPeople() {
+		return nil
+	}
+	var unread int
+	if err := t.row(unreadToYouSQL, t.console.ID).Scan(&unread); err != nil {
+		return err
+	}
+	out["unread_to_you"] = unread
+	if unread == 0 {
+		return nil
+	}
+	var message, thread, repo, account, username, display, correspondence, connector string
+	if err := t.row(newestToYouSQL, t.console.ID).Scan(&message, &thread, &repo, &account, &username, &display, &correspondence, &connector); err != nil {
+		return err
+	}
+	newest := map[string]any{"id": message, "thread_id": thread, "repository_id": repo}
+	messageAttribution(account, username, display, correspondence, connector, newest)
+	out["newest_to_you"] = newest
+	return nil
+}
+
+// shownMessageSQL finds message ?4 of thread ?5, if account ?2 of role ?3 can read it and
+// repository view ?1 shows it: its own repository, or a recipient's (ADR 004).
+const shownMessageSQL = `SELECT m.rowid FROM Message m WHERE m.id=?4 AND m.thread_id=?5
+ AND (?1='' OR m.repository_id=?1 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?1))
+ AND (?3='operator' OR EXISTS(SELECT 1 FROM ConsoleRepositoryAccess g WHERE g.account_id=?2 AND g.mode IN ('ro','rw')
+  AND (g.repository_id=m.repository_id OR g.repository_id IN (SELECT av.repository_id FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id))))`
+
+const readToYouSQL = `UPDATE PersonDelivery SET read_ms=?1 WHERE account_id=?2 AND read_ms IS NULL AND message_id IN
+ (SELECT m.id FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + `
+ WHERE m.thread_id=?3 AND m.rowid<=?4 AND (?5='' OR m.repository_id=?5))`
+
+// readToYou marks the person's own mail in one thread and repository view as read, through the
+// last message the console showed, in the order the hub stored them. A named person adds no
+// repository to a message, so the view that marks it is the message's own repository or none.
+// Nothing else marks it: not reading it, not readThread and not a connector.
+func (t *transaction) readToYou(r Request) (map[string]any, error) {
+	var last int64
+	if err := t.row(shownMessageSQL, r.RepositoryID, t.console.ID, t.console.Role, r.LastMessageID, r.Key).Scan(&last); err != nil {
+		return nil, missing(err, "unknown message in thread")
+	}
+	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, r.Key, last, r.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := result.RowsAffected() // modernc's sqlite always reports it
+	return map[string]any{"read": n}, nil
+}

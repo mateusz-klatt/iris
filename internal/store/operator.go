@@ -434,7 +434,14 @@ func (t *transaction) overview() (map[string]any, error) {
 	if len(recent) > 0 {
 		out["recent_mail"] = recent
 	}
-	return out, nil
+	byID := map[string]map[string]any{}
+	for _, mail := range recent {
+		byID[mail["id"].(string)] = mail
+	}
+	if err = t.markPeople(byID); err != nil {
+		return nil, err
+	}
+	return out, t.overviewToYou(out)
 }
 
 // recentVisibleMailLimit is how many newest visible messages an overview
@@ -701,7 +708,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
 			}
 		}
 	}
-	return page, nil
+	return page, t.markThreadPeople(out, r.RepositoryID)
 }
 
 func (t *transaction) threadsByRelevance(r Request, match, visible string, visibleArgs []any, limit int) ([]map[string]any, string, error) {
@@ -895,7 +902,11 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 		m["recipients"] = recipients
 	}
 	out["messages"] = messages
-	return out, nil
+	byID := map[string]map[string]any{}
+	for _, m := range messages {
+		byID[m["id"].(string)] = m
+	}
+	return out, t.markPeople(byID)
 }
 
 // readThread acknowledges the operator's unread mail through the requested high-water
