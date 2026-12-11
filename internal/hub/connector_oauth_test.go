@@ -1092,3 +1092,43 @@ func TestConnectorPathsRefuseInTheOAuthShape(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestConsoleListsAndRevokesAPersonsAssistants(t *testing.T) {
+	h, _, _ := connectorSendSetup(t)
+	access := connectorSendToken(t, h, `,"allow_send":true`)["access_token"].(string)
+	b := connectorBrowser(t, h, "Person")
+	header := http.Header{"Origin": {connectorOrigin}, "X-Iris-Csrf": {b.csrf}}
+	list := func() []any {
+		return connectorJSON(t, connectorCall(h, "GET", "/v1/ui/connector/grants", "", nil, b.cookie))["grants"].([]any)
+	}
+	revoke := func(body string, header http.Header, cookie *http.Cookie) int {
+		return connectorCall(h, "POST", "/v1/ui/connector/revoke", body, header, cookie).Code
+	}
+	grants := list()
+	if len(grants) != 1 || grants[0].(map[string]any)["client_name"] == "" {
+		t.Fatal(grants)
+	}
+	id := `{"id":"` + grants[0].(map[string]any)["id"].(string) + `"}`
+	for want, code := range map[int]int{
+		http.StatusUnauthorized: revoke(id, header, nil),
+		http.StatusForbidden:    revoke(id, http.Header{"Origin": {connectorOrigin}}, b.cookie),
+		http.StatusBadRequest:   revoke(`{"id":1}`, header, b.cookie),
+		http.StatusNotFound:     revoke(`{"id":"cg_unknown"}`, header, b.cookie),
+	} {
+		if code != want {
+			t.Errorf("revoke answered %d, want %d", code, want)
+		}
+	}
+	if w := connectorCall(h, "GET", "/v1/ui/connector/grants", "", nil); w.Code != http.StatusUnauthorized {
+		t.Error("a visitor listed grants", w.Code)
+	}
+	// Removing --connectors leaves grants valid, so a person can still end one.
+	h.connectors = false
+	if code := revoke(id, header, b.cookie); code != http.StatusOK || len(list()) != 0 {
+		t.Fatal("the grant was not revoked", code)
+	}
+	h.connectors = true
+	if w := connectorCall(h, "POST", "/mcp", mcpRequest("tools/list", 1, nil), mcpHeader(access)); w.Code != http.StatusUnauthorized {
+		t.Fatal("a revoked assistant still answers", w.Code)
+	}
+}
