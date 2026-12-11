@@ -149,7 +149,8 @@ func TestMarkingReadLooksForTheReadersOwnDeliveryFirst(t *testing.T) {
 	// The message is looked up in a subquery that runs for each delivery found.
 	var outer, inner int
 	for i, line := range plan {
-		if strings.Contains(line, "SEARCH pd USING") {
+		// Both keys: a seek for each message named, not a walk through all the caller's own.
+		if strings.HasSuffix(line, "SEARCH pd USING INDEX sqlite_autoindex_PersonDelivery_1 (message_id=? AND account_id=?)") {
 			outer = i + 1
 		}
 		if strings.Contains(line, "CORRELATED SCALAR SUBQUERY") {
