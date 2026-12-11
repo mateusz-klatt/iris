@@ -47,7 +47,7 @@ func runRelocatedEndedMarkerDoctor(t *testing.T, identical bool, opt Options, se
 		t.Fatal(err)
 	}
 	config := filepath.Join(filepath.Dir(fallbackToken), "client.json")
-	if err := hubclient.WriteConfig(config, hubclient.FileConfig{Hub: hubclient.DefaultHubURL, TokenFile: primaryToken}); err != nil {
+	if err := hubclient.UpdateConfig(config, hubclient.FileConfig{Hub: hubclient.DefaultHubURL, TokenFile: primaryToken}); err != nil {
 		t.Fatal(err)
 	}
 	setup(hook.NewSessions(primaryToken), hook.NewSessions(fallbackToken), now)

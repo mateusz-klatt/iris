@@ -22,7 +22,7 @@ func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	if err := os.WriteFile(tokenPath, []byte("real-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{
 		Hub: "https://pinned.example", TokenFile: "hub.token", HostID: "Pinned-İ",
 	}); err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestPinnedConfigIgnoresEnvironmentAndPinsTokenLocation(t *testing.T) {
 	}
 
 	// Redirecting token_file outside <dir>/hub.token inside client.json fails closed.
-	if err := WriteConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://pinned.example", TokenFile: "other.token"}); err != nil {
+	if err := UpdateConfig(filepath.Join(dir, "client.json"), FileConfig{Hub: "https://pinned.example", TokenFile: "other.token"}); err != nil {
 		t.Fatal(err)
 	}
 	r, _, err = (PinnedConfig{ConfigDir: func() (string, error) { return dir, nil }}).Load()

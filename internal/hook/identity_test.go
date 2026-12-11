@@ -310,7 +310,7 @@ func TestSessionFilesAreReadOnlyUnderTheLock(t *testing.T) {
 func TestARevisionTheLockKeptFromBeingReadIsRecorded(t *testing.T) {
 	env := failureEnv(t)
 	m := sessionsFor(env)
-	r := Runner{ClientName: "codex", Getenv: env, logAfter: never}
+	r := Runner{ClientName: "codex", Getenv: env, logAfter: never}.withHubProfile()
 	ev := Event{Client: ClientCodex, Kind: KindPrompt, SessionID: "s"}
 	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(ev))
 	release, err := m.lock(hookLockBudget)

@@ -58,25 +58,24 @@ type Hub interface {
 // Runner executes one hook invocation.
 type Runner struct {
 	// Status, Gitlinks and IndexID stand in for gitinfo's in tests; nil means git itself.
-	Status            func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)
-	Gitlinks          func(context.Context, string) ([]string, error)
-	IndexID           func(string) (gitinfo.IndexID, error)
-	Now               func() time.Time
-	ClientName        string
-	EventName         string
-	Stdin             io.Reader
-	Getenv            func(string) string
-	Hub               Hub
-	Find              func(dir string) (gitinfo.Repo, error)
-	Ancestor          func() (proc.Ancestor, error)
-	Host              func() string
-	Getwd             func() (string, error)
-	GOOS              string
-	IrisPath          func() string
-	PinnedConfigDir   func() (string, error)
-	Deadline          time.Duration
-	SuccessionEnabled func(context.Context) bool
-	profile           *hookProfile
+	Status          func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)
+	Gitlinks        func(context.Context, string) ([]string, error)
+	IndexID         func(string) (gitinfo.IndexID, error)
+	Now             func() time.Time
+	ClientName      string
+	EventName       string
+	Stdin           io.Reader
+	Getenv          func(string) string
+	Hub             Hub
+	Find            func(dir string) (gitinfo.Repo, error)
+	Ancestor        func() (proc.Ancestor, error)
+	Host            func() string
+	Getwd           func() (string, error)
+	GOOS            string
+	IrisPath        func() string
+	PinnedConfigDir func() (string, error)
+	Deadline        time.Duration
+	profile         *hookProfile
 	// Memory keeps each session's generation between hook processes. Nil means a file
 	// beside the token.
 	Memory Memory
@@ -98,7 +97,8 @@ type Runner struct {
 	openLog func(string, int, os.FileMode) (logFile, error)
 	// configAfter starts the failure recorder's client.json read budget. Nil means time.After.
 	configAfter func(time.Duration) <-chan time.Time
-	// readConfig reads client.json for the failure recorder. Nil means os.ReadFile.
+	// readConfig reads client.json for a profile taken from the Runner's environment, which the
+	// failure recorder shares, and for a recorder outside a run. Nil means the default reader.
 	readConfig func(string) ([]byte, error)
 	// logged runs once the failure write has finished, even after Run has returned.
 	logged func()
@@ -118,8 +118,38 @@ type Runner struct {
 // hookProfile takes one lazy snapshot of the profile used for hub requests and
 // the session files beside its token. The token contents can still change.
 type hookProfile struct {
+	config       hubclient.EnvConfig
 	load         func() hubclient.Resolved
 	tokenFromEnv func() string
+	ready        chan struct{}
+	snapshot     hubclient.Resolved // published by closing ready
+}
+
+// boundedTokenFile is the failure recorder's token path. An explicit path needs no client.json.
+// Otherwise it waits up to budget for the snapshot, which a run has usually loaded already, and
+// then falls back to the default token path. A load that panics also falls back.
+func (p *hookProfile) boundedTokenFile(budget time.Duration, after func(time.Duration) <-chan time.Time) (string, error) {
+	fallback, fromEnv, err := p.config.BaseTokenPath()
+	if err != nil || fromEnv {
+		return fallback, err
+	}
+	select {
+	case <-p.ready:
+	default:
+		go func() {
+			defer func() { _ = recover() }()
+			p.load()
+		}()
+		if after == nil {
+			after = time.After
+		}
+		select {
+		case <-p.ready:
+		case <-after(budget):
+			return fallback, nil
+		}
+	}
+	return p.snapshot.TokenFile, nil
 }
 
 func (p *hookProfile) HubURL() string         { return p.load().HubURL() }
@@ -138,14 +168,22 @@ func (p *hookProfile) TokenPath() (string, error) {
 	return p.load().TokenPath()
 }
 
+// withHubProfile gives the run its one profile snapshot. The hub's own environment profile is
+// used when it has one, and the hub then reads that snapshot too. Otherwise the snapshot comes
+// from the Runner's environment. Every token path, session file and hub URL of the run reads it,
+// so nothing in one run resolves client.json a second time.
 func (r Runner) withHubProfile() Runner {
-	hub, ok := r.Hub.(*hubclient.Client)
-	if !ok || hub == nil {
-		return r
+	hub, _ := r.Hub.(*hubclient.Client)
+	var config hubclient.EnvConfig
+	fromHub := false
+	if hub != nil {
+		config, fromHub = hub.Config.(hubclient.EnvConfig)
 	}
-	config, ok := hub.Config.(hubclient.EnvConfig)
-	if !ok {
-		return r
+	if !fromHub {
+		if r.Getenv == nil {
+			return r
+		}
+		config = hubclient.EnvConfig{Getenv: r.Getenv, ReadFile: r.readConfig}
 	}
 	getenv := config.Getenv
 	if getenv == nil {
@@ -158,7 +196,16 @@ func (r Runner) withHubProfile() Runner {
 		}
 		return getenv(key)
 	}
-	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
+	profile := &hookProfile{config: config, tokenFromEnv: tokenFromEnv, ready: make(chan struct{})}
+	profile.load = sync.OnceValue(func() hubclient.Resolved {
+		profile.snapshot = config.Load()
+		close(profile.ready)
+		return profile.snapshot
+	})
+	r.profile = profile
+	if !fromHub {
+		return r
+	}
 	client := *hub
 	client.Config = r.profile
 	r.Hub = &client
@@ -173,6 +220,9 @@ func (r Runner) Run() Output {
 	var failure error
 	var failureStage string
 	var observations []string
+	// The run and its failure recorder share one profile snapshot, so a failure is logged beside
+	// the token the run used without reading client.json again. Taking it reads nothing.
+	r = r.withHubProfile()
 	defer func() {
 		var entries []Failure
 		for _, obs := range observations {
@@ -214,7 +264,7 @@ func (r Runner) Run() Output {
 				ch <- allow
 			}
 		}()
-		ch <- r.withHubProfile().execute(ctx, state)
+		ch <- r.execute(ctx, state)
 	}()
 	select {
 	case out := <-ch:

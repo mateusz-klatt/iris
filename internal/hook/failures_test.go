@@ -306,7 +306,7 @@ func TestRecordFailureUsesRelocatedTokenFileFromClientConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	relocated := filepath.Join(t.TempDir(), "hub.token")
-	if err := hubclient.WriteConfig(filepath.Join(filepath.Dir(fallback), "client.json"), hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(filepath.Join(filepath.Dir(fallback), "client.json"), hubclient.FileConfig{
 		Hub:       "http://127.0.0.1:7878",
 		TokenFile: relocated,
 	}); err != nil {
@@ -350,7 +350,10 @@ func TestRecordFailureFallsBackWhenClientConfigStalls(t *testing.T) {
 		close(unblock)
 		<-readDone
 	}()
-	stalled := func(time.Duration) <-chan time.Time {
+	stalled := func(budget time.Duration) <-chan time.Time {
+		if budget != 15*time.Millisecond {
+			t.Errorf("failure recorder allowed %v for client.json, want 15ms", budget)
+		}
 		c := make(chan time.Time)
 		go func() {
 			<-entered

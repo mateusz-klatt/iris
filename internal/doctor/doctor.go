@@ -91,6 +91,7 @@ type Result struct {
 	TokenUnavailable bool
 	TokenDetail      string
 	HubDetail        string
+	hostRepair       string
 	// DatabaseBytes is the hub database's size, when the hub says it.
 	DatabaseBytes int64
 	Stored        bool
@@ -207,8 +208,10 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		hubURL = opt.HubURL
 		source = "command line"
 	}
-	if err := resolved.ConfigErr(); err != nil && !errors.Is(err, hubclient.ErrInvalidHostID) {
-		return Result{}, err
+	configErr := resolved.ConfigErr()
+	invalidHostID := errors.Is(configErr, hubclient.ErrInvalidHostID)
+	if configErr != nil && !invalidHostID {
+		return Result{}, configErr
 	}
 	tokenFile := resolved.TokenFile
 	if opt.TokenFile != "" {
@@ -225,6 +228,12 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	}
 	probe := probeHub(ctx, hubURL, token, host, tokenReadErr, opt.HTTP)
 	res := Result{tokenFile: tokenFile, fallbackTokenFile: fallbackTokenFile, HubURL: hubURL, HubSource: source, HubUp: probe.up, TokenOK: probe.tokenOK, TokenScope: probe.scope, TokenUnchecked: probe.unchecked, TokenUnavailable: probe.unavailable, TokenDetail: probe.tokenDetail, HubDetail: probe.detail, DatabaseBytes: probe.databaseBytes, lastHostMismatchMS: probe.lastMismatchMS}
+	switch {
+	case invalidHostID:
+		res.hostRepair = fmt.Sprintf("Correct or remove the invalid host_id in %s by hand.", resolved.ConfigFile)
+	case probe.hostScopeMissing:
+		res.hostRepair = "Save the ID the token is bound to with iris setup --host-id ID (docs/deploy.md), or ask the Iris owner to enroll this host."
+	}
 	res.Report.CheckedAt = opt.Now().UTC()
 	res.Report.Host = host
 	for _, c := range integrate.All() {
@@ -349,6 +358,9 @@ func (r Result) Format() string {
 			}
 			fmt.Fprintf(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
 		}
+	}
+	if r.hostRepair != "" {
+		fmt.Fprintln(&b, r.hostRepair)
 	}
 	for _, c := range r.Report.Clients {
 		fmt.Fprintf(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
@@ -941,6 +953,7 @@ const tokenScopePath = "/v1/token-scope"
 // hubProbe is what one run learned about the hub and the token.
 type hubProbe struct {
 	up, tokenOK, unchecked, unavailable bool
+	hostScopeMissing                    bool
 	scope                               TokenScope
 	lastMismatchMS                      int64
 	// databaseBytes is the hub database's size, which grows with mail (ADR 006).
@@ -1028,7 +1041,8 @@ func probeHub(ctx context.Context, base, token, host string, tokenErr error, hc 
 	case !hostless && (probe.scope == TokenScopeBound || probe.scope == TokenScopeLegacy):
 		probe.tokenOK = true
 	case hostless && hostRefused:
-		probe.unchecked, probe.tokenDetail = true, "this machine has no valid host ID, so the hub accepted the token but its scope was not checked; set a valid host_id in client.json to the ID the token is bound to (docs/deploy.md), or ask the Iris owner to enroll this host"
+		probe.unchecked, probe.hostScopeMissing = true, true
+		probe.tokenDetail = "this machine has no valid host ID, so the hub accepted the token but its scope was not checked"
 	default:
 		// Includes a hub that claims a scope for no host: no host, no scope.
 		probe.scope = TokenScopeUnavailable

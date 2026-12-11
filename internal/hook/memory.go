@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
-	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
@@ -982,15 +981,8 @@ func (r Runner) memory() Memory {
 	if r.Memory != nil {
 		return r.Memory
 	}
-	if r.Getenv == nil {
-		return nil
-	}
-	resolveTokenPath := (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath
-	if r.profile != nil {
-		resolveTokenPath = r.profile.TokenPath
-	}
-	token, err := resolveTokenPath()
-	if err != nil {
+	token, err := r.tokenPath()
+	if err != nil || token == "" {
 		return nil
 	}
 	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, restrict: config.OwnerOnly}

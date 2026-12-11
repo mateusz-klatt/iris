@@ -19,6 +19,117 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
+func TestHookSharesItsProfileWithSuccessionAndFailureLogging(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting string
+		wantProof     bool
+	}{
+		{"enabled", "true", true},
+		{"non-boolean", `"true"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			defaultToken := filepath.Join(root, "hub.token")
+			relocatedToken := filepath.Join(t.TempDir(), "hub.token")
+			configPath := filepath.Join(root, "client.json")
+			profile := fmt.Sprintf(`{"hub_url":"https://hub.example","token_file":%s,"session_succession":%s}`, quote(relocatedToken), tc.setting)
+			if err := os.WriteFile(configPath, []byte(profile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(relocatedToken, []byte("bound-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := func(string) string { return "" }
+			var reads, requests int
+			cfg := hubclient.EnvConfig{
+				Getenv: env, DefaultTokenFile: defaultToken,
+				ReadFile: func(path string) ([]byte, error) {
+					raw, err := os.ReadFile(path)
+					if path == configPath {
+						reads++
+						if reads == 1 && err == nil {
+							// The next lookup would move the log and read a different setting.
+							err = os.WriteFile(configPath, []byte(`{"session_succession":`+fmt.Sprint(!tc.wantProof)+`}`), 0o600)
+						}
+					}
+					return raw, err
+				},
+			}
+			transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+				requests++
+				var session hubclient.SessionRequest
+				if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
+					return nil, err
+				}
+				if req.URL.Path != "/v1/sessions" || req.Header.Get("Authorization") != "Bearer bound-token" ||
+					session.SuccessionProof != tc.wantProof {
+					t.Errorf("registration at %s with proof=%v and expected bearer=%v", req.URL.Path,
+						session.SuccessionProof, req.Header.Get("Authorization") == "Bearer bound-token")
+				}
+				return &http.Response{StatusCode: http.StatusInternalServerError,
+					Body: io.NopCloser(strings.NewReader(`{"error":{"code":"internal"}}`))}, nil
+			})
+			r := Runner{
+				ClientName: "claude", EventName: "SessionStart", Getenv: env,
+				Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
+				Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
+				Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+				after: never, logAfter: never, configAfter: never,
+			}
+			assertAllow(t, ClientClaude, r.Run())
+			if reads != 1 || requests != 1 {
+				t.Fatalf("config reads=%d, registrations=%d, want one of each", reads, requests)
+			}
+			if failures, err := ReadRecentFailures(relocatedToken, 10); err != nil || len(failures) != 1 ||
+				failures[0].Stage != "session" || failures[0].Error != "hub request failed" {
+				t.Fatalf("relocated failure log: %+v, %v", failures, err)
+			}
+			if failures, err := ReadRecentFailures(defaultToken, 10); err != nil || len(failures) != 0 {
+				t.Fatalf("default failure log: %+v, %v", failures, err)
+			}
+		})
+	}
+}
+
+// With the default reader, a real regular client.json passes the strict read, so its
+// session_succession setting reaches the registration as a succession proof (#583).
+func TestHookSendsSuccessionProofFromARegularClientJSON(t *testing.T) {
+	root := t.TempDir()
+	token := filepath.Join(root, "hub.token")
+	profile := `{"hub_url":"https://hub.example","session_succession":true}`
+	if err := os.WriteFile(filepath.Join(root, "client.json"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(token, []byte("bound-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(string) string { return "" }
+	var proofs []bool
+	transport := restoreTransport(func(req *http.Request) (*http.Response, error) {
+		var session hubclient.SessionRequest
+		if err := json.NewDecoder(req.Body).Decode(&session); err != nil {
+			return nil, err
+		}
+		if req.URL.String() != "https://hub.example/v1/sessions" || req.Header.Get("Authorization") != "Bearer bound-token" {
+			t.Errorf("registration at %s or with the wrong bearer", req.URL)
+		}
+		proofs = append(proofs, session.SuccessionProof)
+		return &http.Response{StatusCode: http.StatusInternalServerError,
+			Body: io.NopCloser(strings.NewReader(`{"error":{"code":"internal"}}`))}, nil
+	})
+	r := Runner{
+		ClientName: "claude", EventName: "SessionStart", Getenv: env,
+		Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
+		Hub:   &hubclient.Client{Config: hubclient.EnvConfig{Getenv: env, DefaultTokenFile: token}, HTTP: &http.Client{Transport: transport}},
+		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+		after: never, logAfter: never, configAfter: never,
+	}
+	assertAllow(t, ClientClaude, r.Run())
+	if len(proofs) != 1 || !proofs[0] {
+		t.Fatalf("registrations sent proofs %v, want one with a succession proof", proofs)
+	}
+}
+
 func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 	root := t.TempDir()
 	for _, event := range []struct{ name, payload, route string }{
@@ -175,7 +286,7 @@ func TestHookKeepsSessionProofInItsResolvedProfile(t *testing.T) {
 		if err := os.WriteFile(token, []byte(p.token+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: p.url, TokenFile: token, HostID: p.host}); err != nil {
+		if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: p.url, TokenFile: token, HostID: p.host}); err != nil {
 			t.Fatal(err)
 		}
 		mem := fileMemory{dir: filepath.Join(dir, "sessions"), now: time.Now, restrict: config.OwnerOnly}
@@ -349,6 +460,55 @@ func TestCredentialRefusalDoesNotRecheckOrPublishLocalProof(t *testing.T) {
 			}
 			if got, err := os.ReadFile(ended); string(got) != "damaged concurrently" || err != nil {
 				t.Errorf("end marker changed to %q: %v", got, err)
+			}
+		})
+	}
+}
+
+// A run whose hub carries no environment profile still reads client.json once (#583). Its
+// session files, Antigravity and Grok token paths and hub URL all come from that one snapshot,
+// so a client.json replaced during the run moves none of them.
+func TestARunWithoutAHubProfileReadsTheEnvironmentOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hub  Hub
+	}{
+		{"no hub client", nil},
+		{"a hub client with its own configuration", &hubclient.Client{Config: hubURL("http://127.0.0.1:1")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			token := filepath.Join(dir, "hub.token")
+			clientJSON := filepath.Join(dir, "client.json")
+			if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://first.example"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reads := map[string]int{}
+			r := Runner{Hub: tc.hub, Getenv: func(key string) string {
+				reads[key]++
+				if key == "IRIS_TOKEN_FILE" {
+					return token
+				}
+				return ""
+			}}.withHubProfile()
+			if r.Hub != tc.hub {
+				t.Fatalf("a hub without an environment profile was replaced: %#v", r.Hub)
+			}
+			for i := range 2 {
+				m, ok := r.memory().(fileMemory)
+				path, err := r.tokenPath()
+				grok, grokErr := grokPIDDirectoryFor(r.tokenPath())
+				if !ok || m.dir != filepath.Join(dir, "sessions") || path != token || err != nil ||
+					r.antigravityTokenPath() != token || grok != filepath.Join(dir, grokPIDDirName) || grokErr != nil ||
+					r.hubURL() != "https://first.example" {
+					t.Fatalf("pass %d: memory %#v, token %q %v, grok %q %v, hub %q", i, r.memory(), path, err, grok, grokErr, r.hubURL())
+				}
+				if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://second.example"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if reads["IRIS_TOKEN_FILE"] != 1 || reads["IRIS_HUB_URL"] != 1 {
+				t.Fatalf("environment reads %v, want one of each", reads)
 			}
 		})
 	}

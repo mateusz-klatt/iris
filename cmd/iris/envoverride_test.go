@@ -32,7 +32,7 @@ func TestHubVariablesOverrideClientJSON(t *testing.T) {
 	defer trap.Close()
 	writeTrap := func(dir string) {
 		t.Helper()
-		if err := hubclient.WriteConfig(filepath.Join(dir, "client.json"), hubclient.FileConfig{Hub: trap.URL, TokenFile: filepath.Join(dir, "trap.token")}); err != nil {
+		if err := hubclient.UpdateConfig(filepath.Join(dir, "client.json"), hubclient.FileConfig{Hub: trap.URL, TokenFile: filepath.Join(dir, "trap.token")}); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "trap.token"), []byte("trap"), 0o600); err != nil {

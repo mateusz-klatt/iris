@@ -751,13 +751,40 @@ Iris hub.token (os.UserConfigDir/iris). The file contains `hub_url`, `token_file
 and `host_id`; relative `token_file` paths are relative to `client.json`.
 
 `host_id` is this installation's logical host ID for host-bound tokens (ADR 040). Without it, the
-clients use the operating system's host name. No command writes it: to enroll a host under another
-ID, or to keep an ID across an OS rename, add it to `client.json` by hand, for example
-`"host_id": "workstation"`. The value is exact and case-sensitive, at most 255 bytes, with no
-space, control character, `/`, `\` or `:`, and it may not be `operator` or `unknown`. Then mint
-the token for the same ID with `iris token add --host-id ID NAME` on the hub, and run `iris doctor`
-to see which host it checks. An environment override wins
-per field. GUI and IDE sessions read the saved file without shell-profile exports.
+clients use the operating system's host name. To enroll a host under another ID, or to keep an ID
+across an OS rename, run `iris setup --host-id workstation` with your usual setup flags. Setup
+shows the ID in its plan, says when it replaces a saved one, and writes it with the rest of
+`client.json`. While interactive setup waits for confirmation, another process may change `client.json`. Under
+the config lock, before every write attempt, setup compares the token path and any hub it did not
+get from `--hub` with what it showed. When either changed, setup writes nothing and asks you to
+run it again. When only the saved `host_id` changed, setup shows the new plan for confirmation,
+unless the other process saved the ID you approved. `iris setup --yes` shows no plan and does not
+make this comparison. A later setup without `--host-id` keeps the saved ID. The value is exact and
+case-sensitive, at most 255 bytes, with no whitespace, control character, `/`, `\` or `:`, and it
+may not be `operator` or `unknown`; setup refuses any other value before it writes anything. Setup
+cannot repair a `client.json` whose saved `host_id` is already invalid: correct or remove that
+field by hand first. Before saving a different host ID, have a token bound to the new ID ready.
+Mint it on the hub with `iris token add --host-id ID NAME`. Hooks pick up the saved ID on the next
+invocation. Running `iris mcp` and `iris watch` processes switch IDs when they restart. Place the
+matching token at the configured path during the cutover, restart those processes, and check the
+host that `iris doctor` reports.
+
+Before the change, read and handle the mail of the sessions on this host. Sessions under the new
+ID are new sessions with new handles, and nothing moves mail or claims from the old ones. After
+the change, start fresh client sessions. A client session that continues across the change, or
+is resumed later, keeps its native session ID, so any local session proof it saved stays under the
+same name and still holds a generation from the old ID. Its hooks send that generation under the
+new ID, the hub has no such session there, and it refuses the registration: the hook records the
+refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
+`iris watch` does not clear that proof. The refusal depends on that proof: a resumed session whose
+hooks never saved one sends no generation and registers under the new ID as a new session, with
+none of the old session's mail or claims. Setup does not detect or end such sessions.
+
+A local hub needs one more step first: see
+[Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub).
+
+An environment override wins per field. GUI and IDE sessions
+read the saved file without shell-profile exports.
 Malformed files fail explicitly; hooks still follow their fail-open contract, while bad or
 stalled `session_succession` reads fail off without invalidating `hub_url` or `token_file`.
 `iris setup` never sets `session_succession` unless asked to change it, re-reading any
@@ -838,6 +865,22 @@ ProxyPassReverse "/" "http://127.0.0.1:7878/"
 The WebSocket lines must come first, because Apache uses the first match. Check that the vhost also
 removes client-supplied `X-Forwarded-*` and `Forwarded` headers and then sets `X-Forwarded-Proto https`.
 
+## Separating the owner token on a local hub
+
+Unless the service was installed with another `--token-file`, `iris setup` gives the service the
+client token path, so the service and the client share one `hub.token`. The service reads that
+file as its owner credential when it starts. A host token installed there becomes the owner
+credential at the next service restart, and the previous owner token stops working. Setup warns
+whenever a local `--host-id` plan finds the service and the client token naming the same file,
+whether or not the ID changes. It does not move the owner token, and nothing stops a host token
+from being written there. Migrate first, as ADR 040 describes: copy the current owner token to a
+separate private file (0600 on Unix or an owner-only DACL on Windows), run
+`iris service install --token-file OWNER-PATH`, and check owner access there with
+`iris token --owner-token-file OWNER-PATH list`. Then mint the host token with
+`iris token --owner-token-file OWNER-PATH add --host-id ID NAME` and install it at the client
+path. ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
+in the client file until now.
+
 ## Moving a host to its own token
 
 Every host starts on the hub's own token, the owner token in `hub.token`. A host token gives the same
@@ -863,7 +906,11 @@ into a chat, a ticket or an Iris message.
 
 3. On the host, replace the contents of its token file, and keep the file's path. The file is the one
    `iris setup` printed: `hub.token` in the Iris configuration directory, unless `client.json` or
-   `IRIS_TOKEN_FILE` names another.
+   `IRIS_TOKEN_FILE` names another. If this host also runs the hub's local service and that service
+   reads its owner token from the same file, do
+   [Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub) first.
+   Otherwise the service reads the host token as its owner token at its next restart, and the owner
+   token stops working. Nothing in this procedure checks for that.
 
    ```bash
    CONFIG="$HOME/Library/Application Support/iris"   # Linux: ~/.config/iris

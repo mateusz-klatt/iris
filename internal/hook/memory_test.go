@@ -596,12 +596,12 @@ func TestMemoryLivesBesideTheToken(t *testing.T) {
 			return token
 		}
 		return ""
-	}}
+	}}.withHubProfile()
 	m, ok := r.memory().(fileMemory)
 	if !ok || m.dir != filepath.Join(filepath.Dir(token), "sessions") || m.restrict == nil {
 		t.Fatalf("%#v", r.memory())
 	}
-	if (Runner{}).memory() != nil {
+	if (Runner{}).withHubProfile().memory() != nil {
 		t.Fatal("a Runner without an environment has nowhere private to write")
 	}
 	given := &recoveryHub{}
@@ -611,7 +611,7 @@ func TestMemoryLivesBesideTheToken(t *testing.T) {
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(key, "")
 	}
-	if (Runner{Getenv: func(string) string { return "" }}).memory() != nil {
+	if (Runner{Getenv: func(string) string { return "" }}).withHubProfile().memory() != nil {
 		t.Fatal("no token path, so no memory")
 	}
 }

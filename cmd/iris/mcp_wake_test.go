@@ -303,7 +303,7 @@ func TestMCPObserverPinsResolvedTokenAndSkipsConfigRereads(t *testing.T) {
 	}
 	relocatedToken := filepath.Join(relocatedDir, "hub.token")
 	cfgPath := filepath.Join(filepath.Dir(defaultToken), "client.json")
-	if err := hubclient.WriteConfig(cfgPath, hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(cfgPath, hubclient.FileConfig{
 		Hub:       "http://127.0.0.1:1",
 		TokenFile: relocatedToken,
 	}); err != nil {
@@ -336,7 +336,7 @@ func TestMCPObserverPinsResolvedTokenAndSkipsConfigRereads(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherToken := filepath.Join(otherDir, "hub.token")
-	if err := hubclient.WriteConfig(cfgPath, hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(cfgPath, hubclient.FileConfig{
 		Hub:       "http://127.0.0.1:1",
 		TokenFile: otherToken,
 	}); err != nil {

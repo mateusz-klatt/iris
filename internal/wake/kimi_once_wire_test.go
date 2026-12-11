@@ -102,7 +102,7 @@ func TestKimiOnceUsesPinnedHostID(t *testing.T) {
 	const hubURL, host = "http://127.0.0.1:9", "Desk-İ"
 	load, dir := pinnedKimiConfig(t, hubURL)
 	path := filepath.Join(dir, "client.json")
-	if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: hubURL, HostID: host}); err != nil {
+	if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: hubURL, HostID: host}); err != nil {
 		t.Fatal(err)
 	}
 	getpid := func() int { return 77 }

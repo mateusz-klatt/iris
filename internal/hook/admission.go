@@ -60,6 +60,12 @@ func lockDeadlineFromCtx(ctx context.Context) time.Time {
 
 func endedMarkerPath(prefix string) string { return prefix + ".ended" }
 
+// successionEnabled is the run's session_succession from the profile snapshot, and off without
+// a profile or once the run's context has ended.
+func (r Runner) successionEnabled(ctx context.Context) bool {
+	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
+}
+
 func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {
 	m := r.memory()
 	a := &registrationAttempt{
@@ -69,7 +75,7 @@ func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev 
 		client:            string(ev.Client),
 		session:           ev.SessionID,
 		stage:             stage,
-		successionEnabled: r.SuccessionEnabled != nil && r.SuccessionEnabled(ctx),
+		successionEnabled: r.successionEnabled(ctx),
 	}
 	if files, ok := m.(fileMemory); ok {
 		a.files = files

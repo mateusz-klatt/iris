@@ -249,7 +249,7 @@ func TestDoctorReportsConfigurationSource(t *testing.T) {
 	layout := integrate.Layout{Home: home, GOOS: "linux", Getenv: func(string) string { return "" }, LookPath: func(string) (string, error) { return "", os.ErrNotExist }}
 	token := defaultTokenFile(layout)
 	path := filepath.Join(filepath.Dir(token), "client.json")
-	if err := hubclient.WriteConfig(path, hubclient.FileConfig{Hub: srv.URL, TokenFile: token}); err != nil {
+	if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: srv.URL, TokenFile: token}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(token, []byte("secret"), 0600); err != nil {
@@ -358,7 +358,7 @@ func TestDoctorMergesRelocatedAndFallbackLogsByTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	relocatedToken := filepath.Join(relocatedDir, "hub.token")
-	if err := hubclient.WriteConfig(filepath.Join(filepath.Dir(defaultToken), "client.json"), hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(filepath.Join(filepath.Dir(defaultToken), "client.json"), hubclient.FileConfig{
 		Hub:       srv.URL,
 		TokenFile: relocatedToken,
 	}); err != nil {
@@ -545,7 +545,7 @@ func TestDoctorDoesNotDoubleCountAliasedSymlinkLogDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliasToken := filepath.Join(aliasDir, "hub.token")
-	if err := hubclient.WriteConfig(filepath.Join(defaultDir, "client.json"), hubclient.FileConfig{
+	if err := hubclient.UpdateConfig(filepath.Join(defaultDir, "client.json"), hubclient.FileConfig{
 		Hub:       srv.URL,
 		TokenFile: aliasToken,
 	}); err != nil {
