@@ -432,6 +432,14 @@ describe("mail to you", () => {
     expect(await screen.findByRole("heading", { name: "Mail to you", level: 1 })).toBeVisible();
   });
 
+  it("opens the ordinary mailbox from its address on a hub without it", async () => {
+    delete hub.overview.unread_to_you;
+    open("#/messages?to_you=1");
+    expect(await screen.findByRole("heading", { name: "My messages", level: 1 })).toBeVisible();
+    await waitFor(() => expect(window.location.hash).toBe("#/messages"));
+    await waitFor(() => expect(hub.listed.at(-1)!.get("agent")).toBe("human"));
+  });
+
   it("gives a member the same list under the same name", async () => {
     signInAsMember();
     const user = userEvent.setup();

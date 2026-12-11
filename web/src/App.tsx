@@ -624,6 +624,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
   const peopleRepository = !hubNamesPeople || !canSend ? "" : activeView === "compose" ? repositoryId : activeView === "messages" && thread !== null ? replyRepository : "";
   const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
+  // An address for mail to you on a hub without it opens the ordinary mailbox.
+  useEffect(() => {
+    if (overview !== null && !hubNamesPeople) {
+      setToYou(false);
+    }
+  }, [hubNamesPeople, overview]);
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
