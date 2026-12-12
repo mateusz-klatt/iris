@@ -12,6 +12,8 @@ export interface MailFilters {
   agent?: string;
   q?: string;
   sort?: "relevance";
+  /** Only mail that names the reader. */
+  toYou?: boolean;
   includeInactive?: boolean;
 }
 
@@ -57,6 +59,9 @@ function serializeMailFilters(mailScope: MailScope, filters?: MailFilters): stri
     if (filters.sort === "relevance") {
       params.set("sort", "relevance");
     }
+  }
+  if (mailScope === "mine" && filters.toYou === true) {
+    params.set("to_you", "1");
   }
   if (mailScope === "all" && filters.includeInactive === true) {
     params.set("inactive", "1");
@@ -128,6 +133,9 @@ function parseMailFilters(queryPart: string, mailScope: MailScope, member: boole
     if (params.get("sort") === "relevance") {
       filters.sort = "relevance";
     }
+  }
+  if (mailScope === "mine" && params.get("to_you") === "1") {
+    filters.toYou = true;
   }
   if (mailScope === "all" && !member) {
     const agent = params.get("agent");

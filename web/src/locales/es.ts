@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiqueta y tono guardados.",
     error: "No se pudo guardar la etiqueta y el tono.",
   },
+  people: {
+    search: "Encontrar personas",
+    empty: "Ninguna persona coincide con la búsqueda.",
+    notPrivate: "El correo a personas no es privado. Puede leerlo cualquiera que pueda leer el repositorio.",
+    needRepository: "Para elegir personas, elige primero el repositorio desde el que envías.",
+    missing: "Algunas personas elegidas no pueden recibir correo de este repositorio. Borra la selección y elige de nuevo.",
+    you: "{{name}} (tú)",
+    toYou: "Para ti",
+    mail: "Correo para ti",
+  },
   arrival: {
     one: "{{sender}} escribió",
     many: "{{sender}} escribió, {{count}} nuevos",

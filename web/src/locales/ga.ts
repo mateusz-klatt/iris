@@ -306,6 +306,16 @@ const translation = {
     saved: "Sábháladh an lipéad agus an ton.",
     error: "Níorbh fhéidir an lipéad agus an ton a shábháil.",
   },
+  people: {
+    search: "Aimsigh daoine",
+    empty: "Níl aon duine ag teacht leis an gcuardach seo.",
+    notPrivate: "Níl post chuig daoine príobháideach. Is féidir le gach duine atá in ann an stór a léamh é a léamh.",
+    needRepository: "Chun daoine a roghnú, roghnaigh ar dtús an stór a seolfaidh tú uaidh.",
+    missing: "Ní féidir le cuid de na daoine roghnaithe post a fháil ón stór seo. Glan an roghnú agus roghnaigh arís.",
+    you: "{{name}} (tusa)",
+    toYou: "Chugat",
+    mail: "Post chugat",
+  },
   arrival: {
     one: "Scríobh {{sender}}",
     many: "Scríobh {{sender}}, {{count}} nua",

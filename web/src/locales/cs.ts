@@ -306,6 +306,16 @@ const translation = {
     saved: "Označení a tón byly uloženy.",
     error: "Označení a tón se nepodařilo uložit.",
   },
+  people: {
+    search: "Najít osoby",
+    empty: "Hledání neodpovídá žádná osoba.",
+    notPrivate: "Pošta osobám není soukromá. Může ji číst každý, kdo může číst repozitář.",
+    needRepository: "Chcete-li vybrat osoby, nejprve zvolte repozitář, ze kterého odesíláte.",
+    missing: "Některé vybrané osoby nemohou dostávat poštu z tohoto repozitáře. Zrušte výběr a vyberte znovu.",
+    you: "{{name}} (vy)",
+    toYou: "Vám",
+    mail: "Pošta pro vás",
+  },
   arrival: {
     one: "{{sender}} napsal",
     many: "{{sender}} napsal, {{count}} nových",
