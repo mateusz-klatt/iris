@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -29,6 +30,9 @@ import (
 
 // exitProcess is the process boundary. Tests replace it so main can be called.
 var exitProcess = os.Exit
+
+// serveListen is the listener boundary for tests of serving failures.
+var serveListen = net.Listen
 
 // serveContext ends when the hub should stop. It is the process boundary for a signal:
 // Windows has no way for a process to send itself one, so a test there ends the hub here.
@@ -159,8 +163,28 @@ func run(args []string) error {
 	if *connectorPeople && !*connectorSend {
 		return errors.New("--connector-people needs --connector-send")
 	}
+	// Binding, preparing the token and loading TLS can fail before the store starts
+	// the recovery window or consumes the restore marker. Serve only once ready.
+	listener, err := serveListen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
+	// If the marker and token share a new directory, protect it before Token creates it.
 	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
 		return err
+	}
+	token, err := config.Token(cfg.TokenFile)
+	if err != nil {
+		return err
+	}
+	var tlsConfig *tls.Config
+	if cfg.TLSCert != "" {
+		pair, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			return err
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{pair}}
 	}
 	s, err := store.OpenWithHostTokens(cfg.Database, nil, *hostTokenMarker, *requireHostTokens)
 	if err != nil {
@@ -170,18 +194,6 @@ func run(args []string) error {
 	if s.Restored() {
 		fmt.Fprintln(os.Stderr, "Iris: this database is a restored backup, so the hub runs on a new stream (ADR 006)")
 	}
-	token, err := config.Token(cfg.TokenFile)
-	if err != nil {
-		return err
-	}
-	// Bind before building the Host allowlist or announcing: an ephemeral port
-	// (:0) is only known once bound, and a port already in use must not read as
-	// a hub that started.
-	listener, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = listener.Close() }()
 	allowed := listenAllowedHosts(cfg.Listen, listener.Addr().String())
 	for _, host := range strings.Split(hosts, ",") {
 		if host = strings.TrimSpace(host); host != "" {
@@ -210,7 +222,7 @@ func run(args []string) error {
 	// Over HTTP/2 a response's write deadline cannot unblock a full socket, so a client that stops
 	// reading would hold its handler. This closes a connection that takes no data.
 	http2 := &http.HTTP2Config{WriteByteTimeout: 30 * time.Second}
-	server := &http.Server{Handler: handler, HTTP2: http2, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Handler: handler, TLSConfig: tlsConfig, HTTP2: http2, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := serveContext()
 	defer stop()
 	done := make(chan struct{})
@@ -227,8 +239,8 @@ func run(args []string) error {
 	// Retention (ADR 006): sweep at start, then hourly, until the hub stops.
 	go s.RunSweeps(ctx, time.Hour, os.Stderr)
 	fmt.Fprintf(os.Stderr, "Iris listening on %s\n", listener.Addr())
-	if cfg.TLSCert != "" {
-		err = server.ServeTLS(listener, cfg.TLSCert, cfg.TLSKey)
+	if tlsConfig != nil {
+		err = server.ServeTLS(listener, "", "")
 	} else {
 		err = server.Serve(listener)
 	}

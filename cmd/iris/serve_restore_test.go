@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +13,92 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/store"
 )
+
+func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) {
+	for _, failure := range []string{"port in use", "invalid token file", "missing TLS certificate"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "hub.db")
+			s, err := store.Open(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"active", "recovering"} {
+				if _, err := s.Call(t.Context(), "sessions", store.Request{Host: "laptop", Client: "codex", SessionID: id, Cwd: dir, Worktree: dir, Source: "hook"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = raw.Close() }()
+			now := time.Now()
+			if err := store.MarkRestore(t.Context(), raw, now); err != nil {
+				t.Fatal(err)
+			}
+			deadline := now.Add(time.Minute).UnixMilli()
+			if _, err := raw.Exec("UPDATE Execution SET recovery_deadline=? WHERE session_id='recovering'", deadline); err != nil {
+				t.Fatal(err)
+			}
+
+			listen := "127.0.0.1:0"
+			tokenPath := filepath.Join(dir, "token-dir", "owner.token")
+			var tlsFlags []string
+			switch failure {
+			case "port in use":
+				taken, err := net.Listen("tcp", listen)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = taken.Close() }()
+				listen = taken.Addr().String()
+			case "invalid token file":
+				if err := os.MkdirAll(tokenPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "missing TLS certificate":
+				tlsFlags = []string{"--tls-cert", filepath.Join(dir, "missing.pem"), "--tls-key", filepath.Join(dir, "missing.key")}
+			}
+			var startupErr error
+			_, stderr := capture(t, func() {
+				startupErr = run(append([]string{"serve", "--listen", listen, "--db", path, "--token-file", tokenPath}, tlsFlags...))
+			})
+			var listenErr *net.OpError
+			switch failure {
+			case "port in use":
+				if !errors.As(startupErr, &listenErr) || listenErr.Op != "listen" {
+					t.Fatalf("expected a listen error, got %v", startupErr)
+				}
+			case "invalid token file":
+				if startupErr == nil || !strings.Contains(startupErr.Error(), "token must be a regular file") {
+					t.Fatalf("expected a token file error, got %v", startupErr)
+				}
+			case "missing TLS certificate":
+				if !errors.Is(startupErr, os.ErrNotExist) {
+					t.Fatalf("expected a missing certificate error, got %v", startupErr)
+				}
+			}
+			var epoch, markedMS int64
+			var active, recovering sql.NullInt64
+			if err := raw.QueryRow(`SELECT boot_epoch,
+				(SELECT COALESCE(MAX(made_ms),0) FROM RestoreMarker),
+				(SELECT recovery_deadline FROM Execution WHERE session_id='active'),
+				(SELECT recovery_deadline FROM Execution WHERE session_id='recovering') FROM Meta`).Scan(&epoch, &markedMS, &active, &recovering); err != nil {
+				t.Fatal(err)
+			}
+			if epoch != 1 || markedMS != now.UnixMilli() || active.Valid || recovering != (sql.NullInt64{Int64: deadline, Valid: true}) {
+				t.Fatalf("failed start changed state: epoch %d, marker time %d, active deadline %v, recovering deadline %v", epoch, markedMS, active, recovering)
+			}
+			if strings.Contains(stderr, "listening") || strings.Contains(stderr, "restored backup") {
+				t.Fatalf("a failed start announced %q", stderr)
+			}
+		})
+	}
+}
 
 // A hub started on a restored backup says that it runs on a new stream, once: the start consumes
 // the backup's restore marker, so the next start on the same database says nothing (ADR 006).

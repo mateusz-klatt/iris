@@ -3,6 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -198,6 +202,61 @@ func doHostRequest(t *testing.T, client *http.Client, url, hostHeader, bearer st
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+func TestServeUsesItsConfiguredTLSKeyPair(t *testing.T) {
+	dir := t.TempDir()
+	cert, certPath := certificateFor(t, net.IPv4(127, 0, 0, 1), dir)
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "hub.key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", "--tls-cert", certPath, "--tls-key", keyPath)
+	defer shutdown()
+	response, err := client.Get("https://" + addr + "/v1/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 {
+		t.Fatalf("TLS status request got %s over %s", response.Status, response.Proto)
+	}
+}
+
+func TestServeReportsAnUnexpectedListenerFailure(t *testing.T) {
+	listen, shutdown := serveListen, serveContext
+	t.Cleanup(func() { serveListen, serveContext = listen, shutdown })
+	serveListen = func(network, address string) (net.Listener, error) {
+		listener, err := net.Listen(network, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return listener, nil
+	}
+	serveContext = func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(t.Context(), 2*time.Second)
+	}
+	dir := t.TempDir()
+	err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "owner.token")})
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("expected the listener failure to reach the caller, got %v", err)
+	}
 }
 
 func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testing.T) {
