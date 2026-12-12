@@ -59,17 +59,17 @@ Iris 1.0.0 is tagged only when all of the following hold:
 
 **Proposed text of criterion 3:**
 
-> **An edit whose claim the hub no longer accepts is denied.** For Claude Code and Codex, a `lost` refusal of a pre-edit claim denies the edit when the call has a verified ID of its own ([D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters)). `key_reused` fails open, because for such calls it is known only from genuine retries. Every other failure keeps D3 fail-open. Every other client is covered by the outcome of [#691](https://github.com/mateusz-klatt/iris/issues/691).
+> **A `lost` pre-edit claim denies the edit.** #464 is closed. For Claude Code and Codex calls that pass the ID checks of [D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters), a `lost` error from the pre-edit touch denies the edit. A `key_reused` error, every other failure and every other client keep D3 fail-open. Which clients 1.0 supports is decided under criterion 6.
 
 **What differs.** The accepted text also asks that a verified `key_reused` denies the edit. v0.15.0 denies on `lost` and leaves `key_reused` open.
 
 **Why.**
 
-- The hub answers `key_reused` when a known call ID arrives with a request that does not match the first one.
-- For calls with an ID of their own, every known cause is a genuine retry. The checkout's recorded remote, or the session's generation, changed between two copies of the same edit. The first copy may already hold the claim, so a denial would stop a correct edit.
-- A different edit under the same ID would need the client to reuse an ID. None was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
+- `key_reused` means only that the request stored under a key differs from the new one. The hub cannot tell why.
+- A genuine retry can get it. If the checkout's recorded remote, or the session's generation, changed between two copies of one edit, the second copy no longer matches. The first may already hold the claim, so a denial would stop a correct edit.
+- A really different operation gets it only if it uses the same key. The hook makes the key from the conversation and the call ID. So either the client reuses an ID, or the same agent deliberately sends another operation under the hook's key. No reused ID was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
 
 **What stays open.**
 
 - If a client starts to reuse IDs, a second, different edit can pass without a claim. The release routine therefore [repeats the captures](../release.md#client-call-ids) for new client versions.
-- The hub could prove that two requests with one ID are different edits. The design is recorded in [#464](https://github.com/mateusz-klatt/iris/issues/464) and can be added later without breaking a contract.
+- [#464](https://github.com/mateusz-klatt/iris/issues/464) sketches a digest that could show that two requests with one key differ in tool, paths or rename ends. It could not see a change of content alone. Adding a denial later needs a review against the [compatibility policy](../compatibility.md).

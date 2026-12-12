@@ -596,21 +596,30 @@ The Homebrew upload gate above still requires a real tag's signed and notarized 
 The hook denies a Claude Code or Codex edit on a `lost` claim only because each tool call has an ID of
 its own ([D3, rule 8](architecture.md#d3-one-hook-path-with-per-client-adapters)). Neither vendor
 promises that. Before a release, compare the versions of both clients that the release is tested with
-to the newest `PreToolUse-*-repeat-*` captures in `internal/hook/testdata/`. If a version is newer,
-repeat the captures for that client:
+to the newest captures in `internal/hook/testdata/`: `PreToolUse-*-repeat-*` for both clients, and
+`PreToolUse-*-shell-*` for Codex patches made through its shell tool. If a version is newer, repeat
+the captures for that client:
 
-1. Use a scratch checkout, a scratch `HOME` for the hook and a hook command that only saves its
-   payload. Nothing may reach the production hub.
-2. Have the client make the same edit twice in one turn, then once more after resuming the
-   conversation. For Codex, also run the same patch twice through its shell tool.
-3. Compare `tool_use_id` across all calls. Each must be new and have the shape that `ownCallID`
-   accepts.
-4. Add the captures as new files, with only home and project paths rewritten. Add them to
-   `TestRepeatedEditsCarryTheirOwnCallID`.
+1. Start the client in a scratch checkout with its own configuration directory, without the Iris
+   hooks and MCP server. Nothing may reach the production hub.
+2. Install one `PreToolUse` hook that only saves its payload. Codex skips a hook that has not been
+   reviewed, so approve it there. Confirm that it fires.
+3. Have the client make the same edit twice in one turn, then once more after resuming the
+   conversation. For Codex, also run the same patch twice through its shell tool, and keep the
+   `apply_patch` events that carry `parent_tool_use_id`.
+4. Compare `tool_use_id` across all calls of the conversation. Each call must have a new ID of the
+   shape that `ownCallID` accepts.
+5. Add the captures as new files, with only home and project paths rewritten. Add their group to
+   `TestRepeatedEditsCarryTheirOwnCallID`, and their entries to `fixtureWant` and to the expectations
+   of the compatibility replay.
 
-If an ID repeats, stop the release. Open an issue with the captures, and remove that client from
-`ownCallID` so that its refusals fail open again. If the IDs are unique but have a new shape, the hook
-already fails open for them; extend `ownCallID` with the new captures to restore the denial.
+**If two different calls in one conversation share an ID,** stop the release. Two deliveries of one
+call are not such a case. Open an issue with the captures, and remove the client from `ownCallID`, with
+its denial tests, so that `lost` fails open for it again.
+
+**If the IDs have a new shape,** the hook already fails open for them. Extend `ownCallID` only once the
+evidence shows that the client makes the ID itself for every call, and that it is not a number from the
+model provider.
 
 ## Release candidate runbook
 
