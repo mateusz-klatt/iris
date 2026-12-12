@@ -595,9 +595,8 @@ The Homebrew upload gate above still requires a real tag's signed and notarized 
 
 The hook denies a Claude Code or Codex edit on a `lost` error from the pre-edit touch only because
 each tool call has an ID of its own ([D3, rule 8](architecture.md#d3-one-hook-path-with-per-client-adapters)).
-Neither vendor
-promises that. Before a release, compare the versions of both clients that the release is tested with
-to the newest captures in `internal/hook/testdata/`: `PreToolUse-*-repeat-*` for both clients, and
+Neither vendor promises that. Before a release, compare the versions of both clients that the release
+is tested with to the newest captures in `internal/hook/testdata/`: `PreToolUse-*-repeat-*` for both clients, and
 `PreToolUse-*-shell-*` for Codex patches made through its shell tool. If a version is newer, repeat
 the captures for that client:
 
@@ -620,8 +619,8 @@ call are not such a case. Open an issue with the captures and remove the client 
 change the tests of its older captures to match, and test that a `lost` error from its pre-edit touch
 allows the edit again.
 
-**If the check fails in another way,** for example on a new ID shape, the hook already allows those
-edits on `lost`. Extend `ownCallID` only once the evidence shows that the client makes the ID itself for
+**If a payload does not pass `ownCallID`,** for example because the ID has a new shape, the hook already
+allows that edit on `lost`. Extend `ownCallID` only once the evidence shows that the client makes the ID itself for
 every call, and that it is not a number from the model provider.
 
 ## Release candidate runbook
