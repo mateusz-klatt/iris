@@ -23,10 +23,15 @@ The owner handles these actions in order:
 Only steps 3 and 6 interrupt the hub in a planned cutover. In each, downtime
 runs from the stop until the hub is ready again. Step 8 covers recovery if needed.
 
-`TestCompatHostTokenCutover` passed on native Windows with real Iris binaries.
-It used v0.1.15, v0.1.17, v0.1.19 and current against scratch hubs. Service
-managers and the container commands were not exercised. macOS, Linux and WSL
-remain unverified until the test runs on those platforms.
+`TestCompatHostTokenCutover` passes with real Iris binaries against scratch hubs
+on native Windows and macOS, and on Linux in the `compat` job. It uses v0.1.15,
+v0.1.17, v0.1.19 and current.
+
+The container commands of steps 1, 2, 4, 6, 7 and 8 were run on 2026-12-12 with
+Docker Compose against a scratch hub, in an image without a shell. They have not
+been run against a production deployment, and that hub had no console key or
+clients. The service managers, moving a container's owner file in step 3, WSL,
+wake and console sign-in were not exercised.
 
 ## 1. Inventory the hub and installations
 
@@ -53,11 +58,48 @@ The default key path is the database path plus `.console.key`. The default
 marker is `host-tokens` beside the owner file. Use the actual paths if
 `iris serve` overrides either one.
 
+A started service can report `active: true` before the hub answers, or while it
+is about to refuse. Define this check and use it after every start:
+
+```sh
+wait_hub() {
+  for _ in $(seq 30); do
+    iris healthcheck --url "http://$listen/v1/status" 2>/dev/null && return 0
+    sleep 1
+  done
+  echo "the hub did not answer" >&2
+  return 1
+}
+```
+
+On Windows, set the same paths as PowerShell variables: `$Db`, `$Owner`, `$Key`,
+`$Marker`, `$Listen`, and `$Backup` in step 2. `iris service install` waits for
+the hub there.
+
 **Owner.** Use the *current* owner path, even if it is still named `hub.token`.
 
 ```sh
 iris token --owner-token-file "$owner" list
 ```
+
+For a container, the owner file exists only in the volume. Run the owner
+commands inside the running container instead, so the secret stays there:
+
+```sh
+owner_in_container=/data/owner.token
+hub_in_container=http://127.0.0.1:7878
+owner_token() {
+  docker compose -f iris-compose.yml exec -T -e IRIS_HUB_URL="$hub_in_container" iris \
+    /iris token --owner-token-file "$owner_in_container" "$@" </dev/null
+}
+owner_token list
+```
+
+Use the actual owner path and the address the hub listens on inside the
+container. From here on, replace `iris token --owner-token-file "$owner"` with
+`owner_token`. The output of
+`owner_token add` goes to the host's shell, so the redirection in step 4 writes
+the new token to a private file on the host.
 
 Expect `host_token_mode` with `"compatibility"`, the owner's
 `legacy_owner_last_machine_use`, and one row per label. Each row starts
@@ -73,6 +115,11 @@ under the account that runs the client, including GUI, WSL and service
 accounts. A mismatch or unavailable scope needs investigation before issuing
 its replacement. List idle installations and wake-only clients too. No
 recent legacy use cannot establish that an idle client has migrated.
+
+A client whose `hub.token` holds the owner secret has no row in the list. Only
+`legacy_owner_last_machine_use` hints that one exists, and it cannot say which
+or how many. `token scope: legacy` in doctor marks a client on the owner secret
+or on an unbound label. Give each of them a bound token in step 4.
 
 Keep the exact logical ID each installation already sends. Windows and WSL
 on the same PC keep the shared ID `home` and receive distinct labels
@@ -126,6 +173,11 @@ iris admin restore-check "$backup/iris.db" "$backup/check"
 Verify the database and both secret files are in the protected directory.
 If the installation has a marker, verify its copy too. Stop on any
 unexpected copy failure or a failed restore check.
+
+This leaves `/data/iris-cutover-*.db` in the volume, and the Iris image has no
+command to delete it. It holds the token digests from before the cutover. Never
+restore it without step 8. Have the owner remove it later with the helper image
+from step 6, by its exact name, once the copy on the host has passed its check.
 See the [container deployment backup](deploy.md#deploying-the-public-hub-from-a-release-image).
 
 On Windows, run the same `iris admin backup` and `iris admin restore-check`
@@ -138,30 +190,52 @@ to the directory as well. Check the ACL and backup before proceeding.
 ## 3. Separate the hub owner file from the local client
 
 **Owner.** If the hub reads the local client's `hub.token` at startup,
-copy it to a new owner-only path before replacing the client's file. Use
-the existing owner value for this step. Approve a short restart so the
-running process switches to the new path. On a user-managed service:
+copy it to a new owner-only path before replacing the client's file. Until
+now `$owner` names that shared file. Keep the same secret in this step, and
+choose a new path that does not exist. Approve a short restart so the running
+process switches to the new path. On a user-managed service:
 
 ```sh
-test ! -e "$owner" && install -m 600 "$client_token" "$owner"
-iris service stop
+owner_new=/srv/iris/hub-owner.token
+test ! -e "$owner_new" &&
+  install -m 600 "$owner" "$owner_new" &&
+  iris service stop &&
+  iris service install --listen "$listen" --db "$db" --token-file "$owner_new" --require-host-tokens=false &&
+  wait_hub &&
+  iris token --owner-token-file "$owner_new" list &&
+  owner=$owner_new && marker="$(dirname "$owner_new")/host-tokens" ||
+  echo "STOP: the owner file was not separated"
 iris service status
-iris service install --listen "$listen" --db "$db" --token-file "$owner" --require-host-tokens=false
-iris service status
-iris token --owner-token-file "$owner" list
 ```
 
+Expect the list, no `STOP` line, and `active: true`. `$owner` and `$marker` now
+name the new paths, and every later step uses them. Record both. The default
+marker sits beside the owner file, so it moves with it. Keep the old value of
+`$marker` if the service sets its own marker path.
+
+After a `STOP`, do not continue to step 4. If the new path already existed,
+nothing has changed. Choose another path. If the service fails on the new file,
+reinstall it with the previous `--token-file`. The shared file still holds the
+owner secret, because nothing has replaced it yet.
+
 On Windows, copy into an owner-only directory using the ACL procedure in
-step 4 and run the same `iris service` commands with Windows paths. On a
-container, stop it as in step 6. Use the helper command there with the
-protected copy of the current owner file as its source. Change the
-`--token-file` argument to the new path and recreate the container.
-Keep the existing console key and all other settings. If the owner file
-already exists, verify it privately before going on. Expect `active: false`
-after stop and an active service after reinstall. Owner list must succeed
-from the new file. If it fails, restore the previous service command while the old
-client file still holds the owner value. Stop and resolve the path before
-moving the local client.
+step 4. Check first that the new path does not exist, run the same
+`iris service` commands one at a time, and stop at the first failure. Run the
+owner list with the new file. Only when it succeeds, set `$Owner` and `$Marker`
+to the new paths.
+
+On a container, stop it as in step 6. Use the helper command there with the
+protected copy of the current owner file as its source and the new path as its
+target. Change the `--token-file` argument to the new path, keep the existing
+console key and all other settings, and recreate the container. Set
+`owner_in_container` to the new path, wait until
+`docker compose -f iris-compose.yml ps iris` shows `healthy`, and run
+`owner_token list`.
+
+If the hub and the local client already use separate files, skip this step and
+its restart. The two files can still hold the same value, which makes that
+client an owner-token user. It needs its own bound token in step 4 like any
+other installation.
 
 ## 4. Issue and install one token per installation
 
@@ -193,9 +267,6 @@ the default path. Run the following in the WSL distribution or Linux account
 that uses the credential. Store it on that account's local filesystem.
 On macOS, set
 `client_token="$HOME/Library/Application Support/iris/hub.token"`.
-For this macOS default path, run `unset XDG_CONFIG_HOME` in the check shell
-if it is set. Doctor consults it on macOS, while ordinary client config discovery
-uses the Application Support directory.
 On the hub's machine, use its **client** path after step 3. For a managed
 client, run the same commands as its service account, using the path that
 the service resolves. Kimi and Antigravity use the OS account's pinned
@@ -260,7 +331,23 @@ Get-Acl -LiteralPath $StageDir | Format-List Owner,AccessToString
 ```
 
 Expect only the client account in the access list. Stop if another identity
-has access. After private transfer to `$StageDir\home-windows.token`, stage
+has access.
+
+If this Windows machine is the owner station, issue each token here in place of
+the Unix commands above. The file inherits the directory's access list:
+
+```powershell
+$Issued = Join-Path $StageDir 'home-windows.token'
+if (Test-Path -LiteralPath $Issued) { throw 'This staging file already exists.' }
+iris token --owner-token-file $Owner add --host-id home home-windows |
+    Set-Content -LiteralPath $Issued -NoNewline -ErrorAction Stop
+if ($LASTEXITCODE -ne 0) { throw 'The token was not issued.' }
+```
+
+If writing the file fails, the label may already be active without a saved
+token. Run the list, revoke that label and issue it again.
+
+After private transfer to `$StageDir\home-windows.token`, stage
 beside the destination and explicitly protect that file before copying the
 secret into it. The same adjacent-profile and URL checks apply. If recovering
 a failed attempt, choose a fresh staging name.
@@ -347,7 +434,8 @@ for any installation that still uses it.
 
 **Owner.** Approve the window only after all installations passed step 5,
 the inventory has no active unbound labels, and the fresh backup and restore
-check succeeded. Record the maintenance window and pause coordination.
+check succeeded. Record the maintenance window and pause coordination. Set
+`before=$backup` now, once. It names the pre-cutover backup in every later check.
 
 For an Iris-managed hub on systemd, launchd or Windows, use
 `iris service stop`, then `iris service status`. Expect `active: false`
@@ -400,15 +488,23 @@ docker run --rm --pull never --network none \
 
 Use the actual owner path and service UID if they differ. Expect exit zero
 with no secret displayed. Stop on any write, ACL or ownership error.
-Keep an owner-only copy of the new file at the station used for owner
-commands. After verification remove any temporary transfer copy.
+If owner commands run on another station, keep an owner-only copy of the new
+file there. With `owner_token` none is needed there.
+
+After step 7 passes, repeat step 2's copies into a new directory, so that a
+backup holds the current secret. Set `backup` to that directory, and leave `$before`
+as it is. Do not run step 2's restore check on that
+archive: it reports `FAIL` for any enforced snapshot with active tokens. Run the
+three commands of step 8 instead, which prepare and check a separate copy. Keep
+the pre-cutover backup too. Only then remove `owner.next` and any other transfer
+copy.
 
 **Owner.** For an Iris-managed hub, start with the saved listen, database
 and owner paths:
 
 ```sh
-iris service install --listen "$listen" --db "$db" --token-file "$owner" --require-host-tokens
-iris service status
+iris service install --listen "$listen" --db "$db" --token-file "$owner" --require-host-tokens &&
+  wait_hub && iris service status
 ```
 
 Expect `installed`, then `installed: true` and `active: true` with exit 0.
@@ -434,9 +530,15 @@ whether there is already an enforcement marker and use step 8.
 **Owner.** Check the new owner file and the quarantined backup of the old one.
 
 ```sh
-iris healthcheck --url http://127.0.0.1:7878/v1/status
+iris healthcheck --url "http://$listen/v1/status"
 iris token --owner-token-file "$owner" list
-iris token --owner-token-file "$backup/owner.token" list
+iris token --owner-token-file "$before/owner.token" list
+```
+
+For a container, run the health check inside it:
+
+```sh
+docker compose -f iris-compose.yml exec -T iris /iris healthcheck --url "$hub_in_container/v1/status" </dev/null
 ```
 
 Healthcheck exits zero. The first list shows `"enforced"`; the second
@@ -446,10 +548,18 @@ clients. From a private owner shell, point a one-off doctor at the rotated
 owner file with `IRIS_TOKEN_FILE="$owner" IRIS_HUB_URL="$hub" iris doctor`,
 where `$hub` is the configured URL. Expect `hub: ok` and a rejected
 token for coordination. In PowerShell, set those two variables in a
-separate shell and close it after the check. Open the console at the
-recorded public URL and sign in with a named operator. Verify the console
-and repository access before ending the window. Keep the flag in the service
-command. Repeat the health and inventory checks at the next planned restart.
+separate shell and close it after the check. For a container, run the
+old-secret check from the host with the backup copy, and the doctor check inside
+the container. Expect the same two results:
+
+```sh
+docker compose -f iris-compose.yml exec -T -e IRIS_HUB_URL="$hub_in_container" \
+  -e IRIS_TOKEN_FILE="$owner_in_container" iris /iris doctor </dev/null
+```
+
+Open the console at the recorded public URL and sign in with a named operator.
+Verify the console and repository access before ending the window. Keep the flag
+in the service command. Repeat the health and inventory checks at the next planned restart.
 Expect `"enforced"`. Stop and investigate if any check differs.
 
 If a host was forgotten, hooks still allow edits, but registration can
@@ -475,9 +585,11 @@ the supported procedure for the exact release pair. For a database
 restore, work on a fresh stopped copy:
 
 ```sh
-install -m 600 "$backup/iris.db" "$backup/iris-prepared.db"
-iris admin mark-restored --require-host-tokens "$backup/iris-prepared.db"
-iris admin restore-check --require-host-tokens "$backup/iris-prepared.db" "$backup/enforced-check"
+work="$backup/prepared-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -m 700 "$work" &&
+  install -m 600 "$backup/iris.db" "$work/iris.db" &&
+  iris admin mark-restored --require-host-tokens "$work/iris.db" &&
+  iris admin restore-check --require-host-tokens "$work/iris.db" "$work/check"
 ```
 
 Expect successful preparation and an enforced restore check without
