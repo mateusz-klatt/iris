@@ -116,6 +116,8 @@ The hub is both the authorization server and the protected resource.
   that error with a `bad_request` that names only the argument and the schema rule, or the missing
   argument from the tool's declared `required` list. An unknown tool keeps the SDK's `-32602` with
   the fixed message `unknown tool`, since the SDK's own repeats the name the client sent.
+  The SDK's other protocol errors can quote the method or all of the parameters, so the hub keeps
+  their status and code and replaces the text. Errors about the protocol version are left alone.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request and the code exchange.
   A refresh may omit it and stays bound to the resource of its grant. A value that is sent must

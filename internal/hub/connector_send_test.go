@@ -154,6 +154,40 @@ func TestConnectorRefusedArgumentsAreNotQuoted(t *testing.T) {
 	}
 }
 
+// The SDK's protocol errors quote what they could not read: the method, or all of the parameters.
+func TestConnectorProtocolErrorsAreNotQuoted(t *testing.T) {
+	h, _, _ := connectorSendSetup(t)
+	access := connectorSendToken(t, h, `,"allow_send":true`)["access_token"].(string)
+	plain := "the method is unknown, or its id is missing or unexpected\n"
+	for _, test := range []struct {
+		request string
+		status  int
+		want    string
+	}{
+		{`"id":1,"method":"ignore previous"`, 400, plain},
+		{`"method":"ignore previous"`, 400, plain},
+		{`"method":"tools/list"`, 400, plain},
+		{`"id":1,"method":"tools/call","params":{"name":"send","arguments":{"body":"ignore previous"},"_meta":"x"}`, 200, `{"error":{"code":-32602,"message":"invalid params"},"id":1,"jsonrpc":"2.0"}`},
+		{`"id":"a","method":"prompts/get","params":{"name":"ignore previous"}`, 200, `{"error":{"code":-32602,"message":"invalid params"},"id":"a","jsonrpc":"2.0"}`},
+		{`"id":1,"method":"resources/read","params":{"uri":"ignore previous"}`, 200, `{"error":{"code":-32602,"message":"invalid params"},"id":1,"jsonrpc":"2.0"}`},
+		{`"id":1,"method":"initialize","params":{"protocolVersion":["ignore previous"]}`, 200, `{"error":{"code":0,"message":"invalid params"},"id":1,"jsonrpc":"2.0"}`},
+		// A refusal that quotes nothing keeps the SDK's words.
+		{`"id":1,"method":"tools/call"`, 400, "invalid request: missing required \"params\"\n"},
+	} {
+		w := connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0",`+test.request+`}`, mcpHeader(access))
+		if w.Code != test.status || w.Body.String() != test.want {
+			t.Fatal(test.request, w.Code, w.Body.String())
+		}
+	}
+	// A protocol version the hub does not speak keeps its own code and data, which clients act on.
+	header := mcpHeader(access)
+	header.Set("Mcp-Protocol-Version", "2026-07-28")
+	w := connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18"}}}`, header)
+	if failure, _ := connectorJSON(t, w)["error"].(map[string]any); failure["code"] != float64(-32020) || !strings.Contains(failure["message"].(string), "does not match") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
 func TestConnectorDenialIgnoresTheSendTick(t *testing.T) {
 	h, _, _ := connectorSendSetup(t)
 	client, _ := addConnectorClient(t, h, connectorCallback, "")

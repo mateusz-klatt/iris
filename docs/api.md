@@ -1871,7 +1871,8 @@ Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
 the argument and the rule, such as `argument body does not meet maxLength in the tool's input
 schema` or `argument body is required`, and never repeats the value. A call to a tool that does
-not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent. Reading a thread leaves delivery and unread states as they were.
+not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent.
+Other protocol errors keep their code and don't quote the request. Reading a thread leaves delivery and unread states as they were.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold

@@ -388,7 +388,7 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []by
 		rpcError(w, http.StatusOK, json.RawMessage(message.ID), -32000, errConnectorResponseLimit.Error())
 		return
 	}
-	out := buffered.body.Bytes()
+	out := withoutRequestText(buffered.body.Bytes(), message.Method)
 	if message.Method == "tools/list" {
 		out = withSecuritySchemes(out)
 	}
@@ -417,6 +417,48 @@ func (h *Hub) releaseConnectorResponse(grantID string) {
 	if h.mcpResponsesByGrant[grantID] == 0 {
 		delete(h.mcpResponsesByGrant, grantID)
 	}
+}
+
+// connectorUnknownTool answers a call of a tool that does not exist, without its name.
+const connectorUnknownTool = "unknown tool"
+
+// connectorProtocolErrors are the hub's words for the standard JSON-RPC codes.
+var connectorProtocolErrors = map[int64]string{
+	jsonrpc.CodeInvalidRequest: "invalid request",
+	jsonrpc.CodeMethodNotFound: "method not found",
+	jsonrpc.CodeInvalidParams:  "invalid params",
+	jsonrpc.CodeInternalError:  "internal error",
+	// The SDK leaves the code out when it cannot read the parameters of initialize.
+	0: "invalid params",
+}
+
+// withoutRequestText replaces an SDK error that can quote the request, a whole message body
+// included: its answer reaches the assistant outside untrusted_data. The status and the code stay.
+// Errors about the protocol version have codes of their own, and a client reads their text and data.
+func withoutRequestText(out []byte, method string) []byte {
+	var response struct {
+		ID    json.RawMessage `json:"id"`
+		Error *struct {
+			Code    int64  `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(out, &response) != nil {
+		// A request the SDK refuses before dispatch gets plain text, which can name the method.
+		if bytes.Contains(out, []byte(strconv.Quote(method))) {
+			return []byte("the method is unknown, or its id is missing or unexpected\n")
+		}
+		return out
+	}
+	if response.Error == nil || response.Error.Message == connectorUnknownTool {
+		return out
+	}
+	message, ok := connectorProtocolErrors[response.Error.Code]
+	if !ok {
+		return out
+	}
+	rewritten, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": response.ID, "error": map[string]any{"code": response.Error.Code, "message": message}})
+	return rewritten
 }
 
 // withSecuritySchemes copies each tool's _meta securitySchemes to the top level of the tool in
@@ -660,7 +702,7 @@ func connectorArgumentErrors(required map[string][]string) mcp.Middleware {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			result, err := next(ctx, method, req)
 			if wire, ok := errors.AsType[*jsonrpc.Error](err); ok && method == "tools/call" && strings.HasPrefix(wire.Message, "unknown tool ") {
-				return nil, &jsonrpc.Error{Code: wire.Code, Message: "unknown tool"}
+				return nil, &jsonrpc.Error{Code: wire.Code, Message: connectorUnknownTool}
 			}
 			call, _ := result.(*mcp.CallToolResult)
 			if call == nil || !call.IsError || len(call.Content) != 1 {
