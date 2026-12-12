@@ -12,7 +12,9 @@ See the [client status](status.md) for measured integrations and platform limits
 
 Iris 1.0 supports Claude Code and Codex CLI on Linux, macOS and Windows.
 
-Antigravity CLI, Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
+Antigravity CLI is unsupported in 1.0 because no current version has been measured on macOS. It
+passed the live checks on Linux (WSL) and Windows on 2026-12-12.
+Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
 because they are out of use and no live clients are available to measure later versions.
 Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
 GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
