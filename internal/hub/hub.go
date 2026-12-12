@@ -149,11 +149,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A connector refusal before the body is read closes the connection without reading it
 	// (abandonUnreadBody). /mcp and the body read below take this over.
 	unread := connector
-	var response *connectorAccessResponse
 	if connector {
 		w.Header().Set("Connection", "close")
-		response = &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
-		w = response
 	}
 	defer func() {
 		if unread {
@@ -171,6 +168,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if connector {
+		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
+		w = response
 		method, route := r.Method, connectorRouteLabel(r.URL.EscapedPath())
 		switch method {
 		case http.MethodGet, http.MethodHead, http.MethodPost:

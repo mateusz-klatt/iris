@@ -93,9 +93,8 @@ func (t *transaction) connectorLiveArgs() []any {
 
 // connectorFleetClaims lists up to limit of a repository's claims that are in force by their
 // stored deadlines. A hub stall the next expiry would credit can make it omit a claim that
-// expiry would keep. Only the fleet read may use it: for every decision, a claim whose deadline
-// has passed still holds until an expiry run revokes it. A release or an operator can end any
-// claim sooner.
+// expiry would keep. Only the fleet read may use it: every decision about a claim holds until
+// expiry revokes it.
 func (t *transaction) connectorFleetClaims(repo string, limit int) ([]map[string]any, error) {
 	live := t.connectorLiveArgs()
 	now := live[0] // one wall-clock sample decides both the holder and the claim

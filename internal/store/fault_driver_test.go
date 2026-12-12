@@ -122,7 +122,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "touch-files-reused-legacy", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
+	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -251,16 +251,6 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 					r = filesTouch(a, "positional", side)
 				}
 				call(t, s, "claim", claimRequest(b, "foreign", "foreign.go", "exact"))
-			case "touch-files-reused-legacy":
-				// The retry of a v0.1.13 refusal reads which repository the refused claim is in. A
-				// fault there must not become key_reused, which the hook fails open.
-				route = "touch_files"
-				call(t, s, "claim", claimRequest(b, "legacy-hold", "legacy.go", "exact"))
-				held := wtGroup("/repo/w1", "dev:1", "main", "legacy.go")
-				held.CommonDir = "/repo/w1/.git"
-				storeAsV0113(t, s, filesTouch(a, "legacy", held))
-				held.Worktree, held.CommonDir = "/alias/w1", "/alias/w1/.git"
-				r = filesTouch(a, "legacy", held)
 			case "reconcile-checkout-replaced":
 				setScope(t, s, repo, "worktree")
 				a, _ = scopeSession(t, s, "", "a", "/repo/scope", "dev:current", "main")
@@ -724,9 +714,6 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatal("retry after transient storage failure:", err)
-			}
-			if op == "touch-files-reused-legacy" && out["action"] != "deny" {
-				t.Fatal("retry did not return the old refusal", out)
 			}
 			if op == "touch-reused-scoped" || op == "touch-files-reused-scoped" {
 				if out["action"] != "deny" || !strings.Contains(out["message"].(string), "foreign.go") {

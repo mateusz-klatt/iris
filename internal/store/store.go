@@ -1077,10 +1077,6 @@ func (t *transaction) repoEvent(repo, kind, object string) error {
 	}
 	return err
 }
-
-// cached returns the stored answer for key. A request that does not match it gets
-// key_reused together with that answer, which only a caller deciding how to refuse
-// may read.
 func (t *transaction) cached(e execution, key, route string, request Request) (map[string]any, bool, error) {
 	if key == "" {
 		return nil, false, fail("bad_request", "a retry key is required")
@@ -1103,13 +1099,13 @@ func (t *transaction) cached(e execution, key, route string, request Request) (m
 	if err != nil {
 		return nil, false, err
 	}
+	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
+		return nil, false, fail("key_reused", "retry key was used for a different request")
+	}
 	var out map[string]any
 	decoder := json.NewDecoder(strings.NewReader(result))
 	decoder.UseNumber()
 	err = decoder.Decode(&out)
-	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
-		return out, false, fail("key_reused", "retry key was used for a different request")
-	}
 	return out, true, err
 }
 func (t *transaction) remember(e execution, key, route string, request Request, result any) error {
