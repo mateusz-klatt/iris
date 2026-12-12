@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 // rename and hostname are replaced in tests. Neither can be made to fail through
@@ -28,7 +28,7 @@ func hookPath(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	cmd := proc.OnPath(ctx, "git", "rev-parse", "--path-format=absolute", "--git-path", "hooks")
 	cmd.Dir = repo.Worktree
 	out, err := cmd.Output()
 	if err != nil {
@@ -259,7 +259,7 @@ func AdvisoryText(items []hubclient.Advisory) string {
 // both ends of a rename included. Without a commit it also works before the first commit.
 func staged(ctx context.Context, worktree string, commit ...string) ([]string, error) {
 	args := append(append([]string{"diff", "--cached", "--name-only", "--no-renames", "-z"}, commit...), "--")
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := proc.OnPath(ctx, "git", args...)
 	cmd.Dir = worktree
 	out, err := cmd.Output()
 	if err != nil {

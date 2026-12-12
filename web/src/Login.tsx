@@ -51,7 +51,7 @@ export default function Login({ onLogin }: { onLogin: (session: AccountSession) 
       <label htmlFor="iris-username">{t("account.username")}</label>
       <input id="iris-username" name="username" autoComplete="username" required value={username}
         onChange={(event) => setUsername(event.target.value)} disabled={saving} />
-      <label htmlFor="iris-password">{t("accountUi.password")}</label>
+      <label htmlFor="iris-password">{t("accountUi.passLabel")}</label>
       <input id="iris-password" name="password" type="password" autoComplete="current-password" required value={password}
         onChange={(event) => setPassword(event.target.value)} disabled={saving} />
       <button className="primary-button" type="submit" disabled={saving}>

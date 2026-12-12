@@ -264,6 +264,8 @@ function listed(heading: string): (string | null)[] {
 
 it("closes a long list, counts it and opens it when asked, without the account's own rw", async () => {
   const user = userEvent.setup();
+  // jsdom lays nothing out, so say that the list overflows its box.
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
   consentHandlers();
   server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
     ...sessionOverview,

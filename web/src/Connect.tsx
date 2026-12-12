@@ -7,6 +7,7 @@ import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
 import { recordName } from "./recordName";
 import { Isolated } from "./SharedAuthor";
+import { useScrollTabStop } from "./useScrollTabStop";
 import "./account.css";
 
 const scopeKeys: Record<string, string> = {
@@ -50,13 +51,14 @@ function repositoryPlace(repository: Repository): string {
 function RepositoryList({ title, repositories, all }: { title: string; repositories: Repository[]; all: Repository[] }) {
   const { t } = useTranslation();
   const listId = useId();
+  const { ref, tabStop } = useScrollTabStop<HTMLUListElement>();
   const [open, setOpen] = useState(repositories.length <= openListLimit);
   const label = `${title} (${repositories.length})`;
   if (repositories.length === 0) return <div className="iris-connect-repositories"><h2>{label}</h2></div>;
   return <div className="iris-connect-repositories">
     <h2><button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>{label}</button></h2>
     {/* The list scrolls within the page, so the keyboard must be able to reach it. */}
-    <ul id={listId} hidden={!open} tabIndex={0} aria-label={title}>{repositories.map((repository) => {
+    <ul id={listId} ref={ref} hidden={!open} tabIndex={tabStop} aria-label={title}>{repositories.map((repository) => {
       const name = recordName(repository, t);
       const repeated = all.filter((other) => recordName(other, t) === name).length > 1;
       // The name and the place are untrusted text: bdi keeps their writing direction from reordering

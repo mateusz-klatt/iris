@@ -226,14 +226,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
-	wsOrigin := "ws://" + r.Host
+	socket := url.URL{Scheme: "ws", Host: r.Host}
 	if r.TLS != nil {
-		wsOrigin = "wss://" + r.Host
+		socket.Scheme = "wss"
 	}
 	if h.publicURL != nil {
-		wsOrigin = "wss://" + h.publicURL.Host
+		socket = url.URL{Scheme: "wss", Host: h.publicURL.Host}
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+wsOrigin+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+socket.String()+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
 		return // a connector's body is still unread, in whole or in part
