@@ -282,6 +282,20 @@ func TestClientEffectiveHostFollowsItsProfile(t *testing.T) {
 	}
 }
 
+// A file that cannot be read at all was not compared with the preview, so the error says that it
+// could not be read, rather than that it changed.
+func TestConfigUpdateReportsAnUnreadableConfigAsUnreadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	preview := env.Load().Preview()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://hub.example"}, preview); !errors.Is(err, errConfigUnreadable) {
+		t.Fatalf("update returned %v, want errConfigUnreadable", err)
+	}
+}
+
 // A preview taken before client.json existed still matches while it is absent, so the first
 // interactive setup writes it.
 func TestConfigUpdateMatchesAPreviewOfAnAbsentConfig(t *testing.T) {

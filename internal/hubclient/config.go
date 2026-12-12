@@ -456,6 +456,7 @@ func sessionSuccessionValue(raw json.RawMessage) (*bool, bool) {
 
 type configSnapshot struct {
 	absent bool
+	unread bool // raw is missing because the file could not be read, and err says so
 	id     configFileID
 	raw    []byte
 	fields map[string]json.RawMessage
@@ -470,7 +471,7 @@ func readConfigSnapshot(path string) configSnapshot {
 		return configSnapshot{absent: true}
 	}
 	if err != nil {
-		return configSnapshot{err: errConfigUnreadable}
+		return configSnapshot{unread: true, err: errConfigUnreadable}
 	}
 	before := configSnapshot{id: id, raw: raw}
 	var fields struct {
@@ -607,11 +608,12 @@ func writeConfig(path string, f FileConfig, preview *ConfigPreview) error {
 	for range configCASAttempts {
 		before := readConfigSnapshot(path)
 		afterConfigRead(path)
+		// Before any parse error: a file that another program left broken has changed too.
+		if preview != nil && !before.unread && !preview.matches(before) {
+			return ErrPreviewChanged
+		}
 		if before.err != nil {
 			return before.err
-		}
-		if preview != nil && !preview.matches(before) {
-			return ErrPreviewChanged
 		}
 		out := f
 		if out.HostID == "" {

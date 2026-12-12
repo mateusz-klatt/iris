@@ -79,6 +79,8 @@ func TestSetupStopsWhenClientJSONChangesDuringThePrompt(t *testing.T) {
 			env: map[string]string{"IRIS_TOKEN_FILE": "hub.token"},
 		},
 		{name: "deleted file that resolved to the defaults", before: `{"session_succession":true}`, args: []string{"--hub", "https://hub.example"}},
+		{name: "truncated JSON", before: saved, after: `{"hub_url":"https://hub.example","host_`},
+		{name: "invalid host ID", before: saved, after: `{"hub_url":"https://hub.example","host_id":"two words"}`},
 		{name: "wrong type that falls back to the same path", before: saved, after: `{"hub_url":"https://hub.example","host_id":"previewed","token_file":[]}`, args: []string{"--hub", "https://hub.example"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
