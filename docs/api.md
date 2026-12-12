@@ -838,6 +838,9 @@ hooks to different hubs.
 | `thread` | Page through only the messages you sent or received in one thread |
 | `claim` | Make an explicit claim |
 | `release` | Release a claim, or all |
+| `invite_claim_delegate` | Invite a delegate Execution in a repository with worktree-scoped claims |
+| `accept_claim_parent` | Accept a parent Execution's claim delegation invitation |
+| `release_delegate_claims` | Release an accepted delegate's automatic claims in repositories with worktree-scoped claims |
 | `claims` | List live claims |
 | `watch_ticket` | Get a wake ticket for the `Monitor` tool |
 | `set_agent_presence` | Set or clear this agent's console label and tone. An empty string clears that value; omitting it leaves the stored value. The result does not repeat either value |

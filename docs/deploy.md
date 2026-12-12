@@ -249,12 +249,15 @@ existing browser connections. Agents can prepare and rehearse it. While the owne
 keep a supported named-authentication image, or stop/move the hub off the proxied port; the latter
 makes agent coordination unavailable too. Do not start an exposed old backend.
 
-Check whether the releases differ in their migrations before starting the previous image. An older
-hub binary has no startup schema-version fence: for example, a `v0.1.18` hub opens a schema-33
-database silently, then fails on new mailbox inserts (its positional 7-value `INSERT INTO Agent`
-rejects the 10-column table) and lacks retired-tombstone filtering. If the releases differ in their
-migrations, stop the hub and restore the compatible pre-deploy backup as described below; restoring
-that backup loses any mail and state written after the backup was taken.
+Before starting the previous image, check whether the migrations match and whether the previous
+hub can safely use the live state left by the upgrade. If the deployment enforces host-bound
+tokens, use an image that supports enforcement. Keep the enforced service setting and deployment
+marker. An older hub binary has no general startup schema-version fence. For example, a
+`v0.1.18` hub opens a schema-33 database silently and lacks retired-tombstone filtering.
+New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` rejects the
+10-column table. If the migrations differ or the live state is incompatible, stop the hub and
+restore the compatible pre-deploy backup as described below. Restoring that backup loses any
+mail and state written after it was taken.
 
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
@@ -274,11 +277,13 @@ The host keeps pulled images until they are removed. Keep the one running and th
 GHCR keeps the release images, so a removed one can be pulled again by digest and verified as in
 step 1.
 
-Going back to the image alone is enough only when the deployment added no migration. To check, take
-the commit from `$previous_version` and compare the migrations of the two release trees directly:
+Take the commit from `$previous_version` and compare the migration files directly.
 `git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
 
-- **Exit status 0:** the two releases ship identical migrations. Going back to the previous image keeps the live database and every write made since, with no restore needed. This holds, for example, for a direct upgrade from v0.1.13 to v0.1.14, which both stop at schema 28.
+- **Exit status 0:** the two releases ship identical migrations. If the previous image also meets
+  the live-state and enforcement conditions above, reuse the live database. Writes made since
+  the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
+  v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
 - **Exit status 1:** the migrations differ.
 
 Do not use `git log` over that range for this check: it also lists a migration that was added and
