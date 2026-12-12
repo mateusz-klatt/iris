@@ -74,7 +74,10 @@ func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) 
 					t.Fatalf("expected a listen error, got %v", startupErr)
 				}
 			case "invalid token file":
-				if startupErr == nil || !strings.Contains(startupErr.Error(), "token must be a regular file") {
+				// Windows refuses to open the directory, before the hub can inspect it.
+				var openErr *os.PathError
+				refused := errors.As(startupErr, &openErr) && openErr.Path == tokenPath
+				if startupErr == nil || !refused && !strings.Contains(startupErr.Error(), "token must be a regular file") {
 					t.Fatalf("expected a token file error, got %v", startupErr)
 				}
 			case "missing TLS certificate":
