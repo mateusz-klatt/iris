@@ -1,0 +1,227 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// All messages have the same timestamp, so a timestamp-only cursor would
+// either miss mail or revisit the start of the thread.
+func sharedThread(t *testing.T, s *Store, n int) (Request, Request) {
+	t.Helper()
+	sender, info := session(t, s, 1)
+	first := call(t, s, "messages", sendTo(sender, "start", "first", "human"))
+	repo := info["repository_id"].(string)
+	thread := first["thread_id"].(string)
+	if _, err := s.db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM seq WHERE i<?)
+ INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id)
+ SELECT 'ms_batch_'||i,?,'shared','unread',?,?,? FROM seq`, n, sender.ExecutionID, s.clock.Now().UnixMilli(), repo, thread); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO Delivery(id,message_id,recipient_agent_id,attention)
+ SELECT 'dl_'||id,id,?,1 FROM Message WHERE thread_id=? AND id<>?`, "human_"+repo, thread, first["message_id"]); err != nil {
+		t.Fatal(err)
+	}
+	return sender, Request{Key: thread, RepositoryID: repo, LastMessageID: fmt.Sprintf("ms_batch_%d", n)}
+}
+
+func TestSharedReadPublishesEachCommit(t *testing.T) {
+	for _, n := range []int{readBatchSize, 2*readBatchSize + 1} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			s, _, _ := testStore(t)
+			_, r := sharedThread(t, s, n)
+			operator := createTestConsoleAccount(t, s, "Reader", "operator")
+			p := consoleTestPrincipal(t, s, operator)
+			other := createTestConsoleAccount(t, s, "Observer", "member")
+			giveReadGrant(t, s, other, r.RepositoryID, "ro")
+			watcher := consoleTestPrincipal(t, s, other)
+			cursor := func() int64 {
+				event := consoleCall(t, s, watcher, "ui_events", Request{})
+				if event["kind"] != "changed" || len(event) != 2 {
+					t.Fatalf("unexpected console event %v", event)
+				}
+				return event["cursor"].(int64)
+			}
+			events := func() int { return rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE kind='changed'") }
+			start, previous, wake := events(), cursor(), s.Changes()
+			commits := 0
+			ctx := WithLockObserver(t.Context(), func(_, _ time.Duration) {
+				commits++
+				select {
+				case <-wake:
+				default:
+					t.Fatalf("commit %d left the waiting console asleep", commits)
+				}
+				next := cursor()
+				if next <= previous || events() != start+commits {
+					t.Fatalf("commit %d: revision %d -> %d, events %d", commits, previous, next, events()-start)
+				}
+				if got := rowCount(t, s, "SELECT COUNT(*) FROM Ack"); got != min(commits*readBatchSize, n) {
+					t.Fatalf("commit %d acknowledged %d of %d", commits, got, n)
+				}
+				previous, wake = next, s.Changes()
+			})
+			out, err := s.CallConsole(ctx, p, "ui_read", r)
+			if err != nil || len(out) != 1 || out["read"] != n || commits != (n+readBatchSize-1)/readBatchSize {
+				t.Fatalf("got %v, %v in %d transactions", out, err, commits)
+			}
+			if got := rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='ui_read' AND actor_account_id=? AND outcome='accepted'", operator.ID); got != 1 {
+				t.Fatalf("one call recorded %d acceptances", got)
+			}
+			if out := consoleCall(t, s, p, "ui_read", r); out["read"] != 0 || cursor() != previous || events() != start+commits {
+				t.Fatal("retry changed mail or announced a second acknowledgement", out)
+			}
+		})
+	}
+}
+
+func TestSharedReadLetsAnotherWriterDeliverAfterWatermark(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, r := sharedThread(t, s, readBatchSize+1)
+	var late string
+	ctx := WithLockObserver(t.Context(), func(_, _ time.Duration) {
+		if late != "" {
+			return
+		}
+		if got := rowCount(t, s, "SELECT COUNT(*) FROM Ack"); got != readBatchSize {
+			t.Fatalf("writer got its turn after %d acknowledgements", got)
+		}
+		reply := sendTo(sender, "concurrent", "not in snapshot", "human")
+		reply.ReplyTo = r.LastMessageID
+		late = call(t, s, "messages", reply)["message_id"].(string)
+	})
+	out, err := s.Call(ctx, "ui_read", r)
+	if err != nil || out["read"] != readBatchSize+1 || late == "" {
+		t.Fatal(out, err, late)
+	}
+	if rowCount(t, s, "SELECT COUNT(*) FROM DeliveryState WHERE message_id=? AND state='pending'", late) != 1 {
+		t.Fatal("mail delivered between batches was marked read")
+	}
+	r.LastMessageID = late
+	if out := call(t, s, "ui_read", r); out["read"] != 1 {
+		t.Fatal("opening the new snapshot should acknowledge only the late reply", out)
+	}
+}
+
+func TestSharedReadCanSplitOneMessageAcrossBatches(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, r := sharedThread(t, s, readBatchSize-1)
+	_, other := thirdReadRepository(t, s, "second")
+	reply := sendTo(sender, "both", "two human inboxes and an agent", "human", "human:"+other["repository_id"].(string), agentName(other))
+	reply.ReplyTo = r.LastMessageID
+	r.LastMessageID = call(t, s, "messages", reply)["message_id"].(string)
+	r.RepositoryID = ""
+	if _, err := s.db.Exec("UPDATE Delivery SET attempt=3 WHERE message_id=?", r.LastMessageID); err != nil {
+		t.Fatal(err)
+	}
+	var counts []int
+	ctx := WithLockObserver(t.Context(), func(_, _ time.Duration) {
+		counts = append(counts, rowCount(t, s, "SELECT COUNT(*) FROM Ack"))
+	})
+	out, err := s.Call(ctx, "ui_read", r)
+	if err != nil || out["read"] != readBatchSize+1 || len(counts) != 2 || counts[0] != readBatchSize || counts[1] != readBatchSize+1 {
+		t.Fatal(out, err, counts)
+	}
+	if got := rowCount(t, s, `SELECT COUNT(*) FROM Delivery d JOIN Ack k ON k.delivery_id=d.id
+ JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND a.client='human'
+ AND d.execution_id='operator_'||a.repository_id AND k.execution_id=d.execution_id
+ AND k.attempt=3 AND d.attempt=3 AND d.attention=0`, r.LastMessageID); got != 2 {
+		t.Fatalf("got %d human receipts with the right reader and attempt", got)
+	}
+}
+
+func TestSharedReadSeeksWithinTiedTimestamps(t *testing.T) {
+	s, _, _ := testStore(t)
+	plan := strings.Join(consoleExplainLines(t, s.db, readBatchSQL,
+		[]any{"repo", "thread", 1000, 100, 200, 300, readBatchSize + 1}), "\n")
+	if !strings.Contains(plan, "message_thread (thread_id=? AND created_ms=? AND rowid>?") ||
+		!strings.Contains(plan, "message_thread (thread_id=? AND created_ms>?") ||
+		strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, "SCAN Ack") {
+		t.Fatalf("read must seek in both index ranges without sorting the thread or scanning receipts:\n%s", plan)
+	}
+}
+
+func TestInterruptedSharedReadCanResume(t *testing.T) {
+	for _, stop := range []string{"cancel", "logout", "disable", "shutdown", "commit failure"} {
+		t.Run(stop, func(t *testing.T) {
+			s, clock, file := testStore(t)
+			_, r := sharedThread(t, s, readBatchSize+3)
+			actor := createTestConsoleAccount(t, s, "Reader", "operator")
+			other := createTestConsoleAccount(t, s, "Other", "operator")
+			p := consoleTestPrincipal(t, s, actor)
+			before := consoleRevision(t, s, other)
+			events := rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE kind='changed'")
+			var fault *storageFault
+			if stop == "commit failure" {
+				fault = installFaultDriver(t, s, file)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stopped := false
+			ctx = WithLockObserver(ctx, func(_, _ time.Duration) {
+				if stopped {
+					return
+				}
+				stopped = true
+				var err error
+				switch stop {
+				case "cancel":
+					cancel()
+				case "logout":
+					err = s.DeleteConsoleSession(t.Context(), p.SessionDigest)
+				case "disable":
+					_, err = s.ReplaceConsoleAccess(t.Context(), actor.ID, actor.EditRevision, "operator", true, nil)
+				case "shutdown":
+					err = s.Close()
+				case "commit failure":
+					fault.discover = true
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+			out, err := s.CallConsole(ctx, p, "ui_read", r)
+			if err == nil || out != nil {
+				t.Fatalf("interrupted read returned %v, %v", out, err)
+			}
+			switch stop {
+			case "logout", "disable":
+				consoleError(t, err, "unauthorized")
+			case "cancel":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			case "shutdown":
+				s, err = Open(file, clock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.Close() }()
+			case "commit failure":
+				fault.discover = false
+				if !errors.Is(err, errStorageFault) {
+					t.Fatal(err)
+				}
+			}
+			if got := rowCount(t, s, "SELECT COUNT(*) FROM Ack"); got != readBatchSize {
+				t.Fatalf("interruption left %d acknowledgements", got)
+			}
+			if consoleRevision(t, s, other) <= before || rowCount(t, s, "SELECT COUNT(*) FROM Event WHERE kind='changed'") != events+1 {
+				t.Fatal("committed batch missing from console or event log")
+			}
+			if rowCount(t, s, "SELECT COUNT(*) FROM ConsoleAction WHERE actor_account_id=? AND action='ui_read' AND outcome='accepted'", actor.ID) != 1 {
+				t.Fatal("missing or duplicate acceptance for the interrupted request")
+			}
+			if stop == "logout" || stop == "disable" {
+				p = consoleTestPrincipal(t, s, other)
+			}
+			if out := consoleCall(t, s, p, "ui_read", r); out["read"] != 3 {
+				t.Fatal("retry did not finish exactly the remaining deliveries", out)
+			}
+		})
+	}
+}
