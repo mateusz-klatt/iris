@@ -74,6 +74,10 @@ func NewTestSessions(tokenPath string, clock func() time.Time, recordWait func(t
 	return s
 }
 
+// HookMemory is the session memory a hook Runner uses, on this value's directory and clock, so a
+// test in another package can run a hook with its evidence clock fixed.
+func (s *Sessions) HookMemory() Memory { return s.memory }
+
 // newTestSessionsOpen is NewTestSessions with the log opener fixed before the value is shared.
 func newTestSessionsOpen(tokenPath string, clock func() time.Time, recordWait func(time.Duration) <-chan time.Time, openLog func(string, int, os.FileMode) (logFile, error)) *Sessions {
 	s := NewTestSessions(tokenPath, clock, recordWait)

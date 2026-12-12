@@ -87,7 +87,10 @@ func newEngineTest(t *testing.T) (*engine, *engineResolver, *engineSource, *time
 	return e, r, source, &now
 }
 
+// engineIdle prepares commands for the engine's tests. They are not about the version check's
+// 5 s bound, which a loaded Windows host can overrun while it starts a process.
 func engineIdle(c *commands) *commands {
+	c.versionTimeout = time.Minute
 	c.idleRead = func(context.Context, string) (bool, string) { return true, "" }
 	return c
 }

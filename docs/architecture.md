@@ -155,15 +155,16 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    the process directory never selects a repository or takes claims. The hook follows this same
    path in a checkout when `IRIS_EPHEMERAL=1` is set (D14). A hub without that route gets nothing,
    as before. `iris doctor`'s canary, which runs in an empty directory, reaches no hub.
-6. Every fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
-   content, and `iris doctor` reports it. Recording runs under a 50 ms post-deadline budget (with
+6. A fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
+   content, and `iris doctor` reports it. Recording is best effort: it runs under a 50 ms post-deadline budget (with
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
    up to 50 ms after the 1.5 s deadline. The recorder writes only beside an existing configuration
    directory and never creates it; `iris integrate`, `iris setup`, `iris serve` and token placement
-   create that directory in the foreground, so a hook failure goes unlogged only if the
-   configuration directory does not exist (for example, if it was removed or hooks were configured
+   create that directory in the foreground, so a hook failure goes unlogged when that
+   directory does not exist (for example, if it was removed or hooks were configured
    without running `iris integrate`). When `IRIS_TOKEN_FILE` is unset and `client.json` is
-   unreadable or stalls past the 15 ms lookup budget, `iris integrate` creates only the default
+   unreadable or stalls past the lookup budget (2 s for `iris integrate`, which a person waits
+   for, and 15 ms for the recorder), `iris integrate` creates only the default
    fallback directory (leaving any relocated directory named inside `client.json` uncreated), and
    the hook recorder likewise falls back to `hook-failures.log` beside the default token path
    rather than a relocated `token_file` inside `client.json`. When `client.json` relocates
