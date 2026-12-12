@@ -147,12 +147,15 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"8443https:u:s3cret@host":                              "8443" + unparsedHubURL,
 		"upstream=https:user:s3'cret@host":                     "upstream=" + unparsedHubURL,
 		"see 'https:user:s3cret@host'.":                        "see '" + unparsedHubURL + "'.",
-		"//@":                                                  "//",
-		"https://hub.example:8443/a@b":                         "https://hub.example:8443/a@b",
-		"see user@host:22":                                     "see user@host:22",
-		"plain token with a colon: at@home":                    "plain token with a colon: at@home",
-		"a=https:u:s3cret@hub.example=b":                       "a=" + unparsedHubURL,
-		"upstream=https:user:s3cret@hub.example":               "upstream=" + unparsedHubURL,
+		"https:user:s3//cret@host":                             unparsedHubURL,
+		"https://us!er:s3cret@hub.example:8443/":               "https://hub.example:8443/",
+		"//u:s3cret@hub.example/,https:u:s3//cret@host":        "//hub.example/," + unparsedHubURL,
+		"//@":                                    "//",
+		"https://hub.example:8443/a@b":           "https://hub.example:8443/a@b",
+		"see user@host:22":                       "see user@host:22",
+		"plain token with a colon: at@home":      "plain token with a colon: at@home",
+		"a=https:u:s3cret@hub.example=b":         "a=" + unparsedHubURL,
+		"upstream=https:user:s3cret@hub.example": "upstream=" + unparsedHubURL,
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
@@ -243,8 +246,11 @@ func TestRedactChangesOnlyTheStringsOfRawJSON(t *testing.T) {
 			t.Errorf("%s gave %s, want %s", in, got, want)
 		}
 	}
-	if got, _ := json.Marshal(Redact(json.RawMessage("{\"a\":\"x\xff\"}"))); string(got) != "{\"a\":\"x\ufffd\"}" {
-		t.Errorf("invalid UTF-8 gave %q", got)
+	// The scanner accepts invalid UTF-8 and a lone surrogate, but strict clients reject both.
+	for _, in := range []string{"{\"a\":\"x\xff\"}", `{"a":"x\ud800"}`} {
+		if got, _ := json.Marshal(Redact(json.RawMessage(in))); string(got) != "{\"a\":\"x\ufffd\"}" {
+			t.Errorf("%q gave %q", in, got)
+		}
 	}
 	// What is not JSON still marshals: absent or empty details as null, other text as a string.
 	for in, want := range map[string]string{

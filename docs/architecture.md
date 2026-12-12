@@ -63,12 +63,12 @@ release that rewords it would pass it through.
 The guarantee does not cover free-form text inside a response body: a hub error message, or
 a status field that healthcheck prints. That text leaves the client through one redaction step:
 the CLI's error line, status in text and JSON, healthcheck, doctor including a live run's
-client output, setup, the hook's unknown-tool line and MCP tool errors. It removes the userinfo
-of every authority after `//`, wherever the URL starts in the text. That pass does not parse:
-any `//` counts, so a path with `//` in it may lose a part that only looks like userinfo. It
-then hides an opaque URL that carries `@` (`https:user:pass@host`) wherever it starts in a
-token, from its scheme to the token's end; that pass does not parse either, so text such as
-`key:value@thing` is hidden too. Structured values, such as a hub's error details or a
+client output, setup, the hook's unknown-tool line and MCP tool errors. It hides an
+opaque URL that carries `@` (`https:user:pass@host`) wherever it starts in a token, from its
+scheme to the token's end. That pass does not parse, so text such as `key:value@thing` is
+hidden too. It then removes the userinfo of every authority after `//`, wherever the URL starts
+in the text. That pass does not parse either: any `//` counts, so a path with `//` in it may
+lose a part that only looks like userinfo. Structured values, such as a hub's error details or a
 status document, are redacted string by string. Credentials in any other form are not
 recognised. Iris does not control records kept by a proxy, the hub, or the operating
 system, or what Go itself writes outside these paths.

@@ -105,13 +105,15 @@ func RedactURL(hub string) string {
 // errors. A token that is not a URL, or a URL with no userinfo, is kept, including a dial error
 // that merely contains "@" or "://".
 //
-// It works in two passes. The first removes the userinfo of every authority that follows "//",
+// It works in two passes. The first hides, in each token, an opaque URL that carries "@"
+// (sanitizeToken); it goes first because a "//" in such a URL's password would otherwise cost it
+// the "@" it is known by. The second removes the userinfo of every authority that follows "//",
 // with or without a scheme, whatever precedes it (a field prefix such as "upstream=") and
-// whatever it contains (an apostrophe, which Go accepts in userinfo). The second hides, in each
-// token, an opaque URL that carries "@" (sanitizeToken). Neither pass parses, so text that only
-// looks like a URL may lose a part, and credentials in any other form are not recognised.
+// whatever it contains (an apostrophe, which Go accepts in userinfo). Neither pass parses, so
+// text that only looks like a URL may lose a part, and credentials in any other form are not
+// recognised.
 func Sanitize(message string) string {
-	return sanitizeTokens(stripAuthorityUserinfo(message))
+	return stripAuthorityUserinfo(sanitizeTokens(message))
 }
 
 // Redact applies Sanitize to every string in a JSON value, map keys included. In a decoded map,
@@ -182,8 +184,9 @@ func redactRaw(raw json.RawMessage) any {
 		literal := raw[start : i+1]
 		var text string
 		_ = json.Unmarshal(literal, &text) // a literal of valid JSON
-		// Invalid UTF-8, which the JSON scanner accepts, is replaced, as encoding does.
-		if clean := Sanitize(text); clean != text || !utf8.Valid(literal) {
+		// The JSON scanner accepts invalid UTF-8 and lone surrogate escapes, which strict
+		// clients reject. Both decode to U+FFFD, so a literal with one is encoded again.
+		if clean := Sanitize(text); clean != text || strings.ContainsRune(text, utf8.RuneError) {
 			literal, _ = json.Marshal(clean)
 		}
 		out = append(out, literal...)
@@ -208,14 +211,18 @@ func stripAuthorityUserinfo(message string) string {
 		start := i + len("//")
 		b.WriteString(rest[:start])
 		rest = rest[start:]
-		end := strings.IndexFunc(rest, endsAuthority)
-		if end < 0 {
-			end = len(rest)
-		}
-		if at := strings.LastIndexByte(rest[:end], '@'); at >= 0 {
-			rest = rest[at+1:]
-		}
+		rest = rest[userinfoEnd(rest):]
 	}
+}
+
+// userinfoEnd returns the length of the userinfo that text, which follows "//", starts with, its
+// "@" included, or 0 for none.
+func userinfoEnd(text string) int {
+	end := strings.IndexFunc(text, endsAuthority)
+	if end < 0 {
+		end = len(text)
+	}
+	return strings.LastIndexByte(text[:end], '@') + 1
 }
 
 func endsAuthority(r rune) bool {
@@ -248,12 +255,11 @@ func isURLSeparator(r rune) bool {
 }
 
 // sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose
-// userinfo has no authority to be cut from; the authority pass has already removed every other
-// userinfo. Such a URL is a scheme (a letter, then letters, digits, "+", "-" or "."), a colon
+// userinfo has no authority to be cut from. Such a URL is a scheme (a letter, then letters, digits, "+", "-" or "."), a colon
 // not followed by "/", and an "@" later in the token. It may start anywhere in the token, as in
 // "outer=upstream=https:user:pass@host", and is hidden from its scheme to the token's end. The
-// host and port after "//" are stepped over, so a colon there starts nothing. One forward scan
-// keeps it linear.
+// userinfo after "//", which the authority pass removes, or else the host and port, is stepped
+// over, so a colon there starts nothing. The scan moves forward only, so it is linear.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
 	lastAt := strings.LastIndexByte(core, '@')
@@ -270,7 +276,12 @@ func sanitizeToken(token string) string {
 			return prefix + core[:schemeStart] + unparsedHubURL + suffix
 		case c == '/' && core[i+1] == '/':
 			schemeStart = -1
-			for i++; i+1 < lastAt && isHostByte(core[i+1]); i++ {
+			i++
+			if at := userinfoEnd(core[i+1:]); at > 0 {
+				i += at
+				continue
+			}
+			for ; i+1 < lastAt && isHostByte(core[i+1]); i++ {
 			}
 		default:
 			schemeStart = -1
