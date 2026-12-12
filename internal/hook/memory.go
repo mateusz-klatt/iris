@@ -78,12 +78,16 @@ func (m fileMemory) name(client, session string) string {
 
 // read returns a file's first line.
 func (m fileMemory) read(path string) string {
+	first, _, _ := strings.Cut(readSessionText(path), "\n")
+	return strings.TrimSpace(first)
+}
+
+func readSessionText(path string) string {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
-	first, _, _ := strings.Cut(string(raw), "\n")
-	return strings.TrimSpace(first)
+	return string(raw)
 }
 
 func readGeneration(path string) (int, error) {
@@ -432,6 +436,8 @@ func (m fileMemory) touchGeneration(path string) {
 // once and never pruned, renamed or replaced, so every process locks the same file.
 const sessionsLock = ".lock"
 
+var openSessionsLock = os.OpenFile
+
 // hookLockBudget is how long a hook tries for the lock (and bounds a full succession-evidence
 // hold when session_succession is ON). Nobody holds it across a network call or while a client
 // runs, or while the directory is protected; a hold is file reads and writes only.
@@ -509,11 +515,20 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 		return nil, failSessionsLock
 	}
 	path := filepath.Join(m.dir, sessionsLock)
-	flags := os.O_RDWR | os.O_CREATE
+	flags := os.O_RDWR
 	if !mode.tryOnce && m.pause == nil {
 		flags |= sessionsLockOpenFlags
 	}
-	f, err := os.OpenFile(path, flags, 0o600)
+	// On Linux even an existing file opened with O_CREATE can wait for
+	// directory changes (including unrelated renames) before we reach flock.
+	f, err := openSessionsLock(path, flags, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		if fullHold && deadlineExpired(now, mode.holdDeadline) {
+			return nil, failSessionsLock
+		}
+		// Concurrent creators open the same inode. Never truncate or replace it.
+		f, err = openSessionsLock(path, flags|os.O_CREATE, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -695,21 +710,36 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 	}
 	defer unlock()
 	path := m.counts(client, session)
-	t := parseTold(m.read(path))
+	raw := readSessionText(path)
+	first, _, _ := strings.Cut(raw, "\n")
+	t := parseTold(first)
 	if !f(&t) {
 		return nil
 	}
 	if prepErr != nil {
 		return prepErr
 	}
-	if err := writePreparedSessionFile(tmp, t.line()); err != nil {
-		return err
-	}
-	err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
-	if err == nil {
-		tmp = ""
+	line := t.line()
+	if raw != line+"\n" || !m.refreshAttention(path) {
+		if err := writePreparedSessionFile(tmp, line); err != nil {
+			return err
+		}
+		err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
+		if err == nil {
+			tmp = ""
+		}
 	}
 	return err
+}
+
+// Replacing even an identical file can stall in rename while every session waits.
+// Refresh its age for pruning under the same lock. Only reuse a regular Unix file
+// with the expected permissions. Windows mode bits cannot verify the owner DACL,
+// so Windows keeps publishing the protected temporary file.
+func (m fileMemory) refreshAttention(path string) bool {
+	info, err := os.Lstat(path)
+	now := m.clock()()
+	return err == nil && info.Mode() == 0o600 && os.Chtimes(path, now, now) == nil
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).

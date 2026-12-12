@@ -51,6 +51,28 @@ func TestLockDeadlineChecksEveryStepAndCapsSleep(t *testing.T) {
 		}
 	})
 
+	t.Run("expired after a missing lock lookup prevents creation", func(t *testing.T) {
+		m := newSessions(t).memory
+		clock := time.Unix(1_000, 0)
+		deadline := clock.Add(hookLockBudget)
+		m.mono = func() time.Time { return clock }
+		original := openSessionsLock
+		t.Cleanup(func() { openSessionsLock = original })
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			if flags&os.O_CREATE != 0 {
+				t.Fatal("requested creation before checking absence or after the deadline")
+			}
+			clock = deadline
+			return original(path, flags, perm)
+		}
+		if unlock, err := m.lockDeadline(deadline); unlock != nil || !errors.Is(err, failSessionsLock) {
+			t.Fatalf("missing lock at deadline: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(m.dir, sessionsLock)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expired lock lookup created .lock: %v", err)
+		}
+	})
+
 	t.Run("expired before protectSessionsLock", func(t *testing.T) {
 		clock := time.Unix(1_000, 0)
 		deadline := clock.Add(10 * time.Millisecond)
@@ -69,14 +91,18 @@ func TestLockDeadlineChecksEveryStepAndCapsSleep(t *testing.T) {
 			protected = true
 			return origProtect(f)
 		}
-		calls := 0
-		m.mono = func() time.Time {
-			calls++
-			// Call 1: pre-stat, Call 2: post-stat/pre-open, Call 3: pre-protect.
-			if calls == 3 {
-				clock = deadline
+		if err := os.WriteFile(filepath.Join(m.dir, sessionsLock), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		original := openSessionsLock
+		t.Cleanup(func() { openSessionsLock = original })
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			if flags&os.O_CREATE != 0 {
+				t.Fatal("existing lock reopened with O_CREATE")
 			}
-			return clock
+			f, err := original(path, flags, perm)
+			clock = deadline
+			return f, err
 		}
 		if _, err := m.lockDeadline(deadline); !errors.Is(err, failSessionsLock) {
 			t.Fatalf("lockDeadline before protect = %v, want failSessionsLock", err)
