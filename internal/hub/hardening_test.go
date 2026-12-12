@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"log"
 	"net/http/httptest"
@@ -83,5 +84,32 @@ func TestAuthenticationLogRedactsCredentials(t *testing.T) {
 	csp := w.Header().Get("Content-Security-Policy")
 	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatal(csp)
+	}
+}
+
+func TestContentSecurityPolicyNamesOnlyTheConsolesOwnSocket(t *testing.T) {
+	h, s := setup(t)
+	local := strings.TrimPrefix(s.URL, "http://")
+	connectSources := func(host string, state *tls.ConnectionState) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host, r.TLS, r.RemoteAddr = host, state, "127.0.0.1:1234"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		_, after, _ := strings.Cut(w.Header().Get("Content-Security-Policy"), "connect-src ")
+		sources, _, _ := strings.Cut(after, ";")
+		return sources
+	}
+	if got := connectSources(local, nil); got != "'self' ws://"+local {
+		t.Errorf("plain HTTP on loopback: %s", got)
+	}
+	if got := connectSources(local, &tls.ConnectionState{}); got != "'self' wss://"+local {
+		t.Errorf("TLS: %s", got)
+	}
+	if err := h.SetPublicURL("https://iris.example:8443"); err != nil {
+		t.Fatal(err)
+	}
+	if got := connectSources("iris.example:8443", nil); got != "'self' wss://iris.example:8443" {
+		t.Errorf("public URL: %s", got)
 	}
 }
