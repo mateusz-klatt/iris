@@ -6,6 +6,17 @@ fields can be added when existing requests and responses remain usable with thei
 meaning. See the [client status](status.md) for measured integrations and platform limits and
 [ADR 041](adr/041-criteria-for-1.0.md) for the release criteria.
 
+## Client support in 1.0
+
+Iris 1.0 supports Claude Code and Codex CLI on Linux, macOS and Windows.
+
+Antigravity CLI, Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
+because they are out of use and no live clients are available to measure later versions.
+Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
+GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
+All six integrations remain in Iris and may still work. A 1.x release can add support once the
+integration has been measured live on Linux, macOS and Windows.
+
 ## Compatibility across upgrades
 
 - **MCP tools.** Keep published tool names, argument names and types, the accepted form of each
@@ -16,11 +27,12 @@ meaning. See the [client status](status.md) for measured integrations and platfo
   the status and machine-readable `error.code` for documented outcomes. The contract includes
   authentication, object scope and retry semantics. Use `error.code` to handle failures in clients.
   See the [hub API](api.md).
-- **Hook outputs.** Preserve the decision encoding on each supported client and event, including
-  the exit status and output channels the client uses for allow and deny. Keep the client's valid
-  allow fallback and the hook's internal deadline for failures described by D3. Before 1.0, a
-  Claude Code or Codex edit whose claim the hub refuses with `lost` changed from
-  allowed to denied, if the call has an ID as described in rule 8 of D3. The hook decides this
+- **Hook outputs.** Preserve the documented decision encoding for Claude Code and Codex CLI on
+  Linux, macOS and Windows, including the exit status and output channels each client uses for
+  allow and deny. Keep the client's valid allow fallback and the hook's internal deadline for
+  failures described by D3. The same contract applies to an integration from the 1.x release that
+  adds it to the supported list. Before 1.0, a `lost` claim refusal changed from allow to deny
+  for Claude Code and Codex calls with an ID as described in rule 8 of D3. The hook decides this
   alone, so it needs no newer hub. See the
   [adapter contract](architecture.md#d3-one-hook-path-with-per-client-adapters) and [fixtures](../internal/hook/testdata/).
 - **`client.json`.** Keep accepting supported existing keys and values with their documented
