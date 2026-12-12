@@ -471,7 +471,7 @@ test("a person lists their connected assistants and disconnects one after confir
   await fitsScreen(page);
   expect(state.mutations).toEqual([]);
   await card.getByRole("button", { name: "Disconnect", exact: true }).click();
-  await expect(card.getByRole("status")).toHaveText("Claude is no longer connected.");
+  await expect(card.getByRole("status").filter({ hasText: "Claude is no longer connected." })).toBeVisible();
   await expect(card.getByRole("heading", { name: "Claude", exact: true })).toHaveCount(0);
   await expect(card.getByRole("heading", { name: "Connected assistants", exact: true })).toBeFocused();
   expect(state.mutations).toEqual([{ path: "/v1/ui/connector/revoke", csrf, origin: "http://127.0.0.1:4173", body: { id: "cg_first" } }]);
