@@ -7,6 +7,7 @@ import { App } from "./App";
 import { loadLocale } from "./i18n";
 import pl from "./locales/pl";
 import { operatorSession as signedIn, server, sessionOverview } from "./test/server";
+import { sentence } from "./test/text";
 
 // The hub reports whether it serves connectors; these tests are against one that does.
 const operatorSession = { ...signedIn, connectors: true };
@@ -56,7 +57,7 @@ it("reads the request once, shows what it asks for and returns the approval to t
     ...sessionOverview, repositories: [{ id: "rp_iris", name: "iris", aliases: [], console_access: "ro" }, { id: "rp_web", name: "web", aliases: [] }],
   })));
   render(<App connect={() => () => {}} />);
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+  expect(await screen.findByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeVisible();
   // The request leaves the address bar, so it is in neither history nor a copied link.
   expect(window.history.state).toBeNull();
   expect(document.location.hash).toBe("");
@@ -95,7 +96,9 @@ it.each(["first-person", "second-person"])("identifies %s when two accounts shar
     account: { ...operatorSession.account, id: `ca_${username}`, username, display_name: "Shared name" },
   })));
   render(<App connect={() => () => {}} />);
-  expect(await screen.findByText(`Claude asks to use Iris as Shared name (${username}).`)).toBeVisible();
+  const request = await screen.findByText(sentence(`Claude asks to use Iris as Shared name (${username}).`));
+  // The display name has a <bdi> of its own inside the account's, apart from the username.
+  expect(request.querySelector("bdi > bdi")?.textContent).toBe("Shared name");
 });
 
 it.each([
@@ -374,7 +377,7 @@ it("asks a signed-out person to sign in first and then shows the request", async
   await user.type(await screen.findByLabelText("Username"), "operator");
   await user.type(screen.getByLabelText("Password"), "a synthetic password");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+  expect(await screen.findByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeVisible();
 });
 
 it("shows the page in the account's language", async () => {
@@ -382,7 +385,15 @@ it("shows the page in the account's language", async () => {
   server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: { ...operatorSession.account, ui_locale: "pl", display_name: "" } })));
   render(<App connect={() => () => {}} />);
   expect(await screen.findByRole("heading", { name: pl.connect.title })).toBeVisible();
-  expect(await screen.findByText(pl.connect.request.replace("{{client}}", "Claude").replace("{{account}}", "operator"))).toBeVisible();
+  expect(await screen.findByText(sentence(pl.connect.request.replace("{{client}}", "Claude").replace("{{account}}", "operator")))).toBeVisible();
+});
+
+it("isolates the assistant's name, so a direction control in it cannot reorder the request", async () => {
+  const name = "Claude" + String.fromCodePoint(0x202e);
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, client_name: name })));
+  render(<App connect={() => () => {}} />);
+  const request = await screen.findByText(sentence(`${name} asks to use Iris as Iris operator (operator).`));
+  expect(request.querySelector("bdi")?.textContent).toBe(name);
 });
 
 it("says an expired request cannot be answered and opens the console instead", async () => {
@@ -404,7 +415,7 @@ it("retries a request that could not be loaded", async () => {
   render(<App connect={() => () => {}} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByText("Claude asks to use Iris as Iris operator (operator).")).toBeVisible();
+  expect(await screen.findByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeVisible();
 });
 
 it("keeps the page when an answer fails and reports an answer that came too late", async () => {
@@ -430,7 +441,7 @@ it("ignores a request that finishes after the page is gone", async () => {
   expect(await screen.findByText("Loading the request…")).toBeVisible();
   unmount();
   finish();
-  await waitFor(() => expect(screen.queryByText("Claude asks to use Iris as Iris operator (operator).")).toBeNull());
+  await waitFor(() => expect(screen.queryByText(sentence("Claude asks to use Iris as Iris operator (operator)."))).toBeNull());
 });
 
 it("says connectors are off and asks the hub nothing when they are", async () => {

@@ -22,7 +22,9 @@ mail and the Fleet the person sees in the console, and nothing else.
    iris connector client add --name Gemini --auth-method client_secret_post --redirect-uri '<callback Gemini shows>'
    ```
 
-   Only the hub's owner token can register a client; a host token is refused.
+   Only the hub's owner token can register a client; a host token is refused. The name is what
+   the consent page and the console show, as in "Anna via Claude". It may not contain Unicode
+   direction controls, which could reorder that sentence; the console isolates it as well.
 
    Each command prints a client ID and a secret. The secret is shown only this once and only its
    SHA-256 digest is stored. Run it yourself rather than through an agent, whose transcript would
@@ -80,7 +82,7 @@ approve it again.
 |---|---|
 | `whoami` | the approving account, its role, the granted scopes and up to 100 readable repositories |
 | `fleet` | up to 100 readable repositories, agents and live claims each, with presence and unread counts; live agents come first |
-| `threads` | mail threads, newest first for members, with relevance available to operators |
+| `threads` | mail threads, newest first for members, with relevance available to operators; each row names up to 32 participants, authors and people, and says when it omits some |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |
 | `people` | who can be named on mail from a repository, if the hub and you allow it ([Writing to people](#writing-to-people)) |

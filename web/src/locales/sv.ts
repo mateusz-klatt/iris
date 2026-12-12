@@ -306,6 +306,16 @@ const translation = {
     saved: "Etikett och ton sparades.",
     error: "Etiketten och tonen kunde inte sparas.",
   },
+  people: {
+    search: "Sök efter personer",
+    empty: "Inga personer matchar sökningen.",
+    notPrivate: "Post till personer är inte privat. Alla som kan läsa arkivet kan läsa den.",
+    needRepository: "Välj först arkivet du skickar från för att välja personer.",
+    missing: "Några av de valda personerna kan inte få post från det här arkivet. Rensa valet och välj igen.",
+    you: "{{name}} (du)",
+    toYou: "Till dig",
+    mail: "Post till dig",
+  },
   arrival: {
     one: "{{sender}} skrev",
     many: "{{sender}} skrev, {{count}} nya",

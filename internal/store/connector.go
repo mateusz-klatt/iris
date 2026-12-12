@@ -223,8 +223,11 @@ func validRedirectURI(raw string) bool {
 }
 
 func validateConnectorClient(name string, redirects []string, method string) error {
-	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name {
-		return fail("bad_request", "client name must be 1-128 bytes of printable UTF-8 without surrounding spaces")
+	// The console shows the name inside a sentence about the person, so a direction control in it
+	// could reorder that sentence. The console isolates the name too, for names stored before this.
+	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name ||
+		strings.IndexFunc(name, func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }) >= 0 {
+		return fail("bad_request", "client name must be 1-128 bytes of printable UTF-8 without direction controls or surrounding spaces")
 	}
 	if method != ConnectorSecretBasic && method != ConnectorSecretPost {
 		return fail("bad_request", "auth method must be client_secret_basic or client_secret_post")
@@ -1181,9 +1184,25 @@ func (t *transaction) authorizeConnector(p Principal, operation string, r Reques
 
 // ListConnectorGrants is an operator's view of one account's grants that can still act.
 func (s *Store) ListConnectorGrants(ctx context.Context, p Principal, accountID string) ([]ConnectorGrant, error) {
+	return s.connectorGrants(ctx, func(t *transaction) (string, error) {
+		return accountID, t.authorize(p, "ui_accounts", Request{})
+	})
+}
+
+// OwnConnectorGrants lists the signed-in person's own grants that can still act.
+func (s *Store) OwnConnectorGrants(ctx context.Context, p Principal) ([]ConnectorGrant, error) {
+	return s.connectorGrants(ctx, func(t *transaction) (string, error) {
+		account, err := t.connectorPerson(p)
+		return account.ID, err
+	})
+}
+
+// connectorGrants lists the live grants of the account that whose names.
+func (s *Store) connectorGrants(ctx context.Context, whose func(*transaction) (string, error)) ([]ConnectorGrant, error) {
 	grants := []ConnectorGrant{}
 	err := s.readTransact(ctx, func(t *transaction) error {
-		if err := t.authorize(p, "ui_accounts", Request{}); err != nil {
+		accountID, err := whose(t)
+		if err != nil {
 			return err
 		}
 		rows, err := t.rows(`SELECT g.id,g.client_id,c.name,g.scopes,g.resource,g.created_ms FROM ConnectorGrant g
@@ -1217,9 +1236,32 @@ func (s *Store) RevokeConnectorGrant(ctx context.Context, p Principal, grantID s
 		if err := t.row("SELECT account_id FROM ConnectorGrant WHERE id=?", grantID).Scan(&account); err != nil {
 			return missing(err, "unknown connector grant")
 		}
+		// A revocation persists the connector clock like every connector write.
+		if _, err := t.persistConnectorClock(); err != nil {
+			return err
+		}
 		if err := t.revokeConnectorGrants("id=?", grantID); err != nil {
 			return err
 		}
 		return t.consoleAction(t.console.ID, account, "connector_revoke")
+	})
+}
+
+// RevokeOwnConnectorGrant lets the signed-in person revoke one of their own grants. Anyone else's
+// is unknown to them.
+func (s *Store) RevokeOwnConnectorGrant(ctx context.Context, p Principal, grantID string) error {
+	return s.transact(ctx, func(t *transaction) error {
+		account, err := t.connectorPerson(p)
+		if err != nil {
+			return err
+		}
+		var known bool
+		if err = t.row("SELECT 1 FROM ConnectorGrant WHERE id=? AND account_id=?", grantID, account.ID).Scan(&known); err != nil {
+			return missing(err, "unknown connector grant")
+		}
+		if _, err = t.persistConnectorClock(); err != nil {
+			return err
+		}
+		return t.revokeConnectorGrantAudited(grantID, account.ID, "connector_revoke")
 	})
 }

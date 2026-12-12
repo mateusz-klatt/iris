@@ -78,6 +78,20 @@ export interface RecentMail {
   tone?: string;
 }
 
+/** A console account that mail can name (ADR 046). */
+export interface Person {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
+/** The newest unread message that names this account. */
+export interface NewestToYou extends MessageAuthor {
+  id: string;
+  thread_id: string;
+  repository_id: string;
+}
+
 /** The newest unread message addressed to the person. Absent when there is none. */
 export interface NewestMail {
   thread_id: string;
@@ -93,6 +107,9 @@ export interface Overview {
   agents: Agent[];
   claims: Claim[];
   human_unread: number;
+  /** Unread mail that names this account, apart from the shared address. Absent on a hub without it. */
+  unread_to_you?: number;
+  newest_to_you?: NewestToYou;
   newest_mail?: NewestMail;
   /** Newest visible messages, newest first. Absent on a hub that does not report them. */
   recent_mail?: RecentMail[];
@@ -115,6 +132,10 @@ export interface ThreadSummary {
   count: number;
   last_at: string;
   unread: number;
+  /** Who the thread's messages name. Only for a reader who could list them. */
+  people?: Person[];
+  /** How many of its messages name the reader. */
+  to_you?: { count: number; unread: number };
   authors?: MessageAuthor[];
   match?: ThreadMatch;
 }
@@ -152,6 +173,10 @@ export interface ThreadMessage extends MessageAuthor {
   /** The sender's repository. A thread can cross repositories (ADR 004). */
   repository_id?: string;
   recipients: ThreadRecipient[];
+  /** Who the message names. Only for a reader who could list them. */
+  people?: Person[];
+  /** Present when the message names the reader; read_at is null while it is unread. */
+  to_you?: { read_at: string | null };
   subject: string;
   body: string;
   created_at: string;
@@ -201,11 +226,24 @@ export interface OutgoingMessage {
   repository_id?: string;
 }
 
+/** A message that names people, alone or beside agents. The repository is explicit. */
+export interface OutgoingMail {
+  key: string;
+  repository_id: string;
+  agents: string[];
+  people: string[];
+  subject: string;
+  body: string;
+  reply_to: string;
+}
+
 export interface ThreadQuery {
   repository_id?: string;
   agent?: string;
   q?: string;
   sort?: "newest" | "relevance";
+  /** 1 keeps only the threads that hold mail to the reader. */
+  to_you?: 1;
   before?: string;
   limit?: number;
 }
@@ -361,6 +399,42 @@ export async function readThread(id: string, repositoryId = "", lastMessageId: s
   const out = (await response.json()) as { read: number };
   requireConsoleSession(token);
   return out.read;
+}
+
+// The most messages one read-to-you request may name.
+const readToYouMessages = 100;
+
+/** Marks read the reader's own mail among the messages shown, and returns how many it marked. */
+export async function readToYou(id: string, repositoryId: string, messageIds: string[]): Promise<number> {
+  const token = consoleCsrf;
+  let read = 0;
+  for (let start = 0; start < messageIds.length; start += readToYouMessages) {
+    const response = await request(`/v1/ui/threads/${encodeURIComponent(id)}/read-to-you`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repository_id: repositoryId, message_ids: messageIds.slice(start, start + readToYouMessages) }),
+    });
+    read += ((await response.json()) as { read: number }).read;
+    requireConsoleSession(token);
+  }
+  return read;
+}
+
+/** Everyone who can be named on mail from a repository, by username. */
+export async function listPeople(repositoryId: string, signal?: AbortSignal): Promise<Person[]> {
+  const people: Person[] = [];
+  let before: string | undefined;
+  do {
+    const query = new URLSearchParams({ repository_id: repositoryId, limit: "100", ...(before === undefined ? {} : { before }) });
+    const page = await getJson<{ people: Person[]; next?: string }>(`/v1/ui/people?${query.toString()}`, signal);
+    people.push(...page.people);
+    before = page.next;
+  } while (before !== undefined);
+  return people;
+}
+
+export function sendMail(mail: OutgoingMail): Promise<void> {
+  return postJson("/v1/ui/mail", mail);
 }
 
 export function sendMessage(message: OutgoingMessage, signal?: AbortSignal): Promise<void> {

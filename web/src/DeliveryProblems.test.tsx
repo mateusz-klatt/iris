@@ -8,6 +8,7 @@ import { DeliveryProblems as DeliveryProblemsPanel } from "./DeliveryProblems";
 import type { DeliveryProblems } from "./api";
 import { loadLocale } from "./i18n";
 import { server } from "./test/server";
+import { sentence } from "./test/text";
 
 const problems: DeliveryProblems = {
   window_s: 7 * 86400,
@@ -35,7 +36,7 @@ describe("delivery problems", () => {
     render(<DeliveryProblemsPanel repositoryId="rp_iris" revision={0} onOpenThread={() => {}} />);
     const panel = await screen.findByRole("region", { name: "Delivery problems" });
     await userEvent.click(within(panel).getByRole("heading", { name: "Delivery problems" }));
-    expect(within(panel).getByText(`${displayName || "at-send-username"} via human`)).toBeVisible();
+    expect(within(panel).getByText(sentence(`${displayName || "at-send-username"} via human`))).toBeVisible();
   });
 
   it("shows a frozen correspondence language on a delivery and omits it when absent", async () => {
@@ -50,9 +51,9 @@ describe("delivery problems", () => {
     render(<DeliveryProblemsPanel repositoryId="rp_iris" revision={0} onOpenThread={() => {}} />);
     const panel = await screen.findByRole("region", { name: "Delivery problems" });
     await userEvent.click(within(panel).getByRole("heading", { name: "Delivery problems" }));
-    expect(within(panel).getByText("At-send display name via human (pl)")).toBeVisible();
-    expect(within(panel).getByText("At-send display name via human")).toBeVisible();
-    expect(within(panel).getByText("At-send display name via ChatGPT")).toBeVisible();
+    expect(within(panel).getByText(sentence("At-send display name via human (pl)"))).toBeVisible();
+    expect(within(panel).getByText(sentence("At-send display name via human"))).toBeVisible();
+    expect(within(panel).getByText(sentence("At-send display name via ChatGPT"))).toBeVisible();
   });
   it("names each recipient in trouble and why, states the thresholds, and offers no resend", async () => {
     const user = userEvent.setup({ delay: null });

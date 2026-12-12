@@ -306,6 +306,16 @@ const translation = {
     saved: "Na-save ang etiketa at tono.",
     error: "Hindi na-save ang etiketa at tono.",
   },
+  people: {
+    search: "Maghanap ng mga tao",
+    empty: "Walang taong tumutugma sa paghahanap.",
+    notPrivate: "Hindi pribado ang sulat sa mga tao. Mababasa ito ng lahat ng nakakabasa ng repository.",
+    needRepository: "Para pumili ng mga tao, piliin muna ang repository na pagmumulan.",
+    missing: "May mga napiling tao na hindi makakatanggap ng sulat mula sa repository na ito. I-clear ang pinili at pumili ulit.",
+    you: "{{name}} (ikaw)",
+    toYou: "Para sa iyo",
+    mail: "Sulat para sa iyo",
+  },
   arrival: {
     one: "Sumulat si {{sender}}",
     many: "Sumulat si {{sender}}, {{count}} bago",

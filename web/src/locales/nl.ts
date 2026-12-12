@@ -306,6 +306,16 @@ const translation = {
     saved: "Label en toon opgeslagen.",
     error: "Het label en de toon konden niet worden opgeslagen.",
   },
+  people: {
+    search: "Personen zoeken",
+    empty: "Geen personen komen overeen met deze zoekopdracht.",
+    notPrivate: "Post aan personen is niet privé. Iedereen die de repository kan lezen, kan die lezen.",
+    needRepository: "Kies eerst de repository van waaruit u verzendt om personen te kiezen.",
+    missing: "Sommige gekozen personen kunnen geen post uit deze repository ontvangen. Wis de selectie en kies opnieuw.",
+    you: "{{name}} (u)",
+    toYou: "Aan u",
+    mail: "Post aan u",
+  },
   arrival: {
     one: "{{sender}} schreef",
     many: "{{sender}} schreef, {{count}} nieuwe",
