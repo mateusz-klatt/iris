@@ -1055,9 +1055,14 @@ func TestHookMemorySharesTheSessionsDirectoryAndClock(t *testing.T) {
 	if generation, ended, err := s.RecallBindingGeneration("claude", "s"); err != nil || generation != 3 || ended != 0 {
 		t.Fatalf("recalled G%d ended=%d err=%v, want G3", generation, ended, err)
 	}
+	start := now
 	step := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { now = now.Add(time.Second); return now }, nil)
 	memory := step.HookMemory().(fileMemory)
-	if _, err := memory.lockAcquire(memory.fullHold(time.Time{})); err == nil {
-		t.Fatal("the lock was taken after its budget ran out")
+	unlock, err := memory.lockAcquire(memory.fullHold(time.Time{}))
+	if err == nil {
+		unlock()
+	}
+	if !errors.Is(err, failSessionsLock) || !now.After(start) {
+		t.Fatalf("lock past its budget on the Sessions' clock: %v, clock moved %v", err, now.Sub(start))
 	}
 }
