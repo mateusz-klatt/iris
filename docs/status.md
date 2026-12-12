@@ -30,7 +30,9 @@ done or not measured".
 
 Iris 1.0 supports Claude Code and Codex CLI on Linux, macOS and Windows.
 
-Antigravity CLI, Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
+Antigravity CLI is unsupported in 1.0 because no current version has been measured on macOS. It
+passed the [live checks](#antigravity-on-v0150) on Linux (WSL) and Windows on 2026-12-12.
+Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
 because they are out of use and no live clients are available to measure later versions.
 Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
 GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
@@ -43,7 +45,8 @@ Wake can start a turn in an idle session when Iris has new attention for it. Cur
 after a turn. Either can spend model budget. The client or model decides how to respond. Iris arms
 wake only in interactive sessions. [ADR 031](adr/031-wake-only-in-interactive-sessions.md)
 
-The live v0.15.0 results on this page are from 2026-12-12. The runs used official Iris
+The live v0.15.0 results on this page are from 2026-12-12. Antigravity's test setup is described
+[with its results](#antigravity-on-v0150). The Claude Code and Codex runs used official Iris
 [v0.15.0](https://github.com/mateusz-klatt/iris/releases/tag/v0.15.0) (`4643695`), Claude Code
 2.1.346 (Haiku), and Codex CLI 0.177.3. All used a scratch hub on loopback
 and disposable repositories, except the Windows wake check, which ran in an Iris checkout.
@@ -58,7 +61,7 @@ Iris peer.
 | Codex | Measured on WSL. | Measured. | Measured. | All three runs used Codex 0.173.0 and Iris v0.1.19 on 2026-12-02. Wake is on by default after a positive native idle check. [Wake guide](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
 | Grok (standalone) | Unsupported in 1.0. | Unsupported in 1.0. Idle wake was measured on 2026-11-27 with Grok 1.0.92 and Iris 0.1.17. | Unsupported in 1.0. | No live client is available for later versions. Stop asks the model to run a monitor. [Live run](#measured-behaviour), [Grok wake guide](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
 | Grok Build (unified) | Unsupported in 1.0. | Unsupported in 1.0. | Unsupported in 1.0. | No live client is available for later versions. Idle wake has no recorded measurement. Unified launchers use the `grok` adapter. [ADR 042](adr/042-unified-grok-build-cursor-cli.md) |
-| Antigravity | Unsupported in 1.0. The helper woke `agy` 1.5.8 on WSL on 2026-11-13. | Unsupported in 1.0. Stop arming was observed with `agy` 1.5.9 on 2026-11-14. Wake delivery was unmeasured. | Unsupported in 1.0. A manually armed helper woke `agy` 1.5.8 on 2026-11-14. | No live client is available for later versions. `agy` decides whether to approve arming. [ADR 028](adr/028-antigravity-idle-wake.md), [Windows run](https://github.com/mateusz-klatt/iris/pull/340) |
+| Antigravity | Unsupported in 1.0. Measured on WSL2 with `agy` 1.5.30 and v0.15.0. After more than a minute idle, mail sent just after 21:35:10 UTC started a turn at 21:35:22. The receipt showed `handled` at 21:35:35.508. | Unsupported in 1.0. Stop arming was observed with `agy` 1.5.9 on 2026-11-14. Wake delivery was unmeasured. | Unsupported in 1.0. Measured with `agy` 1.5.30 and v0.15.0. After 75 s idle, mail created at 21:50:38.916 UTC started a turn at 21:50:49. The receipt showed `handled` at 21:50:58.486. | The Stop hook asks the model to arm the helper. `agy` decides whether to approve that. Both machines had it allowed already, so a default installation was not measured. [Test setup](#antigravity-on-v0150), [ADR 028](adr/028-antigravity-idle-wake.md) |
 | Copilot | Unsupported in 1.0. The extension woke Copilot CLI 1.0.109 on WSL on 2026-11-12. | Unsupported in 1.0. | Unsupported in 1.0. | Copilot is unavailable until 2027-01-01. The extension needs experimental mode. [Live run](research/clients/copilot-extension-wake-2026-11-12.md), [ADR 024](adr/024-copilot-extension-wake.md) |
 | Kimi | Unsupported in 1.0. Native wake passed on WSL on 2026-11-14 with Kimi 2.6.1 and Iris 0.1.3. | Unsupported in 1.0. | Unsupported in 1.0. | No live client is available for later versions. The prompt asks the model to arm a one-shot watcher. The code defaults to on for Linux and off for macOS and Windows. [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
 | Cursor (legacy) | Unsupported in 1.0. Stop follow-up passed on WSL on 2026-11-14 with Cursor `2026.11.13-eacade1` and Iris `3e32358`. | Unsupported in 1.0. Stop follow-up failed on 2026-11-27 with Cursor `2026.11.22-e9042b2` and Iris 0.1.17. | Unsupported in 1.0. No live Stop follow-up is recorded. | No Cursor client is installed on the fleet. Stop can follow up after a turn. Mail sent while idle waits for the next prompt. [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [launcher fix](https://github.com/mateusz-klatt/iris/pull/470) |
@@ -250,6 +253,26 @@ message and acknowledgement results and the v0.15.0 test setup.
 | Codex, message and acknowledgement | The woken turn fetched and acknowledged mail on 2026-12-02 with Codex 0.173.0 and Iris v0.1.19. [Wake record](#wake-by-client) | On v0.15.0, Codex read the mail after a prompt. The sender's receipt showed `handled`. | On v0.15.0, Codex received and acknowledged the message. The sender's receipt showed `handled`. |
 | Codex, hub restart recovery | On v0.15.0, the Execution and claimed path stayed the same. The fence rotated. | On v0.15.0, the Execution, generation and claimed paths stayed the same. The fences rotated. | On v0.15.0, the Execution and claim stayed the same. The hub was back after 3.5 s. |
 | Codex, `iris doctor --live` | Passed on v0.15.0. | Passed on 2026-11-27 with doctor `e8711c9` and Iris 0.1.17 hooks. [Batch C](#measured-behaviour) | Passed on v0.15.0. |
+
+### Antigravity on v0.15.0
+
+| Path | Linux (WSL) | macOS | Windows |
+|---|---|---|---|
+| Pre-edit refusal | Native `write_file` was refused on a file claimed by a peer. The file hash stayed the same. | Not measured | The edit was refused. The file stayed unchanged. |
+| Message and acknowledgement | `agy` read the message after a prompt. The sender's receipt showed `handled`. | Not measured | `agy` fetched and acknowledged the message. The sender's receipt showed `handled`. |
+| Hub restart recovery | The Execution and claimed path stayed the same. The fence rotated. | Not measured | The Execution and claims stayed the same. The hub was back after 3.5 s. |
+| `iris doctor --live` | Passed. | Not measured | Passed. |
+| Idle wake | [Passed](#wake-by-client) | Not measured | [Passed](#wake-by-client) |
+
+The runs on 2026-12-12 used `agy` 1.5.30 with official Iris v0.15.0 on the hub and the client. The
+first four rows used a scratch hub. Sessions were interactive on WSL2 (Gemini 4 Neon Medium) and
+headless on Windows (Gemini 4 Hydrogen High). Live doctor ran on Gemini 4 Hydrogen Low. Idle wake
+ran once on each system, interactively, on the production hub, because the helper works only with
+the OS account's default Iris configuration.
+
+The first session in a folder that `agy` does not trust yet registers outside the repository and
+takes no claims. After trusting the folder, quit `agy` and start it again.
+[#723](https://github.com/mateusz-klatt/iris/issues/723)
 
 ### Earlier measurements for clients unsupported in 1.0
 
