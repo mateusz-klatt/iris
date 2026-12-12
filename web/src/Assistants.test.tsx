@@ -64,7 +64,7 @@ it("lists each assistant with its date and what it can do", async () => {
 });
 
 it("keeps an assistant's chosen name from reordering the text around it", async () => {
-  const name = "‮evil";
+  const name = "\u202eevil";
   grants({ ...claude, client_name: name });
   const { user } = setup();
   expect((await screen.findByRole("heading", { level: 3 })).querySelector("bdi")).toHaveTextContent(name);
