@@ -249,6 +249,15 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		h.connectorConsent(w, r, p, "approve")
 	case "POST /v1/ui/connector/deny":
 		h.connectorConsent(w, r, p, "deny")
+	case "GET /v1/ui/connector/grants":
+		grants, err := h.store.OwnConnectorGrants(r.Context(), p)
+		if err != nil {
+			writeError(w, err)
+		} else {
+			writeJSON(w, map[string]any{"grants": grants})
+		}
+	case "POST /v1/ui/connector/revoke":
+		h.connectorRevokeOwn(w, r, p)
 	case "GET /v1/ui/watch":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
 		if err != nil {

@@ -1735,6 +1735,16 @@ The hub appends parameters after any query the registered URI already has, keepi
 A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
 extra separator. The console navigates with its `form-action 'none'` CSP.
 
+### A person's connected assistants
+
+Both routes need a signed-in session and answer about that person's own account only. They work
+without `--connectors` too, because removing it revokes nothing.
+
+- `GET /v1/ui/connector/grants` returns `{"grants":[...]}`: the approvals that can still act, each
+  with `id`, `client_id`, `client_name`, `scopes`, `resource` and `created_ms`.
+- `POST /v1/ui/connector/revoke` takes `{"id":"<grant>"}` with the session CSRF token and the exact
+  console `Origin`, revokes that grant and returns `{}`. Another person's grant is `404 not_found`.
+
 ### Token and revocation
 
 `POST /mcp/token` and `POST /mcp/revoke` accept only an `application/x-www-form-urlencoded` body,
