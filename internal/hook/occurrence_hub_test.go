@@ -125,9 +125,10 @@ func TestADeniedEditSucceedsWhenMadeAgain(t *testing.T) {
 		_ = w.live.Close()
 		live, err := store.Open(w.livePath, w.clock)
 		if err != nil {
-			t.Fatal(err)
+			w.t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = live.Close() })
+		// The subtest's own cleanup: Windows cannot remove its directory while the database is open.
+		w.t.Cleanup(func() { _ = live.Close() })
 		w.live = live
 		w.serve(live)
 	}
