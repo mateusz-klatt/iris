@@ -138,7 +138,7 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 
 1. Everything is caught. A failure of any kind produces that client's valid allow output. A damaged
    local generation file or `.ended` marker closes registration but also returns allow; a confirmed
-   ended generation keeps D9's deliberate pre-tool refusal, and rule 8 denies two refusals of a claim.
+   ended generation keeps D9's deliberate pre-tool refusal, and rule 8 denies one refusal of a claim.
 2. The exit code is non-zero only for a deliberate deny on a client whose contract requires it.
 3. A 1.5 s internal deadline ends the hook's work, followed by up to 50 ms for best-effort failure
    logging before the allow output is written (about 1.55 s total); the client-side timeout is set
@@ -222,27 +222,28 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    delivery. That is harmless: the new key is a new idempotent operation and takes or arbitrates its
    claim normally rather than replaying the old operation. It does not extend exactly-once replay
    across an upgrade.
-8. Claude Code and Codex CLI edits are denied when the hub refuses their claim with `lost` or
-   `key_reused` (#464). Both answers say that the path was not claimed. The denial tells the model
-   to make the same edit again: the new call has a new ID, and its hook registers the session and
-   asks for a fresh claim. Two refusals can still follow, each with its own text: another session
-   holds the path, or the hub has just restarted and this session has no proof of its generation.
-   The second ends within about two minutes of the restart (D9).
+8. Claude Code and Codex CLI edits are denied when the hub refuses their claim with `lost` (#464).
+   It says that the path has no live claim of this session. The denial tells the model to make the
+   same edit again: the new call has a new ID, and its hook registers the session and asks for a
+   fresh claim. Two refusals can still follow, each with its own text: another session holds the
+   path, or the hub has just restarted and this session has no proof of its generation. The second
+   ends within about two minutes of the restart (D9).
 
-   This is safe only where no two calls in a conversation share an ID. If two did, a later edit of
-   another file would get `key_reused`, and an identical edit would get the first one's stored
-   answer, or `lost` once that claim had ended. The
+   This is safe only where no two calls in a conversation share an ID. If two did, an identical
+   later edit would be taken for a retry of the first, and get `lost` once that claim had ended. The
    `PreToolUse-*-repeat-*` and `-shell-*` captures show a new ID for each repeat, from Claude Code
    2.1.346 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID, or a
-   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed, not a promise by either vendor. So the denial needs all four:
+   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed,
+   not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
    - the ID comes from `tool_use_id`, and no other ID field disagrees;
-   - the ID has the captured shape.
+   - the ID has the captured shape, and a bare UUID comes with `parent_tool_use_id`.
 
-   A retry of the same request gets its stored answer while its claim is live, even if the hub has
-   learned another remote for the checkout in between. A hub from before this rule answers such a
-   retry with `key_reused`: that one edit is denied, and the next try works.
+   `key_reused` still fails open. The hub compares a retry with what it knows of the checkout, so if
+   the recorded remote changes between two copies of one request, the second copy gets `key_reused`
+   although the first may have taken the claim. With unique call IDs this is the only known cause for
+   these clients, and a denial there would stop a genuine retry.
 
    An ID of another shape, every other client and every other failure keep the fail-open answer,
    recorded as in rule 6. Copilot and Antigravity send no call ID of their own that would do, Kimi's

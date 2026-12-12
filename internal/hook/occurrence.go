@@ -2,16 +2,14 @@ package hook
 
 import (
 	"regexp"
-
-	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
-// The call IDs that Claude Code and Codex CLI send for an edit, as their captures show them.
-// Codex's is a UUID: exec- and version 4 for a tool call, bare version 7 for a patch that it
-// takes out of a shell command.
+// The call IDs that Claude Code and Codex CLI send for an edit, as their captures show them. Codex
+// gives a patch that it takes out of a shell command a version 7 UUID of its own.
 var (
-	claudeCallID = regexp.MustCompile(`^toolu_[0-9A-Za-z]{24}$`)
-	codexCallID  = regexp.MustCompile(`^(exec-[0-9a-f]{8}-[0-9a-f]{4}-4|[0-9a-f]{8}-[0-9a-f]{4}-7)[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	claudeCallID      = regexp.MustCompile(`^toolu_[0-9A-Za-z]{24}$`)
+	codexCallID       = regexp.MustCompile(`^exec-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	codexShellPatchID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 )
 
 // ownCallID is whether ev's call ID belongs to this one tool call, so that no other call in the
@@ -27,28 +25,17 @@ func ownCallID(ev Event) bool {
 	case ClientClaude:
 		return claudeCallID.MatchString(ev.ToolCallID)
 	case ClientCodex:
-		return codexCallID.MatchString(ev.ToolCallID)
+		return codexCallID.MatchString(ev.ToolCallID) ||
+			ev.ToolName == "apply_patch" && ev.ParentCallID != "" && codexShellPatchID.MatchString(ev.ToolCallID)
 	default:
 		return false
 	}
 }
 
-// The refusals of an edit whose claim the hub denied outright. The model reads them, so each says
+// claimLost refuses an edit whose claim the hub answered with lost. The model reads it, so it says
 // that trying again is enough: a new call has a new ID, and its hook registers the session afresh.
-const (
-	claimLost = "Iris: the hub no longer recognises the claim behind this edit, for example because it just restarted or the claim expired. The edit was stopped rather than left unclaimed. Make the same edit again: a new try asks for a fresh claim. If it keeps being refused, tell the user to run `iris doctor`."
-	keyReused = "Iris: the hub already has a different request under this edit's ID, so it did not claim the path. The edit was stopped rather than left unclaimed. Make the same edit again: a new try gets its own ID. If it keeps being refused, tell the user to run `iris doctor`."
-)
-
-// claimRefusal is the reason to deny an edit after the hub refused its claim, or empty when the
-// failure says nothing about the claim and D3 allows the edit.
-func claimRefusal(err error) string {
-	switch {
-	case hubclient.IsCode(err, "lost"):
-		return claimLost
-	case hubclient.IsCode(err, "key_reused"):
-		return keyReused
-	default:
-		return ""
-	}
-}
+//
+// key_reused does not deny. With call IDs of their own, the one known way for these clients to get
+// it is a genuine retry after the hub recorded another remote for the checkout, and that edit may
+// already hold its claim (#464).
+const claimLost = "Iris: the hub no longer recognises the claim behind this edit, for example because it just restarted or the claim expired. The edit was stopped rather than left unclaimed. Make the same edit again: a new try asks for a fresh claim. If it keeps being refused, tell the user to run `iris doctor`."

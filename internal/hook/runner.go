@@ -531,8 +531,8 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 				RenameTo:    to,
 			})
 		}
-		if refusal := claimRefusal(err); ownID && refusal != "" {
-			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: refusal}))
+		if ownID && hubclient.IsCode(err, "lost") {
+			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: claimLost}))
 		}
 		if err != nil {
 			return state.fail(err, r.failOpen(state, ev, err, allow))

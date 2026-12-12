@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ func (h *refusingTouch) Touch(context.Context, hubclient.TouchRequest) (hubclien
 const (
 	claudeID = "toolu_01AD27UAFNBWTsztVgpWtPt2"
 	codexID  = "exec-e1dd04b3-fcb5-432d-a73e-699c2129a301"
+	// Codex names a patch from a shell command this way.
+	shellPatchID = "01a26a26-398a-7e53-87a4-63972c62b2f0"
 )
 
 func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
@@ -42,17 +45,18 @@ func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
 		code, reason                 string
 	}{
 		{"claude lost", "claude", "PreToolUse", claude(claudeID), "lost", claimLost},
-		{"claude key reused", "claude", "PreToolUse", claude(claudeID), "key_reused", keyReused},
+		{"claude key reused", "claude", "PreToolUse", claude(claudeID), "key_reused", ""},
 		{"codex lost", "codex", "PreToolUse", codex(codexID), "lost", claimLost},
-		{"codex key reused", "codex", "PreToolUse", codex(codexID), "key_reused", keyReused},
-		{"codex patch from a shell command", "codex", "PreToolUse", codex("01a26a26-398a-7e53-87a4-63972c62b2f0"), "lost", claimLost},
+		{"codex key reused", "codex", "PreToolUse", codex(codexID), "key_reused", ""},
+		{"codex patch from a shell command", "codex", "PreToolUse", strings.Replace(codex(shellPatchID), `"tool_use_id"`, `"parent_tool_use_id":"`+codexID+`","tool_use_id"`, 1), "lost", claimLost},
+		{"the same ID without its shell call", "codex", "PreToolUse", codex(shellPatchID), "lost", ""},
 		{"another refusal", "claude", "PreToolUse", claude(claudeID), "conflict", ""},
 		{"a server failure", "claude", "PreToolUse", claude(claudeID), "internal", ""},
-		{"claude without an ID", "claude", "PreToolUse", claude(""), "key_reused", ""},
-		{"a numbered ID", "claude", "PreToolUse", claude("call_1"), "key_reused", ""},
+		{"claude without an ID", "claude", "PreToolUse", claude(""), "lost", ""},
+		{"a numbered ID", "claude", "PreToolUse", claude("call_1"), "lost", ""},
 		{"codex with another kind of ID", "codex", "PreToolUse", codex("call_00000000000000000000000000000608"), "lost", ""},
-		{"an ID in another field", "claude", "PreToolUse", strings.Replace(claude(claudeID), "tool_use_id", "tool_call_id", 1), "key_reused", ""},
-		{"two ID fields that disagree", "claude", "PreToolUse", strings.Replace(claude(claudeID), `"tool_use_id"`, `"tool_call_id":"other","tool_use_id"`, 1), "key_reused", ""},
+		{"an ID in another field", "claude", "PreToolUse", strings.Replace(claude(claudeID), "tool_use_id", "tool_call_id", 1), "lost", ""},
+		{"two ID fields that disagree", "claude", "PreToolUse", strings.Replace(claude(claudeID), `"tool_use_id"`, `"tool_call_id":"other","tool_use_id"`, 1), "lost", ""},
 		{"an unverified conversation", "claude", "PreToolUse", unverified, "lost", ""},
 		{"another client", "cursor", "preToolUse", cursor, "lost", ""},
 	} {
@@ -127,27 +131,21 @@ func TestADeniedEditSucceedsWhenMadeAgain(t *testing.T) {
 		w.serve(live)
 	}
 	for _, tc := range []struct {
-		name, reason string
-		refuse       func(*world) string
+		name   string
+		refuse func(*world) string
 	}{
-		{"the hub restarts before the touch", claimLost, func(w *world) string {
+		{"the hub restarts before the touch", func(w *world) string {
 			return interrupted(w, func() { restart(w) })
 		}},
-		{"the session's lease ends before the touch", claimLost, func(w *world) string {
+		{"the session's lease ends before the touch", func(w *world) string {
 			return interrupted(w, func() { w.clock.advance(time.Hour) })
 		}},
-		{"the claim expired and the same call is repeated", claimLost, func(w *world) string {
+		{"the claim expired and the same call is repeated", func(w *world) string {
 			if out := edit(w, 1, "a.go"); refused(out) {
 				t.Fatal(out)
 			}
 			w.clock.advance(11 * time.Minute)
 			w.prompt()
-			return edit(w, 1, "a.go")
-		}},
-		{"the ID already stands for another edit", keyReused, func(w *world) string {
-			if out := edit(w, 1, "b.go"); refused(out) {
-				t.Fatal(out)
-			}
 			return edit(w, 1, "a.go")
 		}},
 	} {
@@ -156,7 +154,7 @@ func TestADeniedEditSucceedsWhenMadeAgain(t *testing.T) {
 			h, live := newRestoredHook(t, clock)
 			w := &world{h, clock, live}
 			w.prompt()
-			if out := tc.refuse(w); !refused(out) || !strings.Contains(out, tc.reason) {
+			if out := tc.refuse(w); !refused(out) || !strings.Contains(out, claimLost) {
 				t.Fatalf("the refused edit: %s", out)
 			}
 			if out := edit(w, 2, "a.go"); refused(out) {
@@ -230,5 +228,38 @@ func TestADeniedEditWithoutProofWaitsForTheRecoveryToEnd(t *testing.T) {
 	}
 	if out = h.run("PreToolUse", writeCall(h.root, "s2", callID(4), "a.go")); !refused(out) || !strings.Contains(out, "is held by") {
 		t.Fatalf("the edit after the recovery was not claimed: %s", out)
+	}
+}
+
+// The hub compares a retry with what it knows of the checkout. If another registration changes the
+// recorded remote in between, the same request gets key_reused although its first copy took the
+// claim. Denying on key_reused would stop that edit, so it must not until the hub tells the two
+// apart (#464).
+func TestAGenuineRetryAfterTheRemoteChangesIsAllowed(t *testing.T) {
+	h, _ := newRestoredHook(t, &hookClock{wall: time.Unix(1800000000, 0)})
+	h.root = t.TempDir()
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", h.root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch=main")
+	git("remote", "add", "origin", "https://example.com/team/project.git")
+	mine := writeCall(h.root, "s1", callID(1), "a.go")
+	if out := h.run("PreToolUse", mine); refused(out) {
+		t.Fatal(out)
+	}
+	client := betweenRegistrationAndTouch{&hubclient.Client{Config: hubclient.EnvConfig{Getenv: h.getenv}}, func() {
+		git("remote", "set-url", "origin", "https://example.com/team/renamed.git")
+		h.run("UserPromptSubmit", `{"session_id":"s2","cwd":`+quote(h.root)+`,"hook_event_name":"UserPromptSubmit","prompt":"go"}`)
+	}}
+	if out := string(h.runner("PreToolUse", mine, client).Run().Stdout); refused(out) {
+		t.Fatalf("a genuine retry was denied: %s", out)
+	}
+	if failure := waitForFailure(t, h.getenv("IRIS_TOKEN_FILE")); failure.Stage != "touch" || !strings.Contains(failure.Error, "key_reused") { // gitleaks:allow (a test token path, not a credential)
+		t.Fatalf("the retry did not meet key_reused: %+v", failure)
+	}
+	if out := h.run("PreToolUse", writeCall(h.root, "s2", callID(2), "a.go")); !refused(out) || !strings.Contains(out, "is held by") {
+		t.Fatalf("the first copy's claim is gone: %s", out)
 	}
 }

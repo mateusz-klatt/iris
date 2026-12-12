@@ -84,9 +84,11 @@ type Event struct {
 	// CallIDVerified means the payload named the call in tool_use_id, the field the Claude Code and
 	// Codex captures have, and in no other field with another value.
 	CallIDVerified bool
-	RenameFrom     string
-	RenameTo       string
-	UnknownTool    bool
+	// ParentCallID is the shell call that Codex took this patch out of, as its captures show.
+	ParentCallID string
+	RenameFrom   string
+	RenameTo     string
+	UnknownTool  bool
 	// Workspaces are extra roots. Antigravity's process cwd is not the repository.
 	Workspaces []string
 	// Prompt is a prompt event's whole prompt, for one comparison only: whether it is the message

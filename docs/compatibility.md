@@ -19,7 +19,7 @@ meaning. See the [client status](status.md) for measured integrations and platfo
 - **Hook outputs.** Preserve the decision encoding on each supported client and event, including
   the exit status and output channels the client uses for allow and deny. Keep the client's valid
   allow fallback and the hook's internal deadline for failures described by D3. Before 1.0, a
-  Claude Code or Codex edit whose claim the hub refuses with `lost` or `key_reused` changed from
+  Claude Code or Codex edit whose claim the hub refuses with `lost` changed from
   allowed to denied, if the call has an ID as described in rule 8 of D3. The hook decides this
   alone, so it needs no newer hub. See the
   [adapter contract](architecture.md#d3-one-hook-path-with-per-client-adapters) and [fixtures](../internal/hook/testdata/).
