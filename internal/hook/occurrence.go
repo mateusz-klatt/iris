@@ -7,10 +7,11 @@ import (
 )
 
 // The call IDs that Claude Code and Codex CLI send for an edit, as their captures show them.
-// Codex's is a random (version 4) UUID.
+// Codex's is a UUID: exec- and version 4 for a tool call, bare version 7 for a patch that it
+// takes out of a shell command.
 var (
 	claudeCallID = regexp.MustCompile(`^toolu_[0-9A-Za-z]{24}$`)
-	codexCallID  = regexp.MustCompile(`^exec-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	codexCallID  = regexp.MustCompile(`^(exec-[0-9a-f]{8}-[0-9a-f]{4}-4|[0-9a-f]{8}-[0-9a-f]{4}-7)[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 )
 
 // ownCallID is whether ev's call ID belongs to this one tool call, so that no other call in the

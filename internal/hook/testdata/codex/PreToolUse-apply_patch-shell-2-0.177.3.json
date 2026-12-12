@@ -1,0 +1,17 @@
+{
+  "session_id": "01a26a26-24b8-70d1-8e27-8b23babb81bc",
+  "turn_id": "01a26a26-2833-7df0-a653-efb0e465787b",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/12/rollout-2026-12-12T13-06-54-01a26a26-24b8-70d1-8e27-8b23babb81bc.jsonl",
+  "cwd": "/workspace/project",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "default",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: viashell.txt\n+hello\n*** End Patch"
+  },
+  "tool_use_id": "01a26a26-47a8-7ff0-b1bd-29c3d23515f1",
+  "parent_tool_use_id": "exec-3d1cee53-bfbc-4319-bdf7-f585137f2ec1",
+  "workspace_cwd": "/workspace/project",
+  "tool_target_is_remote": false
+}

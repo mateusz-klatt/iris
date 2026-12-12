@@ -78,15 +78,15 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 150, 89)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 152, 93)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if reviewedBranchEntries != 17 {
-		t.Errorf("checked %d #480 claim group branch entries, want 17", reviewedBranchEntries)
+	if reviewedBranchEntries != 19 {
+		t.Errorf("checked %d #480 claim group branch entries, want 19", reviewedBranchEntries)
 	}
 	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
 }
@@ -228,6 +228,8 @@ var replayFixtureRequests = map[string]int{
 	"claude/PreToolUse-write-repeat-3-2.1.346.json":      2,
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": 2,
+	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  2,
+	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  2,
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": 2,
 
 	"antigravity/post_tool_use_wake.json":              1,
@@ -430,6 +432,8 @@ var replay480BranchEntries = map[string]struct{}{
 	"claude/PreToolUse-write-repeat-3-2.1.346.json":      {},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {},
+	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  {},
+	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json":  {},
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {},
 
 	"pre_edit":                                       {},

@@ -232,17 +232,17 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    This is safe only where no two calls in a conversation share an ID. If two did, a later edit of
    another file would get `key_reused`, and an identical edit would get the first one's stored
    answer, or `lost` once that claim had ended. The
-   `PreToolUse-*-repeat-*` captures show a new ID for each repeat, from Claude Code 2.1.346
-   (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID). That is what
-   was observed, not a promise by either vendor. So the denial needs all four:
+   `PreToolUse-*-repeat-*` and `-shell-*` captures show a new ID for each repeat, from Claude Code
+   2.1.346 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID, or a
+   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed, not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
    - the ID comes from `tool_use_id`, and no other ID field disagrees;
    - the ID has the captured shape.
 
-   A retry of the same request gets its stored answer. There is one known exception: if the
-   checkout's remote changes on the hub between the two copies of a request, the second copy no
-   longer matches the first and gets `key_reused`. That one edit is denied, and the next try works.
+   A retry of the same request gets its stored answer while its claim is live, even if the hub has
+   learned another remote for the checkout in between. A hub from before this rule answers such a
+   retry with `key_reused`: that one edit is denied, and the next try works.
 
    An ID of another shape, every other client and every other failure keep the fail-open answer,
    recorded as in rule 6. Copilot and Antigravity send no call ID of their own that would do, Kimi's

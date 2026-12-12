@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1097,21 +1098,35 @@ func (t *transaction) cached(e execution, key, route string, request Request) (m
 	// fail-open path, so a genuine retry must not get it. A v0.1.13 row still matches, and so does a later spelling of a checkout
 	// this hub has already established. An unidentified path stays in the hash, so
 	// a cache hit cannot replay one checkout's allow for another.
+	// A byte-identical touch matches too, whatever the hub has since learned about
+	// the checkout: its replay checks again that every granted claim is live.
+	var out map[string]any
+	decoder := json.NewDecoder(strings.NewReader(result))
+	decoder.UseNumber()
+	decodeErr := decoder.Decode(&out)
+	exact, _ := out[exactRequest].(string)
+	delete(out, exactRequest)
 	stored := hex.EncodeToString(old)
+	raw := hex.EncodeToString(legacyOperationHash(route, request))
 	fresh, err := t.operationHash(e, route, request)
 	if err != nil {
 		return nil, false, err
 	}
-	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
+	if stored != hex.EncodeToString(fresh) && stored != raw && exact != raw {
 		return nil, false, fail("key_reused", "retry key was used for a different request")
 	}
-	var out map[string]any
-	decoder := json.NewDecoder(strings.NewReader(result))
-	decoder.UseNumber()
-	err = decoder.Decode(&out)
-	return out, true, err
+	return out, true, decodeErr
 }
-func (t *transaction) remember(e execution, key, route string, request Request, result any) error {
+
+// exactRequest names the digest of a grouped touch as it was sent, kept in its
+// stored result beside the normalized request_hash. An older hub ignores it.
+const exactRequest = "exact_request"
+
+func (t *transaction) remember(e execution, key, route string, request Request, result map[string]any) error {
+	if route == "touch_files" {
+		result = maps.Clone(result)
+		result[exactRequest] = hex.EncodeToString(legacyOperationHash(route, request))
+	}
 	body, _ := json.Marshal(result) // results are hub-owned JSON maps, never client metadata
 	hash, err := t.operationHash(e, route, request)
 	if err != nil {

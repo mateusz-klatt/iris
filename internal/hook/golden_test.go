@@ -355,6 +355,14 @@ var fixtureWant = map[string]decoded{
 		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
 		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-ed3df72f-4fcd-4f11-b5c1-e18c56945be9",
 	},
+	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json": {
+		kind: KindPreTool, session: "01a26a26-24b8-70d1-8e27-8b23babb81bc", cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-398a-7e53-87a4-63972c62b2f0",
+	},
+	"codex/PreToolUse-apply_patch-shell-2-0.177.3.json": {
+		kind: KindPreTool, session: "01a26a26-24b8-70d1-8e27-8b23babb81bc", cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"viashell.txt"}, call: "01a26a26-47a8-7ff0-b1bd-29c3d23515f1",
+	},
 	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
 		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-38414fb9-071e-4158-a717-33ffb31bac70",

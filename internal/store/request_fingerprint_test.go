@@ -168,3 +168,36 @@ func TestGroupedExplicitClaimReplayIgnoresBranchMetadata(t *testing.T) {
 		t.Fatal("branch change did not replay the grouped explicit claim", granted, replay)
 	}
 }
+
+// A registration can change the remote the hub records for a checkout between a
+// touch and its retry. The same bytes are still the same request (#464).
+func TestAnIdenticalTouchKeepsItsAnswerWhenTheCheckoutsRemoteChanges(t *testing.T) {
+	s, _, _ := testStore(t)
+	editor, _ := session(t, s, 2)
+	touch := func(path string) Request {
+		return filesTouch(editor, "edit", ClaimGroup{
+			Worktree: "/repo/w2", WorktreeID: "dev:editor", CommonDir: "/repo/w2/.git",
+			RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Branch: "main", Paths: []string{path},
+		})
+	}
+	first := call(t, s, "touch_files", touch("src/api.go"))
+	if first["action"] != "allow" || first[exactRequest] != nil {
+		t.Fatalf("first touch: %v", first)
+	}
+	res, err := s.db.Exec("UPDATE WorktreeAlias SET remote_url='https://example.com/team/renamed.git' WHERE worktree_id='dev:editor'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("changed remote: %d %v", n, err)
+	}
+	if again := call(t, s, "touch_files", touch("src/api.go")); again["action"] != "allow" || again[exactRequest] != nil {
+		t.Fatalf("identical retry: %v", again)
+	}
+	expectError(t, s, "touch_files", touch("src/other.go"), "key_reused")
+	// The match proves only that the request is the same. The claim must still be live.
+	if _, err = s.db.Exec("UPDATE Claim SET revoked_ms=1"); err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, s, "touch_files", touch("src/api.go"), "lost")
+}

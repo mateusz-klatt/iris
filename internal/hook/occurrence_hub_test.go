@@ -45,6 +45,7 @@ func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
 		{"claude key reused", "claude", "PreToolUse", claude(claudeID), "key_reused", keyReused},
 		{"codex lost", "codex", "PreToolUse", codex(codexID), "lost", claimLost},
 		{"codex key reused", "codex", "PreToolUse", codex(codexID), "key_reused", keyReused},
+		{"codex patch from a shell command", "codex", "PreToolUse", codex("01a26a26-398a-7e53-87a4-63972c62b2f0"), "lost", claimLost},
 		{"another refusal", "claude", "PreToolUse", claude(claudeID), "conflict", ""},
 		{"a server failure", "claude", "PreToolUse", claude(claudeID), "internal", ""},
 		{"claude without an ID", "claude", "PreToolUse", claude(""), "key_reused", ""},
@@ -226,5 +227,8 @@ func TestADeniedEditWithoutProofWaitsForTheRecoveryToEnd(t *testing.T) {
 	clock.advance(121 * time.Second)
 	if out = h.run("PreToolUse", writeCall(h.root, "s1", callID(3), "a.go")); refused(out) {
 		t.Fatalf("the edit was still denied after the recovery: %s", out)
+	}
+	if out = h.run("PreToolUse", writeCall(h.root, "s2", callID(4), "a.go")); !refused(out) || !strings.Contains(out, "is held by") {
+		t.Fatalf("the edit after the recovery was not claimed: %s", out)
 	}
 }
