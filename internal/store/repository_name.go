@@ -47,10 +47,6 @@ type repositoryRename struct {
 	from, to string
 }
 
-// Name evidence uses the existing alias table. Repository resolution never
-// asks for this kind of alias.
-const namePathAliasKind = "name-path"
-
 // The old name derivation could store a bare username or password from a
 // pathless URL. A name with @ is safe to keep when the repository's own paths
 // explain it. Other such names lose the part before the last @.
@@ -82,6 +78,9 @@ func (t *transaction) cleanStoredRepositoryNames() (map[string]repositoryRename,
 			continue
 		}
 		name := c.name[strings.LastIndexByte(c.name, '@')+1:]
+		if name == "" {
+			name = "unnamed"
+		}
 		if _, err := t.exec("UPDATE Repository SET name=? WHERE id=?", name, c.id); err != nil {
 			return nil, err
 		}
@@ -130,8 +129,6 @@ func (t *transaction) repositoryNameSupported(repo, root, name string) (bool, er
 func aliasSupportsRepositoryName(alias, name string) bool {
 	kind, value, _ := strings.Cut(alias, ":")
 	switch kind {
-	case namePathAliasKind:
-		return value == name
 	case "local":
 		_, worktree, _ := strings.Cut(value, ":")
 		return worktreeName(worktree) == name

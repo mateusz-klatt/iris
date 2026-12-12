@@ -597,9 +597,10 @@ arrives. The counts and the inbox still show it.
 
 ### Git remote credentials
 
-Iris clients remove HTTP and HTTPS userinfo from Git remotes before sending them. Other URL
-schemes keep the username and lose the password, and scp-style usernames stay. A malformed
-remote that appears to contain userinfo is treated as absent. The hub applies the same rules
+Iris clients remove userinfo from Git remotes before sending them. SSH URLs keep the login name
+and lose a password, and scp-style login names such as `git@host:path` stay. Local paths and file
+URLs stay as they are, also with an `@`. A remote whose credentials cannot be told from its
+address, such as one with an unescaped `#` in the password, is treated as absent. The hub applies the same rules
 to older clients' requests, including grouped claims.
 
 On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
@@ -607,8 +608,8 @@ names and names in cached grouped-claim refusals in one transaction. A name with
 when the repository's own recorded folders or credential-free remote paths are evidence for
 it. For unexplained names, including custom and historical names, startup keeps only the part
 after the last `@` because a name from a pathless URL could have included a credential.
-Registration can keep the base name of a private remote path as evidence when a checkout has a
-known root and its client supplies no worktree ID. This evidence is used for display name cleanup.
+A checkout of a private remote that its client registered without a worktree ID leaves no such
+evidence, so its name can be shortened too. Only the displayed name changes.
 Startup updates a cached refusal only when the text uses the former name of a repository
 renamed during that start. It cannot reconstruct a name that an earlier cleanup already truncated.
 
@@ -624,6 +625,7 @@ raw spelling may fail to match it. In that case the guard reports ambiguity, and
 registration can get an isolated repository. The hub can verify a pre-upgrade claim retry
 digest when the old client still supplies the original spelling. A client that now sends
 the cleaned spelling may need a fresh retry key for an operation recorded with credentials.
+Before a rollback, remove credentials from the remotes of checkouts with older clients.
 
 Startup cleans current database records. It cannot clean earlier backups, logs, exports,
 Git configuration or other copies outside those records. It does not securely erase old

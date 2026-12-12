@@ -39,14 +39,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if held == 0 {
-			shown := alias
-			switch prefix, _, _ := strings.Cut(alias, ":"); prefix {
-			case "checkout", "remote", "local", "gitdir", "root", "isolated", namePathAliasKind:
-				// These are Iris alias fields. Their paths may contain an @.
-			default:
-				shown = gitinfo.StripRemoteCredentials(alias)
-			}
-			absent = append(absent, shown)
+			absent = append(absent, shownAlias(alias))
 			continue
 		}
 		removed = append(removed, alias)
@@ -57,4 +50,20 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"repository_id": r.RepositoryID, "dry_run": r.DryRun, "removed": removed, "absent": absent}, nil
+}
+
+// shownAlias repeats an alias that no repository has, without a credential typed into it.
+func shownAlias(alias string) string {
+	switch kind, value, _ := strings.Cut(alias, ":"); kind {
+	case "local", "gitdir", "root", "isolated":
+		return alias // paths and ids, which may contain an @
+	case "remote":
+		return "remote:" + gitinfo.StripRemoteCredentials(value)
+	case "checkout":
+		if checkoutPrefix.MatchString(alias) || !strings.Contains(alias, "@") {
+			return alias // cleanRepositoryAlias has cleaned the remote in it
+		}
+		return "checkout:(malformed)"
+	}
+	return gitinfo.StripRemoteCredentials(alias)
 }

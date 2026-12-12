@@ -65,7 +65,7 @@ func (t *transaction) cleanStoredRemotes() error {
 		clean       func(string) string
 	}
 	fields := []remoteField{
-		{"SELECT rowid,alias FROM RepositoryAlias WHERE alias GLOB 'checkout:*@*'",
+		{`SELECT rowid,alias FROM RepositoryAlias WHERE alias GLOB 'checkout:*"literal:*@*"'`,
 			"UPDATE OR REPLACE RepositoryAlias SET alias=? WHERE rowid=?", cleanRepositoryAlias},
 		{"SELECT rowid,remote_url FROM WorktreeAlias WHERE instr(remote_url,'@')>0",
 			"UPDATE WorktreeAlias SET remote_url=? WHERE rowid=?", gitinfo.StripRemoteCredentials},

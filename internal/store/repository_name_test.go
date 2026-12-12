@@ -182,18 +182,20 @@ func TestPathlessCredentialRemotesUseHostInRepositoryName(t *testing.T) {
 	}
 }
 
-func TestPrivateRemoteNameSurvivesWithoutWorktreeID(t *testing.T) {
+func TestStartupNeverLeavesANameEmpty(t *testing.T) {
 	s, clock, file := testStore(t)
-	_, repo := register(t, s, "private", "/work/mirror", oldPrivateRemote+"/private@shop.git", "known-root")
-	_, other := register(t, s, "private-copy", "/other/mirror", cleanPrivateRemote+"/private@shop.git", "known-root")
-	if repo == other {
-		t.Fatal("repository-name evidence joined two private checkouts")
+	_, repo := register(t, s, "trailing", "/work/shop", "", "")
+	if _, err := s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-user@", repo); err != nil {
+		t.Fatal("could not seed the name")
 	}
-	for range 2 {
-		s = restart(t, s, file, clock)
-		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id IN (?,?) AND name='private@shop'", repo, other) != 2 {
-			t.Fatal("startup lost a private remote path name when the client omitted its worktree id")
-		}
-		assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
+	s = restart(t, s, file, clock)
+	if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name='unnamed'", repo) != 1 {
+		t.Fatal("a name that ends in an at sign lost its text")
+	}
+}
+
+func TestRemotePathKeepsItsAtSign(t *testing.T) {
+	if name := repositoryName("https://forge/at@sign.git", "/work/shop"); name != "at@sign" {
+		t.Fatalf("name = %q", name)
 	}
 }

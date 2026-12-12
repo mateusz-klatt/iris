@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -416,5 +417,21 @@ func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
 		if cleanCachedGroupedRefusal(raw, renamed) != raw {
 			t.Fatal("remote cleanup altered an unrelated cached result")
 		}
+	}
+}
+
+func TestUnaliasRepeatsNoCredential(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, repo := register(t, s, "one", "/work/a@corp", "", "")
+	out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: true, Aliases: []string{
+		"remote:" + oldPrivateRemote + "/repo.git",
+		"checkout:broken:" + oldPrivateRemote,
+		"local:other:/work/a@corp",
+		"checkout:broken",
+	}})
+	want := []string{"remote:" + cleanPrivateRemote + "/repo.git", "checkout:(malformed)", "local:other:/work/a@corp", "checkout:broken"}
+	if got := out["absent"].([]string); !slices.Equal(got, want) {
+		assertCredentialFree(t, out)
+		t.Fatalf("absent = %v, want %v", got, want)
 	}
 }
