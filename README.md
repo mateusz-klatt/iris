@@ -9,8 +9,14 @@ one web UI.
 under WSL and Windows. See [Status](docs/status.md) for what is measured and what remains
 unverified.
 
-It supports Claude Code, Codex CLI, Antigravity CLI, Kimi Code, Grok CLI, Cursor Agent and
-GitHub Copilot CLI on Linux, macOS, Windows and WSL.
+Iris 1.0 supports Claude Code and Codex CLI on Linux, macOS and Windows.
+
+Antigravity CLI, Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
+because they are out of use and no live clients are available to measure later versions.
+Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
+GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
+All six integrations remain in Iris and may still work. A 1.x release can add support once the
+integration has been measured live on Linux, macOS and Windows. [Client status](docs/status.md#client-support-in-10)
 
 ## See Iris in action
 
@@ -56,8 +62,8 @@ console with sample data.
 One Go binary plays every role. `iris serve` is the hub: it owns a SQLite database and serves
 an HTTP API and the web UI. Each agent session reaches it three ways: hooks act automatically
 before edits, MCP tools let the model act explicitly, and `iris watch` carries attention
-signals. On Claude Code a new message wakes an idle session in about a third of a second. A git
-pre-commit guard is the last checkpoint.
+signals. Claude Code uses a plugin monitor to wake an idle session. A git pre-commit guard is
+the last checkpoint.
 
 Starting with v0.1.1, [Codex idle wake](docs/codex-wake.md) is enabled by default for a loaded
 root session whose native status is verified idle. It can spend model budget;
@@ -66,9 +72,8 @@ the Codex wake implementation.
 
 [Kimi wake](docs/kimi-wake.md) asks the session's model to keep one managed background task,
 `iris watch --client kimi --once`, running; it ends when new attention arrives, and Kimi opens a turn
-when it does. Iris cannot verify the command the model runs. Wake is on by default on Linux, where its
-native acceptance passed, and off on macOS and Windows until theirs; `iris integrate kimi --wake`
-turns it on and `--no-wake` turns it off.
+when it does. Iris cannot verify the command the model runs. The code defaults to on for Linux and
+off for macOS and Windows. `iris integrate kimi --wake` turns it on and `--no-wake` turns it off.
 
 Grok asks its model, at Stop, to keep `iris watch --client grok` running in the monitor tool.
 Stop sees that a monitor is running, not the command it runs. `iris integrate grok --no-wake`
@@ -77,9 +82,9 @@ records an explicit off choice. See [Grok wake](docs/grok-wake.md).
 [Antigravity idle wake](docs/antigravity-wake.md) is enabled by default on the OS account's
 default Iris directory; `iris integrate antigravity --no-wake` records an explicit off choice. At
 Stop it asks the model once per conversation to start a detached
-`iris watch --client antigravity --wake` helper, which prompts once per armed conversation for
-interactive approval because Iris writes no `command(...)` allow rule, and wakes the idle
-conversation through `agy agentapi send-message`.
+`iris watch --client antigravity --wake` helper. Antigravity's permission mode and safety monitors
+decide whether to allow arming or ask for approval. The helper uses `agy agentapi send-message`
+to wake the idle conversation.
 
 Iris coordinates cooperating agents. It prevents and reports collisions; it is not a sandbox.
 
@@ -130,7 +135,7 @@ without its key or recovering a lost key uses `activate`.
 - [Joining a hub](docs/join-hub.md): connect Claude Code on Linux, WSL or Windows
 - [Deployment](docs/deploy.md): run a public hub
 - [Status](docs/status.md): what works and what does not
-- [Client research](docs/research/): measurements on each supported client
+- [Client research](docs/research/): client measurements and limits
 
 ## Licence
 

@@ -50,6 +50,11 @@ Under the database path lock, read `PRAGMA user_version` and inspect `main.sqlit
 
 Backfill `HostToken.host_id` as NULL for every existing row and preserve digest, usage and revocation. The file owner needs no token row. Apply the durable enforcement floor before recovery or serving. Separate owner and client files and preserve the pinned client path. Keep list/revoke compatible. Once the new issuer and setup ship, the old `POST /v1/tokens` returns `400 bad_request` with `A host ID is required. Use iris token add --host-id ID NAME.` An older hub refuses the new mint route without issuance. [ADR 040 migration and operation](adr/040-host-bound-tokens.md#migration-and-operation), [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore), [store/store.go:459–505](../internal/store/store.go#L459-L505).
 
+**As built, 2026-12-12.** Only an enforced hub refuses it. The old owner-only `POST /v1/tokens` route still
+issues an unbound token in compatibility mode. In enforced mode it returns
+`400 bad_request` with `A host ID is required. Use iris token add --host-id ID NAME.`
+[HTTP route](../internal/hub/tokens.go#L118-L133) and [store policy](../internal/store/tokens.go#L32-L38).
+
 | Credential in compatibility | Observation and authority |
 | --- | --- |
 | Bound | Apply the route checks immediately. Record the latest denied `host_mismatch` for an explicit host field. A scope miss records no mismatch, regardless of what exists outside that scope. |

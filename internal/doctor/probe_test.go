@@ -208,7 +208,9 @@ func TestDefaultTokenFile(t *testing.T) {
 		{"xdg", integrate.Layout{GOOS: "linux", Home: home, Getenv: env(map[string]string{"XDG_CONFIG_HOME": "x"})}, filepath.Join("x", "iris", "hub.token")},
 		{"linux", integrate.Layout{GOOS: "linux", Home: home, Getenv: env(nil)}, filepath.Join(home, ".config", "iris", "hub.token")},
 		{"darwin", integrate.Layout{GOOS: "darwin", Home: home, Getenv: env(nil)}, filepath.Join(home, "Library", "Application Support", "iris", "hub.token")},
-		{"appdata", integrate.Layout{GOOS: "windows", Home: home, Getenv: env(map[string]string{"AppData": "r", "XDG_CONFIG_HOME": "x"})}, filepath.Join("r", "iris", "hub.token")},
+		// The hook, MCP and setup read Library on macOS whatever XDG_CONFIG_HOME says.
+		{"darwin ignores xdg", integrate.Layout{GOOS: "darwin", Home: home, Getenv: env(map[string]string{"XDG_CONFIG_HOME": "x"})}, filepath.Join(home, "Library", "Application Support", "iris", "hub.token")},
+		{"appdata", integrate.Layout{GOOS: "windows", Home: home, Getenv: env(map[string]string{"APPDATA": "r", "XDG_CONFIG_HOME": "x"})}, filepath.Join("r", "iris", "hub.token")},
 		{"windows", integrate.Layout{GOOS: "windows", Home: home, Getenv: env(nil)}, filepath.Join(home, "AppData", "Roaming", "iris", "hub.token")},
 	} {
 		if got := defaultTokenFile(c.l); got != c.want {

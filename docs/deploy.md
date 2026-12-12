@@ -179,8 +179,9 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    `hub.token` nor the console key, which by default sits beside the database as
    `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
    keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
-   with the token file and restore them together. A compatibility backup that is restored without
-   its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
+   with the token file. If the hub's volume is lost, restore them together. A rollback on the same
+   hub keeps the current owner token and enforcement marker.
+   A compatibility backup that is restored without its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
    `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
    `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
    refuses a destination that exists, and the same release can be deployed a second time.
@@ -249,12 +250,16 @@ existing browser connections. Agents can prepare and rehearse it. While the owne
 keep a supported named-authentication image, or stop/move the hub off the proxied port; the latter
 makes agent coordination unavailable too. Do not start an exposed old backend.
 
-Check whether the releases differ in their migrations before starting the previous image. An older
-hub binary has no startup schema-version fence: for example, a `v0.1.18` hub opens a schema-33
-database silently, then fails on new mailbox inserts (its positional 7-value `INSERT INTO Agent`
-rejects the 10-column table) and lacks retired-tombstone filtering. If the releases differ in their
-migrations, stop the hub and restore the compatible pre-deploy backup as described below; restoring
-that backup loses any mail and state written after the backup was taken.
+Before starting the previous image, check whether the migrations match and whether the previous
+hub can safely use the live state left by the upgrade. If the deployment enforces host-bound
+tokens, use an image that supports enforcement. Keep the enforced service setting and deployment
+marker. An older hub binary has no general startup schema-version fence. For example, a
+`v0.1.18` hub opens a schema-33 database silently and lacks retired-tombstone filtering.
+New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` rejects the
+10-column table. If the migrations differ or the live state is incompatible, stop the hub and
+restore the compatible pre-deploy backup as described below. Restoring that backup loses any
+mail and state written after it was taken, so first back up the current database to a separate
+private place.
 
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
@@ -274,11 +279,13 @@ The host keeps pulled images until they are removed. Keep the one running and th
 GHCR keeps the release images, so a removed one can be pulled again by digest and verified as in
 step 1.
 
-Going back to the image alone is enough only when the deployment added no migration. To check, take
-the commit from `$previous_version` and compare the migrations of the two release trees directly:
+Take the commit from `$previous_version` and compare the migration files directly.
 `git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
 
-- **Exit status 0:** the two releases ship identical migrations. Going back to the previous image keeps the live database and every write made since, with no restore needed. This holds, for example, for a direct upgrade from v0.1.13 to v0.1.14, which both stop at schema 28.
+- **Exit status 0:** the two releases ship identical migrations. If the previous image also meets
+  the live-state and enforcement conditions above, reuse the live database. Writes made since
+  the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
+  v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
 - **Exit status 1:** the migrations differ.
 
 Do not use `git log` over that range for this check: it also lists a migration that was added and
@@ -527,7 +534,8 @@ later sweep may remove them again once the restored evidence qualifies. A restor
 later deletions or recover writes made after the snapshot.
 
 Before the first rollout, rehearse on a copy of the pre-deploy backup and keep the original. To
-roll back across migration 033 to `v0.1.18`, stop the hub and restore the compatible pre-deploy
+roll back across migration 033 to `v0.1.18`, which predates host-token enforcement and so cannot
+serve an enforced deployment, stop the hub and restore the compatible pre-deploy
 backup before starting the older binary: `v0.1.18` has no startup version fence, so it would open
 schema 33 silently, then fail on new `Agent` inserts (positional 7-value insert against the
 10-column table) and omit tombstone filtering on reads and sends. Replacing the binary cannot undo
@@ -537,19 +545,34 @@ after that backup.
 A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real
 restore, stop the hub and follow [console isolation, fresh-key activation and grant
-review](console-activation.md#restore-a-database-with-browser-access-isolated). Copy the
-reviewed backup over `iris.db` while stopped, removing its old `-wal` and `-shm` files. Never move
-the backup file itself into place: the first start consumes the restore marker of the file it runs
-on, and the archive should keep a marked copy. If restore-check warned that the backup has no
+review](console-activation.md#restore-a-database-with-browser-access-isolated). Then, with the hub
+still stopped:
+
+1. Back up the current database with `iris admin backup` to a separate private place, and go on only
+   if it succeeds. Keep that backup: the last step replaces the database, so it is then the only
+   copy of the writes made since the older backup.
+2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
+   it, with the binary of the version that will run and the destination's host-token policy.
+3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files.
+
+Never move the backup file itself into place: the first start consumes the restore marker of the
+file it runs on, and the archive should keep a marked copy. If restore-check warned that the backup has no
 restore marker, mark the copy on the host before it goes into place, while no hub has it open:
 
 ```sh
 iris admin mark-restored /path/to/backup-copy.db
 ```
 
-It sets the marker and changes nothing else in the file. It refuses a file that is not a hub
-database, and a database that a hub has open under that path or a link to it; it cannot see a hub
-that opened the file through a hard link or another mount. It writes the marker into the database
+When the destination enforces host-bound tokens, always prepare the copy with
+`iris admin mark-restored --require-host-tokens` instead, even if it already has a restore marker. Run it
+with the binary of the version that will open the copy, because it migrates the copy to that
+binary's schema. Start with the destination's current owner token and enforcement marker, and enroll
+new host tokens. The plain command leaves the copied tokens as they were, and an enforced hub
+refuses to start on a marked copy that holds an active host token.
+
+Without that flag, the command sets the marker and changes nothing else in the file.
+It refuses a file that is not a hub database, and a database that a hub has open under that path or
+a link to it; it cannot see a hub that opened the file through a hard link or another mount. It writes the marker into the database
 file itself before it reports success. If another process keeps the copy open in a way that stops
 that, it fails and says so; close that process and run it again. Keep the old console key
 withheld. Agents reattach with eligible proof or use the
@@ -750,6 +773,8 @@ looks beside IRIS_TOKEN_FILE if it is set, otherwise beside the platform's defau
 Iris hub.token (os.UserConfigDir/iris). The file contains `hub_url`, `token_file`, and optionally `session_succession` (default `false`)
 and `host_id`; relative `token_file` paths are relative to `client.json`.
 
+### Logical host IDs
+
 `host_id` is this installation's logical host ID for host-bound tokens (ADR 040). Without it, the
 clients use the operating system's host name. To enroll a host under another ID, or to keep an ID
 across an OS rename, run `iris setup --host-id workstation` with your usual setup flags. Setup
@@ -764,8 +789,9 @@ case-sensitive, at most 255 bytes, with no whitespace, control character, `/`, `
 may not be `operator` or `unknown`; setup refuses any other value before it writes anything. Setup
 cannot repair a `client.json` whose saved `host_id` is already invalid: correct or remove that
 field by hand first. Before saving a different host ID, have a token bound to the new ID ready.
-Mint it on the hub with `iris token add --host-id ID NAME`. Hooks pick up the saved ID on the next
-invocation. Running `iris mcp` and `iris watch` processes switch IDs when they restart. Place the
+Have the owner issue it using the [cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation).
+Hooks pick up the saved ID on the next invocation. Running `iris mcp` and `iris watch` processes
+switch IDs when they restart. Place the
 matching token at the configured path during the cutover, restart those processes, and check the
 host that `iris doctor` reports.
 
@@ -879,79 +905,34 @@ credential at the next service restart, and the previous owner token stops worki
 whenever a local `--host-id` plan finds the service and the client token naming the same file,
 whether or not the ID changes. It does not move the owner token, and nothing stops a host token
 from being written there. Migrate first, as ADR 040 describes: copy the current owner token to a
-separate private file (0600 on Unix or an owner-only DACL on Windows), run
+separate private file (0600 on Unix or an owner-only DACL on Windows), stop the old process
+with `iris service stop`, run
 `iris service install --token-file OWNER-PATH`, and check owner access there with
-`iris token --owner-token-file OWNER-PATH list`. Then mint the host token with
-`iris token --owner-token-file OWNER-PATH add --host-id ID NAME` and install it at the client
-path. ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
+`iris token --owner-token-file OWNER-PATH list`. Then issue and install a bound client token
+using the [cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation).
+ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
 in the client file until now.
 
 ## Moving a host to its own token
 
-Every host starts on the hub's own token, the owner token in `hub.token`. A host token gives the same
-access to the API, under its own name, and is refused on `/v1/tokens` and `/v1/admin/forget`. This was
-rehearsed on 2026-11-07 against a local hub, with a Claude Code session running throughout. The
-measured result is given after each step.
+Issue one revocable label per installation. Bind each to the exact logical
+host ID the client already sends. The hub enforces the binding from the
+first request, including in compatibility mode. Owner commands still
+require the separate owner file.
 
-Do one host at a time. The examples never show a token: write it straight to a file, and never paste it
-into a chat, a ticket or an Iris message.
+**Owner.** Write the new credential directly to a private file. The
+destination directory must already be protected.
 
-1. On a machine that holds the owner token, create the host's token and keep it out of the terminal:
+```sh
+umask 077
+iris token --owner-token-file "$owner" add --host-id workstation workstation-linux > "$stage"
+```
 
-   ```bash
-   umask 077
-   iris token add <host> > <host>.token
-   ```
-
-   `iris token add` prints the token once, and the hub keeps only its digest. Adding a name that is
-   already active is refused with `conflict`. To replace a lost token, revoke the name first, with the
-   cost described under "Revoking a host token" below.
-
-2. Move `<host>.token` to the host by hand, for example with `scp`, and delete the copy you made.
-
-3. On the host, replace the contents of its token file, and keep the file's path. The file is the one
-   `iris setup` printed: `hub.token` in the Iris configuration directory, unless `client.json` or
-   `IRIS_TOKEN_FILE` names another. If this host also runs the hub's local service and that service
-   reads its owner token from the same file, do
-   [Separating the owner token on a local hub](#separating-the-owner-token-on-a-local-hub) first.
-   Otherwise the service reads the host token as its owner token at its next restart, and the owner
-   token stops working. Nothing in this procedure checks for that.
-
-   ```bash
-   CONFIG="$HOME/Library/Application Support/iris"   # Linux: ~/.config/iris
-   install -m 600 <host>.token "$CONFIG/hub.token.new"
-   rm <host>.token
-   IRIS_TOKEN_FILE="$CONFIG/hub.token.new" iris doctor              # token: ok
-   IRIS_TOKEN_FILE="$CONFIG/hub.token.new" iris token list > /dev/null # must be refused: forbidden
-   mv "$CONFIG/hub.token.new" "$CONFIG/hub.token"
-   ```
-
-   Check the new token before it replaces the old one. If `iris doctor` shows `token: ok` and `token
-   list` is refused as `forbidden`, the file holds a working host token and not the owner's. Measured
-   on the first real switch, of `laptop` on 2026-11-07. Until the `mv`, the old file still works, so a
-   failed check costs nothing.
-
-   Iris reads the file on every request, so nothing needs a restart. Measured: from the next request,
-   the running session's hooks, its `iris mcp` and its heartbeats all used the host token. The session
-   saw no error, and the edits it made in the same minute were claimed. Changing `token_file` in
-   `client.json`, rather than the file's contents, needs every running `iris mcp` and `iris watch` to be
-   restarted, because they read `client.json` once.
-
-4. Check it:
-
-   ```bash
-   iris doctor              # hub: ok, token: ok
-   iris token list          # on the owner's machine: <host>  active
-   ```
-
-   Measured: `iris doctor` reported `token: ok`. From the host, `iris token list` and `iris admin
-   forget` were refused with `forbidden: only the hub's own token may do this`.
-
-5. Remove every other copy of the owner token from the host, such as backups and old files from
-   `scp`. The owner token cannot be revoked for one host: it is the hub's own credential. The host
-   stops holding it once its file holds the host token. To invalidate a copy that may have leaked, the
-   hub's `hub.token` must be replaced. That ends access for every host still on it, so do it only after
-   all hosts have moved.
+In compatibility mode, omitting `--host-id` creates a legacy unbound token.
+Follow the [host-token cutover runbook](host-token-cutover.md) to install a
+bound replacement at the existing path, confirm `token scope: bound` in
+doctor, exercise coordination and retire the old credential. An open watch
+uses the original bearer until the socket reconnects.
 
 ### Revoking a host token
 
