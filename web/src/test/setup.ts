@@ -8,6 +8,15 @@ configure({ asyncUtilTimeout: 5000 });
 import { resetFixtures, server } from "./server";
 import { clearAccountSession } from "../accountApi";
 
+// jsdom lays nothing out and has no ResizeObserver. Like a browser's, this one reports once when it
+// starts to observe; every size is 0 unless a test sets one.
+globalThis.ResizeObserver = class implements ResizeObserver {
+  constructor(private readonly report: ResizeObserverCallback) {}
+  observe() { this.report([], this); }
+  unobserve() {}
+  disconnect() {}
+};
+
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const monotonicNow = performance.now.bind(performance);
 const inFlightRequests = new Map<string, Request>();

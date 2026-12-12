@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +133,8 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	defer func() { _ = server.Close() }()
 	// Plain HTTP on purpose: this is a throwaway hub on a loopback port, for this run only,
 	// with bearers of its own, and nothing leaves the machine.
-	base := "http://" + listener.Addr().String()
+	hubURL := url.URL{Scheme: "http", Host: listener.Addr().String()}
+	base := hubURL.String()
 
 	var status struct {
 		DatabaseBytes int64  `json:"database_bytes"`

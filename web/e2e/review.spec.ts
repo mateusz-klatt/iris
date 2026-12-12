@@ -113,6 +113,17 @@ test("the review before a send fits a phone and sends only on Send", async ({ pa
   await expect(review.locator("strong")).toHaveText("Ready?");
   expect(sent).toHaveLength(0);
 
+  // The code block is a tab stop only where it has to scroll, which it does on a phone.
+  const code = review.locator("pre");
+  const scrolls = await code.evaluate((element) => element.scrollWidth > element.clientWidth);
+  if (width < 900) expect(scrolls).toBe(true);
+  if (scrolls) {
+    await code.focus();
+    await expect(code).toBeFocused();
+  } else {
+    await expect(code).not.toHaveAttribute("tabindex");
+  }
+
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
   const box = await review.boundingBox();

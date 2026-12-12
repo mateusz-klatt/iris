@@ -50,6 +50,9 @@ describe("MessageBody", () => {
 
     const table = screen.getByRole("region", { name: "Markdown table" });
     expect(table.querySelector("td")).toHaveTextContent("cell");
+    // Nothing here overflows, so neither is a tab stop.
+    expect(code).not.toHaveAttribute("tabindex");
+    expect(table).not.toHaveAttribute("tabindex");
 
     const images = document.querySelectorAll("img");
     expect(images).toHaveLength(2);

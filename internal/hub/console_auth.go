@@ -79,9 +79,15 @@ func (h *Hub) consoleTransport(r *http.Request) bool {
 	}
 	return true
 }
+
+// consoleHTTPS reports whether the browser reaches the console over HTTPS: from this hub, or from
+// the proxy in front of its public URL. Without either, the console is plain HTTP on loopback.
+func (h *Hub) consoleHTTPS(r *http.Request) bool {
+	return r.TLS != nil || h.publicURL != nil
+}
 func (h *Hub) consoleOrigin(r *http.Request) bool {
 	scheme := "http"
-	if r.TLS != nil || h.publicURL != nil {
+	if h.consoleHTTPS(r) {
 		scheme = "https"
 	}
 	values := r.Header.Values("Origin")
@@ -102,7 +108,10 @@ func consoleCSRF(w http.ResponseWriter, r *http.Request, want string) bool {
 	return true
 }
 func (h *Hub) consoleSetCookie(w http.ResponseWriter, r *http.Request, name, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || h.publicURL != nil, MaxAge: age})
+	cookie := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: true, MaxAge: age}
+	// Safari refuses a Secure cookie from plain HTTP, also on loopback.
+	cookie.Secure = h.consoleHTTPS(r)
+	http.SetCookie(w, cookie)
 }
 func (c *consoleAuth) passwordRate(w http.ResponseWriter, now time.Time, username string) bool {
 	key, err := consoleauth.LoginKey(username)
