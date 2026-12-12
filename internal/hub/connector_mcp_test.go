@@ -1090,6 +1090,44 @@ func TestConnectorEarlyReplyToASlowReaderReleasesOnTheDeadline(t *testing.T) {
 	}
 }
 
+// Routing refuses a wrong Host and an over-quota request before any connector handler runs. A peer
+// that stopped reading must not hold those refusals either: each write ends at the deadline.
+func TestConnectorRoutingRefusalToASlowReaderEndsOnTheDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		status       int
+	}{
+		{"wrong Host", "https://other.example/mcp", http.StatusUnauthorized},
+		{"rate limited", connectorIssuer + "?x=1", http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := connectorSetup(t)
+			h.mcpDeadline = 50 * time.Millisecond
+			h.Limits.AddressPerMinute = 1
+			connectorCall(h, "GET", "/mcp?x=1", "", nil) // uses up the shared quota
+			sender, receiver := net.Pipe()
+			defer func() {
+				_ = sender.Close()
+				_ = receiver.Close()
+			}()
+			w := &slowConnectorResponse{ResponseRecorder: httptest.NewRecorder(), conn: sender, writing: make(chan struct{}), result: make(chan error, 1)}
+			go h.ServeHTTP(w, httptest.NewRequest("POST", tc.target, nil))
+			select {
+			case err := <-w.result:
+				var deadline net.Error
+				if !errors.As(err, &deadline) || !deadline.Timeout() {
+					t.Error("the refusal's write did not expire at the connector deadline", err)
+				}
+				if w.Code != tc.status {
+					t.Errorf("refused with %d, want %d", w.Code, tc.status)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the refusal kept a blocked writer beyond its deadline")
+			}
+		})
+	}
+}
+
 // A body that arrives after every deadline counted from the request's start would have passed
 // leaves the tool its whole budget, and a tool that runs out of it still gets its reply sent.
 func TestConnectorSlowBodyLeavesTheToolItsBudget(t *testing.T) {

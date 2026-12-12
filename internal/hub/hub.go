@@ -151,6 +151,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	unread := connector
 	if connector {
 		w.Header().Set("Connection", "close")
+		// Set before any refusal: earlier replies on a reused connection may have filled its send
+		// buffer, and the server has no write timeout of its own. connectorMessage sets a later
+		// deadline, and net/http clears it after each request. The net/http writer supports
+		// deadlines; in-memory writers may omit them.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.connectorDeadline() + connectorGrace))
 	}
 	defer func() {
 		if unread {

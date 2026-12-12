@@ -95,9 +95,6 @@ var connectorBearerShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 // connectorMCP owns the canonical /mcp URL. Unknown tokens use the OAuth quota
 // without competing for the read snapshots that authenticate candidate tokens.
 func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
-	// This write deadline covers the refusals sent before the body is read. connectorMessage
-	// sets a later one. The net/http writer supports deadlines; in-memory writers may omit them.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.connectorDeadline() + connectorGrace))
 	// A refusal before the whole body is read closes the connection.
 	read := false
 	w.Header().Set("Connection", "close")
