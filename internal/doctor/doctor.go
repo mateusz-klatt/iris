@@ -1151,28 +1151,17 @@ func readToken(path string) (string, error) {
 	return token, nil
 }
 
+// defaultTokenFile is the token file that hooks, MCP and setup use on this system, so doctor reads
+// the same client.json beside it.
 func defaultTokenFile(l integrate.Layout) string {
 	if v := l.GetenvOr("IRIS_TOKEN_FILE"); v != "" {
 		return v
 	}
-	if v := l.GetenvOr("XDG_CONFIG_HOME"); v != "" && l.OS() != "windows" {
-		return filepath.Join(v, "iris", "hub.token")
-	}
-	home, err := l.HomeDir()
+	dir, err := l.IrisConfigDir()
 	if err != nil {
 		return ""
 	}
-	switch l.OS() {
-	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", "iris", "hub.token")
-	case "windows":
-		if v := l.GetenvOr("AppData"); v != "" {
-			return filepath.Join(v, "iris", "hub.token")
-		}
-		return filepath.Join(home, "AppData", "Roaming", "iris", "hub.token")
-	default:
-		return filepath.Join(home, ".config", "iris", "hub.token")
-	}
+	return filepath.Join(dir, "hub.token")
 }
 
 func closedStdin() io.Reader { return bytes.NewReader(nil) }
