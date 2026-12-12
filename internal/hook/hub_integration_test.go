@@ -238,7 +238,7 @@ func TestTouchRetryKeysAreNamespacedPerConversation(t *testing.T) {
 					ClientName: string(tc.client), EventName: tc.event, Stdin: bytes.NewReader(raw),
 					Getenv: getenv, Hub: client, Host: func() string { return "testhost" },
 					Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-					after:    never, logAfter: never,
+					after:    never, logAfter: never, configAfter: never,
 				}.Run()
 			}
 			nextKey := func() string {
@@ -405,7 +405,7 @@ func TestHostIDCutoverRefusesAResumedSessionAndAdmitsAFreshOne(t *testing.T) {
 			Stdin:    strings.NewReader(`{"session_id":` + quote(session) + `,"cwd":` + quote(root) + `,"hook_event_name":"SessionStart","source":` + quote(source) + `}`),
 			Hub:      &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}},
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-			after:    never, logAfter: never,
+			after:    never, logAfter: never, configAfter: never,
 		}.Run()
 	}
 	mem := sessionsFor(getenv)

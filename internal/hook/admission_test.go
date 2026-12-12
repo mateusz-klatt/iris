@@ -1060,7 +1060,7 @@ func TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry(t *testing.T) {
 	t.Run("shellFull combined to split carries floors and stops second retry on local veto", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		m.Remember("claude", "s1", 4)
 		m2cWriteExact(t, m, "claude", "s1", sessionproof.Record{
 			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 4, ExecutionID: m2cExecID(60),
@@ -1087,7 +1087,7 @@ func TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry(t *testing.T) {
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
-			ShellDeadline: time.Second, after: never, logAfter: never,
+			shellTimeout: noShellWallTimeout, after: never, logAfter: never,
 		}.Run()
 		if fails, _ := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10); len(fails) > 0 {
 			t.Fatalf("shellFull unexpected failures: %+v trace=%v", fails, h.trace)
@@ -1107,7 +1107,7 @@ func TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry(t *testing.T) {
 	t.Run("local veto stops restore-floor rewrite and any registration retry", func(t *testing.T) {
 		root := gitRepo(t)
 		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
+		m := pinnedSessions(getenv)
 		m.Remember("claude", "s1", 4)
 		// Prune G4 and corrupt .ended during first RPC -> local veto must stop retry & retainGeneration!
 		h := &m2cHub{
@@ -1402,7 +1402,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
-			ShellDeadline: time.Second, after: never, logAfter: never,
+			shellTimeout: noShellWallTimeout, after: never, logAfter: never,
 		}.Run()
 		assertAllow(t, ClientClaude, out1c)
 		if raw, err := os.ReadFile(m1c.name("claude", "s1")); err != nil || string(raw) != "bad\n" {
