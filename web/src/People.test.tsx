@@ -11,7 +11,7 @@ import { soundPreferenceKey } from "./notificationSound";
 import { reviewAndSend } from "./test/send";
 import { operatorSession, server, sessionOverview } from "./test/server";
 import { sentence } from "./test/text";
-import { toneGlobalGapMs } from "./toneThrottle";
+import { toneGlobalGapMs, toneSenderGapMs } from "./toneThrottle";
 
 const me: Person = { id: "ca_operator", username: "operator", display_name: "Iris operator" };
 const anna: Person = { id: "ca_anna", username: "anna", display_name: "Anna" };
@@ -160,7 +160,7 @@ describe("naming people in a new message", () => {
     await user.click(await picker.findByRole("checkbox", { name: /^Anna/ }));
     await user.type(form.getByRole("textbox", { name: "Subject" }), "Lunch");
     // Mail to the person from another repository is opened in that repository's view.
-    hub.overview = { ...hub.overview, unread_to_you: 1, newest_to_you: { id: "ms_new", thread_id: "ms_root", repository_id: "rp_other", sender_username: "anna", sender_display_name: "Anna" } };
+    hub.overview = { ...hub.overview, unread_to_you: 1, newest_to_you: { id: "ms_new", thread_id: "ms_root", repository_id: "rp_other", sender_account_id: anna.id, sender_username: anna.username, sender_display_name: anna.display_name } };
     act(() => onFrame({ cursor: 2, kind: "mail_to_you" }));
     await user.click(await screen.findByRole("button", { name: "Open the conversation" }));
     expect(await screen.findByRole("combobox", { name: "Repository" })).toHaveValue("rp_other");
@@ -693,32 +693,34 @@ describe("marking mail to you read", () => {
 
   it("sends both reads under the session that asked, and drops them when it ends", async () => {
     hub.thread.messages = [message({ ...unread, recipients: [{ name: "human", state: "pending" }] })];
-    let finish: () => void = () => {};
-    const sessions: (string | null)[] = [];
-    server.use(
-      http.post("*/v1/ui/threads/:id/read/:message", async () => {
-        await new Promise<void>((resolve) => { finish = resolve; });
-        return HttpResponse.json({ read: 1 });
-      }),
-      http.post("*/v1/ui/threads/:id/read-to-you", ({ request }) => {
-        sessions.push(request.headers.get("X-Iris-CSRF"));
-        return HttpResponse.json({ read: 1 });
-      }),
-    );
+    const shared = "/v1/ui/threads/ms_root/read/ms_root";
+    const personal = "/v1/ui/threads/ms_root/read-to-you";
+    const reads = new Map<string, { csrf: string | null; respond: (response: Response) => void }>();
+    let overviews = 0;
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === shared || pathname === personal) {
+        return new Promise((respond) => reads.set(pathname, { csrf: new Headers(init?.headers).get("X-Iris-CSRF"), respond }));
+      }
+      if (pathname === "/v1/ui/overview") overviews++;
+      return realFetch(input, init);
+    });
     const user = userEvent.setup();
     open("#/messages/thread/ms_root");
     await user.click(await screen.findByRole("button", { name: "Mark as read" }));
-    await waitFor(() => expect(sessions).toHaveLength(1));
+    await waitFor(() => expect([...reads.keys()].sort()).toEqual([personal, shared]));
+    expect([...reads.values()].map(({ csrf }) => csrf)).toEqual([operatorSession.csrf, operatorSession.csrf]);
     // The person signs out, and someone else signs in on the same tab.
     act(() => window.dispatchEvent(new Event("iris:unauthorized")));
     expect(await screen.findByLabelText("Username")).toBeVisible();
     setConsoleCsrf("another-person-csrf");
     const shown = hub.shown;
+    const refreshed = overviews;
     await act(async () => {
-      finish();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      for (const { respond } of reads.values()) respond(HttpResponse.json({ read: 1 }));
     });
-    expect(sessions).toEqual([operatorSession.csrf]);
+    expect(overviews).toBe(refreshed);
     expect(hub.shown).toBe(shown);
     expect(screen.queryByRole("alert")).toBeNull();
     setConsoleCsrf("");
@@ -736,6 +738,7 @@ describe("marking mail to you read", () => {
 
 describe("the alert for mail to you", () => {
   const newest = { id: "ms_new", thread_id: "ms_root", repository_id: "rp_iris", sender_account_id: "ca_anna", sender_username: "anna", sender_display_name: "Anna" };
+  const shared = { id: newest.id, thread_id: newest.thread_id, sender: "human" };
 
   async function arrive(change: Partial<Overview>, kinds: string[] = ["mail_to_you"]) {
     await screen.findByRole("button", { name: /Lunch/ });
@@ -770,7 +773,7 @@ describe("the alert for mail to you", () => {
     const play = listen();
     open();
     await arrive({
-      unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: { thread_id: "ms_root", sender: "human" },
+      unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: shared,
     }, ["mail_to_you", "person_mail", "visible_mail", "changed"]);
     const banner = await screen.findByRole("status");
     await waitFor(() => expect(screen.getByRole("button", { name: "My messages1" })).toBeVisible());
@@ -780,13 +783,77 @@ describe("the alert for mail to you", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
-  it("shows both when other mail reached the shared address meanwhile", async () => {
+  it("keeps a shared alert for several messages even when the latest also names the reader", async () => {
+    const play = listen();
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: 2, newest_mail: shared });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("To you: Anna wrote");
+    expect(banner).toHaveTextContent("human wrote, 2 new");
+    await passToneGap();
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it.each([
+    ["another conversation", { id: "ms_else", thread_id: "ms_else" }],
+    ["another message in the same conversation", { id: "ms_reply", thread_id: "ms_root" }],
+    ["an older hub without message IDs", { thread_id: "ms_root" }],
+  ])("keeps both alerts for %s", async (_case, message) => {
     listen();
     open();
-    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: { thread_id: "ms_else", sender: "claude-host" } });
+    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: { ...message, sender: "claude-host" } });
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent("To you: Anna wrote");
     expect(banner).toHaveTextContent("claude-host wrote");
+    expect(within(banner).getAllByRole("button", { name: "Open the conversation" })).toHaveLength(2);
+  });
+
+  it("replaces a shared alert for the same message when the personal alert arrives later", async () => {
+    const play = listen();
+    open();
+    await screen.findByRole("button", { name: /Lunch/ });
+    const answers: ((overview: Overview) => void)[] = [];
+    server.use(http.get("*/v1/ui/overview", () => new Promise<Response>((resolve) => answers.push((overview) => resolve(HttpResponse.json(overview))))));
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    const both = { ...hub.overview, unread_to_you: 1, newest_to_you: newest, human_unread: 1, newest_mail: shared };
+    act(() => answers[0]!(both));
+    expect(await screen.findByRole("status")).toHaveTextContent(/^human wroteOpen the conversation$/);
+    expect(play.mock.calls).toEqual([["chime"]]);
+    // Let the sender gap expire. Only the matching ID can prevent a second tone now.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + toneSenderGapMs + 1);
+    act(() => answers[1]!(both));
+    expect(await screen.findByText(/To you:/)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(/^To you: Anna wroteOpen the conversation$/);
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("keeps shared mail that arrives later in the same conversation as personal mail", async () => {
+    listen();
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: newest });
+    expect(await screen.findByRole("status")).toHaveTextContent(/^To you: Anna wroteOpen the conversation$/);
+    await arrive({ human_unread: 1, newest_mail: { ...shared, id: "ms_reply", sender: "claude-host" } }, ["person_mail"]);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("claude-host wrote"));
+    expect(screen.getByRole("status")).toHaveTextContent("To you: Anna wrote");
+  });
+
+  it("gives people with the same display name separate tones and throttles a repeat from one of them", async () => {
+    const play = listen();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: newest });
+    await waitFor(() => expect(play.mock.calls).toEqual([["chime"]]));
+    await arrive({ unread_to_you: 2, newest_to_you: { ...newest, id: "ms_repeat" } });
+    expect(await screen.findByRole("button", { name: "Mail to you2" })).toBeVisible();
+    await passToneGap();
+    expect(play.mock.calls).toEqual([["chime"]]);
+    await arrive({ unread_to_you: 3, newest_to_you: { ...newest, id: "ms_other_person", sender_account_id: "ca_other", sender_username: "other" } });
+    expect(await screen.findByRole("button", { name: "Mail to you3" })).toBeVisible();
+    await passToneGap();
+    expect(play.mock.calls).toEqual([["chime"], ["chime"]]);
   });
 
   it("leaves the tone to the sound for every message, which hears this one too", async () => {
@@ -865,13 +932,15 @@ describe("the alert for mail to you", () => {
     await waitFor(() => expect(answers).toHaveLength(1));
     act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
     await waitFor(() => expect(answers).toHaveLength(2));
+    const sharedMail = { human_unread: 1, newest_mail: shared };
     const committed = new MutationObserver(() => {
       if (screen.queryByRole("button", { name: "Fleet0" }) === null) return;
       committed.disconnect();
-      answers[1]!({ ...hub.overview, unread_to_you: 2, newest_to_you: newest });
+      answers[1]!({ ...hub.overview, ...sharedMail, unread_to_you: 2, newest_to_you: newest });
     });
     committed.observe(document.body, { childList: true, characterData: true, subtree: true });
-    answers[0]!({ ...hub.overview, agents: [], newest_to_you: { ...newest, sender_display_name: "Older" }, unread_to_you: 1 });
-    expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
+    answers[0]!({ ...hub.overview, ...sharedMail, agents: [], newest_to_you: { ...newest, id: "ms_older", sender_display_name: "Older" }, unread_to_you: 1 });
+    expect(await screen.findByText(/To you:/)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(/^To you: Anna wroteOpen the conversation$/);
   });
 });

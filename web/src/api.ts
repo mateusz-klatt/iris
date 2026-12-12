@@ -90,10 +90,14 @@ export interface NewestToYou extends MessageAuthor {
   id: string;
   thread_id: string;
   repository_id: string;
+  sender_account_id: string;
+  sender_username: string;
 }
 
-/** The newest unread message addressed to the person. Absent when there is none. */
+/** The newest unread message sent to the shared address. Absent when there is none. */
 export interface NewestMail {
+  /** The message ID, which older hubs omit. */
+  id?: string;
   thread_id: string;
   sender: string;
   /** Current console label. Omitted when empty or the envelope crosses repositories. */
