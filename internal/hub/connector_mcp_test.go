@@ -1128,6 +1128,56 @@ func TestConnectorRoutingRefusalToASlowReaderEndsOnTheDeadline(t *testing.T) {
 	}
 }
 
+// A refresh that waits for a busy store longer than the write deadline still gets its answer. The
+// rotation is committed by then, and a retry with the old token would revoke the grant.
+func TestConnectorRefreshThatWaitsForTheStoreIsStillAnswered(t *testing.T) {
+	h, file := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	_, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
+	h.mcpDeadline = time.Millisecond
+	server := httptest.NewServer(h)
+	defer server.Close()
+	busy, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	busy.SetMaxOpenConns(1)
+	if _, err := busy.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(h.mcpDeadline+connectorGrace+500*time.Millisecond, func() {
+		_, err := busy.Exec("ROLLBACK")
+		released <- err
+	})
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer}}
+	r, err := http.NewRequestWithContext(t.Context(), "POST", server.URL+"/mcp/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Host = "iris.example"
+	r.Header = basicAuth(clientID, secret)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	response, err := server.Client().Do(r)
+	if err != nil {
+		t.Fatal("the rotated token was never sent:", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	var tokens map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&tokens); err != nil || response.StatusCode != http.StatusOK || tokens["refresh_token"] == nil {
+		t.Fatalf("refresh answered %d %v: %v", response.StatusCode, tokens, err)
+	}
+	select {
+	case err := <-released:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("the refresh did not wait for the busy store")
+	}
+}
+
 // A body that arrives after every deadline counted from the request's start would have passed
 // leaves the tool its whole budget, and a tool that runs out of it still gets its reply sent.
 func TestConnectorSlowBodyLeavesTheToolItsBudget(t *testing.T) {

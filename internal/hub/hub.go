@@ -149,13 +149,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A connector refusal before the body is read closes the connection without reading it
 	// (abandonUnreadBody). /mcp and the body read below take this over.
 	unread := connector
+	var response *connectorAccessResponse
 	if connector {
 		w.Header().Set("Connection", "close")
-		// Set before any refusal: earlier replies on a reused connection may have filled its send
-		// buffer, and the server has no write timeout of its own. connectorMessage sets a later
-		// deadline, and net/http clears it after each request. The net/http writer supports
-		// deadlines; in-memory writers may omit them.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.connectorDeadline() + connectorGrace))
+		response = &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
+		w = response
 	}
 	defer func() {
 		if unread {
@@ -173,8 +171,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if connector {
-		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
-		w = response
 		method, route := r.Method, connectorRouteLabel(r.URL.EscapedPath())
 		switch method {
 		case http.MethodGet, http.MethodHead, http.MethodPost:
