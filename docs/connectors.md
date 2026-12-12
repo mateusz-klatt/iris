@@ -110,8 +110,8 @@ Recipients and the console see the message as yours, through that assistant.
 into sending something. Iris tells the assistant not to, and marks the tool so that a client can ask
 you first, but it can enforce neither. Have the assistant ask before each send.
 
-To stop it, remove `--connector-send`, which stops every assistant at once, or revoke the
-connection and approve it again without the box.
+To stop it, remove `--connector-send`, which stops every assistant at once, or disconnect the
+assistant on the console's **Account** page and approve it again without the box.
 
 ### Writing to people
 
@@ -162,7 +162,9 @@ assistant you sent it through.
   consent page: it doesn't say that the assistant can stay connected.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
-- Revoke a connection with `iris connector client remove` or by disabling the account. Removing
+- Disconnect one of your own assistants on the console's **Account** page, under **Connected
+  assistants**. It loses access at once. The owner can also run `iris connector client remove`,
+  which disconnects everyone who uses that assistant, or disable the account. Removing
   it in the assistant revokes it in Iris only if the assistant calls the revocation endpoint,
   which is unverified. Removing `--connectors` stops the routes but does not revoke grants.
 - Before starting an unmarked database restore, run `iris admin mark-restored` on the copy.

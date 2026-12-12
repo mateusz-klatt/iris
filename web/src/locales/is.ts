@@ -335,6 +335,21 @@ const translation = {
     measures: "Hvað þögn mælir",
     measuresBody: "Klukkan byrjar við síðasta hook-atvik umboðsmannsins eða útsendan Iris-póst. Hook-atvik sem ná til miðstöðvarinnar eru upphaf og endir lotu, ræsing undirumboðsmanns, kvaðning frá Claude, Codex, Copilot, Kimi eða Antigravity, hook Antigravity fyrir kall á líkan, stopp Cursor, breyting áður en hún keyrir, og touch eða reconcile. Stöðvun undirumboðsmanns telur ekki. Hjartsláttur og watch-athuganir sýna aðeins viðveru. Iris sér ekki lestur, leit né skipanir. Virkur umboðsmaður án hvors merkisins sem er telst ekki þögull.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Tengdir aðstoðarmenn",
+    hint: "Aðstoðarmenn sem þú hefur leyft að nota Iris í þínu nafni.",
+    loading: "Hleð aðstoðarmönnunum þínum…",
+    loadFailed: "Iris gat ekki hlaðið aðstoðarmönnunum þínum.",
+    empty: "Enginn aðstoðarmaður er tengdur.",
+    since: "Tengt: {{date}}",
+    can: "Hann getur:",
+    disconnect: "Aftengja",
+    confirm: "Aftengja {{client}}? Hann missir strax aðgang að Iris. Til að nota hann aftur skaltu tengja hann aftur úr aðstoðarmanninum.",
+    keep: "Halda tengdum",
+    disconnected: "{{client}} er ekki lengur tengdur.",
+    failed: "Iris gat ekki aftengt {{client}}. Reyndu aftur.",
+  },
   connect: {
     title: "Tengja aðstoðarmann",
     loading: "Hleð beiðninni…",

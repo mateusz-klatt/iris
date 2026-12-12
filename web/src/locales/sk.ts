@@ -335,6 +335,21 @@ const translation = {
     measures: "Čo ticho meria",
     measuresBody: "Hodiny začínajú poslednou udalosťou háku agenta alebo odoslanou poštou Iris. Udalosti háku, ktoré dorazia do hubu, sú začiatok a koniec relácie, štart podagenta, výzva od Claude, Codexu, Copilotu, Kimi alebo Antigravity, hák Antigravity pred volaním modelu, stop Cursora, úprava pred spustením a touch alebo reconcile. Zastavenie podagenta sa nepočíta. Heartbeaty a kontroly watch ukazujú len prítomnosť. Iris nevidí čítanie, hľadanie a príkazy. Aktívny agent bez žiadneho z týchto signálov sa nepočíta ako tichý.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Pripojení asistenti",
+    hint: "Asistenti, ktorým ste povolili používať Iris vo vašom mene.",
+    loading: "Načítavajú sa vaši asistenti…",
+    loadFailed: "Iris sa nepodarilo načítať vašich asistentov.",
+    empty: "Nie je pripojený žiadny asistent.",
+    since: "Pripojené: {{date}}",
+    can: "Môže:",
+    disconnect: "Odpojiť",
+    confirm: "Odpojiť asistenta {{client}}? Okamžite stratí prístup k Iris. Ak ho chcete znova používať, pripojte ho znova z asistenta.",
+    keep: "Ponechať pripojené",
+    disconnected: "Asistent {{client}} už nie je pripojený.",
+    failed: "Iris sa nepodarilo odpojiť asistenta {{client}}. Skúste to znova.",
+  },
   connect: {
     title: "Pripojiť asistenta",
     loading: "Načítava sa požiadavka…",

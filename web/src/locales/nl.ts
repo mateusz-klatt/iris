@@ -335,6 +335,21 @@ const translation = {
     measures: "Wat stilte meet",
     measuresBody: "De klok begint bij de laatste hook-gebeurtenis van de agent of bij uitgaande Iris-post. Hook-gebeurtenissen die de hub bereiken zijn het begin en einde van een sessie, een subagent die start, een prompt van Claude, Codex, Copilot, Kimi of Antigravity, de hook van Antigravity vóór een modelaanroep, de stop van Cursor, een bewerking voordat die draait, en touch of reconcile. Het stoppen van een subagent telt niet. Hartslagen en watch-controles tonen alleen aanwezigheid. Iris ziet lezen, zoeken en opdrachten niet. Een actieve agent zonder een van beide signalen telt niet als stil.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Verbonden assistenten",
+    hint: "Assistenten die u namens u Iris laat gebruiken.",
+    loading: "Uw assistenten laden…",
+    loadFailed: "Iris kon uw assistenten niet laden.",
+    empty: "Er is geen assistent verbonden.",
+    since: "Verbonden: {{date}}",
+    can: "Hij kan:",
+    disconnect: "Verbinding verbreken",
+    confirm: "De verbinding met {{client}} verbreken? De assistent verliest meteen de toegang tot Iris. Om hem weer te gebruiken, verbindt u hem opnieuw vanuit de assistent.",
+    keep: "Verbonden houden",
+    disconnected: "{{client}} is niet meer verbonden.",
+    failed: "Iris kon de verbinding met {{client}} niet verbreken. Probeer het opnieuw.",
+  },
   connect: {
     title: "Een assistent verbinden",
     loading: "Verzoek laden…",

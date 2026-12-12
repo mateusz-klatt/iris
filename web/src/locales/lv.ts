@@ -335,6 +335,21 @@ const translation = {
     measures: "Ko klusums mēra",
     measuresBody: "Pulkstenis sākas aģenta jaunākajā hook notikumā vai izejošajā Iris pastā. Hook notikumi, kas sasniedz hub, ir sesijas sākums un beigas, apakšaģenta starts, uzvedne no Claude, Codex, Copilot, Kimi vai Antigravity, Antigravity hook pirms modeļa izsaukuma, Cursor stop, labojums pirms tā izpildes un touch vai reconcile. Apakšaģenta apstāšanās neskaitās. Sirdspuksti un watch pārbaudes rāda tikai klātbūtni. Iris neredz lasījumus, meklēšanu un komandas. Aktīvs aģents bez neviena signāla netiek skaitīts kā kluss.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Savienotie asistenti",
+    hint: "Asistenti, kuriem esat atļāvis lietot Iris jūsu vārdā.",
+    loading: "Ielādē jūsu asistentus…",
+    loadFailed: "Iris nevarēja ielādēt jūsu asistentus.",
+    empty: "Neviens asistents nav savienots.",
+    since: "Savienots: {{date}}",
+    can: "Tas var:",
+    disconnect: "Atvienot",
+    confirm: "Vai atvienot asistentu {{client}}? Tas uzreiz zaudēs piekļuvi Iris. Lai to atkal lietotu, savienojiet to vēlreiz no asistenta.",
+    keep: "Atstāt savienotu",
+    disconnected: "Asistents {{client}} vairs nav savienots.",
+    failed: "Iris nevarēja atvienot asistentu {{client}}. Mēģiniet vēlreiz.",
+  },
   connect: {
     title: "Savienot asistentu",
     loading: "Ielādē pieprasījumu…",

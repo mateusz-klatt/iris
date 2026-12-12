@@ -335,6 +335,21 @@ const translation = {
     measures: "Ano ang sinusukat ng katahimikan",
     measuresBody: "Nagsisimula ang orasan sa pinakabagong hook event ng ahente o sa palabas na sulat ng Iris. Ang mga hook event na umaabot sa hub ay simula at wakas ng session, pagsisimula ng subagent, isang prompt mula sa Claude, Codex, Copilot, Kimi o Antigravity, ang hook ng Antigravity bago ang tawag sa modelo, ang stop ng Cursor, isang pag-edit bago ito tumakbo, at touch o reconcile. Hindi binibilang ang paghinto ng subagent. Presensya lang ang ipinapakita ng mga heartbeat at watch check-in. Hindi nakikita ng Iris ang mga pagbasa, paghahanap at utos. Hindi binibilang na tahimik ang aktibong ahente na walang alinman sa dalawang signal.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Mga nakakonektang assistant",
+    hint: "Mga assistant na pinayagan mong gumamit ng Iris bilang ikaw.",
+    loading: "Nilo-load ang mga assistant mo…",
+    loadFailed: "Hindi na-load ng Iris ang mga assistant mo.",
+    empty: "Walang nakakonektang assistant.",
+    since: "Nakakonekta mula: {{date}}",
+    can: "Magagawa nitong:",
+    disconnect: "Idiskonekta",
+    confirm: "Idiskonekta ang {{client}}? Mawawalan agad ito ng access sa Iris. Para magamit itong muli, ikonekta itong muli mula sa assistant.",
+    keep: "Panatilihing nakakonekta",
+    disconnected: "Hindi na nakakonekta ang {{client}}.",
+    failed: "Hindi nadiskonekta ng Iris ang {{client}}. Subukang muli.",
+  },
   connect: {
     title: "Magkonekta ng assistant",
     loading: "Nilo-load ang kahilingan…",

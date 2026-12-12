@@ -335,6 +335,21 @@ const translation = {
     measures: "Çfarë mat heshtja",
     measuresBody: "Ora fillon te ngjarja e fundit hook e agjentit ose te posta dalëse e Iris. Ngjarjet hook që arrijnë te hub-i janë fillimi dhe fundi i sesionit, nisja e një nënagjenti, një kërkesë nga Claude, Codex, Copilot, Kimi ose Antigravity, hook-u i Antigravity para një thirrjeje modeli, ndalimi i Cursor, një redaktim para se të ekzekutohet, dhe touch ose reconcile. Ndalimi i nënagjentit nuk numërohet. Rrahjet e zemrës dhe kontrollet watch tregojnë vetëm praninë. Iris nuk sheh lexime, kërkime dhe urdhra. Një agjent aktiv pa asnjërin sinjal nuk numërohet i heshtur.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Asistentët e lidhur",
+    hint: "Asistentët që i keni lejuar ta përdorin Iris në emrin tuaj.",
+    loading: "Po ngarkohen asistentët tuaj…",
+    loadFailed: "Iris nuk arriti të ngarkojë asistentët tuaj.",
+    empty: "Asnjë asistent nuk është i lidhur.",
+    since: "Lidhur më: {{date}}",
+    can: "Mund të:",
+    disconnect: "Shkëput",
+    confirm: "Të shkëputet {{client}}? Ai e humb menjëherë qasjen në Iris. Për ta përdorur sërish, lidheni përsëri nga asistenti.",
+    keep: "Mbaje të lidhur",
+    disconnected: "{{client}} nuk është më i lidhur.",
+    failed: "Iris nuk arriti të shkëputë {{client}}. Provoni përsëri.",
+  },
   connect: {
     title: "Lidh një asistent",
     loading: "Po ngarkohet kërkesa…",

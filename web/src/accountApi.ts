@@ -168,6 +168,25 @@ export async function decideConnectorRequest(request: string, approve: boolean, 
   return result.redirect_to;
 }
 
+/** One of the person's own connector approvals that can still act (docs/api.md). */
+export interface ConnectedAssistant {
+  id: string;
+  client_id: string;
+  client_name: string;
+  scopes: string[];
+  resource: string;
+  created_ms: number;
+}
+
+export async function listAssistants(signal?: AbortSignal): Promise<ConnectedAssistant[]> {
+  const result = await accessJson<{ grants: ConnectedAssistant[] }>("/v1/ui/connector/grants", "GET", undefined, signal);
+  return result.grants;
+}
+
+export async function revokeAssistant(id: string): Promise<void> {
+  await accessJson<Record<string, never>>("/v1/ui/connector/revoke", "POST", { id });
+}
+
 export async function updateAccess(accountID: string, edit: ConsoleAccessEdit): Promise<ConsoleAccessAccount> {
   const result = await accessJson<{ account: ConsoleAccessAccount }>(`/v1/ui/accounts/${encodeURIComponent(accountID)}/access`, "PUT", edit);
   return result.account;

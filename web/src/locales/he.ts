@@ -335,6 +335,21 @@ const translation = {
     measures: "מה השקט מודד",
     measuresBody: "השעון מתחיל באירוע ה-hook האחרון של הסוכן או בדואר Iris יוצא. אירועי hook שמגיעים למרכז הם התחלה וסיום של הפעלה, התחלת תת-סוכן, הנחיה מ-Claude, Codex, Copilot, Kimi או Antigravity, ה-hook של Antigravity לפני קריאה למודל, העצירה של Cursor, עריכה לפני שהיא רצה, ו-touch או reconcile. עצירת תת-סוכן אינה נספרת. פעימות לב ובדיקות watch מראות רק נוכחות. Iris אינו רואה קריאות, חיפושים ופקודות. סוכן פעיל בלי אף אחד משני האותות אינו נספר כשקט.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "עוזרים מחוברים",
+    hint: "עוזרים שהרשיתם להם להשתמש ב-Iris בשמכם.",
+    loading: "טוען את העוזרים שלכם…",
+    loadFailed: "Iris לא הצליח לטעון את העוזרים שלכם.",
+    empty: "אין עוזר מחובר.",
+    since: "מועד החיבור: {{date}}",
+    can: "הוא יכול:",
+    disconnect: "ניתוק",
+    confirm: "לנתק את {{client}}? הוא יאבד מיד את הגישה ל-Iris. כדי להשתמש בו שוב, חברו אותו מחדש מתוך העוזר.",
+    keep: "להשאיר מחובר",
+    disconnected: "{{client}} כבר לא מחובר.",
+    failed: "Iris לא הצליח לנתק את {{client}}. נסו שוב.",
+  },
   connect: {
     title: "חיבור עוזר",
     loading: "טוען את הבקשה…",

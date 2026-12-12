@@ -335,6 +335,21 @@ const translation = {
     measures: "Yên lặng đo gì",
     measuresBody: "Đồng hồ bắt đầu ở sự kiện hook mới nhất của tác tử hoặc thư Iris gửi đi. Sự kiện hook tới được hub là bắt đầu và kết thúc phiên, một tác tử con bắt đầu, một lời nhắc từ Claude, Codex, Copilot, Kimi hoặc Antigravity, hook của Antigravity trước lời gọi mô hình, lệnh dừng của Cursor, một sửa đổi trước khi chạy, cùng touch hoặc reconcile. Tác tử con dừng lại thì không tính. Nhịp tim và lần kiểm tra watch chỉ cho thấy sự có mặt. Iris không thấy việc đọc, tìm kiếm và lệnh. Tác tử đang hoạt động mà không có tín hiệu nào thì không được tính là yên.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Trợ lý đã kết nối",
+    hint: "Các trợ lý bạn đã cho phép dùng Iris thay mặt bạn.",
+    loading: "Đang tải các trợ lý của bạn…",
+    loadFailed: "Iris không thể tải các trợ lý của bạn.",
+    empty: "Không có trợ lý nào được kết nối.",
+    since: "Đã kết nối: {{date}}",
+    can: "Trợ lý có thể:",
+    disconnect: "Ngắt kết nối",
+    confirm: "Ngắt kết nối {{client}}? Trợ lý này sẽ mất quyền truy cập Iris ngay lập tức. Để dùng lại, hãy kết nối lại từ trợ lý.",
+    keep: "Giữ kết nối",
+    disconnected: "{{client}} không còn được kết nối.",
+    failed: "Iris không thể ngắt kết nối {{client}}. Hãy thử lại.",
+  },
   connect: {
     title: "Kết nối trợ lý",
     loading: "Đang tải yêu cầu…",

@@ -335,6 +335,21 @@ const translation = {
     measures: "Mit mér a csend",
     measuresBody: "Az óra az ügynök legutóbbi hook eseményénél vagy a kimenő Iris-postánál indul. A hubot elérő hook események a munkamenet kezdete és vége, egy alügynök indulása, egy prompt a Claude-tól, a Codextől, a Copilottól, a Kimitől vagy az Antigravitytől, az Antigravity hookja modellhívás előtt, a Cursor stopja, egy szerkesztés a futása előtt, valamint a touch vagy a reconcile. Az alügynök megállása nem számít. A szívverések és a watch-ellenőrzések csak a jelenlétet mutatják. Az Iris nem látja az olvasásokat, a kereséseket és a parancsokat. Az az aktív ügynök, amelyiknél egyik jel sincs meg, nem számít csendesnek.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Csatlakoztatott asszisztensek",
+    hint: "Asszisztensek, amelyeknek engedélyezte, hogy az ön nevében használják az Irist.",
+    loading: "Az asszisztensek betöltése…",
+    loadFailed: "Az Iris nem tudta betölteni az asszisztenseit.",
+    empty: "Nincs csatlakoztatott asszisztens.",
+    since: "Csatlakoztatva: {{date}}",
+    can: "Erre képes:",
+    disconnect: "Leválasztás",
+    confirm: "Leválasztja ezt: {{client}}? Azonnal elveszíti a hozzáférését az Irishez. Ha újra használni szeretné, csatlakoztassa újra az asszisztensből.",
+    keep: "Maradjon csatlakoztatva",
+    disconnected: "{{client}} már nincs csatlakoztatva.",
+    failed: "Az Iris nem tudta leválasztani ezt: {{client}}. Próbálja újra.",
+  },
   connect: {
     title: "Asszisztens csatlakoztatása",
     loading: "A kérés betöltése…",

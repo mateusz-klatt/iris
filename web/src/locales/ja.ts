@@ -335,6 +335,21 @@ const translation = {
     measures: "静寂が測るもの",
     measuresBody: "時計は、エージェントの最新のフック事象か、送信した Iris の郵便から始まります。ハブに届くフック事象は、セッションの開始と終了、サブエージェントの開始、Claude、Codex、Copilot、Kimi、Antigravity からのプロンプト、モデル呼び出し前の Antigravity のフック、Cursor の stop、実行前の編集、そして touch または reconcile です。サブエージェントの停止は数えません。ハートビートと watch の確認は在席だけを示します。Iris は読み取り、検索、コマンドを見ません。どちらの合図もない稼働中のエージェントは静寂に数えません。",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "接続中のアシスタント",
+    hint: "あなたとして Iris を使うことを許可したアシスタントです。",
+    loading: "アシスタントを読み込んでいます…",
+    loadFailed: "Iris がアシスタントを読み込めませんでした。",
+    empty: "接続中のアシスタントはありません。",
+    since: "接続日時: {{date}}",
+    can: "できること:",
+    disconnect: "接続を解除",
+    confirm: "{{client}} の接続を解除しますか？ Iris へのアクセス権がすぐに失われます。再び使うには、アシスタントから接続し直してください。",
+    keep: "接続したままにする",
+    disconnected: "{{client}} の接続を解除しました。",
+    failed: "Iris が {{client}} の接続を解除できませんでした。もう一度お試しください。",
+  },
   connect: {
     title: "アシスタントを接続",
     loading: "リクエストを読み込んでいます…",

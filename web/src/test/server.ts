@@ -150,6 +150,7 @@ export const server = setupServer(
     profile = { ...profile, ...input, edit_revision: profile.edit_revision + 1 };
     return HttpResponse.json({ account: profile });
   }),
+  http.get("*/v1/ui/connector/grants", () => HttpResponse.json({ grants: [] })),
   http.get("*/v1/ui/overview", () => HttpResponse.json(overview())),
   http.get("*/v1/ui/doctor", () => HttpResponse.json({ hosts: [doctorReport] } satisfies DoctorReports)),
   http.get("*/v1/ui/deliveries", () => HttpResponse.json({ messages: [], more: false, window_s: 604800, wait_s: 900 } satisfies DeliveryProblems)),
