@@ -4,10 +4,12 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 func repositoryName(remote, worktree string) string {
-	remote = strings.TrimSpace(remote)
+	remote = strings.TrimSpace(gitinfo.StripRemoteCredentials(remote))
 	if u, err := url.Parse(remote); err == nil && u.Path != "" {
 		remote = u.Path
 	}
@@ -17,9 +19,18 @@ func repositoryName(remote, worktree string) string {
 	}
 	remote = strings.TrimSuffix(strings.TrimRight(remote, "/"), ".git")
 	if remote != "" && path.Base(remote) != "." {
-		return path.Base(remote)
+		return cleanRepositoryName(path.Base(remote))
 	}
-	return path.Base(strings.ReplaceAll(worktree, "\\", "/"))
+	return cleanRepositoryName(path.Base(strings.ReplaceAll(worktree, "\\", "/")))
+}
+
+// The old name derivation could store the part before @ of a pathless remote
+// as a bare username or password, without enough context to identify its scheme.
+func cleanRepositoryName(name string) string {
+	if i := strings.LastIndexByte(name, '@'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
 }
 
 func (t *transaction) backfillRepositoryNames() error {

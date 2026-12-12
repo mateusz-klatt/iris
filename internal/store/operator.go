@@ -268,7 +268,7 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 		for rows.Next() {
 			var a string
 			rows.Scan(&a)
-			aliases = append(aliases, a)
+			aliases = append(aliases, cleanRepositoryAlias(a))
 			if rest, ok := strings.CutPrefix(a, outsidePrefix); ok {
 				kind, host = "outside", rest
 			}
@@ -280,6 +280,9 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 		}
 		// The console lists a host's context of sessions outside git apart from the projects
 		// (ADR 034, decision 8).
+		if kind == "repository" {
+			name = cleanRepositoryName(name)
+		}
 		repository := map[string]any{"id": id, "name": name, "aliases": aliases, "kind": kind}
 		if host != "" {
 			repository["host"] = host

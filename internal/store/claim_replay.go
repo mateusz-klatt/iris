@@ -2,8 +2,40 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 )
+
+// Grouped touch refusals used to embed the repository name in their cached
+// message. Locate the name using the saved conflict and the same wording.
+// The decision, conflict details and retry fingerprint all stay intact.
+func cleanCachedGroupedRefusal(raw string) string {
+	var result map[string]json.RawMessage
+	var message string
+	var conflicts []map[string]any
+	if json.Unmarshal([]byte(raw), &result) != nil ||
+		json.Unmarshal(result["message"], &message) != nil ||
+		json.Unmarshal(result["conflicts"], &conflicts) != nil || len(conflicts) == 0 {
+		return raw
+	}
+	conflict := conflicts[0]
+	if _, ok := conflict["path"].(string); !ok {
+		return raw
+	}
+	const marker = "\x00"
+	prefix, suffix, _ := strings.Cut(groupedConflictText(conflict, marker), marker)
+	prefix += " in repository "
+	tail, hasPrefix := strings.CutPrefix(message, prefix)
+	name, notes, ok := strings.Cut(tail, suffix)
+	clean := cleanRepositoryName(name)
+	if !hasPrefix || !ok || clean == name {
+		return raw
+	}
+	result["message"], _ = json.Marshal(prefix + clean + suffix + notes)
+	encoded, _ := json.Marshal(result)
+	return string(encoded)
+}
 
 // touchReplay rechecks cached grants without renewing them. A scoped allow must
 // survive current claim policy, including after the repository opts out.

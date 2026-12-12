@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
+)
 
 // unalias removes exact alias mappings from one repository: the owner's repair for aliases a
 // repository learned from another checkout, a submodule or another project (ADR 032). It
@@ -25,6 +29,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 	removed, absent := []string{}, []string{}
 	seen := map[string]bool{}
 	for _, alias := range r.Aliases {
+		alias = cleanRepositoryAlias(alias)
 		if seen[alias] {
 			continue
 		}
@@ -34,7 +39,14 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if held == 0 {
-			absent = append(absent, alias)
+			shown := alias
+			switch prefix, _, _ := strings.Cut(alias, ":"); prefix {
+			case "checkout", "remote", "local", "gitdir", "root", "isolated":
+				// These are Iris alias fields. Their paths may contain an @.
+			default:
+				shown = gitinfo.StripRemoteCredentials(alias)
+			}
+			absent = append(absent, shown)
 			continue
 		}
 		removed = append(removed, alias)

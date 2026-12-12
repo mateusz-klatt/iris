@@ -207,12 +207,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		var text string
-		if _, held := c["fence"]; held {
-			text = claimConflictText(c, place) + " Message them with the send tool, or work on something else."
-		} else {
-			text = plannedConflictText(c, place)
-		}
+		text := groupedConflictText(c, place)
 		text += " Do not bypass this with a shell command."
 		if action == "deny" {
 			text += " Ask the human if you need help resolving this conflict."
@@ -446,6 +441,13 @@ func plannedConflictText(c map[string]any, place string) string {
 	return fmt.Sprintf("Iris: this request names overlapping grants for %s across checkouts%s. Edit one checkout at a time, or work on something else.", paths, place)
 }
 
+func groupedConflictText(c map[string]any, place string) string {
+	if _, held := c["fence"]; held {
+		return claimConflictText(c, place) + " Message them with the send tool, or work on something else."
+	}
+	return plannedConflictText(c, place)
+}
+
 // coverOf is the coverage each plan has after a shared fence is adopted once.
 // Grants are compared against the fence as it is now, not against a key a
 // previous grant in this call would already have written.
@@ -586,7 +588,7 @@ func (t *transaction) elsewhere(e execution, c map[string]any) (string, error) {
 	}
 	var name string
 	err := t.row("SELECT name FROM Repository WHERE id=?", repo).Scan(&name)
-	return " in repository " + display.Inline(name), err
+	return " in repository " + display.Inline(cleanRepositoryName(name)), err
 }
 
 // stricter is the more restrictive of two conflict actions: deny, then ask, then warn.

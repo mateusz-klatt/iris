@@ -3,8 +3,11 @@ package store
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // requestV0113 is the Request shape v0.1.13 hashed. LastMessageID and
@@ -135,6 +138,21 @@ func legacyOperationHash(route string, r Request) []byte {
 	return hashV0113(route, requestV0113From(r))
 }
 
+// Older clients can still replay a digest made before userinfo was removed.
+// The original spelling is hashed here only and never used to place the request.
+func (t *transaction) matchesLegacyRemoteHash(e execution, stored, route, source string) (bool, error) {
+	if t.legacyRemoteRequest == nil {
+		return false, nil
+	}
+	original := *t.legacyRemoteRequest
+	original.Source = source
+	if stored == hex.EncodeToString(legacyOperationHash(route, original)) {
+		return true, nil
+	}
+	hash, err := t.operationHash(e, route, original)
+	return stored == hex.EncodeToString(hash), err
+}
+
 // operationHash is the digest stored for a new operation. An unidentified
 // checkout keeps its path, because that path can choose the repository. A
 // checkout this host has already recorded, with the same remote and root, is
@@ -247,7 +265,7 @@ func (t *transaction) normalizeCheckoutFields(e execution, worktree, worktreeID,
 	if err != nil {
 		return "", "", err
 	}
-	if remote != remoteURL || root != rootCommit {
+	if remote != gitinfo.StripRemoteCredentials(remoteURL) || root != rootCommit {
 		return worktree, commonDir, nil
 	}
 	if sameWorktree(first, e.Worktree) {

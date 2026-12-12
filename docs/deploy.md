@@ -595,6 +595,33 @@ migration. On such a database, mail sent after the restore whose event is at or 
 client remembers is announced by no hook or monitor and wakes no one until newer attention
 arrives. The counts and the inbox still show it.
 
+### Git remote credentials
+
+Iris clients remove HTTP and HTTPS userinfo from Git remotes before sending them. Other URL
+schemes keep the username and lose the password, and scp-style usernames stay. A malformed
+remote that appears to contain userinfo is treated as absent. The hub applies the same rules
+to older clients' requests, including grouped claims.
+
+On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
+names and names in cached grouped-claim refusals in one transaction. Old display names can
+contain a bare credential before an `@`, so cleanup keeps only the part after the last `@`
+in such names. Alias collisions within a repository coalesce. Collisions across repositories
+leave both identities in place and use the normal ambiguity rules. Existing sessions recover
+their repository and claims as usual.
+
+This cleanup leaves the schema version and alias format unchanged. An older image that
+supports that schema can open the cleaned database, and a client that sends the cleaned
+remote can look up the same checkout. An older client talking to a rolled-back hub can write
+the raw remote again. If the old hub needs a literal alias to distinguish histories, the
+raw spelling may fail to match it. In that case the guard reports ambiguity, and a fresh
+registration can get an isolated repository. The hub can verify a pre-upgrade claim retry
+digest when the old client still supplies the original spelling. A client that now sends
+the cleaned spelling may need a fresh retry key for an operation recorded with credentials.
+
+Startup cleans current database records. It cannot clean earlier backups, logs, exports,
+Git configuration or other copies outside those records. It does not securely erase old
+SQLite page or journal contents.
+
 ### Repairing a repository identity split (ADR 012)
 
 History rewrites can leave one origin attached to historical roots and several

@@ -126,7 +126,11 @@ func (fileHub) EndExecution(context.Context, string, int) error { return nil }
 // older hub gets the paths of the event's checkout as before, and an edit with none of those
 // needs no call.
 func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
-	root, _ := withSubmodule(t)
+	root, modules := withSubmodule(t)
+	remote := "https://" + "fake-user:fake-pass" + "@example.com/frontend.git"
+	if err := os.WriteFile(filepath.Join(modules, "config"), []byte("[remote \"origin\"]\nurl = "+remote+"\n"), 0o644); err != nil {
+		t.Fatal("could not write the submodule's Git configuration")
+	}
 	other := gitRepo(t)
 	edit := func(path string) string {
 		return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Edit","tool_use_id":"call-1","tool_input":{"file_path":%q,"old_string":"a","new_string":"b"}}`, root, path)
@@ -140,15 +144,18 @@ func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
 	out := run(capable, filepath.Join(root, "frontend", "src", "x.ts"))
 	wantCall := namespaceToolCallID(Event{Client: ClientClaude, ConversationID: "s1", ToolCallID: "call-1", NamespaceVerified: true})
 	if len(files) != 1 || len(plain) != 0 || files[0].ToolCallID != wantCall || files[0].Groups[0].Worktree != filepath.Join(root, "frontend") || files[0].Groups[0].Branch != "feature" || files[0].Groups[0].Paths[0] != "src/x.ts" {
-		t.Fatalf("grouped %+v plain %+v", files, plain)
+		t.Fatal("the edit did not send the expected submodule claim")
+	}
+	if files[0].Groups[0].RemoteURL != "https://example.com/frontend.git" {
+		t.Fatal("the outgoing claim group did not carry the credential-free remote")
 	}
 	if !strings.Contains(string(out.Stdout), `"permissionDecision":"deny"`) || !strings.Contains(string(out.Stdout), "in repository frontend") {
-		t.Fatalf("decision %q", out.Stdout)
+		t.Fatal("the hub's submodule denial did not reach the hook")
 	}
 	older := fileHub{capabilities: []string{"shell_scope"}, files: &files, plain: &plain}
 	run(older, filepath.Join(root, "frontend", "src", "x.ts"))
 	if len(files) != 1 || len(plain) != 1 || plain[0].Paths[0] != "frontend/src/x.ts" {
-		t.Fatalf("older hub: grouped %+v plain %+v", files, plain)
+		t.Fatal("the older hub did not get a plain claim for the submodule path")
 	}
 	out = run(older, filepath.Join(other, "src", "main.go"))
 	if len(plain) != 1 || string(out.Stdout) != "{}\n" {
