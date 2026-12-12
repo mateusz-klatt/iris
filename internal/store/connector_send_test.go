@@ -230,9 +230,8 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 		args      []any
 	}{
 		{connectorRetrySQL, "SEARCH ConsoleOperation USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", ""}},
-		// The account first and both ends of the time: neither another account's records nor any
-		// with a time ahead of the connector clock are in the range.
-		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_account (account_id=? AND <expr>>? AND <expr><?)", []any{"", 0, 0, ""}},
+		// The account comes first, so no other account's records are in the range.
+		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_account (account_id=? AND <expr>>?)", []any{"", 0, ""}},
 		{expireConnectorRetries, "SEARCH ConsoleOperation USING INDEX console_operation_connector_time (<expr><?)", []any{0, ""}},
 		{expireConsoleRetries, "SEARCH ConsoleOperation USING INDEX console_operation_created (created_ms<?)", []any{0, "", 0}},
 	} {
@@ -242,24 +241,29 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 	}
 }
 
-// Migration 043 only adds an index, so it takes in the records that v0.12.0 and v0.13.0 stored
-// before it, and the grant's count starts with them.
+// Migration 043 only adds indexes, so it takes in the records that v0.12.0 and v0.13.0 stored
+// before it, and the grant's count starts with them. Those hubs did not persist the connector
+// clock with a send, so after the upgrade their records can be ahead of the resumed clock.
 func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
-	f := newConnectorFixture(t)
-	p := f.sender(t, 1)
-	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42"); err != nil {
-		t.Fatal(err)
+	for _, ahead := range []time.Duration{0, 5 * time.Second} {
+		t.Run(ahead.String(), func(t *testing.T) {
+			f := newConnectorFixture(t)
+			p := f.sender(t, 1)
+			if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42"); err != nil {
+				t.Fatal(err)
+			}
+			grant := f.grant(t)
+			for i := range connectorSendLimit {
+				request := f.fingerprint(fmt.Sprint("before ", i))
+				f.plant(t, oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().Add(ahead).UnixMilli())), request[:])
+			}
+			f.rollBack(t, 0)
+			f.s.EnableConnectorSend()
+			f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
+			f.clock.advance(ahead + time.Minute)
+			f.send(t, p, f.mail("a minute later"))
+		})
 	}
-	grant := f.grant(t)
-	for i := range connectorSendLimit {
-		request := f.fingerprint(fmt.Sprint("before ", i))
-		f.plant(t, oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().UnixMilli())), request[:])
-	}
-	f.rollBack(t, 0)
-	f.s.EnableConnectorSend()
-	f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
-	f.clock.advance(time.Minute)
-	f.send(t, p, f.mail("a minute later"))
 }
 
 // A send whose limit cannot be counted is not sent.

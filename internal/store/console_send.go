@@ -31,9 +31,12 @@ const (
 	connectorKeyIn = `key>='connector:' AND key<'connector;'`
 	// connectorRetrySQL finds the latest first call of one request in the primary key.
 	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? ORDER BY key DESC LIMIT 1`
-	// connectorRecentSQL reads an account's records from after one time up to another.
+	// connectorRecentSQL reads an account's records from after a time, with no upper bound: after
+	// an upgrade, sends that an older hub stored can be ahead of the resumed clock and must count.
+	// Keys far ahead can only be the account's own console keys from an older hub, which the sweep
+	// drops after a day of wall time.
 	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_account
- WHERE ` + connectorKeyIn + ` AND account_id=? AND ` + connectorKeyAt + `>? AND ` + connectorKeyAt + `<=? AND key GLOB ?`
+ WHERE ` + connectorKeyIn + ` AND account_id=? AND ` + connectorKeyAt + `>? AND key GLOB ?`
 )
 
 // connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
@@ -62,12 +65,12 @@ func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, err
 	return key, err
 }
 
-// connectorSent is how many messages the grant sent in the last minute before now, the connector
+// connectorSent is how many messages the grant sent since a minute before now, the connector
 // clock. It counts the account's retry records whose key is this grant's digest of their own
 // request, so a restart does not reset it and what an older hub stored counts. A refused send
 // stores no record and adds nothing.
 func (t *transaction) connectorSent(now int64) (int, error) {
-	rows, err := t.rows(connectorRecentSQL, t.console.ID, now-time.Minute.Milliseconds(), now, connectorKeyGlob)
+	rows, err := t.rows(connectorRecentSQL, t.console.ID, now-time.Minute.Milliseconds(), connectorKeyGlob)
 	if err != nil {
 		return 0, err
 	}
