@@ -339,7 +339,7 @@ const translation = {
     repositoriesTitle: "Repositori yang boleh dibaca oleh pembantu",
     sendRepositoriesTitle: "Repositori yang pembantu boleh hantar mesej kepadanya jika anda menanda kotak",
     unticked: "Jika anda membiarkan kotak tidak ditanda, pembantu mungkin terus meminta anda menyambungkannya semula.",
-    shortLived: "Pembantu tidak meminta untuk kekal bersambung, jadi ia mungkin bertanya kepada anda lagi dalam masa 15 minit.",
+    shortLived: "Pembantu tidak meminta untuk kekal bersambung, jadi ia mungkin bertanya kepada anda lagi selepas 15 minit.",
     accessNow: "Ini repositori pada masa ini. Apabila akses anda berubah, akses pembantu turut berubah.",
     noRepositories: "Tiada. Akaun anda belum mempunyai akses repositori.",
     limit: "Iris tidak dapat melihat atau mengehadkan apa yang dilakukan pembantu dengan apa yang dibacanya. Anda boleh membatalkan sambungan kemudian.",
