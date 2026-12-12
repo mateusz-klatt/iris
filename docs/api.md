@@ -1277,8 +1277,8 @@ A reply that brings an agent or the shared `human` address into mail that went o
 a new thread: its `thread_id` is its own `message_id` and it has no `reply_to`. This holds on both send
 routes and for a connector's `send`. Otherwise an agent would learn the ID of mail it cannot see.
 Agents are never shown who is named, nor the text or ID of mail sent only to people, and an account ID
-in an agent's `to` is refused. That such mail exists may still be inferred, from timing or from counts
-for the whole hub ([#665](https://github.com/mateusz-klatt/iris/issues/665)).
+in an agent's `to` is refused. That such mail exists may still be inferred from timing
+([#676](https://github.com/mateusz-klatt/iris/issues/676)).
 
 Two fields describe the people on a message. They appear on each message of a thread, on search hits,
 on `recent_mail` rows, and on the receipts and send results of a message:
