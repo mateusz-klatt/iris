@@ -179,8 +179,9 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    `hub.token` nor the console key, which by default sits beside the database as
    `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
    keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
-   with the token file and restore them together. A compatibility backup that is restored without
-   its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
+   with the token file. If the hub's volume is lost, restore them together. A rollback on the same
+   hub keeps the current owner token and enforcement marker.
+   A compatibility backup that is restored without its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
    `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
    `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
    refuses a destination that exists, and the same release can be deployed a second time.
@@ -249,12 +250,16 @@ existing browser connections. Agents can prepare and rehearse it. While the owne
 keep a supported named-authentication image, or stop/move the hub off the proxied port; the latter
 makes agent coordination unavailable too. Do not start an exposed old backend.
 
-Check whether the releases differ in their migrations before starting the previous image. An older
-hub binary has no startup schema-version fence: for example, a `v0.1.18` hub opens a schema-33
-database silently, then fails on new mailbox inserts (its positional 7-value `INSERT INTO Agent`
-rejects the 10-column table) and lacks retired-tombstone filtering. If the releases differ in their
-migrations, stop the hub and restore the compatible pre-deploy backup as described below; restoring
-that backup loses any mail and state written after the backup was taken.
+Before starting the previous image, check whether the migrations match and whether the previous
+hub can safely use the live state left by the upgrade. If the deployment enforces host-bound
+tokens, use an image that supports enforcement. Keep the enforced service setting and deployment
+marker. An older hub binary has no general startup schema-version fence. For example, a
+`v0.1.18` hub opens a schema-33 database silently and lacks retired-tombstone filtering.
+New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` rejects the
+10-column table. If the migrations differ or the live state is incompatible, stop the hub and
+restore the compatible pre-deploy backup as described below. Restoring that backup loses any
+mail and state written after it was taken, so first back up the current database to a separate
+private place.
 
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
@@ -274,11 +279,13 @@ The host keeps pulled images until they are removed. Keep the one running and th
 GHCR keeps the release images, so a removed one can be pulled again by digest and verified as in
 step 1.
 
-Going back to the image alone is enough only when the deployment added no migration. To check, take
-the commit from `$previous_version` and compare the migrations of the two release trees directly:
+Take the commit from `$previous_version` and compare the migration files directly.
 `git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
 
-- **Exit status 0:** the two releases ship identical migrations. Going back to the previous image keeps the live database and every write made since, with no restore needed. This holds, for example, for a direct upgrade from v0.1.13 to v0.1.14, which both stop at schema 28.
+- **Exit status 0:** the two releases ship identical migrations. If the previous image also meets
+  the live-state and enforcement conditions above, reuse the live database. Writes made since
+  the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
+  v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
 - **Exit status 1:** the migrations differ.
 
 Do not use `git log` over that range for this check: it also lists a migration that was added and
@@ -527,7 +534,8 @@ later sweep may remove them again once the restored evidence qualifies. A restor
 later deletions or recover writes made after the snapshot.
 
 Before the first rollout, rehearse on a copy of the pre-deploy backup and keep the original. To
-roll back across migration 033 to `v0.1.18`, stop the hub and restore the compatible pre-deploy
+roll back across migration 033 to `v0.1.18`, which predates host-token enforcement and so cannot
+serve an enforced deployment, stop the hub and restore the compatible pre-deploy
 backup before starting the older binary: `v0.1.18` has no startup version fence, so it would open
 schema 33 silently, then fail on new `Agent` inserts (positional 7-value insert against the
 10-column table) and omit tombstone filtering on reads and sends. Replacing the binary cannot undo
@@ -537,19 +545,34 @@ after that backup.
 A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real
 restore, stop the hub and follow [console isolation, fresh-key activation and grant
-review](console-activation.md#restore-a-database-with-browser-access-isolated). Copy the
-reviewed backup over `iris.db` while stopped, removing its old `-wal` and `-shm` files. Never move
-the backup file itself into place: the first start consumes the restore marker of the file it runs
-on, and the archive should keep a marked copy. If restore-check warned that the backup has no
+review](console-activation.md#restore-a-database-with-browser-access-isolated). Then, with the hub
+still stopped:
+
+1. Back up the current database with `iris admin backup` to a separate private place, and go on only
+   if it succeeds. Keep that backup: the last step replaces the database, so it is then the only
+   copy of the writes made since the older backup.
+2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
+   it, with the binary of the version that will run and the destination's host-token policy.
+3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files.
+
+Never move the backup file itself into place: the first start consumes the restore marker of the
+file it runs on, and the archive should keep a marked copy. If restore-check warned that the backup has no
 restore marker, mark the copy on the host before it goes into place, while no hub has it open:
 
 ```sh
 iris admin mark-restored /path/to/backup-copy.db
 ```
 
-It sets the marker and changes nothing else in the file. It refuses a file that is not a hub
-database, and a database that a hub has open under that path or a link to it; it cannot see a hub
-that opened the file through a hard link or another mount. It writes the marker into the database
+When the destination enforces host-bound tokens, always prepare the copy with
+`iris admin mark-restored --require-host-tokens` instead, even if it already has a restore marker. Run it
+with the binary of the version that will open the copy, because it migrates the copy to that
+binary's schema. Start with the destination's current owner token and enforcement marker, and enroll
+new host tokens. The plain command leaves the copied tokens as they were, and an enforced hub
+refuses to start on a marked copy that holds an active host token.
+
+Without that flag, the command sets the marker and changes nothing else in the file.
+It refuses a file that is not a hub database, and a database that a hub has open under that path or
+a link to it; it cannot see a hub that opened the file through a hard link or another mount. It writes the marker into the database
 file itself before it reports success. If another process keeps the copy open in a way that stops
 that, it fails and says so; close that process and run it again. Keep the old console key
 withheld. Agents reattach with eligible proof or use the
