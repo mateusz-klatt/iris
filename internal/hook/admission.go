@@ -553,6 +553,12 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	}
 
 	if shimChild {
+		// SessionEnd also deletes the exact record, so check its marker before the record.
+		if prior.Generation <= a.endedFloor {
+			a.state.observe(endedProof(endedPath).Error())
+			a.recordLocalVeto()
+			return false, errEndedGeneration
+		}
 		// Registration established hook_seen even if the shim lost its reply.
 		// Preserve a matching child from either writer. Otherwise require the
 		// exact predecessor from the D9 retry to survive the locked recheck.
@@ -565,11 +571,6 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 			a.state.observe(BindingGenerationRefused + " at " + execPath)
 			a.state.failMandatory(errUnusableClassification)
 			return false, errUnusableClassification
-		}
-		if prior.Generation <= a.endedFloor {
-			a.state.observe(endedProof(endedPath).Error())
-			a.recordLocalVeto()
-			return false, errEndedGeneration
 		}
 	} else if recState == sessionproof.FileValid && (rec.Generation > a.admittedGen || (rec.Generation == a.admittedGen && rec.ExecutionID != a.executionID)) {
 		a.recordLocalVeto()

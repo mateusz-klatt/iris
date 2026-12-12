@@ -99,6 +99,9 @@ func TestLostShimReplyAdmission(t *testing.T) {
 		{"restored below floor", RestoreFloorRefused},
 		{"ended predecessor", EndedGenerationRefused},
 		{"ended child", EndedGenerationRefused},
+		{"ended before the edit", EndedGenerationRefused},
+		{"ended before the lock", EndedGenerationRefused},
+		{"changed before the lock", BindingGenerationRefused},
 		{"damaged exact proof", DamagedGenerationProof},
 		{"optional write failed", SessionEvidenceWriteFailed},
 	} {
@@ -116,6 +119,31 @@ func TestLostShimReplyAdmission(t *testing.T) {
 					if path != m.dir {
 						if raw, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(raw), "{") {
 							return os.ErrPermission
+						}
+					}
+					return restrict(path)
+				}
+			}
+			// A real SessionEnd writes the marker and deletes the exact record.
+			end := func() {
+				if left := m.forgetEvidenceObserved("claude", "s1", 1, time.Time{}, true, nil); left != "" {
+					t.Errorf("session end left %s", left)
+				}
+				wantRecord, wantGen = sessionproof.Record{}, 0
+			}
+			switch tc.name {
+			case "ended before the edit":
+				end()
+			case "ended before the lock", "changed before the lock":
+				// The temporary record is prepared between the retry's recheck and the lock.
+				restrict := m.restrict
+				m.restrict = func(path string) error {
+					if raw, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(raw), "{") && wantRecord == parent {
+						if tc.name == "ended before the lock" {
+							end()
+						} else {
+							wantRecord.ExecutionID = m2cExecID(3)
+							m2cWriteExact(t, m, "claude", "s1", wantRecord)
 						}
 					}
 					return restrict(path)
@@ -176,6 +204,9 @@ func TestLostShimReplyAdmission(t *testing.T) {
 			want := []string{"register:gen=1:retry=0:end=0:opt=true"}
 			if tc.name != "restored below floor" {
 				want = append(want, "register:gen=0:retry=1:end=0:opt=true")
+			}
+			if tc.name == "ended before the edit" {
+				want = []string{"register:gen=0:retry=1:end=1:opt=true"}
 			}
 			if tc.name == "optional write failed" {
 				want = append(want, "touch_files:id="+m2cExecID(2)+":gen=2")
