@@ -1388,8 +1388,10 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		m1c.Remember("claude", "s1", 2)
 		h1c := m2cCombinedHub{&m2cHub{
 			combinedFn: func(context.Context, hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
+				// This runs off the test's goroutine, so a failed write is the hook's error; the
+				// check of the file below reports it.
 				if err := os.WriteFile(m1c.name("claude", "s1"), []byte("bad\n"), 0o600); err != nil {
-					t.Fatal(err)
+					return hubclient.ShellResponse{}, err
 				}
 				return hubclient.ShellResponse{}, &hubclient.Error{Code: "lost", Details: json.RawMessage(`{"highest_generation":1}`)}
 			},

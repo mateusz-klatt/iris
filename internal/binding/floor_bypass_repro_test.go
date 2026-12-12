@@ -27,6 +27,13 @@ import (
 // only when the process has zero retained hook history, and is refused by Choice A once hooks for
 // that process have reached the hub.
 
+// frozenSessions keeps these tests off the wall clock: they are about which evidence a hook
+// leaves and a resolver reads, and a slow disk can spend the 50 ms evidence budget on its own.
+func frozenSessions(token string) *hook.Sessions {
+	frozen := time.Now()
+	return hook.NewTestSessions(token, func() time.Time { return frozen }, func(time.Duration) <-chan time.Time { return nil })
+}
+
 func TestFloorBypassAfterSessionEndBlocksRung2AndWatch(t *testing.T) {
 	for _, tc := range []struct {
 		mode   string
@@ -63,6 +70,7 @@ func TestFloorBypassAfterSessionEndBlocksRung2AndWatch(t *testing.T) {
 					Hub: client, Getenv: getenv, Host: func() string { return "floor-host" },
 					Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 					Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
+					Deadline: time.Hour, Memory: frozenSessions(token).HookMemory(),
 				}).Run()
 				if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 					t.Fatalf("%s failures: %v %v\nstdout %s\nstderr %s", event, fails, err, out.Stdout, out.Stderr)
@@ -88,7 +96,7 @@ func TestFloorBypassAfterSessionEndBlocksRung2AndWatch(t *testing.T) {
 			}
 			endedID := rows[0].id
 
-			sessions := hook.NewTestSessions(token, nil, func(time.Duration) <-chan time.Time { return nil })
+			sessions := frozenSessions(token)
 			var recalls []string
 			r := &Resolver{
 				Hub: client, Client: "claude", Host: "floor-host", CWD: cwd, Grace: 0,
@@ -137,7 +145,7 @@ func TestFloorBypassUnhookedRung3RegistersSyntheticSession(t *testing.T) {
 	}
 	const pid, start = 42, 100
 	anc := proc.Ancestor{PID: pid, StartMS: start, Name: "cursor-agent"}
-	sessions := hook.NewSessions(token)
+	sessions := frozenSessions(token)
 	var recalls []string
 	r := rung3Resolver(t, h, cwd, anc, func(clientName, session string) (int, int, error) {
 		generation, ended, err := sessions.RecallBindingGeneration(clientName, session)
@@ -170,7 +178,7 @@ func TestFloorBypassRung3BindsTheLiveHookSession(t *testing.T) {
 	if len(hookRows) != 1 || hookRows[0].state != "active" || hookRows[0].generation != 1 || hookRows[0].hookSeen == 0 {
 		t.Fatalf("hook session did not register: %+v", hookRows)
 	}
-	sessions := hook.NewSessions(token)
+	sessions := frozenSessions(token)
 	r := rung3Resolver(t, h, cwd, anc, sessions.RecallBindingGeneration)
 	before := len(h.sessions())
 	b, err := r.Resolve(ctx, "")
@@ -195,7 +203,7 @@ func TestFloorBypassRung3AfterEndDoesNotAdvanceTheHookSession(t *testing.T) {
 		t.Fatalf("setup proof %q marker %q rows %+v", proof, marker, rows)
 	}
 	endedID := rows[0].id
-	sessions := hook.NewSessions(token)
+	sessions := frozenSessions(token)
 	var recalls []string
 	r := rung3Resolver(t, h, cwd, anc, func(clientName, session string) (int, int, error) {
 		generation, ended, err := sessions.RecallBindingGeneration(clientName, session)
@@ -266,7 +274,7 @@ func TestChoiceAFreshClaudeRung2AfterEndedAndContinueAliasEndToEnd(t *testing.T)
 
 		// A fresh native Claude Rung-2 session S2 in the same ancestor process has distinct
 		// native session_id "S2" and single_session=false; Choice A must allow D6 bootstrap at G=1.
-		sessions := hook.NewSessions(token)
+		sessions := frozenSessions(token)
 		r2 := &Resolver{
 			Hub: client, Client: "claude", Host: "host", CWD: cwd, Grace: 0,
 			Getenv: func(key string) string {
@@ -319,7 +327,7 @@ func TestChoiceAFreshClaudeRung2AfterEndedAndContinueAliasEndToEnd(t *testing.T)
 
 			// Under --continue, MCP starts with an alias CLAUDE_CODE_SESSION_ID != "S-continued".
 			// Resolver falls through Rung 2 to Rung 3 and binds "S-continued" with HookSeen=true.
-			sessions := hook.NewSessions(token)
+			sessions := frozenSessions(token)
 			r := &Resolver{
 				Hub: client, Client: "claude", Host: "host", CWD: cwd, Grace: 0,
 				Getenv: func(key string) string {
@@ -342,6 +350,7 @@ func TestChoiceAFreshClaudeRung2AfterEndedAndContinueAliasEndToEnd(t *testing.T)
 					Hub: client, Getenv: getenvHook, Host: func() string { return "host" },
 					Ancestor: func() (proc.Ancestor, error) { return anc, nil },
 					Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
+					Deadline: time.Hour, Memory: frozenSessions(token).HookMemory(),
 				}).Run()
 				if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 					t.Fatalf("SessionEnd failures: %v %v\nstdout %s\nstderr %s", fails, err, out.Stdout, out.Stderr)
@@ -412,6 +421,7 @@ func TestFreshContinueAliasAfterTerminalHookIsRefused(t *testing.T) {
 					Hub: client, Getenv: getenvHook, Host: func() string { return "host" },
 					Ancestor: func() (proc.Ancestor, error) { return anc, nil },
 					Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
+					Deadline: time.Hour, Memory: frozenSessions(token).HookMemory(),
 				}).Run()
 				if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 					t.Fatalf("%s failures: %v %v\nstdout %s\nstderr %s", event, fails, err, out.Stdout, out.Stderr)
@@ -427,7 +437,7 @@ func TestFreshContinueAliasAfterTerminalHookIsRefused(t *testing.T) {
 				}
 			}
 
-			sessions := hook.NewSessions(token)
+			sessions := frozenSessions(token)
 			r := &Resolver{
 				Hub: client, Client: "claude", Host: "host", CWD: cwd, Grace: 0,
 				Getenv: func(key string) string {
@@ -499,7 +509,7 @@ func TestFloorBypassRetainedProofBlocksALostSession(t *testing.T) {
 	// until lease_renewed_tick_ms + lease + 60s, so the loss is the same 16 minute jump
 	// the reattach tests use.
 	h.clock.Advance(16 * time.Minute)
-	sessions := hook.NewSessions(token)
+	sessions := frozenSessions(token)
 	r := &Resolver{
 		Hub: client, Client: "claude", Host: "floor-host", CWD: cwd, Grace: 0,
 		Getenv: getenv, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },

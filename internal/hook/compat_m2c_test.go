@@ -244,9 +244,9 @@ func TestCompatM2c_ON_AdmitsV0115AndStage1aWithoutExactProof(t *testing.T) {
 				Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 					return map[string]string{}, nil
 				},
-				shellTimeout: noShellWallTimeout,
-				after:        never,
-				logAfter:     never,
+				ShellDeadline: 2 * time.Second,
+				after:         never,
+				logAfter:      never,
 			}.Run()
 			assertAllow(t, ClientClaude, outShell)
 
@@ -283,9 +283,9 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
-			shellTimeout: noShellWallTimeout,
-			after:        never,
-			logAfter:     never,
+			ShellDeadline: 2 * time.Second,
+			after:         never,
+			logAfter:      never,
 		}.Run()
 		assertAllow(t, ClientClaude, out)
 		if got := m.Recall("claude", "s-comb"); got != 0 {
@@ -328,9 +328,9 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 				return map[string]string{}, nil
 			},
-			shellTimeout: noShellWallTimeout,
-			after:        never,
-			logAfter:     never,
+			ShellDeadline: 2 * time.Second,
+			after:         never,
+			logAfter:      never,
 		}.Run()
 		assertAllow(t, ClientClaude, outShell)
 

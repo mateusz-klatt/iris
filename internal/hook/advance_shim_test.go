@@ -1045,3 +1045,19 @@ func TestDecideShimAdvanceRejectsUnusableEvidence(t *testing.T) {
 		t.Fatal("cleanup would delete a generation inside the end marker")
 	}
 }
+
+// A hook that runs on HookMemory leaves its proof where the Sessions reads it, and measures the
+// evidence budget on the Sessions' clock: one that has already run out leaves no proof.
+func TestHookMemorySharesTheSessionsDirectoryAndClock(t *testing.T) {
+	now := time.Now()
+	s := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { return now }, nil)
+	s.HookMemory().Remember("claude", "s", 3)
+	if generation, ended, err := s.RecallBindingGeneration("claude", "s"); err != nil || generation != 3 || ended != 0 {
+		t.Fatalf("recalled G%d ended=%d err=%v, want G3", generation, ended, err)
+	}
+	step := NewTestSessions(filepath.Join(t.TempDir(), "hub.token"), func() time.Time { now = now.Add(time.Second); return now }, nil)
+	memory := step.HookMemory().(fileMemory)
+	if _, err := memory.lockAcquire(memory.fullHold(time.Time{})); err == nil {
+		t.Fatal("the lock was taken after its budget ran out")
+	}
+}

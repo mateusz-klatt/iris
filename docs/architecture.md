@@ -151,8 +151,8 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
    up to 50 ms after the 1.5 s deadline. The recorder writes only beside an existing configuration
    directory and never creates it; `iris integrate`, `iris setup`, `iris serve` and token placement
-   create that directory in the foreground, so a hook failure goes unlogged only if the
-   configuration directory does not exist (for example, if it was removed or hooks were configured
+   create that directory in the foreground, so a hook failure goes unlogged when that
+   directory does not exist (for example, if it was removed or hooks were configured
    without running `iris integrate`). When `IRIS_TOKEN_FILE` is unset and `client.json` is
    unreadable or stalls past the lookup budget (2 s for `iris integrate`, which a person waits
    for, and 15 ms for the recorder), `iris integrate` creates only the default
