@@ -274,44 +274,70 @@ func TestARespelledRetryIsNeverWeakerThanTheOldRefusal(t *testing.T) {
 	}
 }
 
-// An old refusal answers only a request that may be its retry: one that names every refused path
-// in the same repository. Anything else that reuses a positional key stays a collision.
-func TestAnOldRefusalAnswersOnlyARequestThatMayBeItsRetry(t *testing.T) {
+// An old refusal answers a request with another hash only while the claim that refused it is held
+// and still conflicts with a path that both name. Anything else that reuses a positional key stays
+// a collision.
+func TestAnOldRefusalStandsOnlyWhileItsClaimConflicts(t *testing.T) {
 	s, _, _ := testStore(t)
-	holder, before := register(t, s, "holder", "/src/snapper2", superRemote, "snapper-root")
+	holder, repo := register(t, s, "holder", "/src/snapper2", superRemote, "snapper-root")
 	editor, _ := register(t, s, "editor", "/src/snapper", superRemote, "snapper-root")
 	_, other := register(t, s, "fe", "/src/snapper/frontend", frontendRemote, "frontend-root")
-	call(t, s, "claim", claimRequest(holder, "hold", "src", "prefix"))
-	group := func(paths ...string) ClaimGroup {
-		return ClaimGroup{Worktree: "/alias/snapper", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: paths}
+	group := func(root string, paths ...string) ClaimGroup {
+		return ClaimGroup{Worktree: root, RemoteURL: superRemote, RootCommit: "snapper-root", Paths: paths}
 	}
-	refused := ClaimGroup{Worktree: "/src/snapper", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"src/a.ts", "src/b.ts"}}
-	if old := storeAsV0113(t, s, filesTouch(editor, "edit", refused)); old["action"] != "deny" {
-		t.Fatalf("stored refusal: %v", old)
+	refuse := func(key string) {
+		t.Helper()
+		call(t, s, "claim", claimRequest(holder, "hold-"+key, "src", "prefix"))
+		if old := storeAsV0113(t, s, filesTouch(editor, key, group("/src/snapper", "src/a.ts"))); old["action"] != "deny" {
+			t.Fatalf("stored refusal: %v", old)
+		}
 	}
+	refuse("edit")
 	for name, g := range map[string]ClaimGroup{
-		"another path":            group("src/c.ts"),
-		"only one of the paths":   group("src/a.ts"),
-		"a path outside":          group("../src/a.ts", "src/b.ts"),
-		"the same paths of other": submodule("src/a.ts", "src/b.ts"),
+		"another path":               group("/alias/snapper", "src/c.ts"),
+		"a path outside":             group("/alias/snapper", "../src/a.ts"),
+		"the same path of a sibling": submodule("src/a.ts"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			expectError(t, s, "touch_files", filesTouch(editor, "edit", g), "key_reused")
 		})
 	}
-	retry := func() {
+	stands := func() {
 		t.Helper()
-		if got := call(t, s, "touch_files", filesTouch(editor, "edit", group("src/b.ts", "SRC/a.ts"))); got["action"] != "deny" {
-			t.Fatalf("respelled retry: %v", got)
+		if got := call(t, s, "touch_files", filesTouch(editor, "edit", group("/alias/snapper", "src/b.ts", "SRC/a.ts"))); got["action"] != "deny" {
+			t.Fatalf("the refusing claim is still held: %v", got)
 		}
 	}
-	if err := s.SetRepositoryPolicy(t.Context(), before, "folded", "deny"); err != nil {
+	if err := s.SetRepositoryPolicy(t.Context(), repo, "folded", "deny"); err != nil {
 		t.Fatal(err)
 	}
-	retry()
+	stands()
 	// The refusal still names the repository that a merge has since removed.
-	call(t, s, "merge", mergeRequest(before, other, false))
-	retry()
+	call(t, s, "merge", mergeRequest(repo, other, false))
+	stands()
+
+	call(t, s, "release", releaseAll(holder))
+	expectError(t, s, "touch_files", filesTouch(editor, "edit", group("/alias/snapper", "src/a.ts", "src/b.ts")), "key_reused")
+}
+
+// A held claim that no longer conflicts does not keep an old refusal standing: under worktree scope
+// automatic claims of different checkouts are exempt from each other.
+func TestAnOldRefusalEndsWhenClaimScopeExemptsItsClaim(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, initial := scopeSession(t, s, "", "holder", "/repo/wt1", "dev:1", "main")
+	editor, _ := scopeSession(t, s, "", "editor", "/repo/wt2", "dev:2", "side")
+	call(t, s, "touch", touchRequest(holder, "hold", "a.go"))
+	group := wtGroup("/repo/wt2", "dev:2", "side", "a.go")
+	group.CommonDir = "/repo/.git"
+	if old := storeAsV0113(t, s, filesTouch(editor, "edit", group)); old["action"] != "deny" {
+		t.Fatalf("stored refusal: %v", old)
+	}
+	group.Worktree, group.CommonDir = "/alias/wt2", "/alias/.git"
+	if got := call(t, s, "touch_files", filesTouch(editor, "edit", group)); got["action"] != "deny" {
+		t.Fatalf("the claim still conflicts under repository scope: %v", got)
+	}
+	setScope(t, s, initial["repository_id"].(string), "worktree")
+	expectError(t, s, "touch_files", filesTouch(editor, "edit", group), "key_reused")
 }
 
 // A refusal for grants that overlap inside one request names no held claim. It is a current answer,
