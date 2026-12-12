@@ -58,6 +58,38 @@ func TestTokenListShowsEachState(t *testing.T) {
 	}
 }
 
+func TestTokenListShowsHostInventoryWithoutTerminalControls(t *testing.T) {
+	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"host_token_mode":"compatibility","legacy_owner_last_machine_use_ms":1001,"tokens":[
+			{"name":"bound","host_id":"Desk-Ż\t\n\u001b[2J\u202e","last_used_ms":2001},
+			{"name":"legacy","revoked_ms":4000,"host_id":null,"last_used_ms":null,"last_machine_use_ms":3001}
+		]}`)
+	})
+	var out bytes.Buffer
+	if err := tokenCommand(t.Context(), client, []string{"list"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "host_token_mode\t\"compatibility\"\nlegacy_owner_last_machine_use\t1970-01-01T00:00:01.001Z\n" +
+		"bound\tactive\thost_id=\"Desk-\\u017b\\t\\n\\x1b[2J\\u202e\"\tlast_used=1970-01-01T00:00:02.001Z\n" +
+		"legacy\trevoked\thost_id=unbound\tlast_used=never\tlast_machine_use=1970-01-01T00:00:03.001Z\n"
+	if out.String() != want {
+		t.Fatalf("inventory = %q, want %q", out.String(), want)
+	}
+}
+
+func TestTokenListWithOldHubLastUseAndNoMode(t *testing.T) {
+	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"tokens":[{"name":"legacy","last_used_ms":0}]}`)
+	})
+	var out bytes.Buffer
+	if err := tokenCommand(t.Context(), client, []string{"list"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "legacy\tactive\tlast_used=1970-01-01T00:00:00Z\n"; out.String() != want {
+		t.Fatalf("inventory = %q, want %q", out.String(), want)
+	}
+}
+
 func TestTokenRevokeEscapesTheHost(t *testing.T) {
 	var path string
 	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {

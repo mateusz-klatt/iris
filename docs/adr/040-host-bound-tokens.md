@@ -5,6 +5,7 @@ Existing deployments keep legacy access until the owner switches it off. Newly b
 
 The [#442 implementation design](../host-bound-token-enforcement.md) specifies the route checks,
 compatibility observations, rollout gates and recorded owner decisions.
+The [host-token cutover runbook](../host-token-cutover.md) gives the owner procedure.
 
 ## In short
 
@@ -254,6 +255,10 @@ edit denial. A normal same-host conflict or proof refusal keeps its own behavior
    Old hubs return an unsupported-route error before issuance. On the upgraded
    hub, the old mint route gives an explicit upgrade instruction because its
    single argument was a label. Keep existing list and revoke requests working.
+
+   **As built, 2026-12-12.** Only an enforced hub does that. The old owner-only `POST /v1/tokens` route still
+   issues an unbound token in compatibility mode. In enforced mode it returns
+   `400 bad_request` with `A host ID is required. Use iris token add --host-id ID NAME.`
 3. On each client installation, place its new token in the existing user-only
    token file by atomic replacement. Keep the pinned path for wake and move any
    shared owner file first as described under [Local hub setup](#local-hub-setup).
