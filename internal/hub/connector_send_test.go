@@ -196,6 +196,15 @@ func TestConnectorProtocolErrorsAreNotQuoted(t *testing.T) {
 			t.Fatal(test.request, w.Code, w.Body.String())
 		}
 	}
+	// An unsupported version keeps the SDK's answer: a client picks another one from its data.
+	header.Set("Mcp-Protocol-Version", "2099-01-01")
+	header.Set("Mcp-Method", "tools/list")
+	w := connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}}`, header)
+	failure, _ := connectorJSON(t, w)["error"].(map[string]any)
+	data, _ := failure["data"].(map[string]any)
+	if supported, _ := data["supported"].([]any); w.Code != 400 || failure["code"] != float64(-32022) || len(supported) == 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
 }
 
 func TestConnectorDenialIgnoresTheSendTick(t *testing.T) {
