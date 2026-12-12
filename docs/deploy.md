@@ -475,8 +475,9 @@ In either target's container, run it as
 `docker exec iris /iris admin backup /data/iris.db /data/<name>.db` and copy the file out.
 The copy keeps SQLite's temporary storage in memory. It reads the database read-only,
 in one read transaction (SQLite's
-`VACUUM INTO`), so the copy is one moment of the live database with its WAL applied. It writes an
-owner-only `<name>.partial` beside the destination, sets the restore marker in it (below), runs
+`VACUUM INTO`), so the copy is one moment of the live database with its WAL applied. Before SQLite
+fills `<name>.partial` beside the destination, Iris gives the empty file mode `0600` on Unix or a
+protected owner-only ACL on Windows. It sets the restore marker in the copy (below), runs
 SQLite's integrity check on it, and only then links it into place. It refuses a destination or
 `.partial` file that exists, the live database among them, and never replaces a file that appears
 meanwhile. A failed backup leaves nothing behind. It prints the schema version, the counts of

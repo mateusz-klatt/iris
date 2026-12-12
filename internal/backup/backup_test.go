@@ -79,6 +79,29 @@ func TestABackupOfARunningHub(t *testing.T) {
 	}
 }
 
+func TestBackupRemovesTheEmptyCopyIfProtectionFails(t *testing.T) {
+	src := live(t)
+	dest := filepath.Join(t.TempDir(), "backup.db")
+	failed := errors.New("cannot protect the copy")
+	real := protectCopy
+	t.Cleanup(func() { protectCopy = real })
+	protectCopy = func(path string) error {
+		if info, err := os.Stat(path); err != nil || info.Size() != 0 || path != dest+".partial" {
+			t.Fatalf("expected an empty partial backup, got %q with info %v: %v", path, info, err)
+		}
+		return failed
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), src, dest, &out); !errors.Is(err, failed) {
+		t.Errorf("expected the protection failure, got %v", err)
+	}
+	for _, path := range []string{dest, dest + ".partial"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind: %v", path, err)
+		}
+	}
+}
+
 // A backup never writes over a file, the live database included, nor over a partial copy left
 // by a backup that was stopped, and it needs a database that is a regular file.
 func TestABackupRefuses(t *testing.T) {

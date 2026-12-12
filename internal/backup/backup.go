@@ -13,10 +13,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 	"github.com/mateusz-klatt/iris/internal/store"
 	_ "modernc.org/sqlite"
 )
+
+// protectCopy applies the Windows DACL. Tests can simulate a permission failure.
+var protectCopy = config.OwnerOnly
 
 // Run copies the database at source to dest. It reads the source in one read transaction, as
 // SQLite's VACUUM INTO does, so the copy is a single moment of the live database with its WAL
@@ -46,6 +50,10 @@ func Run(ctx context.Context, source, dest string, out io.Writer) error {
 		return err
 	}
 	_ = f.Close()
+	if err := protectCopy(partial); err != nil {
+		_ = os.Remove(partial)
+		return fmt.Errorf("protect the partial backup: %w", err)
+	}
 	db, _ := sql.Open("sqlite", readOnly(source)) // the driver only records the name; Exec reports errors
 	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
