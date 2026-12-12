@@ -66,7 +66,7 @@ func dispatch(args []string) int {
 		if errors.As(err, &status) {
 			return int(status)
 		}
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, hubclient.Sanitize(err.Error()))
 		return 1
 	}
 	return 0

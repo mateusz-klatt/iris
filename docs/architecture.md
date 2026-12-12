@@ -46,10 +46,12 @@ before sending a request.
 
 What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
 the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
-doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+doctor, restore-check and the watch and wake stream handshakes, refuses a redirect (a 301,
+302, 303, 307 or 308 with a non-empty `Location`, the answers net/http would follow) in the
 transport, before the client interprets `Location` as a URL, and reports a fixed redirect
-error. An error status is shown as its number and Go's own phrase for it, never the received
-reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
+error. Any other 3xx is an ordinary answer, and Go neither follows nor quotes its `Location`. An error status whose body is not Iris's JSON error envelope is shown as its number
+and Go's own phrase for it, never the received reason phrase. An envelope's code and message
+are shown instead, and an MCP tool error adds its details, all redacted as below. A request with no usable answer (a failed or timed-out connection, a status,
 header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
 fixed text, because the HTTP client's own error quotes the request URL and the malformed
 line, and a `Location` in that line can carry credentials. net/http also logs, quoted, bytes a peer sends when no request
@@ -59,9 +61,16 @@ that log line with fixed text. The filter matches Go's wording of the message, s
 release that rewords it would pass it through.
 
 The guarantee does not cover free-form text inside a response body: a hub error message, or
-a status field that healthcheck prints. Some client diagnostics pass that text through a
-best-effort filter for URLs with credentials; MCP tool results do not. Closing that gap is
-tracked in #616. Iris does not control records kept by a proxy, the hub, or the operating
+a status field that healthcheck prints. That text leaves the client through one redaction step:
+the CLI's error line, status in text and JSON, healthcheck, doctor including a live run's
+client output, setup, the hook's unknown-tool line and MCP tool errors. It hides an
+opaque URL that carries `@` (`https:user:pass@host`) wherever it starts in a token, from its
+scheme to the token's end. That pass does not parse, so text such as `key:value@thing` is
+hidden too. It then removes the userinfo of every authority after `//`, wherever the URL starts
+in the text. That pass does not parse either: any `//` counts, so a path with `//` in it may
+lose a part that only looks like userinfo. Structured values, such as a hub's error details or a
+status document, are redacted string by string. Credentials in any other form are not
+recognised. Iris does not control records kept by a proxy, the hub, or the operating
 system, or what Go itself writes outside these paths.
 
 On Windows, `iris service status` probes the saved listen address for readiness only when it

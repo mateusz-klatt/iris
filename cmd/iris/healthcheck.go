@@ -84,7 +84,7 @@ func runHealthcheckIO(ctx context.Context, args []string, timeout time.Duration,
 		return 1
 	}
 	if doc.Status != "ok" {
-		_, _ = fmt.Fprintf(stderr, "iris healthcheck: status=%q\n", doc.Status)
+		_, _ = fmt.Fprintf(stderr, "iris healthcheck: status=%q\n", hubclient.Sanitize(doc.Status))
 		return 1
 	}
 	return 0

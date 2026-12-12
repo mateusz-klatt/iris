@@ -811,8 +811,12 @@ over those environment variables and `client.json` (`Source` is `flag (--hub-url
 with credentials is refused before it is stored or requested. Iris never prints the
 configured hub URL's credentials. The refusal names the problem and at most the host.
 Iris does not follow a redirect, and never quotes a redirect target. Error text supplied by
-a hub or a proxy is passed through a best-effort filter for URLs with credentials. That
-filter is not a guarantee, and MCP tool errors are not filtered. What these clients cannot
+a hub or a proxy, in the CLI's error line, status, healthcheck, doctor and MCP tool errors
+alike, loses the userinfo of every authority after `//`, and an opaque URL that carries `@`
+(`https:user:pass@host`) is hidden wherever it starts in a token. Credentials in
+any other form are not recognised. Only a 301, 302, 303, 307 or
+308 with a non-empty `Location` counts as a redirect; any other 3xx is an ordinary answer,
+reported like any other. What these clients cannot
 do: they do not control what a proxy logs.
 Use them when
 a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and

@@ -1206,7 +1206,7 @@ func describeVersion(version string, err error) string {
 	case err != nil:
 		return "version check failed: " + err.Error()
 	}
-	return "version " + version
+	return "version " + hubclient.Sanitize(version)
 }
 
 // lastHooks asks the hub when each client's hooks on host last reached it: a session a hook

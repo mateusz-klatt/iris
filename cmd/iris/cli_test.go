@@ -783,3 +783,29 @@ func TestIntegrateCreatesResolvedTokenDirectoryWith0700(t *testing.T) {
 		t.Fatal("expected error when configuration directory cannot be resolved")
 	}
 }
+
+// A hub's or a proxy's error text reaches the terminal only through the redaction step, so a
+// URL with credentials in it, even behind a field prefix, is shown without them.
+func TestTheErrorLineHidesURLCredentials(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"code":"unavailable","message":"upstream=https://user:s3cret@proxy.example/ refused"}}`))
+	}))
+	t.Cleanup(hub.Close)
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("owner"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IRIS_HUB_URL", hub.URL)
+	t.Setenv("IRIS_TOKEN_FILE", token)
+	_, errText := capture(t, func() {
+		if code := dispatch([]string{"connector", "client", "list"}); code != 1 {
+			t.Errorf("code %d", code)
+		}
+	})
+	if strings.Contains(errText, "s3cret") || !strings.Contains(errText, "upstream=https://proxy.example/") {
+		t.Fatal(errText)
+	}
+}

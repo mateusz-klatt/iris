@@ -298,7 +298,7 @@ func rawHub(t *testing.T, response string) string {
 
 func TestStopRedirectsIgnoresABodylessRedirect(t *testing.T) {
 	rt := stopRedirects{base: roundTrip(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusFound}, nil
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"/elsewhere"}}}, nil
 	})}
 	res, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
 	if res != nil || !errors.Is(err, ErrRedirect) {
@@ -329,5 +329,42 @@ func TestNoRedirectsLeavesTheCallersClientAlone(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusFound || redirects != 1 {
 		t.Fatal("the original client did not apply its redirect policy")
+	}
+}
+
+// Only a status net/http would follow, with a Location, is a redirect. Any other 3xx is an
+// answer, and the diagnostic keeps its status.
+func TestOnlyAFollowableAnswerIsARedirect(t *testing.T) {
+	for _, tc := range []struct {
+		code     int
+		location string
+		redirect bool
+	}{
+		{http.StatusNotModified, "", false},
+		{http.StatusFound, "", false},
+		{http.StatusFound, " ", true},
+		{http.StatusMultipleChoices, "/elsewhere", false},
+		{http.StatusUseProxy, "/elsewhere", false},
+		{http.StatusMovedPermanently, "/elsewhere", true},
+		{http.StatusSeeOther, "/elsewhere", true},
+		{http.StatusTemporaryRedirect, "/elsewhere", true},
+		{http.StatusPermanentRedirect, "/elsewhere", true},
+	} {
+		header := http.Header{"Location": {tc.location}}
+		rt := stopRedirects{base: roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.code, Header: header, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})}
+		res, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
+		if got := errors.Is(err, ErrRedirect); got != tc.redirect || (res != nil) == tc.redirect {
+			t.Errorf("%d with Location %q: res %v err %v", tc.code, tc.location, res, err)
+		}
+	}
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(hub.Close)
+	err := (&Client{Config: staticConfig{url: hub.URL, token: "t"}}).Do(context.Background(), "GET", "/v1/status", nil, nil)
+	if err == nil || errors.Is(err, ErrRedirect) || !strings.Contains(err.Error(), "304 Not Modified") {
+		t.Fatal(err)
 	}
 }

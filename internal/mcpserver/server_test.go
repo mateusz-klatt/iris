@@ -382,6 +382,30 @@ func TestToolErrorHidesNothingButWrapsPlainErrors(t *testing.T) {
 	}
 }
 
+// A tool error leaves through the same redaction step as the CLI's, in its text and in its
+// structured copy.
+func TestToolErrorHidesURLCredentials(t *testing.T) {
+	// An "&" in userinfo, which JSON would escape, is redacted as well, and the other details
+	// keep their values.
+	source := &hubclient.Error{Code: "unavailable", Message: "upstream=https://user:s3cret@proxy.example/ refused",
+		Details: map[string]any{"via": "https://us&er:s3cret@proxy.example/", "key": "k-1", "size": 9007199254740993}}
+	res := toolError(source, false)
+	text := res.Content[0].(*mcp.TextContent).Text
+	e := res.StructuredContent.(map[string]any)["error"].(*hubclient.Error)
+	if strings.Contains(text, "s3cret") || e.Message != "upstream=https://proxy.example/ refused" || e.Details.(map[string]any)["via"] != "https://proxy.example/" ||
+		e.Details.(map[string]any)["key"] != "k-1" || e.Details.(map[string]any)["size"] != 9007199254740993 {
+		t.Fatal(text, e)
+	}
+	if source.Message != "upstream=https://user:s3cret@proxy.example/ refused" {
+		t.Fatal("redaction changed the caller's error")
+	}
+	// Details from a hub arrive as raw JSON, and are redacted all the same.
+	fromHub := toolError(&hubclient.Error{Code: "unavailable", Message: "m", Details: json.RawMessage(`{"via":"https://us\u0026er:s3cret@proxy.example/"}`)}, false)
+	if text := fromHub.Content[0].(*mcp.TextContent).Text; text != `{"error":{"code":"unavailable","message":"m","details":{"via":"https://proxy.example/"}}}` {
+		t.Fatal(text)
+	}
+}
+
 // Only handled may go without an attempt; a plain ack without one is told what is missing.
 func TestAPlainAckWithoutAnAttemptIsRefused(t *testing.T) {
 	f := &fakeHub{}
