@@ -48,6 +48,8 @@ func decodeCommon(client Client, eventName string, payload []byte) (Event, error
 		NamespaceVerified: p.SessionID != "" && (p.SessionIDCamel == "" || p.SessionIDCamel == p.SessionID),
 		CWD:               p.CWD,
 		ToolCallID:        first(p.ToolUseID, p.ToolUseCamel, p.ToolCallID),
+		CallIDVerified: p.ToolUseID != "" && (p.ToolUseCamel == "" || p.ToolUseCamel == p.ToolUseID) &&
+			(p.ToolCallID == "" || p.ToolCallID == p.ToolUseID),
 	}
 	if name := first(p.ToolName, p.ToolNameCamel); name != "" {
 		raw := p.ToolInput

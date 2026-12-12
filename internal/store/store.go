@@ -1093,8 +1093,8 @@ func (t *transaction) cached(e execution, key, route string, request Request) (m
 	if err != nil {
 		return nil, false, err
 	}
-	// key_reused takes the hook's fail-open path and would turn a refusal into an
-	// allow. A v0.1.13 row still matches, and so does a later spelling of a checkout
+	// key_reused denies a Claude Code or Codex edit and takes every other client's
+	// fail-open path, so a genuine retry must not get it. A v0.1.13 row still matches, and so does a later spelling of a checkout
 	// this hub has already established. An unidentified path stays in the hash, so
 	// a cache hit cannot replay one checkout's allow for another.
 	stored := hex.EncodeToString(old)

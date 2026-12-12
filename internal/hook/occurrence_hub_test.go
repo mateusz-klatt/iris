@@ -3,6 +3,7 @@ package hook
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -49,6 +50,8 @@ func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
 		{"claude without an ID", "claude", "PreToolUse", claude(""), "key_reused", ""},
 		{"a numbered ID", "claude", "PreToolUse", claude("call_1"), "key_reused", ""},
 		{"codex with another kind of ID", "codex", "PreToolUse", codex("call_00000000000000000000000000000608"), "lost", ""},
+		{"an ID in another field", "claude", "PreToolUse", strings.Replace(claude(claudeID), "tool_use_id", "tool_call_id", 1), "key_reused", ""},
+		{"two ID fields that disagree", "claude", "PreToolUse", strings.Replace(claude(claudeID), `"tool_use_id"`, `"tool_call_id":"other","tool_use_id"`, 1), "key_reused", ""},
 		{"an unverified conversation", "claude", "PreToolUse", unverified, "lost", ""},
 		{"another client", "cursor", "preToolUse", cursor, "lost", ""},
 	} {
@@ -185,10 +188,43 @@ func TestAGenuineRetryGetsItsStoredAnswer(t *testing.T) {
 			t.Fatalf("a retry of the same edit was denied: %s", out)
 		}
 	}
+	// Nor did any copy get through by failing open.
+	if failures, err := ReadRecentFailures(h.getenv("IRIS_TOKEN_FILE"), 10); err != nil || len(failures) != 0 { // gitleaks:allow (a test token path, not a credential)
+		t.Fatalf("a copy failed open: %+v, %v", failures, err)
+	}
 	// A stored conflict stays a conflict, with its holder named.
 	theirs := writeCall(h.root, "s2", callID(2), "a.go")
 	first, again := h.run("PreToolUse", theirs), h.run("PreToolUse", theirs)
 	if !strings.Contains(first, "is held by") || again != first {
 		t.Fatalf("the retry of a refused edit: %s, first %s", again, first)
+	}
+}
+
+// Without proof of its generation, a session waits out the hub's recovery, and no longer (D9).
+func TestADeniedEditWithoutProofWaitsForTheRecoveryToEnd(t *testing.T) {
+	clock := &hookClock{wall: time.Unix(1800000000, 0)}
+	h, live := newRestoredHook(t, clock)
+	client := betweenRegistrationAndTouch{&hubclient.Client{Config: hubclient.EnvConfig{Getenv: h.getenv}}, func() {
+		_ = live.Close()
+		restarted, err := store.Open(h.livePath, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = restarted.Close() })
+		h.serve(restarted)
+	}}
+	out := string(h.runner("PreToolUse", writeCall(h.root, "s1", callID(1), "a.go"), client).Run().Stdout)
+	if !refused(out) || !strings.Contains(out, claimLost) {
+		t.Fatalf("the interrupted edit: %s", out)
+	}
+	if err := os.Remove(sessionsFor(h.getenv).name("claude", "s1")); err != nil {
+		t.Fatal(err)
+	}
+	if out = h.run("PreToolUse", writeCall(h.root, "s1", callID(2), "a.go")); !refused(out) || !strings.Contains(out, recovering) {
+		t.Fatalf("an edit without proof during the recovery: %s", out)
+	}
+	clock.advance(121 * time.Second)
+	if out = h.run("PreToolUse", writeCall(h.root, "s1", callID(3), "a.go")); refused(out) {
+		t.Fatalf("the edit was still denied after the recovery: %s", out)
 	}
 }

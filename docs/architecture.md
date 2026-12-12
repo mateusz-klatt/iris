@@ -224,18 +224,25 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    across an upgrade.
 8. Claude Code and Codex CLI edits are denied when the hub refuses their claim with `lost` or
    `key_reused` (#464). Both answers say that the path was not claimed. The denial tells the model
-   to make the same edit again, which is enough: the new call has a new ID, and its hook registers
-   the session and asks for a fresh claim. Another session's claim on the path then refuses it as
-   usual.
+   to make the same edit again: the new call has a new ID, and its hook registers the session and
+   asks for a fresh claim. Two refusals can still follow, each with its own text: another session
+   holds the path, or the hub has just restarted and this session has no proof of its generation.
+   The second ends within about two minutes of the restart (D9).
 
-   This is safe only where no two calls in a conversation share an ID. Otherwise a second identical
-   edit would look like a changed retry of the first and be denied for no reason. The
+   This is safe only where no two calls in a conversation share an ID. If two did, a later edit of
+   another file would get `key_reused`, and an identical edit would get the first one's stored
+   answer, or `lost` once that claim had ended. The
    `PreToolUse-*-repeat-*` captures show a new ID for each repeat, from Claude Code 2.1.346
-   (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a UUID). That is what was
-   observed, not a promise by either vendor. So the denial needs all three:
+   (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID). That is what
+   was observed, not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
+   - the ID comes from `tool_use_id`, and no other ID field disagrees;
    - the ID has the captured shape.
+
+   A retry of the same request gets its stored answer. There is one known exception: if the
+   checkout's remote changes on the hub between the two copies of a request, the second copy no
+   longer matches the first and gets `key_reused`. That one edit is denied, and the next try works.
 
    An ID of another shape, every other client and every other failure keep the fail-open answer,
    recorded as in rule 6. Copilot and Antigravity send no call ID of their own that would do, Kimi's
