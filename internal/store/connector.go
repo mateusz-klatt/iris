@@ -224,19 +224,30 @@ func validRedirectURI(raw string) bool {
 		!query.Has("error") && !query.Has("error_description") && !query.Has("error_uri")
 }
 
-// browserAuthority refuses a host or port that net/url accepts and the URL parser in browsers does
-// not: after approval such a callback could not be opened. A host whose last label is a number is
+// browserBlockedPorts are the bad ports of the Fetch Standard. A browser parses a URL with one and
+// then refuses to open it. https://fetch.spec.whatwg.org/#port-blocking
+var browserBlockedPorts = []uint64{
+	0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103,
+	104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514,
+	515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723,
+	2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+}
+
+// browserAuthority refuses a host or port that net/url accepts and browsers do not open: after
+// approval such a callback could not take the answer. A host whose last label is a number is
 // an IPv4 address to a browser, and only the dotted form with four decimal numbers is accepted. The
 // rules for internationalized names are left to the browser, whose consent page turns Approve off
 // when it cannot parse the callback.
 func browserAuthority(u *url.URL) bool {
 	if port := u.Port(); port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || slices.Contains(browserBlockedPorts, n) {
 			return false
 		}
 	}
 	host := u.Hostname()
 	if strings.HasPrefix(u.Host, "[") {
+		// net/url has already refused an IPv4 address in brackets.
 		addr, err := netip.ParseAddr(host)
 		return err == nil && addr.Zone() == ""
 	}

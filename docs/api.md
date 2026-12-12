@@ -1604,8 +1604,10 @@ and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes
 UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
 host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
-The port is at most 65535, an IPv6 address has no zone, and a host whose last label is a number is a
-dotted IPv4 address. The hub does not check the rules for internationalized names: the consent page
+The port is at most 65535 and not one that browsers
+[block](https://fetch.spec.whatwg.org/#port-blocking). Only an IPv6 address without a zone is in
+brackets. A host whose last label is a number is an IPv4 address of four decimal numbers: the hub
+also refuses a shorthand such as `127.1`, which browsers would expand. The hub does not check the rules for internationalized names: the consent page
 turns Approve off when the browser cannot parse the callback.
 Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default

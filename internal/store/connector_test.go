@@ -142,13 +142,16 @@ func TestConnectorClientRegistrationValidatesAndHidesTheSecret(t *testing.T) {
 		"https://[::1/cb", "https://user@example.com/cb", "https:///cb", "https://:443/cb", long, "HTTPS://example.com/cb",
 		// Go parses these and browsers do not.
 		"https://\u0441laude.ai:65536/cb", "https://example.com:99999999999999999999/cb", "https://[fe80::1%25en0]/cb", "https://[::1::]/cb",
+		"https://[127.0.0.1]:8443/cb", "https://127.1:8443/cb",
+		// Browsers parse these and refuse to open them.
+		"https://example.com:6000/cb", "https://example.com:06000/cb", "https://example.com:0/cb", "https://example.com:10080/cb",
 		"https://a<b.example/cb", "https://1.2.3.256/cb", "https://example.1/cb", "https://example.0x1f/cb", "https://12345678901/cb"} {
 		if validRedirectURI(uri) {
 			t.Fatalf("accepted redirect URI %q", uri)
 		}
 	}
-	for _, uri := range []string{"https://example.com", "https://example.com:8443/cb?x=1", "https://[::1]/cb",
-		"https://example.com:65535/cb", "https://example.com:/cb", "https://192.0.2.1/cb", "https://192.0.2.1./cb", "https://1.example/cb", "https://b\u00fccher.example/cb"} {
+	for _, uri := range []string{"https://example.com", "https://example.com:8443/cb?x=1", "https://[::1]/cb", "https://[::ffff:192.0.2.1]/cb",
+		"https://example.com:6001/cb", "https://example.com:65535/cb", "https://example.com:/cb", "https://192.0.2.1/cb", "https://192.0.2.1./cb", "https://1.example/cb", "https://b\u00fccher.example/cb"} {
 		if !validRedirectURI(uri) {
 			t.Fatalf("refused redirect URI %q", uri)
 		}
@@ -1925,11 +1928,12 @@ PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 // ask a person to approve it.
 func TestConnectorRefusesAStoredRedirectNoBrowserCanOpen(t *testing.T) {
 	f := newConnectorFixture(t)
-	const unusable = "https://example.com:65536/cb"
-	if _, err := f.s.db.Exec("UPDATE ConnectorClient SET redirect_uris=json_array(?)", unusable); err != nil {
-		t.Fatal(err)
+	for _, unusable := range []string{"https://example.com:65536/cb", "https://example.com:6000/cb", "https://[127.0.0.1]:8443/cb", "https://127.1:8443/cb"} {
+		if _, err := f.s.db.Exec("UPDATE ConnectorClient SET redirect_uris=json_array(?)", unusable); err != nil {
+			t.Fatal(err)
+		}
+		consoleError(t, f.s.CheckConnectorRedirect(t.Context(), f.auth.ID, unusable), "invalid_redirect_uri")
 	}
-	consoleError(t, f.s.CheckConnectorRedirect(t.Context(), f.auth.ID, unusable), "invalid_redirect_uri")
 }
 
 // A row the lists cannot read fails the whole call: it is never shown as empty or skipped.
