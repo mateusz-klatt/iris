@@ -236,6 +236,20 @@ func TestTheRestoreCheckRefusesWhatIsNotACleanCopy(t *testing.T) {
 	}
 }
 
+func TestScratchCopyRefusesAFileCreatedAfterListing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first := []byte("first rehearsal")
+	if err := writeScratchCopy(path, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeScratchCopy(path, []byte("second rehearsal")); !errors.Is(err, os.ErrExist) {
+		t.Errorf("the second copy did not refuse the first: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, first) {
+		t.Fatalf("the first copy changed to %q: %v", got, err)
+	}
+}
+
 // A check that fails says FAIL and fails the run, so a bad restore cannot read as a good one.
 func TestAFailedCheckFailsTheRun(t *testing.T) {
 	real := dialWatch

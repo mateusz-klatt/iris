@@ -10,6 +10,46 @@ import (
 	"testing"
 )
 
+func TestScratchDirectoryMustBeListable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can list the scratch directory regardless of mode bits")
+	}
+	src, scratch := backup(t, false), t.TempDir()
+	path := filepath.Join(scratch, "hub.db")
+	first := []byte("existing rehearsal")
+	if err := os.WriteFile(path, first, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(scratch, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(scratch, 0o700) })
+	if _, err := prepare(src, scratch); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("expected a listing permission error, got %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, first) {
+		t.Fatalf("existing scratch copy changed: %v", err)
+	}
+}
+
+func TestScratchDirectoryMustBeCreatable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can create the scratch directory regardless of mode bits")
+	}
+	src, parent := backup(t, false), t.TempDir()
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	scratch := filepath.Join(parent, "scratch")
+	if _, err := prepare(src, scratch); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected a creation permission error, got %v", err)
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("scratch directory was created: %v", err)
+	}
+}
+
 // Under a symlinked working directory, `..` means one directory to the operating system and
 // another to filepath.Abs. The check names the copy by one absolute path, so the copy it writes
 // is the copy it rehearses.

@@ -490,8 +490,9 @@ To test a restore, never use the live volume. Copy a backup out of the archive, 
 iris admin restore-check /path/to/backup-copy.db /path/to/empty-scratch-dir
 ```
 
-It copies the backup into the scratch directory and opens it there, as a restored hub starts, in a
-throwaway hub on a loopback port with a token of its own. It then checks:
+It copies the backup into an empty or new scratch directory. It must be able to list an existing
+directory and refuses to overwrite a `hub.db` another process has created there. It opens the
+copy in a throwaway hub on a loopback port with a token of its own. It then checks:
 
 - that every session active at backup time is recovering, none live;
 - that the restored hub answers status;

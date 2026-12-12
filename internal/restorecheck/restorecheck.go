@@ -233,8 +233,7 @@ func (c *checker) check(ok bool, format string, args ...any) {
 	c.line(mark+" "+format, args...)
 }
 
-// prepare refuses a scratch directory that holds anything, copies the backup into it, and
-// returns the copy's path.
+// prepare copies the backup into an empty or missing scratch directory and returns its path.
 func prepare(backup, scratch string) (string, error) {
 	info, err := os.Stat(backup)
 	if err != nil {
@@ -250,12 +249,16 @@ func prepare(backup, scratch string) (string, error) {
 	}
 	// One absolute path names the copy for every reader and writer below. Under a symlinked
 	// working directory a relative one resolves one way through the operating system and
-	// another through filepath.Abs, which SQLite's URI uses. Abs fails only without a working
-	// directory, and then MkdirAll of the empty path fails too.
+	// another through filepath.Abs, which SQLite's URI uses.
 	scratch, absErr := filepath.Abs(scratch)
-	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
+	entries, err := os.ReadDir(scratch)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("list the scratch directory: %w", err)
+	}
+	if len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
 	}
+	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
 	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return "", err
 	}
@@ -264,7 +267,17 @@ func prepare(backup, scratch string) (string, error) {
 		return "", err
 	}
 	db := filepath.Join(scratch, "hub.db")
-	return db, os.WriteFile(db, raw, 0o600)
+	return db, writeScratchCopy(db, raw)
+}
+
+func writeScratchCopy(path string, raw []byte) error {
+	// Another rehearsal can create hub.db between the directory listing and this open.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(raw)
+	return errors.Join(err, f.Close())
 }
 
 type session struct {
