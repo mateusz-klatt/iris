@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 	"github.com/mateusz-klatt/iris/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -130,15 +130,14 @@ func summarise(path string) (summary, error) {
 
 // readOnly names a database for the driver as an SQLite URI, so that it is opened read-only,
 // waits up to five seconds while the hub holds a lock, and keeps temporary storage in memory, as
-// the hub does since the image has no temporary directory (#171). The path is escaped, so a ? or # in it
-// stays part of the name: file:/home/a/hub.db, or file:C:/a/hub.db on Windows.
-func readOnly(path string) string { return sqliteURI(path, "ro") }
+// the hub does since the image has no temporary directory (#171).
+func readOnly(path string) string { return backupDSN(path, "ro") }
 
 // readWrite names a database as readOnly does, opened for writing. It is used only on the
 // unpublished copy, which no hub has open.
-func readWrite(path string) string { return sqliteURI(path, "rw") }
+func readWrite(path string) string { return backupDSN(path, "rw") }
 
-func sqliteURI(path, mode string) string {
+func backupDSN(path, mode string) string {
 	abs, _ := filepath.Abs(path) // Abs fails only when the working directory is gone
-	return "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	return sqlitefile.URI(abs) + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }

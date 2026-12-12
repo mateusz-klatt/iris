@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 	_ "modernc.org/sqlite"
 	"modernc.org/sqlite/vfs"
 )
@@ -401,7 +401,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openSQLite(driverName, abs, 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
+	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -527,7 +527,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	return s, nil
 }
 func readOnlyDSN(abs string) string {
-	return "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	return sqlitefile.URI(abs) + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }
 
 // temp_store=MEMORY: the hub's image is FROM scratch, with no temporary directory, and a large
@@ -566,14 +566,14 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
 		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
 		if err != nil {
 			return err
 		}
 		defer func() { _ = fsCloser.Close() }()
-		dsn = "file:" + (&url.URL{Path: filepath.Base(abs)}).EscapedPath() + "?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+		dsn = sqlitefile.URI(filepath.Base(abs)) + "?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	}
 	db, err := openSQLite(driverName, dsn, 1)
 	if err != nil {

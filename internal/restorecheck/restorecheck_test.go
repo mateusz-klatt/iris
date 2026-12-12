@@ -95,6 +95,22 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 	}
 }
 
+func TestRestoreCheckOpensTheNamedScratchCopy(t *testing.T) {
+	name := "scratch # %20"
+	if runtime.GOOS != "windows" {
+		name += "?restored"
+	}
+	src := backup(t, true)
+	markBackup(t, src)
+	var out bytes.Buffer
+	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), name), Options{}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	if !strings.Contains(out.String(), "runs on a new stream") {
+		t.Fatal(out.String())
+	}
+}
+
 func TestTheRestoreCheckRequiresATypedConflictWithTheExpectedFloor(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

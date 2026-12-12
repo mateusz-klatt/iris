@@ -7,11 +7,40 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestMarkRestoredAndServeOpenOnlyTheNamedDatabase(t *testing.T) {
+	for _, suffix := range []string{"?restored", " # %20 restored"} {
+		t.Run(suffix, func(t *testing.T) {
+			if suffix == "?restored" && runtime.GOOS == "windows" {
+				t.Skip("Windows filenames cannot contain a question mark")
+			}
+			plain := filepath.Join(t.TempDir(), "iris.db")
+			original, _, _ := streamOf(t, plain)
+			before := readFileState(t, plain)
+			named := plain + suffix
+			copyFile(t, plain, named)
+			if err := MarkRestoredWithHostTokens(context.Background(), named, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFileState(t, plain); got != before {
+				t.Fatalf("mark-restored changed iris.db: before %+v, after %+v", before, got)
+			}
+			rotated, restored, left := streamOf(t, named)
+			if !restored || rotated == original || left != 0 {
+				t.Fatalf("named database started with stream %q (was %q), restored %v, %d markers left", rotated, original, restored, left)
+			}
+			if got := readFileState(t, plain); got != before {
+				t.Fatalf("starting the named database changed iris.db: before %+v, after %+v", before, got)
+			}
+		})
+	}
+}
 
 // `iris admin mark-restored` (ADR 006): the restore marker set offline in a copy that `iris admin
 // backup` did not make, so that its next start runs on a new stream.

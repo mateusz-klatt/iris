@@ -877,6 +877,8 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
+The hub, backup and restore commands escape database paths in SQLite file URIs so filename
+characters such as `?` and `#` stay part of the path.
 
 The hub logs one diagnostic after each committed generation replacement, naming the prior
 Execution and generation, the replacement, the registration operation and source, and whether
