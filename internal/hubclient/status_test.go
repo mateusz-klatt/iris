@@ -145,6 +145,8 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"...https:u:s3cret@host":                               "..." + unparsedHubURL,
 		"//hub.example,https:u:s3cret/a@b":                     "//hub.example," + unparsedHubURL,
 		"8443https:u:s3cret@host":                              "8443" + unparsedHubURL,
+		"upstream=https:user:s3'cret@host":                     "upstream=" + unparsedHubURL,
+		"see 'https:user:s3cret@host'.":                        "see '" + unparsedHubURL + "'.",
 		"//@":                                                  "//",
 		"https://hub.example:8443/a@b":                         "https://hub.example:8443/a@b",
 		"see user@host:22":                                     "see user@host:22",
@@ -240,6 +242,9 @@ func TestRedactChangesOnlyTheStringsOfRawJSON(t *testing.T) {
 		if got, ok := Redact(json.RawMessage(in)).(json.RawMessage); !ok || string(got) != want {
 			t.Errorf("%s gave %s, want %s", in, got, want)
 		}
+	}
+	if got, _ := json.Marshal(Redact(json.RawMessage("{\"a\":\"x\xff\"}"))); string(got) != "{\"a\":\"x\ufffd\"}" {
+		t.Errorf("invalid UTF-8 gave %q", got)
 	}
 	// What is not JSON still marshals: absent or empty details as null, other text as a string.
 	for in, want := range map[string]string{

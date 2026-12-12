@@ -182,7 +182,8 @@ func redactRaw(raw json.RawMessage) any {
 		literal := raw[start : i+1]
 		var text string
 		_ = json.Unmarshal(literal, &text) // a literal of valid JSON
-		if clean := Sanitize(text); clean != text {
+		// Invalid UTF-8, which the JSON scanner accepts, is replaced, as encoding does.
+		if clean := Sanitize(text); clean != text || !utf8.Valid(literal) {
 			literal, _ = json.Marshal(clean)
 		}
 		out = append(out, literal...)
@@ -240,8 +241,10 @@ func sanitizeTokens(message string) string {
 	return b.String()
 }
 
+// isURLSeparator reports whether r ends a token. An apostrophe does not, because Go accepts it
+// in userinfo; trimURLDecor keeps one that quotes a URL.
 func isURLSeparator(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune("\"'<>", r)
+	return unicode.IsSpace(r) || strings.ContainsRune("\"<>", r)
 }
 
 // sanitizeToken hides an opaque URL that carries "@", such as "https:user:pass@host", whose
@@ -289,10 +292,10 @@ func isLetter(c byte) bool {
 // offsets and slices once, so a long run of decoration costs linear time.
 func trimURLDecor(token string) (prefix, core, suffix string) {
 	start, end := 0, len(token)
-	for start < end && strings.IndexByte("([", token[start]) >= 0 {
+	for start < end && strings.IndexByte("(['", token[start]) >= 0 {
 		start++
 	}
-	for end > start && strings.IndexByte(".,;:)]", token[end-1]) >= 0 {
+	for end > start && strings.IndexByte(".,;:)]'", token[end-1]) >= 0 {
 		end--
 	}
 	return token[:start], token[start:end], token[end:]
