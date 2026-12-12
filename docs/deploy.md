@@ -549,8 +549,8 @@ review](console-activation.md#restore-a-database-with-browser-access-isolated). 
 still stopped:
 
 1. Back up the current database with `iris admin backup` to a separate private place, and go on only
-   if it succeeds. The last step destroys that database, and the writes made since the older backup
-   exist nowhere else.
+   if it succeeds. Keep that backup: the last step replaces the database, so it is then the only
+   copy of the writes made since the older backup.
 2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
    it, with the binary of the version that will run and the destination's host-token policy.
 3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files.
@@ -571,8 +571,8 @@ new host tokens. The plain command leaves the copied tokens as they were, and an
 refuses to start on a marked copy that holds an active host token.
 
 Without that flag, the command sets the marker and changes nothing else in the file.
-It refuses a file that is not a hub database, and a database that a hub has open under that path or a link to it; it cannot see a hub
-that opened the file through a hard link or another mount. It writes the marker into the database
+It refuses a file that is not a hub database, and a database that a hub has open under that path or
+a link to it; it cannot see a hub that opened the file through a hard link or another mount. It writes the marker into the database
 file itself before it reports success. If another process keeps the copy open in a way that stops
 that, it fails and says so; close that process and run it again. Keep the old console key
 withheld. Agents reattach with eligible proof or use the
