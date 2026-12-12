@@ -25,14 +25,15 @@ const (
 // the store makes keys in this namespace: consoleSend refuses one from the console.
 const (
 	connectorKeyPrefix = "connector:"
-	// connectorKeyAt is the time in a key, and connectorKeyRows the records in the namespace.
-	// Both are spelled as in the index of migration 043, which serves no other spelling.
-	connectorKeyAt   = `CAST(substr(key,44,20) AS INTEGER)`
-	connectorKeyRows = `ConsoleOperation INDEXED BY console_operation_connector WHERE key>='connector:' AND key<'connector;'`
+	// connectorKeyAt is the time in a key, and connectorKeyIn keeps to the namespace. Both are
+	// spelled as in the indexes of migration 043, which serve no other spelling.
+	connectorKeyAt = `CAST(substr(key,44,20) AS INTEGER)`
+	connectorKeyIn = `key>='connector:' AND key<'connector;'`
 	// connectorRetrySQL finds the latest first call of one request in the primary key.
 	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? ORDER BY key DESC LIMIT 1`
-	// connectorRecentSQL reads an account's records from after a time on the connector clock.
-	connectorRecentSQL = `SELECT key,request_hash FROM ` + connectorKeyRows + ` AND ` + connectorKeyAt + `>? AND account_id=? AND key GLOB ?`
+	// connectorRecentSQL reads an account's records from after one time up to another.
+	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_account
+ WHERE ` + connectorKeyIn + ` AND account_id=? AND ` + connectorKeyAt + `>? AND ` + connectorKeyAt + `<=? AND key GLOB ?`
 )
 
 // connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
@@ -66,7 +67,7 @@ func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, err
 // request, so a restart does not reset it and what an older hub stored counts. A refused send
 // stores no record and adds nothing.
 func (t *transaction) connectorSent(now int64) (int, error) {
-	rows, err := t.rows(connectorRecentSQL, now-time.Minute.Milliseconds(), t.console.ID, connectorKeyGlob)
+	rows, err := t.rows(connectorRecentSQL, t.console.ID, now-time.Minute.Milliseconds(), now, connectorKeyGlob)
 	if err != nil {
 		return 0, err
 	}
@@ -229,7 +230,15 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	// checked before any is charged, so a send one of them refuses costs nothing under the
 	// others. The account's quotas are conservative on a subsequent storage failure, as machine
 	// cross-repository quotas already are, and are intentionally reset on restart. The grant's
-	// limit is counted from its stored sends, so it holds across a restart.
+	// limit is counted from its stored sends, so it holds across a restart. It comes last, because
+	// it is the one that reads the database.
+	now := t.s.clock.Now()
+	if !t.s.windowRoom("console-send:"+t.console.ID, 1, crossLimit, now) {
+		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
+	}
+	if cross > 0 && !t.s.windowRoom("console-cross:"+t.console.ID, cross, crossLimit, now) {
+		return nil, crossRefused()
+	}
 	if t.connector != nil {
 		sent, err := t.connectorSent(connectorNow)
 		if err != nil {
@@ -238,13 +247,6 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		if sent >= connectorSendLimit {
 			return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
 		}
-	}
-	now := t.s.clock.Now()
-	if !t.s.windowRoom("console-send:"+t.console.ID, 1, crossLimit, now) {
-		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
-	}
-	if cross > 0 && !t.s.windowRoom("console-cross:"+t.console.ID, cross, crossLimit, now) {
-		return nil, crossRefused()
 	}
 	t.s.chargeWindow("console-send:"+t.console.ID, 1, now)
 	if cross > 0 {

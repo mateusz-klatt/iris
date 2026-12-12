@@ -18,7 +18,8 @@ const (
 
 // expireConnectorRetries deletes connector retry records a day old on the connector clock, which
 // their lookup uses, so a wall clock that was behind when one was stored cannot drop it early.
-const expireConnectorRetries = `DELETE FROM ` + connectorKeyRows + ` AND ` + connectorKeyAt + `<? AND key GLOB ?`
+const expireConnectorRetries = `DELETE FROM ConsoleOperation INDEXED BY console_operation_connector_time
+ WHERE ` + connectorKeyIn + ` AND ` + connectorKeyAt + `<? AND key GLOB ?`
 
 // expireConsoleRetries deletes the other retry records of the console, by the wall clock. A key
 // with a time after the connector clock is one of those: a send persists that clock, so only a

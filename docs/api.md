@@ -1888,7 +1888,8 @@ connector clock. There is no key argument.
 Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
 reads those that survive, for requests its version supports and under the same check of current
 rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
-one early, and a retry then sends again. They also count a grant's sends in memory only, so on those
+one early, and a retry then sends again. A record that one of them stored around a clock correction
+can likewise be deleted by age at the upgrade, so a retry may send again. They also count a grant's sends in memory only, so on those
 versions a restart resets the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50

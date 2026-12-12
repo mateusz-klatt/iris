@@ -230,8 +230,10 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 		args      []any
 	}{
 		{connectorRetrySQL, "SEARCH ConsoleOperation USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", ""}},
-		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector (<expr>>?)", []any{0, "", ""}},
-		{expireConnectorRetries, "SEARCH ConsoleOperation USING INDEX console_operation_connector (<expr><?)", []any{0, ""}},
+		// The account first and both ends of the time: neither another account's records nor any
+		// with a time ahead of the connector clock are in the range.
+		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_account (account_id=? AND <expr>>? AND <expr><?)", []any{"", 0, 0, ""}},
+		{expireConnectorRetries, "SEARCH ConsoleOperation USING INDEX console_operation_connector_time (<expr><?)", []any{0, ""}},
 		{expireConsoleRetries, "SEARCH ConsoleOperation USING INDEX console_operation_created (created_ms<?)", []any{0, "", 0}},
 	} {
 		if plan := consoleExplainLines(t, f.s.db, q.sql, q.args); !slices.Contains(plan, q.plan) || slices.ContainsFunc(plan, func(line string) bool { return strings.HasPrefix(line, "SCAN ConsoleOperation") }) {
@@ -245,7 +247,7 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := f.sender(t, 1)
-	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector; PRAGMA user_version=42"); err != nil {
+	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42"); err != nil {
 		t.Fatal(err)
 	}
 	grant := f.grant(t)
@@ -264,12 +266,15 @@ func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
 func TestConnectorSendFailsWhenItsLimitCannotBeCounted(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := f.sender(t, 1)
-	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector"); err != nil {
+	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "console_operation_connector") {
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "console_operation_connector_account") {
 		t.Fatal("sent without knowing the count", err)
 	}
+	// The account's own limits are checked first, so a send past one does not read the count.
+	f.s.chargeWindow("console-send:"+f.account.ID, crossLimit, f.clock.Now())
+	f.sendRefused(t, p, f.mail("x"), "rate_limited")
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 0 {
 		t.Fatal("messages", n)
 	}
