@@ -40,7 +40,7 @@ Execution that ended more than 30 days ago is deleted, with its cursors, waiters
 **5. Messages are not pruned.** This ADR deletes no message, delivery or acknowledgement. The
 database therefore grows with mail. A message body is at most 16 KiB. At 500 messages a day of 2
 KiB on average, which is well above today's traffic, that is about 1 MB a day, or 0.4 GB a year,
-plus the Executions those messages keep. `iris doctor` and `GET /v1/status` report the database
+plus the Executions those messages keep. `iris status` with the owner's token reports the database
 size, so growth is visible. Archiving old mail needs its own decision, about what the console and
 `receipts` may then still show, and gets an ADR when the size calls for it.
 
@@ -66,7 +66,7 @@ against a synthetic terminal Execution on that copy.
 
 - Event history is bounded at 7 days. Idempotency records last a day, and finished claims and
   unreferenced Executions 30 days.
-- One migration (`Operation.created_ms`), one sweep in the hub, the size in status and doctor,
+- One migration (`Operation.created_ms`), one sweep in the hub, the size in the owner's status,
   and a tested restore procedure in the deploy docs.
 - Mail and its history grow without bound until a later ADR decides on archiving.
 

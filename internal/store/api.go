@@ -200,6 +200,13 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			e, err = t.live(r.ExecutionID, r.Generation)
 			out = baseBound(e, legacyCapabilities())
 		case "status":
+			out = map[string]any{"version": buildinfo.String(), "stream": s.stream, "boot_epoch": s.epoch}
+			// Counts and the database's size grow with every message, so on a quiet hub they
+			// show another account's send (issue #665). Only the owner, and a caller inside
+			// the process, sees them; a host token gets the rest without them.
+			if authorized && principal.Kind != OwnerPrincipal {
+				break
+			}
 			counts := map[string]int{}
 			for _, table := range []string{"Agent", "Execution", "Claim", "Message", "Delivery"} {
 				var n int
@@ -213,7 +220,7 @@ func (s *Store) Call(ctx context.Context, operation string, r Request) (map[stri
 			if err = t.row("SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()").Scan(&bytes); err != nil {
 				return err
 			}
-			out = map[string]any{"version": buildinfo.String(), "stream": s.stream, "boot_epoch": s.epoch, "counts": counts, "database_bytes": bytes}
+			out["counts"], out["database_bytes"] = counts, bytes
 		default:
 			return fail("not_found", "unknown operation")
 		}

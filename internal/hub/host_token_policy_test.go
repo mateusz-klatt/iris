@@ -33,8 +33,8 @@ func TestEnforcedStoreServesBoundClientsAndOwnerAdministration(t *testing.T) {
 	const owner, host = "local-owner", "workstation"
 	h := New(s, owner, []string{"iris.test"})
 	status := machineHTTPTestRequest(t, h, owner, http.MethodGet, "/v1/status", nil, http.StatusOK)
-	if status["counts"] == nil {
-		t.Fatal("owner could not read authenticated status")
+	if size, _ := status["database_bytes"].(float64); status["counts"] == nil || size <= 0 {
+		t.Fatalf("owner could not read authenticated status: %v", status)
 	}
 	status = machineHTTPTestRequest(t, h, legacy, http.MethodGet, "/v1/status", nil, http.StatusOK)
 	if len(status) != 1 || status["status"] != "ok" {
