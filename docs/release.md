@@ -607,12 +607,14 @@ the captures for that client:
 3. Have the client make the same edit twice in one turn, then once more after resuming the
    conversation. For Codex, also run the same patch twice through its shell tool. Keep the payload of
    every edit, also one that looks wrong.
-4. Check each group. The calls must have the same input and the same conversation ID, and each must
-   have a new `tool_use_id`. Each decoded payload must pass `ownCallID`. A missing or conflicting ID
-   field, or a shell patch without `parent_tool_use_id`, is a failed check.
-5. Add the captures as new files, with only home and project paths rewritten, and their entries to
-   `fixtureWant` and to the expectations of the compatibility replay. Add a group that passed to
-   `TestRepeatedEditsCarryTheirOwnCallID`. Keep a group that failed as a test of the failure.
+4. Check the captures. Within a group, the calls must have the same input and the same conversation
+   ID. Across all groups of a conversation, each call must have a new `tool_use_id`. Each decoded
+   payload must pass `ownCallID`. A missing required ID, another ID field that disagrees, or a shell
+   patch without `parent_tool_use_id` is a failed check.
+5. Add the captures as new files, with only home and project paths rewritten. Those with a verified
+   conversation also get entries in `fixtureWant` and in the expectations of the compatibility replay.
+   Add a group that passed to `TestRepeatedEditsCarryTheirOwnCallID`. Give a capture that failed a
+   test of its own.
 
 **If two different calls in one conversation share an ID,** stop the release. Two deliveries of one
 call are not such a case. Open an issue with the captures and remove the client from `ownCallID`. Then
