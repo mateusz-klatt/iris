@@ -115,53 +115,32 @@ func TestConfigUpdatePreservesHostID(t *testing.T) {
 	}
 }
 
-func TestConfigUpdateRechecksThePreviewedHostIDOnCASRetry(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "client.json")
-	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = `{"hub_url":"https://old.example","host_id":"changed","future":true}`
-	original := afterConfigCompare
-	t.Cleanup(func() { afterConfigCompare = original })
-	afterConfigCompare = func(p string) {
-		atomicSwapFile(t, p, replacement)
-	}
-	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
-	previewed := "previewed"
-	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
-	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, preview)
-	var changed *HostIDChangedError
-	if !errors.As(err, &changed) || changed.Current != "changed" ||
-		err.Error() != "saved host_id changed while setup was waiting for confirmation" {
-		t.Fatalf("update returned %v, want the replacement ID to confirm", err)
-	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
-		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
-	}
-}
-
-// The connection settings are compared on every CAS attempt, so a token path changed between
-// the first read and the rename is not overwritten either, though host_id stayed the same.
-func TestConfigUpdateRechecksThePreviewedConnectionOnCASRetry(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "client.json")
-	if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = `{"hub_url":"https://old.example","host_id":"previewed","token_file":"other.token"}`
-	original := afterConfigCompare
-	t.Cleanup(func() { afterConfigCompare = original })
-	afterConfigCompare = func(p string) {
-		atomicSwapFile(t, p, replacement)
-	}
-	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
-	previewed := "previewed"
-	preview := ConfigPreview{Env: env, HostID: &previewed, TokenFile: env.DefaultTokenFile, InheritedHub: "https://old.example"}
-	err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://old.example", TokenFile: env.DefaultTokenFile, HostID: "proposed"}, preview)
-	if !errors.Is(err, ErrConnectionChanged) {
-		t.Fatalf("update returned %v, want ErrConnectionChanged", err)
-	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
-		t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+// The file is compared with the preview on every CAS attempt, so a change between the first read
+// and the rename is not overwritten either, whichever setting it touched.
+func TestConfigUpdateRechecksThePreviewOnCASRetry(t *testing.T) {
+	for name, replacement := range map[string]string{
+		"host ID":         `{"hub_url":"https://old.example","host_id":"changed","future":true}`,
+		"token path":      `{"hub_url":"https://old.example","host_id":"previewed","token_file":"other.token"}`,
+		"unknown setting": `{"hub_url":"https://old.example","token_file":"","host_id":"previewed","future":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "client.json")
+			if err := UpdateConfig(path, FileConfig{Hub: "https://old.example", HostID: "previewed"}); err != nil {
+				t.Fatal(err)
+			}
+			env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+			preview := env.Load().Preview()
+			original := afterConfigCompare
+			t.Cleanup(func() { afterConfigCompare = original })
+			afterConfigCompare = func(p string) { atomicSwapFile(t, p, replacement) }
+			err := UpdateConfigIfPreviewed(path, FileConfig{Hub: "https://new.example", HostID: "proposed"}, preview)
+			if !errors.Is(err, ErrPreviewChanged) {
+				t.Fatalf("update returned %v, want ErrPreviewChanged", err)
+			}
+			if raw, err := os.ReadFile(path); err != nil || string(raw) != replacement {
+				t.Fatalf("setup overwrote the changed config: %s (%v)", raw, err)
+			}
+		})
 	}
 }
 
@@ -308,10 +287,14 @@ func TestClientEffectiveHostFollowsItsProfile(t *testing.T) {
 func TestConfigUpdateMatchesAPreviewOfAnAbsentConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client.json")
 	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
-	none := ""
-	preview := ConfigPreview{Env: env, HostID: &none, TokenFile: env.DefaultTokenFile, InheritedHub: DefaultHubURL}
-	if err := UpdateConfigIfPreviewed(path, FileConfig{Hub: DefaultHubURL, TokenFile: env.DefaultTokenFile, HostID: "desk"}, preview); err != nil {
+	preview := env.Load().Preview()
+	update := FileConfig{Hub: DefaultHubURL, TokenFile: env.DefaultTokenFile, HostID: "desk"}
+	if err := UpdateConfigIfPreviewed(path, update, preview); err != nil {
 		t.Fatal(err)
+	}
+	// Now the file exists, so the same preview no longer describes it.
+	if err := UpdateConfigIfPreviewed(path, update, preview); !errors.Is(err, ErrPreviewChanged) {
+		t.Fatalf("a file created after the preview: %v, want ErrPreviewChanged", err)
 	}
 	if host, err := env.Load().EffectiveHost(nil); err != nil || host != "desk" {
 		t.Fatalf("saved host %q (%v), want desk", host, err)

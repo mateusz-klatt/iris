@@ -754,12 +754,12 @@ and `host_id`; relative `token_file` paths are relative to `client.json`.
 clients use the operating system's host name. To enroll a host under another ID, or to keep an ID
 across an OS rename, run `iris setup --host-id workstation` with your usual setup flags. Setup
 shows the ID in its plan, says when it replaces a saved one, and writes it with the rest of
-`client.json`. While interactive setup waits for confirmation, another process may change `client.json`. Under
-the config lock, before every write attempt, setup compares the token path and any hub it did not
-get from `--hub` with what it showed. When either changed, setup writes nothing and asks you to
-run it again. When only the saved `host_id` changed, setup shows the new plan for confirmation,
-unless the other process saved the ID you approved. `iris setup --yes` shows no plan and does not
-make this comparison. A later setup without `--host-id` keeps the saved ID. The value is exact and
+`client.json`. When the ID differs from the one the clients use now, the saved one or else the
+operating system's host name, the plan also explains the cutover below. While interactive setup
+waits for confirmation, another process may change `client.json`. Under the config lock, before
+every write attempt, setup compares the whole file with the one it read for the plan. When the file
+changed in any way, or was created or deleted, setup writes nothing and asks you to run it again.
+`iris setup --yes` prints the plan, skips the confirmation and does not make this comparison. A later setup without `--host-id` keeps the saved ID. The value is exact and
 case-sensitive, at most 255 bytes, with no whitespace, control character, `/`, `\` or `:`, and it
 may not be `operator` or `unknown`; setup refuses any other value before it writes anything. Setup
 cannot repair a `client.json` whose saved `host_id` is already invalid: correct or remove that
@@ -774,9 +774,10 @@ ID are new sessions with new handles, and nothing moves mail or claims from the 
 the change, start fresh client sessions. A client session that continues across the change, or
 is resumed later, keeps its native session ID, so any local session proof it saved stays under the
 same name and still holds a generation from the old ID. Its hooks send that generation under the
-new ID, the hub has no such session there, and it refuses the registration: the hook records the
-refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
-`iris watch` does not clear that proof. The refusal depends on that proof: a resumed session whose
+new ID. Unless the hub already has that session under the new ID at the same or a later generation,
+for example after switching back to an earlier ID, it refuses the registration: the hook records
+the refusal in the failure log and gives the session no Iris handle. Restarting `iris mcp` and
+`iris watch` does not clear that proof. The refusal also depends on that proof: a resumed session whose
 hooks never saved one sends no generation and registers under the new ID as a new session, with
 none of the old session's mail or claims. Setup does not detect or end such sessions.
 

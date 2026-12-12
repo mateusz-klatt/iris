@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -53,182 +54,153 @@ func (w setupPromptWriter) Write(data []byte) (int, error) {
 	return w.Writer.Write(data)
 }
 
-func TestSetupReconfirmsAChangedHostID(t *testing.T) {
+// Another process may change client.json while setup waits for an answer. Setup compares the file
+// itself with the one it read for the plan, so it writes nothing, starts nothing and leaves the
+// other process's file exactly as it is, whatever changed (#643).
+func TestSetupStopsWhenClientJSONChangesDuringThePrompt(t *testing.T) {
+	const saved = `{"hub_url":"https://hub.example","host_id":"previewed"}`
 	for _, tc := range []struct {
-		name, hub, nextAnswer, wantID string
+		name          string
+		before, after string // after "" deletes the file
+		env           map[string]string
+		args          []string
 	}{
-		{"decline the new preview", "http://127.0.0.1:9983", "n", "concurrent"},
-		{"approve the new preview", "https://hub.example", "yes", "proposed"},
+		{name: "host ID", before: saved, after: `{"hub_url":"https://hub.example","host_id":"concurrent"}`, args: []string{"--host-id", "proposed"}},
+		{name: "the approved host ID", before: saved, after: `{"hub_url":"https://hub.example","host_id":"proposed"}`, args: []string{"--host-id", "proposed"}},
+		{name: "host ID on a local hub", before: `{"hub_url":"http://127.0.0.1:9983"}`, after: `{"hub_url":"http://127.0.0.1:9983","host_id":"concurrent"}`},
+		{name: "token path", before: saved, after: `{"hub_url":"https://hub.example","host_id":"previewed","token_file":"other.token"}`},
+		{name: "hub", before: saved, after: `{"hub_url":"https://other.example","host_id":"previewed"}`},
+		{
+			name: "hub hidden by IRIS_HUB_URL", before: saved, after: `{"hub_url":"https://other.example","host_id":"previewed"}`,
+			env: map[string]string{"IRIS_HUB_URL": "https://env.example"},
+		},
+		{
+			name: "token path hidden by IRIS_TOKEN_FILE", before: saved, after: `{"hub_url":"https://hub.example","host_id":"previewed","token_file":"other.token"}`,
+			env: map[string]string{"IRIS_TOKEN_FILE": "hub.token"},
+		},
+		{name: "deleted file that resolved to the defaults", before: `{"session_succession":true}`, args: []string{"--hub", "https://hub.example"}},
+		{name: "wrong type that falls back to the same path", before: saved, after: `{"hub_url":"https://hub.example","host_id":"previewed","token_file":[]}`, args: []string{"--hub", "https://hub.example"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serviceSandbox(t)
 			home := t.TempDir()
 			token := filepath.Join(home, "hub.token")
 			path := filepath.Join(home, "client.json")
-			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed"}); err != nil {
+			if err := os.WriteFile(path, []byte(tc.before), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
-			saved := func() string {
-				t.Helper()
-				host, err := cfg.Load().EffectiveHost(nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return host
-			}
 			var out bytes.Buffer
-			prompts, doctorCalls := 0, 0
-			code := setup([]string{"--host-id", "proposed"}, setupEnv{
-				in: strings.NewReader("y\n" + tc.nextAnswer + "\n"), errw: &out,
+			prompts := 0
+			code := setup(tc.args, setupEnv{
+				in: strings.NewReader("y\ny\n"), errw: &out, tokenFile: token,
 				out: setupPromptWriter{Writer: &out, onPrompt: func() {
 					prompts++
-					if prompts == 1 {
-						err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "concurrent"})
-						if err != nil {
+					if tc.after == "" {
+						if err := os.Remove(path); err != nil {
 							t.Fatal(err)
 						}
+						return
 					}
-					if got := saved(); got != "concurrent" {
-						t.Fatalf("saved ID before the user answered prompt %d: %q", prompts, got)
+					if err := os.WriteFile(path, []byte(tc.after), 0o600); err != nil {
+						t.Fatal(err)
 					}
 				}},
-				getenv: cfg.Getenv, tokenFile: token,
+				getenv: func(key string) string {
+					if v := tc.env[key]; key == "IRIS_TOKEN_FILE" && v != "" {
+						return filepath.Join(home, v)
+					}
+					return tc.env[key]
+				},
 				detect: func(func(string) (string, error)) []string { return nil },
 				installService: func(serviceSettings) error {
-					t.Fatal("declining a changed ID started the service")
+					t.Error("setup started the service after the configuration changed")
 					return nil
 				},
 				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
-					doctorCalls++
+					t.Error("setup went on to doctor after the configuration changed")
 					return doctor.Result{HubUp: true, TokenOK: true}, nil
 				},
 			})
-			wantDoctor := 0
-			if tc.nextAnswer == "yes" {
-				wantDoctor = 1
+			if code != 1 || prompts != 1 || !strings.Contains(out.String(), "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.") {
+				t.Fatalf("setup returned %d after %d prompts:\n%s", code, prompts, out.String())
 			}
-			printed := out.String()
-			if code != 0 || prompts != 2 || doctorCalls != wantDoctor || saved() != tc.wantID ||
-				!strings.Contains(printed, "This replaces host_id previewed.") ||
-				!strings.Contains(printed, "This replaces host_id concurrent.") ||
-				!strings.Contains(printed, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.") ||
-				!strings.Contains(printed, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks. One that saved none registers under the new ID as a new session.") {
-				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q:\n%s", code, prompts, doctorCalls, saved(), printed)
+			raw, err := os.ReadFile(path)
+			if tc.after == "" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("setup recreated the deleted file: %s (%v)", raw, err)
+				}
+			} else if err != nil || string(raw) != tc.after {
+				t.Fatalf("setup overwrote the other process's file: %s (%v)", raw, err)
 			}
 		})
 	}
 }
 
-// A concurrent writer that saves the very ID the user approved leaves nothing new to confirm,
-// unless it also changed the connection settings that setup resolved before the prompt. Then
-// writing the previewed token path would pair the approved ID with a bearer nobody chose for it,
-// so setup stops and leaves the writer's settings in place.
-func TestSetupDoesNotReconfirmTheApprovedHostID(t *testing.T) {
+// The cutover advice is for a change of identity. Without a saved host_id the clients already use
+// the OS hostname, so saving that name changes nothing, and neither does repeating a saved ID. An
+// unknown hostname counts as a change.
+func TestSetupExplainsTheCutoverOnlyWhenTheHostIDChanges(t *testing.T) {
+	const ready = "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart."
+	const sessions = "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session."
 	for _, tc := range []struct {
-		name, hub, token string
-		changed          bool
+		name, saved string
+		hostErr     error
+		cutover     bool
+		replaces    string
 	}{
-		{"same connection settings", "https://hub.example", "", false},
-		{"another token path", "https://hub.example", "other.token", true},
-		{"another hub", "https://other.example", "", true},
+		{name: "first saved ID is the OS hostname"},
+		{name: "first saved ID is unlike the unknown hostname", hostErr: errors.New("no hostname"), cutover: true},
+		{name: "same saved ID", saved: "desk"},
+		{name: "another saved ID", saved: "old-desk", cutover: true, replaces: "This replaces host_id old-desk."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			token := filepath.Join(home, "hub.token")
-			path := filepath.Join(home, "client.json")
-			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
-				t.Fatal(err)
-			}
-			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
-			var out bytes.Buffer
-			prompts, doctorCalls := 0, 0
-			code := setup([]string{"--host-id", "proposed"}, setupEnv{
-				in: strings.NewReader("y\n"), errw: &out,
-				out: setupPromptWriter{Writer: &out, onPrompt: func() {
-					prompts++
-					if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "proposed", TokenFile: tc.token}); err != nil {
-						t.Fatal(err)
-					}
-				}},
-				getenv: cfg.Getenv, tokenFile: token,
-				detect: func(func(string) (string, error)) []string { return nil },
-				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
-					doctorCalls++
-					return doctor.Result{HubUp: true, TokenOK: true}, nil
-				},
-			})
-			loaded := cfg.Load()
-			host, err := loaded.EffectiveHost(nil)
-			printed := out.String()
-			wantCode, wantDoctor, wantToken := 0, 1, token
-			if tc.changed {
-				wantCode, wantDoctor = 1, 0
-				if tc.token != "" {
-					wantToken = filepath.Join(home, tc.token)
+			if tc.saved != "" {
+				if err := hubclient.UpdateConfig(filepath.Join(home, "client.json"), hubclient.FileConfig{Hub: "https://hub.example", TokenFile: token, HostID: tc.saved}); err != nil {
+					t.Fatal(err)
 				}
 			}
-			stopped := strings.Contains(printed, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
-			if code != wantCode || prompts != 1 || doctorCalls != wantDoctor || err != nil || host != "proposed" ||
-				loaded.TokenFile != wantToken || loaded.HubURL() != tc.hub || stopped != tc.changed ||
-				strings.Contains(printed, "saved host_id changed while setup was waiting") {
-				t.Fatalf("setup returned %d, prompts=%d, doctor calls=%d, saved host=%q (%v), token=%q, hub=%q:\n%s",
-					code, prompts, doctorCalls, host, err, loaded.TokenFile, loaded.HubURL(), printed)
+			var out bytes.Buffer
+			code := setup([]string{"--hub", "https://hub.example", "--host-id", "desk"}, setupEnv{
+				in: strings.NewReader("n\n"), out: &out, errw: &out, tokenFile: token,
+				getenv: func(string) string { return "" },
+				hostname: func() (string, error) {
+					if tc.hostErr != nil {
+						return "", tc.hostErr
+					}
+					return "desk", nil
+				},
+				detect: func(func(string) (string, error)) []string { return nil },
+			})
+			printed := out.String()
+			if code != 0 || !strings.Contains(printed, "Host ID: desk (saved as host_id") ||
+				strings.Contains(printed, ready) != tc.cutover || strings.Contains(printed, sessions) != tc.cutover ||
+				strings.Contains(printed, "This replaces host_id") != (tc.replaces != "") || !strings.Contains(printed, tc.replaces) {
+				t.Fatalf("setup returned %d, want cutover advice %v:\n%s", code, tc.cutover, printed)
 			}
 		})
 	}
 }
 
-// A writer that changes only the token path or the saved hub during the prompt leaves host_id
-// alone. Setup compares the whole preview under the config lock, so it writes nothing then, with
-// or without --host-id, instead of restoring the settings it showed.
-func TestSetupStopsWhenOnlyTheConnectionChangesDuringThePrompt(t *testing.T) {
-	for _, tc := range []struct {
-		name, hub, token string
-		args             []string
-	}{
-		{"token path with --host-id", "https://hub.example", "other.token", []string{"--host-id", "proposed"}},
-		{"hub with --host-id", "https://other.example", "", []string{"--host-id", "proposed"}},
-		{"token path without --host-id", "https://hub.example", "other.token", nil},
-		{"hub without --host-id", "https://other.example", "", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			token := filepath.Join(home, "hub.token")
-			path := filepath.Join(home, "client.json")
-			if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: "https://hub.example", HostID: "previewed"}); err != nil {
-				t.Fatal(err)
+// IRIS_TOKEN_FILE can be relative, while the service plan is absolute. On a fresh install neither
+// file exists, so only their absolute paths show that both are one file.
+func TestSetupWarnsAboutASharedOwnerTokenAtARelativePath(t *testing.T) {
+	serviceSandbox(t)
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	code := setup([]string{"--hub", "http://127.0.0.1:9983", "--host-id", "desk"}, setupEnv{
+		in: strings.NewReader("n\n"), out: &out, errw: &out,
+		getenv: func(key string) string {
+			if key == "IRIS_TOKEN_FILE" {
+				return "hub.token"
 			}
-			cfg := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}
-			var out bytes.Buffer
-			doctorCalls := 0
-			code := setup(tc.args, setupEnv{
-				in: strings.NewReader("y\n"), errw: &out,
-				out: setupPromptWriter{Writer: &out, onPrompt: func() {
-					if err := hubclient.UpdateConfig(path, hubclient.FileConfig{Hub: tc.hub, HostID: "previewed", TokenFile: tc.token}); err != nil {
-						t.Fatal(err)
-					}
-				}},
-				getenv: cfg.Getenv, tokenFile: token,
-				detect: func(func(string) (string, error)) []string { return nil },
-				runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
-					doctorCalls++
-					return doctor.Result{HubUp: true, TokenOK: true}, nil
-				},
-			})
-			loaded := cfg.Load()
-			host, err := loaded.EffectiveHost(nil)
-			wantToken := token
-			if tc.token != "" {
-				wantToken = filepath.Join(home, tc.token)
-			}
-			printed := out.String()
-			if code != 1 || doctorCalls != 0 || err != nil || host != "previewed" || loaded.TokenFile != wantToken || loaded.HubURL() != tc.hub ||
-				!strings.Contains(printed, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.") {
-				t.Fatalf("setup returned %d, doctor calls=%d, saved host=%q (%v), token=%q, hub=%q:\n%s",
-					code, doctorCalls, host, err, loaded.TokenFile, loaded.HubURL(), printed)
-			}
-		})
+			return ""
+		},
+		detect: func(func(string) (string, error)) []string { return nil },
+	})
+	if code != 0 || !strings.Contains(out.String(), "Warning: the local service reads its owner token from the client token file hub.token.") {
+		t.Fatalf("setup returned %d without the shared-file warning:\n%s", code, out.String())
 	}
 }
 

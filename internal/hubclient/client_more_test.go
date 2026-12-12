@@ -125,7 +125,7 @@ func TestUpdateConfigRefusesCredentialsBeforeWriting(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
 			t.Fatal("credentials were stored or echoed")
 		}
-		// The empty preview would be refused too, so this must be the URL check that refused.
+		// The URL check is what refused, in both.
 		if want := ValidateURL(secretURL); want == nil || err.Error() != want.Error() {
 			t.Fatalf("refused with %v, want %v", err, want)
 		}

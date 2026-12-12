@@ -881,21 +881,20 @@ func (w *promptWatchWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// An owner can change session_succession while setup waits. Setup stops and keeps the owner's file,
+// so it cannot restore the value it read before the prompt.
 func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		ownerJSON string
-		wantNil   bool
 	}{
 		{
 			name:      "owner sets false while setup waits on prompt",
 			ownerJSON: `{"hub_url":"https://old.example","session_succession":false}`,
-			wantNil:   false,
 		},
 		{
 			name:      "owner removes key while setup waits on prompt",
 			ownerJSON: `{"hub_url":"https://old.example"}`,
-			wantNil:   true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -938,25 +937,11 @@ func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T) 
 			}
 			_ = pw.Close()
 
-			if code := <-codeCh; code != 0 {
-				t.Fatalf("setup exited %d: %s", code, errBuf.String())
+			if code := <-codeCh; code != 1 {
+				t.Fatalf("setup exited %d after the owner's change: %s", code, errBuf.String())
 			}
-			raw, err := os.ReadFile(cfgPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got hubclient.FileConfig
-			if err := json.Unmarshal(raw, &got); err != nil {
-				t.Fatal(err)
-			}
-			if got.Hub != "https://new.example" {
-				t.Fatalf("hub not updated: %+v", got)
-			}
-			if tc.wantNil && got.SessionSuccession != nil {
-				t.Fatalf("stale true or unexpected value wrote session_succession=%v", *got.SessionSuccession)
-			}
-			if !tc.wantNil && (got.SessionSuccession == nil || *got.SessionSuccession) {
-				t.Fatalf("stale true overwrote false disable: %+v", got.SessionSuccession)
+			if raw, err := os.ReadFile(cfgPath); err != nil || string(raw) != tc.ownerJSON {
+				t.Fatalf("setup replaced the owner's file: %s (%v)", raw, err)
 			}
 		})
 	}
