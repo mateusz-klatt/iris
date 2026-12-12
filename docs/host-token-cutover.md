@@ -614,8 +614,11 @@ Keep the archive unchanged. Follow the
 [database restore procedure](deploy.md#retention-and-restore-adr-006)
 and the [console isolation and fresh-key recovery procedure](console-activation.md#restore-a-database-with-browser-access-isolated)
 before replacing the live database. Start with enforcement, issue fresh
-tokens, and repeat step 7 before reopening. A failed check means the
-prepared copy stays offline. A restore loses writes after its snapshot.
+tokens, and repeat step 7 before reopening. An older rollback CLI such as
+v0.15.0 prints no mode in `iris token list`. Use a current CLI, or read
+`host_token_mode` from `GET /v1/tokens` with the owner token. A failed check
+means the prepared copy stays offline. A restore loses writes after its
+snapshot.
 
 Scratch rehearsal outcomes explain the recovery boundary. Removing only
 the external marker leaves SQLite enforcement in place and a current hub
