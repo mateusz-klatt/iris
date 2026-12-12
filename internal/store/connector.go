@@ -477,11 +477,12 @@ func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) 
 	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
 		return 0, err
 	}
-	floor := storedConnectorFloor
+	var err error
 	if version == 39 {
-		floor = provenConnectorFloor
+		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromProven, now.UnixMilli()).Scan(&count)
+	} else {
+		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromStored, now.UnixMilli()).Scan(&count)
 	}
-	err := db.QueryRowContext(ctx, "WITH floor(ms) AS ("+floor+")"+countLiveConnectorGrants, now.UnixMilli()).Scan(&count)
 	return count, err
 }
 
@@ -512,6 +513,9 @@ const (
  WHERE a.disabled=0 AND a.role IN ('operator','member') AND (g.access_expires_ms>at.ms
  OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>at.ms)
  OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>at.ms))`
+
+	countLiveConnectorGrantsFromStored = "WITH floor(ms) AS (" + storedConnectorFloor + ")" + countLiveConnectorGrants
+	countLiveConnectorGrantsFromProven = "WITH floor(ms) AS (" + provenConnectorFloor + ")" + countLiveConnectorGrants
 )
 
 const (
