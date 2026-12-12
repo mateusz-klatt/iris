@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 func (in Invocation) start(ctx context.Context) (*exec.Cmd, error) {
@@ -17,7 +19,7 @@ func (in Invocation) start(ctx context.Context) (*exec.Cmd, error) {
 		case ShellPowerShell:
 			return exec.CommandContext(ctx, powershellExe(exec.LookPath), "-NoProfile", "-NonInteractive", "-Command", in.Shell), nil
 		case ShellCmd:
-			return exec.CommandContext(ctx, "cmd", "/d", "/c", in.Shell), nil
+			return proc.OnPath(ctx, "cmd", "/d", "/c", in.Shell), nil
 		case ShellSh, "":
 			return exec.CommandContext(ctx, "/bin/sh", "-c", in.Shell), nil
 		default:

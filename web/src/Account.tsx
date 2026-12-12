@@ -73,15 +73,15 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
   const savePassword = async (event: FormEvent) => {
     event.preventDefault();
     if (newPassword !== confirmation) {
-      setPasswordStatus("account.passwordMismatch");
+      setPasswordStatus("account.passMismatch");
       return;
     }
     if (!validNewPassword(newPassword)) {
-      setPasswordStatus("accountUi.passwordInvalid");
+      setPasswordStatus("accountUi.passInvalid");
       return;
     }
     if (new TextEncoder().encode(currentPassword).byteLength > 1024) {
-      setPasswordStatus("account.passwordError");
+      setPasswordStatus("account.passError");
       return;
     }
     setPasswordSaving(true);
@@ -96,13 +96,13 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
       if (failure instanceof ApiError && failure.status === 401) {
         try {
           await getSession(undefined, session);
-          setPasswordStatus("account.passwordError");
+          setPasswordStatus("account.passError");
         } catch {
           onSignedOut();
         }
       } else {
         setPasswordStatus(failure instanceof ApiError && failure.status === 429
-          ? "account.passwordRateLimit" : "account.passwordError");
+          ? "account.passRateLimit" : "account.passError");
       }
     } finally {
       setPasswordSaving(false);
@@ -155,19 +155,19 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
         </div>
       </section>
       <section className="settings-card" aria-labelledby="iris-password-heading">
-        <h2 id="iris-password-heading">{t("account.passwordTitle")}</h2>
-        <p>{t("account.passwordHint")}</p>
+        <h2 id="iris-password-heading">{t("account.passTitle")}</h2>
+        <p>{t("account.passHint")}</p>
         <form className="settings-form" onSubmit={(event) => void savePassword(event)}>
-          <label htmlFor="iris-current-password">{t("account.currentPassword")}</label>
+          <label htmlFor="iris-current-password">{t("account.currentPass")}</label>
           <input id="iris-current-password" name="current-password" type="password" autoComplete="current-password" required value={currentPassword}
             onChange={(event) => { setCurrentPassword(event.target.value); setPasswordStatus(""); }} disabled={passwordSaving} />
-          <label htmlFor="iris-new-password">{t("account.newPassword")}</label>
+          <label htmlFor="iris-new-password">{t("account.newPass")}</label>
           <input id="iris-new-password" name="new-password" type="password" autoComplete="new-password" required value={newPassword}
             onChange={(event) => { setNewPassword(event.target.value); setPasswordStatus(""); }} disabled={passwordSaving} />
-          <label htmlFor="iris-confirm-password">{t("account.confirmPassword")}</label>
+          <label htmlFor="iris-confirm-password">{t("account.confirmPass")}</label>
           <input id="iris-confirm-password" name="confirm-password" type="password" autoComplete="new-password" required value={confirmation}
             onChange={(event) => { setConfirmation(event.target.value); setPasswordStatus(""); }} disabled={passwordSaving} />
-          <button className="primary-button" type="submit" disabled={passwordSaving}>{t(passwordSaving ? "account.changingPassword" : "account.changePassword")}</button>
+          <button className="primary-button" type="submit" disabled={passwordSaving}>{t(passwordSaving ? "account.changingPass" : "account.changePass")}</button>
           <p className="form-status" role="status">{passwordStatus === "" ? "" : t(passwordStatus)}</p>
         </form>
       </section>

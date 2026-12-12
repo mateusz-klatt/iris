@@ -22,8 +22,10 @@ function repositoryLabel(repository: Repository, t: TFunction): string {
   return name === "" ? repository.id : `${name} · ${repository.id}`;
 }
 
-function grantKey(grants: ConsoleGrant[]): string {
-  return grants.map((grant) => `${grant.repository_id}:${grant.mode}`).sort().join();
+// An account has at most one grant for a repository, and the order of its grants means nothing.
+function sameGrants(one: ConsoleGrant[], other: ConsoleGrant[]): boolean {
+  const modes = new Map(other.map((grant) => [grant.repository_id, grant.mode]));
+  return one.length === other.length && one.every((grant) => modes.get(grant.repository_id) === grant.mode);
 }
 
 // A write from a tab whose browser session was replaced is refused as 403 for its stale CSRF
@@ -179,7 +181,7 @@ function AccessForm({ account, repositories, lastOperator, saving, heading, onSa
   // Grants stay in state while the role changes, so going back to member restores them.
   const savedGrants = role === "member" ? grants : [];
   // Every accepted edit ends the account's sessions, so an unchanged form cannot be saved.
-  const changed = role !== account.role || disabled !== account.disabled || grantKey(savedGrants) !== grantKey(account.grants);
+  const changed = role !== account.role || disabled !== account.disabled || !sameGrants(savedGrants, account.grants);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
