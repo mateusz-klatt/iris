@@ -348,6 +348,7 @@ const translation = {
     expired: "Šī pieprasījuma derīgums ir beidzies vai uz to jau atbildēts. Sāciet no jauna asistentā.",
     failed: "Iris nevarēja sasniegt centrmezglu. Mēģiniet vēlreiz.",
     badCallback: "Jūsu atbilde ir reģistrēta, bet centrmezgls atgrieza atgriešanās adresi, kas nav https, tāpēc Iris to neatvēra. Sāciet no jauna asistentā.",
+    unusableCallback: "Šī pārlūkprogramma nevar atvērt šo adresi, tāpēc jūs nevarat apstiprināt. Palūdziet centrmezgla īpašniekam pārbaudīt asistenta atgriešanās adresi.",
     openConsole: "Atvērt konsoli",
     disabled: "Šajā centrmezglā savienotāji ir izslēgti. Īpašnieks tos var ieslēgt ar {{command}}.",
   },

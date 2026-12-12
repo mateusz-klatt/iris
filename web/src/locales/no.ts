@@ -348,6 +348,7 @@ const translation = {
     expired: "Denne forespørselen er utløpt eller allerede besvart. Start på nytt fra assistenten.",
     failed: "Iris kunne ikke nå huben. Prøv igjen.",
     badCallback: "Svaret ditt er registrert, men huben returnerte en returadresse som ikke er https, så Iris åpnet den ikke. Start på nytt fra assistenten.",
+    unusableCallback: "Denne nettleseren kan ikke åpne den adressen, så du kan ikke godkjenne. Be eieren av huben om å kontrollere returadressen til assistenten.",
     openConsole: "Åpne konsollen",
     disabled: "Koblinger er slått av på denne huben. Eieren kan slå dem på med {{command}}.",
   },

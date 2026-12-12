@@ -348,6 +348,7 @@ const translation = {
     expired: "Permintaan ini telah tamat tempoh atau sudah dijawab. Mulakan semula dari pembantu.",
     failed: "Iris tidak dapat mencapai hab. Cuba lagi.",
     badCallback: "Jawapan anda telah direkodkan, tetapi hab memulangkan alamat kembali yang bukan https, jadi Iris tidak membukanya. Mulakan semula dari pembantu.",
+    unusableCallback: "Pelayar ini tidak dapat membuka alamat itu, jadi anda tidak boleh meluluskannya. Minta pemilik hab menyemak alamat kembali pembantu.",
     openConsole: "Buka konsol",
     disabled: "Penyambung dimatikan pada hab ini. Pemiliknya boleh menghidupkannya dengan {{command}}.",
   },

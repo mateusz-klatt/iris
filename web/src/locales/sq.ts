@@ -348,6 +348,7 @@ const translation = {
     expired: "Kjo kërkesë ka skaduar ose ka marrë përgjigje. Filloni përsëri nga asistenti.",
     failed: "Iris nuk arriti të lidhet me qendrën. Provoni përsëri.",
     badCallback: "Përgjigjja juaj u regjistrua, por qendra ktheu një adresë kthimi që nuk është https, prandaj Iris nuk e hapi. Filloni përsëri nga asistenti.",
+    unusableCallback: "Ky shfletues nuk mund ta hapë atë adresë, prandaj nuk mund ta miratoni. Kërkojini pronarit të qendrës të kontrollojë adresën e kthimit të asistentit.",
     openConsole: "Hap konsolën",
     disabled: "Lidhësit janë të çaktivizuar në këtë qendër. Pronari mund t’i aktivizojë me {{command}}.",
   },

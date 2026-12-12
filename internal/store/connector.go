@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -205,8 +207,8 @@ func connectorText(s string, max int) bool {
 	return len(s) <= max && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-// validRedirectURI accepts an absolute HTTPS URI with a host, no userinfo, no fragment
-// and no query keys reserved for OAuth responses.
+// validRedirectURI accepts an absolute HTTPS URI with a host and port a browser can parse, no
+// userinfo, no fragment and no query keys reserved for OAuth responses.
 // The URI is stored and compared byte for byte, so nothing here normalizes it.
 func validRedirectURI(raw string) bool {
 	if len(raw) > maxRedirectURI || !strings.HasPrefix(raw, "https://") || strings.Contains(raw, "#") ||
@@ -214,13 +216,43 @@ func validRedirectURI(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Hostname() == "" {
+	if err != nil || u.User != nil || !browserAuthority(u) {
 		return false
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	return err == nil && !query.Has("state") && !query.Has("iss") && !query.Has("code") &&
 		!query.Has("error") && !query.Has("error_description") && !query.Has("error_uri")
 }
+
+// browserAuthority refuses a host or port that net/url accepts and the URL parser in browsers does
+// not: after approval such a callback could not be opened. A host whose last label is a number is
+// an IPv4 address to a browser, and only the dotted form with four decimal numbers is accepted. The
+// rules for internationalized names are left to the browser, whose consent page turns Approve off
+// when it cannot parse the callback.
+func browserAuthority(u *url.URL) bool {
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Zone() == ""
+	}
+	if host == "" || strings.ContainsAny(host, "%:<>[]") {
+		return false
+	}
+	host = strings.TrimSuffix(host, ".")
+	if numericHost.MatchString(host) {
+		_, err := netip.ParseAddr(host)
+		return err == nil
+	}
+	return true
+}
+
+// numericHost matches a host whose last label browsers read as a number, decimal or hexadecimal.
+var numericHost = regexp.MustCompile(`(^|\.)([0-9]+|0[xX][0-9a-fA-F]*)$`)
 
 func validateConnectorClient(name string, redirects []string, method string) error {
 	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name {
@@ -234,7 +266,7 @@ func validateConnectorClient(name string, redirects []string, method string) err
 	}
 	for i, uri := range redirects {
 		if !validRedirectURI(uri) {
-			return fail("bad_request", "a redirect URI must be an HTTPS URI with a host and no userinfo, fragment or reserved OAuth query keys")
+			return fail("bad_request", "a redirect URI must be an HTTPS URI with a host and port a browser accepts and no userinfo, fragment or reserved OAuth query keys")
 		}
 		if slices.Contains(redirects[:i], uri) {
 			return fail("bad_request", "a redirect URI is listed twice")
@@ -423,19 +455,19 @@ func (t *transaction) revokeConnectorGrantAudited(grant, account, action string)
 
 // CountCopiedConnectorGrants counts grants that could act after an unmarked
 // snapshot starts, without migrating or scrubbing the copy. Migration 039 removes
-// every grant from an older snapshot. From schema 40 the snapshot's connector clock floor
-// applies, as it would on the hub.
+// every grant from an older snapshot. The snapshot's connector clock floor applies, as it
+// would on the hub: from schema 40 the stored one, and in schema 39 the one migration 040
+// would compute.
 func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	var version, count int
 	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
 		return 0, err
 	}
-	var err error
-	if version >= 40 {
-		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromFloor, now.UnixMilli()).Scan(&count)
-	} else {
-		err = db.QueryRowContext(ctx, countLiveConnectorGrants, now.UnixMilli()).Scan(&count)
+	floor := storedConnectorFloor
+	if version == 39 {
+		floor = provenConnectorFloor
 	}
+	err := db.QueryRowContext(ctx, "WITH floor(ms) AS ("+floor+")"+countLiveConnectorGrants, now.UnixMilli()).Scan(&count)
 	return count, err
 }
 
@@ -445,13 +477,23 @@ const (
  OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>?1)
  OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>?1))`
 
-	countLiveConnectorGrants = `SELECT COUNT(*) FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE a.disabled=0 AND a.role IN ('operator','member') AND (g.access_expires_ms>?1
- OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>?1)
- OR EXISTS(SELECT 1 FROM ConnectorCode c WHERE c.grant_id=g.id AND c.used_ms IS NULL AND c.expires_ms>?1))`
+	storedConnectorFloor = `SELECT floor_ms FROM ConnectorRequestExpiry WHERE id=1`
 
-	// countLiveConnectorGrantsFromFloor counts at the later of ?1 and the persisted clock floor.
-	countLiveConnectorGrantsFromFloor = `WITH at(ms) AS (SELECT MAX(?1,floor_ms) FROM ConnectorRequestExpiry WHERE id=1)
+	// provenConnectorFloor is the floor migration 040 stores when it upgrades a schema 39 copy:
+	// the latest time a retained credential proves. A test compares the two row by row.
+	provenConnectorFloor = `SELECT COALESCE(MAX(proven_ms),0) FROM (
+ SELECT created_ms AS proven_ms FROM ConnectorGrant
+ UNION ALL SELECT access_expires_ms-900000 FROM ConnectorGrant
+ UNION ALL SELECT expires_ms-900000 FROM ConnectorAccessHistory
+ UNION ALL SELECT created_ms FROM ConnectorCode
+ UNION ALL SELECT used_ms FROM ConnectorCode
+ UNION ALL SELECT created_ms FROM ConnectorRefresh
+ UNION ALL SELECT spent_ms FROM ConnectorRefresh
+ UNION ALL SELECT expires_ms-300000 FROM ConnectorRequestUsed)`
+
+	// countLiveConnectorGrants follows a floor(ms) clause and counts at the later of ?1 and that
+	// floor.
+	countLiveConnectorGrants = `, at(ms) AS (SELECT MAX(?1,ms) FROM floor)
  SELECT COUNT(*) FROM at JOIN ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
  WHERE a.disabled=0 AND a.role IN ('operator','member') AND (g.access_expires_ms>at.ms
  OR EXISTS(SELECT 1 FROM ConnectorRefresh r WHERE r.grant_id=g.id AND r.spent_ms IS NULL AND r.expires_ms>at.ms)

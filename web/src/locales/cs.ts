@@ -348,6 +348,7 @@ const translation = {
     expired: "Platnost požadavku vypršela nebo už byl zodpovězen. Začněte znovu v asistentovi.",
     failed: "Iris se nepodařilo spojit s hubem. Zkuste to znovu.",
     badCallback: "Vaše odpověď byla zaznamenána, ale hub vrátil návratovou adresu, která není https, takže ji Iris neotevřel. Začněte znovu v asistentovi.",
+    unusableCallback: "Tento prohlížeč nedokáže tuto adresu otevřít, proto nemůžete žádost schválit. Požádejte vlastníka hubu, aby zkontroloval návratovou adresu asistenta.",
     openConsole: "Otevřít konzoli",
     disabled: "Konektory jsou na tomto hubu vypnuté. Vlastník je může zapnout pomocí {{command}}.",
   },

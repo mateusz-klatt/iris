@@ -348,6 +348,7 @@ const translation = {
     expired: "Bu isteğin süresi doldu veya zaten yanıtlandı. Asistandan yeniden başlayın.",
     failed: "Iris merkeze ulaşamadı. Yeniden deneyin.",
     badCallback: "Yanıtınız kaydedildi, ancak merkez https olmayan bir dönüş adresi döndürdü, bu yüzden Iris onu açmadı. Asistandan yeniden başlayın.",
+    unusableCallback: "Bu tarayıcı o adresi açamıyor, bu yüzden onaylayamazsınız. Merkezin sahibinden asistanın dönüş adresini kontrol etmesini isteyin.",
     openConsole: "Konsolu aç",
     disabled: "Bu merkezde bağlayıcılar kapalı. Sahibi bunları {{command}} ile açabilir.",
   },

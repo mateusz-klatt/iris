@@ -348,6 +348,7 @@ const translation = {
     expired: "Nag-expire na ang kahilingang ito o nasagot na. Magsimulang muli mula sa assistant.",
     failed: "Hindi maabot ng Iris ang hub. Subukang muli.",
     badCallback: "Naitala ang sagot mo, pero nagbalik ang hub ng return address na hindi https, kaya hindi ito binuksan ng Iris. Magsimulang muli mula sa assistant.",
+    unusableCallback: "Hindi mabuksan ng browser na ito ang address na iyon, kaya hindi ka makakapag-apruba. Hilingin sa may-ari ng hub na suriin ang return address ng assistant.",
     openConsole: "Buksan ang console",
     disabled: "Naka-off ang mga connector sa hub na ito. Maaaring i-on ito ng may-ari gamit ang {{command}}.",
   },

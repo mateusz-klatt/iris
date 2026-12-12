@@ -1599,8 +1599,11 @@ The OAuth endpoints, the consent API and the MCP endpoint are below.
 `{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
 and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes of printable
 UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
-host, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
+host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
+The port is at most 65535, an IPv6 address has no zone, and a host whose last label is a number is a
+dotted IPv4 address. The hub does not check the rules for internationalized names: the consent page
+turns Approve off when the browser cannot parse the callback.
 Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
 when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this

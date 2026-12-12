@@ -80,12 +80,32 @@ it("reads the request once, shows what it asks for and returns the approval to t
 it.each([
   ["a port", "https://assistant.example:8443/cb?x=1", "assistant.example:8443"],
   ["letters that look like another host's", "https://сlaude.ai/cb", "xn--laude-0ye.ai"],
-  ["an address the browser cannot read", "https://assistant.example:port/cb", "https://assistant.example:port/cb"],
 ])("shows where the answer goes for %s", async (_, uri, host) => {
   consentHandlers();
   server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, redirect_uri: uri })));
   render(<App connect={() => () => {}} />);
   expect(await screen.findByText(`Your answer goes to ${host}.`)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("does not let a person approve a callback the browser cannot open", async () => {
+  const user = userEvent.setup();
+  const decisions: { action: unknown }[] = [];
+  consentHandlers(decisions);
+  // Cyrillic letters and a port past 65535. The address is shown as registered.
+  const uri = "https://сlaude.ai:65536/cb";
+  server.use(http.post("*/v1/ui/connector/request", () => HttpResponse.json({ ...consent, redirect_uri: uri })));
+  render(<App connect={() => () => {}} />);
+  expect(await screen.findByText(`Your answer goes to ${uri}.`)).toBeVisible();
+  const approve = screen.getByRole("button", { name: "Approve" });
+  expect(approve).toBeDisabled();
+  expect(approve).toHaveAccessibleDescription(/^This browser cannot open that address, so you cannot approve\./);
+  expect(screen.getByRole("alert")).toHaveTextContent("This browser cannot open that address");
+  await user.click(approve);
+  expect(decisions).toEqual([]);
+  // Denying uses up the request without giving the assistant anything.
+  expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
 });
 
 it.each(["first-person", "second-person"])("identifies %s when two accounts share a display name", async (username) => {
