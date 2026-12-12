@@ -6,6 +6,7 @@ import { decideConnectorRequest, getConnectorRequest, type AccountSession, type 
 import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
 import { recordName } from "./recordName";
+import { Isolated } from "./SharedAuthor";
 import "./account.css";
 
 const scopeKeys: Record<string, string> = {
@@ -131,7 +132,8 @@ export default function Connect({ request, session, onDone }: { request: string;
 
   const { display_name: displayName, username } = session.account;
   const host = loaded.kind === "ready" ? callbackHost(loaded.consent.redirect_uri) : null;
-  const account = displayName ? `${displayName} (${username})` : username;
+  // The display name is isolated on its own too, so a direction control in it cannot move the username.
+  const account = displayName ? <><bdi>{displayName}</bdi> ({username})</> : username;
   return <main className="content">
     <section className="iris-connect settings-card" aria-labelledby="iris-connect-heading">
       <h1 id="iris-connect-heading">{t("connect.title")}</h1>
@@ -144,7 +146,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         </div>
       </> : null}
       {loaded.kind === "ready" ? <>
-        <p className="iris-connect-who">{t("connect.request", { client: loaded.consent.client_name, account })}</p>
+        <p className="iris-connect-who"><Isolated values={{ client: loaded.consent.client_name, account }} text={(slots) => t("connect.request", slots)} /></p>
         <p className="iris-connect-who">{t("connect.callback", { host: host ?? loaded.consent.redirect_uri })}</p>
         {/* Approving would use up the request, and the browser could not take the answer back. */}
         {host === null ? <p id="iris-connect-unusable" role="alert">{t("connect.unusableCallback")}</p> : null}

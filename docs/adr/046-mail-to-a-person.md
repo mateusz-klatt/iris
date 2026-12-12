@@ -95,6 +95,11 @@ the message's own repository; through the connector, that includes holding `iris
 named person sees "to you" and their own read mark for as long as they can read that repository.
 This matters because a member cannot list accounts today.
 
+A connector's `threads` row names at most 32 of a thread's people, first by username, and is
+`truncated` when it omits some. Without that bound a thread naming a few thousand people would
+exceed the connector's response cap even with `limit: 1`, and could not be listed at all. The
+console's own list has no such cap and stays whole.
+
 An open tab may go on showing a person who can no longer be named until it next refreshes. That
 reader was already shown the name, and the hub checks every recipient again at the send.
 

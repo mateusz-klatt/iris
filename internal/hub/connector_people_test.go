@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -74,6 +75,41 @@ func TestConnectorPeopleNeedThePersonsOwnTick(t *testing.T) {
 	h, _, _ := connectorSendSetup(t, (*Hub).EnableConnectorPeople)
 	if scope := connectorScopeToken(t, h, connectorPeopleScope, `,"allow_people":true`)["scope"]; scope != "iris.read offline_access" {
 		t.Fatal("people without sending granted", scope)
+	}
+}
+
+// A thread can name thousands of people. A threads row names at most 32 of them and says it
+// omitted some, so that one summary cannot exceed the response cap even with limit 1.
+func TestConnectorThreadsBoundThePeopleOfASummary(t *testing.T) {
+	h, file := connectorSetup(t, (*Hub).EnableConnectorSend, (*Hub).EnableConnectorPeople)
+	person := consoleAccount(t, h, "Person", "member")
+	repo := connectorSession(t, h, "alpha")["repository_id"].(string)
+	consoleDB(t, file, "INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,'rw')", person.ID, repo)
+	access := connectorScopeToken(t, h, connectorPeopleScope, `,"allow_send":true,"allow_people":true`)["access_token"].(string)
+	sent, _, result := mcpTool(t, h, access, "send", map[string]any{"repository_id": repo, "to": []any{"me"}, "body": "to many"})
+	if result["isError"] == true {
+		t.Fatal(result)
+	}
+	// Each name escapes to six bytes a character, so fewer people than in real use fill the cap.
+	const people = 800
+	consoleDB(t, file, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,display_name,created_ms)
+ SELECT printf('ca_many%05d',i),printf('person%05d',i),printf('person%05d',i),'x','operator',0,printf('%.512c',char(0x3c)),0 FROM n`, people)
+	consoleDB(t, file, "INSERT INTO PersonDelivery(message_id,account_id,thread_id) SELECT ?,id,? FROM ConsoleAccount WHERE id LIKE 'ca_many%'", sent["message_id"], sent["thread_id"])
+	// The console's own list stays whole, and it alone is larger than a tool result may be.
+	b := connectorBrowser(t, h, "Person")
+	console := connectorCall(h, "GET", "/v1/ui/threads?limit=1", "", http.Header{"Origin": {connectorOrigin}}, b.cookie)
+	if named := connectorJSON(t, console)["threads"].([]any)[0].(map[string]any)["people"].([]any); len(named) != people+1 || console.Body.Len() < connectorToolTextLimit {
+		t.Fatalf("fixture: the console names %d people in %d bytes", len(named), console.Body.Len())
+	}
+	page, text, result := mcpTool(t, h, access, "threads", map[string]any{"limit": 1})
+	if result["isError"] == true {
+		t.Fatal(text)
+	}
+	row := page["threads"].([]any)[0].(map[string]any)
+	named := row["people"].([]any)
+	if row["truncated"] != true || len(named) != 32 || named[0].(map[string]any)["id"] != person.ID || named[1].(map[string]any)["id"] != "ca_many00001" {
+		t.Fatal("people", row["truncated"], len(named), named[:2])
 	}
 }
 

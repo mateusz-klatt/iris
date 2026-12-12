@@ -221,10 +221,10 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 	}{
 		{"thread", map[string]any{"thread_id": "missing"}, "not_found"},
 		{"thread", map[string]any{"thread_id": thread, "repository_id": fromRepo}, "not_found"},
-		{"threads", map[string]any{"sort": "oldest"}, "sort"},
-		{"threads", map[string]any{"limit": 101}, "limit"},
-		{"search", map[string]any{"q": ""}, "q"},
-		{"thread", map[string]any{"thread_id": thread, "extra": true}, "extra"},
+		{"threads", map[string]any{"sort": "oldest"}, "argument sort does not meet enum"},
+		{"threads", map[string]any{"limit": 101}, "argument limit does not meet maximum"},
+		{"search", map[string]any{"q": ""}, "argument q does not meet minLength"},
+		{"thread", map[string]any{"thread_id": thread, "extra": true}, "an argument is not in the tool's input schema"},
 	} {
 		_, text, result := mcpTool(t, h, access, tc.name, tc.arguments)
 		if result["isError"] != true || !strings.Contains(text, tc.want) || result["_meta"] != nil {

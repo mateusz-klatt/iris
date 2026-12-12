@@ -1601,7 +1601,10 @@ The OAuth endpoints, the consent API and the MCP endpoint are below.
 `POST /v1/connector/clients` takes
 `{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
 and returns `{"client":{...},"client_secret":"..."}`. The name has 1–128 bytes of printable
-UTF-8 without surrounding spaces. Each of the 1–8 redirect URIs is an absolute `https` URI with a
+UTF-8 without surrounding spaces or Unicode direction controls (`Bidi_Control`, such as U+202E).
+The console shows the name inside a sentence about the person, where such a control could reorder
+the words. A name stored before this check keeps working, and the console sets every name apart
+with `<bdi>` anyway. Each of the 1–8 redirect URIs is an absolute `https` URI with a
 host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
 The port is at most 65535 and not one that browsers
@@ -1851,7 +1854,7 @@ account and its repository grants in its own transaction.
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
 | `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
-| `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants and 32 authors. Relevance is available to operators |
+| `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
 | `people` | `repository_id` (required), `before`, `limit` | A page of the people who can be named on mail from a repository the account can write to |
@@ -1870,12 +1873,17 @@ lease to make up for the stall.
 
 Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
-are refused. Reading a thread leaves delivery and unread states as they were.
+are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
+the argument and the rule, such as `argument body does not meet maxLength in the tool's input
+schema` or `argument body is required`, and never repeats the value. A call to a tool that does
+not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent. Reading a thread leaves delivery and unread states as they were.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
 such mail, like the console's `to_you=1`. Only a grant with `iris.people` is also shown the other
-`people` named on a message, where the account is.
+`people` named on a message, where the account is. A `threads` row lists the first 32 of them by
+username and is `truncated` when it omits more, so that one thread naming thousands of people
+still fits in a result. The console's own `GET /v1/ui/threads` lists them all.
 
 `send` exists only with `iris serve --connector-send`. `to` holds 1 to 10 agent IDs; a name or any
 other address is `not_found`. With `--connector-people`, which also adds the `people` tool, `to` takes

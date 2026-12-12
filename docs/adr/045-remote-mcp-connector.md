@@ -111,6 +111,11 @@ The hub is both the authorization server and the protected resource.
   finds there, and a connection without `offline_access` ends with its first access token.
   A tool outside the granted scopes returns a tool error with an `insufficient_scope` challenge in `_meta["mcp/www_authenticate"]`.
   It includes an `error_description`, `resource_metadata` and the required scope.
+  Arguments outside a tool's input schema are refused by the MCP SDK before Iris's handler runs,
+  and its error quotes the value, a whole body included, outside `untrusted_data`. The hub replaces
+  that error with a `bad_request` that names only the argument and the schema rule, or the missing
+  argument from the tool's declared `required` list. An unknown tool keeps the SDK's `-32602` with
+  the fixed message `unknown tool`, since the SDK's own repeats the name the client sent.
 - **Grants:** `authorization_code` with PKCE `S256` only, plus `refresh_token`. The
   `resource` parameter (RFC 8707) is required on the authorize request and the code exchange.
   A refresh may omit it and stays bound to the resource of its grant. A value that is sent must
@@ -125,7 +130,9 @@ The hub is both the authorization server and the protected resource.
   `iris connector client add --name … --redirect-uri … [--auth-method client_secret_basic|client_secret_post]`.
   The hub prints the client secret exactly once. Redirect URIs must be HTTPS and contain no
   fragment, userinfo, or query keys reserved for OAuth responses (`state`, `iss`, `code`, `error`,
-  `error_description`, `error_uri`). The check decodes percent escapes in query keys. The hub
+  `error_description`, `error_uri`). The check decodes percent escapes in query keys. The name
+  may hold no Unicode direction control: the console shows it inside a sentence about the person,
+  "Anna via Claude", and also isolates it with `<bdi>`, which covers names stored earlier. The hub
   compares approved URIs byte for byte. The owner pastes the client ID and
   secret into the assistant's advanced OAuth settings. The callback each assistant shows
   is the one registered: today `https://claude.ai/api/mcp/auth_callback` and the ChatGPT
@@ -399,7 +406,8 @@ together with working authorize and token endpoints, never as a stub.
      and claim fence counters. The connector roster is selected live agents first, then
      most recently seen, then by name, before mail counts are loaded. A cut roster also
      gives `agent_count`, the total the account may read.
-   - `threads` loads up to 32 participants and 32 authors per row. Members get chronological
+   - `threads` loads up to 32 participants, 32 authors and, with `iris.people`
+     ([ADR 046](046-mail-to-a-person.md)), 32 named people per row. Members get chronological
      matches and cursors, because FTS5's BM25 uses statistics from the entire index.
      When a list is cut, `whoami` and `fleet` mark the result and `threads` marks the affected
      row with `truncated: true`.
