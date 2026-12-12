@@ -435,7 +435,8 @@ for any installation that still uses it.
 **Owner.** Approve the window only after all installations passed step 5,
 the inventory has no active unbound labels, and the fresh backup and restore
 check succeeded. Record the maintenance window and pause coordination. Set
-`before=$backup` now, once. It names the pre-cutover backup in every later check.
+`before=$backup` now, once. In PowerShell, use `$Before = $Backup`. It names the
+pre-cutover backup in every later check.
 
 For an Iris-managed hub on systemd, launchd or Windows, use
 `iris service stop`, then `iris service status`. Expect `active: false`
@@ -507,6 +508,13 @@ iris service install --listen "$listen" --db "$db" --token-file "$owner" --requi
   wait_hub && iris service status
 ```
 
+On Windows, installation already waits for the hub:
+
+```powershell
+iris service install --listen $Listen --db $Db --token-file $Owner --require-host-tokens &&
+    iris service status
+```
+
 Expect `installed`, then `installed: true` and `active: true` with exit 0.
 If it fails, inspect the service and hub logs before retrying. For a hand-managed
 hub, append `--require-host-tokens` to the recorded `iris serve` command
@@ -542,7 +550,9 @@ docker compose -f iris-compose.yml exec -T iris /iris healthcheck --url "$hub_in
 ```
 
 Healthcheck exits zero. The first list shows `"enforced"`; the second
-fails with unauthorized. Confirm the protected `host-tokens` marker
+must fail with the hub's `unauthorized` answer. A local error such as a missing
+file proves nothing about the old secret. On Windows, run the same three commands
+with `$Listen`, `$Owner` and `"$Before\owner.token"`. Confirm the protected `host-tokens` marker
 exists at its recorded path. Run step 5's coordination checks with bound
 clients. From a private owner shell, point a one-off doctor at the rotated
 owner file with `IRIS_TOKEN_FILE="$owner" IRIS_HUB_URL="$hub" iris doctor`,
