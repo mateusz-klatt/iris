@@ -26,23 +26,42 @@ numbers from before the repository history rewrite of 2026-11-08, such as `993e5
 evidence. They are not revisions of the current `main`. Anything not measured is listed under "Not
 done or not measured".
 
+## Client support in 1.0
+
+Iris 1.0 supports Claude Code and Codex CLI on Linux, macOS and Windows.
+
+Antigravity CLI, Grok (standalone), Grok Build (unified), and Kimi Code are unsupported in 1.0
+because they are out of use and no live clients are available to measure later versions.
+Cursor Agent (legacy) is unsupported in 1.0 because no Cursor client is installed on the fleet.
+GitHub Copilot CLI is unsupported in 1.0 because access is unavailable until 2027-01-01.
+All six integrations remain in Iris and may still work. A 1.x release can add support once the
+integration has been measured live on Linux, macOS and Windows.
+
 ## Wake by client
 
-Wake starts a turn in an idle session when Iris has new attention for it. Each wake can spend model
-budget, and each mechanism asks the client or its model to do something; none enforces it. Since
-[ADR 031](adr/031-wake-only-in-interactive-sessions.md), Iris arms wake only in an interactive
-session. A print-mode, exec or protocol-server run gets no request.
+Wake can start a turn in an idle session when Iris has new attention for it. Cursor can follow up
+after a turn. Either can spend model budget. The client or model decides how to respond. Iris arms
+wake only in interactive sessions. [ADR 031](adr/031-wake-only-in-interactive-sessions.md)
 
-| Client | Wake | Where it is described |
-|---|---|---|
-| Claude Code | On by default | the plugin's `iris watch` monitor |
-| Codex | On by default, after a positive native idle check. A real Iris delivery woke the same idle thread on Windows, WSL and macOS with Iris v0.1.19. | [codex-wake.md](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
-| Grok (standalone) | On by default. Idle wake through the monitor was measured on 2026-11-27 in a live interactive session with Grok 1.0.92 and Iris 0.1.17 on macOS (Intel). Linux and Windows remain unmeasured. | [Batch B](#measured-behaviour), [grok-wake.md](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
-| Grok Build (unified) | Runs as the client `grok`, also when started as `agent` or `cursor-agent`. Hooks were captured, and the MCP binding was measured live, with 2.0.13 on Windows, macOS and Linux. Idle wake on this version has no recorded measurement. | [ADR 042](adr/042-unified-grok-build-cursor-cli.md) |
-| Antigravity | On by default; whether agy asks before each arming depends on its permission mode | [antigravity-wake.md](antigravity-wake.md), [ADR 028](adr/028-antigravity-idle-wake.md) |
-| Copilot | On only when Copilot CLI's experimental mode is enabled | [copilot-wake.md](copilot-wake.md), [ADR 024](adr/024-copilot-extension-wake.md) |
-| Kimi | On by default on Linux, where its native acceptance passed with Kimi 2.6.1; off on macOS and Windows until theirs. In Kimi's default Ask mode every arming and every Iris call in a woken turn waits for approval, unless the user approves them for the session. | [kimi-wake.md](kimi-wake.md), [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
-| Cursor (legacy) | On by default at the end of a turn only. An idle session waits for the next prompt, and print mode (`-p`, `--print`) gets no follow-up. Live-checked on Linux under WSL with Cursor `2026.11.13-eacade1`. The `2026.11.22` launcher still needs a Linux rerun. Stop follow-up failed on 2026-11-27 on `claude-laptop-iris` (Intel macOS). The fixed build on macOS and the Windows path still need live checks. | [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [#467](https://github.com/mateusz-klatt/iris/issues/467), [#470](https://github.com/mateusz-klatt/iris/pull/470) |
+The live v0.15.0 results on this page are from 2026-12-12. The runs used official Iris
+[v0.15.0](https://github.com/mateusz-klatt/iris/releases/tag/v0.15.0) (`4643695`), Claude Code
+2.1.346 (Haiku), and Codex CLI 0.177.3. All used a scratch hub on loopback
+and disposable repositories, except the Windows wake check, which ran in an Iris checkout.
+Sessions were interactive on Intel macOS 26.7.3 (Codex ran gpt-6-luna) and in the Claude Code
+wake checks on WSL2 and native Windows 11 (10.0.26300). The other WSL2 and Windows checks were
+headless (Codex ran gpt-6.1-terra). The Windows checks and the WSL2 wake check used a scripted
+Iris peer.
+
+| Client | Linux | macOS | Windows | Wake path and reason |
+|---|---|---|---|---|
+| Claude Code | Measured on WSL2 with Claude Code 2.1.346 (Haiku 5.5) and v0.15.0 on the hub and `iris watch`. After 61 s idle, the hub recorded mail at 18:44:00.303 UTC and the monitor triggered a turn at 18:44:00.529 UTC. Claude called `inbox` and `ack` on its own. The sender saw `handled` at 18:44:04.175 UTC. | Measured on v0.15.0. Mail was created at 18:38:10.693 UTC. The monitor event started a turn at 18:38:10.930. The sender's receipt showed `handled`. | Measured with Claude Code 2.1.346 (Haiku 5.5) and v0.15.0 on the hub and `iris watch`. After 64 s idle, the hub recorded mail at 18:56:00.539 UTC and the monitor event started a turn at 18:56:00.762 UTC. Claude called `inbox` and `ack`, as its first prompt had asked it to do for later notifications. The sender saw `handled` at 18:56:05.451 UTC. | Wake uses the default `iris watch` plugin monitor. [Linux monitor run](research/clients/claude-code.md#a5-wake-up-the-plugin-monitor) |
+| Codex | Measured on WSL. | Measured. | Measured. | All three runs used Codex 0.173.0 and Iris v0.1.19 on 2026-12-02. Wake is on by default after a positive native idle check. [Wake guide](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
+| Grok (standalone) | Unsupported in 1.0. | Unsupported in 1.0. Idle wake was measured on 2026-11-27 with Grok 1.0.92 and Iris 0.1.17. | Unsupported in 1.0. | No live client is available for later versions. Stop asks the model to run a monitor. [Live run](#measured-behaviour), [Grok wake guide](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
+| Grok Build (unified) | Unsupported in 1.0. | Unsupported in 1.0. | Unsupported in 1.0. | No live client is available for later versions. Idle wake has no recorded measurement. Unified launchers use the `grok` adapter. [ADR 042](adr/042-unified-grok-build-cursor-cli.md) |
+| Antigravity | Unsupported in 1.0. The helper woke `agy` 1.5.8 on WSL on 2026-11-13. | Unsupported in 1.0. Stop arming was observed with `agy` 1.5.9 on 2026-11-14. Wake delivery was unmeasured. | Unsupported in 1.0. A manually armed helper woke `agy` 1.5.8 on 2026-11-14. | No live client is available for later versions. `agy` decides whether to approve arming. [ADR 028](adr/028-antigravity-idle-wake.md), [Windows run](https://github.com/mateusz-klatt/iris/pull/340) |
+| Copilot | Unsupported in 1.0. The extension woke Copilot CLI 1.0.109 on WSL on 2026-11-12. | Unsupported in 1.0. | Unsupported in 1.0. | Copilot is unavailable until 2027-01-01. The extension needs experimental mode. [Live run](research/clients/copilot-extension-wake-2026-11-12.md), [ADR 024](adr/024-copilot-extension-wake.md) |
+| Kimi | Unsupported in 1.0. Native wake passed on WSL on 2026-11-14 with Kimi 2.6.1 and Iris 0.1.3. | Unsupported in 1.0. | Unsupported in 1.0. | No live client is available for later versions. The prompt asks the model to arm a one-shot watcher. The code defaults to on for Linux and off for macOS and Windows. [ADR 030](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) |
+| Cursor (legacy) | Unsupported in 1.0. Stop follow-up passed on WSL on 2026-11-14 with Cursor `2026.11.13-eacade1` and Iris `3e32358`. | Unsupported in 1.0. Stop follow-up failed on 2026-11-27 with Cursor `2026.11.22-e9042b2` and Iris 0.1.17. | Unsupported in 1.0. No live Stop follow-up is recorded. | No Cursor client is installed on the fleet. Stop can follow up after a turn. Mail sent while idle waits for the next prompt. [ADR 029](adr/029-cursor-stop-followup.md#live-check-of-the-installed-hooks), [launcher fix](https://github.com/mateusz-klatt/iris/pull/470) |
 
 The Codex default rests on [ADR 023](adr/023-default-codex-wake-after-idle-check.md). On
 2026-12-02 the fleet observed real Iris deliveries wake already-idle threads on signed Iris
@@ -54,8 +73,7 @@ fetch in the new turn. The WSL record confirms acknowledgement.
 
 These are individual live observations for those installations. The earlier
 [acceptance record](research/clients/codex-iris-idle-wake-2026-11-12.md) measured the original
-opt-in runner. Overall wake cost and the other clients' platform coverage still need their own
-measurements.
+opt-in runner. Overall wake cost remains unmeasured.
 
 [#511](https://github.com/mateusz-klatt/iris/issues/511) reported fleet-wide lease losses and
 stop/resume wakes under hub load. The fix bounds accepted renewals independently of client
@@ -65,7 +83,8 @@ about a loss replaced within 60 s, but still announces waiting mail. See D7-D9 i
 
 ## First milestone
 
-From `docs/spec/requirements.md`:
+The [first milestone](spec/requirements.md#first-milestone) checks Iris across hosts. The
+[client rows below](#not-done-or-not-measured) give the evidence for each client and system.
 
 | Step | State | Evidence |
 |---|---|---|
@@ -134,14 +153,14 @@ Against the production hub, over TLS:
   claim as `yes` and MCP as `no`. The recorder fix merged on 2026-11-27
   ([#473](https://github.com/mateusz-klatt/iris/pull/473)).
 - **Claude and Codex in one worktree.** Actual concurrent clients on macOS and WSL preserved edits
-  to separate files and refused native Edit/apply_patch attempts against the other session's claim
+  to separate files. The macOS run recorded a Codex `apply_patch` refusal. The WSL run recorded
+  refusals for Claude `Edit` and Codex `apply_patch` against the other session's claim
   (#208, [measurement record](research/shared-worktree.md)). WSL also demonstrated silent shell
   overwrites and commits containing both sessions' changes. In a linked-worktree control, the shell
   warned and the commit guard refused the conflicting commit. A shared worktree therefore needs one
   owner for Git operations and agreed file ownership; that is coordination, not Iris enforcement.
   Separate worktrees isolate working files, HEAD and index. These bounded runs do not establish
-  freedom from Git races. The Windows observations lack captured refusal text and include a
-  confounded attempt, so they are not native-contention proof in that record.
+  freedom from Git races. The Windows v0.15.0 refusal runs used a scripted peer.
 - **Recovery across hub restarts.** A heartbeat reattaches `iris mcp` and `iris watch` within the
   recovery window (#28). A hook keeps its session's generation and reattaches with that proof. A
   hook without it refuses an edit rather than allowing it unclaimed (#55). With a real Claude Code
@@ -218,20 +237,36 @@ Against the production hub, over TLS:
 
 ## Not done or not measured
 
-[ADR 041](adr/041-criteria-for-1.0.md) sets the criteria for 1.0. One of them is that every
-"not measured" client row is measured live on Linux, macOS and Windows, or marked unsupported
-there with the reason.
+[ADR 041](adr/041-criteria-for-1.0.md#decision) requires live evidence or a reason for marking
+a path unsupported on each system. The [wake table](#wake-by-client) includes Claude Code's
+message and acknowledgement results and the v0.15.0 test setup.
 
-- **Other clients on real hosts.** Codex has run with Claude in the bounded macOS and WSL
-  shared-worktree experiments above, which cover only those paths. Antigravity and Kimi do not
-  have equivalent end-to-end evidence in this status record. Copilot has run live on Linux only.
-- **Cursor and Grok follow-up checks.** In the 2026-11-27 runs on `claude-laptop-iris` (Intel
-  macOS), Cursor message and acknowledgement remained inconclusive. The interactive run reached
-  Cursor's per-call MCP approval prompt, and a separate `-p` probe recorded MCP rejection
-  ([#472](https://github.com/mateusz-klatt/iris/issues/472)). Cursor's Stop follow-up still needs
-  a live rerun with [#470](https://github.com/mateusz-klatt/iris/pull/470). The Grok terminal
-  capture omits the inbox and acknowledgement results, including the handled receipt. Grok's
-  installed wake integration (ADR 025) has not been re-measured end to end on Linux or Windows.
+| Client and path | Linux (WSL) | macOS | Windows |
+|---|---|---|---|
+| Claude Code, pre-edit refusal | `Edit` was refused on 2026-11-08 with Claude Code 2.1.319 and Iris `993e545`. [Shared worktree](research/shared-worktree.md#wsl-actual-client-control) | On v0.15.0, native `Edit` was refused on a file claimed by Codex. The file hash stayed the same. | On v0.15.0, native `Edit` was refused. The file stayed unchanged. |
+| Claude Code, hub restart recovery | On v0.15.0, the Execution and claimed path stayed the same. The fence rotated. | Writes kept the same Execution after a restart on 2026-11-07. [Iris #55 build](https://github.com/mateusz-klatt/iris/pull/55) | On v0.15.0, the Execution and claim stayed the same. The hub was back after 3.5 s. |
+| Claude Code, `iris doctor --live` | Claude Code 2.1.319 passed on 2026-11-07. [Iris #83 build](https://github.com/mateusz-klatt/iris/pull/83) | Passed on 2026-11-27 with doctor `e8711c9` and Iris 0.1.17 hooks. [Batch C](#measured-behaviour) | Passed on v0.15.0. |
+| Codex, pre-edit refusal | `apply_patch` was refused on 2026-11-08 with Codex 0.167.0 and Iris `993e545`. [Shared worktree](research/shared-worktree.md#wsl-actual-client-control) | `apply_patch` was refused on 2026-11-08 with Codex 0.167.0 and Iris `993e545`. [Shared worktree](research/shared-worktree.md#observed-behaviour) | On v0.15.0, native `apply_patch` was refused. The file stayed unchanged. |
+| Codex, message and acknowledgement | The woken turn fetched and acknowledged mail on 2026-12-02 with Codex 0.173.0 and Iris v0.1.19. [Wake record](#wake-by-client) | On v0.15.0, Codex read the mail after a prompt. The sender's receipt showed `handled`. | On v0.15.0, Codex received and acknowledged the message. The sender's receipt showed `handled`. |
+| Codex, hub restart recovery | On v0.15.0, the Execution and claimed path stayed the same. The fence rotated. | On v0.15.0, the Execution, generation and claimed paths stayed the same. The fences rotated. | On v0.15.0, the Execution and claim stayed the same. The hub was back after 3.5 s. |
+| Codex, `iris doctor --live` | Passed on v0.15.0. | Passed on 2026-11-27 with doctor `e8711c9` and Iris 0.1.17 hooks. [Batch C](#measured-behaviour) | Passed on v0.15.0. |
+
+### Earlier measurements for clients unsupported in 1.0
+
+| Client | Linux | macOS | Windows |
+|---|---|---|---|
+| Antigravity | With `agy` 1.5.21 on 2026-12-01, live doctor passed and the audit exercised claims and MCP. [WSL audit](https://github.com/mateusz-klatt/iris/pull/518) | With `agy` 1.5.3 on 2026-11-07, a claimed edit was refused, a message was acknowledged and live doctor passed. [Research](research/clients/antigravity.md#h-measured-on-macos-153-2026-11-07), [Doctor](https://github.com/mateusz-klatt/iris/pull/104) | The wake run with `agy` 1.5.8 on 2026-11-14 recorded three acknowledgements. [Live run](https://github.com/mateusz-klatt/iris/pull/340) |
+| Grok (standalone) | — | Grok 1.0.92 registered and passed the fixed live doctor on 2026-11-27. The wake capture lacks refusal and acknowledgement results. [Batches B and C](#measured-behaviour) | — |
+| Grok Build (unified) | Grok 2.0.13 hooks were captured on 2026-12-05. [Linux captures](../internal/hook/testdata/grok/unified-2.0/linux/README.md) | Grok 2.0.13 hooks were captured on 2026-12-05. [macOS captures](../internal/hook/testdata/grok/unified-2.0/README.md) | Grok 2.0.13 hooks were captured on 2026-12-06. [Windows captures](../internal/hook/testdata/grok/unified-2.0/windows/README.md) |
+| Kimi | Kimi 2.6.1 with Iris 0.1.3 refused a claimed write and fetched mail on 2026-11-14. [WSL run](adr/030-kimi-one-shot-wake.md#native-acceptance-on-linux) | Live doctor passed on 2026-11-07 with the build in #114. [Mac doctor](https://github.com/mateusz-klatt/iris/pull/114) | — |
+| Copilot | Copilot CLI 1.0.109 fetched and acknowledged mail on 2026-11-12. [WSL run](research/clients/copilot-extension-wake-2026-11-12.md#the-woken-turn) | Copilot CLI 1.0.107 had a hook launch failure off `PATH` on 2026-11-07. [Mac probe](https://github.com/mateusz-klatt/iris/pull/87) | — |
+| Cursor (legacy) | — | Cursor `2026.11.22-e9042b2` refused a claimed edit on 2026-11-27. Message and acknowledgement were inconclusive. Live doctor passed on 2026-11-30 with Iris `dc5fa21`. [Batch A](#measured-behaviour), [Mac doctor](https://github.com/mateusz-klatt/iris/pull/484) | Cursor `2026.11.22-e9042b2` registered and claimed an edit on 2026-11-30. Live doctor's scratch MCP check failed with Iris `ed17d23`. [Hooks](research/clients/cursor-windows-hooks-2026-11-30.md), [Doctor](https://github.com/mateusz-klatt/iris/issues/501) |
+
+Grok Build 2.0.13 also bound to the correct Iris session live on all three systems after the
+session file fix. [ADR 042](adr/042-unified-grok-build-cursor-cli.md#amendment-2026-12-05-what-the-macos-captures-showed)
+
+### Other gaps
+
 - **Remote execution targets are unprotected.** A client whose tools run on a remote host, in a
   container or in a cloud sandbox changes files Iris neither claims nor checks: the hook sees only the
   machine it runs on (ADR 009). Detection waits for a captured remote payload.
@@ -254,12 +289,6 @@ there with the reason.
 - **Services:** loading the LaunchAgent at login, the `systemd --user` unit starting at boot from
   linger alone, without a login session (it needs the Codex desktop app closed first), and the
   service exit codes on Windows.
-- **`iris doctor --live` coverage.** Claude Code 2.1.319 previously ran against the scratch hub on
-  WSL and macOS. The 2026-11-27 probe by `claude-laptop-iris` (Intel macOS) hit Cursor's per-call
-  MCP approval in `-p` mode ([#472](https://github.com/mateusz-klatt/iris/issues/472)). A 2026-11-30
-  probe with `cursor-agent` 2026.11.22 used a stdio MCP entry without an `env` block. Its `whoami`
-  call reached the configured hub. Commit `7eae518` on `feat/doctor-live-cursor-mcp-allow` records
-  the probe. The Antigravity, Copilot and Kimi live probes remain unmeasured.
 - **Native review of the operator console strings, and layout polish.** The 38 `operator` strings
   are translated into all 44 locales. Claude made the translations, and Codex reviewed them twice,
   with gpt-6.1-sol and then gpt-6-astra. They are machine-made. Each locale file says so above its `operator` block, until a
