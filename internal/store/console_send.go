@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -18,21 +19,72 @@ const (
 	connectorSendWindow = 10 * time.Minute
 )
 
+// A connector's retry key is connectorKeyPrefix, connectorRequestDigest of grant and request, a colon
+// and the connector clock in milliseconds as 20 digits. Hubs since ADR 045 slice 4 use this layout,
+// so an older and a newer hub each find the other's records, after an upgrade or a rollback. Only
+// the store makes keys in this namespace: consoleSend refuses one from the console.
+const (
+	connectorKeyPrefix = "connector:"
+	// connectorKeyAt is the time in a key, and connectorKeyIn keeps to the namespace. Both are
+	// spelled as in the indexes of migration 043, which serve no other spelling.
+	connectorKeyAt = `CAST(substr(key,44,20) AS INTEGER)`
+	connectorKeyIn = `key>='connector:' AND key<'connector;'`
+	// connectorRetrySQL finds the latest first call of one request in the primary key.
+	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? ORDER BY key DESC LIMIT 1`
+	// connectorRecentSQL reads an account's records from after a time, with no upper bound: after
+	// an upgrade, sends that an older hub stored can be ahead of the resumed clock and must count.
+	// Keys far ahead can only be the account's own console keys from an older hub, which the sweep
+	// drops after a day of wall time.
+	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_account
+ WHERE ` + connectorKeyIn + ` AND account_id=? AND ` + connectorKeyAt + `>? AND key GLOB ?`
+)
+
+// connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
+// console stored before it was reserved, without one, is never read as a connector's and ages by
+// the wall clock.
+var connectorKeyGlob = connectorKeyPrefix + strings.Repeat("[0-9a-f]", 32) + ":" + strings.Repeat("[0-9]", 20)
+
+// connectorRequestDigest binds a request to the grant that sent it. A stored record carries the
+// request's digest, so the store can tell from it and the key which grant a record is from.
+func connectorRequestDigest(grant string, request []byte) string {
+	sum := sha256.Sum256([]byte(grant + " " + string(request)))
+	return hex.EncodeToString(sum[:16])
+}
+
 // connectorSendKey is the retry key of a connector's send: the one a first call within
-// connectorSendWindow was stored under, or else a new one. It holds the connector clock, which a
-// step back of the wall clock does not move. A key from after now counts too, because a restart
-// can resume that clock earlier.
-func (t *transaction) connectorSendKey(request [32]byte) (string, error) {
-	sum := sha256.Sum256([]byte(t.connector.grant + " " + string(request[:])))
-	prefix := "connector:" + hex.EncodeToString(sum[:16]) + ":"
-	now := t.connectorNow()
+// connectorSendWindow was stored under, or else a new one at now, the connector clock. A step
+// back of the wall clock does not move that clock. A key from after now counts too, as one from a
+// hub that ran ahead would.
+func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, error) {
+	mine := connectorKeyPrefix + connectorRequestDigest(t.connector.grant, request[:]) + ":"
 	var key string
-	err := t.row("SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? ORDER BY key DESC LIMIT 1",
-		t.console.ID, fmt.Sprintf("%s%020d", prefix, now-connectorSendWindow.Milliseconds()), prefix+";").Scan(&key)
+	err := t.row(connectorRetrySQL, t.console.ID, fmt.Sprintf("%s%020d", mine, now-connectorSendWindow.Milliseconds()), mine+";", connectorKeyGlob).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Sprintf("%s%020d", prefix, now), nil
+		return fmt.Sprintf("%s%020d", mine, now), nil
 	}
 	return key, err
+}
+
+// connectorSent is how many messages the grant sent since a minute before now, the connector
+// clock. It counts the account's retry records whose key is this grant's digest of their own
+// request, so a restart does not reset it and what an older hub stored counts. A refused send
+// stores no record and adds nothing.
+func (t *transaction) connectorSent(now int64) (int, error) {
+	rows, err := t.rows(connectorRecentSQL, t.console.ID, now-time.Minute.Milliseconds(), connectorKeyGlob)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	sent := 0
+	for rows.Next() {
+		var key string
+		var hash []byte
+		rows.Scan(&key, &hash)
+		if strings.HasPrefix(key, connectorKeyPrefix+connectorRequestDigest(t.connector.grant, hash)+":") {
+			sent++
+		}
+	}
+	return sent, rows.Err()
 }
 
 // consoleWriteRepository checks current records, including on a retry after a
@@ -78,13 +130,20 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if r.ReplyTo != "" {
 		operation = "reply"
 	}
+	var connectorNow int64
 	if t.connector != nil {
 		// An assistant brings no retry key it could be trusted to keep, so the store derives one.
-		key, err := t.connectorSendKey(consoleFingerprint(operation, request))
-		if err != nil {
+		// The send records the connector clock it ran at, so a restart resumes from there and
+		// keeps its key inside the retry window and the limit's minute.
+		var err error
+		if connectorNow, err = t.persistConnectorClock(); err != nil {
 			return nil, err
 		}
-		r.Key = key
+		if r.Key, err = t.connectorSendKey(consoleFingerprint(operation, request), connectorNow); err != nil {
+			return nil, err
+		}
+	} else if strings.HasPrefix(r.Key, connectorKeyPrefix) {
+		return nil, fail("bad_request", "retry keys starting with "+connectorKeyPrefix+" are reserved")
 	}
 	saved, err := t.consoleOperation(t.console.ID, r.Key, operation, request)
 	if err != nil {
@@ -170,18 +229,37 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 			cross++
 		}
 	}
-	// Account identity survives logout/relogin. Retries consume no send quota.
-	// Both quotas are conservative on a subsequent storage failure, as machine
-	// cross-repository quotas already are, and are intentionally reset on restart.
-	// The grant's limit comes first, so an assistant past it does not use up the person's own.
-	if t.connector != nil && !t.s.allowWindow("connector-send:"+t.connector.grant, 1, connectorSendLimit, t.s.clock.Now()) {
-		return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
-	}
-	if !t.s.allowCross("console-send:"+t.console.ID, 1, t.s.clock.Now()) {
+	// Account identity survives logout/relogin. Retries consume no send quota. Every limit is
+	// checked before any is charged, so a send one of them refuses costs nothing under the
+	// others. The account's quotas are conservative on a subsequent storage failure, as machine
+	// cross-repository quotas already are, and are intentionally reset on restart. The grant's
+	// limit is counted from its stored sends, so it holds across a restart. It comes last, because
+	// it is the one that reads the database.
+	now := t.s.clock.Now()
+	if !t.s.windowRoom("console-send:"+t.console.ID, 1, crossLimit, now) {
 		return nil, fail("rate_limited", "console sends are limited to 120 a minute per account; retry later")
 	}
-	if cross > 0 && !t.s.allowCross("console-cross:"+t.console.ID, cross, t.s.clock.Now()) {
+	if cross > 0 && !t.s.windowRoom("console-cross:"+t.console.ID, cross, crossLimit, now) {
 		return nil, crossRefused()
+	}
+	if t.connector != nil {
+		sent, err := t.connectorSent(connectorNow)
+		if err != nil {
+			return nil, err
+		}
+		if sent >= connectorSendLimit {
+			return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
+		}
+	}
+	t.s.chargeWindow("console-send:"+t.console.ID, 1, now)
+	if cross > 0 {
+		t.s.chargeWindow("console-cross:"+t.console.ID, cross, now)
+	}
+	// Leases, claims and receipts expire only once the send is accepted. A refused send and an
+	// exact repeat leave them to the next operation, so they neither repeat that work under the
+	// writer lock nor commit it and wake anyone. Nothing checked above depends on it.
+	if err = t.expire(); err != nil {
+		return nil, err
 	}
 	connector := ""
 	if t.connector != nil {
@@ -238,9 +316,10 @@ func consoleSendProjection(result consoleSendResult, repo, account, username, di
 func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, error) {
 	var repo, account, username, display, correspondence, connector string
 	if err := t.row(`SELECT repository_id,COALESCE(sender_account_id,''),COALESCE(sender_username,''),COALESCE(sender_display_name,''),COALESCE(sender_correspondence_locale,''),COALESCE(sender_connector,'') FROM Message WHERE id=? AND sender_account_id=?`, saved.MessageID, t.console.ID).Scan(&repo, &account, &username, &display, &correspondence, &connector); err != nil {
-		return nil, missing(err, "unknown accepted message")
+		return nil, missing(err, consoleResultGone)
 	}
-	if err := t.consoleWriteRepository(repo); err != nil {
+	// Losing the right to write from the origin reads as a deleted result too.
+	if err := t.consoleWritable(repo, consoleResultGone); err != nil {
 		return nil, err
 	}
 	if err := t.recheckPeople(saved.MessageID); err != nil {
@@ -248,15 +327,17 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 	}
 	// Re-read current destinations without re-resolving request addresses. Repair
 	// may move a mailbox; contact/name changes may never redirect an exact retry.
+	// A recipient that can no longer be written to is refused as a deleted one is, so a
+	// retry cannot tell whether a recipient became invisible or was removed.
 	for _, recipient := range saved.RecipientIDs {
 		var currentRepo, client string
 		if err := t.row("SELECT repository_id,client FROM Agent WHERE id=?", recipient).Scan(&currentRepo, &client); err != nil {
-			return nil, missing(err, "unknown accepted recipient")
+			return nil, missing(err, consoleResultGone)
 		}
 		if t.console.Role == "member" && client == "human" {
-			return nil, fail("not_found", "unknown accepted recipient")
+			return nil, fail("not_found", consoleResultGone)
 		}
-		if err := t.consoleWriteRepository(currentRepo); err != nil {
+		if err := t.consoleWritable(currentRepo, consoleResultGone); err != nil {
 			return nil, err
 		}
 	}
@@ -264,12 +345,12 @@ func (t *transaction) consoleReplay(saved *consoleOperation) (map[string]any, er
 		d := &saved.Result.Deliveries[i]
 		var client string
 		if err := t.row(`SELECT `+mailAgentLabel+`,a.repository_id,a.client FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.id=? AND d.message_id=?`, d.ID, saved.MessageID).Scan(&d.Recipient, &d.RepositoryID, &client); err != nil {
-			return nil, missing(err, "unknown accepted delivery")
+			return nil, missing(err, consoleResultGone)
 		}
 		if t.console.Role == "member" && client == "human" {
-			return nil, fail("not_found", "unknown accepted delivery")
+			return nil, fail("not_found", consoleResultGone)
 		}
-		if err := t.consoleWriteRepository(d.RepositoryID); err != nil {
+		if err := t.consoleWritable(d.RepositoryID, consoleResultGone); err != nil {
 			return nil, err
 		}
 	}

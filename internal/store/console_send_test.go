@@ -301,6 +301,49 @@ func TestNamedSendsUseAccountQuotasAndDoNotChargeExactRetries(t *testing.T) {
 	if rowCount(t, s, "SELECT COUNT(*) FROM Message") != 2 {
 		t.Fatal("quota refusal delivered")
 	}
+	// Every limit is checked before any is charged: the refusal above left the account's sends
+	// as they were, one short of the limit, and the next send to another repository takes it.
+	s.cross["console-send:"+a.ID] = crossWindow{start: s.clock.Now(), count: crossLimit - 1}
+	_, err = namedSend(s, a, r)
+	consoleError(t, err, "rate_limited")
+	delete(s.cross, "console-cross:"+a.ID)
+	mustNamedSend(t, s, a, r)
+	r.Key, r.To = "over", []string{aID}
+	_, err = namedSend(s, a, r)
+	consoleError(t, err, "rate_limited")
+}
+
+// A retry cannot tell a recipient the account may no longer write to from one that was deleted.
+func TestNamedRetryRefusesAnInvisibleRecipientAsADeletedOne(t *testing.T) {
+	s, _, ar, _, br := crossRepo(t)
+	aRepo, bRepo := ar["repository_id"].(string), br["repository_id"].(string)
+	aID, bID := ar["agent"].(map[string]any)["id"].(string), br["agent"].(map[string]any)["id"].(string)
+	a := operationAccount(t, s, "Replay")
+	grantNamed(t, s, a, aRepo, "rw")
+	grantNamed(t, s, a, bRepo, "rw")
+	hidden := Request{RepositoryID: aRepo, Key: "hidden", To: []string{bID}, Body: "one"}
+	deleted := Request{RepositoryID: aRepo, Key: "deleted", To: []string{bID}, Body: "two"}
+	origin := Request{RepositoryID: bRepo, Key: "origin", To: []string{aID}, Body: "three"}
+	mustNamedSend(t, s, a, hidden)
+	mustNamedSend(t, s, a, deleted)
+	mustNamedSend(t, s, a, origin)
+	// What the delete triggers do to a retry record.
+	if _, err := s.db.Exec("UPDATE ConsoleOperation SET tombstone=1,result_json=NULL WHERE key='deleted'"); err != nil {
+		t.Fatal(err)
+	}
+	grantNamed(t, s, a, bRepo, "ro")
+	var refusals []string
+	for _, r := range []Request{hidden, deleted, origin} {
+		_, err := namedSend(s, a, r)
+		var domain *Error
+		if !errors.As(err, &domain) || domain.Code != "not_found" {
+			t.Fatal(err)
+		}
+		refusals = append(refusals, domain.Message)
+	}
+	if refusals[0] != refusals[1] || refusals[2] != refusals[1] {
+		t.Fatalf("the refusals differ: %q", refusals)
+	}
 }
 
 func TestNamedSendAndReplayStorageFailuresRemainAtomic(t *testing.T) {

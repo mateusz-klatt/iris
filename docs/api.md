@@ -872,7 +872,9 @@ and saved current recipients, without resolving addresses again. Deleted results
 retain tombstones for 24 hours, and retired repository IDs cannot start sends.
 New sends are limited to 120 a minute per account, with a separate limit of 120
 cross-repository recipients a minute per account. These in-memory quotas reset
-on restart; exact retries do not consume either quota.
+on restart; exact retries do not consume either quota, and a send that one of these
+limits refuses consumes neither. Retry keys starting with `connector:` belong to connector
+sends and are `bad_request` here.
 
 Message, body, history, send and receipt projections include immutable
 `sender_account_id`, `sender_username` and `sender_display_name` when attributed.
@@ -1892,8 +1894,18 @@ other address is `not_found`. With `--connector-people`, which also adds the `pe
 account IDs and `me`, the approving person, as well. `body` is at most 16 KiB and `subject` 1024 bytes. The account needs
 `rw` on `repository_id` and on each recipient's repository. The message is the person's, with
 `sender_connector` naming the assistant. A grant may send 10 new messages a minute, besides the
-account's own limits, and gets `rate_limited` past that. The same call from the same grant within
-ten minutes returns the first result. There is no key argument.
+account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
+sends, so a restart does not reset the count. A send that this limit or one of the account's
+refuses counts toward none of them. The same call from the same grant within ten minutes returns
+the first result, subject to the account's current rights. Both periods are measured on the
+connector clock. There is no key argument.
+
+Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
+reads those that survive, for requests its version supports and under the same check of current
+rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
+one early, and a retry then sends again. A record that one of them stored around a clock correction
+can likewise be deleted by age at the upgrade, so a retry may send again. They also count a grant's sends in memory only, so on those
+versions a restart resets the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make
