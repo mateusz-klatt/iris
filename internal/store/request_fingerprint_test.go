@@ -2,6 +2,8 @@ package store
 
 import (
 	"crypto/sha256"
+	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -167,4 +169,63 @@ func TestGroupedExplicitClaimReplayIgnoresBranchMetadata(t *testing.T) {
 	if replay["token"] != granted["token"] || replay["fence"] == nil {
 		t.Fatal("branch change did not replay the grouped explicit claim", granted, replay)
 	}
+}
+
+// Releases before v0.1.18 hashed the checkout path as sent, so a retry that spells
+// the same checkout another way matches neither digest (#638). key_reused would let
+// the hook allow the edit despite the live claim. The stored refusal is returned.
+func TestALegacyRefusalRetriedUnderAnotherSpellingStillRefuses(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, _ := session(t, s, 1)
+	editor, _ := session(t, s, 2)
+	call(t, s, "touch", touchRequest(holder, "hold", "src/api.go"))
+	group := func(worktree, branch, path string) ClaimGroup {
+		return ClaimGroup{
+			Worktree: worktree, WorktreeID: "dev:editor", CommonDir: worktree + "/.git", Branch: branch,
+			RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Paths: []string{path},
+		}
+	}
+	// store rewrites an operation as v0.1.13 left it: its hash, and conflicts
+	// without the claim's own expiry.
+	store := func(r Request) map[string]any {
+		t.Helper()
+		answer := call(t, s, "touch_files", r)
+		for _, c := range answer["conflicts"].([]map[string]any) {
+			if _, ok := c["claim_expires_at"]; !ok {
+				t.Fatal("a current conflict lost the key that dates older refusals", c)
+			}
+			delete(c, "claim_expires_at")
+		}
+		body, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.db.Exec(`UPDATE Operation SET request_hash=?,result_json=? WHERE key=?`, legacyOperationHash("touch_files", r), string(body), "touch_files:"+r.ToolCallID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("stored v0.1.13 row: %d %v", n, err)
+		}
+		return answer
+	}
+	denied := store(filesTouch(editor, "refused", group("/repo/w2", "", "src/api.go")))
+	if denied["action"] != "deny" {
+		t.Fatalf("refusal: %v", denied)
+	}
+	before := claimRetryRows(t, s)
+	got := call(t, s, "touch_files", filesTouch(editor, "refused", group("/home/editor/checkout", "main", "src/api.go")))
+	if got["action"] != "deny" || got["message"] != denied["message"] || len(got["granted"].([]any)) != 0 {
+		t.Fatalf("respelled v0.1.13 retry: %v", got)
+	}
+	if after := claimRetryRows(t, s); !reflect.DeepEqual(after, before) {
+		t.Fatal("refusing a respelled retry changed the claims, waits or retry record")
+	}
+
+	// An allow is never replayed for a request that does not match it.
+	allowed := store(filesTouch(editor, "allowed", group("/repo/w2", "", "src/free.go")))
+	if allowed["action"] != "allow" {
+		t.Fatalf("grant: %v", allowed)
+	}
+	expectError(t, s, "touch_files", filesTouch(editor, "allowed", group("/home/editor/checkout", "main", "src/free.go")), "key_reused")
 }

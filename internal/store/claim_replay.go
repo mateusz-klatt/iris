@@ -158,8 +158,9 @@ func isKeyReused(err error) bool {
 
 // A client can legitimately reuse a positional ID. Where the repository opted
 // in, report an independently verified current conflict using the edit decision
-// contract. Keep the normal retry error for a request with no such conflict.
-func (t *transaction) reusedGroupedTouch(e execution, groups []ClaimGroup, reused error) (map[string]any, error) {
+// contract. Keep the normal retry error for a request with no such conflict,
+// unless the stored answer is a refusal whose hash cannot show a respelled retry.
+func (t *transaction) reusedGroupedTouch(e execution, groups []ClaimGroup, stored map[string]any, reused error) (map[string]any, error) {
 	replay := touchReplay{repos: make(map[string]*replayRepository)}
 	for _, group := range groups {
 		repo, key, err := t.replayCheckout(e, group)
@@ -172,10 +173,30 @@ func (t *transaction) reusedGroupedTouch(e execution, groups []ClaimGroup, reuse
 			}
 		}
 	}
-	if len(replay.conflicts) == 0 {
-		return nil, reused
+	if len(replay.conflicts) > 0 {
+		return replay.result(e, map[string]any{})
 	}
-	return replay.result(e, map[string]any{})
+	if refusedBeforeSpellingFolded(stored) {
+		return stored, nil
+	}
+	return nil, reused
+}
+
+// refusedBeforeSpellingFolded recognizes a grouped refusal stored before v0.1.18.
+// Those releases hashed each checkout path as the client spelled it and did not
+// keep the spelling, so a mismatch cannot tell a respelled retry from another
+// request. key_reused would let the hook allow the edit, so the refusal stands
+// for both. v0.1.18 began folding spellings and giving every conflict a
+// claim_expires_at, null included, so its absence dates the row. Retention drops
+// such rows a day after they were stored.
+func refusedBeforeSpellingFolded(stored map[string]any) bool {
+	conflicts, _ := stored["conflicts"].([]any)
+	if stored["action"] == "allow" || len(conflicts) == 0 {
+		return false
+	}
+	first, _ := conflicts[0].(map[string]any)
+	_, dated := first["claim_expires_at"]
+	return !dated
 }
 
 func (t *transaction) checkReusedPaths(e execution, repo, key string, paths []string, replay *touchReplay) error {

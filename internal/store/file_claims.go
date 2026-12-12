@@ -70,7 +70,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 	key := "touch_files:" + r.ToolCallID
 	cached, found, err := t.cached(e, key, "touch_files", r)
 	if isKeyReused(err) {
-		return t.reusedGroupedTouch(e, r.Groups, err)
+		return t.reusedGroupedTouch(e, r.Groups, cached, err)
 	}
 	if err != nil {
 		return nil, err
