@@ -174,28 +174,36 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    previous_version=$(docker exec iris /iris version)
    ```
 
-3. Back up the database, the token and the console key, and copy them off the volume. Back up the
-   database as in [Retention and restore](#retention-and-restore-adr-006). The backup copies neither
-   `hub.token` nor the console key, which by default sits beside the database as
-   `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
-   keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
-   with the token file. If the hub's volume is lost, restore them together. A rollback on the same
-   hub keeps the current owner token and enforcement marker.
-   A compatibility backup that is restored without its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
-   `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
-   `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
-   refuses a destination that exists, and the same release can be deployed a second time.
-   `<private-dir>` is an owner-only directory off the volume:
+3. Back up the database and service files to an owner-only directory off the volume. Use the
+   running container's `iris serve` arguments and mounted state to set `db` from `--db`, `owner`
+   from `--token-file`, `key` from `--console-key-file`, and `marker` from `--host-token-marker`.
+   The default key adds `.console.key` to the database path. The default marker is `host-tokens`
+   beside the active owner file, which may have moved during
+   [host-token cutover](host-token-cutover.md#3-separate-the-hub-owner-file-from-the-local-client).
+   Set `key` or `marker` to an empty string only after confirming that file is absent. Stop the
+   deployment if any command in the backup block fails.
 
    ```sh
    stamp=$(date -u +%Y%m%dT%H%M%SZ)
    backup="before-$tag-$stamp.db"
-   docker exec iris /iris admin backup /data/iris.db "/data/$backup"
-   docker cp "iris:/data/$backup" <private-dir>/
-   docker cp iris:/data/hub.token "<private-dir>/hub.token.$stamp"
-   docker cp iris:/data/iris.db.console.key "<private-dir>/iris.db.console.key.$stamp"
-   chmod 600 <private-dir>/*
+   backup_dir="/path/to/private-backups/before-$tag-$stamp"
+   (
+     set -e
+     mkdir -m 700 "$backup_dir"
+     docker exec iris /iris admin backup "$db" "/data/$backup"
+     docker cp "iris:/data/$backup" "$backup_dir/$backup"
+     docker cp "iris:$owner" "$backup_dir/owner.token"
+     if [ -n "$key" ]; then docker cp "iris:$key" "$backup_dir/console.key"; fi
+     if [ -n "$marker" ]; then docker cp "iris:$marker" "$backup_dir/host-tokens"; fi
+     chmod 600 "$backup_dir"/*
+   )
    ```
+
+   If the volume is lost, keep the archived owner token and marker with the recovered service.
+   A rollback on the same hub uses its current owner token and marker. A compatibility backup
+   restored without the marker or `--require-host-tokens` starts in compatibility mode. If `--db`
+   and `--token-file` share a directory symlink or junction that may be retargeted to a backup,
+   give `--host-token-marker` a path outside it.
 
 4. Change the pinned digest in `<host-compose>` to the digest of `$IMAGE`, then replace the
    container. `--no-build` and `--pull never` prevent Docker Compose from building or pulling an
@@ -465,15 +473,23 @@ counts, including zero at startup. The sweep cannot tell a probe from a real che
 that a client process exited, bound mail storage, or erase copies in backups. It changes hub records
 without changing client processes or checkout files. Claims remain advisory outside mediated actions.
 
-To take a backup while the hub runs, on the hub's machine:
+To take a backup while a native hub runs, set `db`, `owner`, `key` and `marker` from the running
+service as in [the container backup step](#deploying-the-public-hub-from-a-release-image). Set
+`backup_dir` to a new directory in private storage. Stop if the block fails.
 
 ```sh
-iris admin backup /data/iris.db /path/to/new-backup.db
+(
+  set -e
+  mkdir -m 700 "$backup_dir"
+  iris admin backup "$db" "$backup_dir/iris.db"
+  install -m 600 "$owner" "$backup_dir/owner.token"
+  if [ -n "$key" ]; then install -m 600 "$key" "$backup_dir/console.key"; fi
+  if [ -n "$marker" ]; then install -m 600 "$marker" "$backup_dir/host-tokens"; fi
+)
 ```
 
-In either target's container, run it as
-`docker exec iris /iris admin backup /data/iris.db /data/<name>.db` and copy the file out.
-The copy keeps SQLite's temporary storage in memory. It reads the database read-only,
+`iris admin backup` captures only the database. The copy keeps SQLite's temporary storage in
+memory. It reads the database read-only,
 in one read transaction (SQLite's
 `VACUUM INTO`), so the copy is one moment of the live database with its WAL applied. Before SQLite
 fills `<name>.partial` beside the destination, Iris gives the empty file mode `0600` on Unix or a
@@ -482,8 +498,7 @@ SQLite's integrity check on it, and only then links it into place. It refuses a 
 `.partial` file that exists, the live database among them, and never replaces a file that appears
 meanwhile. A failed backup leaves nothing behind. It prints the schema version, the counts of
 messages and events, that the restore marker is set, and the restore-check command for the new
-file. It does not copy `hub.token` or the independent
-console key; back up both separately and keep all credential-bearing files private.
+file. Keep the separately copied owner token, console key and enforcement marker in private storage.
 
 To test a restore, never use the live volume. Copy a backup out of the archive, then run:
 

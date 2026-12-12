@@ -135,44 +135,51 @@ do not move to it.
 **Owner.** Take a new snapshot here and repeat this step immediately before
 the cutover window. Keep each snapshot in a new protected directory on
 independent storage. Record its time and which marker was present.
+Set `backup_key` and `backup_marker` to the recorded `key` and `marker` paths.
+Use an empty backup value only after confirming that file is absent.
 
 ```sh
-umask 077
 backup="/mnt/private-backup/iris-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -m 700 "$backup" &&
-  iris admin backup "$db" "$backup/iris.db" &&
-  install -m 600 "$owner" "$backup/owner.token" &&
-  install -m 600 "$key" "$backup/iris.db.console.key"
-if [ -e "$marker" ]; then
-  install -m 600 "$marker" "$backup/host-tokens"
-fi
-iris admin restore-check "$backup/iris.db" "$backup/check"
+(
+  set -e
+  umask 077
+  mkdir -m 700 "$backup"
+  iris admin backup "$db" "$backup/iris.db"
+  install -m 600 "$owner" "$backup/owner.token"
+  if [ -n "$backup_key" ]; then install -m 600 "$backup_key" "$backup/iris.db.console.key"; fi
+  if [ -n "$backup_marker" ]; then install -m 600 "$backup_marker" "$backup/host-tokens"; fi
+  iris admin restore-check "$backup/iris.db" "$backup/check"
+)
 ```
 
 The backup prints the schema and table counts. Expect the restore check to
-pass and leave the archive unchanged. Stop if a copy fails, a configured
-file is missing, or the check prints `FAIL`. Archive service settings and,
-for containers, the compose file and image digest privately. A live database
+pass and leave the archived database unchanged. Stop if the block fails.
+Archive service settings and, for containers, the compose file and image digest privately. A live database
 file copied by itself can omit WAL data. Use `iris admin backup`.
 
-For a container, create the same private host directory first. Use the
-actual owner, console key and marker paths inside the container.
+For a container, use the same `backup` assignment with the owner's current
+`owner_in_container` from step 1. Set `db_in_container`, `key_in_container` and
+`marker_in_container` from the running container's arguments and state. Use an
+empty value for the key or marker only if the corresponding file is absent.
 
 ```sh
 snapshot="/data/iris-cutover-$(date -u +%Y%m%dT%H%M%SZ).db"
-docker compose -f iris-compose.yml exec -T iris /iris admin backup /data/iris.db "$snapshot"
-docker compose -f iris-compose.yml cp "iris:$snapshot" "$backup/iris.db"
-docker compose -f iris-compose.yml cp iris:/data/owner.token "$backup/owner.token"
-docker compose -f iris-compose.yml cp iris:/data/iris.db.console.key "$backup/iris.db.console.key"
-# Copy this file if the deployment already has a marker.
-docker compose -f iris-compose.yml cp iris:/data/host-tokens "$backup/host-tokens"
-chmod 600 "$backup"/*
-iris admin restore-check "$backup/iris.db" "$backup/check"
+(
+  set -e
+  mkdir -m 700 "$backup"
+  compose() { docker compose -f iris-compose.yml "$@"; }
+  compose exec -T iris /iris admin backup "$db_in_container" "$snapshot"
+  compose cp "iris:$snapshot" "$backup/iris.db"
+  compose cp "iris:$owner_in_container" "$backup/owner.token"
+  if [ -n "$key_in_container" ]; then compose cp "iris:$key_in_container" "$backup/iris.db.console.key"; fi
+  if [ -n "$marker_in_container" ]; then compose cp "iris:$marker_in_container" "$backup/host-tokens"; fi
+  chmod 600 "$backup"/*
+  iris admin restore-check "$backup/iris.db" "$backup/check"
+)
 ```
 
-Verify the database and both secret files are in the protected directory.
-If the installation has a marker, verify its copy too. Stop on any
-unexpected copy failure or a failed restore check.
+Verify the database and owner token in the protected directory, along with
+the console key and marker if present. Stop if the block fails.
 
 This leaves `/data/iris-cutover-*.db` in the volume, and the Iris image has no
 command to delete it. It holds the token digests from before the cutover. Never
@@ -208,10 +215,9 @@ test ! -e "$owner_new" &&
 iris service status
 ```
 
-Expect the list, no `STOP` line, and `active: true`. `$owner` and `$marker` now
-name the new paths, and every later step uses them. Record both. The default
-marker sits beside the owner file, so it moves with it. Keep the old value of
-`$marker` if the service sets its own marker path.
+Expect the list, no `STOP` line, and `active: true`. Record the new owner path for
+later backups. The default marker path is now `host-tokens` beside the new owner
+file. If a custom service sets `--host-token-marker`, keep recording that path.
 
 After a `STOP`, do not continue to step 4. If the new path already existed,
 nothing has changed. Choose another path. If the service fails on the new file,
