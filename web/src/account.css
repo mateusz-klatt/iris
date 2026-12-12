@@ -27,9 +27,26 @@
   margin-top: 0;
 }
 
+.iris-connect.settings-card > h2 {
+  font-family: inherit;
+}
+
 .iris-connect-send {
-  display: block;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.75rem;
   margin-top: 0.75rem;
+  cursor: pointer;
+}
+
+/* Undoes the console's full-width style for text fields. */
+.iris-connect-send input {
+  flex: none;
+  width: 1.25rem;
+  min-height: 1.25rem;
+  margin: 0;
+  accent-color: var(--iris-indigo);
 }
 
 .iris-connect .iris-connect-who {
@@ -77,6 +94,11 @@
 
 .iris-connect-repositories button[aria-expanded="true"]::before {
   transform: rotate(45deg);
+}
+
+/* Right to left, the closed arrow points left. */
+[dir="rtl"] .iris-connect-repositories button::before {
+  scale: -1 1;
 }
 
 .iris-connect-repositories ul {

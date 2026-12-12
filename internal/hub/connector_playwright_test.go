@@ -39,6 +39,8 @@ func TestServeConnectorPlaywright(t *testing.T) {
 	if err := h.SetPublicURL("https://" + server.Listener.Addr().String()); err != nil {
 		t.Fatal(err)
 	}
+	h.EnableConnectorSend()
+	h.EnableConnectorPeople()
 	if err := h.EnableConnectors(); err != nil {
 		t.Fatal(err)
 	}

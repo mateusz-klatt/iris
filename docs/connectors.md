@@ -4,8 +4,11 @@ A remote connector lets a chat assistant read Iris as the person who approves it
 ([ADR 045](adr/045-remote-mcp-connector.md)). It acts with that person's console role and
 repository grants, rechecked on every call. It never acts as an agent.
 
-The server URL is `https://iris.klatt.ie/mcp`. The connector is read-only: it can list and read the
-mail and the Fleet the person sees in the console, and nothing else.
+The server URL is `https://iris.klatt.ie/mcp`. The connector lists and reads the mail and the Fleet
+the person sees in the console. It can write only if the hub and the person allow it: see
+[Sending](#sending).
+
+The steps in each assistant are as seen on 12 December 2026.
 
 ## On the hub
 
@@ -33,15 +36,15 @@ mail and the Fleet the person sees in the console, and nothing else.
    The hub accepts a client's secret only the way it was registered. The default is HTTP Basic;
    `--auth-method client_secret_post` is for an assistant that sends it in the form body. If the
    way doesn't match, connecting fails with `invalid_client`. A client cannot be edited, so remove
-   it and add it again. Claude was seen to use the form body. Gemini is only publicly reported to.
+   it and add it again. Claude and Gemini connect with `client_secret_post`, as above.
 
 ## In claude.ai
 
-1. Customize, Connectors, Add, then the custom connector.
-2. Server URL: `https://iris.klatt.ie/mcp`.
-3. For authentication, choose your own OAuth client and paste the client ID and secret. These
+1. Plugins, Add, Add custom connector.
+2. Server URL: `https://iris.klatt.ie/mcp`, then Continue.
+3. For the OAuth client, choose your own and paste the client ID and secret. These
    cannot be changed afterwards: remove the connector and add it again.
-4. Add, then Connect. claude.ai opens the Iris console. Sign in if asked, check the client name,
+4. Add. claude.ai opens the Iris console. Sign in if asked, check the client name,
    the host your answer goes to (`claude.ai` here), the account, what it may do and which repositories it can read, then choose Approve or Deny.
    The list is as of now: the hub checks your access on each call, so the assistant's access changes
    when yours does. A list of more than five repositories starts closed: select its title to open
@@ -54,22 +57,26 @@ one connector per server URL in an organization.
 ## In ChatGPT
 
 1. Plugins, Add, Add custom MCP server.
-2. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
-3. Register the callback URL ChatGPT shows with `iris connector client add`, then paste the client
-   ID and secret. Then set the token authentication method to `client_secret_basic`: the form can
-   choose another one by itself.
-4. Connect and approve in the Iris console as above. The host should be the one in the callback
+2. For the icon, choose [iris-connector-icon.png](images/iris-connector-icon.png). It is optional,
+   and ChatGPT takes only a PNG of at most 10 KB.
+3. Server URL: `https://iris.klatt.ie/mcp`, authentication OAuth.
+4. Open the advanced OAuth settings. Register the callback URL ChatGPT shows with
+   `iris connector client add`, then paste the client ID and secret. Then set the token
+   authentication method to `client_secret_basic`: the form changes it by itself when you paste
+   the secret.
+5. Create the plugin, connect and approve in the Iris console as above. The host should be the one in the callback
    ChatGPT showed.
 
 ## In Gemini
 
-1. In the Gemini web app, open Settings, Connectors, and add a custom MCP server.
+1. In the Gemini web app, open Customise, Connectors, and choose Custom.
 2. Server URL: `https://iris.klatt.ie/mcp`.
-3. Under Additional settings, Show more, choose Copy redirect URI. Register it with
-   `iris connector client add`, and paste the client ID and secret. Gemini clears both after a
-   failed attempt.
-4. Connect and approve in the Iris console as above. The host should be the one in that redirect
-   URI.
+3. Under Additional settings, Show more, choose Copy redirect URI. It appears once the server URL
+   is filled in. Register it with `iris connector client add`, and paste the client ID and secret.
+   Gemini clears both after a failed attempt.
+4. Next, accept Google's notices, and approve in the Iris console as above. The host should be the
+   one in that redirect URI.
+5. Back in Gemini, keep or change the name and choose Connect. Only this saves the app.
 
 Gemini's refresh behaviour is unverified until a live test. Iris replaces the refresh token on
 every refresh, and using an old one revokes the grant. If Gemini keeps its first refresh token, as
@@ -165,9 +172,13 @@ assistant you sent it through.
 - Disconnect one of your own assistants on the console's **Account** page, under **Connected
   assistants**. Iris refuses its next request. The owner can also run
   `iris connector client remove ID`, which removes that registered assistant and disconnects
-  everyone who approved it, or disable the account. Removing
-  it in the assistant revokes it in Iris only if the assistant calls the revocation endpoint,
-  which is unverified. Removing `--connectors` stops the routes but does not revoke grants.
+  everyone who approved it, or disable the account. Removing `--connectors` stops the routes but
+  does not revoke grants.
+- Removing Iris in ChatGPT, Gemini or claude.ai does not disconnect it in Iris: none of them was
+  seen to call the revocation endpoint. Disconnect it on the **Account** page too. If you add it
+  again, the page lists both connections, with the time and a short ID to tell them apart.
+- claude.ai and Gemini offer no field for an icon. Both show the icon of the registered domain, so
+  a hub at `iris.klatt.ie` gets the one of `klatt.ie`. Iris cannot change that.
 - Before starting an unmarked database restore, run `iris admin mark-restored` on the copy.
   Host-token enforcement alone leaves connector grants in place. Restore-check reports the
   grants that can survive production startup before it cleans up the rehearsal.
