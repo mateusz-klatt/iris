@@ -18,7 +18,9 @@ meaning. See the [client status](status.md) for measured integrations and platfo
   See the [hub API](api.md).
 - **Hook outputs.** Preserve the decision encoding on each supported client and event, including
   the exit status and output channels the client uses for allow and deny. Keep the client's valid
-  allow fallback and the hook's internal deadline for failures described by D3. See the
+  allow fallback and the hook's internal deadline for failures described by D3. Before 1.0, Claude
+  Code and Codex edits whose claim the hub refuses with `lost` or `key_reused` changed from allowed
+  to denied. The hook decides this alone, so it needs no newer hub. See the
   [adapter contract](architecture.md#d3-one-hook-path-with-per-client-adapters) and [fixtures](../internal/hook/testdata/).
 - **`client.json`.** Keep accepting supported existing keys and values with their documented
   meaning, including `hub_url`, `token_file`, paths relative to `client.json`, and the default for
