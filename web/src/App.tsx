@@ -79,6 +79,7 @@ import { AgentName, MailArrival } from "./AgentName";
 import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
 import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
+import { Isolated, SharedAuthor } from "./SharedAuthor";
 import { consoleLabel, replySubject } from "./consoleText";
 import "./app.css";
 import "./console.css";
@@ -1988,11 +1989,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map(personName).join(", ")}</span>}</span>
+                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· <bdi>{author.sender_display_name || author.sender_username}</bdi>{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map((person, index) => <Fragment key={person.id}>{index > 0 ? ", " : null}<bdi>{personName(person)}</bdi></Fragment>)}</span>}</span>
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
-                                    <span>{item.match.sender_account_id ? t("accountUi.sharedAuthor", { person: item.match.sender_display_name || item.match.sender_username, sender: item.match.sender_connector ?? item.match.sender }) + (item.match.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: item.match.sender_correspondence_locale }) : "") : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
+                                    <span>{item.match.sender_account_id ? <SharedAuthor person={item.match.sender_display_name || item.match.sender_username} sender={item.match.sender_connector ?? item.match.sender} locale={item.match.sender_correspondence_locale} /> : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
                                     <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
                                   </span>
                                   <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
@@ -2039,12 +2040,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       ref={openedThread?.link?.messageId === message.id ? linkedMessage : undefined}
                     >
                       <header>
-                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? t("accountUi.sharedAuthor", { person: message.sender_display_name || message.sender_username, sender: message.sender_connector ?? message.sender }) + (message.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: message.sender_correspondence_locale }) : "") : <AgentName name={message.sender} label={message.sender_label} />}</strong>
+                        <strong id={`message-${message.id}-sender`}>{message.sender_account_id ? <SharedAuthor person={message.sender_display_name || message.sender_username} sender={message.sender_connector ?? message.sender} locale={message.sender_correspondence_locale} /> : <AgentName name={message.sender} label={message.sender_label} />}</strong>
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
                         {message.recipients.length > 0 || message.people !== undefined ? <small>
-                          {t("message.to")}: {message.recipients.map((recipient, index) => <Fragment key={recipient.name}>{index > 0 ? ", " : null}<AgentName name={recipient.name} label={recipient.label} /> ({consoleLabel("delivery", recipient.state, t)})</Fragment>)}{message.people?.map((person, index) => <Fragment key={person.id}>{index > 0 || message.recipients.length > 0 ? ", " : null}{person.id === me ? t("people.you", { name: personName(person) }) : personName(person)}</Fragment>)}
+                          {t("message.to")}: {message.recipients.map((recipient, index) => <Fragment key={recipient.name}>{index > 0 ? ", " : null}<AgentName name={recipient.name} label={recipient.label} /> ({consoleLabel("delivery", recipient.state, t)})</Fragment>)}{message.people?.map((person, index) => <Fragment key={person.id}>{index > 0 || message.recipients.length > 0 ? ", " : null}{person.id === me ? <Isolated values={{ name: personName(person) }} text={(slots) => t("people.you", slots)} /> : <bdi>{personName(person)}</bdi>}</Fragment>)}
                         </small> : null}
                         {message.to_you === undefined ? null : <span className="message-repository">{t("people.toYou")}</span>}
                         <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>

@@ -8,6 +8,7 @@ import { clearAccountSession, type AccountSession } from "./accountApi";
 import i18n from "./i18n";
 import { clearUiLocale, uiLocalePreferenceKey } from "./preferences";
 import { server, sessionOverview, threadDetail, threadsPage } from "./test/server";
+import { sentence } from "./test/text";
 
 const accountSession: AccountSession = {
   csrf: "iris-session-csrf", created_ms: 1, expires_ms: 9999999999999,
@@ -163,7 +164,7 @@ describe("named console", () => {
     await screen.findByRole("heading", { name: "Messages" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
-    expect(await screen.findAllByText(/Author via|at-send via/)).toHaveLength(threadDetail.messages.length);
+    expect(await screen.findAllByText(sentence(/Author via|at-send via/))).toHaveLength(threadDetail.messages.length);
     const reply = screen.getByRole("heading", { name: "Reply" }).closest("form")!;
     expect(within(reply).queryByRole("checkbox", { name: /^human/ })).toBeNull();
     expect(within(reply).getByRole("checkbox", { name: /claude-host/ })).toBeVisible();
@@ -177,7 +178,7 @@ describe("named console", () => {
     serveAccount();
     server.use(http.get("*/v1/ui/threads", () => HttpResponse.json({ ...threadsPage, threads: threadsPage.threads.map((thread) => ({ ...thread, authors: [{ sender_account_id: "ca_author", sender_username: "at-send-name", sender_display_name: displayName }] })) })));
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText(`· ${displayName || "at-send-name"}`)).toBeVisible();
+    expect(await screen.findByText(sentence(`· ${displayName || "at-send-name"}`))).toBeVisible();
   });
 
   it("lists each distinct at-send author of one account without a duplicate key", async () => {
@@ -194,8 +195,10 @@ describe("named console", () => {
       })),
     })));
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText("· Before rename (pl)")).toBeVisible();
-    expect(screen.getByText("· After rename (pl)")).toBeVisible();
+    expect(await screen.findByText(sentence("· Before rename (pl)"))).toBeVisible();
+    expect(screen.getByText(sentence("· After rename (pl)"))).toBeVisible();
+    // The name sits apart from the language label, so a direction control in it cannot move the label.
+    expect(screen.getByText("Before rename", { selector: ".thread-author > bdi" })).toBeVisible();
     expect(errors.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
     errors.mockRestore();
   });
@@ -220,11 +223,11 @@ describe("named console", () => {
     })));
     const user = userEvent.setup();
     render(<App connect={() => () => {}} />);
-    expect(await screen.findByText("· At-send person (pl)")).toBeVisible();
+    expect(await screen.findByText(sentence("· At-send person (pl)"))).toBeVisible();
     await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
-    expect(await screen.findByText("Author via human (pl)")).toBeVisible();
-    expect(screen.getByText("Author via human")).toBeVisible();
-    expect(screen.getByText("Author via ChatGPT")).toBeVisible();
+    expect(await screen.findByText(sentence("Author via human (pl)"))).toBeVisible();
+    expect(screen.getByText(sentence("Author via human"))).toBeVisible();
+    expect(screen.getByText(sentence("Author via ChatGPT"))).toBeVisible();
   });
 
   it("requires an explicit recipient when a cross-repository sender is outside the writable directory", async () => {

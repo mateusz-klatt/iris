@@ -164,13 +164,15 @@ func (t *transaction) markPeople(messages map[string]map[string]any) error {
 
 // threadPeopleSQL is the people named in each thread of the JSON array ?3, on the messages that
 // repository view ?4 shows and the reader could list people for. Such a reader can read the
-// message, so the account's own visibility needs no second check.
-const threadPeopleSQL = `SELECT m.thread_id,a.id,a.username,a.display_name
+// message, so the account's own visibility needs no second check. Each thread lists at most ?5
+// people, the first by login; a negative ?5 lists them all.
+const threadPeopleSQL = `SELECT thread_id,id,username,display_name FROM (SELECT m.thread_id,a.id,a.username,a.display_name,
+ ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY a.login_key) AS n
  FROM Message m JOIN PersonDelivery pd ON pd.message_id=m.id JOIN ConsoleAccount a ON a.id=pd.account_id AND ` + nameableSQL + `
  WHERE m.thread_id IN (SELECT value FROM json_each(?3))
  AND (?2='operator' OR (?2='member' AND EXISTS(SELECT 1 FROM ConsoleRepositoryAccess w WHERE w.account_id=?1 AND w.repository_id=m.repository_id AND w.mode='rw')))
  AND (?4='' OR m.repository_id=?4 OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=m.id AND av.repository_id=?4))
- GROUP BY m.thread_id,a.id ORDER BY a.login_key`
+ GROUP BY m.thread_id,a.id) WHERE ?5<0 OR n<=?5 ORDER BY thread_id,n`
 
 // threadToYouSQL counts the reader's own deliveries in each thread. Like a read mark, it takes
 // the repository view as the message's own repository, so what it counts is what marking reads.
@@ -222,7 +224,9 @@ func (t *transaction) markThreadPeople(threads []map[string]any, r Request) erro
 		byID[thread["id"].(string)] = thread
 	}
 	ids, _ := json.Marshal(slices.Collect(maps.Keys(byID))) // strings always encode
-	rows, err := t.rows(threadPeopleSQL, t.console.ID, t.peopleReader(), string(ids), r.RepositoryID)
+	// A connector's summary names at most 32 people and marks the row truncated, as it does its
+	// participants and authors, so that one large thread cannot exceed the response cap.
+	rows, err := t.rows(threadPeopleSQL, t.console.ID, t.peopleReader(), string(ids), r.RepositoryID, t.connectorListLimit(connectorThreadPeopleLimit))
 	if err != nil {
 		return err
 	}
@@ -231,6 +235,9 @@ func (t *transaction) markThreadPeople(threads []map[string]any, r Request) erro
 		var id, account, username, display string
 		rows.Scan(&id, &account, &username, &display)
 		people, _ := byID[id]["people"].([]map[string]any)
+		if t.connectorTruncated(byID[id], len(people)+1, connectorThreadPeopleLimit) {
+			continue
+		}
 		byID[id]["people"] = append(people, map[string]any{"id": account, "username": username, "display_name": display})
 	}
 	if err = rows.Err(); err != nil {

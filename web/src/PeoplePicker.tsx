@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Person } from "./api";
 import { personName } from "./people";
+import { Isolated } from "./SharedAuthor";
 
 /** Chooses the people a message names (ADR 046), and says that such mail is not private. */
 export function PeoplePicker({ repositoryId, people, failed, me, selected, onChange, describedBy }: {
@@ -33,7 +34,7 @@ export function PeoplePicker({ repositoryId, people, failed, me, selected, onCha
       <div className="recipient-options">
         {matches.map((person) => <label key={person.id} className="recipient-option">
           <input id={`${pickerId}-option-${person.id}`} name="people" type="checkbox" checked={selected.includes(person.id)} onChange={(event) => onChange(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} />
-          <span>{person.id === me ? t("people.you", { name: personName(person) }) : personName(person)}<small>{person.username}</small></span>
+          <span>{person.id === me ? <Isolated values={{ name: personName(person) }} text={(slots) => t("people.you", slots)} /> : <bdi>{personName(person)}</bdi>}<small>{person.username}</small></span>
         </label>)}
       </div>
       {failed ? <p role="alert">{t("operator.loadError")}</p> : people !== null && matches.length === 0 ? <p>{t("people.empty")}</p> : null}

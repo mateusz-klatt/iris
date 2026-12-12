@@ -45,6 +45,54 @@ func TestConnectorHandsMailToThePersonsOtherAssistant(t *testing.T) {
 	}
 }
 
+// A connector's threads row names at most 32 people, each thread on its own, and says when it
+// omitted some. The console's row names them all.
+func TestConnectorThreadSummaryBoundsItsPeople(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.peopleSender(t, 1)
+	if _, err := f.s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<40)
+ INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,created_ms)
+ SELECT printf('ca_many%02d',i),printf('many%02d',i),printf('many%02d',i),'x','operator',0,0 FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	many, err := f.s.CallAuthorized(t.Context(), p, "ui_mail", Request{RepositoryID: f.repo, People: []string{f.account.ID}, Body: "to many"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.s.db.Exec("INSERT INTO PersonDelivery(message_id,account_id,thread_id) SELECT ?,id,? FROM ConsoleAccount WHERE id LIKE 'ca_many%'", many["message_id"], many["thread_id"]); err != nil {
+		t.Fatal(err)
+	}
+	few, err := f.s.CallAuthorized(t.Context(), p, "ui_mail", Request{RepositoryID: f.repo, People: []string{f.account.ID, "ca_many40"}, Body: "to two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	people := func(principal Principal, connector bool) map[any][]map[string]any {
+		t.Helper()
+		page, err := f.s.CallAuthorized(t.Context(), principal, "ui_threads", Request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := map[any][]map[string]any{}
+		for _, row := range page["threads"].([]map[string]any) {
+			rows[row["id"]] = row["people"].([]map[string]any)
+			if (row["truncated"] == true) != (connector && row["id"] == many["thread_id"]) {
+				t.Fatal("truncated", row)
+			}
+		}
+		return rows
+	}
+	bounded := people(p, true)
+	if named := bounded[many["thread_id"]]; len(named) != connectorThreadPeopleLimit || named[0]["id"] != f.account.ID || named[1]["id"] != "ca_many01" {
+		t.Fatal("the connector's row", len(named), named[:2])
+	}
+	if named := bounded[few["thread_id"]]; len(named) != 2 {
+		t.Fatal("a bound on one thread took people from another", named)
+	}
+	if named := people(f.person, false)[many["thread_id"]]; len(named) != 41 {
+		t.Fatal("the console's row", len(named))
+	}
+}
+
 func TestConnectorListsAndSeesPeopleOnlyWithTheirConsent(t *testing.T) {
 	f := newConnectorFixture(t)
 	other := newSessionAccount(t, f.s, "colleague", "operator")
