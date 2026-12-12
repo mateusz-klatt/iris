@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import type { WatchFrame } from "./api";
+import type { Overview, WatchFrame } from "./api";
 import { toneNameForAgent } from "./notificationSound";
 import * as sounds from "./notificationSound";
 import { soundPreferenceKey } from "./notificationSound";
@@ -372,6 +372,38 @@ describe("a tone for every visible message", () => {
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
     expect(play).toHaveBeenCalledWith("bell");
+  });
+
+  it("uses a post-switch overview for the baseline even when an older refresh lands first", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "mine");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const user = userEvent.setup();
+    const first = mail(1, "claude-host", "click", "ag_claude");
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, recent_mail: [first] })));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    const answers: ((overview: Overview) => void)[] = [];
+    server.use(http.get("*/v1/ui/overview", () => new Promise<Response>((resolve) => answers.push((overview) => resolve(HttpResponse.json(overview))))));
+    act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await user.click(screen.getByRole("button", {
+      name: "Notification sound plays for mail addressed to you. Click to play every message.",
+    }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    act(() => answers[0]!({ ...sessionOverview, agents: [], recent_mail: [first] }));
+    expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
+    const older = mail(2, "codex-sample", "knock", "ag_codex");
+    act(() => answers[1]!({ ...sessionOverview, recent_mail: [older, first] }));
+    expect(await screen.findByRole("button", { name: "Fleet1" })).toBeVisible();
+    expect(play).not.toHaveBeenCalled();
+
+    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    const fresh = mail(3, "codex-sample", "bell", "ag_codex");
+    act(() => answers[2]!({ ...sessionOverview, recent_mail: [fresh, older, first] }));
+    await waitFor(() => expect(play.mock.calls).toEqual([["bell"]]));
   });
 
   it("does not play a queued every-message tone after sound is turned off and back to mail", async () => {

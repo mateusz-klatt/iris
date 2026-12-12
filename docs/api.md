@@ -1096,12 +1096,12 @@ operator may call it. A member sees a label only for an agent in a repository th
 account may read. The message list shows the sender's current label as `sender_label`,
 not a copy taken when the message was sent.
 
-When the account has unread mail, the overview also carries `newest_mail`: the newest
-unread message addressed to the person, with `thread_id` and `sender` (the hub name).
+When the shared address has unread mail visible to the account, the overview also carries
+`newest_mail`, the newest such message, with `id` (the message ID), `thread_id` and
+`sender` (the hub name). An older hub omits `id`, and an older console ignores it.
 `label` and `tone` are included only when they have a value and the sender's agent is
-in the same repository as that person's mailbox. A cross-repository envelope has the
-thread id and the sender's hub name alone. Each field is absent when it has no value,
-and `newest_mail` itself is absent when nothing is unread. An older console ignores it.
+in the same repository as the shared mailbox. A cross-repository envelope has only the
+message ID, thread ID and sender's hub name. `newest_mail` itself is absent when nothing is unread.
 
 The overview may also carry `recent_mail`: the newest messages in repositories this
 account can read, at most 32, newest first. A burst larger than that between two
@@ -1381,27 +1381,32 @@ while the tab is hidden. That refetch does not start the ten-second gap, so the 
 frame the hub sends next still refreshes the thread list and the fleet at once. It does
 wait when a refresh is already inside that gap. When a `person_mail` frame is already
 refetching that overview, this frame does not ask for a second one. Switching into
-every-message sound refetches the overview and takes that list as the baseline, so mail
-already on screen does not replay.
+every-message sound refetches the overview and takes its baseline from the first accepted
+overview requested after the switch, so older mail does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
 causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
 overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
 such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
-the socket was down.
+the socket was down. When a shared alert counts one message and its `newest_mail.id` matches
+the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
+when the shared count is higher, the IDs differ or an older hub omits the shared message ID.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
 mail addressed to the person is the default, and a value of `on` saved by the earlier switch
-means that. Mail addressed to the person plays one tone when `human_unread` grows, the
-sender's tone or the derived default. Every visible message plays a tone for each new
-`recent_mail` row. The tone is the sender's chosen tone when this account can read the
-sender's repository. Otherwise, when `sender_id` is present, it is the stable tone derived
+means that. Mail addressed to the person plays the sender's tone or the derived default when
+`human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
+the same message ID are eligible for one tone. Every visible message queues tones for the senders
+of new `recent_mail` rows, one tone per sender in each refresh. The tone is the sender's chosen
+tone when this account can read the sender's repository. Otherwise, when `sender_id` is present,
+it is the stable tone derived
 from that id, including for a retired agent who is no longer on the fleet list. Otherwise
-it is the default chime. The gap between tones is keyed by `sender_id` when the hub sent it
-and otherwise by the hub name. At most one tone plays per sender in five seconds, and at
-least 400 milliseconds pass between any two tones.
+it is the default chime. When sound is set to mail addressed to the person, the gap between
+tones is keyed by the sending account for personal mail and by the hub name for other mail. When
+it is set to every visible message, the key is `sender_id`, or the hub name without one. At most one tone plays per sender
+in five seconds, and at least 400 milliseconds pass between any two tones.
 A tone that does not fit the sender gap is dropped. A message body never selects a tone.
 Tones are synthesised in the browser from the tone name.
 
