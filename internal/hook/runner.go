@@ -1060,7 +1060,11 @@ func isAbsPath(p string) bool {
 	if strings.HasPrefix(p, "/") {
 		return true
 	}
-	return len(p) >= 3 && p[1] == ':' && p[2] == '/'
+	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
+		return false
+	}
+	drive := p[0]
+	return ('A' <= drive && drive <= 'Z') || ('a' <= drive && drive <= 'z')
 }
 
 func joinPath(base, rel string) string {

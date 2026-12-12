@@ -86,6 +86,11 @@ func TestReusedScopedToolIDReportsOnlyCurrentConflicts(t *testing.T) {
 			if after := claimRetryRows(t, s); !reflect.DeepEqual(after, before) {
 				t.Fatal("checking a reused tool ID changed the repository or retry record")
 			}
+			const literal = "src/[slug]/page.tsx"
+			got = call(t, s, route, request(literal))
+			if got["action"] != "deny" || !strings.Contains(got["message"].(string), literal) {
+				t.Fatal("reused positional ID hid a current conflict on a literal path", got)
+			}
 			expectError(t, s, route, request("src2/api.go"), "key_reused")
 			expectError(t, s, route, request("../outside"), "key_reused")
 			if route == "touch_files" {

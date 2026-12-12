@@ -22,7 +22,8 @@ guard is installed; the setting above hides it. `iris doctor` reports the guard 
 it runs in, using the hooks path that Git itself resolves: installed, not installed, or another
 pre-commit hook without Iris. A missing guard does not fail doctor.
 
-`iris guard check` reads staged paths, including both ends of renames and deletions.
+`iris guard check` reads literal staged paths, including names such as `app/[slug]/page.tsx`,
+both ends of renames and deletions.
 During a merge or a cherry-pick, it reads `MERGE_HEAD` (every head of an octopus merge) or
 `CHERRY_PICK_HEAD` from the worktree's git directory. It then checks only staged paths whose
 content differs from HEAD's and from every incoming commit's. A path that equals an incoming
@@ -82,4 +83,6 @@ host/worktree suppress attribution and warnings. Non-shell tools do not scan sta
 This detects changes and cannot undo them. Without a prior snapshot, the first post
 hook establishes a baseline. A file rewritten while retaining the same porcelain
 status cannot be distinguished from its previous state. Ignored files do not appear
-in Git status. Timeouts, large status output and hub failures leave the tool usable.
+in Git status. The hub skips unusable status paths, such as a filename with a backslash,
+and still compares the usable paths. If every path is unusable, it keeps the previous baseline
+and refuses the snapshot. Timeouts, large status output and hub failures leave the tool usable.

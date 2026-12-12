@@ -49,7 +49,7 @@ func validScope(s ShellScope) error {
 		return fail("bad_request", fmt.Sprintf("a reduced snapshot names at most %d submodules", maxScopeSubmodules))
 	}
 	for i, p := range s.Submodules {
-		clean, err := cleanPath(p, "exact", false)
+		clean, err := cleanPath(p, false)
 		if err != nil {
 			return err
 		}
