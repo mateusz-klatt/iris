@@ -710,6 +710,7 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 			req.Generation = 0
 			req.EndedThrough = max(attempt.endedFloor, endedThrough)
 			req.RetryGeneration = max(req.RetryGeneration, req.EndedThrough)
+			attempt.retryRecord = attempt.preSnap.Record
 			sess, err = send(ctx, req)
 			if hubclient.IsCode(err, "unauthorized") {
 				return hubclient.SessionResponse{}, attempt, err

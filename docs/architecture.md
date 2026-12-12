@@ -1121,9 +1121,12 @@ Changes from the reference schema:
    process tuple uses the process-scoped D6 fallback, so Choice A checks the retained hook row.
    Genuine hookless D6 bootstrap and positive-generation D9 reattachment remain available.
    Eligible opted shims admit a hookless succession child only against matching local shim lineage.
-   After a dropped reply, a surviving predecessor record can authorize replay. Publication checks
-   that the predecessor still matches under the lock and commits the exact record before writing
-   the generation file. An opted Rung-3 shim or process-bound wake helper uses positive-generation
+   After a dropped reply, a surviving predecessor record can authorize replay. If a registering
+   hook reaches the child first, its D9 retry can establish the child's exact record from that
+   same predecessor and run the ordinary claim check. Once the hub has seen the hook, a shim
+   can renew the child without repairing the files. Publication checks that the predecessor
+   still matches under the lock and commits the exact record before writing the generation
+   file. An opted Rung-3 shim or process-bound wake helper uses positive-generation
    registration with its process tuple to reattach after a restart. Un-opted clients retain the
    v0.1.15 heartbeat recovery path.
 
