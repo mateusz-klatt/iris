@@ -359,7 +359,10 @@ Response, always 200 when the request is valid:
 ```
 
 The response also carries the `attention` block described under `POST /v1/sessions`.
-`action` is `allow`, `deny`, `ask` or `warn`. Paths are repository-relative with forward slashes.
+`action` is `allow`, `deny`, `ask` or `warn`. Paths are literal, repository-relative names with
+forward slashes. Characters such as `*`, `?`, `[`, `]` and `:` can be part of a name.
+Empty paths, absolute paths, Windows drive prefixes, `..` components, backslashes and control
+characters return `bad_request`. A touch rejected with `bad_request` leaves no retry record.
 In a conflict, `path` is the path as requested and `claimed_path` is the holder's claim as written.
 Claims compare by a key that ignores case and Unicode form, as `docs/adr/003-path-identity.md`
 describes, and always display the path as written.
@@ -419,6 +422,8 @@ attributed: its baseline is kept and no claim is taken, renewed or released.
 
 It returns `{"fence":12,"token":"...","expires_at":null}`, or 409 `conflict` with the conflicts in
 `details`.
+Explicit paths, including grouped and batch claims, refuse `*`, `?`, `[`, `]` and `:`.
+Use a prefix claim on `src` to cover files under `src`.
 
 `POST /v1/claims/files` makes the same explicit claim on a path of another checkout than the
 Execution's own, such as a submodule's (ADR 033). It takes `checkout`, with the fields of a touch
@@ -1423,7 +1428,7 @@ A heartbeat or a watch monitor does not count. It is advice, not a health check.
 ## Cooperative Git and shell checks
 
 `POST /v1/guard/check` accepts `host`, `worktree`, `common_dir`, `remote_url`,
-`root_commit` and repository-relative `paths`. It creates no Execution, takes no
+`root_commit` and literal, repository-relative `paths`. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
 the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy` and `claim_auto_scope`
@@ -1464,7 +1469,9 @@ with that fence from the holding session before retrying. It does not assert tha
 is the holder. Release still checks generation and ownership; no new exemption is granted.
 
 `POST /v1/shell/reconcile` accepts `execution_id`, `generation`, `kind` (`before` or
-`after`), and `status`, a map of path to porcelain XY status. The hub stores a
+`after`), and `status`, a map of literal path to porcelain XY status. The hub skips unusable
+paths when the snapshot has other paths it can reconcile. A nonempty status with no
+usable path returns `bad_request` and leaves the baseline intact. The hub stores a
 snapshot per Execution. `before` establishes the baseline; `after` compares and
 replaces it, returning the same response shape. The first post without a baseline
 only records it. Multiple live Executions in the same host/worktree suppress

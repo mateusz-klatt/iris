@@ -135,7 +135,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 			if err := refuseControl(raw); err != nil {
 				return nil, err
 			}
-			clean, err := cleanPath(raw, "exact", false)
+			clean, err := cleanPath(raw, false)
 			if err != nil {
 				return nil, err
 			}

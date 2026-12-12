@@ -180,7 +180,7 @@ func (t *transaction) reusedGroupedTouch(e execution, groups []ClaimGroup, reuse
 
 func (t *transaction) checkReusedPaths(e execution, repo, key string, paths []string, replay *touchReplay) error {
 	for _, raw := range paths {
-		path, err := cleanPath(raw, "exact", false)
+		path, err := cleanPath(raw, false)
 		if err != nil {
 			continue
 		}

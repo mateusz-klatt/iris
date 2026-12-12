@@ -147,6 +147,78 @@ func TestCapturedEditsAgainstRealHub(t *testing.T) {
 	}
 }
 
+func TestHookChecksLiteralBracketedPathsAgainstRealHub(t *testing.T) {
+	root := t.TempDir()
+	if out, err := exec.Command("git", "init", root).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+	server.Start()
+	defer server.Close()
+	client := &hubclient.Client{Config: hubURL(server.URL)}
+	ctx := t.Context()
+	holder, err := client.RegisterSession(ctx, hubclient.SessionRequest{
+		Client: "claude", SessionID: "holder", Host: "testhost", CWD: root, Worktree: root, Source: "hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, kind := range map[string]string{"app": "prefix", "held.txt": "exact"} {
+		if err := client.Do(ctx, "POST", "/v1/claims", map[string]any{
+			"execution_id": holder.ExecutionID, "generation": holder.Generation, "key": path, "kind": kind, "path": path,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name, conflict string
+		paths          []string
+	}{
+		{"prefix", "app/[slug]/page.tsx", []string{"app/[slug]/page.tsx"}},
+		{"multi-file", "held.txt", []string{"routes/[id].tsx", "held.txt"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			patch := "*** Begin Patch\n"
+			for _, path := range test.paths {
+				patch += "*** Add File: " + path + "\n+ok\n"
+			}
+			body, err := json.Marshal(map[string]any{
+				"session_id": "editor", "cwd": root, "tool_name": "apply_patch", "tool_use_id": test.name,
+				"tool_input": map[string]string{"command": patch + "*** End Patch"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := (Runner{
+				ClientName: "codex", EventName: "PreToolUse", Stdin: bytes.NewReader(body),
+				Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return "testhost" },
+				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+			}).Run()
+			assertRealDeny(t, ClientCodex, out, test.conflict, holder.Agent.Name)
+		})
+	}
+	var listed struct{ Claims []hubclient.Claim }
+	if err := client.Do(ctx, "GET", "/v1/claims?repository_id="+url.QueryEscape(holder.RepositoryID), nil, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Claims) != 2 {
+		t.Fatalf("a refused edit took a claim: %+v", listed.Claims)
+	}
+}
+
+func TestEditPathsAllowColonAfterNonDriveCharacter(t *testing.T) {
+	paths := repoPaths("/worktree", "/worktree/nested", []string{"1:/edit", "?:/edit", "C:/outside"})
+	if len(paths) != 2 || paths[0] != "nested/1:/edit" || paths[1] != "nested/?:/edit" {
+		t.Fatalf("relative edit paths: %q", paths)
+	}
+}
+
 func TestTouchRetryKeysAreNamespacedPerConversation(t *testing.T) {
 	cases := []struct {
 		client                Client
