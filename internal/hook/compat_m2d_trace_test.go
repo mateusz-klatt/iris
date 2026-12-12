@@ -28,6 +28,8 @@ type compatTrace struct {
 	url      string
 	target   atomic.Pointer[url.URL]
 	mu       sync.Mutex
+	idle     sync.Cond
+	pending  int
 	exchange []compatExchange
 	faults   []error
 	changed  chan struct{}
@@ -40,7 +42,13 @@ func newCompatTrace(t *testing.T, h *liveCompatHub) *compatTrace {
 
 func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-chan struct{}) *compatTrace {
 	t.Helper()
+	return newCompatTraceWithGates(t, h, releaseBind, nil, nil)
+}
+
+func newCompatTraceWithGates(t *testing.T, h *liveCompatHub, releaseBind <-chan struct{}, beforeForward, afterRecord func(*http.Request)) *compatTrace {
+	t.Helper()
 	trace := &compatTrace{changed: make(chan struct{})}
+	trace.idle.L = &trace.mu
 	trace.useHub(t, h)
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	t.Cleanup(base.CloseIdleConnections)
@@ -50,6 +58,17 @@ func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-ch
 			r.Out.Host = "historical.iris.test"
 		},
 		Transport: compatRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			trace.mu.Lock()
+			trace.pending++
+			trace.mu.Unlock()
+			defer func() {
+				trace.mu.Lock()
+				trace.pending--
+				if trace.pending == 0 {
+					trace.idle.Broadcast()
+				}
+				trace.mu.Unlock()
+			}()
 			// At this point the proxy has set the upstream host and address. The URI
 			// still has the client's path and query, including the original encoding.
 			var raw []byte
@@ -63,6 +82,9 @@ func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-ch
 				req.Body = io.NopCloser(bytes.NewReader(raw))
 			}
 			record := compatExchange{method: req.Method, uri: req.URL.RequestURI(), body: string(raw)}
+			if beforeForward != nil {
+				beforeForward(req)
+			}
 			res, err := base.RoundTrip(req)
 			if err == nil {
 				record.status = res.StatusCode
@@ -85,6 +107,9 @@ func newCompatTraceWithBindGate(t *testing.T, h *liveCompatHub, releaseBind <-ch
 			close(trace.changed)
 			trace.changed = make(chan struct{})
 			trace.mu.Unlock()
+			if afterRecord != nil {
+				afterRecord(req)
+			}
 			if gated {
 				select {
 				case <-releaseBind:
@@ -114,8 +139,18 @@ func (p *compatTrace) snapshot() []compatExchange {
 	return exchanges
 }
 
+// A losing hedge can still be unwinding in the proxy after the hook exits.
+func (p *compatTrace) settledSnapshot() []compatExchange {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for p.pending > 0 {
+		p.idle.Wait()
+	}
+	return slices.Clone(p.exchange)
+}
+
 // recorded returns the exchanges and the round-trip error for each, in order.
-// A canceled reconcile leaves status 0 and a context.Canceled fault; the
+// A canceled round trip can leave status 0 and a context.Canceled fault; the
 // exchange itself stays the bytes that were compared.
 func (p *compatTrace) recorded() ([]compatExchange, []error) {
 	p.mu.Lock()
@@ -123,16 +158,14 @@ func (p *compatTrace) recorded() ([]compatExchange, []error) {
 	return slices.Clone(p.exchange), slices.Clone(p.faults)
 }
 
-// reconcileCanceled reports a shell reconcile at or after from that ended with
-// status 0 because the client canceled. Only the historical v0.1.15 player
-// may replay for that. The current binary's status 0 stays on the exchange
-// and fails the comparison on the first occurrence.
-func (p *compatTrace) reconcileCanceled(from int) bool {
+// clientCanceled reports a round trip at or after from that ended with
+// status 0 and a cancellation error.
+func (p *compatTrace) clientCanceled(from int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for i := from; i < len(p.exchange) && i < len(p.faults); i++ {
 		req := p.exchange[i]
-		if req.status == 0 && strings.HasPrefix(req.uri, "/v1/shell/reconcile") && replayClientCanceled(p.faults[i]) {
+		if req.status == 0 && replayClientCanceled(p.faults[i]) {
 			return true
 		}
 	}
