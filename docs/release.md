@@ -615,8 +615,9 @@ the captures for that client:
    patch without `parent_tool_use_id` is a failed check.
 5. Add the captures as new files, with only home and project paths rewritten. Those with a verified
    conversation also get entries in `fixtureWant` and in the expectations of the compatibility replay.
-   Add a group that passed to `TestRepeatedEditsCarryTheirOwnCallID`. Give a capture that failed a
-   test of its own.
+   Save one without a verified conversation with the suffix `.json.invalid`, because
+   `TestDecodeFixtures` reads every `.json` file there and refuses it. Add a group that passed to
+   `TestRepeatedEditsCarryTheirOwnCallID`. Give a capture that failed a test of its own.
 
 **If two different calls in one conversation share an ID,** stop the release. Two deliveries of one
 call are not such a case. Open an issue with the captures and remove the client from `ownCallID`. Then
