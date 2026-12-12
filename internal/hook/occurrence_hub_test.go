@@ -49,6 +49,7 @@ func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
 		{"codex lost", "codex", "PreToolUse", codex(codexID), "lost", claimLost},
 		{"codex key reused", "codex", "PreToolUse", codex(codexID), "key_reused", ""},
 		{"codex patch from a shell command", "codex", "PreToolUse", strings.Replace(codex(shellPatchID), `"tool_use_id"`, `"parent_tool_use_id":"`+codexID+`","tool_use_id"`, 1), "lost", claimLost},
+		{"the same ID with a parent that is no ID", "codex", "PreToolUse", strings.Replace(codex(shellPatchID), `"tool_use_id"`, `"parent_tool_use_id":7,"tool_use_id"`, 1), "lost", ""},
 		{"the same ID without its shell call", "codex", "PreToolUse", codex(shellPatchID), "lost", ""},
 		{"another refusal", "claude", "PreToolUse", claude(claudeID), "conflict", ""},
 		{"a server failure", "claude", "PreToolUse", claude(claudeID), "internal", ""},

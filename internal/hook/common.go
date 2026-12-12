@@ -23,7 +23,7 @@ type commonPayload struct {
 	ToolUseID            string          `json:"tool_use_id"`
 	ToolUseCamel         string          `json:"toolUseId"`
 	ToolCallID           string          `json:"tool_call_id"`
-	ParentToolUseID      string          `json:"parent_tool_use_id"`
+	ParentToolUseID      json.RawMessage `json:"parent_tool_use_id"`
 	MCP                  json.RawMessage `json:"mcp_server"`
 	SubagentID           string          `json:"subagentId"`
 	SubagentSnake        string          `json:"subagent_id"`
@@ -49,9 +49,12 @@ func decodeCommon(client Client, eventName string, payload []byte) (Event, error
 		NamespaceVerified: p.SessionID != "" && (p.SessionIDCamel == "" || p.SessionIDCamel == p.SessionID),
 		CWD:               p.CWD,
 		ToolCallID:        first(p.ToolUseID, p.ToolUseCamel, p.ToolCallID),
-		ParentCallID:      p.ParentToolUseID,
 		CallIDVerified: p.ToolUseID != "" && (p.ToolUseCamel == "" || p.ToolUseCamel == p.ToolUseID) &&
 			(p.ToolCallID == "" || p.ToolCallID == p.ToolUseID),
+	}
+	if client == ClientCodex {
+		// Any other type counts as absent, so it cannot cost an edit its claim check.
+		_ = json.Unmarshal(p.ParentToolUseID, &ev.ParentCallID)
 	}
 	if name := first(p.ToolName, p.ToolNameCamel); name != "" {
 		raw := p.ToolInput

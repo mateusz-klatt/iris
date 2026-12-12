@@ -223,11 +223,12 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    claim normally rather than replaying the old operation. It does not extend exactly-once replay
    across an upgrade.
 8. Claude Code and Codex CLI edits are denied when the hub refuses their claim with `lost` (#464).
-   It says that the path has no live claim of this session. The denial tells the model to make the
-   same edit again: the new call has a new ID, and its hook registers the session and asks for a
-   fresh claim. Two refusals can still follow, each with its own text: another session holds the
-   path, or the hub has just restarted and this session has no proof of its generation. The second
-   ends within about two minutes of the restart (D9).
+   The hub then no longer accepts this session's claim: it ended, or the session has to register
+   again, as after a hub restart, when the old claim can still reserve the path. The denial tells
+   the model to make the same edit again: the new call has a new ID, and its hook registers the
+   session and asks for a fresh claim. Two refusals can still follow, each with its own text:
+   another session holds the path, or the hub has just restarted and this session has no proof of
+   its generation. The second ends within about two minutes of the restart (D9).
 
    This is safe only where no two calls in a conversation share an ID. If two did, an identical
    later edit would be taken for a retry of the first, and get `lost` once that claim had ended. The
@@ -242,8 +243,8 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 
    `key_reused` still fails open. The hub compares a retry with what it knows of the checkout, so if
    the recorded remote changes between two copies of one request, the second copy gets `key_reused`
-   although the first may have taken the claim. With unique call IDs this is the only known cause for
-   these clients, and a denial there would stop a genuine retry.
+   although the first may have taken the claim. A retry after the session's lease ended can differ in
+   the same way, because its session has a new generation. A denial would stop these genuine retries.
 
    An ID of another shape, every other client and every other failure keep the fail-open answer,
    recorded as in rule 6. Copilot and Antigravity send no call ID of their own that would do, Kimi's

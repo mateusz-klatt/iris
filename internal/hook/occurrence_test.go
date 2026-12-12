@@ -52,3 +52,14 @@ func TestRepeatedEditsCarryTheirOwnCallID(t *testing.T) {
 		}
 	}
 }
+
+// Only Codex's parent_tool_use_id means anything here. In another client's payload, or with another
+// type, it must not stop the decoding and with it the claim check.
+func TestAnUnexpectedParentCallDoesNotStopDecoding(t *testing.T) {
+	for client, parent := range map[Client]string{ClientCodex: `{"id":1}`, ClientGrok: `7`, ClientKimi: `"exec-1"`} {
+		ev, err := Decode(client, "PreToolUse", []byte(`{"session_id":"s","tool_name":"Write","tool_use_id":"t","parent_tool_use_id":`+parent+`,"tool_input":{"file_path":"a.go"}}`))
+		if err != nil || len(ev.Paths) != 1 || ev.ParentCallID != "" {
+			t.Errorf("%s: %+v, %v", client, ev, err)
+		}
+	}
+}

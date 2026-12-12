@@ -35,7 +35,6 @@ func ownCallID(ev Event) bool {
 // claimLost refuses an edit whose claim the hub answered with lost. The model reads it, so it says
 // that trying again is enough: a new call has a new ID, and its hook registers the session afresh.
 //
-// key_reused does not deny. With call IDs of their own, the one known way for these clients to get
-// it is a genuine retry after the hub recorded another remote for the checkout, and that edit may
-// already hold its claim (#464).
+// key_reused does not deny. A genuine retry can get it, for example after the hub recorded another
+// remote for the checkout, and that edit may already hold its claim (#464).
 const claimLost = "Iris: the hub no longer recognises the claim behind this edit, for example because it just restarted or the claim expired. The edit was stopped rather than left unclaimed. Make the same edit again: a new try asks for a fresh claim. If it keeps being refused, tell the user to run `iris doctor`."
