@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiket ve ton kaydedildi.",
     error: "Etiket ve ton kaydedilemedi.",
   },
+  people: {
+    search: "Kişi ara",
+    empty: "Bu aramayla eşleşen kişi yok.",
+    notPrivate: "Kişilere gönderilen posta özel değildir. Depoyu okuyabilen herkes okuyabilir.",
+    needRepository: "Kişi seçmek için önce gönderen depoyu seçin.",
+    missing: "Seçilen bazı kişiler bu depodan posta alamaz. Seçimi temizleyip yeniden seçin.",
+    you: "{{name}} (siz)",
+    toYou: "Size",
+    mail: "Size gelen posta",
+  },
   arrival: {
     one: "{{sender}} yazdı",
     many: "{{sender}} yazdı, {{count}} yeni",

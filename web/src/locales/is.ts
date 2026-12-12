@@ -306,6 +306,16 @@ const translation = {
     saved: "Merki og tónn vistuð.",
     error: "Ekki tókst að vista merki og tón.",
   },
+  people: {
+    search: "Finna fólk",
+    empty: "Enginn passar við leitina.",
+    notPrivate: "Póstur til fólks er ekki einkamál. Allir sem geta lesið geymsluna geta lesið hann.",
+    needRepository: "Til að velja fólk skaltu fyrst velja geymsluna sem þú sendir úr.",
+    missing: "Sumt af fólkinu sem var valið getur ekki fengið póst úr þessari geymslu. Hreinsaðu valið og veldu aftur.",
+    you: "{{name}} (þú)",
+    toYou: "Til þín",
+    mail: "Póstur til þín",
+  },
   arrival: {
     one: "{{sender}} skrifaði",
     many: "{{sender}} skrifaði, {{count}} ný",

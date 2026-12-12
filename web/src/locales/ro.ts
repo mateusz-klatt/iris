@@ -306,6 +306,16 @@ const translation = {
     saved: "Eticheta și tonul au fost salvate.",
     error: "Eticheta și tonul nu au putut fi salvate.",
   },
+  people: {
+    search: "Găsește persoane",
+    empty: "Nicio persoană nu corespunde căutării.",
+    notPrivate: "Poșta către persoane nu este privată. O poate citi oricine poate citi depozitul.",
+    needRepository: "Pentru a alege persoane, alegeți mai întâi depozitul din care trimiteți.",
+    missing: "Unele persoane alese nu pot primi poștă din acest depozit. Ștergeți selecția și alegeți din nou.",
+    you: "{{name}} (dvs.)",
+    toYou: "Pentru dvs.",
+    mail: "Poșta pentru dvs.",
+  },
   arrival: {
     one: "{{sender}} a scris",
     many: "{{sender}} a scris, {{count}} noi",

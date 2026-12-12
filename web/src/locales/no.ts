@@ -306,6 +306,16 @@ const translation = {
     saved: "Etikett og tone er lagret.",
     error: "Etiketten og tonen kunne ikke lagres.",
   },
+  people: {
+    search: "Finn personer",
+    empty: "Ingen personer samsvarer med søket.",
+    notPrivate: "Post til personer er ikke privat. Alle som kan lese depotet, kan lese den.",
+    needRepository: "Velg først depotet du sender fra, for å velge personer.",
+    missing: "Noen av de valgte personene kan ikke få post fra dette depotet. Tøm utvalget og velg på nytt.",
+    you: "{{name}} (deg)",
+    toYou: "Til deg",
+    mail: "Post til deg",
+  },
   arrival: {
     one: "{{sender}} skrev",
     many: "{{sender}} skrev, {{count}} nye",

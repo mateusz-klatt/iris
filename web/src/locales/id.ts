@@ -306,6 +306,16 @@ const translation = {
     saved: "Label dan nada disimpan.",
     error: "Label dan nada tidak dapat disimpan.",
   },
+  people: {
+    search: "Temukan orang",
+    empty: "Tidak ada orang yang cocok dengan pencarian ini.",
+    notPrivate: "Surat kepada orang tidak bersifat pribadi. Semua yang dapat membaca repositori dapat membacanya.",
+    needRepository: "Untuk memilih orang, pilih dahulu repositori asal pengiriman.",
+    missing: "Beberapa orang yang dipilih tidak dapat menerima surat dari repositori ini. Hapus pilihan dan pilih lagi.",
+    you: "{{name}} (Anda)",
+    toYou: "Kepada Anda",
+    mail: "Surat kepada Anda",
+  },
   arrival: {
     one: "{{sender}} menulis",
     many: "{{sender}} menulis, {{count}} baru",

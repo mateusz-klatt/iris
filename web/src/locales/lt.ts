@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiketė ir tonas įrašyti.",
     error: "Etiketės ir tono įrašyti nepavyko.",
   },
+  people: {
+    search: "Rasti žmones",
+    empty: "Paieškos neatitinka nė vienas žmogus.",
+    notPrivate: "Paštas žmonėms nėra privatus. Jį gali skaityti visi, kas gali skaityti saugyklą.",
+    needRepository: "Norėdami pasirinkti žmones, pirmiausia pasirinkite saugyklą, iš kurios siunčiate.",
+    missing: "Kai kurie pasirinkti žmonės negali gauti pašto iš šios saugyklos. Išvalykite pasirinkimą ir pasirinkite iš naujo.",
+    you: "{{name}} (jūs)",
+    toYou: "Jums",
+    mail: "Jums skirtas paštas",
+  },
   arrival: {
     one: "{{sender}} parašė",
     many: "{{sender}} parašė, {{count}} nauji",

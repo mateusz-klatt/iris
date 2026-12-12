@@ -306,6 +306,16 @@ const translation = {
     saved: "Đã lưu nhãn và âm sắc.",
     error: "Không lưu được nhãn và âm sắc.",
   },
+  people: {
+    search: "Tìm người",
+    empty: "Không có ai khớp với tìm kiếm này.",
+    notPrivate: "Thư gửi cho người không phải là riêng tư. Bất kỳ ai đọc được kho mã đều đọc được thư.",
+    needRepository: "Để chọn người, trước tiên hãy chọn kho mã để gửi.",
+    missing: "Một số người đã chọn không thể nhận thư từ kho mã này. Hãy xóa lựa chọn và chọn lại.",
+    you: "{{name}} (bạn)",
+    toYou: "Gửi bạn",
+    mail: "Thư gửi cho bạn",
+  },
   arrival: {
     one: "{{sender}} đã viết",
     many: "{{sender}} đã viết, {{count}} thư mới",

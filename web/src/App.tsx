@@ -8,8 +8,10 @@ import {
   getOverview,
   getThread,
   readThread,
+  readToYou,
   listThreads,
   revokeClaim,
+  sendMail,
   sendMessage,
   watchUi,
   type Agent,
@@ -18,7 +20,10 @@ import {
   type DoctorReport,
   type DoctorReports,
   type DoctorStatus,
+  type OutgoingMail,
+  type OutgoingMessage,
   type Overview,
+  type Person,
   type ThreadDetail,
   type ThreadMessage,
   type ThreadSummary,
@@ -28,6 +33,8 @@ import {
 import { DeliveryProblems } from "./DeliveryProblems";
 import { ClaimScopeLine, ClaimsPanel } from "./ClaimsPanel";
 import { DraftBody, DraftReview } from "./DraftReview";
+import { PeoplePicker } from "./PeoplePicker";
+import { personName, unreadToYou, usePeople } from "./people";
 import { RecipientPicker } from "./RecipientPicker";
 import { useReview } from "./review";
 import { formatWhen, loadLocale, type SupportedLocale } from "./i18n";
@@ -125,7 +132,8 @@ function RecipientCount({ id, count }: { id: string; count: number }) {
 // sendable is whether the hub can take the draft as it is.
 function sendable(draft: Draft, recipients: readonly string[]): boolean {
   const body = byteLength(draft.body);
-  return recipients.length > 0 && recipients.length <= maximumRecipients
+  const count = recipients.length + draft.people.length;
+  return count > 0 && count <= maximumRecipients
     && draft.subject.length > 0 && body > 0 && body <= maximumBodyBytes && byteLength(draft.subject) <= maximumSubjectBytes;
 }
 
@@ -134,12 +142,23 @@ function sendable(draft: Draft, recipients: readonly string[]): boolean {
 // edit is a different send, so it gets a new key: the hub refuses a key reused for other content.
 interface Draft {
   to: string;
+  /** The account IDs of the people it names (ADR 046). */
+  people: string[];
   subject: string;
   body: string;
   replyTo: string;
   key: string;
-  /** The repository the key was first sent from. A send from another view is another send. */
-  sentFrom?: string;
+  /**
+   * The repository a new message is sent from, fixed when it is first written, so that reading
+   * mail elsewhere meanwhile does not move it. A reply is sent from the view it is written in.
+   */
+  origin?: string;
+  /**
+   * What the key was first sent with. A retry sends it again unchanged, whatever a refresh or a
+   * merge would now infer. Choosing another repository is an edit, and so another send; a reply
+   * draft belongs to one view.
+   */
+  sent?: SendRequest;
   /** When this key was first sent, in milliseconds. The hub's one-copy promise runs from then. */
   firstTried?: number;
   /**
@@ -149,8 +168,19 @@ interface Draft {
   offered?: boolean;
 }
 
+type SendRequest = { route: "mail"; mail: OutgoingMail } | { route: "messages"; message: OutgoingMessage };
+
+// sendingFrom is the repository a draft goes from: once its key has been sent, what it was sent
+// with, since a retry sends that again; until then, the repository it would go from now.
+function sendingFrom(draft: Draft, now: string): string {
+  if (draft.sent === undefined) {
+    return now;
+  }
+  return draft.sent.route === "mail" ? draft.sent.mail.repository_id : draft.sent.message.repository_id ?? "";
+}
+
 function newDraft(fields: Partial<Draft> = {}): Draft {
-  return { to: "", subject: "", body: "", replyTo: "", ...fields, key: humanKey() };
+  return { to: "", people: [], subject: "", body: "", replyTo: "", ...fields, key: humanKey() };
 }
 
 // The console bounds an uncertain retry more tightly than the hub's retained key.
@@ -183,9 +213,24 @@ function replyDraft(messages: ThreadMessage[], t: TFunction): Draft | null {
   });
 }
 
-function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agents: Agent[], t: TFunction): Draft | null {
-  const suggestion = replyDraft(messages, t);
-  if (suggestion === null || !member) {
+// suggestedPeople is who a reply to a message names until the person decides: its author, or, for
+// their own message, whom it named. Only those who can still be named (ADR 046).
+function suggestedPeople(parent: ThreadMessage, me: string, people: Person[]): string[] {
+  const named = parent.sender_account_id === me ? (parent.people ?? []).map((person) => person.id) : [parent.sender_account_id];
+  return people.map((person) => person.id).filter((id) => id !== me && named.includes(id));
+}
+
+function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agents: Agent[], me: string, people: Person[], t: TFunction): Draft | null {
+  const draft = replyDraft(messages, t);
+  if (draft === null) {
+    return null;
+  }
+  const parent = messages.at(-1)!;
+  // A reply to a person's message that reached no agent suggests none: bringing one in would start
+  // another thread. Whom it named may no longer be shown, so that cannot decide.
+  const onlyPeople = parent.sender_account_id !== undefined && parent.recipients.length === 0;
+  const suggestion = { ...draft, ...(onlyPeople ? { to: "" } : {}), people: suggestedPeople(parent, me, people) };
+  if (!member) {
     return suggestion;
   }
   return {
@@ -213,12 +258,12 @@ function unreadForOperator(detail: ThreadDetail): boolean {
 }
 
 function edited(draft: Draft, change: Partial<Draft>): Draft {
-  return { ...draft, ...change, key: humanKey(), firstTried: undefined, offered: false };
+  return { ...draft, ...change, key: humanKey(), firstTried: undefined, sent: undefined, offered: false };
 }
 
 // threadFilters names the filters a thread list was opened under.
-function threadFilters(repositoryId: string, agent: string, query: string, sort: SearchSort): string {
-  return JSON.stringify([repositoryId, agent, query, sort]);
+function threadFilters(repositoryId: string, agent: string, query: string, sort: SearchSort, toYou: boolean): string {
+  return JSON.stringify([repositoryId, agent, query, sort, toYou]);
 }
 
 function scrollIntoViewIfSupported(element: HTMLElement | null) {
@@ -444,9 +489,14 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
 
 function Console({ connect, refreshGap, session, onSession, onSignedOut }: { connect: typeof watchUi; refreshGap: number; session: AccountSession; onSession: (session: AccountSession) => void; onSignedOut: (passwordChanged?: boolean) => void }) {
   const { t, i18n } = useTranslation();
+  // Language changes affect notices and reply suggestions, not in-flight mailbox or
+  // detail requests. Read the latest translator without restarting those requests.
+  const translationRef = useRef(t);
+  translationRef.current = t;
   // Reconnects validate the mounted account, auth version and token. Profile
   // changes do not replace that authentication or require a new watch connection.
   const watchSession = useRef(session);
+  const me = session.account.id;
   const member = session.account.role === "member";
   const isOperator = session.account.role === "operator";
   const [locale, setLocale] = useState<SupportedLocale>("en");
@@ -466,6 +516,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
+  const [toYouArrival, setToYouArrival] = useState<{ sender: string; threadId: string; repositoryId: string } | null>(null);
+  // The first overview request that can show mail a mail_to_you frame announced. The count alone
+  // cannot say that mail arrived: regaining access to a repository raises it too.
+  const toYouFrom = useRef<number | null>(null);
   const [doctor, setDoctor] = useState<DoctorReports | null>(null);
   const [revision, setRevision] = useState(0);
   const [threadRevision, setThreadRevision] = useState(0);
@@ -483,6 +537,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [mailScope, setMailScope] = useState<MailScope>(
     initialRoute.kind === "none" ? "mine" : initialRoute.route.mailScope,
   );
+  const [toYou, setToYou] = useState(initialFilters?.toYou ?? false);
   const latchedViewRef = useRef<ConsoleView>("messages");
   const [showInactive, setShowInactive] = useState(initialFilters?.includeInactive ?? false);
   const [agentSearch, setAgentSearch] = useState("");
@@ -520,12 +575,13 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   repositoryIdRef.current = repositoryId;
   const waiting = phase === "ready" && sessions.length === 0;
   const activeView = view ?? "messages";
-  const participant = mailScope === "mine" && !member ? "human" : agent;
+  // Mail between people has no agent among its participants, not even the shared human address.
+  const participant = toYou ? "" : mailScope === "mine" && !member ? "human" : agent;
   const [query, setQuery] = useState(initialFilters?.q ?? "");
   const [searchDraft, setSearchDraft] = useState(initialFilters?.q ?? "");
   const [searchSort, setSearchSort] = useState<SearchSort>(initialFilters?.sort ?? "newest");
   const effectiveSort: SearchSort = query.trim() === "" ? "newest" : searchSort;
-  const filters = threadFilters(repositoryId, participant, query, effectiveSort);
+  const filters = threadFilters(repositoryId, participant, query, effectiveSort, toYou);
   const searchFilters = query.trim() === "" ? undefined : filters;
   const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
   const mailbox = loadedMailbox.searchFilters === searchFilters ? loadedMailbox : emptyMailbox;
@@ -578,17 +634,39 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     [overview],
   );
   const canSend = !member || writableRepositories.some((repository) => repository.id === repositoryId);
+  const composeRepository = compose.origin ?? repositoryId;
+  const composeCanSend = !member || writableRepositories.some((repository) => repository.id === composeRepository);
+  const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
   const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
   const composeRecipients = recipientsOf(compose.to);
   const replyRecipients = recipientsOf(reply.to);
   const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
-  const composeSendable = canSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients);
+  // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
+  const hubNamesPeople = overview?.unread_to_you !== undefined;
+  // A reply from the view of every repository that names people is sent from its parent's.
+  const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
+  const peopleRepository = !hubNamesPeople ? "" : activeView === "compose" ? composeCanSend ? composeRepository : ""
+    : canSend && activeView === "messages" && thread !== null ? replyRepository : "";
+  const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
+  // An address for mail to you on a hub without it opens the ordinary mailbox.
+  useEffect(() => {
+    if (toYou && overview !== null && !hubNamesPeople) {
+      setToYou(false);
+    }
+  }, [hubNamesPeople, overview, toYou]);
+  const peopleRef = useRef(people);
+  peopleRef.current = people;
+  const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
+  const peopleLabels = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id)).map((person) => `${personName(person)} (${person.username})`);
+  const composeFrom = sendingFrom(compose, composeRepository);
+  const replyFrom = sendingFrom(reply, reply.people.length > 0 ? replyRepository : repositoryId);
+  const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
   const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
   const replySendable = loadedThread?.opening === openedThread && sendable(reply, replyRecipients)
-    && (!member || validRecipients(replyRecipients));
+    && (!member || validRecipients(replyRecipients)) && nameable(reply.people);
   const permissions = overview?.repositories.map((repository) => `${repository.id}:${repository.console_access}`).join(",");
   const previousPermissions = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -655,10 +733,29 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (overview === null) {
       return;
     }
+    const announced = toYouFrom.current !== null && appliedOverview.current >= toYouFrom.current;
+    if (announced) {
+      toYouFrom.current = null;
+    }
+    const newestToYou = announced ? overview.newest_to_you : undefined;
+    if (newestToYou !== undefined) {
+      const person = newestToYou.sender_display_name || newestToYou.sender_username!;
+      setToYouArrival({
+        sender: newestToYou.sender_connector ? translationRef.current("accountUi.sharedAuthor", { person, sender: newestToYou.sender_connector }) : person,
+        threadId: newestToYou.thread_id,
+        repositoryId: newestToYou.repository_id,
+      });
+      // Every-message mode plays this mail from recent_mail. The shared address's tone below has
+      // the same sender for mail to both, so the sender gap keeps it to one.
+      if (inboxSoundRef.current === "mine") {
+        scheduleTones([{ sender: operatorName, tone: mailArrivalTone(undefined, overview.agents) }]);
+      }
+    }
     const previous = Number(document.body.dataset.humanUnread ?? "-1");
     const arrived = previous >= 0 ? overview.human_unread - previous : 0;
     if (arrived > 0) {
-      setArrival({
+      // Mail to both is announced once, as the mail that names this person.
+      setArrival(newestToYou !== undefined && newestToYou.thread_id === overview.newest_mail?.thread_id ? null : {
         sender: overview.newest_mail?.sender ?? "",
         label: overview.newest_mail?.label,
         count: arrived,
@@ -717,7 +814,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Only a committed, visible snapshot consumes this opening's authorization.
     // Refresh responses received while hidden may replace it before the tab resumes.
     readRequestedFor.current = null;
-    if (member || !unreadForOperator(rendered.detail)) {
+    const shared = !member && unreadForOperator(rendered.detail);
+    const named = unreadToYou(rendered.detail, rendered.repositoryId);
+    if (!shared && named.length === 0) {
       return null;
     }
     // A response belongs to the opening that sent it. A later opening, including another
@@ -730,19 +829,25 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
       setReadReloadKey(refused ? currentKey : null);
     };
-    return readThread(rendered.opening.id, rendered.repositoryId, highWater)
+    const reading = !shared ? Promise.resolve(0) : readThread(rendered.opening.id, rendered.repositoryId, highWater)
       .then((read) => {
         applyRead(false);
-        if (!deferReload && read > 0) {
-          postReadRefresh.current?.();
-        }
+        return read;
       })
       .catch((error: unknown) => {
         // 400 is this hub refusing a watermark. 404 is a v0.1.13 hub, which has no path-watermark route.
         if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
           applyRead(true);
         }
+        return 0;
       });
+    // Mail that names this person is marked by the messages shown, apart from the shared mail.
+    const readingToYou = named.length === 0 ? 0 : readToYou(rendered.opening.id, rendered.repositoryId, named).catch(() => 0);
+    return Promise.all([reading, readingToYou]).then(([read, readNamed]) => {
+      if (!deferReload && read + readNamed > 0) {
+        postReadRefresh.current?.();
+      }
+    });
   }, [member]);
 
   const cancelThreadRead = useCallback(() => {
@@ -799,6 +904,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     q?: string;
     sort?: SearchSort;
     includeInactive?: boolean;
+    toYou?: boolean;
   } = {}): MailFilters => {
     const scope = overrides.mailScope ?? mailScope;
     const nextRepo = overrides.repositoryId ?? repositoryId;
@@ -821,6 +927,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     if (nextInactive) {
       next.includeInactive = true;
+    }
+    if (overrides.toYou ?? toYou) {
+      next.toYou = true;
     }
     return next;
   };
@@ -870,6 +979,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       if (member && !writableRepositories.some((repository) => repository.id === repositoryId)) {
         setRepositoryId(writableRepositories[0]!.id);
       }
+      // A member's draft from a repository they can no longer write to moves, as a new send.
+      if (member && compose.origin !== undefined && !writableRepositories.some((repository) => repository.id === compose.origin)) {
+        setCompose((draft) => edited(draft, { origin: writableRepositories[0]!.id }));
+      }
     }
     const current = resolveConsoleHash(window.location.hash, { member, isOperator, canSend: canCompose });
     const desired = canonicalRouteHash({
@@ -883,7 +996,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (current.kind !== "allowed" || window.location.hash !== desired) {
       window.history.replaceState(null, "", desired);
     }
-  }, [activeView, agent, canCompose, isOperator, mailScope, member, openedThread, query, repositoryId, searchSort, showInactive, view, writableRepositories]);
+  }, [activeView, agent, canCompose, isOperator, mailScope, member, compose.origin, openedThread, query, repositoryId, searchSort, showInactive, toYou, view, writableRepositories]);
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -914,6 +1027,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setSearchDraft(nextQuery);
         setSearchSort(nextSort);
         setShowInactive(nextInactive);
+        setToYou(nextFilters.toYou ?? false);
         restoreLinkedThread(target.messageTarget, nextRepo);
       }
       const desired = canonicalRouteHash(target);
@@ -1136,14 +1250,17 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Initial overview/doctor load stays active even if the tab opens in the background so first
     // paint and initial view latch succeed; follow-up polling and fallback remain paused until visible.
     runRefresh(false, false);
-    // person_mail refetches immediately, including while hidden. A visible_mail
+    // person_mail and mail_to_you refetch immediately, including while hidden. A visible_mail
     // frame in that same burst must not start a second overview. visible_mail
     // itself refetches only while every-message sound is on. It does not start
     // the refresh gap, and it waits when a refresh is already inside that gap
     // or the tab is hidden.
     let mailOverviewAt = 0;
     const stop = connect((frame: WatchFrame) => {
-      if (frame.kind === "person_mail") {
+      if (frame.kind === "mail_to_you") {
+        toYouFrom.current = orders.current + 1;
+      }
+      if (frame.kind === "person_mail" || frame.kind === "mail_to_you") {
         mailOverviewAt = Date.now();
         void reloadOverview();
         return;
@@ -1208,11 +1325,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     };
   }, [connect, flushRead, reload, reloadOverview, refreshGap, revision, onUnauthorized]);
 
-  // Language changes affect notices and reply suggestions, not in-flight mailbox or
-  // detail requests. Read the latest translator without restarting those requests.
-  const translationRef = useRef(t);
-  translationRef.current = t;
-
   useEffect(() => {
     if (phase !== "ready") {
       return;
@@ -1232,7 +1344,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         if (page > 0 && document.visibilityState === "hidden") {
           return null;
         }
-        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, sort, before, limit: 50 });
+        const next = await listThreads({ repository_id: repositoryId, agent: participant, q: query, sort, to_you: toYou ? 1 : undefined, before, limit: 50 });
         for (const item of next.threads) {
           if (!seen.has(item.id)) {
             items.push(item);
@@ -1252,7 +1364,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           if (effectiveSort === "relevance" && result.items.length > 0 && !result.items.some((item) => item.match !== undefined)) {
             setSearchSort("newest");
             setNotice(translationRef.current("operator.sortRelevanceUnavailable"));
-            setMailbox({ ...result, searchFilters: threadFilters(repositoryId, participant, query, "newest") });
+            setMailbox({ ...result, searchFilters: threadFilters(repositoryId, participant, query, "newest", toYou) });
             setThreadsError(false);
             return;
           }
@@ -1272,14 +1384,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     return () => {
       ignore = true;
     };
-  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision]);
+  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision, toYou]);
 
   const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string, agents: Agent[]) => {
-    const fresh = resolveReplySuggestion(messages, member, agents, translationRef.current);
+    const fresh = resolveReplySuggestion(messages, member, agents, me, peopleRef.current ?? [], translationRef.current);
     if (fresh !== null) {
       setReplies((current) => current[scope]?.offered === false ? current : { ...current, [scope]: fresh });
     }
-  }, [member]);
+  }, [me, member]);
 
   useEffect(() => {
     if (phase !== "ready" || activeView !== "messages" || openedThread === null) {
@@ -1330,16 +1442,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }, [activeView, applyReplySuggestion, phase, repositoryId, openedThread, threadRevision, member]);
 
   useEffect(() => {
-    // Re-resolve an untouched member suggestion whenever the active-agent directory changes
-    // without re-fetching detail or overwriting an edited draft.
-    if (member && loadedThreadRef.current !== null) {
+    // Re-resolve an untouched suggestion whenever a member's active-agent directory or the people
+    // who can be named change, without re-fetching detail or overwriting an edited draft.
+    if ((member || people !== null) && loadedThreadRef.current !== null) {
       applyReplySuggestion(
         loadedThreadRef.current.detail.messages,
         JSON.stringify([repositoryIdRef.current, loadedThreadRef.current.opening.id]),
         replyAgents,
       );
     }
-  }, [applyReplySuggestion, member, replyAgents]);
+  }, [applyReplySuggestion, member, people, replyAgents]);
 
   useLayoutEffect(() => {
     if (activeView !== "messages") {
@@ -1447,35 +1559,33 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
-  const submit = async (start: Draft, keep: (draft: Draft) => void, clear: (sent: Draft) => void) => {
+  const submit = async (start: Draft, from: string, keep: (draft: Draft) => void, clear: (sent: Draft) => void) => {
     if (inFlight.current) {
       return;
     }
-    // The message belongs to the repository being read (ADR 004), and the hub refuses a key
-    // reused for another repository. A retry from another view therefore gets a new key, and
-    // the draft keeps it for its own retries.
+    // A retry sends what the key was first sent with, repository included (ADR 004), since the
+    // hub refuses a key reused for anything else.
     const expired = start.firstTried !== undefined && Date.now() - start.firstTried >= accountRetryWindow;
     if (expired) {
-      keep(edited(start, { sentFrom: undefined }));
+      keep(edited(start, {}));
       setFormError(t("accountUi.retryExpired"));
       return;
     }
-    const keyed = start.sentFrom === undefined || start.sentFrom === repositoryId ? { ...start, sentFrom: repositoryId } : { ...start, key: humanKey(), firstTried: undefined, sentFrom: repositoryId };
-    const draft = { ...keyed, firstTried: keyed.firstTried ?? Date.now() };
+    const key = start.key;
+    const content = { key, subject: start.subject, body: start.body, reply_to: start.replyTo };
+    // People go through a route of their own, so a hub that cannot name them refuses the whole
+    // message rather than sending it to the agents alone.
+    const request: SendRequest = start.sent !== undefined ? start.sent : start.people.length > 0
+      ? { route: "mail", mail: { ...content, repository_id: from, agents: recipientsOf(start.to), people: start.people } }
+      : { route: "messages", message: { ...content, to: recipientsOf(start.to), ...(from === "" ? {} : { repository_id: from }) } };
+    const draft = { ...start, sent: request, firstTried: start.firstTried ?? Date.now() };
     keep(draft);
     inFlight.current = true;
     setSending(true);
     setFormError("");
     setNotice("");
     try {
-      await sendMessage({
-        key: draft.key,
-        to: recipientsOf(draft.to),
-        subject: draft.subject,
-        body: draft.body,
-        reply_to: draft.replyTo,
-        ...(repositoryId === "" ? {} : { repository_id: repositoryId }),
-      });
+      await (request.route === "mail" ? sendMail(request.mail) : sendMessage(request.message));
       clear(draft);
       setNotice(t("operator.sent"));
       setThreadRevision((value) => value + 1);
@@ -1592,17 +1702,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setThreadLoadError(false);
   };
   const openThread = (id: string, trigger: HTMLButtonElement) => openListedThread(id, trigger);
-  const openArrivalThread = (id: string, trigger: HTMLButtonElement) => {
-    repositoryIdRef.current = "";
-    setRepositoryId("");
-    openListedThread(id, trigger, undefined, "");
+  const openArrivalThread = (id: string, trigger: HTMLButtonElement, repository = "") => {
+    repositoryIdRef.current = repository;
+    setRepositoryId(repository);
+    openListedThread(id, trigger, undefined, repository);
   };
   const openSearchTarget = (target: MessageTarget, trigger: HTMLButtonElement) => openListedThread(target.threadId, trigger, target);
-  const openMailbox = (scope: "mine" | "all") => {
+  const openMailbox = (scope: "mine" | "all", onlyToYou = false) => {
     setView("messages");
     setMailScope(scope);
+    setToYou(onlyToYou);
     resetThread();
-    const targetHash = routeToHash("messages", scope, mailFiltersFor({ mailScope: scope }));
+    const targetHash = routeToHash("messages", scope, mailFiltersFor({ mailScope: scope, toYou: onlyToYou }));
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, "", targetHash);
     }
@@ -1612,29 +1723,52 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const currentThread = thread!;
     const key = openingKey(currentOpening);
     const highWater = currentThread.high_water_message_id ?? "";
-    if (highWater === "") {
+    // Shared mail is acknowledged up to a watermark. Mail to the reader is marked by the messages
+    // shown, so it needs none.
+    const shared = unreadCount > 0 && !alreadyAcknowledged;
+    if (shared && highWater === "") {
       setReadReloadKey(key);
-      return;
+      if (unreadNamed.length === 0) {
+        return;
+      }
     }
     setMarkingRead(true);
     setFormError("");
-    try {
-      const read = await readThread(currentOpening.id, repositoryId, highWater);
-      setReadReloadKey(null);
-      setAcknowledgedRead({ key, highWater });
-      if (read > 0) {
-        setThreadRevision((value) => value + 1);
-        postReadRefresh.current?.();
-      }
-    } catch (error: unknown) {
-      if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
-        setReadReloadKey(key);
-        return;
-      }
-      setFormError(t("operator.loadError"));
-    } finally {
-      setMarkingRead(false);
+    // The two reads are independent: one that fails does not keep the other from being marked.
+    // Both start now, under this session, so that neither can go out under the next one.
+    const sharedRead = shared && highWater !== "" ? readThread(currentOpening.id, repositoryId, highWater) : null;
+    const namedRead = unreadNamed.length > 0 ? readToYou(currentOpening.id, repositoryId, unreadNamed) : Promise.resolve(0);
+    const [sharedResult, namedResult] = await Promise.allSettled([sharedRead ?? Promise.resolve(0), namedRead]);
+    // A session that ended meanwhile owns nothing here any more: no refresh, no message.
+    if ([sharedResult, namedResult].some((result) => result.status === "rejected" && isAbort(result.reason))) {
+      return;
     }
+    let read = 0;
+    let failed = false;
+    if (sharedRead !== null) {
+      if (sharedResult.status === "fulfilled") {
+        read += sharedResult.value;
+        setReadReloadKey(null);
+        setAcknowledgedRead({ key, highWater });
+      } else if (sharedResult.reason instanceof ApiError && (sharedResult.reason.status === 400 || sharedResult.reason.status === 404)) {
+        setReadReloadKey(key);
+      } else {
+        failed = true;
+      }
+    }
+    if (namedResult.status === "fulfilled") {
+      read += namedResult.value;
+    } else {
+      failed = true;
+    }
+    if (failed) {
+      setFormError(t("operator.loadError"));
+    }
+    if (read > 0) {
+      setThreadRevision((value) => value + 1);
+      postReadRefresh.current?.();
+    }
+    setMarkingRead(false);
   };
   const copyMessageLink = async (target: MessageTarget) => {
     const url = new URL(window.location.pathname, window.location.origin);
@@ -1646,15 +1780,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setNotice(t("operator.linkCopyFailed"));
     }
   };
-  const unreadCount = thread === null ? 0 : unreadCountForOperator(thread);
+  const unreadCount = thread === null || member ? 0 : unreadCountForOperator(thread);
+  const unreadNamed = thread === null ? [] : unreadToYou(thread, repositoryId);
   const threadHighWater = thread?.high_water_message_id ?? "";
   const alreadyAcknowledged = openedThread !== null
     && acknowledgedRead?.key === openingKey(openedThread)
     && acknowledgedRead.highWater === threadHighWater
     && threadHighWater !== "";
-  const showMarkAsRead = openedThread?.restored === true && !member && thread !== null && unreadCount > 0 && !alreadyAcknowledged;
+  const showMarkAsRead = openedThread?.restored === true && ((unreadCount > 0 && !alreadyAcknowledged) || unreadNamed.length > 0);
   const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
-  const title = activeView === "messages" ? t(mailScope === "mine" ? "console.myMessages" : "console.allActivity")
+  const title = activeView === "messages" ? t(toYou ? "people.mail" : mailScope === "mine" ? "console.myMessages" : "console.allActivity")
     : activeView === "fleet" ? t("console.fleet")
     : activeView === "claims" ? t("console.reservations")
     : activeView === "diagnostics" ? t("console.diagnostics") : activeView === "account" ? t("accountUi.account") : activeView === "access" ? t("access.title") : t("operator.compose");
@@ -1698,9 +1833,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           <aside className="console-sidebar">
             {canSend ? <button type="button" className="primary-button compose-action" onClick={() => chooseView("compose")}>+ {t("operator.compose")}</button> : null}
             <nav className="console-nav" aria-label={t("navigation")}>
-              <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "mine" ? "page" : undefined} onClick={() => openMailbox("mine")}>
+              <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "mine" && !toYou ? "page" : undefined} onClick={() => openMailbox("mine")}>
                 {t(member ? "accountUi.messages" : "console.myMessages")}<span className="nav-count">{overview.human_unread}</span>
               </button>
+              {hubNamesPeople ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && toYou ? "page" : undefined} onClick={() => openMailbox("mine", true)}>{t("people.mail")}<span className="nav-count">{overview.unread_to_you}</span></button> : null}
               {!member ? <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "all" ? "page" : undefined} onClick={() => openMailbox("all")}>{t("console.allActivity")}</button> : null}
               <button type="button" className="console-nav-item" aria-current={activeView === "fleet" ? "page" : undefined} onClick={() => chooseView("fleet")}>{t("console.fleet")}<span className="nav-count">{activeAgents.length}</span></button>
               <button type="button" className="console-nav-item" aria-current={activeView === "claims" ? "page" : undefined} onClick={() => chooseView("claims")}>{t("operator.claims")}<span className="nav-count">{overview.claims.length}</span></button>
@@ -1711,10 +1847,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           </aside>
         ) : null}
       <main id="content" ref={mainContent} tabIndex={-1} className="content console-content" data-view={activeView}>
-        {arrival === null ? null : (
+        {arrival === null && toYouArrival === null ? null : (
           <div role="status" aria-live="polite">
-            <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>
-            {arrival.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+            {toYouArrival === null ? null : <>
+              <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.sender} count={1} /></p>
+              <button type="button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
+            </>}
+            {arrival === null ? null : <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>}
+            {arrival?.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
@@ -1739,8 +1879,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 quietSettingsButton.current?.focus();
               }}
             >
-              <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" ? t("accountUi.messages") : title}</h1>
-                <p>{activeView === "messages" ? t("accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
+              <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" && !toYou ? t("accountUi.messages") : title}</h1>
+                <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
               </div>
               {activeView === "fleet" ? (
                 <>
@@ -1837,10 +1977,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
                     {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
                     <div className="thread-list" aria-busy={waitingForMailbox && !threadsError} aria-live={searchFilters !== undefined ? "polite" : undefined}>
-                      {waitingForMailbox ? null : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(searchFilters !== undefined ? "operator.emptyMessageSearch" : mailScope === "mine" && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{searchFilters === undefined ? <p>{t("console.emptyHint")}</p> : null}</div> : (
+                      {waitingForMailbox ? null : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(searchFilters !== undefined ? "operator.emptyMessageSearch" : mailScope === "mine" && !toYou && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{searchFilters === undefined && !toYou ? <p>{t("console.emptyHint")}</p> : null}</div> : (
                         <ul className="message-list">
                           {mailbox.items.map((item) => <li key={item.id}>
-                            <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 ? "yes" : "no"} onClick={(event) => {
+                            <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 || item.to_you?.unread ? "yes" : "no"} onClick={(event) => {
                               if (mailbox.searchFilters === undefined) {
                                 openThread(item.id, event.currentTarget);
                               } else {
@@ -1848,7 +1988,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               }
                             }}>
                               <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}</span>
+                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· {author.sender_display_name || author.sender_username}{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map(personName).join(", ")}</span>}</span>
                               {item.match !== undefined ? (
                                 <span className="thread-match">
                                   <span className="thread-match-meta">
@@ -1858,7 +1998,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                                   <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
                                 </span>
                               ) : null}
-                              <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span><span>{t("operator.unread", { count: item.unread })}</span></span>
+                              <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span>{item.to_you === undefined ? null : <span data-unread={item.to_you.unread > 0 ? "yes" : "no"}>{t("people.toYou")}: {t("operator.unread", { count: item.to_you.unread })}</span>}<span data-unread={item.unread > 0 ? "yes" : "no"}>{t("operator.unread", { count: item.unread })}</span></span>
                               <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
                             </button>
                           </li>)}
@@ -1878,7 +2018,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                           <div className="thread-reader-actions">
                             {showMarkAsRead ? (
                               <>
-                                <span className="thread-unread-state">{t("operator.unread", { count: unreadCount })}</span>
+                                {unreadCount > 0 && !alreadyAcknowledged ? <span className="thread-unread-state">{t("operator.unread", { count: unreadCount })}</span> : null}
+                                {unreadNamed.length > 0 ? <span className="thread-unread-state">{t("people.toYou")}: {t("operator.unread", { count: unreadNamed.length })}</span> : null}
                                 <button type="button" className="back-link" disabled={markingRead} onClick={() => void markThreadRead()}>
                                   {t(markingRead ? "operator.markingRead" : "operator.markAsRead")}
                                 </button>
@@ -1902,9 +2043,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                         {overview !== null && message.repository_id !== undefined && message.repository_id !== repositoryId ? (
                           <span className="message-repository">{repositoryName(overview, message.repository_id, t)}</span>
                         ) : null}
-                        <small>
-                          {t("message.to")}: {message.recipients.map((recipient, index) => <Fragment key={recipient.name}>{index > 0 ? ", " : null}<AgentName name={recipient.name} label={recipient.label} /> ({consoleLabel("delivery", recipient.state, t)})</Fragment>)}
-                        </small>
+                        {message.recipients.length > 0 || message.people !== undefined ? <small>
+                          {t("message.to")}: {message.recipients.map((recipient, index) => <Fragment key={recipient.name}>{index > 0 ? ", " : null}<AgentName name={recipient.name} label={recipient.label} /> ({consoleLabel("delivery", recipient.state, t)})</Fragment>)}{message.people?.map((person, index) => <Fragment key={person.id}>{index > 0 || message.recipients.length > 0 ? ", " : null}{person.id === me ? t("people.you", { name: personName(person) }) : personName(person)}</Fragment>)}
+                        </small> : null}
+                        {message.to_you === undefined ? null : <span className="message-repository">{t("people.toYou")}</span>}
                         <time id={`message-${message.id}-time`} dateTime={message.created_at}>{formatWhen(message.created_at, i18n.language)}</time>
                         {/* Each copy button is named after its message's sender and time, not only "Copy message link". */}
                         <button type="button" className="back-link" id={`message-${message.id}-copy`}
@@ -1928,7 +2070,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {t("operator.recipients")}
                       <input id="iris-reply-to" name="reply_to" aria-describedby="iris-reply-recipient-count" value={reply.to} onChange={(event) => setReply(edited(reply, { to: event.target.value }))} />
                     </label>}
-                    <RecipientCount id="iris-reply-recipient-count" count={replyRecipients.length} />
+                    {hubNamesPeople ? <PeoplePicker repositoryId={peopleRepository} people={people} failed={peopleFailed} me={me} selected={reply.people} describedBy="iris-reply-recipient-count" onChange={(ids) => setReply(edited(reply, { people: ids }))} /> : null}
+                    <RecipientCount id="iris-reply-recipient-count" count={replyRecipients.length + reply.people.length} />
                     <label>
                       {t("operator.subject")}
                       <input id="iris-reply-subject" name="reply_subject" value={reply.subject} onChange={(event) => setReply(edited(reply, { subject: event.target.value }))} />
@@ -1939,14 +2082,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <DraftReview
                       review={replyReview}
                       recipients={replyRecipients}
+                      people={peopleLabels(reply.people)}
+                      from={replyFrom === "" ? undefined : repositoryName(overview, replyFrom, t)}
                       subject={reply.subject}
                       body={reply.body}
                       sendable={replySendable}
-                      blockedBy={replyRecipients.length > maximumRecipients ? "iris-reply-recipient-count" : undefined}
+                      blockedBy={replyRecipients.length + reply.people.length > maximumRecipients ? "iris-reply-recipient-count" : undefined}
                       sending={sending}
                       sendLabel={t("operator.reply")}
                       onSend={() =>
-                        void submit(reply, setReply, (sent) => {
+                        void submit(reply, reply.people.length > 0 ? replyRepository : repositoryId, setReply, (sent) => {
                           // Only this send's unchanged draft is finished. A different thread,
                           // or words typed while sending, must survive its completion.
                           const cleared = { ...edited(sent, { body: "" }), offered: true };
@@ -2093,19 +2238,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 }}
               >
                 <label>{t("console.composeRepository")}
-                  <select id="iris-compose-repository" name="compose_repository_id" value={repositoryId} onChange={(event) => { setRepositoryId(event.target.value); resetThread(); }}>
+                  <select id="iris-compose-repository" name="compose_repository_id" value={composeRepository} onChange={(event) => editCompose({ origin: event.target.value })}>
                     {!member ? <option value="">{t("console.automaticRepository")}</option> : null}
                     {(member ? writableRepositories : overview.repositories).map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                   </select>
                 </label>
-                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => setCompose(edited(compose, { to: ids.join(", ") }))} />
-                <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length} />
+                <RecipientPicker agents={recipientAgents} scopes={outsideScopes} allowHuman={!member} selected={composeRecipients} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ to: ids.join(", ") })} />
+                {hubNamesPeople ? <PeoplePicker repositoryId={composeRepository} people={people} failed={peopleFailed} me={me} selected={compose.people} describedBy="iris-compose-recipient-count" onChange={(ids) => editCompose({ people: ids })} /> : null}
+                <RecipientCount id="iris-compose-recipient-count" count={composeRecipients.length + compose.people.length} />
                 <label>
                   {t("operator.subject")}
-                  <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => setCompose(edited(compose, { subject: event.target.value }))} />
+                  <input id="iris-compose-subject" name="compose_subject" value={compose.subject} onChange={(event) => editCompose({ subject: event.target.value })} />
                 </label>
                 <SubjectSize subject={compose.subject} />
-                <DraftBody value={compose.body} onChange={(body) => setCompose(edited(compose, { body }))} />
+                <DraftBody value={compose.body} onChange={(body) => editCompose({ body })} />
                 <p>{t("markdown.byteCount", { count: byteLength(compose.body), maximum: maximumBodyBytes })}</p>
                 <DraftReview
                   review={composeReview}
@@ -2113,13 +2259,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     const agent = sessions.find((entry) => entry.id === id);
                     return agent ? `${agent.name} (${id})` : id;
                   })}
+                  people={peopleLabels(compose.people)}
+                  from={composeFrom === "" ? t("console.automaticRepository") : repositoryName(overview, composeFrom, t)}
                   subject={compose.subject}
                   body={compose.body}
                   sendable={composeSendable}
-                  blockedBy={composeRecipients.length > maximumRecipients ? "iris-compose-recipient-count" : undefined}
+                  blockedBy={composeRecipients.length + compose.people.length > maximumRecipients ? "iris-compose-recipient-count" : undefined}
                   sending={sending}
                   sendLabel={t("operator.send")}
-                  onSend={() => void submit(compose, setCompose, (sent) => {
+                  onSend={() => void submit(compose, composeRepository, setCompose, (sent) => {
+                    // A blank draft goes from the mailbox's repository until it is written.
                     const cleared = newDraft();
                     setCompose((current) => current.key === sent.key ? cleared : current);
                   })}

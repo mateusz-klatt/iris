@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiket og tone er gemt.",
     error: "Etiketten og tonen kunne ikke gemmes.",
   },
+  people: {
+    search: "Find personer",
+    empty: "Ingen personer matcher søgningen.",
+    notPrivate: "Post til personer er ikke privat. Alle, der kan læse repositoriet, kan læse den.",
+    needRepository: "Vælg først det repositorium, du sender fra, for at vælge personer.",
+    missing: "Nogle af de valgte personer kan ikke få post fra dette repositorium. Ryd valget, og vælg igen.",
+    you: "{{name}} (dig)",
+    toYou: "Til dig",
+    mail: "Post til dig",
+  },
   arrival: {
     one: "{{sender}} skrev",
     many: "{{sender}} skrev, {{count}} nye",

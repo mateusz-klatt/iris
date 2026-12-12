@@ -306,6 +306,16 @@ const translation = {
     saved: "Nimike ja sävel tallennettiin.",
     error: "Nimikettä ja säveltä ei voitu tallentaa.",
   },
+  people: {
+    search: "Etsi henkilöitä",
+    empty: "Yksikään henkilö ei vastaa hakua.",
+    notPrivate: "Henkilöille lähetetty posti ei ole yksityistä. Kaikki, jotka voivat lukea tietovarastoa, voivat lukea sen.",
+    needRepository: "Jos haluat valita henkilöitä, valitse ensin tietovarasto, josta lähetät.",
+    missing: "Osa valituista henkilöistä ei voi saada postia tästä tietovarastosta. Tyhjennä valinta ja valitse uudelleen.",
+    you: "{{name}} (sinä)",
+    toYou: "Sinulle",
+    mail: "Posti sinulle",
+  },
   arrival: {
     one: "{{sender}} kirjoitti",
     many: "{{sender}} kirjoitti, {{count}} uutta",
