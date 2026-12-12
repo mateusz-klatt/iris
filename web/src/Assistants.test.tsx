@@ -51,7 +51,7 @@ it("lists each assistant with its date and what it can do", async () => {
   setup();
   expect(screen.getByText("Loading your assistants…")).toBeVisible();
   const row = within((await screen.findByRole("heading", { name: "Claude" })).closest("li")!);
-  expect(row.getByText(new RegExp(`Connected: ${formatWhen(new Date(claude.created_ms).toISOString(), "en")}`))).toHaveTextContent("cc_claude");
+  expect(row.getByText(new RegExp(`Connected: ${formatWhen(new Date(claude.created_ms).toISOString(), "en")}`))).toHaveTextContent("cg_claude");
   expect(row.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "Read the fleet, threads and messages you can see",
     "Send messages as you where you can send",
@@ -69,7 +69,11 @@ it("keeps an assistant's chosen name from reordering the text around it", async 
   const { user } = setup();
   expect((await screen.findByRole("heading", { level: 3 })).querySelector("bdi")).toHaveTextContent(name);
   await user.click(screen.getByRole("button", { name: `Disconnect ${name}` }));
-  expect(screen.getByText(/It loses access to Iris at once/).querySelector("bdi")).toHaveTextContent(name);
+  // Its name cannot reorder the ID beside it either.
+  const question = screen.getByText(/It loses access to Iris at once/);
+  const isolated = [...question.querySelectorAll("bdi")].find((element) => element.textContent === name);
+  expect(isolated).toBeDefined();
+  expect(isolated).not.toContainElement(question.querySelector("code"));
 });
 
 it("says when no assistant is connected", async () => {
@@ -82,7 +86,7 @@ it("disconnects an assistant only after the person confirms", async () => {
   const asked = revocations(200, [gemini]);
   const { user } = setup();
   await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
-  expect(screen.getByRole("group", { name: /^Disconnect Claude cc_claude\?/ })).toBeVisible();
+  expect(screen.getByRole("group", { name: /^Disconnect Claude cg_claude\?/ })).toBeVisible();
   expect(asked).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
   expect(await screen.findByText(/is no longer connected/)).toHaveTextContent("Claude is no longer connected.");
@@ -194,22 +198,21 @@ it("signs out when the list is refused because the session ended", async () => {
 it.each([200, 401, 403])("does nothing to the person who left the page before a revocation answers %i", async (status) => {
   grants(claude);
   let finish: () => void = () => undefined;
-  const sessionChecked = vi.fn();
   server.use(http.post("*/v1/ui/connector/revoke", async () => {
     await new Promise<void>((resolve) => { finish = resolve; });
     return HttpResponse.json({}, { status });
   }));
   const { user, onSignedOut, unmount } = setup();
   await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
-  server.use(http.get("*/v1/ui/session", () => { sessionChecked(); return new HttpResponse(null, { status: 401 }); }));
+  const sessionChecked = vi.spyOn(accountApi, "getSession");
   const revoked = vi.spyOn(accountApi, "revokeAssistant");
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
   const answer = revoked.mock.results[0]!.value as Promise<void>;
   unmount();
   finish();
   await answer.catch(() => undefined);
-  if (status === 403) await waitFor(() => expect(sessionChecked).toHaveBeenCalledOnce());
   await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(sessionChecked).not.toHaveBeenCalled();
   expect(onSignedOut).not.toHaveBeenCalled();
 });
 
@@ -250,13 +253,13 @@ it("asks for another try when the hub cannot list what is left", async () => {
   expect(screen.getByRole("heading", { name: "Gemini" })).toBeVisible();
 });
 
-it("tells apart two assistants that chose the same name", async () => {
-  grants({ ...claude, client_id: "cc_11111111aa" }, { ...gemini, client_name: "Claude", client_id: "cc_22222222bb" });
+it("tells apart two approvals of one assistant", async () => {
+  grants({ ...claude, id: "cg_11111111aa" }, { ...claude, id: "cg_22222222bb" });
   const { user } = setup();
   const second = (await screen.findAllByRole("button", { name: "Disconnect Claude" }))[1]!;
-  expect(second).toHaveAccessibleDescription(/cc_22222222/);
+  expect(second).toHaveAccessibleDescription(/cg_22222222/);
   await user.click(second);
-  expect(screen.getByRole("group", { name: /^Disconnect Claude cc_22222222\?/ })).toBeVisible();
+  expect(screen.getByRole("group", { name: /^Disconnect Claude cg_22222222\?/ })).toBeVisible();
 });
 
 it("leaves focus where the person moved it during a disconnection", async () => {
@@ -276,4 +279,36 @@ it("leaves focus where the person moved it during a disconnection", async () => 
   expect(await screen.findByText(/is no longer connected/)).toBeVisible();
   expect(elsewhere).toHaveFocus();
   elsewhere.remove();
+});
+
+it("does not sign out the person who left the page during the session check", async () => {
+  grants(claude);
+  revocations(403);
+  const { user, onSignedOut, unmount } = setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  let refuse: (reason: unknown) => void = () => undefined;
+  const checked = vi.spyOn(accountApi, "getSession").mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(checked).toHaveBeenCalledOnce());
+  unmount();
+  await act(async () => refuse(new ApiError(401)));
+  expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+it("takes no second answer until the hub has listed what is left", async () => {
+  grants(claude, gemini);
+  const { user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  let list: () => void = () => undefined;
+  server.use(
+    http.post("*/v1/ui/connector/revoke", () => HttpResponse.json({})),
+    http.get("*/v1/ui/connector/grants", async () => {
+      await new Promise<void>((resolve) => { list = resolve; });
+      return HttpResponse.json({ grants: [gemini] });
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Claude" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Disconnect Gemini" })).toBeDisabled();
+  await waitFor(() => { list(); expect(screen.getByRole("button", { name: "Disconnect Gemini" })).toBeEnabled(); });
 });
