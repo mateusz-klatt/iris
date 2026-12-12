@@ -105,6 +105,12 @@ async function openThread(user: ReturnType<typeof userEvent.setup>) {
   return within(await screen.findByRole("article", { name: "Lunch" }));
 }
 
+// isolated lists the names that have a <bdi> of their own in an element: a direction control in a
+// name must not reorder the text around it.
+function isolated(element: HTMLElement) {
+  return Array.from(element.querySelectorAll("bdi"), (name) => name.textContent);
+}
+
 async function composePeople() {
   await screen.findByRole("heading", { name: "New message", level: 1 });
   const form = within(await screen.findByRole("region", { name: "New message" }));
@@ -122,6 +128,9 @@ describe("naming people in a new message", () => {
     expect(picker.queryByRole("checkbox")).toBeNull();
     await user.selectOptions(form.getByRole("combobox", { name: "Send from repository" }), "rp_iris");
     await user.click(await picker.findByRole("checkbox", { name: /^Iris operator \(you\)/ }));
+    for (const [label, name] of [[/^Iris operator \(you\)/, "Iris operator"], [/^Anna/, "Anna"], [/^bob/, "bob"]] as const) {
+      expect(isolated(picker.getByRole("checkbox", { name: label }).closest("label")!)).toEqual([name]);
+    }
     await user.click(picker.getByRole("checkbox", { name: /^Anna/ }));
     await user.click(picker.getByRole("checkbox", { name: /^bob/ }));
     await user.click(picker.getByRole("checkbox", { name: /^bob/ }));
@@ -475,11 +484,10 @@ describe("mail to you", () => {
     const user = userEvent.setup();
     open();
     const thread = await openThread(user);
-    expect(thread.getByText(sentence("To: claude-host (Accepted), Iris operator (you), bob"))).toBeVisible();
-    expect(thread.getByText(sentence("To: Anna"))).toBeVisible();
-    // A direction control in a name must not reorder the names around it.
-    expect(thread.getByText("bob", { selector: "bdi" })).toBeVisible();
-    expect(thread.getByText("Iris operator", { selector: "bdi" })).toBeVisible();
+    const named = thread.getByText(sentence("To: claude-host (Accepted), Iris operator (you), bob"));
+    expect(named).toBeVisible();
+    expect(isolated(named)).toEqual(["Iris operator", "bob"]);
+    expect(isolated(thread.getByText(sentence("To: Anna")))).toEqual(["Anna"]);
     expect(thread.getAllByText("To you")).toHaveLength(1);
   });
 
@@ -502,7 +510,7 @@ describe("mail to you", () => {
     const toYou = screen.getByRole("button", { name: "Mail to you2" });
     const row = await screen.findByRole("button", { name: /Lunch/ });
     expect(row).toHaveTextContent("To: Anna, bob");
-    expect(within(row).getByText("Anna", { selector: "bdi" })).toBeVisible();
+    expect(isolated(within(row).getByText(sentence(/To: Anna, bob$/)))).toEqual(["Anna", "bob"]);
     expect(row).toHaveTextContent("To you: 2 unread0 unread");
     expect(row).toHaveAttribute("data-unread", "yes");
     expect(hub.listed.at(-1)!.get("agent")).toBe("human");
