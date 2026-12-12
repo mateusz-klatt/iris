@@ -334,6 +334,31 @@ var fixtureWant = map[string]decoded{
 	"antigravity/stop_piped.json":       {kind: KindStop, session: "f3172ef0-c7f6-4f31-9901-fec18a1237d5", cwd: proj},
 	"antigravity/stop_print.json":       {kind: KindStop, session: "c10f13b7-426e-4437-ae0c-1ef852cecae8", cwd: proj},
 
+	// The same edit three times in one conversation, the third after a resume (#464).
+	"claude/PreToolUse-write-repeat-1-2.1.346.json": {
+		kind: KindPreTool, session: "e5a2ab09-52fb-41cd-babf-7d69af345341", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01AD27UAFNBWTsztVgpWtPt2",
+	},
+	"claude/PreToolUse-write-repeat-2-2.1.346.json": {
+		kind: KindPreTool, session: "e5a2ab09-52fb-41cd-babf-7d69af345341", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01WjSzM2ikncipX47ozqy3Ft",
+	},
+	"claude/PreToolUse-write-repeat-3-2.1.346.json": {
+		kind: KindPreTool, session: "e5a2ab09-52fb-41cd-babf-7d69af345341", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01XeK6WyvbyU8gNJ6Yu4DE4b",
+	},
+	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {
+		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-e1dd04b3-fcb5-432d-a73e-699c2129a301",
+	},
+	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {
+		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-ed3df72f-4fcd-4f11-b5c1-e18c56945be9",
+	},
+	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {
+		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
+		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-38414fb9-071e-4158-a717-33ffb31bac70",
+	},
 	"claude/PreToolUse-askuserquestion-2.1.339.json": {
 		kind: KindPreTool, session: "00000000-0000-4000-8000-000000000608", cwd: proj,
 		tool: "AskUserQuestion", class: ClassOther, call: "toolu_000000000000000000000608",

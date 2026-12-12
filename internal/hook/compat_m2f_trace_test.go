@@ -223,6 +223,13 @@ func replayHookLifecycle(repo, outside string) []replayHookEvent {
 // The v0.1.15 fixture replay sends these requests. Other captures make no
 // hub call. Keep an expectation for each event so equal empty traces fail.
 var replayFixtureRequests = map[string]int{
+	"claude/PreToolUse-write-repeat-1-2.1.346.json":      2,
+	"claude/PreToolUse-write-repeat-2-2.1.346.json":      2,
+	"claude/PreToolUse-write-repeat-3-2.1.346.json":      2,
+	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": 2,
+	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": 2,
+	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": 2,
+
 	"antigravity/post_tool_use_wake.json":              1,
 	"antigravity/pre_invocation.json":                  1,
 	"antigravity/pre_tool_use.json":                    2,
@@ -418,6 +425,13 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 // The reviewed v0.1.18 branch metadata change (#480, af44780) applies to
 // the second request of each of these events, a touch with one claim group.
 var replay480BranchEntries = map[string]struct{}{
+	"claude/PreToolUse-write-repeat-1-2.1.346.json":      {},
+	"claude/PreToolUse-write-repeat-2-2.1.346.json":      {},
+	"claude/PreToolUse-write-repeat-3-2.1.346.json":      {},
+	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {},
+	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {},
+	"codex/PreToolUse-apply_patch-repeat-3-0.177.3.json": {},
+
 	"pre_edit":                                       {},
 	"next_generation_edit":                           {},
 	"antigravity/pre_tool_use.json":                  {},
