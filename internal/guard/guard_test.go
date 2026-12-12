@@ -160,13 +160,12 @@ func TestCheckStagedRenameAndHubFailure(t *testing.T) {
 	dir := t.TempDir()
 	git(t, dir, "init")
 	git(t, dir, "remote", "add", "origin", "https://example.com/shop.git")
-	old := filepath.Join(dir, "held name")
-	if err := os.WriteFile(old, []byte("data"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	const held = "held name/[slug].tsx"
+	old := filepath.Join(dir, filepath.FromSlash(held))
+	seed(t, old, "data")
 	git(t, dir, "add", ".")
 	git(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init")
-	git(t, dir, "mv", "held name", "renamed")
+	git(t, dir, "mv", held, "renamed")
 	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +176,7 @@ func TestCheckStagedRenameAndHubFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Call(ctx, "claim", store.Request{ExecutionID: registered["execution_id"].(string), Generation: registered["generation"].(int64), Key: "claim", Path: "held name", Kind: "exact"})
+	_, err = s.Call(ctx, "claim", store.Request{ExecutionID: registered["execution_id"].(string), Generation: registered["generation"].(int64), Key: "claim", Path: "held name", Kind: "prefix"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +187,7 @@ func TestCheckStagedRenameAndHubFailure(t *testing.T) {
 	defer server.Close()
 	client := &hubclient.Client{Config: config{server.URL}}
 	message, err := Check(ctx, dir, client)
-	if err != nil || message == "" {
+	if err != nil || !strings.Contains(message, held+" is held by") {
 		t.Fatalf("staged old rename path not blocked: %q %v", message, err)
 	}
 	git(t, dir, "reset", "--hard", "HEAD")

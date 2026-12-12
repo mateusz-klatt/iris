@@ -1196,8 +1196,10 @@ A session outside any git checkout takes no claim at all: it belongs to its host
 sessions outside git, which is for mail only (ADR 034).
 
 A claim is `exact` or `prefix`, on repository-relative POSIX paths, with overlap at component
-boundaries, so that `src` does not cover `src2`. Globs are not supported, and paths that do not
-exist yet still conflict. An empty prefix, meaning the whole repository, needs an explicit flag.
+boundaries, so that `src` does not cover `src2`. Paths that do not exist yet still conflict.
+Explicit claim paths refuse `*`, `?`, `[`, `]` and `:`. To cover the contents of `src`, use a
+prefix claim on `src`. To reserve a route such as `app/[slug]/page.tsx` before editing, use a
+prefix claim on `app`. An empty prefix, meaning the whole repository, needs an explicit flag.
 
 **A pre-edit hook checks and claims in one step**, so protection exists without the model doing
 anything, and `explicit` claims are for planned work. The step is one idempotent transaction
@@ -1313,8 +1315,13 @@ allocates when nothing matches, never one it would have to choose among ambiguou
 Hooks work out the worktree root and remote by reading `.git` files directly, because spawning
 `git` on each hook is too slow, particularly on Windows. Root discovery follows at
 most 128 loose first-parent commits; packed, long or unreadable histories report
-an unknown root. It cannot distinguish a history rewrite in that case. Paths are stored repository-relative
-with forward slashes, with a per-repository case policy, and `..` escapes are rejected.
+an unknown root. It cannot distinguish a history rewrite in that case. Paths are stored
+repository-relative with forward slashes and a per-repository case policy. The hub compares edit
+and Git paths as literal names, including `*`, `?`, `[`, `]` and colons outside a leading
+Windows drive prefix. It refuses empty and absolute paths, drive prefixes, `..` components,
+backslashes and NUL. Edit touches also refuse other control characters.
+Older hubs can still return `bad_request` for these literal names. A rejected touch has no
+stored retry result, so the same request can be checked after upgrading the hub.
 Antigravity runs hooks in `.agents/`, so its adapter takes the root from `workspacePaths`.
 A `.git` that discovery finds but cannot stat, read or parse is a failure of its own, never the
 absence of a checkout, so its session is not taken for one outside git (ADR 034).
@@ -1333,6 +1340,10 @@ will not interrupt, can still run past the limit, and the hook sends the kill wi
 see it land. On Windows only the process Iris started is killed, so what it started can outlive
 the limit; that has not been measured there.
 
+The hub skips unusable status paths, such as a Unix filename with a backslash, when it can
+keep the other paths. Skipped paths get no comparison or claim. A nonempty status with no
+usable path is refused and leaves the baseline intact.
+
 Status compares each path's two-letter code, not its content. A second change to a path that
 was already dirty therefore goes unseen. A submodule is a single path in its superproject: it
 shows ` M` once its tracked content changes, and nothing finer. Files that are only untracked
@@ -1344,8 +1355,9 @@ Execution's baseline and takes, renews and releases nothing for it (ADR 033).
 
 [ADR 018](adr/018-reduced-reconcile-scope.md) adds a reduced snapshot, for a worktree whose full
 status does not fit its budget. Its status runs with `--ignore-submodules=dirty`, which also
-hides tracked edits inside submodules, and the snapshot names the gitlink paths in the index
-that status read. The hub takes one only on `POST /v1/shell/scoped`, which a hub from before it
+hides tracked edits inside submodules, and the snapshot names the literal gitlink paths in the index
+that status read. An unusable gitlink path makes the scope invalid. The hub takes a reduced
+snapshot only on `POST /v1/shell/scoped`, which a hub from before it
 refuses, and compares two snapshots only when their scopes are equal, the submodule paths
 included. Any other baseline is replaced and nothing is attributed. In reduced scope a named
 submodule path that the status does not report is unknown, not clean. Nothing is released or

@@ -72,7 +72,7 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 	conflicts := []map[string]any{}
 	advisories := []map[string]any{}
 	for _, raw := range paths {
-		p, err := cleanPath(raw, "exact", false)
+		p, err := cleanPath(raw, false)
 		if err != nil {
 			return nil, err
 		}

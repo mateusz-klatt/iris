@@ -173,21 +173,43 @@ func refuseControl(raw string) error {
 	return nil
 }
 
-func cleanPath(raw, kind string, wide bool) (string, error) {
-	if strings.ContainsAny(raw, "\\\x00*?[]") || strings.HasPrefix(raw, "/") || strings.Contains(raw, ":") {
-		return "", fail("bad_request", "claim path must be a relative POSIX path without globs")
+func cleanExplicitPath(raw, kind string, wide bool) (string, error) {
+	if err := refuseControl(raw); err != nil {
+		return "", err
+	}
+	if strings.ContainsAny(raw, "*?[]") {
+		return "", fail("bad_request", "explicit claim paths cannot contain *, ?, [ or ]. To cover a directory, use a prefix claim with the directory path")
+	}
+	if strings.Contains(raw, ":") {
+		return "", fail("bad_request", "explicit claim paths cannot contain a colon")
+	}
+	p, err := cleanPath(raw, true)
+	if err == nil && p == "" && (kind != "prefix" || !wide) {
+		return "", fail("bad_request", "empty prefix needs repo_wide=true")
+	}
+	return p, err
+}
+
+// cleanPath treats paths reported by tools and Git as literal, repository-relative names.
+// Only an explicit repository-wide prefix may name the root.
+func cleanPath(raw string, allowRoot bool) (string, error) {
+	if strings.ContainsAny(raw, "\\\x00") || path.IsAbs(raw) {
+		return "", fail("bad_request", "path must be a relative POSIX path")
 	}
 	for _, part := range strings.Split(raw, "/") {
 		if part == ".." {
-			return "", fail("bad_request", "parent traversal is not a claim path")
+			return "", fail("bad_request", "path must not contain a parent traversal")
 		}
 	}
 	p := path.Clean(raw)
-	if p == "." {
-		p = ""
+	if _, _, drive := drivePath(p); drive {
+		return "", fail("bad_request", "path must not have a Windows drive prefix")
 	}
-	if p == "" && (kind != "prefix" || !wide) {
-		return "", fail("bad_request", "empty prefix needs repo_wide=true")
+	if p == "." {
+		if !allowRoot {
+			return "", fail("bad_request", "path must not be empty")
+		}
+		return "", nil
 	}
 	return p, nil
 }
@@ -317,7 +339,7 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 		if err := refuseControl(raw); err != nil {
 			return nil, err
 		}
-		p, err := cleanPath(raw, "exact", false)
+		p, err := cleanPath(raw, false)
 		if err != nil {
 			return nil, err
 		}
@@ -537,10 +559,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		// shown is the alias-folded display path. The raw checkout spelling is not stored.
 		loc.path, loc.branch = shown, r.Checkout.Branch
 	}
-	if err = refuseControl(r.Path); err != nil {
-		return nil, err
-	}
-	p, err := cleanPath(r.Path, r.Kind, r.RepoWide)
+	p, err := cleanExplicitPath(r.Path, r.Kind, r.RepoWide)
 	if err != nil {
 		return nil, err
 	}
