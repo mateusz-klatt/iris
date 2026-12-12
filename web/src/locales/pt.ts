@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "O Iris não conseguiu carregar os seus assistentes.",
     empty: "Nenhum assistente está ligado.",
     since: "Ligado: {{date}}",
-    can: "Pode:",
+    permissions: "Permissões que lhe deu:",
     disconnect: "Desligar",
     confirm: "Desligar {{client}}? Perde de imediato o acesso ao Iris. Para voltar a usá-lo, ligue-o novamente a partir do assistente.",
     keep: "Manter ligado",

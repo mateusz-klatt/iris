@@ -338,12 +338,12 @@ const translation = {
   assistants: {
     // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
     title: "Połączeni asystenci",
-    hint: "Asystenci, którym pozwolono używać Iris w Twoim imieniu.",
+    hint: "Asystenci, którym pozwalasz używać Iris w Twoim imieniu.",
     loading: "Wczytywanie asystentów…",
     loadFailed: "Iris nie może wczytać Twoich asystentów.",
     empty: "Żaden asystent nie jest połączony.",
     since: "Połączono: {{date}}",
-    can: "Może:",
+    permissions: "Uprawnienia, które ma od Ciebie:",
     disconnect: "Odłącz",
     confirm: "Odłączyć asystenta {{client}}? Natychmiast straci dostęp do Iris. Aby znów go używać, połącz go ponownie w asystencie.",
     keep: "Pozostaw połączonego",

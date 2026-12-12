@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Níorbh fhéidir le Iris do chúntóirí a lódáil.",
     empty: "Níl aon chúntóir ceangailte.",
     since: "Ceangailte: {{date}}",
-    can: "Is féidir leis:",
+    permissions: "Ceadanna a thug tú dó:",
     disconnect: "Dícheangail",
     confirm: "An bhfuil fonn ort {{client}} a dhícheangal? Caillfidh sé rochtain ar Iris láithreach. Chun é a úsáid arís, ceangail arís é ón gcúntóir.",
     keep: "Coinnigh ceangailte",

@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris tidak dapat memuatkan pembantu anda.",
     empty: "Tiada pembantu yang bersambung.",
     since: "Disambungkan: {{date}}",
-    can: "Ia dapat:",
+    permissions: "Kebenaran yang anda berikan:",
     disconnect: "Putuskan sambungan",
     confirm: "Putuskan sambungan {{client}}? Aksesnya kepada Iris hilang serta-merta. Untuk menggunakannya lagi, sambungkan semula daripada pembantu.",
     keep: "Kekalkan sambungan",

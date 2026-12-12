@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris konnte Ihre Assistenten nicht laden.",
     empty: "Kein Assistent ist verbunden.",
     since: "Verbunden: {{date}}",
-    can: "Er kann:",
+    permissions: "Von Ihnen erteilte Berechtigungen:",
     disconnect: "Trennen",
     confirm: "{{client}} trennen? Der Assistent verliert sofort den Zugriff auf Iris. Um ihn wieder zu verwenden, verbinden Sie ihn vom Assistenten aus erneut.",
     keep: "Verbunden lassen",

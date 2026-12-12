@@ -30,18 +30,42 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const mounted = useRef(true);
   const signedOut = useRef(onSignedOut);
+  // The button to focus when a question closes unanswered, and the assistant to report on once
+  // the hub has listed what is left.
+  const returnTo = useRef("");
+  const ended = useRef<ConnectedAssistant | null>(null);
 
   useEffect(() => { signedOut.current = onSignedOut; }, [onSignedOut]);
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   // The question replaces the button that opened it. Focus goes to the answer that changes
   // nothing, so that a second press of Enter disconnects no one.
-  useEffect(() => { keep.current?.focus(); }, [asking]);
+  useEffect(() => {
+    keep.current?.focus();
+    if (returnTo.current !== "") document.getElementById(returnTo.current)!.focus();
+    returnTo.current = "";
+  }, [asking]);
 
   useEffect(() => {
     const controller = new AbortController();
-    listAssistants(controller.signal).then(setAssistants, (error: unknown) => {
+    listAssistants(controller.signal).then((list) => {
+      setAssistants(list);
+      const gone = ended.current;
+      ended.current = null;
+      // The person may have approved the assistant again elsewhere, so it can still be connected.
+      if (gone !== null && !list.some((item) => item.client_id === gone.client_id)) {
+        setOutcome({ kind: "disconnected", client: gone.client_name });
+      }
+    }, (error: unknown) => {
       if (controller.signal.aborted) return;
+      setAssistants(null);
       if (error instanceof ApiError && error.status === 401) signedOut.current();
       else setLoadFailed(true);
     });
@@ -55,26 +79,30 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
     } catch (error) {
       const status = error instanceof ApiError ? error.status : 0;
       // A tab whose browser session was replaced gets 403 for its stale CSRF token, not 401.
-      if (status === 401 || (status === 403 && await sessionEnded(session))) {
+      const over = status === 401 || (status === 403 && await sessionEnded(session));
+      if (!mounted.current) return;
+      if (over) {
         onSignedOut();
         return;
       }
-      // 404 means the approval is already gone, which is what the person asked for.
+      // 404 means this approval is already gone, which is what the person asked for.
       if (status !== 404) {
         setBusy(false);
         setOutcome({ kind: "failed", client: assistant.client_name });
         return;
       }
     }
+    if (!mounted.current) return;
+    // The button that had focus goes with its row. A person who has moved on keeps their place.
+    if (document.activeElement === document.body || card.current!.contains(document.activeElement)) heading.current!.focus();
     setBusy(false);
     setAsking("");
     setAssistants((current) => current!.filter((item) => item.id !== assistant.id));
-    setOutcome({ kind: "disconnected", client: assistant.client_name });
-    // The button that had focus is gone with its row. So is the heading, if the person left the page.
-    heading.current?.focus();
+    ended.current = assistant;
+    setAttempt((value) => value + 1);
   };
 
-  return <section className="settings-card iris-assistants" aria-labelledby="iris-assistants-heading">
+  return <section ref={card} className="settings-card iris-assistants" aria-labelledby="iris-assistants-heading">
     <h2 id="iris-assistants-heading" ref={heading} tabIndex={-1}>{t("assistants.title")}</h2>
     <p>{t("assistants.hint")}</p>
     {loadFailed ? <>
@@ -89,15 +117,15 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
         {/* The assistant chose its name, so the name keeps its writing direction to itself. */}
         <h3 id={`${details}-name`}><bdi>{client}</bdi></h3>
         <div id={details}>
-          <p>{t("assistants.since", { date: formatWhen(new Date(assistant.created_ms).toISOString(), i18n.language) })}</p>
-          <p>{t("assistants.can")}</p>
+          <p>{t("assistants.since", { date: formatWhen(new Date(assistant.created_ms).toISOString(), i18n.language) })} <small><code>{shortID(assistant)}</code></small></p>
+          <p>{t("assistants.permissions")}</p>
           <ul>{assistant.scopes.map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         </div>
         {asking === assistant.id ? <div role="group" aria-labelledby={`${details}-confirm`}>
-          <p id={`${details}-confirm`}><Isolated values={{ client }} text={(slots) => t("assistants.confirm", slots)} /></p>
+          <p id={`${details}-confirm`}><Isolated values={{ client: <>{client} <small><code>{shortID(assistant)}</code></small></> }} text={(slots) => t("assistants.confirm", slots)} /></p>
           <div className="iris-connect-actions">
             <button type="button" className="primary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => void disconnect(assistant)}>{t("assistants.disconnect")}</button>
-            <button type="button" ref={keep} className="secondary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => { setAsking(""); setOutcome(null); heading.current!.focus(); }}>{t("assistants.keep")}</button>
+            <button type="button" ref={keep} className="secondary-button" aria-describedby={`${details}-confirm`} disabled={busy} onClick={() => { returnTo.current = `${details}-disconnect`; setAsking(""); setOutcome(null); }}>{t("assistants.keep")}</button>
           </div>
         </div> : <button type="button" className="secondary-button" id={`${details}-disconnect`} aria-labelledby={`${details}-disconnect ${details}-name`} aria-describedby={details} disabled={busy} onClick={() => { setAsking(assistant.id); setOutcome(null); }}>{t("assistants.disconnect")}</button>}
       </li>;
@@ -105,6 +133,11 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
     {/* Always present, so that a screen reader hears its text arrive. */}
     <p className="form-status" role="status">{outcome === null ? "" : <Isolated values={{ client: outcome.client }} text={(slots) => t(`assistants.${outcome.kind}`, slots)} />}</p>
   </section>;
+}
+
+/** Names are chosen by the assistants and can repeat, so each row also shows the hub's own ID. */
+function shortID(assistant: ConnectedAssistant): string {
+  return assistant.client_id.slice(0, 11);
 }
 
 async function sessionEnded(session: AccountSession): Promise<boolean> {

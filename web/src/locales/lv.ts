@@ -338,12 +338,12 @@ const translation = {
   assistants: {
     // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
     title: "Savienotie asistenti",
-    hint: "Asistenti, kuriem esat atļāvis lietot Iris jūsu vārdā.",
+    hint: "Asistenti, kuriem atļāvāt lietot Iris jūsu vārdā.",
     loading: "Ielādē jūsu asistentus…",
     loadFailed: "Iris nevarēja ielādēt jūsu asistentus.",
     empty: "Neviens asistents nav savienots.",
     since: "Savienots: {{date}}",
-    can: "Tas var:",
+    permissions: "Jūsu tam piešķirtās atļaujas:",
     disconnect: "Atvienot",
     confirm: "Vai atvienot asistentu {{client}}? Tas uzreiz zaudēs piekļuvi Iris. Lai to atkal lietotu, savienojiet to vēlreiz no asistenta.",
     keep: "Atstāt savienotu",

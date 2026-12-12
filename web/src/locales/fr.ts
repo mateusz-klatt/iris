@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris n’a pas pu charger vos assistants.",
     empty: "Aucun assistant n’est connecté.",
     since: "Connecté : {{date}}",
-    can: "Il peut :",
+    permissions: "Autorisations que vous lui avez données :",
     disconnect: "Déconnecter",
     confirm: "Déconnecter {{client}} ? Il perd immédiatement l’accès à Iris. Pour l’utiliser à nouveau, reconnectez-le depuis l’assistant.",
     keep: "Garder connecté",

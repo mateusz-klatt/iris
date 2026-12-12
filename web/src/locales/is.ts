@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris gat ekki hlaðið aðstoðarmönnunum þínum.",
     empty: "Enginn aðstoðarmaður er tengdur.",
     since: "Tengt: {{date}}",
-    can: "Hann getur:",
+    permissions: "Heimildir sem þú gafst honum:",
     disconnect: "Aftengja",
     confirm: "Aftengja {{client}}? Hann missir strax aðgang að Iris. Til að nota hann aftur skaltu tengja hann aftur úr aðstoðarmanninum.",
     keep: "Halda tengdum",

@@ -451,7 +451,7 @@ const resources = {
         loadFailed: "Iris could not load your assistants.",
         empty: "No assistant is connected.",
         since: "Connected: {{date}}",
-        can: "It can:",
+        permissions: "Permissions you gave it:",
         disconnect: "Disconnect",
         confirm: "Disconnect {{client}}? It loses access to Iris at once. To use it again, connect it again from the assistant.",
         keep: "Keep connected",

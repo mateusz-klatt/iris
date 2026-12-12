@@ -163,8 +163,9 @@ assistant you sent it through.
 - Approvals and tokens are bound to the hub's public URL. After changing it, update the URL
   in the assistant and approve a new connection.
 - Disconnect one of your own assistants on the console's **Account** page, under **Connected
-  assistants**. It loses access at once. The owner can also run `iris connector client remove`,
-  which disconnects everyone who uses that assistant, or disable the account. Removing
+  assistants**. Iris refuses its next request. The owner can also run
+  `iris connector client remove ID`, which removes that registered assistant and disconnects
+  everyone who approved it, or disable the account. Removing
   it in the assistant revokes it in Iris only if the assistant calls the revocation endpoint,
   which is unverified. Removing `--connectors` stops the routes but does not revoke grants.
 - Before starting an unmarked database restore, run `iris admin mark-restored` on the copy.

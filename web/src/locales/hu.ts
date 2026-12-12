@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Az Iris nem tudta betölteni az asszisztenseit.",
     empty: "Nincs csatlakoztatott asszisztens.",
     since: "Csatlakoztatva: {{date}}",
-    can: "Erre képes:",
+    permissions: "Az ön által adott engedélyek:",
     disconnect: "Leválasztás",
     confirm: "Leválasztja ezt: {{client}}? Azonnal elveszíti a hozzáférését az Irishez. Ha újra használni szeretné, csatlakoztassa újra az asszisztensből.",
     keep: "Maradjon csatlakoztatva",

@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris nu a putut încărca asistenții dvs.",
     empty: "Niciun asistent nu este conectat.",
     since: "Conectat: {{date}}",
-    can: "Poate:",
+    permissions: "Permisiuni pe care i le-ați acordat:",
     disconnect: "Deconectați",
     confirm: "Deconectați {{client}}? Pierde imediat accesul la Iris. Pentru a-l folosi din nou, conectați-l din nou din asistent.",
     keep: "Păstrați conectat",

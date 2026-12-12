@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Hindi na-load ng Iris ang mga assistant mo.",
     empty: "Walang nakakonektang assistant.",
     since: "Nakakonekta mula: {{date}}",
-    can: "Magagawa nitong:",
+    permissions: "Mga pahintulot na ibinigay mo rito:",
     disconnect: "Idiskonekta",
     confirm: "Idiskonekta ang {{client}}? Mawawalan agad ito ng access sa Iris. Para magamit itong muli, ikonekta itong muli mula sa assistant.",
     keep: "Panatilihing nakakonekta",

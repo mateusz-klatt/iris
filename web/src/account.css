@@ -105,7 +105,8 @@
   gap: 1.25rem;
   margin: 0;
   padding: 0;
-  list-style: none;
+  /* Not `none`, which makes Safari stop announcing a list. */
+  list-style-type: "";
 }
 
 .iris-assistant-list h3,

@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris ei voinut ladata avustajiasi.",
     empty: "Yhtään avustajaa ei ole yhdistetty.",
     since: "Yhdistetty: {{date}}",
-    can: "Se voi:",
+    permissions: "Sille antamasi oikeudet:",
     disconnect: "Katkaise yhteys",
     confirm: "Katkaistaanko yhteys avustajaan {{client}}? Se menettää heti pääsyn Irisiin. Jos haluat käyttää sitä uudelleen, yhdistä se uudelleen avustajasta.",
     keep: "Pidä yhdistettynä",

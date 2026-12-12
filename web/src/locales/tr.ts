@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris asistanlarınızı yükleyemedi.",
     empty: "Bağlı asistan yok.",
     since: "Bağlandı: {{date}}",
-    can: "Şunları yapabilir:",
+    permissions: "Verdiğiniz izinler:",
     disconnect: "Bağlantıyı kes",
     confirm: "{{client}} bağlantısı kesilsin mi? Iris erişimini hemen kaybeder. Yeniden kullanmak için asistandan tekrar bağlayın.",
     keep: "Bağlı kalsın",

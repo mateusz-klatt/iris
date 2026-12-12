@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris nepavyko įkelti jūsų asistentų.",
     empty: "Nėra prijungtų asistentų.",
     since: "Prijungta: {{date}}",
-    can: "Jis gali:",
+    permissions: "Jūsų jam suteikti leidimai:",
     disconnect: "Atjungti",
     confirm: "Atjungti asistentą {{client}}? Jis iškart praras prieigą prie Iris. Norėdami vėl juo naudotis, prijunkite jį iš naujo iš asistento.",
     keep: "Palikti prijungtą",

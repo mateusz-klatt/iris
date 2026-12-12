@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris haikuweza kupakia wasaidizi wako.",
     empty: "Hakuna msaidizi aliyeunganishwa.",
     since: "Iliunganishwa: {{date}}",
-    can: "Inaweza:",
+    permissions: "Ruhusa ulizoipa:",
     disconnect: "Tenganisha",
     confirm: "Utenganishe {{client}}? Itapoteza ufikiaji wa Iris mara moja. Ili kuitumia tena, iunganishe tena kutoka kwa msaidizi.",
     keep: "Acha imeunganishwa",

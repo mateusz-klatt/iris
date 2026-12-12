@@ -343,11 +343,11 @@ const translation = {
     loadFailed: "Iris がアシスタントを読み込めませんでした。",
     empty: "接続中のアシスタントはありません。",
     since: "接続日時: {{date}}",
-    can: "できること:",
+    permissions: "許可した内容:",
     disconnect: "接続を解除",
     confirm: "{{client}} の接続を解除しますか？ Iris へのアクセス権がすぐに失われます。再び使うには、アシスタントから接続し直してください。",
     keep: "接続したままにする",
-    disconnected: "{{client}} の接続を解除しました。",
+    disconnected: "{{client}} は接続されていません。",
     failed: "Iris が {{client}} の接続を解除できませんでした。もう一度お試しください。",
   },
   connect: {

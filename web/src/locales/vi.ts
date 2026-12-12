@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris không thể tải các trợ lý của bạn.",
     empty: "Không có trợ lý nào được kết nối.",
     since: "Đã kết nối: {{date}}",
-    can: "Trợ lý có thể:",
+    permissions: "Các quyền bạn đã cấp:",
     disconnect: "Ngắt kết nối",
     confirm: "Ngắt kết nối {{client}}? Trợ lý này sẽ mất quyền truy cập Iris ngay lập tức. Để dùng lại, hãy kết nối lại từ trợ lý.",
     keep: "Giữ kết nối",

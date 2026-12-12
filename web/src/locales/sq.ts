@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris nuk arriti të ngarkojë asistentët tuaj.",
     empty: "Asnjë asistent nuk është i lidhur.",
     since: "Lidhur më: {{date}}",
-    can: "Mund të:",
+    permissions: "Lejet që i keni dhënë:",
     disconnect: "Shkëput",
     confirm: "Të shkëputet {{client}}? Ai e humb menjëherë qasjen në Iris. Për ta përdorur sërish, lidheni përsëri nga asistenti.",
     keep: "Mbaje të lidhur",

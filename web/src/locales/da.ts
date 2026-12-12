@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris kunne ikke indlæse dine assistenter.",
     empty: "Ingen assistent er forbundet.",
     since: "Forbundet: {{date}}",
-    can: "Den kan:",
+    permissions: "Tilladelser, du har givet den:",
     disconnect: "Afbryd forbindelsen",
     confirm: "Vil du afbryde forbindelsen til {{client}}? Den mister straks adgangen til Iris. Hvis du vil bruge den igen, skal du forbinde den igen fra assistenten.",
     keep: "Behold forbindelsen",

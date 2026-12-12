@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris non è riuscito a caricare i tuoi assistenti.",
     empty: "Nessun assistente è collegato.",
     since: "Collegato: {{date}}",
-    can: "Può:",
+    permissions: "Autorizzazioni che gli hai dato:",
     disconnect: "Scollega",
     confirm: "Scollegare {{client}}? Perde subito l’accesso a Iris. Per usarlo di nuovo, ricollegalo dall’assistente.",
     keep: "Mantieni collegato",

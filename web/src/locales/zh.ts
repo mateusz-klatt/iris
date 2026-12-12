@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris 无法加载你的助手。",
     empty: "没有已连接的助手。",
     since: "连接时间：{{date}}",
-    can: "它可以：",
+    permissions: "你授予的权限：",
     disconnect: "断开连接",
     confirm: "要断开 {{client}} 的连接吗？它会立即失去对 Iris 的访问权限。若要再次使用，请从助手重新连接。",
     keep: "保持连接",

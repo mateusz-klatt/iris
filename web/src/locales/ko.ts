@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris가 어시스턴트를 불러오지 못했습니다.",
     empty: "연결된 어시스턴트가 없습니다.",
     since: "연결 시각: {{date}}",
-    can: "할 수 있는 일:",
+    permissions: "내가 허용한 권한:",
     disconnect: "연결 해제",
     confirm: "{{client}} 연결을 해제할까요? Iris에 대한 접근 권한을 즉시 잃습니다. 다시 사용하려면 어시스턴트에서 다시 연결하세요.",
     keep: "연결 유지",

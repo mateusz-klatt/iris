@@ -343,7 +343,7 @@ const translation = {
     loadFailed: "Iris kon uw assistenten niet laden.",
     empty: "Er is geen assistent verbonden.",
     since: "Verbonden: {{date}}",
-    can: "Hij kan:",
+    permissions: "Toestemmingen die u hebt gegeven:",
     disconnect: "Verbinding verbreken",
     confirm: "De verbinding met {{client}} verbreken? De assistent verliest meteen de toegang tot Iris. Om hem weer te gebruiken, verbindt u hem opnieuw vanuit de assistent.",
     keep: "Verbonden houden",

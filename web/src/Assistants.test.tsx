@@ -4,6 +4,8 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import Assistants from "./Assistants";
+import * as accountApi from "./accountApi";
+import { ApiError } from "./api";
 import { getSession, type AccountSession, type ConnectedAssistant } from "./accountApi";
 import { formatWhen, loadLocale } from "./i18n";
 import { operatorSession, server } from "./test/server";
@@ -34,10 +36,11 @@ function setup() {
 }
 
 /** Answers revocations with a status and records what each one asked for. */
-function revocations(status = 200) {
+function revocations(status = 200, left: ConnectedAssistant[] = []) {
   const asked: { body: unknown; csrf: string | null }[] = [];
   server.use(http.post("*/v1/ui/connector/revoke", async ({ request }) => {
     asked.push({ body: await request.json(), csrf: request.headers.get("X-Iris-CSRF") });
+    if (status === 200 || status === 404) grants(...left);
     return HttpResponse.json({}, { status });
   }));
   return asked;
@@ -48,7 +51,7 @@ it("lists each assistant with its date and what it can do", async () => {
   setup();
   expect(screen.getByText("Loading your assistants…")).toBeVisible();
   const row = within((await screen.findByRole("heading", { name: "Claude" })).closest("li")!);
-  expect(row.getByText(`Connected: ${formatWhen(new Date(claude.created_ms).toISOString(), "en")}`)).toBeVisible();
+  expect(row.getByText(new RegExp(`Connected: ${formatWhen(new Date(claude.created_ms).toISOString(), "en")}`))).toHaveTextContent("cc_claude");
   expect(row.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "Read the fleet, threads and messages you can see",
     "Send messages as you where you can send",
@@ -76,10 +79,10 @@ it("says when no assistant is connected", async () => {
 
 it("disconnects an assistant only after the person confirms", async () => {
   grants(claude, gemini);
-  const asked = revocations();
+  const asked = revocations(200, [gemini]);
   const { user } = setup();
   await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
-  expect(screen.getByRole("group", { name: /^Disconnect Claude\?/ })).toBeVisible();
+  expect(screen.getByRole("group", { name: /^Disconnect Claude cc_claude\?/ })).toBeVisible();
   expect(asked).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
   expect(await screen.findByText(/is no longer connected/)).toHaveTextContent("Claude is no longer connected.");
@@ -98,7 +101,7 @@ it("keeps the assistant when the person declines, and a second Enter does not di
   expect(screen.getByRole("button", { name: "Keep connected" })).toHaveFocus();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Disconnect Claude" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Connected assistants" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Disconnect Claude" })).toHaveFocus();
   expect(asked).toEqual([]);
 });
 
@@ -107,6 +110,7 @@ it("cannot be answered twice while a disconnection is under way", async () => {
   let finish: () => void = () => undefined;
   server.use(http.post("*/v1/ui/connector/revoke", async () => {
     await new Promise<void>((resolve) => { finish = resolve; });
+    grants(gemini);
     return HttpResponse.json({});
   }));
   const { user } = setup();
@@ -187,29 +191,89 @@ it("signs out when the list is refused because the session ended", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("finishes quietly when the person leaves the page during a disconnection", async () => {
+it.each([200, 401, 403])("does nothing to the person who left the page before a revocation answers %i", async (status) => {
   grants(claude);
   let finish: () => void = () => undefined;
-  const answered = vi.fn();
+  const sessionChecked = vi.fn();
   server.use(http.post("*/v1/ui/connector/revoke", async () => {
     await new Promise<void>((resolve) => { finish = resolve; });
-    answered();
-    return HttpResponse.json({});
+    return HttpResponse.json({}, { status });
   }));
   const { user, onSignedOut, unmount } = setup();
   await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  server.use(http.get("*/v1/ui/session", () => { sessionChecked(); return new HttpResponse(null, { status: 401 }); }));
+  const revoked = vi.spyOn(accountApi, "revokeAssistant");
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  const answer = revoked.mock.results[0]!.value as Promise<void>;
   unmount();
-  await act(async () => finish());
-  await waitFor(() => expect(answered).toHaveBeenCalledOnce());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  finish();
+  await answer.catch(() => undefined);
+  if (status === 403) await waitFor(() => expect(sessionChecked).toHaveBeenCalledOnce());
+  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(onSignedOut).not.toHaveBeenCalled();
 });
 
-it("ignores a list that arrives after the person left the page", async () => {
-  server.use(http.get("*/v1/ui/connector/grants", () => new HttpResponse(null, { status: 401 })));
+it("ignores a refused list after the person left the page", async () => {
+  let refuse: (reason: unknown) => void = () => undefined;
+  vi.spyOn(accountApi, "listAssistants").mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
   const { onSignedOut, unmount } = setup();
   unmount();
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await act(async () => refuse(new ApiError(401)));
   expect(onSignedOut).not.toHaveBeenCalled();
+});
+
+it("shows a newer approval of the same assistant instead of calling it disconnected", async () => {
+  grants(claude);
+  const { user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  const newer = { ...claude, id: "cg_newer", created_ms: claude.created_ms + 86_400_000 };
+  revocations(404, [newer]);
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(await screen.findByText(new RegExp(formatWhen(new Date(newer.created_ms).toISOString(), "en")))).toBeVisible();
+  expect(screen.queryByText(/is no longer connected/)).toBeNull();
+});
+
+it("asks for another try when the hub cannot list what is left", async () => {
+  grants(claude, gemini);
+  const { user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  server.use(
+    http.post("*/v1/ui/connector/revoke", () => HttpResponse.json({})),
+    http.get("*/v1/ui/connector/grants", () => HttpResponse.json({}, { status: 503 })),
+  );
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load your assistants.");
+  expect(screen.queryByRole("heading", { name: "Gemini" })).toBeNull();
+  grants(gemini);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText(/is no longer connected/)).toHaveTextContent("Claude is no longer connected.");
+  expect(screen.getByRole("heading", { name: "Gemini" })).toBeVisible();
+});
+
+it("tells apart two assistants that chose the same name", async () => {
+  grants({ ...claude, client_id: "cc_11111111aa" }, { ...gemini, client_name: "Claude", client_id: "cc_22222222bb" });
+  const { user } = setup();
+  const second = (await screen.findAllByRole("button", { name: "Disconnect Claude" }))[1]!;
+  expect(second).toHaveAccessibleDescription(/cc_22222222/);
+  await user.click(second);
+  expect(screen.getByRole("group", { name: /^Disconnect Claude cc_22222222\?/ })).toBeVisible();
+});
+
+it("leaves focus where the person moved it during a disconnection", async () => {
+  grants(claude);
+  let finish: () => void = () => undefined;
+  server.use(http.post("*/v1/ui/connector/revoke", async () => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    return HttpResponse.json({});
+  }));
+  const { user } = setup();
+  const elsewhere = document.body.appendChild(document.createElement("input"));
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  elsewhere.focus();
+  grants();
+  await act(async () => finish());
+  expect(await screen.findByText(/is no longer connected/)).toBeVisible();
+  expect(elsewhere).toHaveFocus();
+  elsewhere.remove();
 });
