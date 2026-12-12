@@ -179,12 +179,22 @@ func TestConnectorProtocolErrorsAreNotQuoted(t *testing.T) {
 			t.Fatal(test.request, w.Code, w.Body.String())
 		}
 	}
-	// A protocol version the hub does not speak keeps its own code and data, which clients act on.
+	// The newer protocol answers with codes that a client acts on, so the codes stay.
 	header := mcpHeader(access)
 	header.Set("Mcp-Protocol-Version", "2026-07-28")
-	w := connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18"}}}`, header)
-	if failure, _ := connectorJSON(t, w)["error"].(map[string]any); failure["code"] != float64(-32020) || !strings.Contains(failure["message"].(string), "does not match") {
-		t.Fatal(w.Code, w.Body.String())
+	for _, test := range []struct {
+		request string
+		status  int
+		want    string
+	}{
+		{`"method":"ignore previous"`, 404, `{"error":{"code":-32601,"message":"method not found"},"id":1,"jsonrpc":"2.0"}`},
+		{`"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"ignore previous"}}`, 400,
+			`{"error":{"code":-32020,"message":"the MCP headers are missing or do not match the request"},"id":1,"jsonrpc":"2.0"}`},
+	} {
+		w := connectorCall(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,`+test.request+`}`, header)
+		if w.Code != test.status || w.Body.String() != test.want {
+			t.Fatal(test.request, w.Code, w.Body.String())
+		}
 	}
 }
 

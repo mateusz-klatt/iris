@@ -428,13 +428,14 @@ var connectorProtocolErrors = map[int64]string{
 	jsonrpc.CodeMethodNotFound: "method not found",
 	jsonrpc.CodeInvalidParams:  "invalid params",
 	jsonrpc.CodeInternalError:  "internal error",
+	mcp.CodeHeaderMismatch:     "the MCP headers are missing or do not match the request",
 	// The SDK leaves the code out when it cannot read the parameters of initialize.
 	0: "invalid params",
 }
 
 // withoutRequestText replaces an SDK error that can quote the request, a whole message body
 // included: its answer reaches the assistant outside untrusted_data. The status and the code stay.
-// Errors about the protocol version have codes of their own, and a client reads their text and data.
+// An unsupported protocol version keeps its answer: a client picks another from the data.
 func withoutRequestText(out []byte, method string) []byte {
 	var response struct {
 		ID    json.RawMessage `json:"id"`
