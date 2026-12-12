@@ -180,7 +180,7 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
    keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
    with the token file. If the hub's volume is lost, restore them together. A rollback on the same
-   hub replaces only the database and keeps the current owner token and enforcement marker.
+   hub keeps the current owner token and enforcement marker.
    A compatibility backup that is restored without its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
    `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
    `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
@@ -545,12 +545,18 @@ after that backup.
 A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real
 restore, stop the hub and follow [console isolation, fresh-key activation and grant
-review](console-activation.md#restore-a-database-with-browser-access-isolated). Back up the current
-database with `iris admin backup` to a separate private place: the next step destroys it, and the
-writes made since the older backup exist nowhere else. Copy the
-reviewed backup over `iris.db` while stopped, removing its old `-wal` and `-shm` files. Never move
-the backup file itself into place: the first start consumes the restore marker of the file it runs
-on, and the archive should keep a marked copy. If restore-check warned that the backup has no
+review](console-activation.md#restore-a-database-with-browser-access-isolated). Then, with the hub
+still stopped:
+
+1. Back up the current database with `iris admin backup` to a separate private place, and go on only
+   if it succeeds. The last step destroys that database, and the writes made since the older backup
+   exist nowhere else.
+2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
+   it, with the binary of the version that will run and the destination's host-token policy.
+3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files.
+
+Never move the backup file itself into place: the first start consumes the restore marker of the
+file it runs on, and the archive should keep a marked copy. If restore-check warned that the backup has no
 restore marker, mark the copy on the host before it goes into place, while no hub has it open:
 
 ```sh
@@ -560,9 +566,9 @@ iris admin mark-restored /path/to/backup-copy.db
 When the destination enforces host-bound tokens, always prepare the copy with
 `iris admin mark-restored --require-host-tokens` instead, even if it already has a restore marker. Run it
 with the binary of the version that will open the copy, because it migrates the copy to that
-binary's schema. Check the copy with `restore-check` as above, then start with the destination's
-current owner token and enforcement marker, and enroll new host tokens. The plain command leaves the copied
-tokens active, and an enforced hub refuses to start on such a copy.
+binary's schema. Start with the destination's current owner token and enforcement marker, and enroll
+new host tokens. The plain command leaves the copied tokens as they were, and an enforced hub
+refuses to start on a marked copy that holds an active host token.
 
 Without that flag, the command sets the marker and changes nothing else in the file.
 It refuses a file that is not a hub database, and a database that a hub has open under that path or a link to it; it cannot see a hub

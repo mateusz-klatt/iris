@@ -48,8 +48,8 @@ integration has been measured live on Linux, macOS and Windows.
 - **`client.json`.** Keep accepting `hub_url`, `token_file`, `host_id` and `session_succession` with
   their documented meaning. A relative `token_file` resolves beside `client.json`. An omitted
   `host_id` uses the OS hostname and an omitted `session_succession` defaults to off.
-  Iris reads `client.json` beside the token file it uses, so choosing another token file also
-  chooses another profile. For ordinary connections, flags override environment variables, which
+  Iris looks for `client.json` beside the path given by `--token-file`, then `IRIS_TOKEN_FILE`, then
+  the platform default, so another token directory means another profile. For ordinary connections, flags override environment variables, which
   override that profile.
   Pinned wake uses the OS account's configuration. See the [deployment guide](deploy.md).
 - **Command line.** Keep documented commands, flags and exit statuses, and the JSON output of
@@ -99,8 +99,9 @@ copied host tokens. Start with the destination's current owner credential and en
 tokens.
 See [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore).
 
-The first start on a marked copy begins a new event stream. A hub that has the remote connector also
-revokes the copied connector grants, so people must approve their assistants again.
+The first start that uses up the restore marker begins a new event stream. A hub that has the remote
+connector then also revokes the copied connector grants, so people must approve their assistants
+again.
 See the [restore runbook](deploy.md#retention-and-restore-adr-006) and
 [named-console recovery](console-activation.md#restore-a-database-with-browser-access-isolated).
 
