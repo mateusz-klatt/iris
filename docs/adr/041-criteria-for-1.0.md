@@ -59,15 +59,15 @@ Iris 1.0.0 is tagged only when all of the following hold:
 
 **Proposed text of criterion 3:**
 
-> **A `lost` pre-edit claim denies the edit.** #464 is closed. For Claude Code and Codex calls that pass the ID checks of [D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters), a `lost` error from the pre-edit touch denies the edit. A `key_reused` error, every other failure and every other client keep D3 fail-open. Which clients 1.0 supports is decided under criterion 6.
+> **A `lost` error from the pre-edit touch denies the edit.** #464 is closed. For Claude Code and Codex calls that pass the ID checks of [D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters), that error denies the edit. Every other error of that touch, `key_reused` included, and every other client keep D3 fail-open. Denials at registration (D9) and normal claim decisions still apply. Which clients 1.0 supports is decided under criterion 6.
 
 **What differs.** The accepted text also asks that a verified `key_reused` denies the edit. v0.15.0 denies on `lost` and leaves `key_reused` open.
 
 **Why.**
 
-- `key_reused` means only that the request stored under a key differs from the new one. The hub cannot tell why.
+- `key_reused` means only that the fingerprint stored for this agent and key does not match the incoming request. The hub cannot tell why.
 - A genuine retry can get it. If the checkout's recorded remote, or the session's generation, changed between two copies of one edit, the second copy no longer matches. The first may already hold the claim, so a denial would stop a correct edit.
-- A really different operation gets it only if it uses the same key. The hook makes the key from the conversation and the call ID. So either the client reuses an ID, or the same agent deliberately sends another operation under the hook's key. No reused ID was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
+- A really different operation gets it only if it uses the same key. The hook makes the key from the client, the conversation and the call ID. So either the client reuses an ID, or the same agent sends another operation under the hook's key. No reused ID was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
 
 **What stays open.**
 
