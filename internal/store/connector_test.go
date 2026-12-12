@@ -1564,7 +1564,7 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 // and the retry succeeds.
 func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 	for _, operation := range []string{"add", "list", "remove", "request", "consent", "approve", "deny", "exchange", "exchange-offline", "refresh",
-		"revoke", "revoke-unknown", "authenticate", "call", "list-grants", "revoke-grant", "disable", "sweep"} {
+		"revoke", "revoke-unknown", "authenticate", "call", "list-grants", "revoke-grant", "list-own", "revoke-own", "disable", "sweep"} {
 		t.Run(operation, func(t *testing.T) {
 			err := sweepConnectorFaults(t, func(t *testing.T) (*connectorFixture, func() error) {
 				f := newConnectorFixture(t)
@@ -1617,6 +1617,10 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 						_, err = f.s.ListConnectorGrants(t.Context(), op, f.account.ID)
 					case "revoke-grant":
 						err = f.s.RevokeConnectorGrant(t.Context(), op, grants[0].ID)
+					case "list-own":
+						_, err = f.s.OwnConnectorGrants(t.Context(), f.person)
+					case "revoke-own":
+						err = f.s.RevokeOwnConnectorGrant(t.Context(), f.person, grants[0].ID)
 					case "disable":
 						_, err = f.s.ReplaceConsoleAccess(t.Context(), f.account.ID, current.EditRevision, "member", true, nil)
 					case "sweep":
@@ -1991,5 +1995,40 @@ func TestConnectorApprovalReplacesThePersonsEarlierOnesForThatClient(t *testing.
 	}
 	if works(replaced) || !works(latest) {
 		t.Fatal("the latest approval is not the one that holds")
+	}
+}
+
+func TestAPersonListsAndRevokesOnlyTheirOwnConnections(t *testing.T) {
+	f := newConnectorFixture(t)
+	mine := f.tokens(t, "iris.read offline_access", 1)
+	other := f.anotherPerson(t, 2)
+	theirs := other.tokens(t, "iris.read", 2)
+	grants, err := f.s.OwnConnectorGrants(t.Context(), f.person)
+	if err != nil || len(grants) != 1 || grants[0].ClientName != "Claude" || !slices.Equal(grants[0].Scopes, []string{"iris.read", "offline_access"}) {
+		t.Fatal(grants, err)
+	}
+	consoleError(t, f.s.RevokeOwnConnectorGrant(t.Context(), other.person, grants[0].ID), "not_found")
+	// An assistant cannot list or end connections for the person it acts as.
+	connector := ConnectorPrincipalFor(mine.AccessToken, connectorTestResource)
+	_, err = f.s.OwnConnectorGrants(t.Context(), connector)
+	consoleError(t, err, "unauthorized")
+	consoleError(t, f.s.RevokeOwnConnectorGrant(t.Context(), connector, grants[0].ID), "unauthorized")
+	f.clock.advance(time.Minute)
+	if err := f.s.RevokeOwnConnectorGrant(t.Context(), f.person, grants[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Like every connector write, it persists the clock a restart resumes from.
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConnectorRequestExpiry WHERE floor_ms>=?", f.clock.Now().UnixMilli()) != 1 {
+		t.Fatal("the revocation did not persist the connector clock")
+	}
+	f.revoked(t, mine)
+	if _, err := f.s.AuthenticateConnectorToken(t.Context(), theirs.AccessToken, connectorTestResource); err != nil {
+		t.Fatal("revoking ended another person's connection", err)
+	}
+	if grants, err := f.s.OwnConnectorGrants(t.Context(), f.person); err != nil || len(grants) != 0 {
+		t.Fatal(grants, err)
+	}
+	if rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleAction WHERE action='connector_revoke' AND actor_account_id=?1 AND target_account_id=?1", f.account.ID) != 1 {
+		t.Fatal("the revocation is not in the audit trail")
 	}
 }

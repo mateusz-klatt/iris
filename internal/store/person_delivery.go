@@ -301,9 +301,11 @@ func (t *transaction) overviewToYou(out map[string]any) error {
 }
 
 // readToYouSQL finds the caller's own unread deliveries first, and looks at the message only for
-// those, so someone else's message costs what a missing one does.
+// those, so someone else's message costs what a missing one does. Each + keeps SQLite from using
+// an index on that column, which would read all of the caller's deliveries in the thread: it
+// seeks the IDs given instead.
 const readToYouSQL = `UPDATE PersonDelivery AS pd SET read_ms=?1
- WHERE pd.account_id=?2 AND pd.read_ms IS NULL AND pd.message_id IN (SELECT value FROM json_each(?3)) AND pd.thread_id=?4
+ WHERE pd.account_id=?2 AND +pd.read_ms IS NULL AND pd.message_id IN (SELECT value FROM json_each(?3)) AND +pd.thread_id=?4
  AND EXISTS(SELECT 1 FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + ` WHERE m.id=pd.message_id AND (?5='' OR m.repository_id=?5))`
 
 // readToYouMessages bounds the messages one action marks read.

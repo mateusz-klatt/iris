@@ -523,3 +523,19 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
 	}
 	writeJSON(w, map[string]string{"redirect_to": callbackURL(decision.RedirectURI, params)})
 }
+
+// connectorRevokeOwn ends one of the person's own connections. It works without --connectors,
+// which does not revoke grants when it is removed.
+func (h *Hub) connectorRevokeOwn(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	var input struct {
+		ID string `json:"id"`
+	}
+	if !consoleDecode(w, r, &input) {
+		return
+	}
+	if err := h.store.RevokeOwnConnectorGrant(r.Context(), p, input.ID); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{})
+}
