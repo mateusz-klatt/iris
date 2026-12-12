@@ -1,7 +1,6 @@
 package hubclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,61 +114,29 @@ func Sanitize(message string) string {
 	return sanitizeTokens(stripAuthorityUserinfo(message))
 }
 
-// Redact applies Sanitize to every string in a value decoded from JSON, map keys included.
-// A value with nothing to redact is returned as it is, so its bytes do not change. Raw JSON, as
-// a hub's error details arrive, is decoded with exact numbers to be redacted, and raw text that
-// is not JSON is returned as a redacted string. Two keys that redact to the same text are both
-// kept: in sorted order, a later one is numbered, as in "key (redacted 1)".
+// Redact applies Sanitize to every string in a JSON value, map keys included. In a decoded map,
+// two keys that redact to the same text are both kept: in sorted order, a later one is
+// numbered, as in "key (redacted 1)". Raw JSON, as a hub's error details arrive, is redacted in
+// place (redactRaw). Other values are kept as they are.
 func Redact(value any) any {
-	out, _ := redact(value)
-	return out
-}
-
-func redact(value any) (any, bool) {
 	switch v := value.(type) {
 	case json.RawMessage:
-		if len(v) == 0 {
-			return value, false // absent details stay null
-		}
-		decoder := json.NewDecoder(bytes.NewReader(v))
-		decoder.UseNumber()
-		var decoded any
-		if decoder.Decode(&decoded) != nil {
-			// Not JSON: a redacted string, which always marshals.
-			return Sanitize(string(v)), true
-		}
-		out, changed := redact(decoded)
-		// The raw bytes are kept only when they are exactly what the decoded value encodes
-		// to. A duplicate key, whose earlier value decoding drops, or other spelling differs,
-		// so it is never passed through unseen.
-		var compact bytes.Buffer
-		canonical, _ := json.Marshal(decoded)
-		if changed || json.Compact(&compact, v) != nil || !bytes.Equal(compact.Bytes(), canonical) {
-			return out, true
-		}
-		return value, false
+		return redactRaw(v)
 	case string:
-		text := Sanitize(v)
-		return text, text != v
+		return Sanitize(v)
 	case map[string]any:
 		return redactMap(v)
 	case []any:
 		out := make([]any, len(v))
-		changed := false
 		for i, item := range v {
-			var c bool
-			out[i], c = redact(item)
-			changed = changed || c
+			out[i] = Redact(item)
 		}
-		if !changed {
-			return value, false
-		}
-		return out, true
+		return out
 	}
-	return value, false
+	return value
 }
 
-func redactMap(v map[string]any) (any, bool) {
+func redactMap(v map[string]any) map[string]any {
 	keys := make([]string, 0, len(v))
 	for key := range v {
 		keys = append(keys, key)
@@ -177,26 +144,50 @@ func redactMap(v map[string]any) (any, bool) {
 	sort.Strings(keys)
 	out := make(map[string]any, len(v))
 	next := map[string]int{}
-	changed := false
 	for _, key := range keys {
-		name := Sanitize(key)
-		changed = changed || name != key
-		if _, taken := out[name]; taken {
-			base := name
-			for taken {
-				next[base]++
-				name = base + " (redacted " + strconv.Itoa(next[base]) + ")"
-				_, taken = out[name]
+		base := Sanitize(key)
+		name := base
+		for _, taken := out[name]; taken; _, taken = out[name] {
+			next[base]++
+			name = base + " (redacted " + strconv.Itoa(next[base]) + ")"
+		}
+		out[name] = Redact(v[key])
+	}
+	return out
+}
+
+// redactRaw redacts each string literal of raw JSON and leaves every other byte alone, so key
+// order, numbers, duplicate keys and the spelling of a clean string do not change. A literal is
+// read without its escapes, which could otherwise hide userinfo. No bytes are null, and text
+// that is not JSON becomes a redacted string, so the result always marshals.
+func redactRaw(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	if !json.Valid(raw) {
+		return Sanitize(string(raw))
+	}
+	out := make(json.RawMessage, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '"' {
+			out = append(out, raw[i])
+			continue
+		}
+		start := i
+		for i++; raw[i] != '"'; i++ {
+			if raw[i] == '\\' {
+				i++
 			}
 		}
-		var c bool
-		out[name], c = redact(v[key])
-		changed = changed || c
+		literal := raw[start : i+1]
+		var text string
+		_ = json.Unmarshal(literal, &text) // a literal of valid JSON
+		if clean := Sanitize(text); clean != text {
+			literal, _ = json.Marshal(clean)
+		}
+		out = append(out, literal...)
 	}
-	if !changed {
-		return v, false
-	}
-	return out, true
+	return out
 }
 
 // stripAuthorityUserinfo removes everything up to and including the last "@" of each
@@ -257,34 +248,37 @@ func isURLSeparator(r rune) bool {
 // userinfo has no authority to be cut from; the authority pass has already removed every other
 // userinfo. Such a URL is a scheme (a letter, then letters, digits, "+", "-" or "."), a colon
 // not followed by "/", and an "@" later in the token. It may start anywhere in the token, as in
-// "outer=upstream=https:user:pass@host", and is hidden from its scheme to the token's end. One
-// forward scan keeps it linear.
+// "outer=upstream=https:user:pass@host", and is hidden from its scheme to the token's end. The
+// host and port after "//" are stepped over, so a colon there starts nothing. One forward scan
+// keeps it linear.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
 	lastAt := strings.LastIndexByte(core, '@')
-	// schemeStart is where the current run of scheme characters began, or -1 when there is
-	// none, or -2 inside a run that cannot be a scheme: a host after "//", a user name after
-	// "@" or a port after ":". A scheme starts the token or follows another separator.
 	schemeStart := -1
 	for i := 0; i < lastAt; i++ {
 		c := core[i]
 		switch {
-		case isLetter(c) && schemeStart == -1:
-			schemeStart = i
-			if i > 0 && strings.IndexByte("/@:.", core[i-1]) >= 0 {
-				schemeStart = -2
+		case isLetter(c):
+			if schemeStart < 0 {
+				schemeStart = i
 			}
-		case isLetter(c) || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
-			if schemeStart == -1 {
-				schemeStart = -2
-			}
+		case c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
 		case c == ':' && schemeStart >= 0 && core[i+1] != '/':
 			return prefix + core[:schemeStart] + unparsedHubURL + suffix
+		case c == '/' && core[i+1] == '/':
+			schemeStart = -1
+			for i++; i+1 < lastAt && isHostByte(core[i+1]); i++ {
+			}
 		default:
 			schemeStart = -1
 		}
 	}
 	return token
+}
+
+// isHostByte reports whether c can be part of a host and port, an IPv6 address included.
+func isHostByte(c byte) bool {
+	return isLetter(c) || c >= '0' && c <= '9' || strings.IndexByte(".-_:[]%", c) >= 0
 }
 
 func isLetter(c byte) bool {

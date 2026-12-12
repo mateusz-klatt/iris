@@ -140,6 +140,12 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"https:u:s3cret=x@hub.example":                         unparsedHubURL,
 		"a=b=https:u:s3cret@hub.example":                       "a=b=" + unparsedHubURL,
 		"outer=upstream=https:u:s3cret@hub.example=1":          "outer=upstream=" + unparsedHubURL,
+		"https://[fd00::1]:8443/a@b":                           "https://[fd00::1]:8443/a@b",
+		"prefix/https:u:s3cret@host":                           "prefix/" + unparsedHubURL,
+		"...https:u:s3cret@host":                               "..." + unparsedHubURL,
+		"//hub.example,https:u:s3cret/a@b":                     "//hub.example," + unparsedHubURL,
+		"8443https:u:s3cret@host":                              "8443" + unparsedHubURL,
+		"//@":                                                  "//",
 		"https://hub.example:8443/a@b":                         "https://hub.example:8443/a@b",
 		"see user@host:22":                                     "see user@host:22",
 		"plain token with a colon: at@home":                    "plain token with a colon: at@home",
@@ -209,49 +215,44 @@ func TestStatusRedactsTheHubsDocument(t *testing.T) {
 	}
 }
 
-// Raw JSON, as a hub's error details arrive, is decoded before it is redacted, so an "&" that
-// JSON escapes cannot hide userinfo, and numbers stay exact. Keys that redact alike are both
-// kept, and text that is not JSON becomes a redacted string.
-func TestRedactDecodesRawJSONAndKeepsEveryKey(t *testing.T) {
-	got := Redact(json.RawMessage(`{"via":"https://us\u0026er:s3cret@h.example/","n":9007199254740993,"//u:s3cret@k":1,"//k":2}`))
-	raw, _ := json.Marshal(got)
-	if string(raw) != `{"//k":2,"//k (redacted 1)":1,"n":9007199254740993,"via":"https://h.example/"}` {
-		t.Fatal(string(raw))
-	}
-	// Many keys that redact alike are numbered in one pass each, not by growing suffixes.
+// Keys of a decoded map that redact alike are both kept, and many of them are numbered in one
+// pass each, not by growing suffixes.
+func TestRedactKeepsKeysThatRedactAlike(t *testing.T) {
 	many := map[string]any{"//k": 0}
 	for i := range 2000 {
 		many["//u"+strconv.Itoa(i)+":s3cret@k"] = i
 	}
 	numbered := Redact(many).(map[string]any)
-	if len(numbered) != len(many) || numbered["//k (redacted 2000)"] == nil {
+	if len(numbered) != len(many) || numbered["//k"] != 0 || numbered["//k (redacted 2000)"] == nil {
 		t.Fatalf("%d keys", len(numbered))
 	}
-	// Nothing to redact keeps the value itself, so the bytes of details as Go encodes them do
-	// not change; absent details stay null.
-	clean := json.RawMessage(`{"a":1,"b":"\u003cé\u003e","n":9007199254740993}`)
-	if got, ok := Redact(clean).(json.RawMessage); !ok || string(got) != string(clean) {
-		t.Fatalf("%#v", Redact(clean))
-	}
-	if raw, _ := json.Marshal(map[string]any{"details": Redact(json.RawMessage(nil))}); string(raw) != `{"details":null}` {
-		t.Fatal(string(raw))
-	}
-	list := []any{"plain", 1.0}
-	if got := Redact(list).([]any); &got[0] != &list[0] {
-		t.Fatal("an unchanged list was copied")
-	}
-	if got := Redact(json.RawMessage(`not json`)); got != "not json" {
-		t.Fatalf("%#v", got)
-	}
-	// A duplicate key, whose earlier value decoding drops, is never passed through as raw
-	// bytes, even when the earlier value hides its userinfo behind an escape.
-	for _, dup := range []string{`{"via":"https://u:s3cret@h/","via":"ok"}`, `{"via":"https://u\u0026:s3cret@h/","via":"ok"}`, `{"via":"ok"} trailing`} {
-		got, _ := json.Marshal(Redact(json.RawMessage(dup)))
-		if secretFragment(string(got)) || string(got) != `{"via":"ok"}` {
-			t.Fatalf("%s gave %s", dup, got)
+}
+
+// Raw JSON, as a hub's error details arrive, is redacted string by string in place: an escape
+// cannot hide userinfo, a duplicate key cannot hide a value, and every other byte is kept.
+func TestRedactChangesOnlyTheStringsOfRawJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"via":"https://us\u0026er:s3cret@h.example/","n":9007199254740993}`: `{"via":"https://h.example/","n":9007199254740993}`,
+		`{"via":"https://u:s3cret@h/","via":"ok"}`:                            `{"via":"https://h/","via":"ok"}`,
+		`{"//u:s3cret@k":["\"//u:s3cret@q\"",1]}`:                             `{"//k":["\"//q\"",1]}`,
+		`{"b":"\u00e9\\","a":1.50,"a":null}`:                                  `{"b":"\u00e9\\","a":1.50,"a":null}`,
+	} {
+		if got, ok := Redact(json.RawMessage(in)).(json.RawMessage); !ok || string(got) != want {
+			t.Errorf("%s gave %s, want %s", in, got, want)
 		}
 	}
-	if got := Redact(json.RawMessage(`{"via":"https://u:s3cret@h/"`)); got != `{"via":"https://h/"` {
-		t.Fatalf("%#v", got)
+	// What is not JSON still marshals: absent or empty details as null, other text as a string.
+	for in, want := range map[string]string{
+		"":                             `null`,
+		"not json":                     `"not json"`,
+		`["https://u:s3cret@h/"`:       `"[\"https://h/\""`,
+		`{"via":"ok"} //u:s3cret@host`: `"{\"via\":\"ok\"} //host"`,
+	} {
+		if got, err := json.Marshal(Redact(json.RawMessage(in))); err != nil || string(got) != want {
+			t.Errorf("%q gave %s, want %s: %v", in, got, want, err)
+		}
+	}
+	if got, err := json.Marshal(Redact(json.RawMessage(nil))); err != nil || string(got) != "null" {
+		t.Errorf("nil details gave %s: %v", got, err)
 	}
 }
