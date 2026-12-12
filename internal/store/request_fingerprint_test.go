@@ -171,6 +171,31 @@ func TestGroupedExplicitClaimReplayIgnoresBranchMetadata(t *testing.T) {
 	}
 }
 
+// storeAsV0113 runs a grouped touch and rewrites its operation as v0.1.13 left it: that release's
+// hash, and conflicts without the claim's own expiry.
+func storeAsV0113(t *testing.T, s *Store, r Request) map[string]any {
+	t.Helper()
+	answer := call(t, s, "touch_files", r)
+	for _, c := range answer["conflicts"].([]map[string]any) {
+		if _, ok := c["claim_expires_at"]; !ok {
+			t.Fatal("a current conflict lost the key that dates older refusals", c)
+		}
+		delete(c, "claim_expires_at")
+	}
+	body, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.db.Exec(`UPDATE Operation SET request_hash=?,result_json=? WHERE key=?`, legacyOperationHash("touch_files", r), string(body), "touch_files:"+r.ToolCallID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("stored v0.1.13 row: %d %v", n, err)
+	}
+	return answer
+}
+
 // Releases before v0.1.18 hashed the checkout path as sent, so a retry that spells
 // the same checkout another way matches neither digest (#638). key_reused would let
 // the hook allow the edit despite the live claim. The stored refusal is returned.
@@ -185,31 +210,7 @@ func TestALegacyRefusalRetriedUnderAnotherSpellingStillRefuses(t *testing.T) {
 			RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Paths: []string{path},
 		}
 	}
-	// store rewrites an operation as v0.1.13 left it: its hash, and conflicts
-	// without the claim's own expiry.
-	store := func(r Request) map[string]any {
-		t.Helper()
-		answer := call(t, s, "touch_files", r)
-		for _, c := range answer["conflicts"].([]map[string]any) {
-			if _, ok := c["claim_expires_at"]; !ok {
-				t.Fatal("a current conflict lost the key that dates older refusals", c)
-			}
-			delete(c, "claim_expires_at")
-		}
-		body, err := json.Marshal(answer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := s.db.Exec(`UPDATE Operation SET request_hash=?,result_json=? WHERE key=?`, legacyOperationHash("touch_files", r), string(body), "touch_files:"+r.ToolCallID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			t.Fatalf("stored v0.1.13 row: %d %v", n, err)
-		}
-		return answer
-	}
-	denied := store(filesTouch(editor, "refused", group("/repo/w2", "", "src/api.go")))
+	denied := storeAsV0113(t, s, filesTouch(editor, "refused", group("/repo/w2", "", "src/api.go")))
 	if denied["action"] != "deny" {
 		t.Fatalf("refusal: %v", denied)
 	}
@@ -223,9 +224,107 @@ func TestALegacyRefusalRetriedUnderAnotherSpellingStillRefuses(t *testing.T) {
 	}
 
 	// An allow is never replayed for a request that does not match it.
-	allowed := store(filesTouch(editor, "allowed", group("/repo/w2", "", "src/free.go")))
+	allowed := storeAsV0113(t, s, filesTouch(editor, "allowed", group("/repo/w2", "", "src/free.go")))
 	if allowed["action"] != "allow" {
 		t.Fatalf("grant: %v", allowed)
 	}
 	expectError(t, s, "touch_files", filesTouch(editor, "allowed", group("/home/editor/checkout", "main", "src/free.go")), "key_reused")
+}
+
+// A retry of an old refusal may meet a current conflict that is weaker than the refusal, because a
+// repository changed its claim scope since. The answer is never weaker than what was stored, and a
+// current conflict that is stricter wins.
+func TestARespelledRetryIsNeverWeakerThanTheOldRefusal(t *testing.T) {
+	for _, tc := range []struct{ name, super, sub, later, want string }{
+		{"a current warning does not replace a denial", "deny", "warn", "warn", "deny"},
+		{"a current denial replaces a warning", "warn", "warn", "deny", "deny"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			editor, super := register(t, s, "editor", "/src/snapper", superRemote, "snapper-root")
+			holder, _ := register(t, s, "holder", "/src/snapper2", superRemote, "snapper-root")
+			subHolder, sub := register(t, s, "fe", "/src/snapper/frontend", frontendRemote, "frontend-root")
+			policy := func(repo, action string) {
+				t.Helper()
+				if err := s.SetRepositoryPolicy(t.Context(), repo, "folded", action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			policy(super, tc.super)
+			policy(sub, tc.sub)
+			call(t, s, "claim", claimRequest(holder, "super", "main.go", "exact"))
+			call(t, s, "claim", claimRequest(subHolder, "sub", "src/a.ts", "exact"))
+			groups := func(root string) []ClaimGroup {
+				return []ClaimGroup{
+					{Worktree: root, WorktreeID: "dev:super", CommonDir: root + "/.git", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"main.go"}},
+					{Worktree: root + "/frontend", WorktreeID: "dev:fe", CommonDir: root + "/.git/modules/frontend", RemoteURL: frontendRemote, RootCommit: "frontend-root", Paths: []string{"src/a.ts"}},
+				}
+			}
+			old := storeAsV0113(t, s, filesTouch(editor, "edit", groups("/src/snapper")...))
+			if old["action"] != tc.super || len(old["conflicts"].([]map[string]any)) != 2 {
+				t.Fatalf("stored refusal: %v", old)
+			}
+			setScope(t, s, sub, "worktree")
+			policy(sub, tc.later)
+			got := call(t, s, "touch_files", filesTouch(editor, "edit", groups("/alias/snapper")...))
+			if got["action"] != tc.want {
+				t.Fatalf("the old hub said %v and the retry got %v", old["action"], got)
+			}
+		})
+	}
+}
+
+// An old refusal answers only a request that may be its retry: one that names every refused path
+// in the same repository. Anything else that reuses a positional key stays a collision.
+func TestAnOldRefusalAnswersOnlyARequestThatMayBeItsRetry(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, before := register(t, s, "holder", "/src/snapper2", superRemote, "snapper-root")
+	editor, _ := register(t, s, "editor", "/src/snapper", superRemote, "snapper-root")
+	_, other := register(t, s, "fe", "/src/snapper/frontend", frontendRemote, "frontend-root")
+	call(t, s, "claim", claimRequest(holder, "hold", "src", "prefix"))
+	group := func(paths ...string) ClaimGroup {
+		return ClaimGroup{Worktree: "/alias/snapper", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: paths}
+	}
+	refused := ClaimGroup{Worktree: "/src/snapper", RemoteURL: superRemote, RootCommit: "snapper-root", Paths: []string{"src/a.ts", "src/b.ts"}}
+	if old := storeAsV0113(t, s, filesTouch(editor, "edit", refused)); old["action"] != "deny" {
+		t.Fatalf("stored refusal: %v", old)
+	}
+	for name, g := range map[string]ClaimGroup{
+		"another path":            group("src/c.ts"),
+		"only one of the paths":   group("src/a.ts"),
+		"a path outside":          group("../src/a.ts", "src/b.ts"),
+		"the same paths of other": submodule("src/a.ts", "src/b.ts"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			expectError(t, s, "touch_files", filesTouch(editor, "edit", g), "key_reused")
+		})
+	}
+	retry := func() {
+		t.Helper()
+		if got := call(t, s, "touch_files", filesTouch(editor, "edit", group("src/b.ts", "SRC/a.ts"))); got["action"] != "deny" {
+			t.Fatalf("respelled retry: %v", got)
+		}
+	}
+	if err := s.SetRepositoryPolicy(t.Context(), before, "folded", "deny"); err != nil {
+		t.Fatal(err)
+	}
+	retry()
+	// The refusal still names the repository that a merge has since removed.
+	call(t, s, "merge", mergeRequest(before, other, false))
+	retry()
+}
+
+// A refusal for grants that overlap inside one request names no held claim. It is a current answer,
+// not an old one, so the single-checkout edit it advises, under a reused key, is not refused by it.
+func TestAPlannedOverlapIsNotAnOldRefusal(t *testing.T) {
+	s, _, _ := testStore(t)
+	editor, initial := scopeSession(t, s, "", "a", "/repo/wt1", "dev:1", "main")
+	setScope(t, s, initial["repository_id"].(string), "worktree")
+	keyed, unkeyed := wtGroup("/repo/wt1", "dev:1", "main", "a.go"), wtGroup("/repo/wt2", "", "side", "a.go")
+	planned := call(t, s, "touch_files", filesTouch(editor, "positional", keyed, unkeyed))
+	conflicts := planned["conflicts"].([]map[string]any)
+	if planned["action"] != "deny" || len(conflicts) != 1 || conflicts[0]["fence"] != nil {
+		t.Fatalf("planned overlap: %v", planned)
+	}
+	expectError(t, s, "touch_files", filesTouch(editor, "positional", keyed), "key_reused")
 }

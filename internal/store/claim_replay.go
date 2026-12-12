@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 )
 
 // touchReplay rechecks cached grants without renewing them. A scoped allow must
@@ -159,44 +160,92 @@ func isKeyReused(err error) bool {
 // A client can legitimately reuse a positional ID. Where the repository opted
 // in, report an independently verified current conflict using the edit decision
 // contract. Keep the normal retry error for a request with no such conflict,
-// unless the stored answer is a refusal whose hash cannot show a respelled retry.
+// unless the stored answer is an old refusal that this request may be retrying.
+// Nothing weaker than that refusal may then be returned.
 func (t *transaction) reusedGroupedTouch(e execution, groups []ClaimGroup, stored map[string]any, reused error) (map[string]any, error) {
 	replay := touchReplay{repos: make(map[string]*replayRepository)}
-	for _, group := range groups {
+	repos := make([]string, len(groups))
+	for i, group := range groups {
 		repo, key, err := t.replayCheckout(e, group)
 		if err != nil {
 			return nil, err
 		}
+		repos[i] = repo
 		if repo != "" {
 			if err := t.checkReusedPaths(e, repo, key, group.Paths, &replay); err != nil {
 				return nil, err
 			}
 		}
 	}
+	old, err := t.mayRetryOldRefusal(stored, groups, repos)
+	if err != nil {
+		return nil, err
+	}
+	var current map[string]any
 	if len(replay.conflicts) > 0 {
-		return replay.result(e, map[string]any{})
+		current, _ = replay.result(e, map[string]any{}) // it fails only without a conflict
 	}
-	if refusedBeforeSpellingFolded(stored) {
-		return stored, nil
+	if old {
+		refused, _ := stored["action"].(string)
+		if current == nil || stricter(refused, current["action"].(string)) == refused {
+			return stored, nil
+		}
 	}
-	return nil, reused
+	if current == nil {
+		return nil, reused
+	}
+	return current, nil
 }
 
-// refusedBeforeSpellingFolded recognizes a grouped refusal stored before v0.1.18.
-// Those releases hashed each checkout path as the client spelled it and did not
-// keep the spelling, so a mismatch cannot tell a respelled retry from another
-// request. key_reused would let the hook allow the edit, so the refusal stands
-// for both. v0.1.18 began folding spellings and giving every conflict a
-// claim_expires_at, null included, so its absence dates the row. Retention drops
-// such rows a day after they were stored.
-func refusedBeforeSpellingFolded(stored map[string]any) bool {
+// mayRetryOldRefusal reports whether stored is a grouped refusal from before v0.1.18 that this
+// request may be retrying. Those releases hashed each checkout path as the client spelled it and
+// did not keep the spelling, so the hash cannot tell a respelled retry from another edit, and
+// key_reused would let the hook allow either. The refusal's own conflicts can: a retry names
+// every path they refused, in the same repository. A group whose repository the hub cannot name
+// may be any.
+//
+// v0.1.18 began folding spellings and giving every conflict with a held claim a
+// claim_expires_at, null included. A conflict with a fence and without that key therefore dates
+// the row. Overlaps inside one request have neither, and only newer releases store them.
+func (t *transaction) mayRetryOldRefusal(stored map[string]any, groups []ClaimGroup, repos []string) (bool, error) {
 	conflicts, _ := stored["conflicts"].([]any)
 	if stored["action"] == "allow" || len(conflicts) == 0 {
-		return false
+		return false, nil
 	}
-	first, _ := conflicts[0].(map[string]any)
-	_, dated := first["claim_expires_at"]
-	return !dated
+	for _, item := range conflicts {
+		conflict, _ := item.(map[string]any)
+		fence, held := conflict["fence"]
+		if _, dated := conflict["claim_expires_at"]; !held || dated {
+			return false, nil
+		}
+		path, _ := conflict["path"].(string)
+		// A merge moves the claim's row, so the row and not the refusal names the repository now.
+		var repo, policy string
+		err := t.row("SELECT r.id,r.case_policy FROM Claim c JOIN Repository r ON r.id=c.repository_id WHERE c.fence=?", fmt.Sprint(fence)).Scan(&repo, &policy)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if !namesPath(groups, repos, repo, pathKey(path, policy), policy) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// namesPath reports whether some group may name the path key in repo. An empty repository, the
+// group's or the conflict's, is unknown and matches any.
+func namesPath(groups []ClaimGroup, repos []string, repo, key, policy string) bool {
+	for i, group := range groups {
+		if repo != "" && repos[i] != "" && repos[i] != repo {
+			continue
+		}
+		for _, raw := range group.Paths {
+			if path, err := cleanPath(raw, "exact", false); err == nil && pathKey(path, policy) == key {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (t *transaction) checkReusedPaths(e execution, repo, key string, paths []string, replay *touchReplay) error {
