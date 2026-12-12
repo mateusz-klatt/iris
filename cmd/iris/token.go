@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -85,22 +86,7 @@ func tokenCommand(ctx context.Context, client *hubclient.Client, args []string, 
 	case args[0] == "observe":
 		return observeTokenCommand(ctx, client, args[1:], stdout)
 	case len(args) == 1 && args[0] == "list":
-		var out struct {
-			Tokens []struct {
-				Name    string `json:"name"`
-				Revoked *int64 `json:"revoked_ms"`
-			} `json:"tokens"`
-		}
-		if err := client.Do(ctx, "GET", "/v1/tokens", nil, &out); err != nil {
-			return err
-		}
-		for _, token := range out.Tokens {
-			state := "active"
-			if token.Revoked != nil {
-				state = "revoked"
-			}
-			_, _ = fmt.Fprintf(stdout, "%s\t%s\n", token.Name, state)
-		}
+		return listTokenCommand(ctx, client, stdout)
 	case len(args) == 2 && args[0] == "revoke":
 		if err := client.Do(ctx, "DELETE", "/v1/tokens/"+url.PathEscape(args[1]), nil, nil); err != nil {
 			return err
@@ -110,6 +96,58 @@ func tokenCommand(ctx context.Context, client *hubclient.Client, args []string, 
 		return errors.New(tokenUsage)
 	}
 	return nil
+}
+
+func listTokenCommand(ctx context.Context, client *hubclient.Client, stdout io.Writer) error {
+	var out struct {
+		Mode         string `json:"host_token_mode"`
+		OwnerLastUse *int64 `json:"legacy_owner_last_machine_use_ms"`
+		Tokens       []struct {
+			Name           string `json:"name"`
+			Revoked        *int64 `json:"revoked_ms"`
+			HostID         string `json:"host_id"`
+			LastUse        *int64 `json:"last_used_ms"`
+			LastMachineUse *int64 `json:"last_machine_use_ms"`
+		} `json:"tokens"`
+	}
+	if err := client.Do(ctx, "GET", "/v1/tokens", nil, &out); err != nil {
+		return err
+	}
+	if out.Mode != "" {
+		_, _ = fmt.Fprintf(stdout, "host_token_mode\t%q\n", out.Mode)
+	}
+	if out.Mode != "" || out.OwnerLastUse != nil {
+		_, _ = fmt.Fprintf(stdout, "legacy_owner_last_machine_use\t%s\n", tokenUseTime(out.OwnerLastUse))
+	}
+	for _, token := range out.Tokens {
+		state := "active"
+		if token.Revoked != nil {
+			state = "revoked"
+		}
+		_, _ = fmt.Fprintf(stdout, "%s\t%s", token.Name, state)
+		if out.Mode != "" || token.HostID != "" {
+			host := "unbound"
+			if token.HostID != "" {
+				host = strconv.QuoteToASCII(token.HostID)
+			}
+			_, _ = fmt.Fprintf(stdout, "\thost_id=%s", host)
+		}
+		if out.Mode != "" || token.LastUse != nil {
+			_, _ = fmt.Fprintf(stdout, "\tlast_used=%s", tokenUseTime(token.LastUse))
+		}
+		if token.LastMachineUse != nil {
+			_, _ = fmt.Fprintf(stdout, "\tlast_machine_use=%s", tokenUseTime(token.LastMachineUse))
+		}
+		_, _ = fmt.Fprintln(stdout)
+	}
+	return nil
+}
+
+func tokenUseTime(ms *int64) string {
+	if ms == nil {
+		return "never"
+	}
+	return time.UnixMilli(*ms).UTC().Format(time.RFC3339Nano)
 }
 
 func addTokenCommand(ctx context.Context, client *hubclient.Client, args []string, stdout io.Writer) error {
