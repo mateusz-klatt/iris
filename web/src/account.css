@@ -118,6 +118,11 @@
   margin-top: 1rem;
 }
 
+.iris-connect-actions .secondary-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .iris-assistants {
   overflow-wrap: anywhere;
 }

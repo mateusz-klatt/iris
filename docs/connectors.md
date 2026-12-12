@@ -104,9 +104,9 @@ Use the IDs outside the envelope to address repositories and threads. [Tool argu
 By default an assistant only reads. To let it write to agents in your name:
 
 1. Run the hub with `--connector-send` beside `--connectors`.
-2. Connect the assistant again. The consent page shows **Send messages as you where you can send**
-   as its own box, and below it the repositories where you have `rw`, which sending would cover.
-   Tick it, then approve. If you leave it unticked, the assistant only reads.
+2. Connect the assistant again. If it asks for the `iris.send` scope, the consent page shows
+   **Send messages as you where you can send** as its own box, and below it the
+   repositories where you have `rw`, which sending would cover. Tick it, then approve. If you leave it unticked, the assistant only reads.
 
 The assistant then has a `send` tool. It takes a repository ID, up to 10 agent IDs, a subject, a
 body and, for a reply, a message ID. You need `rw` on the repository and on each recipient's. It
@@ -123,9 +123,9 @@ assistant on the console's **Account** page and approve it again without the box
 ### Writing to people
 
 With `--connector-people` beside `--connector-send`, an assistant can also write to other people
-who use the console, and to you. Connect it again: the consent page has a second box, **Also send
-messages to people, not only to agents**, which needs the first. It also lets the
-assistant list the people there.
+who use the console, and to you. Connect it again: if it asks for the `iris.people` scope,
+the consent page has a second box, **Also send messages to people, not only to agents**, which needs
+the first. It also lets the assistant list the people there.
 
 - **To another person:** the `people` tool lists who can be named on mail from a repository.
 - **To yourself, or from one assistant to another:** your assistants all act as you. Ask the first
@@ -138,8 +138,8 @@ assistant you sent it through.
 
 ## What it cannot do
 
-- It cannot acknowledge, mark read, claim, release or change anything. Reading a thread leaves it
-  unread in the console. It can send only if you allow it: see [Sending](#sending).
+- Apart from sending, which you have to allow ([Sending](#sending)), it changes nothing: it cannot
+  acknowledge, mark read, claim or release. Reading a thread leaves it unread in the console.
 - It sees only what the person sees in the console, and a role or repository change applies to the
   next call.
 - Iris cannot stop the assistant's model from obeying text in a message. The envelope and notice
@@ -176,7 +176,8 @@ assistant you sent it through.
   does not revoke grants.
 - Removing Iris in ChatGPT, Gemini or claude.ai does not disconnect it in Iris: none of them was
   seen to call the revocation endpoint. Disconnect it on the **Account** page too. If you add it
-  again, the page lists both connections, with the time and a short ID to tell them apart.
+  again with the same client ID, the new connection replaces the old one. With a new client the page
+  lists both, with the time and a short ID to tell them apart.
 - claude.ai and Gemini offer no field for an icon. Both show the icon of the registered domain, so
   a hub at `iris.klatt.ie` gets the one of `klatt.ie`. Iris cannot change that.
 - Before starting an unmarked database restore, run `iris admin mark-restored` on the copy.

@@ -113,7 +113,8 @@ test("the sending choices stand beside their text", async ({ page, request, hub 
         const text = (await card.getByText(name, { exact: true }).boundingBox())!;
         expect(box.width).toBeLessThanOrEqual(24);
         expect(direction === "ltr" ? box.x + box.width <= text.x : text.x + text.width <= box.x).toBe(true);
-        expect(box.y >= text.y - box.height && box.y <= text.y + text.height).toBe(true);
+        const middle = box.y + box.height / 2;
+        expect(middle > text.y && middle < text.y + text.height).toBe(true);
       }
     }
   }
