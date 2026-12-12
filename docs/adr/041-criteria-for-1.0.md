@@ -1,6 +1,6 @@
 # ADR 041: Criteria for Iris 1.0
 
-Status: accepted by the owner on 2026-11-27, together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
+Status: accepted by the owner on 2026-11-27. The [change to criterion 3](#amendment-of-2026-12-12-criterion-3-proposed) is proposed and waits for the owner. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
 
 **In short.** Iris stays at 0.x until all six criteria below hold. 1.0.0 is a promise that clients and operators can rely on the hub's contract and its rollback path. These criteria are the minimum evidence for that promise.
 
@@ -52,3 +52,24 @@ Iris 1.0.0 is tagged only when all of the following hold:
   - The seats split the work by operating system.
 - **A criterion can only be dropped or changed by a new decision recorded here.** Neither a deadline nor a single failing measurement changes it. Marking a path unsupported is allowed, and saying so is preferred to leaving it unmeasured.
 - **This ADR sets no date.**
+
+## Amendment of 2026-12-12: criterion 3 (proposed)
+
+**Proposed, waiting for the owner.** Until the owner accepts it, criterion 3 stands as written above.
+
+**Proposed text of criterion 3:**
+
+> **An edit whose claim the hub no longer accepts is denied.** For Claude Code and Codex, a `lost` refusal of a pre-edit claim denies the edit when the call has a verified ID of its own ([D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters)). `key_reused` fails open, because for such calls it is known only from genuine retries. Every other failure keeps D3 fail-open. Every other client is covered by the outcome of [#691](https://github.com/mateusz-klatt/iris/issues/691).
+
+**What differs.** The accepted text also asks that a verified `key_reused` denies the edit. v0.15.0 denies on `lost` and leaves `key_reused` open.
+
+**Why.**
+
+- The hub answers `key_reused` when a known call ID arrives with a request that does not match the first one.
+- For calls with an ID of their own, every known cause is a genuine retry. The checkout's recorded remote, or the session's generation, changed between two copies of the same edit. The first copy may already hold the claim, so a denial would stop a correct edit.
+- A different edit under the same ID would need the client to reuse an ID. None was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
+
+**What stays open.**
+
+- If a client starts to reuse IDs, a second, different edit can pass without a claim. The release routine therefore [repeats the captures](../release.md#client-call-ids) for new client versions.
+- The hub could prove that two requests with one ID are different edits. The design is recorded in [#464](https://github.com/mateusz-klatt/iris/issues/464) and can be added later without breaking a contract.

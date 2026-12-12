@@ -591,6 +591,27 @@ of both snapshot binaries and arm64 execution in these Actions jobs. It does not
 Gatekeeper, or amd64 execution. Its snapshot version string differs from a tag's.
 The Homebrew upload gate above still requires a real tag's signed and notarized CI run.
 
+## Client call IDs
+
+The hook denies a Claude Code or Codex edit on a `lost` claim only because each tool call has an ID of
+its own ([D3, rule 8](architecture.md#d3-one-hook-path-with-per-client-adapters)). Neither vendor
+promises that. Before a release, compare the versions of both clients that the release is tested with
+to the newest `PreToolUse-*-repeat-*` captures in `internal/hook/testdata/`. If a version is newer,
+repeat the captures for that client:
+
+1. Use a scratch checkout, a scratch `HOME` for the hook and a hook command that only saves its
+   payload. Nothing may reach the production hub.
+2. Have the client make the same edit twice in one turn, then once more after resuming the
+   conversation. For Codex, also run the same patch twice through its shell tool.
+3. Compare `tool_use_id` across all calls. Each must be new and have the shape that `ownCallID`
+   accepts.
+4. Add the captures as new files, with only home and project paths rewritten. Add them to
+   `TestRepeatedEditsCarryTheirOwnCallID`.
+
+If an ID repeats, stop the release. Open an issue with the captures, and remove that client from
+`ownCallID` so that its refusals fail open again. If the IDs are unique but have a new shape, the hook
+already fails open for them; extend `ownCallID` with the new captures to restore the denial.
+
 ## Release candidate runbook
 
 This retains the rc1 procedure and decisions below for archive verification. It does
