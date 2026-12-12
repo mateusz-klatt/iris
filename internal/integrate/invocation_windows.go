@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 func (in Invocation) start(ctx context.Context) (*exec.Cmd, error) {
@@ -25,7 +27,7 @@ func (in Invocation) start(ctx context.Context) (*exec.Cmd, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: quoteCmdExe(exe) + " -NoProfile -NonInteractive -Command " + in.Shell}
 		return cmd, nil
 	case ShellSh:
-		return exec.CommandContext(ctx, "sh", "-c", in.Shell), nil
+		return proc.OnPath(ctx, "sh", "-c", in.Shell), nil
 	case ShellCmd, "":
 		comspec := os.Getenv("COMSPEC")
 		if comspec == "" {

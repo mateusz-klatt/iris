@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -483,7 +483,7 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   if (session !== null) {
     return <Console key={session.account.id} connect={connect} refreshGap={refreshGap} session={session} onSession={updateSession} onSignedOut={endSession} />;
   }
-  if (authentication === "login") return <main>{passwordChanged ? <p role="status">{t("account.passwordSaved")}</p> : null}<Login onLogin={setSession} /></main>;
+  if (authentication === "login") return <main>{passwordChanged ? <p role="status">{t("account.passSaved")}</p> : null}<Login onLogin={setSession} /></main>;
   return <main className="content"><p role={authentication === "loading" ? "status" : "alert"}>{t(authentication === "error" ? "accountUi.sessionError" : authentication === "closed" ? "accountUi.consoleClosed" : "accountUi.sessionLoading")}</p>
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;
 }
@@ -1520,6 +1520,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
 
+  const closeQuietSettingsOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !quietSettingsOpen) return;
+    event.preventDefault();
+    setQuietSettingsOpen(false);
+    quietSettingsButton.current?.focus();
+  };
   const commitSilenceMinutes = () => {
     const next = Number(silenceMinutesDraft);
     if (!Number.isInteger(next) || next < 1) {
@@ -1869,17 +1875,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ) : null}
         {phase === "ready" && overview !== null ? (
           <>
-            {activeView !== "account" && activeView !== "access" ? <header
-              className="console-heading"
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !quietSettingsOpen) {
-                  return;
-                }
-                event.preventDefault();
-                setQuietSettingsOpen(false);
-                quietSettingsButton.current?.focus();
-              }}
-            >
+            {activeView !== "account" && activeView !== "access" ? <header className="console-heading">
               <div><p className="console-kicker">{t("appName")}</p><h1>{member && activeView === "messages" && !toYou ? t("accountUi.messages") : title}</h1>
                 <p>{activeView === "messages" ? t(toYou ? "people.notPrivate" : "accountUi.sharedMail") : activeView === "fleet" ? t("console.fleetHint") : activeView === "compose" ? t("console.composeHint") : null}</p>
               </div>
@@ -1892,6 +1888,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     aria-expanded={quietSettingsOpen}
                     aria-controls={quietSettingsId}
                     onClick={() => setQuietSettingsOpen((open) => !open)}
+                    onKeyDown={closeQuietSettingsOnEscape}
                   >
                     {t("silence.settings")}
                   </button>
@@ -1912,6 +1909,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                               event.preventDefault();
                               commitSilenceMinutes();
                             }
+                            closeQuietSettingsOnEscape(event);
                           }}
                         />
                         <span aria-hidden="true">{t("silence.unit")}</span>

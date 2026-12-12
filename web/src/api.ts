@@ -525,9 +525,9 @@ export function watchUi(
 
   const open = (reconnect: boolean) => {
     onStatus?.(reconnect ? "reconnecting" : "connecting");
-    const url = new URL("/v1/ui/watch", window.location.href);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    socket = new WebSocket(url.toString());
+    // Only the page's own scheme and host: its path and query take no part in the address.
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${scheme}://${window.location.host}/v1/ui/watch`);
     socket.onopen = () => {
       failures = 0;
       onStatus?.("live");
