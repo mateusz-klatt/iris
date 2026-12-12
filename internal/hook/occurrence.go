@@ -1,0 +1,40 @@
+package hook
+
+import (
+	"regexp"
+)
+
+// The call IDs that Claude Code and Codex CLI send for an edit, as their captures show them. Codex
+// gives a patch that it takes out of a shell command a version 7 UUID of its own.
+var (
+	claudeCallID      = regexp.MustCompile(`^toolu_[0-9A-Za-z]{24}$`)
+	codexCallID       = regexp.MustCompile(`^exec-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	codexShellPatchID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+)
+
+// ownCallID is whether ev's call ID belongs to this one tool call, so that no other call in the
+// conversation can share it. Captures show it for Claude Code and Codex only: the same edit, made
+// again in the same turn or after a resume, had a new ID each time. An ID of another shape may come
+// from another client that runs these clients' hooks, or from a model provider that numbers its
+// calls, so it proves nothing. Call it before namespaceToolCallID replaces the client's ID.
+func ownCallID(ev Event) bool {
+	if !ev.NamespaceVerified || !ev.CallIDVerified {
+		return false
+	}
+	switch ev.Client {
+	case ClientClaude:
+		return claudeCallID.MatchString(ev.ToolCallID)
+	case ClientCodex:
+		return codexCallID.MatchString(ev.ToolCallID) ||
+			ev.ToolName == "apply_patch" && ev.ParentCallID != "" && codexShellPatchID.MatchString(ev.ToolCallID)
+	default:
+		return false
+	}
+}
+
+// claimLost refuses an edit whose claim the hub answered with lost. The model reads it, so it says
+// that trying again is enough: a new call has a new ID, and its hook registers the session afresh.
+//
+// key_reused does not deny. A genuine retry can get it, for example after the hub recorded another
+// remote for the checkout, and that edit may already hold its claim (#464).
+const claimLost = "Iris: the hub no longer recognises the claim behind this edit, for example because it just restarted or the claim expired. The edit was stopped rather than left unclaimed. Make the same edit again: a new try asks for a fresh claim. If it keeps being refused, tell the user to run `iris doctor`."

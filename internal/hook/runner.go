@@ -318,6 +318,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	if ev.Client == ClientCodex && ev.Kind == KindPrompt {
 		r.consumeWake(ev)
 	}
+	ownID := ownCallID(ev)
 	// Some clients supply only a timestamp, not a tool call ID. Hash the raw
 	// bytes so a retry stays idempotent while distinct timestamped calls differ.
 	if ev.ToolCallID == "" {
@@ -529,6 +530,9 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 				RenameFrom:  from,
 				RenameTo:    to,
 			})
+		}
+		if ownID && hubclient.IsCode(err, "lost") {
+			return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: claimLost}))
 		}
 		if err != nil {
 			return state.fail(err, r.failOpen(state, ev, err, allow))
