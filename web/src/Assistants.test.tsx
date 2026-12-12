@@ -295,7 +295,7 @@ it("does not sign out the person who left the page during the session check", as
   expect(onSignedOut).not.toHaveBeenCalled();
 });
 
-it("takes no second answer until the hub has listed what is left", async () => {
+it("claims nothing about what is left until the hub has listed it", async () => {
   grants(claude, gemini);
   const { user } = setup();
   await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
@@ -308,7 +308,10 @@ it("takes no second answer until the hub has listed what is left", async () => {
     }),
   );
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
-  await waitFor(() => expect(screen.queryByRole("heading", { name: "Claude" })).toBeNull());
-  expect(screen.getByRole("button", { name: "Disconnect Gemini" })).toBeDisabled();
+  expect(await screen.findByText("Loading your assistants…")).toBeVisible();
+  expect(screen.queryByText("No assistant is connected.")).toBeNull();
+  expect(screen.queryByText(/is no longer connected/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
   await waitFor(() => { list(); expect(screen.getByRole("button", { name: "Disconnect Gemini" })).toBeEnabled(); });
+  expect(screen.getByText(/is no longer connected/)).toHaveTextContent("Claude is no longer connected.");
 });

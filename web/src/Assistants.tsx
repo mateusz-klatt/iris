@@ -57,7 +57,6 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
     const controller = new AbortController();
     listAssistants(controller.signal).then((list) => {
       setAssistants(list);
-      setBusy(false);
       const gone = ended.current;
       ended.current = null;
       // The person may have approved the assistant again elsewhere, so it can still be connected.
@@ -66,8 +65,6 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
       }
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
-      setAssistants(null);
-      setBusy(false);
       if (error instanceof ApiError && error.status === 401) signedOut.current();
       else setLoadFailed(true);
     });
@@ -98,9 +95,10 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
     if (!mounted.current) return;
     // The button that had focus goes with its row. A person who has moved on keeps their place.
     if (document.activeElement === document.body || card.current!.contains(document.activeElement)) heading.current!.focus();
-    // Still busy until the list is read again, so that no second answer meets a changing list.
+    setBusy(false);
     setAsking("");
-    setAssistants((current) => current!.filter((item) => item.id !== assistant.id));
+    // Only the hub knows what is left: the person may have approved the assistant again elsewhere.
+    setAssistants(null);
     ended.current = assistant;
     setAttempt((value) => value + 1);
   };
