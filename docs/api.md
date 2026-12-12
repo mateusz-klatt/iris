@@ -871,8 +871,8 @@ and saved current recipients, without resolving addresses again. Deleted results
 retain tombstones for 24 hours, and retired repository IDs cannot start sends.
 New sends are limited to 120 a minute per account, with a separate limit of 120
 cross-repository recipients a minute per account. These in-memory quotas reset
-on restart; exact retries do not consume either quota, and a send that any limit
-refuses consumes none. Retry keys starting with `connector:` belong to connector
+on restart; exact retries do not consume either quota, and a send that one of these
+limits refuses consumes neither. Retry keys starting with `connector:` belong to connector
 sends and are `bad_request` here.
 
 Message, body, history, send and receipt projections include immutable
@@ -1880,12 +1880,16 @@ account IDs and `me`, the approving person, as well. `body` is at most 16 KiB an
 `rw` on `repository_id` and on each recipient's repository. The message is the person's, with
 `sender_connector` naming the assistant. A grant may send 10 new messages a minute, besides the
 account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
-sends, so a restart does not reset the count, and a refused send counts toward no limit. The same
-call from the same grant within ten minutes returns the first result. Both periods are measured on
-the connector clock. There is no key argument. Hubs from v0.12.0 on store these sends alike, so
-after an upgrade or a rollback the running hub still answers a retry with the first result.
-v0.12.0 and v0.13.0 keep the grant's count in memory only, so after a rollback to one of them a
-restart resets it, and their retry records age by the wall clock.
+sends, so a restart does not reset the count. A send that this limit or one of the account's
+refuses counts toward none of them. The same call from the same grant within ten minutes returns
+the first result, subject to the account's current rights. Both periods are measured on the
+connector clock. There is no key argument.
+
+Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
+reads those that survive, for requests its version supports and under the same check of current
+rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
+one early, and a retry then sends again. They also count a grant's sends in memory only, so on those
+versions a restart resets the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make

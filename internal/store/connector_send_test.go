@@ -1,9 +1,11 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +218,111 @@ func TestASweepThatStopsKeepsTheRetryRecordsItsClockWouldDrop(t *testing.T) {
 	f.s.EnableConnectorSend()
 	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
 		t.Fatal("an identical retry sent again")
+	}
+}
+
+// The retry lookup seeks one request's keys and the count seeks the last minute, so neither walks
+// the rest of the day's records while it holds the writer. The sweep seeks its old ones too.
+func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
+	f := newConnectorFixture(t)
+	for _, q := range []struct {
+		sql, plan string
+		args      []any
+	}{
+		{connectorRetrySQL, "SEARCH ConsoleOperation USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", ""}},
+		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector (<expr>>?)", []any{0, "", ""}},
+		{expireConnectorRetries, "SEARCH ConsoleOperation USING INDEX console_operation_connector (<expr><?)", []any{0, ""}},
+		{expireConsoleRetries, "SEARCH ConsoleOperation USING INDEX console_operation_created (created_ms<?)", []any{0, "", 0}},
+	} {
+		if plan := consoleExplainLines(t, f.s.db, q.sql, q.args); !slices.Contains(plan, q.plan) || slices.ContainsFunc(plan, func(line string) bool { return strings.HasPrefix(line, "SCAN ConsoleOperation") }) {
+			t.Errorf("%s\nplan %q\nwant %q", q.sql, plan, q.plan)
+		}
+	}
+}
+
+// Migration 043 only adds an index, so it takes in the records that v0.12.0 and v0.13.0 stored
+// before it, and the grant's count starts with them.
+func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector; PRAGMA user_version=42"); err != nil {
+		t.Fatal(err)
+	}
+	grant := f.grant(t)
+	for i := range connectorSendLimit {
+		request := f.fingerprint(fmt.Sprint("before ", i))
+		f.plant(t, oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().UnixMilli())), request[:])
+	}
+	f.rollBack(t, 0)
+	f.s.EnableConnectorSend()
+	f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
+	f.clock.advance(time.Minute)
+	f.send(t, p, f.mail("a minute later"))
+}
+
+// A send whose limit cannot be counted is not sent.
+func TestConnectorSendFailsWhenItsLimitCannotBeCounted(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "console_operation_connector") {
+		t.Fatal("sent without knowing the count", err)
+	}
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 0 {
+		t.Fatal("messages", n)
+	}
+}
+
+// Two sends that race for the grant's last place in the minute: one is sent, one refused.
+func TestConcurrentConnectorSendsShareTheLastPlace(t *testing.T) {
+	f := newConnectorFixture(t)
+	p := f.sender(t, 1)
+	for i := range connectorSendLimit - 1 {
+		f.send(t, p, f.mail(fmt.Sprint(i)))
+	}
+	start, results := make(chan struct{}), make(chan error, 2)
+	for i := range 2 {
+		go func() {
+			<-start
+			_, err := f.s.CallAuthorized(context.Background(), p, "ui_messages", f.mail(fmt.Sprint("racing ", i)))
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil {
+		t.Fatal("neither send took the last place", first, second)
+	}
+	consoleError(t, second, "rate_limited")
+	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != connectorSendLimit {
+		t.Fatal("messages", n)
+	}
+}
+
+// A console could store a key of the connector's shape before the namespace was reserved. However
+// far ahead its time is, the sweep ages it like any other console key, by the wall clock.
+func TestSweepDropsAConsoleKeyWithATimeInTheFuture(t *testing.T) {
+	f := newConnectorFixture(t)
+	request := f.fingerprint("typed by hand")
+	for _, at := range []string{"99999999999999999999", fmt.Sprintf("%020d", f.clock.Now().Add(365*24*time.Hour).UnixMilli()), "9999999999999999999x"} {
+		f.plant(t, oldConnectorKey("console", request[:], at), request[:])
+	}
+	for _, step := range []struct {
+		after time.Duration
+		left  int
+	}{{operationHorizon, 3}, {time.Millisecond, 0}} {
+		f.clock.advance(step.after)
+		if _, err := f.s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation"); n != step.left {
+			t.Fatalf("%d records left, want %d", n, step.left)
+		}
 	}
 }
 

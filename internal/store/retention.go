@@ -16,8 +16,14 @@ const (
 	finishedHorizon  = 30 * 24 * time.Hour
 )
 
-// expireConnectorRetries deletes connector retry records a day old on the connector clock.
-const expireConnectorRetries = `DELETE FROM ConsoleOperation WHERE key GLOB ? AND CAST(substr(key,?,20) AS INTEGER)<?`
+// expireConnectorRetries deletes connector retry records a day old on the connector clock, which
+// their lookup uses, so a wall clock that was behind when one was stored cannot drop it early.
+const expireConnectorRetries = `DELETE FROM ` + connectorKeyRows + ` AND ` + connectorKeyAt + `<? AND key GLOB ?`
+
+// expireConsoleRetries deletes the other retry records of the console, by the wall clock. A key
+// with a time after the connector clock is one of those: a send persists that clock, so only a
+// console, before the namespace was reserved, or a hub older than that stored it.
+const expireConsoleRetries = `DELETE FROM ConsoleOperation WHERE created_ms<? AND (key NOT GLOB ? OR ` + connectorKeyAt + `>?)`
 
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
@@ -63,10 +69,8 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 		}{
 			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
 			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{ms(operationHorizon)}},
-			// A connector's retry record ages by the connector clock in its key, the clock its retry
-			// lookup uses, so a wall clock that was behind when it was stored cannot drop it early.
-			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<? AND key NOT GLOB ?`, []any{ms(operationHorizon), connectorKeyGlob}},
-			{"operations", expireConnectorRetries, []any{connectorKeyGlob, connectorKeyTime, connectorNow - operationHorizon.Milliseconds()}},
+			{"operations", expireConsoleRetries, []any{ms(operationHorizon), connectorKeyGlob, connectorNow}},
+			{"operations", expireConnectorRetries, []any{connectorNow - operationHorizon.Milliseconds(), connectorKeyGlob}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {

@@ -2,7 +2,9 @@ package store
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,10 +25,14 @@ const (
 // the store makes keys in this namespace: consoleSend refuses one from the console.
 const (
 	connectorKeyPrefix = "connector:"
-	// connectorKeyEnd bounds the namespace: the character after the prefix's colon.
-	connectorKeyEnd = "connector;"
-	// connectorKeyTime is the 1-based offset of the time in the key, as SQLite's substr counts.
-	connectorKeyTime = len(connectorKeyPrefix) + 32 + 2
+	// connectorKeyAt is the time in a key, and connectorKeyRows the records in the namespace.
+	// Both are spelled as in the index of migration 043, which serves no other spelling.
+	connectorKeyAt   = `CAST(substr(key,44,20) AS INTEGER)`
+	connectorKeyRows = `ConsoleOperation INDEXED BY console_operation_connector WHERE key>='connector:' AND key<'connector;'`
+	// connectorRetrySQL finds the latest first call of one request in the primary key.
+	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? ORDER BY key DESC LIMIT 1`
+	// connectorRecentSQL reads an account's records from after a time on the connector clock.
+	connectorRecentSQL = `SELECT key,request_hash FROM ` + connectorKeyRows + ` AND ` + connectorKeyAt + `>? AND account_id=? AND key GLOB ?`
 )
 
 // connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
@@ -45,37 +51,36 @@ func connectorRequestDigest(grant string, request []byte) string {
 // connectorSendWindow was stored under, or else a new one at now, the connector clock. A step
 // back of the wall clock does not move that clock. A key from after now counts too, as one from a
 // hub that ran ahead would.
-//
-// sent is how many messages the grant sent in the last minute on that clock, counted from the
-// account's stored retry records whose key is this grant's digest of their own request. A restart
-// therefore does not reset it, and it counts what an older hub stored. A refused send stores no
-// record, so it adds nothing. The scan reads the account's records of the last ten minutes.
-func (t *transaction) connectorSendKey(request [32]byte, now int64) (key string, sent int, err error) {
+func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, error) {
 	mine := connectorKeyPrefix + connectorRequestDigest(t.connector.grant, request[:]) + ":"
-	rows, err := t.rows(`SELECT key,request_hash,CAST(substr(key,?2,20) AS INTEGER) AS at FROM ConsoleOperation
- WHERE account_id=?1 AND key>?3 AND key<?4 AND key GLOB ?5 AND at>?6`,
-		t.console.ID, connectorKeyTime, connectorKeyPrefix, connectorKeyEnd, connectorKeyGlob, now-connectorSendWindow.Milliseconds())
-	if err != nil {
-		return "", 0, err
+	var key string
+	err := t.row(connectorRetrySQL, t.console.ID, fmt.Sprintf("%s%020d", mine, now-connectorSendWindow.Milliseconds()), mine+";", connectorKeyGlob).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Sprintf("%s%020d", mine, now), nil
 	}
+	return key, err
+}
+
+// connectorSent is how many messages the grant sent in the last minute before now, the connector
+// clock. It counts the account's retry records whose key is this grant's digest of their own
+// request, so a restart does not reset it and what an older hub stored counts. A refused send
+// stores no record and adds nothing.
+func (t *transaction) connectorSent(now int64) (int, error) {
+	rows, err := t.rows(connectorRecentSQL, now-time.Minute.Milliseconds(), t.console.ID, connectorKeyGlob)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	sent := 0
 	for rows.Next() {
-		var stored string
+		var key string
 		var hash []byte
-		var at int64
-		rows.Scan(&stored, &hash, &at)
-		if strings.HasPrefix(stored, mine) && stored > key { // the latest first call
-			key = stored
-		}
-		if at > now-time.Minute.Milliseconds() && stored[len(connectorKeyPrefix):len(connectorKeyPrefix)+32] == connectorRequestDigest(t.connector.grant, hash) {
+		rows.Scan(&key, &hash)
+		if strings.HasPrefix(key, connectorKeyPrefix+connectorRequestDigest(t.connector.grant, hash)+":") {
 			sent++
 		}
 	}
-	err = rows.Err()
-	_ = rows.Close()
-	if key == "" {
-		key = fmt.Sprintf("%s%020d", mine, now)
-	}
-	return key, sent, err
+	return sent, rows.Err()
 }
 
 // consoleWriteRepository checks current records, including on a retry after a
@@ -121,16 +126,16 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if r.ReplyTo != "" {
 		operation = "reply"
 	}
-	var connectorSent int
+	var connectorNow int64
 	if t.connector != nil {
 		// An assistant brings no retry key it could be trusted to keep, so the store derives one.
 		// The send records the connector clock it ran at, so a restart resumes from there and
 		// keeps its key inside the retry window and the limit's minute.
-		now, err := t.persistConnectorClock()
-		if err != nil {
+		var err error
+		if connectorNow, err = t.persistConnectorClock(); err != nil {
 			return nil, err
 		}
-		if r.Key, connectorSent, err = t.connectorSendKey(consoleFingerprint(operation, request), now); err != nil {
+		if r.Key, err = t.connectorSendKey(consoleFingerprint(operation, request), connectorNow); err != nil {
 			return nil, err
 		}
 	} else if strings.HasPrefix(r.Key, connectorKeyPrefix) {
@@ -225,8 +230,14 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	// others. The account's quotas are conservative on a subsequent storage failure, as machine
 	// cross-repository quotas already are, and are intentionally reset on restart. The grant's
 	// limit is counted from its stored sends, so it holds across a restart.
-	if connectorSent >= connectorSendLimit {
-		return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
+	if t.connector != nil {
+		sent, err := t.connectorSent(connectorNow)
+		if err != nil {
+			return nil, err
+		}
+		if sent >= connectorSendLimit {
+			return nil, fail("rate_limited", fmt.Sprintf("a connector may send %d messages a minute; retry later", connectorSendLimit))
+		}
 	}
 	now := t.s.clock.Now()
 	if !t.s.windowRoom("console-send:"+t.console.ID, 1, crossLimit, now) {
