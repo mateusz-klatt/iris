@@ -335,6 +335,21 @@ const translation = {
     measures: "Was Stille misst",
     measuresBody: "Die Uhr beginnt beim letzten Hook-Ereignis des Agenten oder bei ausgehender Iris-Post. Hook-Ereignisse, die den Hub erreichen, sind Beginn und Ende einer Sitzung, der Start eines Unteragenten, eine Eingabe von Claude, Codex, Copilot, Kimi oder Antigravity, der Hook von Antigravity vor einem Modellaufruf, der Stopp von Cursor, eine Bearbeitung bevor sie läuft, sowie touch oder reconcile. Das Ende eines Unteragenten zählt nicht. Herzschläge und Watch-Kontrollen zeigen nur Anwesenheit. Iris sieht Lesezugriffe, Suchen und Befehle nicht. Ein aktiver Agent ohne eines der beiden Signale zählt nicht als still.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Verbundene Assistenten",
+    hint: "Assistenten, denen Sie erlaubt haben, Iris in Ihrem Namen zu verwenden.",
+    loading: "Ihre Assistenten werden geladen…",
+    loadFailed: "Iris konnte Ihre Assistenten nicht laden.",
+    empty: "Kein Assistent ist verbunden.",
+    since: "Verbunden: {{date}}",
+    permissions: "Von Ihnen erteilte Berechtigungen:",
+    disconnect: "Trennen",
+    confirm: "{{client}} trennen? Der Assistent verliert sofort den Zugriff auf Iris. Um ihn wieder zu verwenden, verbinden Sie ihn vom Assistenten aus erneut.",
+    keep: "Verbunden lassen",
+    disconnected: "{{client}} ist nicht mehr verbunden.",
+    failed: "Iris konnte {{client}} nicht trennen. Versuchen Sie es erneut.",
+  },
   connect: {
     title: "Einen Assistenten verbinden",
     loading: "Anfrage wird geladen…",

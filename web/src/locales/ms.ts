@@ -335,6 +335,21 @@ const translation = {
     measures: "Apa yang Senyap ukur",
     measuresBody: "Jam bermula pada peristiwa hook terbaru ejen atau mel keluar Iris. Peristiwa hook yang sampai ke hub ialah mula dan tamat sesi, subejen bermula, gesaan daripada Claude, Codex, Copilot, Kimi atau Antigravity, hook Antigravity sebelum panggilan model, henti Cursor, suntingan sebelum ia dijalankan, serta touch atau reconcile. Subejen berhenti tidak dikira. Degupan jantung dan semakan watch hanya menunjukkan kehadiran. Iris tidak melihat bacaan, carian dan perintah. Ejen aktif yang tiada salah satu isyarat itu tidak dikira senyap.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Pembantu yang bersambung",
+    hint: "Pembantu yang anda benarkan menggunakan Iris bagi pihak anda.",
+    loading: "Memuatkan pembantu anda…",
+    loadFailed: "Iris tidak dapat memuatkan pembantu anda.",
+    empty: "Tiada pembantu yang bersambung.",
+    since: "Disambungkan: {{date}}",
+    permissions: "Kebenaran yang anda berikan:",
+    disconnect: "Putuskan sambungan",
+    confirm: "Putuskan sambungan {{client}}? Aksesnya kepada Iris hilang serta-merta. Untuk menggunakannya lagi, sambungkan semula daripada pembantu.",
+    keep: "Kekalkan sambungan",
+    disconnected: "{{client}} tidak lagi bersambung.",
+    failed: "Iris tidak dapat memutuskan sambungan {{client}}. Cuba lagi.",
+  },
   connect: {
     title: "Sambungkan pembantu",
     loading: "Memuatkan permintaan…",

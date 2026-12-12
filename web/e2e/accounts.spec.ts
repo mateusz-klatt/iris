@@ -77,6 +77,7 @@ async function installAccounts(page: Page, signedIn = true) {
     deniedRequests: [] as string[],
     sockets: [] as WebSocketRoute[],
     sent: [] as Record<string, unknown>[],
+    assistants: [] as Record<string, unknown>[],
   };
   await page.routeWebSocket("**/v1/ui/watch", (socket) => { state.sockets.push(socket); });
   await page.route("**/v1/ui/**", async (route) => {
@@ -122,6 +123,13 @@ async function installAccounts(page: Page, signedIn = true) {
     if (path === "/v1/ui/password") {
       state.signedIn = false;
       await route.fulfill({ status: 204 });
+      return;
+    }
+    if (path === "/v1/ui/connector/grants") { await route.fulfill(state.signedIn ? { json: { grants: state.assistants } } : { status: 401 }); return; }
+    if (path === "/v1/ui/connector/revoke") {
+      const { id } = request.postDataJSON() as { id: string };
+      state.assistants = state.assistants.filter((assistant) => assistant.id !== id);
+      await route.fulfill({ json: {} });
       return;
     }
     const watermarkRead = /^\/v1\/ui\/threads\/[^/]+\/read\/[^/]+$/.test(path);
@@ -442,6 +450,33 @@ test("account language overrides browser storage and preserves the correspondenc
   state.failProfile = false;
   await page.locator("#iris-account-language").selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await fitsScreen(page);
+});
+
+test("a person lists their connected assistants and disconnects one after confirming", async ({ page }) => {
+  const state = await installAccounts(page);
+  const assistant = (id: string, name: string, scopes: string[]) => ({ id, client_id: `cc_${id}`, client_name: name, scopes, resource: "https://iris.example.test/mcp", created_ms: Date.UTC(2026, 11, 12, 9, 30) });
+  state.assistants = [
+    assistant("cg_first", "Claude", ["iris.read", "iris.send", "iris.people", "offline_access"]),
+    assistant("cg_second", "A very long assistant name that has to wrap on a narrow phone screen".repeat(2), ["iris.read"]),
+  ];
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
+  const card = page.getByRole("region", { name: "Connected assistants", exact: true });
+  await expect(card.getByRole("heading", { name: "Claude", exact: true })).toBeVisible();
+  await fitsScreen(page);
+  await card.getByRole("button", { name: "Disconnect Claude", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("button", { name: "Keep connected", exact: true })).toBeFocused();
+  await fitsScreen(page);
+  expect(state.mutations).toEqual([]);
+  await card.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(card.getByRole("status").filter({ hasText: "Claude is no longer connected." })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Claude", exact: true })).toHaveCount(0);
+  await expect(card.getByRole("heading", { name: "Connected assistants", exact: true })).toBeFocused();
+  expect(state.mutations).toEqual([{ path: "/v1/ui/connector/revoke", csrf, origin: "http://127.0.0.1:4173", body: { id: "cg_first" } }]);
+  await page.locator("#iris-account-language").selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await fitsScreen(page);
 });
 

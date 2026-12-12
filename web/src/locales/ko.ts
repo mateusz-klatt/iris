@@ -335,6 +335,21 @@ const translation = {
     measures: "고요가 재는 것",
     measuresBody: "시계는 에이전트의 최근 훅 사건이나 보낸 Iris 우편에서 시작합니다. 허브에 닿는 훅 사건은 세션의 시작과 끝, 하위 에이전트의 시작, Claude, Codex, Copilot, Kimi 또는 Antigravity의 프롬프트, 모델 호출 전 Antigravity의 훅, Cursor의 stop, 실행 전의 편집, 그리고 touch 또는 reconcile입니다. 하위 에이전트가 멈추는 것은 세지 않습니다. 하트비트와 watch 확인은 자리만 보여 줍니다. Iris는 읽기, 검색, 명령을 보지 못합니다. 두 신호 중 어느 것도 없는 활성 에이전트는 고요로 세지 않습니다.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "연결된 어시스턴트",
+    hint: "나를 대신해 Iris를 사용하도록 허용한 어시스턴트입니다.",
+    loading: "어시스턴트를 불러오는 중…",
+    loadFailed: "Iris가 어시스턴트를 불러오지 못했습니다.",
+    empty: "연결된 어시스턴트가 없습니다.",
+    since: "연결 시각: {{date}}",
+    permissions: "내가 허용한 권한:",
+    disconnect: "연결 해제",
+    confirm: "{{client}} 연결을 해제할까요? Iris에 대한 접근 권한을 즉시 잃습니다. 다시 사용하려면 어시스턴트에서 다시 연결하세요.",
+    keep: "연결 유지",
+    disconnected: "{{client}} 연결이 더 이상 유지되지 않습니다.",
+    failed: "Iris가 {{client}} 연결을 해제하지 못했습니다. 다시 시도하세요.",
+  },
   connect: {
     title: "어시스턴트 연결",
     loading: "요청을 불러오는 중…",

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "./api";
 import { changePassword, getSession, updateProfile, validNewPassword, type AccountSession } from "./accountApi";
+import Assistants from "./Assistants";
 import { localeMetadata, supportedLocales } from "./i18n";
 import "./account.css";
 
@@ -170,6 +171,7 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
           <p className="form-status" role="status">{passwordStatus === "" ? "" : t(passwordStatus)}</p>
         </form>
       </section>
+      <Assistants session={session} onSignedOut={onSignedOut} />
     </div>
   </section>;
 }

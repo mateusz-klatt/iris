@@ -335,6 +335,21 @@ const translation = {
     measures: "Hvad stilhed måler",
     measuresBody: "Uret starter ved agentens seneste hook-hændelse eller udgående Iris-post. Hook-hændelser der når hubben er sessionsstart og -slut, en underagent der starter, en prompt fra Claude, Codex, Copilot, Kimi eller Antigravity, Antigravitys hook før et modelkald, Cursors stop, en redigering før den kører, samt touch eller reconcile. At en underagent stopper tæller ikke. Hjerteslag og watch-tjek viser kun tilstedeværelse. Iris ser ikke læsninger, søgninger og kommandoer. En aktiv agent uden nogen af signalerne tælles ikke som stille.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Forbundne assistenter",
+    hint: "Assistenter, som du har givet lov til at bruge Iris som dig.",
+    loading: "Indlæser dine assistenter…",
+    loadFailed: "Iris kunne ikke indlæse dine assistenter.",
+    empty: "Ingen assistent er forbundet.",
+    since: "Forbundet: {{date}}",
+    permissions: "Tilladelser, du har givet den:",
+    disconnect: "Afbryd forbindelsen",
+    confirm: "Vil du afbryde forbindelsen til {{client}}? Den mister straks adgangen til Iris. Hvis du vil bruge den igen, skal du forbinde den igen fra assistenten.",
+    keep: "Behold forbindelsen",
+    disconnected: "{{client}} er ikke længere forbundet.",
+    failed: "Iris kunne ikke afbryde forbindelsen til {{client}}. Prøv igen.",
+  },
   connect: {
     title: "Forbind en assistent",
     loading: "Indlæser anmodningen…",

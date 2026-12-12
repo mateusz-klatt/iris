@@ -335,6 +335,21 @@ const translation = {
     measures: "Ce măsoară liniștea",
     measuresBody: "Ceasul pornește de la ultimul eveniment hook al agentului sau de la poșta Iris trimisă. Evenimentele hook care ajung la hub sunt începutul și sfârșitul sesiunii, pornirea unui subagent, un prompt de la Claude, Codex, Copilot, Kimi sau Antigravity, hook-ul Antigravity înainte de un apel de model, stopul Cursor, o editare înainte să ruleze, și touch sau reconcile. Oprirea unui subagent nu contează. Bătăile și verificările watch arată doar prezența. Iris nu vede citirile, căutările și comenzile. Un agent activ fără niciunul dintre semnale nu este numărat ca liniștit.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Asistenți conectați",
+    hint: "Asistenți cărora le-ați permis să folosească Iris în numele dvs.",
+    loading: "Se încarcă asistenții dvs.…",
+    loadFailed: "Iris nu a putut încărca asistenții dvs.",
+    empty: "Niciun asistent nu este conectat.",
+    since: "Conectat: {{date}}",
+    permissions: "Permisiuni pe care i le-ați acordat:",
+    disconnect: "Deconectați",
+    confirm: "Deconectați {{client}}? Pierde imediat accesul la Iris. Pentru a-l folosi din nou, conectați-l din nou din asistent.",
+    keep: "Păstrați conectat",
+    disconnected: "{{client}} nu mai este conectat.",
+    failed: "Iris nu a putut deconecta {{client}}. Încercați din nou.",
+  },
   connect: {
     title: "Conectați un asistent",
     loading: "Se încarcă cererea…",

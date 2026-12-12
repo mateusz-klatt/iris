@@ -335,6 +335,21 @@ const translation = {
     measures: "O que o silêncio mede",
     measuresBody: "O relógio começa no último evento de hook do agente ou no correio Iris que ele enviou. Os eventos de hook que chegam ao hub são o início e o fim da sessão, o arranque de um subagente, um pedido de Claude, Codex, Copilot, Kimi ou Antigravity, o hook do Antigravity antes de uma chamada ao modelo, a paragem do Cursor, uma edição antes de correr, e touch ou reconcile. A paragem de um subagente não conta. Os batimentos e as verificações watch só mostram presença. O Iris não vê leituras, pesquisas nem comandos. Um agente ativo sem nenhum dos dois sinais não conta como em silêncio.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Assistentes ligados",
+    hint: "Assistentes que autorizou a usar o Iris em seu nome.",
+    loading: "A carregar os seus assistentes…",
+    loadFailed: "O Iris não conseguiu carregar os seus assistentes.",
+    empty: "Nenhum assistente está ligado.",
+    since: "Ligado: {{date}}",
+    permissions: "Permissões que lhe deu:",
+    disconnect: "Desligar",
+    confirm: "Desligar {{client}}? Perde de imediato o acesso ao Iris. Para voltar a usá-lo, ligue-o novamente a partir do assistente.",
+    keep: "Manter ligado",
+    disconnected: "{{client}} já não está ligado.",
+    failed: "O Iris não conseguiu desligar {{client}}. Tente novamente.",
+  },
   connect: {
     title: "Ligar um assistente",
     loading: "A carregar o pedido…",

@@ -264,6 +264,8 @@ there with the reason.
   are translated into all 44 locales. Claude made the translations, and Codex reviewed them twice,
   with gpt-6.1-sol and then gpt-6-astra. They are machine-made. Each locale file says so above its `operator` block, until a
   native speaker has reviewed them.
+- **The connected assistants card's strings.** Claude translated the 12 `assistants` strings into
+  all 44 locales. Each locale file says so above the block, until a native speaker has reviewed them.
 - **The access editor's strings.** gpt-6-astra reviewed the 15 `access` strings in all 44 catalogs at
   `313dab9`, and its 24 corrections of meaning or terminology in 10 locales are applied. The Armenian
   `access.saved` does not say which account must sign in again, and no verified wording was available,

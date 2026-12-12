@@ -335,6 +335,21 @@ const translation = {
     measures: "Co mierzy cisza",
     measuresBody: "Zegar zaczyna się od ostatniego zdarzenia hook agenta albo od wysłanej poczty Iris. Zdarzenia hook, które docierają do huba, to początek i koniec sesji, start podagenta, polecenie od Claude, Codex, Copilot, Kimi lub Antigravity, hook Antigravity przed wywołaniem modelu, stop Cursora, edycja zanim się wykona, oraz touch lub reconcile. Zatrzymanie podagenta się nie liczy. Uderzenia serca i sprawdzenia watch pokazują tylko obecność. Iris nie widzi odczytów, wyszukiwań i poleceń. Aktywny agent bez żadnego z tych sygnałów nie liczy się jako cichy.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Połączeni asystenci",
+    hint: "Asystenci, którym pozwalasz używać Iris w Twoim imieniu.",
+    loading: "Wczytywanie asystentów…",
+    loadFailed: "Iris nie może wczytać Twoich asystentów.",
+    empty: "Żaden asystent nie jest połączony.",
+    since: "Połączono: {{date}}",
+    permissions: "Uprawnienia, które ma od Ciebie:",
+    disconnect: "Odłącz",
+    confirm: "Odłączyć asystenta {{client}}? Natychmiast straci dostęp do Iris. Aby znów go używać, połącz go ponownie w asystencie.",
+    keep: "Pozostaw połączonego",
+    disconnected: "Asystent {{client}} nie jest już połączony.",
+    failed: "Iris nie może odłączyć asystenta {{client}}. Spróbuj ponownie.",
+  },
   connect: {
     title: "Połącz asystenta",
     loading: "Wczytywanie żądania…",

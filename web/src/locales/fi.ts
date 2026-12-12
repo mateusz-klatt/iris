@@ -335,6 +335,21 @@ const translation = {
     measures: "Mitä hiljaisuus mittaa",
     measuresBody: "Kello alkaa agentin viimeisimmästä koukkutapahtumasta tai lähtevästä Iris-postista. Hubiin yltävät koukkutapahtumat ovat istunnon alku ja loppu, ala-agentin käynnistys, kehotus Claudelta, Codexilta, Copilotilta, Kimiltä tai Antigravityltä, Antigravityn koukku ennen mallikutsua, Cursorin stop, muokkaus ennen sen ajoa sekä touch tai reconcile. Ala-agentin pysähtyminen ei lasketa. Sydämenlyönnit ja watch-tarkistukset näyttävät vain läsnäolon. Iris ei näe lukuja, hakuja eikä komentoja. Aktiivista agenttia, jolta kumpikaan signaali puuttuu, ei lasketa hiljaiseksi.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Yhdistetyt avustajat",
+    hint: "Avustajat, joiden olet antanut käyttää Irisiä puolestasi.",
+    loading: "Ladataan avustajiasi…",
+    loadFailed: "Iris ei voinut ladata avustajiasi.",
+    empty: "Yhtään avustajaa ei ole yhdistetty.",
+    since: "Yhdistetty: {{date}}",
+    permissions: "Sille antamasi oikeudet:",
+    disconnect: "Katkaise yhteys",
+    confirm: "Katkaistaanko yhteys avustajaan {{client}}? Se menettää heti pääsyn Irisiin. Jos haluat käyttää sitä uudelleen, yhdistä se uudelleen avustajasta.",
+    keep: "Pidä yhdistettynä",
+    disconnected: "{{client}} ei ole enää yhdistetty.",
+    failed: "Iris ei voinut katkaista yhteyttä avustajaan {{client}}. Yritä uudelleen.",
+  },
   connect: {
     title: "Yhdistä avustaja",
     loading: "Ladataan pyyntöä…",

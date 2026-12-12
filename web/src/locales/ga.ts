@@ -335,6 +335,21 @@ const translation = {
     measures: "Cad a thomhaiseann Ciúin",
     measuresBody: "Tosaíonn an clog ag an teagmhas hook is déanaí den ghníomhaire nó ag post Iris amach. Is iad na teagmhais hook a shroicheann an mol tús agus deireadh an tseisiúin, fo-ghníomhaire ag tosú, leid ó Claude, Codex, Copilot, Kimi nó Antigravity, hook Antigravity roimh ghlao samhail, stop Cursor, eagarthóireacht sula ritheann sí, agus touch nó reconcile. Ní áirítear fo-ghníomhaire ag stopadh. Ní léiríonn buillí croí agus seiceálacha watch ach láithreacht. Ní fheiceann Iris léamha, cuardaigh ná orduithe. Ní áirítear gníomhaire gníomhach gan ceachtar den dá chomhartha mar chiúin.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Cúntóirí ceangailte",
+    hint: "Cúntóirí ar thug tú cead dóibh Iris a úsáid thar do cheann.",
+    loading: "Do chúntóirí á lódáil…",
+    loadFailed: "Níorbh fhéidir le Iris do chúntóirí a lódáil.",
+    empty: "Níl aon chúntóir ceangailte.",
+    since: "Ceangailte: {{date}}",
+    permissions: "Ceadanna a thug tú dó:",
+    disconnect: "Dícheangail",
+    confirm: "An bhfuil fonn ort {{client}} a dhícheangal? Caillfidh sé rochtain ar Iris láithreach. Chun é a úsáid arís, ceangail arís é ón gcúntóir.",
+    keep: "Coinnigh ceangailte",
+    disconnected: "Níl {{client}} ceangailte a thuilleadh.",
+    failed: "Níorbh fhéidir le Iris {{client}} a dhícheangal. Bain triail eile as.",
+  },
   connect: {
     title: "Ceangail cúntóir",
     loading: "An t-iarratas á lódáil…",

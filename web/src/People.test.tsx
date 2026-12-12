@@ -849,4 +849,29 @@ describe("the alert for mail to you", () => {
     act(() => answers[1]!({ ...hub.overview, unread_to_you: 2, newest_to_you: newest }));
     expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
   });
+
+  it("announces the newest mail when its overview lands before the older one's effects ran", async () => {
+    listen();
+    open();
+    await screen.findByRole("button", { name: /Lunch/ });
+    // These answers need no task of their own, so the second can land between React's commit of the
+    // first and the effects of that commit.
+    const realFetch = globalThis.fetch;
+    const answers: ((overview: Overview) => void)[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => String(input).endsWith("/v1/ui/overview")
+      ? new Promise((resolve) => answers.push((overview) => resolve({ ok: true, json: () => Promise.resolve(overview) } as Response)))
+      : realFetch(input, init));
+    act(() => onFrame({ cursor: 2, kind: "changed" }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    const committed = new MutationObserver(() => {
+      if (screen.queryByRole("button", { name: "Fleet0" }) === null) return;
+      committed.disconnect();
+      answers[1]!({ ...hub.overview, unread_to_you: 2, newest_to_you: newest });
+    });
+    committed.observe(document.body, { childList: true, characterData: true, subtree: true });
+    answers[0]!({ ...hub.overview, agents: [], newest_to_you: { ...newest, sender_display_name: "Older" }, unread_to_you: 1 });
+    expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
+  });
 });

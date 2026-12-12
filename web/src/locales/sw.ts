@@ -335,6 +335,21 @@ const translation = {
     measures: "Kimya hupima nini",
     measuresBody: "Saa huanza kwenye tukio la hivi karibuni la hook la wakala au barua ya Iris iliyotumwa. Matukio ya hook yanayofika kwenye kitovu ni kuanza na kuisha kwa kipindi, kuanza kwa wakala mdogo, ombi kutoka Claude, Codex, Copilot, Kimi au Antigravity, hook ya Antigravity kabla ya mwito wa modeli, kusimama kwa Cursor, uhariri kabla haujatekelezwa, na touch au reconcile. Kusimama kwa wakala mdogo hakuhesabiwi. Mapigo ya moyo na ukaguzi wa watch huonyesha uwepo tu. Iris haoni usomaji, utafutaji na amri. Wakala anayefanya kazi bila ishara yoyote haihesabiwi kimya.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Wasaidizi waliounganishwa",
+    hint: "Wasaidizi ulioruhusu kutumia Iris kwa niaba yako.",
+    loading: "Inapakia wasaidizi wako…",
+    loadFailed: "Iris haikuweza kupakia wasaidizi wako.",
+    empty: "Hakuna msaidizi aliyeunganishwa.",
+    since: "Iliunganishwa: {{date}}",
+    permissions: "Ruhusa ulizoipa:",
+    disconnect: "Tenganisha",
+    confirm: "Utenganishe {{client}}? Itapoteza ufikiaji wa Iris mara moja. Ili kuitumia tena, iunganishe tena kutoka kwa msaidizi.",
+    keep: "Acha imeunganishwa",
+    disconnected: "{{client}} haijaunganishwa tena.",
+    failed: "Iris haikuweza kutenganisha {{client}}. Jaribu tena.",
+  },
   connect: {
     title: "Unganisha msaidizi",
     loading: "Inapakia ombi…",

@@ -335,6 +335,21 @@ const translation = {
     measures: "Ką matuoja tyla",
     measuresBody: "Laikrodis prasideda nuo vėliausio agento hook įvykio arba išsiųsto Iris laiško. Hook įvykiai, kurie pasiekia hub, yra seanso pradžia ir pabaiga, subagento paleidimas, raginimas iš Claude, Codex, Copilot, Kimi ar Antigravity, Antigravity hook prieš modelio iškvietą, Cursor stop, redagavimas prieš jo vykdymą ir touch arba reconcile. Subagento sustojimas neskaičiuojamas. Širdies dūžiai ir watch patikros rodo tik buvimą. Iris nemato skaitymų, paieškų ir komandų. Aktyvus agentas be nė vieno signalo neskaičiuojamas tyliu.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Prijungti asistentai",
+    hint: "Asistentai, kuriems leidote naudoti Iris jūsų vardu.",
+    loading: "Įkeliami jūsų asistentai…",
+    loadFailed: "Iris nepavyko įkelti jūsų asistentų.",
+    empty: "Nėra prijungtų asistentų.",
+    since: "Prijungta: {{date}}",
+    permissions: "Jūsų jam suteikti leidimai:",
+    disconnect: "Atjungti",
+    confirm: "Atjungti asistentą {{client}}? Jis iškart praras prieigą prie Iris. Norėdami vėl juo naudotis, prijunkite jį iš naujo iš asistento.",
+    keep: "Palikti prijungtą",
+    disconnected: "Asistentas {{client}} nebėra prijungtas.",
+    failed: "Iris nepavyko atjungti asistento {{client}}. Bandykite dar kartą.",
+  },
   connect: {
     title: "Prijungti asistentą",
     loading: "Įkeliama užklausa…",

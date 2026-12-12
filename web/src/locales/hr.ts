@@ -335,6 +335,21 @@ const translation = {
     measures: "Što tišina mjeri",
     measuresBody: "Sat počinje na posljednjem hook događaju agenta ili na odlaznoj Iris pošti. Hook događaji koji stižu do huba su početak i kraj sesije, start podagenta, upit od Claudea, Codexa, Copilota, Kimija ili Antigravityja, hook Antigravityja prije poziva modela, Cursorov stop, izmjena prije izvršenja te touch ili reconcile. Zaustavljanje podagenta se ne broji. Otkucaji srca i watch prijave pokazuju samo prisutnost. Iris ne vidi čitanja, pretrage i naredbe. Aktivni agent bez ijednog signala ne broji se tihim.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Povezani asistenti",
+    hint: "Asistenti kojima ste dopustili da koriste Iris u vaše ime.",
+    loading: "Učitavanje asistenata…",
+    loadFailed: "Iris nije mogao učitati vaše asistente.",
+    empty: "Nijedan asistent nije povezan.",
+    since: "Povezano: {{date}}",
+    permissions: "Dopuštenja koja ste mu dali:",
+    disconnect: "Prekini vezu",
+    confirm: "Prekinuti vezu s asistentom {{client}}? Odmah gubi pristup Irisu. Da biste ga ponovno koristili, povežite ga ponovno iz asistenta.",
+    keep: "Zadrži vezu",
+    disconnected: "Asistent {{client}} više nije povezan.",
+    failed: "Iris nije mogao prekinuti vezu s asistentom {{client}}. Pokušajte ponovno.",
+  },
   connect: {
     title: "Povežite asistenta",
     loading: "Učitavanje zahtjeva…",

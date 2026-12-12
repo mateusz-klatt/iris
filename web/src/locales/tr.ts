@@ -335,6 +335,21 @@ const translation = {
     measures: "Sessizliğin ölçtüğü",
     measuresBody: "Saat, aracının son kanca olayında veya gönderdiği Iris postasında başlar. Merkeze ulaşan kanca olayları oturumun başlaması ve bitmesi, bir alt aracının başlaması, Claude, Codex, Copilot, Kimi veya Antigravity'den bir istem, model çağrısından önce Antigravity'nin kancası, Cursor'un durması, çalışmadan önce bir düzenleme ve touch veya reconcile'dır. Bir alt aracının durması sayılmaz. Kalp atışları ve watch yoklamaları yalnızca varlığı gösterir. Iris okumaları, aramaları ve komutları görmez. İki sinyalden hiçbiri olmayan etkin bir aracı sessiz sayılmaz.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Bağlı asistanlar",
+    hint: "Iris’i sizin adınıza kullanmasına izin verdiğiniz asistanlar.",
+    loading: "Asistanlarınız yükleniyor…",
+    loadFailed: "Iris asistanlarınızı yükleyemedi.",
+    empty: "Bağlı asistan yok.",
+    since: "Bağlandı: {{date}}",
+    permissions: "Verdiğiniz izinler:",
+    disconnect: "Bağlantıyı kes",
+    confirm: "{{client}} bağlantısı kesilsin mi? Iris erişimini hemen kaybeder. Yeniden kullanmak için asistandan tekrar bağlayın.",
+    keep: "Bağlı kalsın",
+    disconnected: "{{client}} artık bağlı değil.",
+    failed: "Iris, {{client}} bağlantısını kesemedi. Yeniden deneyin.",
+  },
   connect: {
     title: "Bir asistan bağlayın",
     loading: "İstek yükleniyor…",

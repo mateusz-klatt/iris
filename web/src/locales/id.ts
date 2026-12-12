@@ -335,6 +335,21 @@ const translation = {
     measures: "Apa yang diukur Senyap",
     measuresBody: "Jam mulai pada peristiwa hook terbaru agen atau surat Iris yang dikirim. Peristiwa hook yang sampai ke hub adalah mulai dan akhir sesi, subagen yang mulai, prompt dari Claude, Codex, Copilot, Kimi, atau Antigravity, hook Antigravity sebelum panggilan model, stop Cursor, suntingan sebelum dijalankan, serta touch atau reconcile. Berhentinya subagen tidak dihitung. Detak jantung dan check-in watch hanya menunjukkan kehadiran. Iris tidak melihat pembacaan, pencarian, dan perintah. Agen aktif yang tidak punya salah satu sinyal itu tidak dihitung senyap.",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "Asisten yang terhubung",
+    hint: "Asisten yang Anda izinkan menggunakan Iris atas nama Anda.",
+    loading: "Memuat asisten Anda…",
+    loadFailed: "Iris tidak dapat memuat asisten Anda.",
+    empty: "Tidak ada asisten yang terhubung.",
+    since: "Terhubung: {{date}}",
+    permissions: "Izin yang Anda berikan:",
+    disconnect: "Putuskan koneksi",
+    confirm: "Putuskan koneksi ke {{client}}? Asisten ini akan langsung kehilangan akses ke Iris. Untuk menggunakannya lagi, hubungkan kembali dari asisten tersebut.",
+    keep: "Tetap terhubung",
+    disconnected: "{{client}} tidak lagi terhubung.",
+    failed: "Iris tidak dapat memutuskan koneksi ke {{client}}. Coba lagi.",
+  },
   connect: {
     title: "Hubungkan asisten",
     loading: "Memuat permintaan…",

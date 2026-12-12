@@ -335,6 +335,21 @@ const translation = {
     measures: "安静量的是什么",
     measuresBody: "计时从代理最近的钩子事件或发出的 Iris 邮件开始。到达枢纽的钩子事件包括会话开始和结束、子代理启动、来自 Claude、Codex、Copilot、Kimi 或 Antigravity 的提示、模型调用前 Antigravity 的钩子、Cursor 的停止、运行前的编辑，以及 touch 或 reconcile。子代理停止不算。心跳和 watch 签到只表示在场。Iris 看不到读取、搜索和命令。没有任何一种信号的活跃代理不算安静。",
   },
+  assistants: {
+    // Machine-translated by Claude on 2026-12-12; not yet reviewed by a native speaker.
+    title: "已连接的助手",
+    hint: "你允许以你的身份使用 Iris 的助手。",
+    loading: "正在加载你的助手…",
+    loadFailed: "Iris 无法加载你的助手。",
+    empty: "没有已连接的助手。",
+    since: "连接时间：{{date}}",
+    permissions: "你授予的权限：",
+    disconnect: "断开连接",
+    confirm: "要断开 {{client}} 的连接吗？它会立即失去对 Iris 的访问权限。若要再次使用，请从助手重新连接。",
+    keep: "保持连接",
+    disconnected: "{{client}} 已断开连接。",
+    failed: "Iris 无法断开 {{client}} 的连接。请重试。",
+  },
   connect: {
     title: "连接助手",
     loading: "正在加载请求…",

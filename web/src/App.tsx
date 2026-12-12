@@ -515,7 +515,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const toneState = useRef(emptyToneThrottle());
   const toneTimers = useRef(new Set<number>());
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
-  const [overview, setOverview] = useState<Overview | null>(null);
+  // The overview on screen and the order it was asked for in. They are one state, so an effect never
+  // pairs an overview with the order of a newer one that has landed but is not rendered yet.
+  const [shown, setShown] = useState<{ overview: Overview; order: number } | null>(null);
+  const overview = shown?.overview ?? null;
   const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
   const [toYouArrival, setToYouArrival] = useState<{ sender: string; threadId: string; repositoryId: string } | null>(null);
   // The first overview request that can show mail a mail_to_you frame announced. The count alone
@@ -731,10 +734,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   }, [clearToneTimers]);
 
   useEffect(() => {
-    if (overview === null) {
+    if (shown === null) {
       return;
     }
-    const announced = toYouFrom.current !== null && appliedOverview.current >= toYouFrom.current;
+    const { overview, order } = shown;
+    const announced = toYouFrom.current !== null && order >= toYouFrom.current;
     if (announced) {
       toYouFrom.current = null;
     }
@@ -779,7 +783,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
     }
     document.body.dataset.humanUnread = String(overview.human_unread);
-  }, [overview, scheduleTones]);
+  }, [shown, scheduleTones]);
 
   useEffect(() => {
     if (overview === null) {
@@ -1059,7 +1063,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       setView((current) => current ?? latched);
       if (order > appliedOverview.current) {
         appliedOverview.current = order;
-        setOverview(nextOverview);
+        setShown({ overview: nextOverview, order });
       }
       setDoctor(nextDoctor);
       setPhase("ready");
@@ -1082,7 +1086,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         return;
       }
       appliedOverview.current = order;
-      setOverview(nextOverview);
+      setShown({ overview: nextOverview, order });
     } catch {
       // The ping is a hint. The next changed frame still reloads the console.
     }
