@@ -358,6 +358,7 @@ const translation = {
     expired: "Ovaj je zahtjev istekao ili je već odgovoren. Počnite ponovno iz asistenta.",
     failed: "Iris nije mogao doći do huba. Pokušajte ponovno.",
     badCallback: "Vaš je odgovor zabilježen, ali hub je vratio povratnu adresu koja nije https, pa je Iris nije otvorio. Počnite ponovno iz asistenta.",
+    unusableCallback: "Ovaj preglednik ne može otvoriti tu adresu, pa ne možete odobriti. Zamolite vlasnika huba da provjeri povratnu adresu asistenta.",
     openConsole: "Otvori konzolu",
     disabled: "Konektori su isključeni na ovom hubu. Vlasnik ih može uključiti naredbom {{command}}.",
   },

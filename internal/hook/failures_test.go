@@ -319,6 +319,8 @@ func TestRecordFailureUsesRelocatedTokenFileFromClientConfig(t *testing.T) {
 		Getenv:     func(string) string { return "" },
 		after:      never,
 		logAfter:   never,
+		// The recorder must read the whole client.json; the 15 ms budget has its own test.
+		configAfter: never,
 	}).Run()
 	assertAllow(t, ClientClaude, out)
 	entries, err := ReadRecentFailures(relocated, 10)

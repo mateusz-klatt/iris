@@ -194,7 +194,20 @@ DROP INDEX connector_grant_expiry;
 PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 				t.Fatal(err)
 			}
+			// restore-check reads the copy before the upgrade, and counts as the hub will after it,
+			// though its clock is behind the proven time.
+			before, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, f.clock.Now().Add(-time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			at39, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, time.UnixMilli(want))
+			if err != nil || before != at39 {
+				t.Fatalf("schema 39 counts %d live grants on a clock set back and %d at the proven time: %v", before, at39, err)
+			}
 			f.rollBack(t, time.Minute)
+			if after, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, f.clock.Now()); err != nil || after != before {
+				t.Fatalf("restore-check counted %d live grants, and the upgraded hub has %d: %v", before, after, err)
+			}
 			var floor int64
 			if err := f.s.db.QueryRow("SELECT floor_ms FROM ConnectorRequestExpiry").Scan(&floor); err != nil || floor != want {
 				t.Fatalf("the upgrade set the floor to %d, want %d: %v", floor, want, err)

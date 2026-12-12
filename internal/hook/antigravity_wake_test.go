@@ -684,10 +684,13 @@ func TestAntigravityStopArmsAfterSlowSuccessfulSync(t *testing.T) {
 			return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
 		},
 		IrisPath: func() string { return "/usr/local/bin/iris" },
+		// The slow rename alone takes most of the hook's deadline. This test is about the lock
+		// budget, so neither deadline runs.
+		after: never, logAfter: never,
 	}).Run()
 	if out.Exit != 0 || len(out.Stderr) != 0 || !strings.Contains(string(out.Stdout), `"decision":"continue"`) ||
 		!strings.Contains(string(out.Stdout), `watch --client antigravity --wake`) {
-		t.Fatalf("Stop did not arm within its deadline: exit=%d stdout=%q stderr=%q", out.Exit, out.Stdout, out.Stderr)
+		t.Fatalf("Stop did not arm after a slow sync: exit=%d stdout=%q stderr=%q", out.Exit, out.Stdout, out.Stderr)
 	}
 	state, ok := readAntigravityProcFile(antigravityProcFile(filepath.Join(configDir, antigravityHelperDirName), pid, startMS))
 	if !ok || state.CurrentSessionID != session || state.Helper == nil || state.Helper.Status != "arm_requested" || state.Helper.SessionID != session {

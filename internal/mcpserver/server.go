@@ -327,9 +327,14 @@ func toolError(err error, succession bool) *mcp.CallToolResult {
 		// Do not mutate a shared binding error or discard a mutation's retry key.
 		typed = &hubclient.Error{Code: typed.Code, Message: lostText(succession), Details: typed.Details}
 	}
+	// The error leaves through one redaction step, the same one the CLI's diagnostics use, so
+	// a hub's or a proxy's text never shows a URL's credentials, in the text or the structured
+	// copy. An error without one keeps its bytes.
+	typed = &hubclient.Error{Code: hubclient.Sanitize(typed.Code), Message: hubclient.Sanitize(typed.Message), Details: hubclient.Redact(typed.Details)}
 	out := map[string]any{"error": typed}
 	raw, _ := json.Marshal(out)
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}
+
 }
 
 // receiptDeadline bounds the receipt a fetch posts before its tool result goes back (ADR 010).

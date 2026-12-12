@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
 func unifiedGrokVersion(line string) bool {
@@ -16,7 +17,7 @@ func unifiedGrokVersion(line string) bool {
 }
 
 func cursorReplacementDetail(binary, version string) string {
-	return "Cursor CLI replaced by Grok Build (unified): " + binary + " reports " + version
+	return "Cursor CLI replaced by Grok Build (unified): " + binary + " reports " + hubclient.Sanitize(version)
 }
 
 func cursorLiveRefusal(detail, goos string) string {

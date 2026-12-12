@@ -459,9 +459,11 @@ var ErrNoAction = errors.New("hub returned no action")
 // request URL, so callers render ErrRedirect itself via RequestError.
 var ErrRedirect = errors.New("hub answered with a redirect; Iris does not follow redirects")
 
-// stopRedirects turns a 3xx into ErrRedirect before net/http reads Location.
+// stopRedirects turns a redirect into ErrRedirect before net/http reads Location.
 // A malformed Location is quoted by the client before CheckRedirect runs, so
-// the status is the boundary, not the header text.
+// the status is the boundary, not the header text. A redirect is a status net/http
+// follows, 301, 302, 303, 307 or 308, with a Location; any other 3xx, such as
+// 304 Not Modified, is an ordinary answer and keeps its status in the diagnostic.
 type stopRedirects struct{ base http.RoundTripper }
 
 func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -469,13 +471,22 @@ func (s stopRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res.StatusCode < 300 || res.StatusCode >= 400 {
+	if !redirects(res) {
 		return res, nil
 	}
 	if res.Body != nil {
 		_ = res.Body.Close()
 	}
 	return nil, ErrRedirect
+}
+
+func redirects(res *http.Response) bool {
+	switch res.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		// net/http treats an empty Location as none and returns the answer.
+		return res.Header.Get("Location") != ""
+	}
+	return false
 }
 
 // NoRedirects returns a copy of hc, or of the default client, that refuses every

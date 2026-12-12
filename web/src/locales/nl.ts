@@ -358,6 +358,7 @@ const translation = {
     expired: "Dit verzoek is verlopen of al beantwoord. Begin opnieuw vanuit de assistent.",
     failed: "Iris kon de hub niet bereiken. Probeer het opnieuw.",
     badCallback: "Uw antwoord is vastgelegd, maar de hub gaf een terugkeeradres terug dat geen https is, dus Iris heeft het niet geopend. Begin opnieuw vanuit de assistent.",
+    unusableCallback: "Deze browser kan dat adres niet openen, dus u kunt het verzoek niet goedkeuren. Vraag de eigenaar van de hub om het terugkeeradres van de assistent te controleren.",
     openConsole: "Console openen",
     disabled: "Connectors staan uit op deze hub. De eigenaar kan ze aanzetten met {{command}}.",
   },

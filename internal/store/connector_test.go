@@ -139,12 +139,19 @@ func TestConnectorClientRegistrationValidatesAndHidesTheSecret(t *testing.T) {
 	s, _, _ := testStore(t)
 	long := "https://example.com/" + strings.Repeat("a", maxRedirectURI)
 	for _, uri := range []string{"http://example.com/cb", "https://example.com/cb#", "https://example.com/c b", "https://example.com/\x7f", "https://example.com/\xff",
-		"https://[::1/cb", "https://user@example.com/cb", "https:///cb", "https://:443/cb", long, "HTTPS://example.com/cb"} {
+		"https://[::1/cb", "https://user@example.com/cb", "https:///cb", "https://:443/cb", long, "HTTPS://example.com/cb",
+		// Go parses these and browsers do not.
+		"https://\u0441laude.ai:65536/cb", "https://example.com:99999999999999999999/cb", "https://[fe80::1%25en0]/cb", "https://[::1::]/cb",
+		"https://[127.0.0.1]:8443/cb", "https://127.1:8443/cb",
+		// Browsers parse these and refuse to open them.
+		"https://example.com:6000/cb", "https://example.com:06000/cb", "https://example.com:0/cb", "https://example.com:10080/cb",
+		"https://a<b.example/cb", "https://1.2.3.256/cb", "https://example.1/cb", "https://example.0x1f/cb", "https://12345678901/cb"} {
 		if validRedirectURI(uri) {
 			t.Fatalf("accepted redirect URI %q", uri)
 		}
 	}
-	for _, uri := range []string{"https://example.com", "https://example.com:8443/cb?x=1", "https://[::1]/cb"} {
+	for _, uri := range []string{"https://example.com", "https://example.com:8443/cb?x=1", "https://[::1]/cb", "https://[::ffff:192.0.2.1]/cb",
+		"https://example.com:6001/cb", "https://example.com:65535/cb", "https://example.com:/cb", "https://192.0.2.1/cb", "https://192.0.2.1./cb", "https://1.example/cb", "https://b\u00fccher.example/cb"} {
 		if !validRedirectURI(uri) {
 			t.Fatalf("refused redirect URI %q", uri)
 		}
@@ -1899,6 +1906,37 @@ PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
 		if err != nil || count != want {
 			t.Errorf("after %v the schema 39 snapshot has %d live grants, want %d: %v", elapsed, count, want, err)
 		}
+	}
+}
+
+// A clock set back does not make an access token live again in the count: another grant's later
+// token proves that its time has passed, and migration 040 starts the hub's clock there.
+func TestCountCopiedConnectorGrantsFromSchema39OnAClockSetBack(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.tokens(t, "iris.read", 1)
+	issued := f.clock.Now()
+	f.clock.advance(ConnectorAccessLifetime + time.Minute)
+	f.legacyTwin(t, "iris.read", 2)
+	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
+DROP INDEX connector_refresh_grant_spent;
+DROP INDEX connector_grant_expiry;
+PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := CountCopiedConnectorGrants(t.Context(), f.s.readDB, issued); err != nil || count != 1 {
+		t.Fatalf("on the clock set back the snapshot has %d live grants, want only the later one: %v", count, err)
+	}
+}
+
+// A hub that registered a callback no browser can open, before registration refused it, does not
+// ask a person to approve it.
+func TestConnectorRefusesAStoredRedirectNoBrowserCanOpen(t *testing.T) {
+	f := newConnectorFixture(t)
+	for _, unusable := range []string{"https://example.com:65536/cb", "https://example.com:6000/cb", "https://[127.0.0.1]:8443/cb", "https://127.1:8443/cb"} {
+		if _, err := f.s.db.Exec("UPDATE ConnectorClient SET redirect_uris=json_array(?)", unusable); err != nil {
+			t.Fatal(err)
+		}
+		consoleError(t, f.s.CheckConnectorRedirect(t.Context(), f.auth.ID, unusable), "invalid_redirect_uri")
 	}
 }
 

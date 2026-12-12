@@ -133,7 +133,10 @@ func runIntegrate(args []string) int {
 	return code
 }
 
-const integrateConfigBudget = 15 * time.Millisecond
+// integrateConfigBudget bounds the client.json read. A person waits for this command, so unlike
+// the hook recorder it gives a busy disk time to answer: giving up creates only the default
+// directory, and later hook failures beside a relocated token would go unlogged.
+const integrateConfigBudget = 2 * time.Second
 
 // ensureIntegrateConfigDir creates the resolved Iris token directory with 0700 in the
 // foreground so early hook failures are recorded after standalone `iris integrate`,

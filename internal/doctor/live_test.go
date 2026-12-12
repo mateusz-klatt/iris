@@ -1154,3 +1154,10 @@ func TestClipKeepsTheStartOfLongOutput(t *testing.T) {
 		t.Fatal(len(got))
 	}
 }
+
+// A client's own output enters every diagnostic redacted.
+func TestClipRedactsClientOutput(t *testing.T) {
+	if got := clip([]byte("  failed at https://user:s3cret@hub.example/ \n")); got != "failed at https://hub.example/" {
+		t.Fatal(got)
+	}
+}

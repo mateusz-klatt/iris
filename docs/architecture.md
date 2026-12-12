@@ -46,10 +46,12 @@ before sending a request.
 
 What Iris controls is how it renders a hub request's outcome, and there it repeats nothing
 the server sent outside a JSON body. Every hub request, including `iris status`, healthcheck,
-doctor, restore-check and the watch and wake stream handshakes, refuses a 3xx response in the
+doctor, restore-check and the watch and wake stream handshakes, refuses a redirect (a 301,
+302, 303, 307 or 308 with a non-empty `Location`, the answers net/http would follow) in the
 transport, before the client interprets `Location` as a URL, and reports a fixed redirect
-error. An error status is shown as its number and Go's own phrase for it, never the received
-reason phrase. A request with no usable answer (a failed or timed-out connection, a status,
+error. Any other 3xx is an ordinary answer, and Go neither follows nor quotes its `Location`. An error status whose body is not Iris's JSON error envelope is shown as its number
+and Go's own phrase for it, never the received reason phrase. An envelope's code and message
+are shown instead, and an MCP tool error adds its details, all redacted as below. A request with no usable answer (a failed or timed-out connection, a status,
 header or trailer line that is not valid HTTP, or a body that cannot be read) is reported as
 fixed text, because the HTTP client's own error quotes the request URL and the malformed
 line, and a `Location` in that line can carry credentials. net/http also logs, quoted, bytes a peer sends when no request
@@ -59,9 +61,16 @@ that log line with fixed text. The filter matches Go's wording of the message, s
 release that rewords it would pass it through.
 
 The guarantee does not cover free-form text inside a response body: a hub error message, or
-a status field that healthcheck prints. Some client diagnostics pass that text through a
-best-effort filter for URLs with credentials; MCP tool results do not. Closing that gap is
-tracked in #616. Iris does not control records kept by a proxy, the hub, or the operating
+a status field that healthcheck prints. That text leaves the client through one redaction step:
+the CLI's error line, status in text and JSON, healthcheck, doctor including a live run's
+client output, setup, the hook's unknown-tool line and MCP tool errors. It hides an
+opaque URL that carries `@` (`https:user:pass@host`) wherever it starts in a token, from its
+scheme to the token's end. That pass does not parse, so text such as `key:value@thing` is
+hidden too. It then removes the userinfo of every authority after `//`, wherever the URL starts
+in the text. That pass does not parse either: any `//` counts, so a path with `//` in it may
+lose a part that only looks like userinfo. Structured values, such as a hub's error details or a
+status document, are redacted string by string. Credentials in any other form are not
+recognised. Iris does not control records kept by a proxy, the hub, or the operating
 system, or what Go itself writes outside these paths.
 
 On Windows, `iris service status` probes the saved listen address for readiness only when it
@@ -146,15 +155,16 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    the process directory never selects a repository or takes claims. The hook follows this same
    path in a checkout when `IRIS_EPHEMERAL=1` is set (D14). A hub without that route gets nothing,
    as before. `iris doctor`'s canary, which runs in an empty directory, reaches no hub.
-6. Every fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
-   content, and `iris doctor` reports it. Recording runs under a 50 ms post-deadline budget (with
+6. A fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
+   content, and `iris doctor` reports it. Recording is best effort: it runs under a 50 ms post-deadline budget (with
    any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
    up to 50 ms after the 1.5 s deadline. The recorder writes only beside an existing configuration
    directory and never creates it; `iris integrate`, `iris setup`, `iris serve` and token placement
-   create that directory in the foreground, so a hook failure goes unlogged only if the
-   configuration directory does not exist (for example, if it was removed or hooks were configured
+   create that directory in the foreground, so a hook failure goes unlogged when that
+   directory does not exist (for example, if it was removed or hooks were configured
    without running `iris integrate`). When `IRIS_TOKEN_FILE` is unset and `client.json` is
-   unreadable or stalls past the 15 ms lookup budget, `iris integrate` creates only the default
+   unreadable or stalls past the lookup budget (2 s for `iris integrate`, which a person waits
+   for, and 15 ms for the recorder), `iris integrate` creates only the default
    fallback directory (leaving any relocated directory named inside `client.json` uncreated), and
    the hook recorder likewise falls back to `hook-failures.log` beside the default token path
    rather than a relocated `token_file` inside `client.json`. When `client.json` relocates
@@ -2151,6 +2161,8 @@ On `modernc.org/sqlite`, with real concurrency:
 - In member thread searches, ordering, snippets and cursors are based on visible messages in
   chronological order. Changes in unreadable mail cannot affect a returned cursor through
   the FTS index's corpus-wide BM25 scores.
+- `GET /v1/status` gives counts and the database size to the owner only. A host token gets the
+  version, stream id and boot epoch, not a figure that another account's send changes.
 - Deliveries survive a crash and deduplicate by id. A stale ack fails, and a repeated ack is harmless.
   An ack from before a restart cannot settle a fetch after it.
 - A restart wakes no one for mail a live session already fetched. Mail whose fetching Execution is

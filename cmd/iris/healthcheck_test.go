@@ -126,6 +126,13 @@ func TestHealthcheckFailures(t *testing.T) {
 			wantErr: `status="starting"`,
 		},
 		{
+			name: "status with credentials",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"status":"down: https://user:s3cret@db.example/"}`))
+			},
+			wantErr: `status="down: https://db.example/"`,
+		},
+		{
 			name: "missing status field",
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"stream":"s1"}`))

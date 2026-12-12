@@ -738,6 +738,9 @@ func TestUpdateConfigPreservesDisableOverStaleTrue(t *testing.T) {
 // resolved here as if client.json were absent, so a FIFO or stalled reader is met only by the
 // bounded reload under test.
 func reloadSuccession(e EnvConfig) bool {
-	resolved := e.load(func(string) ([]byte, bool, error) { return nil, false, os.ErrNotExist })
+	absent := e
+	absent.ReadFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	resolved := absent.Load()
+	resolved.configReadFile = e.ReadFile
 	return resolved.SuccessionEnabledContext(context.Background())
 }

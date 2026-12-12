@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
@@ -530,6 +531,7 @@ func TestAgentAliasExternalSymlinkToGrokDownloads(t *testing.T) {
 
 func TestAgentSleepHelper(t *testing.T) {
 	if os.Getenv("IRIS_PROC_AGENT_SLEEP") == "1" {
+		_, _ = os.Stdout.WriteString("ready\n")
 		time.Sleep(time.Minute)
 	}
 }
@@ -549,6 +551,10 @@ func TestAgentExeResolvesOnceAcrossHookSteps(t *testing.T) {
 	}
 	cmd := exec.Command(agentBin, "-test.run=^TestAgentSleepHelper$")
 	cmd.Env = append(os.Environ(), "IRIS_PROC_AGENT_SLEEP=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -556,6 +562,10 @@ func TestAgentExeResolvesOnceAcrossHookSteps(t *testing.T) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
+	// The child says when its own code runs, so the one lookup below cannot read it earlier.
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("agent child said %q, %v", line, err)
+	}
 	var calls int
 	orig := evalSymlinks
 	t.Cleanup(func() { evalSymlinks = orig })

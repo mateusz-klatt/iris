@@ -145,7 +145,8 @@ func TestAnonymousFloodCannotLockOutValidTokens(t *testing.T) {
 		if want == 429 && (w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), "rate_limited")) {
 			t.Fatal("missing quota response", w.Header(), w.Body.String())
 		}
-		if (i == 4 || i == 5) && !strings.Contains(w.Body.String(), "counts") {
+		// Only an authenticated status names the hub's stream.
+		if (i == 4 || i == 5) && !strings.Contains(w.Body.String(), `"stream"`) {
 			t.Fatal("valid token lost authentication", w.Body.String())
 		}
 	}

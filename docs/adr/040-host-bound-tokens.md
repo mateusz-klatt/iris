@@ -141,10 +141,14 @@ uses a trusted internal entry point unavailable to any bearer.
 | Bearer | `GET /v1/status` | `GET /v1/agents`, `GET /v1/claims` and other machine coordination | Owner API |
 |---|---|---|---|
 | None, invalid or revoked | Availability only | Refused | Refused |
-| Bound host | Authenticated status | Allowed with the host and object checks below | Refused |
-| Legacy named, in compatibility mode | Authenticated status | Fleet access under the compatibility rules | Refused |
+| Bound host | Authenticated status without counts or database size | Allowed with the host and object checks below | Refused |
+| Legacy named, in compatibility mode | Authenticated status without counts or database size | Fleet access under the compatibility rules | Refused |
 | Owner, in compatibility mode | Authenticated status | Fleet access under the compatibility rules | Allowed |
 | Owner, in enforced mode | Authenticated status | `401 unauthorized` with `host_binding_required` | Allowed |
+
+Only the owner's status carries the message and other counts and the database size. On a quiet
+hub they would show any token another account's send (issue #665). A named token still learns
+the version, stream id and boot epoch, which tell it which hub and which start it reaches.
 
 Named console sessions use the console authorization matrix for browser
 operations. The machine doctor upload is a distinct bearer route. Owner access

@@ -358,6 +358,7 @@ const translation = {
     expired: "Ombi hili limeisha muda au tayari limejibiwa. Anza tena kutoka kwa msaidizi.",
     failed: "Iris haikuweza kufikia kitovu. Jaribu tena.",
     badCallback: "Jibu lako limerekodiwa, lakini kitovu kilirudisha anwani ya kurudi ambayo si https, kwa hiyo Iris haikuifungua. Anza tena kutoka kwa msaidizi.",
+    unusableCallback: "Kivinjari hiki hakiwezi kufungua anwani hiyo, kwa hiyo huwezi kuidhinisha. Mwombe mmiliki wa kitovu akague anwani ya kurudi ya msaidizi.",
     openConsole: "Fungua dashibodi",
     disabled: "Viunganishi vimezimwa kwenye kitovu hiki. Mmiliki anaweza kuviwasha kwa {{command}}.",
   },

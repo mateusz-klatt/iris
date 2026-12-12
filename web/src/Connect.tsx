@@ -25,12 +25,12 @@ function failure(error: unknown): Loaded {
   return error instanceof ApiError && error.status === 404 ? { kind: "expired" } : { kind: "failed" };
 }
 
-/** The host a decision returns to, in its ASCII form, or the whole address if the browser cannot read it. */
-function callbackHost(redirectURI: string): string {
+/** The host a decision returns to, in its ASCII form, or null if the browser cannot read the address. */
+function callbackHost(redirectURI: string): string | null {
   try {
     return new URL(redirectURI).host;
   } catch {
-    return redirectURI;
+    return null;
   }
 }
 
@@ -131,6 +131,7 @@ export default function Connect({ request, session, onDone }: { request: string;
   const unticked = (scopes: string[]) => (scopes.includes("iris.send") && !allowSend) || (scopes.includes("iris.people") && !(allowSend && allowPeople));
 
   const { display_name: displayName, username } = session.account;
+  const host = loaded.kind === "ready" ? callbackHost(loaded.consent.redirect_uri) : null;
   // The display name is isolated on its own too, so a direction control in it cannot move the username.
   const account = displayName ? <><bdi>{displayName}</bdi> ({username})</> : username;
   return <main className="content">
@@ -146,7 +147,9 @@ export default function Connect({ request, session, onDone }: { request: string;
       </> : null}
       {loaded.kind === "ready" ? <>
         <p className="iris-connect-who"><Isolated values={{ client: loaded.consent.client_name, account }} text={(slots) => t("connect.request", slots)} /></p>
-        <p className="iris-connect-who">{t("connect.callback", { host: callbackHost(loaded.consent.redirect_uri) })}</p>
+        <p className="iris-connect-who">{t("connect.callback", { host: host ?? loaded.consent.redirect_uri })}</p>
+        {/* Approving would use up the request, and the browser could not take the answer back. */}
+        {host === null ? <p id="iris-connect-unusable" role="alert">{t("connect.unusableCallback")}</p> : null}
         <h2>{t("connect.scopesTitle")}</h2>
         <ul>{loaded.consent.scopes.filter((scope) => scope !== "iris.send" && scope !== "iris.people").map((scope) => <li key={scope}>{scope in scopeKeys ? t(scopeKeys[scope]!) : scope}</li>)}</ul>
         {loaded.consent.scopes.includes("offline_access") ? null : <p>{t("connect.shortLived")}</p>}
@@ -174,7 +177,7 @@ export default function Connect({ request, session, onDone }: { request: string;
         {/* Always present, so that a screen reader hears its text come back when a box is unticked. */}
         <p id="iris-connect-unticked" role="status">{unticked(loaded.consent.scopes) ? t("connect.unticked") : ""}</p>
         <div className="iris-connect-actions">
-          <button type="button" className="primary-button" aria-describedby={unticked(loaded.consent.scopes) ? "iris-connect-unticked" : undefined} disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
+          <button type="button" className="primary-button" aria-describedby={host === null ? "iris-connect-unusable" : unticked(loaded.consent.scopes) ? "iris-connect-unticked" : undefined} disabled={deciding || host === null} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
           <button type="button" disabled={deciding} onClick={() => void decide(false, loaded.consent.redirect_uri)}>{t("connect.deny")}</button>
         </div>
       </> : null}

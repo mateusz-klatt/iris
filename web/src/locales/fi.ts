@@ -358,6 +358,7 @@ const translation = {
     expired: "Tämä pyyntö on vanhentunut tai siihen on jo vastattu. Aloita alusta avustajassa.",
     failed: "Iris ei tavoittanut hubia. Yritä uudelleen.",
     badCallback: "Vastauksesi tallennettiin, mutta hubi palautti paluuosoitteen, joka ei ole https, joten Iris ei avannut sitä. Aloita alusta avustajassa.",
+    unusableCallback: "Tämä selain ei voi avata kyseistä osoitetta, joten et voi hyväksyä pyyntöä. Pyydä hubin omistajaa tarkistamaan avustajan paluuosoite.",
     openConsole: "Avaa konsoli",
     disabled: "Liittimet ovat pois päältä tässä hubissa. Omistaja voi ottaa ne käyttöön komennolla {{command}}.",
   },

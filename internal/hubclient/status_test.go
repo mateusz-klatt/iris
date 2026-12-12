@@ -2,9 +2,11 @@ package hubclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,39 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 	if dialed.Error == nil || dialed.Error.Code != "unreachable" || dialed.Error.Message != "hub unreachable, or its answer was not valid HTTP" {
 		t.Fatalf("%+v", dialed.Error)
 	}
+	// A URL behind a field prefix, or with an apostrophe in its userinfo, which Go accepts,
+	// loses its userinfo as well. Text without a URL authority is kept as it is.
+	for in, want := range map[string]string{
+		"upstream=https://user:s3cret@proxy.example/x refused": "upstream=https://proxy.example/x refused",
+		"see 'https://us'er:s3cret@hub.example:8443/'":         "see 'https://hub.example:8443/'",
+		`proxy="http://user:p@ss@hub.example"`:                 `proxy="http://hub.example"`,
+		"at https://hub.example/a@b and mail me@example.com":   "at https://hub.example/a@b and mail me@example.com",
+		"ends with ://user:s3cret@host":                        "ends with ://host",
+		"relative //user:s3cret@hub.example/path":              "relative //hub.example/path",
+		"https:u:s3cret=x@hub.example":                         unparsedHubURL,
+		"a=b=https:u:s3cret@hub.example":                       "a=b=" + unparsedHubURL,
+		"outer=upstream=https:u:s3cret@hub.example=1":          "outer=upstream=" + unparsedHubURL,
+		"https://[fd00::1]:8443/a@b":                           "https://[fd00::1]:8443/a@b",
+		"prefix/https:u:s3cret@host":                           "prefix/" + unparsedHubURL,
+		"...https:u:s3cret@host":                               "..." + unparsedHubURL,
+		"//hub.example,https:u:s3cret/a@b":                     "//hub.example," + unparsedHubURL,
+		"8443https:u:s3cret@host":                              "8443" + unparsedHubURL,
+		"upstream=https:user:s3'cret@host":                     "upstream=" + unparsedHubURL,
+		"see 'https:user:s3cret@host'.":                        "see '" + unparsedHubURL + "'.",
+		"https:user:s3//cret@host":                             unparsedHubURL,
+		"https://us!er:s3cret@hub.example:8443/":               "https://hub.example:8443/",
+		"//u:s3cret@hub.example/,https:u:s3//cret@host":        "//hub.example/," + unparsedHubURL,
+		"//@":                                    "//",
+		"https://hub.example:8443/a@b":           "https://hub.example:8443/a@b",
+		"see user@host:22":                       "see user@host:22",
+		"plain token with a colon: at@home":      "plain token with a colon: at@home",
+		"a=https:u:s3cret@hub.example=b":         "a=" + unparsedHubURL,
+		"upstream=https:user:s3cret@hub.example": "upstream=" + unparsedHubURL,
+	} {
+		if got := Sanitize(in); got != want {
+			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
+		}
+	}
 	if Sanitize(".") != "." {
 		t.Fatal(Sanitize("."))
 	}
@@ -167,5 +202,68 @@ func TestStatusGivesUpOnASilentHub(t *testing.T) {
 	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
 	if got.Error == nil || got.Error.Code != "unreachable" || got.Error.Message != "hub request timed out" {
 		t.Fatalf("%+v", got.Error)
+	}
+}
+
+// A status document is redacted value by value, map keys and lists included, before it is
+// printed as text or JSON. Other values keep their type.
+func TestStatusRedactsTheHubsDocument(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"stream":"s","proxy":"via https://user:s3cret@proxy.example/","peers":["https://user:s3cret@a.example/",2],"https://user:s3cret@k.example/":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	got := Status(context.Background(), statusConfig{url: srv.URL, token: "t"})
+	raw, _ := json.Marshal(got)
+	if got.Error != nil || secretFragment(string(raw)) || got.Status["proxy"] != "via https://proxy.example/" ||
+		got.Status["peers"].([]any)[0] != "https://a.example/" || got.Status["peers"].([]any)[1] != float64(2) || got.Status["https://k.example/"] != true {
+		t.Fatal(string(raw))
+	}
+}
+
+// Keys of a decoded map that redact alike are both kept, and many of them are numbered in one
+// pass each, not by growing suffixes.
+func TestRedactKeepsKeysThatRedactAlike(t *testing.T) {
+	many := map[string]any{"//k": 0}
+	for i := range 2000 {
+		many["//u"+strconv.Itoa(i)+":s3cret@k"] = i
+	}
+	numbered := Redact(many).(map[string]any)
+	if len(numbered) != len(many) || numbered["//k"] != 0 || numbered["//k (redacted 2000)"] == nil {
+		t.Fatalf("%d keys", len(numbered))
+	}
+}
+
+// Raw JSON, as a hub's error details arrive, is redacted string by string in place: an escape
+// cannot hide userinfo, a duplicate key cannot hide a value, and every other byte is kept.
+func TestRedactChangesOnlyTheStringsOfRawJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"via":"https://us\u0026er:s3cret@h.example/","n":9007199254740993}`: `{"via":"https://h.example/","n":9007199254740993}`,
+		`{"via":"https://u:s3cret@h/","via":"ok"}`:                            `{"via":"https://h/","via":"ok"}`,
+		`{"//u:s3cret@k":["\"//u:s3cret@q\"",1]}`:                             `{"//k":["\"//q\"",1]}`,
+		`{"b":"\u00e9\\","a":1.50,"a":null}`:                                  `{"b":"\u00e9\\","a":1.50,"a":null}`,
+	} {
+		if got, ok := Redact(json.RawMessage(in)).(json.RawMessage); !ok || string(got) != want {
+			t.Errorf("%s gave %s, want %s", in, got, want)
+		}
+	}
+	// The scanner accepts invalid UTF-8 and a lone surrogate, but strict clients reject both.
+	for _, in := range []string{"{\"a\":\"x\xff\"}", `{"a":"x\ud800"}`} {
+		if got, _ := json.Marshal(Redact(json.RawMessage(in))); string(got) != "{\"a\":\"x\ufffd\"}" {
+			t.Errorf("%q gave %q", in, got)
+		}
+	}
+	// What is not JSON still marshals: absent or empty details as null, other text as a string.
+	for in, want := range map[string]string{
+		"":                             `null`,
+		"not json":                     `"not json"`,
+		`["https://u:s3cret@h/"`:       `"[\"https://h/\""`,
+		`{"via":"ok"} //u:s3cret@host`: `"{\"via\":\"ok\"} //host"`,
+	} {
+		if got, err := json.Marshal(Redact(json.RawMessage(in))); err != nil || string(got) != want {
+			t.Errorf("%q gave %s, want %s: %v", in, got, want, err)
+		}
+	}
+	if got, err := json.Marshal(Redact(json.RawMessage(nil))); err != nil || string(got) != "null" {
+		t.Errorf("nil details gave %s: %v", got, err)
 	}
 }

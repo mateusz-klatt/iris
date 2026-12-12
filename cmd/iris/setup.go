@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +26,7 @@ type setupEnv struct {
 	out            io.Writer
 	errw           io.Writer
 	getenv         func(string) string
+	hostname       func() (string, error) // nil asks the OS
 	layout         integrate.Layout
 	detect         func(func(string) (string, error)) []string
 	plugins        integrate.Plugins
@@ -118,7 +118,7 @@ func setup(args []string, env setupEnv) int {
 			name = strings.TrimSpace(name)
 			c, ok := integrate.ByName(name)
 			if !ok {
-				_, _ = fmt.Fprintf(env.errw, "unknown client %q\n", name)
+				_, _ = fmt.Fprintf(env.errw, "unknown client %q\n", hubclient.Sanitize(name))
 				return 2
 			}
 			selected[c.Name()] = true
@@ -171,16 +171,16 @@ func setup(args []string, env setupEnv) int {
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
-	// ConfigErr passed above, so this reports only a host_id already in client.json.
-	previewedHostID, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
-	planHostID := func() {
-		printHostIDPlan(env.out, previewedHostID, *hostIDFlag)
+	if hostIDGiven {
+		// ConfigErr passed above, so the first call reports only a host_id already in client.json.
+		// The second is the ID clients use now. When the OS cannot name the host, it is empty and
+		// the plan treats the new ID as a change.
+		configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
+		current, _ := resolved.EffectiveHost(env.hostname)
+		printHostIDPlan(env.out, configured, current, *hostIDFlag)
 		if local && sameFile(localService.settings.TokenFile, tokenFile) {
 			printSharedOwnerToken(env.out, tokenFile)
 		}
-	}
-	if hostIDGiven {
-		planHostID()
 	}
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", hubclient.RedactURL(override), hubclient.RedactURL(hubURL))
@@ -196,70 +196,44 @@ func setup(args []string, env setupEnv) int {
 			unlockService()
 		}
 	}()
-	confirmed := false
-	for {
-		if !*yes && !confirmed && !confirmSetup(env.out, reader) {
-			return 0
-		}
-		confirmed = true
+	if !*yes && !confirmSetup(env.out, reader) {
+		return 0
+	}
+	if local {
 		var err error
-		if local {
-			unlockService, err = lockServiceSettings()
-			if err != nil {
-				_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
-				return 1
-			}
-			current, err := setupServiceSettings(listen, tokenFile, "")
-			if err != nil {
-				_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
-				return 1
-			}
-			if current != localService {
-				localService = current
-				serviceCommand = serveCommand(current.settings, layout.OS())
-				_, _ = fmt.Fprintf(env.out, "Service settings changed. Proposed service: %s\n", serviceCommand)
-				if !*yes {
-					_, _ = fmt.Fprintln(env.out, "Run iris setup again to review the current settings.")
-					return 1
-				}
-			}
-		}
-		if !*yes {
-			preview := hubclient.ConfigPreview{Env: env.config(), TokenFile: tokenFile}
-			if hostIDGiven {
-				preview.HostID = &previewedHostID
-			}
-			if strings.TrimSpace(hubFlag) == "" {
-				preview.InheritedHub = hubURL
-			}
-			err = hubclient.UpdateConfigIfPreviewed(configFile, update, preview)
-		} else {
-			err = hubclient.UpdateConfig(configFile, update)
-		}
-		if err == nil {
-			break
-		}
-		if errors.Is(err, hubclient.ErrConnectionChanged) {
-			_, _ = fmt.Fprintln(env.out, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
+		unlockService, err = lockServiceSettings()
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
 			return 1
 		}
-		var changed *hubclient.HostIDChangedError
-		if !errors.As(err, &changed) {
-			_, _ = fmt.Fprintln(env.errw, err)
+		current, err := setupServiceSettings(listen, tokenFile, "")
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
 			return 1
 		}
-		if unlockService != nil {
-			unlockService()
-			unlockService = nil
+		if current != localService {
+			localService = current
+			serviceCommand = serveCommand(current.settings, layout.OS())
+			_, _ = fmt.Fprintf(env.out, "Service settings changed. Proposed service: %s\n", serviceCommand)
+			if !*yes {
+				_, _ = fmt.Fprintln(env.out, "Run iris setup again to review the current settings.")
+				return 1
+			}
 		}
-		previewedHostID = changed.Current
-		if changed.Current == *hostIDFlag {
-			// A concurrent writer saved the ID that was already approved: nothing new to confirm.
-			continue
-		}
-		confirmed = false
-		_, _ = fmt.Fprintln(env.out, changed)
-		planHostID()
+	}
+	var saveErr error
+	if *yes {
+		saveErr = hubclient.UpdateConfig(configFile, update)
+	} else {
+		saveErr = hubclient.UpdateConfigIfPreviewed(configFile, update, resolved.Preview())
+	}
+	if errors.Is(saveErr, hubclient.ErrPreviewChanged) {
+		_, _ = fmt.Fprintln(env.out, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
+		return 1
+	}
+	if saveErr != nil {
+		_, _ = fmt.Fprintln(env.errw, saveErr)
+		return 1
 	}
 	code := 0
 	var serviceErr error
@@ -340,8 +314,10 @@ func confirmSetup(out io.Writer, reader *bufio.Reader) bool {
 
 // printHostIDPlan shows the token command that binds the ID on the hub. That command runs in the
 // hub's shell, which setup cannot know, so it is printed ready to run only for an ID that no
-// shell needs to quote. Any other ID is printed on its own line for the owner to quote.
-func printHostIDPlan(out io.Writer, configured, proposed string) {
+// shell needs to quote. Any other ID is printed on its own line for the owner to quote. configured is
+// the saved host_id, if any, and current is the ID clients use now: without a saved one, the OS
+// hostname. Saving the current ID changes no identity, so the cutover advice is left out.
+func printHostIDPlan(out io.Writer, configured, current, proposed string) {
 	if unquotedHostID.MatchString(proposed) {
 		_, _ = fmt.Fprintf(out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", proposed, proposed)
 	} else {
@@ -350,9 +326,9 @@ func printHostIDPlan(out io.Writer, configured, proposed string) {
 	if configured != "" && configured != proposed {
 		_, _ = fmt.Fprintf(out, "This replaces host_id %s.\n", configured)
 	}
-	if configured != proposed {
+	if current != proposed {
 		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
-		_, _ = fmt.Fprintln(out, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks. One that saved none registers under the new ID as a new session.")
+		_, _ = fmt.Fprintln(out, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session.")
 	}
 }
 
@@ -367,9 +343,12 @@ func printSharedOwnerToken(out io.Writer, path string) {
 		"and check owner access through it (ADR 040).\n", path)
 }
 
-// sameFile reports whether two paths name one file, by path or, when both exist, by identity.
+// sameFile reports whether two paths name one file, by absolute path or, when both exist, by
+// identity. The service plan is absolute, while the client's path can be relative.
 func sameFile(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
+	absA, errA := absPath(a)
+	absB, errB := absPath(b)
+	if errA == nil && errB == nil && absA == absB {
 		return true
 	}
 	ai, errA := os.Stat(a)

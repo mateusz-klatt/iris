@@ -358,6 +358,7 @@ const translation = {
     expired: "Tá an t-iarratas seo imithe in éag nó freagraíodh cheana é. Tosaigh arís ón gcúntóir.",
     failed: "Níorbh fhéidir le Iris an mol a bhaint amach. Bain triail eile as.",
     badCallback: "Taifeadadh do fhreagra, ach thug an mol seoladh fillte nach https é, mar sin níor oscail Iris é. Tosaigh arís ón gcúntóir.",
+    unusableCallback: "Ní féidir leis an mbrabhsálaí seo an seoladh sin a oscailt, mar sin ní féidir leat é a cheadú. Iarr ar úinéir an mhoil seoladh fillte an chúntóra a sheiceáil.",
     openConsole: "Oscail an consól",
     disabled: "Tá nascóirí múchta ar an mol seo. Is féidir lena úinéir iad a chasadh air le {{command}}.",
   },

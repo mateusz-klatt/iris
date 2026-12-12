@@ -681,7 +681,8 @@ monitor does not, so this is the last hook, not the last sign of life. A client 
 reached the hub is absent. `iris doctor` puts it in each row's `last_hook_at`.
 
 `GET /v1/status` returns only `{"status":"ok"}` without a valid bearer token. With a valid
-bearer token it returns version, stream id, boot epoch and counts.
+bearer token it returns version, stream id and boot epoch. With the owner's token it also
+returns counts and `database_bytes`, which another account's mail changes (issue #665).
 The version includes the build label, full commit and dirty state, exactly as `iris version`
 on the hub. Missing build metadata is reported as unknown.
 
@@ -810,8 +811,12 @@ over those environment variables and `client.json` (`Source` is `flag (--hub-url
 with credentials is refused before it is stored or requested. Iris never prints the
 configured hub URL's credentials. The refusal names the problem and at most the host.
 Iris does not follow a redirect, and never quotes a redirect target. Error text supplied by
-a hub or a proxy is passed through a best-effort filter for URLs with credentials. That
-filter is not a guarantee, and MCP tool errors are not filtered. What these clients cannot
+a hub or a proxy, in the CLI's error line, status, healthcheck, doctor and MCP tool errors
+alike, loses the userinfo of every authority after `//`, and an opaque URL that carries `@`
+(`https:user:pass@host`) is hidden wherever it starts in a token. Credentials in
+any other form are not recognised. Only a 301, 302, 303, 307 or
+308 with a non-empty `Location` counts as a redirect; any other 3xx is an ordinary answer,
+reported like any other. What these clients cannot
 do: they do not control what a proxy logs.
 Use them when
 a client launches stdio MCP servers under a scrubbed environment (such as unified Grok 2.0.13) and
@@ -871,7 +876,9 @@ and saved current recipients, without resolving addresses again. Deleted results
 retain tombstones for 24 hours, and retired repository IDs cannot start sends.
 New sends are limited to 120 a minute per account, with a separate limit of 120
 cross-repository recipients a minute per account. These in-memory quotas reset
-on restart; exact retries do not consume either quota.
+on restart; exact retries do not consume either quota, and a send that one of these
+limits refuses consumes neither. Retry keys starting with `connector:` belong to connector
+sends and are `bad_request` here.
 
 Message, body, history, send and receipt projections include immutable
 `sender_account_id`, `sender_username` and `sender_display_name` when attributed.
@@ -1276,8 +1283,8 @@ A reply that brings an agent or the shared `human` address into mail that went o
 a new thread: its `thread_id` is its own `message_id` and it has no `reply_to`. This holds on both send
 routes and for a connector's `send`. Otherwise an agent would learn the ID of mail it cannot see.
 Agents are never shown who is named, nor the text or ID of mail sent only to people, and an account ID
-in an agent's `to` is refused. That such mail exists may still be inferred, from timing or from counts
-for the whole hub ([#665](https://github.com/mateusz-klatt/iris/issues/665)).
+in an agent's `to` is refused. That such mail exists may still be inferred from timing
+([#676](https://github.com/mateusz-klatt/iris/issues/676)).
 
 Two fields describe the people on a message. They appear on each message of a thread, on search hits,
 on `recent_mail` rows, and on the receipts and send results of a message:
@@ -1519,8 +1526,9 @@ read timeout, a 5-second header timeout and a 60-second idle timeout; upgraded s
 are independent of these deadlines.
 
 `GET /v1/status` without a valid bearer token returns only `{"status":"ok"}`. With a
-valid bearer token it returns the full status document described above. A UI cookie
-does not grant access to detailed status. Authentication failures are logged without
+valid bearer token it returns the status document described above: version, stream id and
+boot epoch for any token, and counts and `database_bytes` for the owner's token only. A UI
+cookie does not grant access to detailed status. Authentication failures are logged without
 credentials. All `/v1/` and `/ui/login` responses carry `Cache-Control: no-store`.
 The console has a restrictive Content-Security-Policy: scripts, styles and fonts are
 same-origin, images are same-origin or data, connections are same-origin HTTP and the
@@ -1605,8 +1613,13 @@ UTF-8 without surrounding spaces or Unicode direction controls (`Bidi_Control`, 
 The console shows the name inside a sentence about the person, where such a control could reorder
 the words. A name stored before this check keeps working, and the console sets every name apart
 with `<bdi>` anyway. Each of the 1–8 redirect URIs is an absolute `https` URI with a
-host, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
+host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
+The port is at most 65535 and not one that browsers
+[block](https://fetch.spec.whatwg.org/#port-blocking). Only an IPv6 address without a zone is in
+brackets. A host whose last label is a number is an IPv4 address of four decimal numbers: the hub
+also refuses a shorthand such as `127.1`, which browsers would expand. The hub does not check the rules for internationalized names: the consent page
+turns Approve off when the browser cannot parse the callback.
 Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
 when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
@@ -1871,7 +1884,9 @@ Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
 the argument and the rule, such as `argument body does not meet maxLength in the tool's input
 schema` or `argument body is required`, and never repeats the value. A call to a tool that does
-not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent. Reading a thread leaves delivery and unread states as they were.
+not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent.
+Other protocol errors keep their code and don't quote the request, except that an unsupported
+protocol version is named. Reading a thread leaves delivery and unread states as they were.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
@@ -1885,8 +1900,18 @@ other address is `not_found`. With `--connector-people`, which also adds the `pe
 account IDs and `me`, the approving person, as well. `body` is at most 16 KiB and `subject` 1024 bytes. The account needs
 `rw` on `repository_id` and on each recipient's repository. The message is the person's, with
 `sender_connector` naming the assistant. A grant may send 10 new messages a minute, besides the
-account's own limits, and gets `rate_limited` past that. The same call from the same grant within
-ten minutes returns the first result. There is no key argument.
+account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
+sends, so a restart does not reset the count. A send that this limit or one of the account's
+refuses counts toward none of them. The same call from the same grant within ten minutes returns
+the first result, subject to the account's current rights. Both periods are measured on the
+connector clock. There is no key argument.
+
+Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
+reads those that survive, for requests its version supports and under the same check of current
+rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
+one early, and a retry then sends again. A record that one of them stored around a clock correction
+can likewise be deleted by age at the upgrade, so a retry may send again. They also count a grant's sends in memory only, so on those
+versions a restart resets the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make

@@ -358,6 +358,7 @@ const translation = {
     expired: "Este pedido expirou ou já foi respondido. Recomece a partir do assistente.",
     failed: "O Iris não conseguiu contactar o hub. Tente novamente.",
     badCallback: "A sua resposta foi registada, mas o hub devolveu um endereço de retorno que não é https, por isso o Iris não o abriu. Recomece a partir do assistente.",
+    unusableCallback: "Este navegador não consegue abrir esse endereço, por isso não pode aprovar o pedido. Peça ao proprietário do hub que verifique o endereço de retorno do assistente.",
     openConsole: "Abrir a consola",
     disabled: "Os conectores estão desligados neste hub. O proprietário pode ligá-los com {{command}}.",
   },

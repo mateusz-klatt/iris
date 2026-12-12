@@ -358,6 +358,7 @@ const translation = {
     expired: "Questa richiesta è scaduta o ha già ricevuto risposta. Ricomincia dall’assistente.",
     failed: "Iris non è riuscito a raggiungere l’hub. Riprova.",
     badCallback: "La tua risposta è stata registrata, ma l’hub ha restituito un indirizzo di ritorno che non è https, quindi Iris non l’ha aperto. Ricomincia dall’assistente.",
+    unusableCallback: "Questo browser non può aprire quell’indirizzo, quindi non puoi approvare. Chiedi al proprietario dell’hub di controllare l’indirizzo di ritorno dell’assistente.",
     openConsole: "Apri la console",
     disabled: "I connettori sono disattivati su questo hub. Il proprietario può attivarli con {{command}}.",
   },

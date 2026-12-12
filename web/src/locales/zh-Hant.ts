@@ -358,6 +358,7 @@ const translation = {
     expired: "此請求已過期或已回覆。請從助理重新開始。",
     failed: "Iris 無法連上中樞。請再試一次。",
     badCallback: "已記錄你的回覆，但中樞傳回的返回位址不是 https，因此 Iris 沒有開啟它。請從助理重新開始。",
+    unusableCallback: "此瀏覽器無法開啟該位址，因此您無法核准。請中樞的擁有者檢查助理的返回位址。",
     openConsole: "開啟主控台",
     disabled: "此中樞已關閉連接器。擁有者可以使用 {{command}} 開啟。",
   },

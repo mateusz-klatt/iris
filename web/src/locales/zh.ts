@@ -358,6 +358,7 @@ const translation = {
     expired: "此请求已过期或已答复。请从助手重新开始。",
     failed: "Iris 无法连接到中心。请重试。",
     badCallback: "已记录你的答复，但中心返回的回调地址不是 https，因此 Iris 没有打开它。请从助手重新开始。",
+    unusableCallback: "此浏览器无法打开该地址，因此您无法批准。请让中心的所有者检查助手的回调地址。",
     openConsole: "打开控制台",
     disabled: "此中心已关闭连接器。所有者可以使用 {{command}} 开启。",
   },

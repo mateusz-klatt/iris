@@ -358,6 +358,7 @@ const translation = {
     expired: "Permintaan ini sudah kedaluwarsa atau sudah dijawab. Mulai lagi dari asisten.",
     failed: "Iris tidak dapat menjangkau hub. Coba lagi.",
     badCallback: "Jawaban Anda sudah dicatat, tetapi hub mengembalikan alamat kembali yang bukan https, jadi Iris tidak membukanya. Mulai lagi dari asisten.",
+    unusableCallback: "Browser ini tidak dapat membuka alamat itu, jadi Anda tidak dapat menyetujui. Minta pemilik hub memeriksa alamat kembali asisten.",
     openConsole: "Buka konsol",
     disabled: "Konektor dimatikan di hub ini. Pemiliknya dapat menyalakannya dengan {{command}}.",
   },
