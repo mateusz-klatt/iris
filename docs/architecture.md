@@ -148,6 +148,12 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    remains is a hook that stalls before its own deadline can act, or a hung process: on Antigravity
    that still denies every tool for as long as it lasts.
 4. Non-mutating tools return without touching the network.
+   SessionStart and SubagentStart use registration's peers and claims for context. Other hook
+   registrations, as well as the MCP and watch registrations, ask the hub to omit the lists
+   while keeping identity, capabilities and attention. An older hub ignores that header
+   and can still send a reply too large for the hook to read. A hub that bounds the lists tells
+   SessionStart how many entries it left out. The hook points to Fleet and Claims in the Iris
+   console for the rest.
 5. Outside a git worktree the hook registers, renews, tells attention and ends the session on
    the outside route, and an edit or a shell command there makes no request and takes no claim
    (ADR 034). When an Antigravity hook payload supplies no usable workspace path, it takes that
@@ -1263,6 +1269,11 @@ Message them with the send tool, or work on something else. Do not bypass this w
 Policies are checked against client capabilities. Codex does not support `ask` on a pre-tool
 hook, so there `ask` becomes `deny` with the instruction to ask the human. A policy is never
 silently weakened to an allow.
+
+Registration lists provide context. The touch transaction decides from live claims in every
+checkout it checks, including claims omitted from registration. A large touch refusal keeps its
+action and the first conflicts, and counts the rest. The limit on reply details cannot change
+which paths the hub checks, claims, or records a waiter for.
 
 ### D11. Repository identity and paths
 

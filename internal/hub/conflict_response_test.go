@@ -1,0 +1,73 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/mateusz-klatt/iris/internal/store"
+)
+
+func TestTouchRefusalSize(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
+			// Escaping matters. These eight rows would consume over 1 MiB on the wire.
+			long := strings.Repeat("<", 32<<10)
+			rows := make([]map[string]any, 8)
+			for i := range rows {
+				rows[i] = map[string]any{"path": fmt.Sprint(i), "claimed_path": long, "holder": "editor"}
+			}
+			out := map[string]any{"action": "deny", "message": "held", "conflicts": rows, "attention": map[string]any{"unread": 2.0}}
+			raw, _ := json.Marshal(out)
+			if len(raw) <= 1<<20 {
+				t.Fatal("fixture must exceed the client limit")
+			}
+			if cached {
+				out = nil
+				if err := json.Unmarshal(raw, &out); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h, server := setup(t)
+			route, operation := "/v1/claims/touch", "touch"
+			if cached {
+				route, operation = "/v1/claims/touch/files", "touch_files"
+			}
+			h.call = func(_ context.Context, op string, _ store.Request) (map[string]any, error) {
+				if op != operation {
+					t.Errorf("unexpected operation %q", op)
+				}
+				return out, nil
+			}
+			response := request(t, server, http.MethodPost, route, map[string]any{}, http.StatusOK)
+			raw, _ = json.Marshal(response)
+			var reply struct {
+				Action    string           `json:"action"`
+				Message   string           `json:"message"`
+				Conflicts []map[string]any `json:"conflicts"`
+				Omitted   int              `json:"conflicts_omitted"`
+				Attention map[string]any   `json:"attention"`
+			}
+			if err := json.Unmarshal(raw, &reply); err != nil || len(raw) >= 1<<20 || reply.Action != "deny" || reply.Message != "held" || !reflect.DeepEqual(reply.Conflicts, rows[:2]) || reply.Omitted != len(rows)-2 || reply.Attention["unread"] != 2.0 {
+				t.Fatalf("got %d bytes, action %q, %d conflicts and %d omitted: %v", len(raw), reply.Action, len(reply.Conflicts), reply.Omitted, err)
+			}
+		})
+	}
+}
+
+func TestTouchRefusalWithOversizedDiagnostic(t *testing.T) {
+	long := "a" + strings.Repeat("界", 200<<10)
+	row := map[string]any{"path": long, "claimed_path": "prefix", "fence": 3}
+	out := map[string]any{"action": "ask", "message": long, "conflicts": []map[string]any{row}, "ignored": []string{long}, "unclaimed": []string{long}}
+	boundTouchRefusal(out)
+	got := out["conflicts"].([]map[string]any)
+	path, message := got[0]["path"].(string), out["message"].(string)
+	if out["action"] != "ask" || !strings.HasSuffix(path, "…") || !utf8.ValidString(path) || path != message || got[0]["fence"] != 3 || got[0]["claimed_path"] != "prefix" || out["ignored"] != nil || out["unclaimed"] != nil || out["conflicts_omitted"] != nil {
+		t.Fatal("the abbreviated reply must keep the decision and first conflict")
+	}
+}

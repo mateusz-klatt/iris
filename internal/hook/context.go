@@ -16,8 +16,7 @@ const contextTail = "An Iris notification means new mail or a claim someone is w
 // SessionText tells the model its handle, which peers are active, and how to treat mail.
 // The text stays under 2 KB. The tail is kept when peers or claims are truncated.
 // Notes follow the counts and are kept before peers and claims.
-// The hub lists every agent. Filtering here, and not in the hub, keeps the same response
-// shape working against an older hub: only state active is listed, excluding this session.
+// It shows only active peers besides this session, even when an older hub sends every agent.
 func SessionText(s hubclient.SessionResponse, notes ...string) string {
 	handle := s.Handle
 	if handle == "" {
@@ -40,6 +39,9 @@ func SessionText(s hubclient.SessionResponse, notes ...string) string {
 	}
 	for _, note := range notes {
 		head.WriteString(note)
+	}
+	if s.PeersOmitted+s.ClaimsOmitted > 0 {
+		fmt.Fprintf(&head, "The hub's list is incomplete. It left out %d peers and %d claims. See Fleet and Claims in the Iris console.\n", s.PeersOmitted, s.ClaimsOmitted)
 	}
 
 	budget := contextLimit - head.Len() - len(contextTail)

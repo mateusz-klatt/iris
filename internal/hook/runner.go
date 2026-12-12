@@ -950,6 +950,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		ClientPIDStartMS: anc.StartMS,
 		SingleSession:    singleSession(ev.Client) || proc.SingleSession(anc, string(ev.Client)),
 		Source:           "hook",
+		OmitSessionLists: ev.Kind != KindSessionStart && ev.Kind != KindSubagentStart,
 	}, nil
 }
 

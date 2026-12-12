@@ -48,6 +48,11 @@ Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or o
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
 `ended_through` must not be negative.
 
+A caller that needs only the registration metadata can send the optional HTTP header
+`Iris-Omit-Session-Lists: true`. The hub skips both lists and omits the `peers` and `claims`
+fields. This also applies to outside-git registration, exact succession and the registration
+inside a combined shell reconcile. Older hubs ignore the header and keep sending the lists.
+
 Response (without `"succession_proof":true`):
 
 ```json
@@ -59,6 +64,12 @@ Response (without `"succession_proof":true`):
  "capabilities":["shell_scope","file_claims"],"unread":0,
  "attention":{"unread":0,"available":0,"monitored":false,"identity":null,"high_water":17}}
 ```
+
+When requested, `peers` and `claims` share a 512 KiB budget for their encoded arrays. If they
+would exceed it, the hub gives space first to the caller's own claims, then to active agents,
+then to the other live claims, and finally to inactive agents. `peers_omitted` and
+`claims_omitted` count rows left out and appear only when their respective counts are positive.
+The arrays may be empty. These lists are for context. Claim checks use the hub's live records.
 
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
 adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
@@ -379,6 +390,12 @@ extend an automatic claim's own expiry.
 Earlier hubs and stored retries from before the field was added may omit `claim_expires_at`.
 In a session response or claim list, `expires_at` already gives the claim's own expiry.
 
+For both touch routes, the hub keeps the decision and the first conflicts within a 512 KiB
+budget for the encoded conflict array. `conflicts_omitted` counts any additional conflicts.
+The hub may shorten an unusually long first conflict or message and omit oversized `ignored`
+and `unclaimed` diagnostics to keep the decision readable. The same conflict budget applies to
+explicit claim refusals, where the count appears inside `error.details`.
+
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
 registration answers; an older hub refuses the route.
@@ -421,7 +438,7 @@ attributed: its baseline is kept and no claim is taken, renewed or released.
 ```
 
 It returns `{"fence":12,"token":"...","expires_at":null}`, or 409 `conflict` with the conflicts in
-`details`.
+`details`. Large refusals include the first conflicts and `details.conflicts_omitted` as described above.
 Explicit paths, including grouped and batch claims, refuse `*`, `?`, `[`, `]` and `:`.
 Use a prefix claim on `src` to cover files under `src`.
 
@@ -463,8 +480,8 @@ counted before deduplication) may be sent in one call (`bad_request` otherwise).
 per-Execution limit applies atomically to the whole batch (`413 too_large` with
 `details.limit:"claim_limit"`, granting nothing). An ambiguous checkout refuses the whole call with
 `409 ambiguous` and grants nothing. Any overlap with another unrelated Execution refuses the whole
-call with `409 conflict`, lists every conflict across all requested paths in `details.conflicts`
-(shaped as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
+call with `409 conflict`, lists conflicts across the requested paths in `details.conflicts`
+(shaped and bounded as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
 repository, so the same relative path in a superproject and a submodule shares one waiter.
 When all paths succeed, it returns HTTP 200 with a fence and release token per granted or upgraded
 claim:
