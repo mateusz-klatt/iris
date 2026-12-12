@@ -1372,7 +1372,10 @@ already on screen does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
-causes, so a console can alert once. A console that does not know the kind ignores it.
+causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
+overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
+such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
+the socket was down.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
@@ -1736,6 +1739,16 @@ only when it uses `https:` and its origin and pathname exactly match those of th
 The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
 A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
 extra separator. The console navigates with its `form-action 'none'` CSP.
+
+### A person's connected assistants
+
+Both routes need a signed-in session and answer about that person's own account only. They work
+without `--connectors` too, because removing it revokes nothing.
+
+- `GET /v1/ui/connector/grants` returns `{"grants":[...]}`: the approvals that can still act, each
+  with `id`, `client_id`, `client_name`, `scopes`, `resource` and `created_ms`.
+- `POST /v1/ui/connector/revoke` takes `{"id":"<grant>"}` with the session CSRF token and the exact
+  console `Origin`, revokes that grant and returns `{}`. Another person's grant is `404 not_found`.
 
 ### Token and revocation
 
