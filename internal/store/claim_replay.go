@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/display"
 )
 
-// Grouped touch refusals used to embed the repository name in their cached
-// message. Locate the name using the saved conflict and the same wording.
+// Grouped touch refusals can embed the repository name in their cached
+// message. Locate a renamed repository using the saved conflict and wording.
 // The decision, conflict details and retry fingerprint all stay intact.
-func cleanCachedGroupedRefusal(raw string) string {
+func cleanCachedGroupedRefusal(raw string, renamed map[string]repositoryRename) string {
 	var result map[string]json.RawMessage
 	var message string
 	var conflicts []map[string]any
@@ -20,6 +22,11 @@ func cleanCachedGroupedRefusal(raw string) string {
 		return raw
 	}
 	conflict := conflicts[0]
+	repo, _ := conflict["repository_id"].(string)
+	rename, exists := renamed[repo]
+	if !exists {
+		return raw
+	}
 	if _, ok := conflict["path"].(string); !ok {
 		return raw
 	}
@@ -28,11 +35,10 @@ func cleanCachedGroupedRefusal(raw string) string {
 	prefix += " in repository "
 	tail, hasPrefix := strings.CutPrefix(message, prefix)
 	name, notes, ok := strings.Cut(tail, suffix)
-	clean := cleanRepositoryName(name)
-	if !hasPrefix || !ok || clean == name {
+	if !hasPrefix || !ok || name != display.Inline(rename.from) {
 		return raw
 	}
-	result["message"], _ = json.Marshal(prefix + clean + suffix + notes)
+	result["message"], _ = json.Marshal(prefix + display.Inline(rename.to) + suffix + notes)
 	encoded, _ := json.Marshal(result)
 	return string(encoded)
 }

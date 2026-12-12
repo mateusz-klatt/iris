@@ -192,6 +192,20 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 	r.RemoteURL, r.WorktreeID = cleanPrivateRemote, "directory"
 	out := call(t, s, "sessions", r)
 	repo := out["repository_id"].(string)
+	holder := Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
+	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
+	editor, _ := session(t, s, 1)
+	denied := call(t, s, "touch_files", filesTouch(editor, "nested-refusal", ClaimGroup{
+		Worktree: r.Worktree, WorktreeID: r.WorktreeID, RemoteURL: r.RemoteURL, Paths: []string{"held.go"},
+	}))
+	message := denied["message"].(string)
+	if denied["action"] != "deny" || !strings.Contains(message, " in repository forge ") {
+		t.Fatal("could not cache a refusal that names another repository")
+	}
+	oldMessage := strings.Replace(message, " in repository forge ", " in repository fake-pass@forge ", 1)
+	if _, err := s.db.Exec("UPDATE Operation SET result_json=json_set(result_json,'$.message',?) WHERE key=?", oldMessage, "touch_files:nested-refusal"); err != nil {
+		t.Fatal("could not seed a legacy cached refusal")
+	}
 	dirty := oldCheckoutAlias(r, oldPrivateRemote)
 	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", dirty, repo); err != nil {
 		t.Fatal("could not seed a legacy checkout alias")
@@ -211,14 +225,20 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 		t.Fatal("injected commit failure did not prevent startup")
 	}
 	trace := fault.trace
-	writes := 0
+	writes, reads := 0, 0
 	for index, query := range trace {
-		if !strings.HasPrefix(query, "UPDATE OR REPLACE RepositoryAlias SET alias=") &&
-			!strings.HasPrefix(query, "UPDATE WorktreeAlias SET remote_url=") &&
-			!strings.HasPrefix(query, "UPDATE Repository SET name=") {
+		switch {
+		case strings.HasPrefix(query, "UPDATE OR REPLACE RepositoryAlias SET alias="),
+			strings.HasPrefix(query, "UPDATE WorktreeAlias SET remote_url="),
+			strings.HasPrefix(query, "UPDATE Repository SET name="),
+			strings.HasPrefix(query, "UPDATE Operation SET result_json="):
+			writes++
+		case query == repositoryNameEvidenceSQL,
+			strings.HasPrefix(query, "SELECT rowid,result_json FROM Operation WHERE key GLOB 'touch_files:*'"):
+			reads++
+		default:
 			continue
 		}
-		writes++
 		fault.discover, fault.count, fault.at, fault.trace = false, 0, index+1, nil
 		if opened, err := openDatabase(file, clock, driver); opened != nil || !errors.Is(err, errStorageFault) {
 			t.Fatal("injected cleanup failure did not prevent startup")
@@ -232,8 +252,10 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 	var intact int
 	err = db.QueryRow(`SELECT (SELECT COUNT(*) FROM RepositoryAlias WHERE alias=?)
 	    +(SELECT COUNT(*) FROM WorktreeAlias WHERE remote_url=?)
-	    +(SELECT COUNT(*) FROM Repository WHERE name=?)`, dirty, oldPrivateRemote, "fake-pass@forge").Scan(&intact)
-	if err != nil || intact != 3 || writes != 3 {
+	    +(SELECT COUNT(*) FROM Repository WHERE name=?)
+	    +(SELECT COUNT(*) FROM Operation WHERE key='touch_files:nested-refusal' AND json_extract(result_json,'$.message')=?)`,
+		dirty, oldPrivateRemote, "fake-pass@forge", oldMessage).Scan(&intact)
+	if err != nil || intact != 4 || writes != 4 || reads != 2 {
 		t.Fatal("failed startup left partly cleaned metadata")
 	}
 }
@@ -327,11 +349,17 @@ func TestExplicitClaimCheckoutDiscardsRemoteCredentials(t *testing.T) {
 	assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
 }
 
-func TestConnectorReadMasksALegacyRepositoryName(t *testing.T) {
+func TestConnectorReadUsesCleanedLegacyRepositoryName(t *testing.T) {
 	f := newConnectorFixture(t)
 	if _, err := f.s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-user@forge", f.repo); err != nil {
 		t.Fatal("could not seed a legacy repository name")
 	}
+	r := Request{Host: "host", Worktree: "/repo/w1"}
+	old := "https://" + "fake-user" + "@forge"
+	if _, err := f.s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", oldCheckoutAlias(r, old), f.repo); err != nil {
+		t.Fatal("could not seed a remote that used its username as a token")
+	}
+	f.s = restart(t, f.s, f.file, f.clock)
 	tokens := f.tokens(t, ConnectorScopeRead, 0)
 	principal := ConnectorPrincipalFor(tokens.AccessToken, connectorTestResource)
 	out, err := f.s.CallAuthorized(t.Context(), principal, "ui_overview", Request{ConnectorIdentityOnly: true})
@@ -347,7 +375,7 @@ func TestConnectorReadMasksALegacyRepositoryName(t *testing.T) {
 func TestStartupCleansRepositoryNamesInCachedRefusals(t *testing.T) {
 	s, clock, file := testStore(t)
 	editor, _ := session(t, s, 1)
-	holder, _ := register(t, s, "holder", "/repo/child", cleanPrivateRemote, "")
+	holder, repo := register(t, s, "holder", "/repo/child", cleanPrivateRemote, "")
 	call(t, s, "claim", claimRequest(holder, "hold", "a.go", "exact"))
 	r := filesTouch(editor, "nested-refusal", ClaimGroup{Worktree: "/repo/child", RemoteURL: cleanPrivateRemote, Paths: []string{"a.go"}})
 	denied := call(t, s, "touch_files", r)
@@ -358,6 +386,9 @@ func TestStartupCleansRepositoryNamesInCachedRefusals(t *testing.T) {
 	old := strings.Replace(message, " in repository forge ", " in repository fake-pass@forge ", 1)
 	if _, err := s.db.Exec("UPDATE Operation SET result_json=json_set(result_json,'$.message',?) WHERE key=?", old, "touch_files:nested-refusal"); err != nil {
 		t.Fatal("could not seed a legacy cached refusal")
+	}
+	if _, err := s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-pass@forge", repo); err != nil {
+		t.Fatal("could not seed the same legacy name on the repository")
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal("could not close the hub database")
@@ -374,13 +405,15 @@ func TestStartupCleansRepositoryNamesInCachedRefusals(t *testing.T) {
 }
 
 func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
+	renamed := map[string]repositoryRename{"rp_changed": {from: "old@forge", to: "forge"}}
 	for _, raw := range []string{
 		`{"message":"invalid JSON in repository name@forge"`,
 		`{"message":"a message in repository name@forge","conflicts":[]}`,
-		`{"message":"a conflict with no path in repository name@forge","conflicts":[{}]}`,
-		`{"message":"Iris: a@b.go is held by holder in repository forge (explicit claim). The claim has no fixed expiry and may end if the holder stops renewing. Message them with the send tool, or work on something else.","conflicts":[{"path":"a@b.go","claimed_path":"a@b.go","holder":"holder","origin":"explicit","fence":3}]}`,
+		`{"message":"a conflict with no path in repository old@forge","conflicts":[{"repository_id":"rp_changed"}]}`,
+		`{"message":"Iris: a@b.go is held by holder in repository forge (explicit claim). The claim has no fixed expiry and may end if the holder stops renewing. Message them with the send tool, or work on something else.","conflicts":[{"repository_id":"rp_changed","path":"a@b.go","claimed_path":"a@b.go","holder":"holder","origin":"explicit","fence":3}]}`,
+		`{"message":"Iris: a.go is held by holder in repository old@forge (explicit claim). The claim has no fixed expiry and may end if the holder stops renewing. Message them with the send tool, or work on something else.","conflicts":[{"repository_id":"rp_kept","path":"a.go","claimed_path":"a.go","holder":"holder","origin":"explicit","fence":3}]}`,
 	} {
-		if cleanCachedGroupedRefusal(raw) != raw {
+		if cleanCachedGroupedRefusal(raw, renamed) != raw {
 			t.Fatal("remote cleanup altered an unrelated cached result")
 		}
 	}

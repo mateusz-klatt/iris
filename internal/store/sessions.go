@@ -419,6 +419,12 @@ func (t *transaction) rememberRepository(r Request, repo string) error {
 	aliases := localRepositoryAliases(r)
 	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		aliases = append(aliases, remote)
+	} else if r.RootCommit != "" && r.WorktreeID == "" {
+		// A private remote may have neither a remote alias nor a stored
+		// worktree remote. A known root also needs no checkout alias.
+		if name, fromPath := repositoryRemoteName(r.RemoteURL); fromPath && strings.Contains(name, "@") {
+			aliases = append(aliases, namePathAliasKind+":"+name)
+		}
 	}
 	if r.RootCommit != "" {
 		aliases = append(aliases, "root:"+r.RootCommit)

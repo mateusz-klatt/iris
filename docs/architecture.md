@@ -1326,7 +1326,12 @@ rules to incoming checkout metadata, including claim groups, so older clients ca
 their existing checkouts.
 
 Startup cleans stored remote fields and repository names in the same transaction, without
-changing the schema version. Duplicate alias spellings in one repository coalesce. An alias
+changing the schema version. A repository name can contain an `@` from a folder or remote
+path. Startup keeps that name when the repository's own stored paths support it. For a
+private remote with a known root and no worktree ID, registration can keep its path's
+base name as evidence. Repository resolution does not use this evidence. The hub
+updates a cached refusal only when it can match the former name to the repository it renamed
+in that start. Duplicate alias spellings in one repository coalesce. An alias
 shared by distinct repositories remains ambiguous under the normal resolution rules. Existing
 sessions keep their repository and claims through the normal recovery path. A new session with
 only ambiguous evidence follows the existing isolation rules. The deployment guide explains

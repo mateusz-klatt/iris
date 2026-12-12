@@ -588,7 +588,7 @@ func (t *transaction) elsewhere(e execution, c map[string]any) (string, error) {
 	}
 	var name string
 	err := t.row("SELECT name FROM Repository WHERE id=?", repo).Scan(&name)
-	return " in repository " + display.Inline(cleanRepositoryName(name)), err
+	return " in repository " + display.Inline(name), err
 }
 
 // stricter is the more restrictive of two conflict actions: deny, then ask, then warn.

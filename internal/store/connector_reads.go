@@ -63,8 +63,6 @@ func (t *transaction) connectorRepositories(out map[string]any, identityOnly boo
 		kind := "repository"
 		if host != "" {
 			kind = "outside"
-		} else {
-			name = cleanRepositoryName(name)
 		}
 		repo := map[string]any{"id": id, "name": name, "kind": kind}
 		if identityOnly {

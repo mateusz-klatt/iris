@@ -48,10 +48,6 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	if outside && (intoHost == "" || fromHost != "") {
 		return nil, fail("bad_request", "iris admin merge --outside moves a folder project into a host's context of sessions outside git")
 	}
-	source.name = cleanRepositoryName(source.name)
-	if !outside {
-		destination.name = cleanRepositoryName(destination.name)
-	}
 	// Repair cannot infer whether combining two histories is appropriate for a
 	// member. Both grant modes must be reviewed and removed before any move.
 	var grants int

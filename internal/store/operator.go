@@ -280,9 +280,6 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 		}
 		// The console lists a host's context of sessions outside git apart from the projects
 		// (ADR 034, decision 8).
-		if kind == "repository" {
-			name = cleanRepositoryName(name)
-		}
 		repository := map[string]any{"id": id, "name": name, "aliases": aliases, "kind": kind}
 		if host != "" {
 			repository["host"] = host

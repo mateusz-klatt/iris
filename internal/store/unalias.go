@@ -41,7 +41,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 		if held == 0 {
 			shown := alias
 			switch prefix, _, _ := strings.Cut(alias, ":"); prefix {
-			case "checkout", "remote", "local", "gitdir", "root", "isolated":
+			case "checkout", "remote", "local", "gitdir", "root", "isolated", namePathAliasKind:
 				// These are Iris alias fields. Their paths may contain an @.
 			default:
 				shown = gitinfo.StripRemoteCredentials(alias)

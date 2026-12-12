@@ -603,13 +603,20 @@ remote that appears to contain userinfo is treated as absent. The hub applies th
 to older clients' requests, including grouped claims.
 
 On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
-names and names in cached grouped-claim refusals in one transaction. Old display names can
-contain a bare credential before an `@`, so cleanup keeps only the part after the last `@`
-in such names. Alias collisions within a repository coalesce. Collisions across repositories
-leave both identities in place and use the normal ambiguity rules. Existing sessions recover
-their repository and claims as usual.
+names and names in cached grouped-claim refusals in one transaction. A name with an `@` stays
+when the repository's own recorded folders or credential-free remote paths are evidence for
+it. For unexplained names, including custom and historical names, startup keeps only the part
+after the last `@` because a name from a pathless URL could have included a credential.
+Registration can keep the base name of a private remote path as evidence when a checkout has a
+known root and its client supplies no worktree ID. This evidence is used for display name cleanup.
+Startup updates a cached refusal only when the text uses the former name of a repository
+renamed during that start. It cannot reconstruct a name that an earlier cleanup already truncated.
 
-This cleanup leaves the schema version and alias format unchanged. An older image that
+Alias collisions within a repository coalesce. Collisions across repositories leave both
+identities in place and use the normal ambiguity rules. Existing sessions recover their
+repository and claims as usual.
+
+The schema version and existing alias formats stay the same. An older image that
 supports that schema can open the cleaned database, and a client that sends the cleaned
 remote can look up the same checkout. An older client talking to a rolled-back hub can write
 the raw remote again. If the old hub needs a literal alias to distinguish histories, the
