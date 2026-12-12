@@ -1824,8 +1824,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
             {t(stream === "live" ? "stream.live" : stream === "reconnecting" ? "stream.reconnecting" : "stream.connecting")}
           </p>
           <LocalePicker disabled={localeSaving} locale={locale} onSelect={chooseLocale} />
-          <button type="button" className="account-identity" onClick={() => chooseView("account")}>{session.account.display_name || session.account.username}</button>
-          <button type="button" disabled={signingOut} onClick={() => void signOut()}>{t(signingOut ? "accountUi.signingOut" : "accountUi.signOut")}</button>
+          <button type="button" className="account-identity logout-button" onClick={() => chooseView("account")}>{session.account.display_name || session.account.username}</button>
+          <button type="button" className="logout-button" disabled={signingOut} onClick={() => void signOut()}>{t(signingOut ? "accountUi.signingOut" : "accountUi.signOut")}</button>
           <button
             type="button"
             className="sound-toggle"

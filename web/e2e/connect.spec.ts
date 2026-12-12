@@ -1,4 +1,4 @@
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -40,10 +40,8 @@ const test = base.extend<{ hub: { origin: string; clientID: string } }>({
 
 test.use({ ignoreHTTPSErrors: true, trace: "off" });
 
-test("a person approves a connector and the browser goes back to the assistant", async ({ page, request, hub }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => { errors.push(error.message); });
-
+/** Asks for the scope as an assistant would, signs in and returns the consent card. */
+async function openConsent(page: Page, request: APIRequestContext, hub: { origin: string; clientID: string }, scope: string) {
   const issuer = `${hub.origin}/mcp`;
   const authorize = new URL(`${issuer}/authorize`);
   authorize.search = new URLSearchParams({
@@ -53,6 +51,7 @@ test("a person approves a connector and the browser goes back to the assistant",
     code_challenge_method: "S256",
     code_challenge: createHash("sha256").update("v".repeat(43)).digest("base64url"),
     resource: issuer,
+    scope,
     state: "browser-test",
   }).toString();
   const response = await request.get(authorize.toString(), { maxRedirects: 0 });
@@ -70,6 +69,14 @@ test("a person approves a connector and the browser goes back to the assistant",
   await expect(card).toBeVisible();
   await expect(card.getByText("Claude asks to use Iris as A person (person).")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
+  return { issuer, card };
+}
+
+test("a person approves a connector and the browser goes back to the assistant", async ({ page, request, hub }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => { errors.push(error.message); });
+
+  const { issuer, card } = await openConsent(page, request, hub, "iris.read offline_access");
   // Thirty repositories start closed, so the decision is in view.
   const approve = card.getByRole("button", { name: "Approve" });
   await expect(approve).toBeInViewport();
@@ -91,4 +98,24 @@ test("a person approves a connector and the browser goes back to the assistant",
   expect(returned.searchParams.get("state")).toBe("browser-test");
   expect(Boolean(returned.searchParams.get("code"))).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("the sending choices stand beside their text", async ({ page, request, hub }) => {
+  const { card } = await openConsent(page, request, hub, "iris.read iris.send iris.people offline_access");
+  // Each box stands at the start of its line, beside its text, on a phone and right to left too.
+  const viewport = page.viewportSize()!;
+  for (const direction of ["ltr", "rtl"]) {
+    await page.evaluate((value) => { document.documentElement.dir = value; }, direction);
+    for (const width of [viewport.width, 375]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      for (const name of ["Send messages as you where you can send", "Also send messages to people, not only to agents"]) {
+        const box = (await card.getByRole("checkbox", { name }).boundingBox())!;
+        const text = (await card.getByText(name, { exact: true }).boundingBox())!;
+        expect(box.width).toBeLessThanOrEqual(24);
+        expect(direction === "ltr" ? box.x + box.width <= text.x : text.x + text.width <= box.x).toBe(true);
+        const middle = box.y + box.height / 2;
+        expect(middle > text.y && middle < text.y + text.height).toBe(true);
+      }
+    }
+  }
 });
