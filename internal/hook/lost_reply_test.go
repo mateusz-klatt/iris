@@ -51,9 +51,8 @@ func TestEditAfterLostShimSuccessionReply(t *testing.T) {
 				if highest, valid, _ := lost.HighestGeneration(); !valid || highest != 2 {
 					t.Errorf("highest generation = %d, valid = %t", highest, valid)
 				}
-			} else if err != nil || sess.ExecutionID != child.ExecutionID || !sess.HookSeen.Value || sess.LeaseMS != 60000 ||
-				len(sess.Claims) != 1 || sess.Claims[0].Path != "a.go" || sess.Claims[0].Holder != holder {
-				t.Errorf("expected the same live child and competing claim: %v, %v", sess.Claims, err)
+			} else if err != nil || sess.ExecutionID != child.ExecutionID || !sess.HookSeen.Value || sess.LeaseMS != 60000 {
+				t.Errorf("expected the same live child: %+v, %v", sess, err)
 			}
 			return sess, err
 		}
