@@ -427,7 +427,7 @@
   font-size: 0.7rem;
 }
 
-.operator-console .thread-row[data-unread="yes"] .thread-row-bottom > :last-child {
+.operator-console .thread-row .thread-row-bottom > [data-unread="yes"] {
   border-radius: 5px;
   padding: 0.1rem 0.4rem;
   color: #443589;

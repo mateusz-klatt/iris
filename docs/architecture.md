@@ -2006,6 +2006,14 @@ filters without changing hidden selections or adding `human`. Selection counts p
 sessions receive the message and that wake may spend model budget in each.
 Thread replies retain their explicit address field.
 
+On a hub that names people, both forms also choose people, the sender included, from one repository,
+and say there that such mail is not private. A reply suggests the author of the message it answers,
+or, after the sender's own message, whom it named; a reply to mail between people suggests no agent.
+A message that names anyone goes through `POST /v1/ui/mail`, so a hub rolled back under an open tab
+refuses it whole. "Mail to you" lists the threads that name the reader, with its own unread count.
+Opening a thread marks the unread mail to the reader among the messages it shows; a passive refresh
+marks nothing.
+
 The React frontend lives in `web/`, is built by Node at release time and embedded with
 `go:embed`. It communicates with the Iris API.
 The first screen with no sessions shows a live wait for the first session, next to each client's

@@ -306,6 +306,16 @@ const translation = {
     saved: "Etiketa dhe toni u ruajtën.",
     error: "Etiketa dhe toni nuk u ruajtën.",
   },
+  people: {
+    search: "Kërko persona",
+    empty: "Asnjë person nuk përputhet me këtë kërkim.",
+    notPrivate: "Posta drejtuar personave nuk është private. Mund ta lexojë kushdo që mund të lexojë depon.",
+    needRepository: "Për të zgjedhur persona, zgjidhni më parë depon nga e cila dërgoni.",
+    missing: "Disa nga personat e zgjedhur nuk mund të marrin postë nga kjo depo. Pastroni përzgjedhjen dhe zgjidhni përsëri.",
+    you: "{{name}} (ju)",
+    toYou: "Për ju",
+    mail: "Posta për ju",
+  },
   arrival: {
     one: "{{sender}} shkroi",
     many: "{{sender}} shkroi, {{count}} të reja",
