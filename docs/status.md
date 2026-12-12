@@ -45,15 +45,16 @@ wake only in interactive sessions. [ADR 031](adr/031-wake-only-in-interactive-se
 
 The live v0.15.0 results on this page are from 2026-12-12. The runs used official Iris
 [v0.15.0](https://github.com/mateusz-klatt/iris/releases/tag/v0.15.0) (`4643695`), Claude Code
-2.1.346 (Haiku), and Codex CLI 0.177.3. All used disposable repositories and a scratch hub on
-loopback. Sessions were interactive on Intel macOS 26.7.3 (Codex ran gpt-6-luna). They were
-headless on native Windows 11 (10.0.26300) and in the WSL2 doctor and restart checks
-(Codex ran gpt-6.1-terra). The Windows checks and the interactive WSL2 wake check used a
-scripted Iris peer.
+2.1.346 (Haiku), and Codex CLI 0.177.3. All used a scratch hub on loopback
+and disposable repositories, except the Windows wake check, which ran in an Iris checkout.
+Sessions were interactive on Intel macOS 26.7.3 (Codex ran gpt-6-luna) and in the Claude Code
+wake checks on WSL2 and native Windows 11 (10.0.26300). The other WSL2 and Windows checks were
+headless (Codex ran gpt-6.1-terra). The Windows checks and the WSL2 wake check used a scripted
+Iris peer.
 
 | Client | Linux | macOS | Windows | Wake path and reason |
 |---|---|---|---|---|
-| Claude Code | Measured on WSL2 with Claude Code 2.1.346 (Haiku 5.5) and v0.15.0 on the hub and `iris watch`. After 61 s idle, the hub recorded mail at 18:44:00.303 UTC and the monitor triggered a turn at 18:44:00.529 UTC. Claude called `inbox` and `ack` on its own. The sender saw `handled` at 18:44:04.175 UTC. | Measured on v0.15.0. Mail was created at 18:38:10.693 UTC. The monitor event started a turn at 18:38:10.930. The sender's receipt showed `handled`. | Idle wake is not yet measured on v0.15.0. The headless run confirmed delivery, acknowledgement, and a `handled` receipt. | Wake uses the default `iris watch` plugin monitor. [Linux monitor run](research/clients/claude-code.md#a5-wake-up-the-plugin-monitor) |
+| Claude Code | Measured on WSL2 with Claude Code 2.1.346 (Haiku 5.5) and v0.15.0 on the hub and `iris watch`. After 61 s idle, the hub recorded mail at 18:44:00.303 UTC and the monitor triggered a turn at 18:44:00.529 UTC. Claude called `inbox` and `ack` on its own. The sender saw `handled` at 18:44:04.175 UTC. | Measured on v0.15.0. Mail was created at 18:38:10.693 UTC. The monitor event started a turn at 18:38:10.930. The sender's receipt showed `handled`. | Measured with Claude Code 2.1.346 (Haiku 5.5) and v0.15.0 on the hub and `iris watch`. After 64 s idle, the hub recorded mail at 18:56:00.539 UTC and the monitor event started a turn at 18:56:00.762 UTC. Claude called `inbox` and `ack`, as its first prompt had asked it to do for later notifications. The sender saw `handled` at 18:56:05.451 UTC. | Wake uses the default `iris watch` plugin monitor. [Linux monitor run](research/clients/claude-code.md#a5-wake-up-the-plugin-monitor) |
 | Codex | Measured on WSL. | Measured. | Measured. | All three runs used Codex 0.173.0 and Iris v0.1.19 on 2026-12-02. Wake is on by default after a positive native idle check. [Wake guide](codex-wake.md), [ADR 023](adr/023-default-codex-wake-after-idle-check.md) |
 | Grok (standalone) | Unsupported in 1.0. | Unsupported in 1.0. Idle wake was measured on 2026-11-27 with Grok 1.0.92 and Iris 0.1.17. | Unsupported in 1.0. | No live client is available for later versions. Stop asks the model to run a monitor. [Live run](#measured-behaviour), [Grok wake guide](grok-wake.md), [ADR 025](adr/025-grok-stop-monitor.md) |
 | Grok Build (unified) | Unsupported in 1.0. | Unsupported in 1.0. | Unsupported in 1.0. | No live client is available for later versions. Idle wake has no recorded measurement. Unified launchers use the `grok` adapter. [ADR 042](adr/042-unified-grok-build-cursor-cli.md) |
