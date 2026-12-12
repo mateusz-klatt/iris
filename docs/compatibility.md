@@ -26,10 +26,12 @@ integration has been measured live on Linux, macOS and Windows.
   retry key and `ack` with an existing delivery attempt keep their documented behaviour.
   See [MCP tools](api.md#mcp-tools).
 - **Remote MCP connector.** Keep its published tool schemas, OAuth and JSON-RPC contracts.
-  Tool availability and access follow the hub's feature flags and the granted OAuth scopes.
+  The hub's feature flags decide which tools it offers. The granted OAuth scopes and the person's
+  own permissions decide which calls succeed.
   See the [remote connector API](api.md#remote-connector-clients).
 - **HTTP API.** Keep published paths and methods, the supported request and response shapes, and
-  the status and error format for documented outcomes. The contract includes authentication,
+  the status, error format and each machine-readable `error.code` for documented
+  outcomes. The contract includes authentication,
   object scope and retry semantics. Use `error.code` for hub JSON errors.
   Follow the documented OAuth, remote MCP, watch and named-console contracts where they apply.
   Reload open console tabs after changing the hub image.
@@ -46,7 +48,9 @@ integration has been measured live on Linux, macOS and Windows.
 - **`client.json`.** Keep accepting `hub_url`, `token_file`, `host_id` and `session_succession` with
   their documented meaning. A relative `token_file` resolves beside `client.json`. An omitted
   `host_id` uses the OS hostname and an omitted `session_succession` defaults to off.
-  Where supported, connection flags override environment variables, which override the profile.
+  Iris reads `client.json` beside the token file it uses, so choosing another token file also
+  chooses another profile. For ordinary connections, flags override environment variables, which
+  override that profile.
   Pinned wake uses the OS account's configuration. See the [deployment guide](deploy.md).
 - **Command line.** Keep documented commands, flags and exit statuses, and the JSON output of
   `iris status --json`. Text meant for people can change.
@@ -74,7 +78,8 @@ versions before and after the upgrade, and which procedure to use.
   database. This prepares no copy and keeps writes made since the upgrade, subject to normal
   startup recovery and retention.
 - **Rollback with a backup restore.** Rehearse with the target version. Stop the hub and prepare
-  a marked copy of the compatible pre-deploy backup before starting the previous image.
+  a marked copy of the compatible pre-deploy backup before starting the previous image. Back up the
+  current database to a separate place before replacing it.
   Writes committed after the backup are lost from the restored database.
 
 Before deploying, record the running image and version and take the pre-deploy backup described in
@@ -94,8 +99,8 @@ copied host tokens. Start with the destination's current owner credential and en
 tokens.
 See [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore).
 
-A marked restore starts a new event stream and revokes copied connector grants.
-People must connect their assistants again.
+The first start on a marked copy begins a new event stream. A hub that has the remote connector also
+revokes the copied connector grants, so people must approve their assistants again.
 See the [restore runbook](deploy.md#retention-and-restore-adr-006) and
 [named-console recovery](console-activation.md#restore-a-database-with-browser-access-isolated).
 

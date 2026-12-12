@@ -179,8 +179,9 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    `hub.token` nor the console key, which by default sits beside the database as
    `iris.db.console.key`. Copy both as well. A hub that enforces host-bound tokens (ADR 040) also
    keeps an enforcement marker in its state, by default `host-tokens` beside `hub.token`. Copy it
-   with the token file and restore them together. A compatibility backup that is restored without
-   its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
+   with the token file. If the hub's volume is lost, restore them together. A rollback on the same
+   hub replaces only the database and keeps the current owner token and enforcement marker.
+   A compatibility backup that is restored without its marker and without `--require-host-tokens` starts in compatibility mode. If `--db` and
    `--token-file` share a directory symlink or junction that could be retargeted to a backup, give
    `--host-token-marker` a path outside it. The backup's name carries the time, because the backup
    refuses a destination that exists, and the same release can be deployed a second time.
@@ -257,7 +258,8 @@ marker. An older hub binary has no general startup schema-version fence. For exa
 New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` rejects the
 10-column table. If the migrations differ or the live state is incompatible, stop the hub and
 restore the compatible pre-deploy backup as described below. Restoring that backup loses any
-mail and state written after it was taken.
+mail and state written after it was taken, so first back up the current database to a separate
+private place.
 
 Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
 same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
@@ -532,7 +534,8 @@ later sweep may remove them again once the restored evidence qualifies. A restor
 later deletions or recover writes made after the snapshot.
 
 Before the first rollout, rehearse on a copy of the pre-deploy backup and keep the original. To
-roll back across migration 033 to `v0.1.18`, stop the hub and restore the compatible pre-deploy
+roll back across migration 033 to `v0.1.18`, which predates host-token enforcement and so cannot
+serve an enforced deployment, stop the hub and restore the compatible pre-deploy
 backup before starting the older binary: `v0.1.18` has no startup version fence, so it would open
 schema 33 silently, then fail on new `Agent` inserts (positional 7-value insert against the
 10-column table) and omit tombstone filtering on reads and sends. Replacing the binary cannot undo
@@ -542,7 +545,9 @@ after that backup.
 A failed check prints `FAIL` and exits
 non-zero. This checks agent recovery, not named browser authentication. Before a real
 restore, stop the hub and follow [console isolation, fresh-key activation and grant
-review](console-activation.md#restore-a-database-with-browser-access-isolated). Copy the
+review](console-activation.md#restore-a-database-with-browser-access-isolated). Back up the current
+database with `iris admin backup` to a separate private place: the next step destroys it, and the
+writes made since the older backup exist nowhere else. Copy the
 reviewed backup over `iris.db` while stopped, removing its old `-wal` and `-shm` files. Never move
 the backup file itself into place: the first start consumes the restore marker of the file it runs
 on, and the archive should keep a marked copy. If restore-check warned that the backup has no
@@ -552,8 +557,15 @@ restore marker, mark the copy on the host before it goes into place, while no hu
 iris admin mark-restored /path/to/backup-copy.db
 ```
 
-It sets the marker and changes nothing else in the file. It refuses a file that is not a hub
-database, and a database that a hub has open under that path or a link to it; it cannot see a hub
+When the destination enforces host-bound tokens, always prepare the copy with
+`iris admin mark-restored --require-host-tokens` instead, even if it already has a restore marker. Run it
+with the binary of the version that will open the copy, because it migrates the copy to that
+binary's schema. Check the copy with `restore-check` as above, then start with the destination's
+current owner token and enforcement marker, and enroll new host tokens. The plain command leaves the copied
+tokens active, and an enforced hub refuses to start on such a copy.
+
+Without that flag, the command sets the marker and changes nothing else in the file.
+It refuses a file that is not a hub database, and a database that a hub has open under that path or a link to it; it cannot see a hub
 that opened the file through a hard link or another mount. It writes the marker into the database
 file itself before it reports success. If another process keeps the copy open in a way that stops
 that, it fails and says so; close that process and run it again. Keep the old console key
