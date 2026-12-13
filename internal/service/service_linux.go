@@ -42,7 +42,11 @@ func (m systemdManager) Install(ctx context.Context) error {
 	if _, err := m.run.Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err := m.run.Run(ctx, "systemctl", "--user", "enable", "--now", "iris.service")
+	if _, err := m.run.Run(ctx, "systemctl", "--user", "enable", "iris.service"); err != nil {
+		return err
+	}
+	// restart starts a stopped unit and replaces an active one with the new binary and flags.
+	_, err := m.run.Run(ctx, "systemctl", "--user", "restart", "iris.service")
 	return err
 }
 

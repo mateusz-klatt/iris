@@ -941,9 +941,9 @@ credential at the next service restart, and the previous owner token stops worki
 whenever a local `--host-id` plan finds the service and the client token naming the same file,
 whether or not the ID changes. It does not move the owner token, and nothing stops a host token
 from being written there. Migrate first, as ADR 040 describes: copy the current owner token to a
-separate private file (0600 on Unix or an owner-only DACL on Windows), stop the old process
-with `iris service stop`, run
-`iris service install --token-file OWNER-PATH`, and check owner access there with
+separate private file (0600 on Unix or an owner-only DACL on Windows), run
+`iris service install --token-file OWNER-PATH` (which restarts the managed hub with a short
+interruption so the new owner file takes effect), and check owner access there with
 `iris token --owner-token-file OWNER-PATH list`. Then issue and install a bound client token
 using the [cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation).
 ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed

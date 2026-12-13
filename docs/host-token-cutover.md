@@ -73,8 +73,8 @@ wait_hub() {
 ```
 
 On Windows, set the same paths as PowerShell variables: `$Db`, `$Owner`, `$Key`,
-`$Marker`, `$Listen`, and `$Backup` in step 2. `iris service install` waits for
-the hub there.
+`$Marker`, `$Listen`, and `$Backup` in step 2. `iris service install` restarts a
+running managed hub (with a short interruption) and waits for it to answer there.
 
 **Owner.** Use the *current* owner path, even if it is still named `hub.token`.
 
@@ -192,14 +192,14 @@ to the directory as well. Check the ACL and backup before proceeding.
 **Owner.** If the hub reads the local client's `hub.token` at startup,
 copy it to a new owner-only path before replacing the client's file. Until
 now `$owner` names that shared file. Keep the same secret in this step, and
-choose a new path that does not exist. Approve a short restart so the running
-process switches to the new path. On a user-managed service:
+choose a new path that does not exist. `iris service install` restarts the
+managed hub with a short interruption so the running process switches to the
+new path. On a user-managed service:
 
 ```sh
 owner_new=/srv/iris/hub-owner.token
 test ! -e "$owner_new" &&
   install -m 600 "$owner" "$owner_new" &&
-  iris service stop &&
   iris service install --listen "$listen" --db "$db" --token-file "$owner_new" --require-host-tokens=false &&
   wait_hub &&
   iris token --owner-token-file "$owner_new" list &&
@@ -219,8 +219,9 @@ reinstall it with the previous `--token-file`. The shared file still holds the
 owner secret, because nothing has replaced it yet.
 
 On Windows, copy into an owner-only directory using the ACL procedure in
-step 4. Check first that the new path does not exist, run the same
-`iris service` commands one at a time, and stop at the first failure. Run the
+step 4. Check first that the new path does not exist, run `iris service install`
+with the new `--token-file` (stop any unmanaged hub on that address first if
+install reports one), then `iris service status`, and stop at the first failure. Run the
 owner list with the new file. Only when it succeeds, set `$Owner` and `$Marker`
 to the new paths.
 

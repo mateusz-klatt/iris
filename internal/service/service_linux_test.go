@@ -34,9 +34,13 @@ func TestSystemdInstallDoesNotCallTheHost(t *testing.T) {
 	if !strings.Contains(string(body), "ExecStart=/opt/iris serve") || !strings.Contains(string(body), Marker) {
 		t.Fatal(string(body))
 	}
-	joined := strings.Join(run.calls, "\n")
-	if !strings.Contains(joined, "systemctl --user daemon-reload") || !strings.Contains(joined, "systemctl --user enable --now iris.service") {
-		t.Fatal(joined)
+	want := []string{
+		"systemctl --user daemon-reload",
+		"systemctl --user enable iris.service",
+		"systemctl --user restart iris.service",
+	}
+	if strings.Join(run.calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("%v", run.calls)
 	}
 	st, err := mgr.Status(context.Background())
 	if err != nil || !st.Installed || !st.Active {
@@ -238,5 +242,90 @@ func TestSystemdStartAndStop(t *testing.T) {
 	}
 	if got := strings.Join(run.calls, "\n"); got != "systemctl --user start iris.service\nsystemctl --user stop iris.service" {
 		t.Fatal(got)
+	}
+}
+
+type recordingFailRun struct {
+	calls []string
+	fail  string
+}
+
+func (f *recordingFailRun) Run(_ context.Context, name string, args ...string) (string, error) {
+	call := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, call)
+	if f.fail != "" && strings.Contains(call, f.fail) {
+		return "", errors.New("exit status 1")
+	}
+	return "", nil
+}
+
+func TestSystemdReinstallRestartsWithNewSettings(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	first := newManager(home, "", []string{"/opt/iris", "serve", "--listen", "127.0.0.1:7878"}, &fakeRun{})
+	if err := first.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	run := &fakeRun{}
+	second := newManager(home, "", []string{"/opt/iris-v2", "serve", "--listen", "127.0.0.1:7878", "--require-host-tokens"}, run)
+	if err := second.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(home, ".config", "systemd", "user", "iris.service")
+	body, err := os.ReadFile(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExec := "ExecStart=/opt/iris-v2 serve --listen 127.0.0.1:7878 --require-host-tokens"
+	if !strings.Contains(string(body), wantExec) || !strings.Contains(string(body), Marker) {
+		t.Fatal(string(body))
+	}
+	want := []string{
+		"systemctl --user daemon-reload",
+		"systemctl --user enable iris.service",
+		"systemctl --user restart iris.service",
+	}
+	if strings.Join(run.calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got %v, want %v", run.calls, want)
+	}
+}
+
+func TestSystemdInstallReportsFailedRestartAndRefusesForeignWithoutStopping(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		fail string
+		want []string
+	}{
+		{"daemon-reload", []string{"systemctl --user daemon-reload"}},
+		{"enable", []string{"systemctl --user daemon-reload", "systemctl --user enable iris.service"}},
+		{"restart", []string{"systemctl --user daemon-reload", "systemctl --user enable iris.service", "systemctl --user restart iris.service"}},
+	} {
+		t.Run(tc.fail, func(t *testing.T) {
+			run := &recordingFailRun{fail: tc.fail}
+			mgr, _ := installed(t, t.TempDir(), run)
+			if err := mgr.Install(ctx); err == nil {
+				t.Fatalf("%s failure was hidden", tc.fail)
+			}
+			if strings.Join(run.calls, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("got %v, want %v", run.calls, tc.want)
+			}
+		})
+	}
+
+	home := t.TempDir()
+	unit := filepath.Join(home, ".config", "systemd", "user", "iris.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte("[Service]\nExecStart=/bin/true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := &fakeRun{}
+	if err := newManager(home, "", []string{"/opt/iris", "serve"}, run).Install(ctx); err == nil {
+		t.Fatal("expected refusal for foreign unit")
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("foreign unit ran systemctl: %v", run.calls)
 	}
 }

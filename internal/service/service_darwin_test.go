@@ -326,6 +326,51 @@ func TestLaunchdInstallReplacesALoadedJob(t *testing.T) {
 	}
 }
 
+func TestLaunchdReinstallAppliesNewSettings(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	first := newManager(home, "", []string{"/opt/iris", "serve", "--listen", "127.0.0.1:7878"}, &launchRun{}).(launchdManager)
+	if err := first.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	run := &launchRun{}
+	second := newManager(home, "", []string{"/opt/iris-v2", "serve", "--listen", "127.0.0.1:7878", "--require-host-tokens"}, run).(launchdManager)
+	if err := second.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(second.plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "<string>/opt/iris-v2</string>") || !strings.Contains(string(body), "<string>--require-host-tokens</string>") {
+		t.Fatal(string(body))
+	}
+	want := []string{
+		"launchctl bootout " + second.target(),
+		"launchctl bootstrap " + second.domain() + " " + second.plist,
+	}
+	if strings.Join(run.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %v, want %v", run.calls, want)
+	}
+
+	foreign := launchManager(t.TempDir(), &launchRun{})
+	if err := os.MkdirAll(filepath.Dir(foreign.plist), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign.plist, []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	foreignRun := &launchRun{}
+	foreign.run = foreignRun
+	if err := foreign.Install(ctx); err == nil {
+		t.Fatal("overwrote a foreign plist")
+	}
+	if len(foreignRun.calls) != 0 {
+		t.Fatalf("foreign plist ran launchctl: %v", foreignRun.calls)
+	}
+}
+
 func TestLaunchdInstallReportsAFailedBootstrap(t *testing.T) {
 	m := launchManager(t.TempDir(), &launchRun{fail: "bootstrap"})
 	if err := m.Install(context.Background()); err == nil {

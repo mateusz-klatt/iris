@@ -7,16 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/integrate"
+	"github.com/mateusz-klatt/iris/internal/service"
 )
 
 type setupPlugins struct{}
@@ -1060,5 +1065,129 @@ func TestSetupSavesTheHostID(t *testing.T) {
 	}
 	if code, text, _ := run("--host-id", "desk-02"); code != 0 || saved() != "desk-02" || !strings.Contains(text, "This replaces host_id Desk-01.") {
 		t.Fatalf("code %d saved %q\n%s", code, saved(), text)
+	}
+}
+
+func TestWaitForLocalHubPollsUntilReadyOrCancelled(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/status" {
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	waitForLocalHub(context.Background(), srv.Listener.Addr().String())
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("attempts = %d, want 2", got)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	waitForLocalHub(ctx, closedAddr)
+}
+
+func TestSetupWaitsForRestartedLocalHubBeforeDoctor(t *testing.T) {
+	serviceSandbox(t)
+	var probes atomic.Int32
+	var restarted atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !restarted.Load() || probes.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	token := filepath.Join(home, "hub.token")
+	cfgPath := filepath.Join(home, "client.json")
+	var steps []string
+	hostService = func(_, _ string, _ []string) service.Manager {
+		return testServiceInstaller{install: func() error {
+			steps = append(steps, "install")
+			if _, err := os.Stat(cfgPath); err != nil {
+				t.Errorf("client.json missing before restart: %v", err)
+			}
+			restarted.Store(true)
+			return nil
+		}}
+	}
+
+	var out bytes.Buffer
+	code := setup([]string{"--yes", "--hub", srv.URL}, setupEnv{
+		out: &out, errw: &out, getenv: func(string) string { return "" },
+		tokenFile: token,
+		layout:    integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect:    func(func(string) (string, error)) []string { return nil },
+		waitHub: func(ctx context.Context, listen string) {
+			steps = append(steps, "wait")
+			// service.json is published before waitHub and doctor run.
+			if saved, err := loadServiceSettings(); err != nil || saved.Listen != listen {
+				t.Errorf("service.json not published before wait: %+v (%v)", saved, err)
+			}
+			waitForLocalHub(ctx, listen)
+		},
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			steps = append(steps, "doctor")
+			if probes.Load() < 2 {
+				t.Errorf("doctor ran before hub became ready (probes=%d)", probes.Load())
+			}
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+	})
+	if code != 0 || strings.Join(steps, ",") != "install,wait,doctor" {
+		t.Fatalf("code=%d steps=%v\n%s", code, steps, out.String())
+	}
+
+	// waitHub is skipped when service installation fails and on remote hubs.
+	hostService = func(string, string, []string) service.Manager {
+		return scriptedService{err: errors.New("restart failed")}
+	}
+	out.Reset()
+	code = setup([]string{"--yes", "--hub", srv.URL}, setupEnv{
+		out: &out, errw: &out, getenv: func(string) string { return "" },
+		tokenFile: token,
+		layout:    integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect:    func(func(string) (string, error)) []string { return nil },
+		waitHub: func(context.Context, string) {
+			t.Fatal("waited for hub after failed install")
+		},
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: false}, nil
+		},
+	})
+	if code != 1 {
+		t.Fatalf("failed install code=%d\n%s", code, out.String())
+	}
+
+	out.Reset()
+	code = setup([]string{"--yes", "--hub", "https://hub.example"}, setupEnv{
+		out: &out, errw: &out, getenv: func(string) string { return "" },
+		tokenFile: token,
+		layout:    integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
+		detect:    func(func(string) (string, error)) []string { return nil },
+		waitHub: func(context.Context, string) {
+			t.Fatal("waited for local hub on remote setup")
+		},
+		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
+			return doctor.Result{HubUp: true, TokenOK: true}, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("remote setup code=%d\n%s", code, out.String())
 	}
 }

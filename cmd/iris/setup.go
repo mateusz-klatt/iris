@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -31,6 +32,7 @@ type setupEnv struct {
 	detect         func(func(string) (string, error)) []string
 	plugins        integrate.Plugins
 	installService func(serviceSettings) error
+	waitHub        func(context.Context, string)
 	runDoctor      func(context.Context, doctor.Options) (doctor.Result, error)
 	tokenFile      string
 }
@@ -41,7 +43,7 @@ func (env setupEnv) config() hubclient.EnvConfig {
 }
 
 func runSetup(args []string) int {
-	return setup(args, setupEnv{in: os.Stdin, out: os.Stdout, errw: os.Stderr})
+	return setup(args, setupEnv{in: os.Stdin, out: os.Stdout, errw: os.Stderr, waitHub: waitForLocalHub})
 }
 
 func setup(args []string, env setupEnv) int {
@@ -267,6 +269,9 @@ func setup(args []string, env setupEnv) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	if local && serviceErr == nil && env.waitHub != nil {
+		env.waitHub(ctx, listen)
+	}
 	res, err := env.runDoctor(ctx, doctor.Options{Layout: layout, HubURL: hubURL, TokenFile: tokenFile})
 	if err != nil {
 		_, _ = fmt.Fprintln(env.errw, err)
@@ -298,6 +303,33 @@ func setup(args []string, env setupEnv) int {
 
 func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+}
+
+// waitForLocalHub polls a restarted local hub briefly before doctor runs.
+// systemd and launchd return once the new process starts, before it binds its listener.
+func waitForLocalHub(ctx context.Context, listen string) {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for !localHubReady(waitCtx, listen) {
+		select {
+		case <-waitCtx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func localHubReady(ctx context.Context, listen string) bool {
+	reqCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	u := &url.URL{Scheme: "http", Host: listen, Path: "/v1/status"}
+	req := (&http.Request{Method: http.MethodGet, URL: u, Host: u.Host, Header: make(http.Header)}).WithContext(reqCtx)
+	res, err := hubclient.Exchange(nil, req)
+	if err != nil {
+		return false
+	}
+	_ = res.Body.Close()
+	return res.StatusCode == http.StatusOK
 }
 
 func confirmSetup(out io.Writer, reader *bufio.Reader) bool {

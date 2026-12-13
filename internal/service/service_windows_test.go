@@ -61,7 +61,10 @@ func TestDetachedHubHelper(t *testing.T) {
 	}
 	fmt.Println("detached child")
 	if addr := os.Getenv("IRIS_SERVICE_TEST_ADDR"); addr != "" {
-		_ = http.ListenAndServe(addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		tag := os.Getenv("IRIS_SERVICE_TEST_TAG")
+		_ = http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, tag)
+		}))
 	}
 	time.Sleep(time.Minute)
 	os.Exit(0)
@@ -261,6 +264,98 @@ func TestRealAutostartLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(hub.path(".pid")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("identity survived: %v", err)
+	}
+}
+
+func TestRealAutostartInstallReplacesRunningHubAndRefusesForeignHub(t *testing.T) {
+	ctx := context.Background()
+	addr := freeAddress(t)
+	dir := t.TempDir()
+	key := registryValue{testKey(t), "Iris"}
+
+	readBody := func(target string) string {
+		t.Helper()
+		res, err := readinessClient().Get("http://" + target + "/v1/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeForTest(t, res.Body.Close)
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	t.Setenv("IRIS_SERVICE_TEST_ADDR", addr)
+	t.Setenv("IRIS_SERVICE_TEST_TAG", "old")
+	oldHub := helperHub(t, dir, "hub", addr)
+	t.Cleanup(func() { _ = oldHub.Stop(ctx) })
+	oldMgr := autostartManager{value: key, command: "iris service start --listen " + addr, process: oldHub, legacy: scheduledTask{&recordingRunner{}}}
+	if err := oldMgr.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBody(addr); got != "old" {
+		t.Fatalf("initial hub answered %q, want old", got)
+	}
+	oldPID, err := os.ReadFile(oldHub.path(".pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHandle, err := oldHub.openRecorded()
+	if err != nil || oldHandle == 0 {
+		t.Fatalf("openRecorded old hub: %v %v", oldHandle, err)
+	}
+	defer closeHandleForTest(t, oldHandle)
+
+	t.Setenv("IRIS_SERVICE_TEST_TAG", "new")
+	newHub := helperHub(t, dir, "hub", addr)
+	newCmd := "iris service start --listen " + addr + " --require-host-tokens"
+	newMgr := autostartManager{value: key, command: newCmd, process: newHub, legacy: scheduledTask{&recordingRunner{}}}
+	if err := newMgr.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := windows.WaitForSingleObject(oldHandle, 0); err != nil || state != windows.WAIT_OBJECT_0 {
+		t.Fatalf("old hub did not exit on reinstall: state=%v err=%v", state, err)
+	}
+	newPID, err := os.ReadFile(newHub.path(".pid"))
+	if err != nil || string(newPID) == string(oldPID) {
+		t.Fatalf("pid was not replaced: %q %v", newPID, err)
+	}
+	if got := readBody(addr); got != "new" {
+		t.Fatalf("reinstalled hub answered %q, want new", got)
+	}
+	if saved, err := key.Read(); err != nil || saved != newCmd {
+		t.Fatalf("saved command = %q (%v), want %q", saved, err, newCmd)
+	}
+	if err := newHub.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A foreign hub answering on the address without a recorded PID is refused and left running.
+	foreignSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "foreign")
+	}))
+	defer foreignSrv.Close()
+	foreignDir := t.TempDir()
+	foreignKey := registryValue{testKey(t), "Iris"}
+	const prevCmd = "iris service start --listen 127.0.0.1:7878"
+	if err := foreignKey.Write(prevCmd); err != nil {
+		t.Fatal(err)
+	}
+	foreignHub := helperHub(t, foreignDir, "hub", foreignSrv.Listener.Addr().String())
+	foreignMgr := autostartManager{value: foreignKey, command: "iris service start --require-host-tokens", process: foreignHub, legacy: scheduledTask{&recordingRunner{}}}
+	if err := foreignMgr.Install(ctx); !errors.Is(err, errForeignHub) {
+		t.Fatalf("expected foreign hub error, got %v", err)
+	}
+	if got := readBody(foreignSrv.Listener.Addr().String()); got != "foreign" {
+		t.Fatalf("foreign hub stopped answering: %q", got)
+	}
+	if _, err := os.Stat(foreignHub.path(".pid")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("started a second hub beside a foreign one: %v", err)
+	}
+	if saved, err := foreignKey.Read(); err != nil || saved != prevCmd {
+		t.Fatalf("registry value not restored: %q (%v), want %q", saved, err, prevCmd)
 	}
 }
 
