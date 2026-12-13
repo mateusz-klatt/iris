@@ -209,3 +209,79 @@ func TestABackupNeedsNoTemporaryDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackupResolvesRelativePathsAndLiteralSpecialNames(t *testing.T) {
+	work := t.TempDir()
+	src := filepath.Join(work, "hub.db")
+	s, err := store.Open(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	a, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: "h", SessionID: "a", Cwd: "/repo", Worktree: "/repo", Source: "hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: "h", SessionID: "b", Cwd: "/repo", Worktree: "/repo", Source: "hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Call(ctx, "messages", store.Request{ExecutionID: a["execution_id"].(string), Generation: a["generation"].(int64), Key: "k", To: []string{b["agent"].(map[string]any)["name"].(string)}, Body: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+
+	destDir := filepath.Join(work, "out")
+	if err := os.Mkdir(destDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "file:backup?a=1#b%20.db"
+	if runtime.GOOS == "windows" {
+		name = "backup # %20.db"
+	}
+	t.Chdir(destDir)
+	var out bytes.Buffer
+	if err := Run(ctx, filepath.Join("..", "hub.db"), name, &out); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != name {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("unexpected files in destination directory: %v, want [%q]", names, name)
+	}
+	dest := filepath.Join(destDir, name)
+	db, _ := sql.Open("sqlite", readOnly(dest))
+	defer func() { _ = db.Close() }()
+	var body string
+	if err := db.QueryRow("SELECT body FROM Message").Scan(&body); err != nil || body != "kept" {
+		t.Fatalf("backup lacks WAL message: %q %v", body, err)
+	}
+}
+
+func TestBackupReportsPathResolutionErrors(t *testing.T) {
+	src := live(t)
+	dest := filepath.Join(t.TempDir(), "backup.db")
+	for _, failAt := range []int{1, 2} {
+		failed := errors.New("working directory unavailable")
+		real := absPath
+		calls := 0
+		absPath = func(path string) (string, error) {
+			calls++
+			if calls == failAt {
+				return "", failed
+			}
+			return real(path)
+		}
+		err := Run(t.Context(), src, dest, &bytes.Buffer{})
+		absPath = real
+		if !errors.Is(err, failed) {
+			t.Fatalf("failAt=%d: got %v, want %v", failAt, err, failed)
+		}
+	}
+}

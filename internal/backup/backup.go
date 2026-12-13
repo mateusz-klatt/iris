@@ -22,6 +22,9 @@ import (
 // protectCopy applies the Windows DACL. Tests can simulate a permission failure.
 var protectCopy = config.OwnerOnly
 
+// absPath resolves source and destination once. Tests can simulate a missing working directory.
+var absPath = filepath.Abs
+
 // Run copies the database at source to dest. It reads the source in one read transaction, as
 // SQLite's VACUUM INTO does, so the copy is a single moment of the live database with its WAL
 // applied, and it never writes to the source. It refuses a dest that exists, the live database
@@ -29,6 +32,14 @@ var protectCopy = config.OwnerOnly
 // fails rather than replace a file that appeared meanwhile, so a dest that exists is always a
 // checked copy. It writes what it copied and how to test a restore to out.
 func Run(ctx context.Context, source, dest string, out io.Writer) error {
+	source, err := absPath(source)
+	if err != nil {
+		return err
+	}
+	dest, err = absPath(dest)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(source)
 	if err != nil {
 		return err
@@ -146,6 +157,5 @@ func readOnly(path string) string { return backupDSN(path, "ro") }
 func readWrite(path string) string { return backupDSN(path, "rw") }
 
 func backupDSN(path, mode string) string {
-	abs, _ := filepath.Abs(path) // Abs fails only when the working directory is gone
-	return sqlitefile.URI(abs) + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	return sqlitefile.URI(path) + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }
