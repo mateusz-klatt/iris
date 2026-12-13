@@ -258,15 +258,16 @@ func prepare(backup, scratch string) (string, error) {
 	// working directory a relative one resolves one way through the operating system and
 	// another through filepath.Abs, which SQLite's URI uses.
 	scratch, absErr := filepath.Abs(scratch)
-	// Make the directory before listing it: Windows reports a regular file there as missing. An
-	// Abs failure leaves scratch empty, which MkdirAll also refuses.
-	mkErr := os.MkdirAll(scratch, 0o700)
-	entries, readErr := os.ReadDir(scratch)
-	if err := errors.Join(absErr, mkErr, readErr); err != nil {
-		return "", fmt.Errorf("prepare the scratch directory: %w", err)
+	entries, err := os.ReadDir(scratch)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("list the scratch directory: %w", err)
 	}
 	if len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
+	}
+	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
+	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
+		return "", err
 	}
 	raw, err := os.ReadFile(backup)
 	if err != nil {
