@@ -389,8 +389,8 @@ func TestServeClosesPreflightListenerBeforeOpeningStore(t *testing.T) {
 }
 
 func TestServeReportsAnUnexpectedListenerFailure(t *testing.T) {
-	listen, shutdown := serveListen, serveContext
-	t.Cleanup(func() { serveListen, serveContext = listen, shutdown })
+	listen := serveListen
+	t.Cleanup(func() { serveListen = listen })
 	serveListen = func(network, address string) (net.Listener, error) {
 		listener, err := net.Listen(network, address)
 		if err != nil {
@@ -401,13 +401,20 @@ func TestServeReportsAnUnexpectedListenerFailure(t *testing.T) {
 		}
 		return listener, nil
 	}
-	serveContext = func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(t.Context(), 2*time.Second)
-	}
 	dir := t.TempDir()
-	err := run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "owner.token")})
-	if !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("expected the listener failure to reach the caller, got %v", err)
+	// Leave serveContext at its real signal.NotifyContext implementation so it runs on every OS,
+	// including Windows where a process cannot send itself SIGTERM.
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "owner.token")})
+	}()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("expected the listener failure to reach the caller, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not return after listener failure")
 	}
 }
 
