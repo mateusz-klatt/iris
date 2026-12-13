@@ -820,3 +820,34 @@ func TestDetachedHubIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHostRunValueQuotingTable(t *testing.T) {
+	folders := []string{
+		"R&D",
+		"a(b)",
+		"a;b",
+		"a,b",
+		"a^b",
+		"100%",
+		"$HOME",
+		"O'Brien",
+		"O\u2019Brien",
+		"plain",
+		"my dir",
+	}
+	for _, folder := range folders {
+		t.Run(folder, func(t *testing.T) {
+			bin := `C:\Users\` + folder + `\iris.exe`
+			db := `C:\Users\` + folder + `\hub.db`
+			m := Host("", "", []string{bin, "serve", "--listen", "127.0.0.1:7878", "--db", db}).(autostartManager)
+			got, err := windows.DecomposeCommandLine(m.command)
+			if err != nil {
+				t.Fatalf("DecomposeCommandLine(%q): %v", m.command, err)
+			}
+			want := []string{bin, "service", "start", "--listen", "127.0.0.1:7878", "--db", db}
+			if !slices.Equal(got, want) {
+				t.Fatalf("parsed %q = %q, want %q", m.command, got, want)
+			}
+		})
+	}
+}

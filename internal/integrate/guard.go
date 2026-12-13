@@ -1,7 +1,5 @@
 package integrate
 
-import "strings"
-
 // Guard is the D4 command for clients that treat a missing binary as a deny.
 // Copilot on Windows uses PowerShell. Antigravity on Windows uses cmd and where.
 // Other platforms use a POSIX shell. The allow text is that client's fail-open output.
@@ -41,16 +39,16 @@ func guardPowerShell(iris, client, event, allow string) string {
 	// Test-Path sees a missing recorded binary, and Get-Command finds iris on PATH instead.
 	// $LASTEXITCODE catches a crash after it starts.
 	// exit 0 keeps a crash from becoming the hook's status; the allow text is the result.
-	find := "$i = " + psQuote(iris) + "; if (-not (Test-Path -LiteralPath $i -PathType Leaf)) { $i = (Get-Command iris -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }; "
+	find := "$i = " + PowerShellQuote(iris) + "; if (-not (Test-Path -LiteralPath $i -PathType Leaf)) { $i = (Get-Command iris -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }; "
 	run := "& $i hook --client " + client + " --event " + event
-	out := "Write-Output " + psQuote(allow)
+	out := "Write-Output " + PowerShellQuote(allow)
 	return find + "if ($i) { " + run + "; if ($LASTEXITCODE -ne 0) { " + out + " } } else { " + out + " }; exit 0"
 }
 
 func guardCmd(iris, client, event, allow string) string {
 	// Always quoted: inside the ( … ) blocks an unquoted ) ends the block, and & or ^ split or
 	// escape the command (measured on Windows by claude-home-iris-be60dbb0).
-	run := `"` + strings.ReplaceAll(iris, `"`, `""`) + `"`
+	run := cmdQuote(iris)
 	hook := " hook --client " + client + " --event " + event
 	// cmd echo prints quote characters literally. Do not wrap or double them. The closing
 	// parenthesis ends each echo, so the allow text must not contain one.

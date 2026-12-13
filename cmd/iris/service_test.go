@@ -981,6 +981,30 @@ func TestStopStatusAndUninstallIgnoreAnInvalidSavedListen(t *testing.T) {
 	}
 }
 
+func TestInstallNamesAHubItMayLeaveRunningOnWindows(t *testing.T) {
+	saved := serviceSettings{Listen: "127.0.0.1:7878", Database: `C:\old dir\hub.db`}
+	moved := serviceSettings{Listen: "127.0.0.1:7979", Database: `C:\new\hub.db`}
+	for _, tc := range []struct {
+		name        string
+		saved, next serviceSettings
+		goos, want  string
+	}{
+		{"database and address change", saved, moved, "windows", "A hub with the previous database may still run on 127.0.0.1:7878. Stop it with iris service stop --db 'C:\\old dir\\hub.db'\n"},
+		{"same address", saved, serviceSettings{Listen: saved.Listen, Database: moved.Database}, "windows", ""},
+		{"same database in another case", saved, serviceSettings{Listen: moved.Listen, Database: `c:\OLD dir\hub.db`}, "windows", ""},
+		{"first install", serviceSettings{}, moved, "windows", ""},
+		{"the service manager replaces the old hub", saved, moved, "linux", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			printOldHub(&out, tc.saved, tc.next, tc.goos)
+			if out.String() != tc.want {
+				t.Fatalf("got %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
 func TestServiceReinstallStagesSettingsBeforeRestartAndReportsFailure(t *testing.T) {
 	serviceSandbox(t)
 	dir := t.TempDir()

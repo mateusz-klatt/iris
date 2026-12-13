@@ -6,11 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
@@ -120,6 +122,7 @@ func runService(args []string) int {
 			return 1
 		}
 		fmt.Println("installed")
+		printOldHub(os.Stdout, saved, settings, runtime.GOOS)
 		return 0
 	}
 	mgr, err := userServiceWithSettings(settings)
@@ -310,6 +313,16 @@ func installUserServiceSettings(ctx context.Context, settings serviceSettings) e
 		return serviceInstallRecovery(settings, fmt.Errorf("%w: %w", errServiceSettingsUnpublished, err))
 	}
 	return nil
+}
+
+// printOldHub names a hub that an install on Windows may leave running. The managed hub is found
+// there beside its database, so a new database and a new address together hide the old one.
+func printOldHub(w io.Writer, saved, settings serviceSettings, goos string) {
+	if goos != "windows" || saved.Database == "" || strings.EqualFold(saved.Database, settings.Database) || saved.Listen == settings.Listen {
+		return
+	}
+	stop := shellCommand([]string{"iris", "service", "stop", "--db", saved.Database}, goos)
+	_, _ = fmt.Fprintf(w, "A hub with the previous database may still run on %s. Stop it with %s\n", saved.Listen, stop)
 }
 
 func serviceInstallRecovery(settings serviceSettings, err error) error {

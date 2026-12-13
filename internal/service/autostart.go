@@ -35,7 +35,10 @@ type autostartManager struct {
 	legacy  retired
 }
 
-var errForeignHub = errors.New("another hub is already answering on this address and is not managed by this service; stop that hub and run iris service install again")
+var (
+	errForeignHub = errors.New("another hub is already answering on this address and is not managed by this service; stop that hub and run iris service install again")
+	errNoHub      = errors.New("the new hub did not start, so no hub is running for this service now; iris service start starts it with the previously installed settings")
+)
 
 func (m autostartManager) Start(ctx context.Context) error {
 	if m.process.Responds(ctx) {
@@ -67,7 +70,7 @@ func (m autostartManager) Install(ctx context.Context) error {
 		return errors.Join(errForeignHub, m.restore(prev))
 	}
 	if err := m.process.Start(ctx); err != nil {
-		return errors.Join(err, m.restore(prev))
+		return errors.Join(errNoHub, err, m.restore(prev))
 	}
 	// Installation verifies readiness; service start itself returns after spawning.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

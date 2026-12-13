@@ -420,7 +420,7 @@ func TestAutostartInstallRestoresRegistrationWhenStopOrStartFails(t *testing.T) 
 	startFailValue := &memoryValue{text: prev}
 	startFailProc := &memoryProcess{up: true, startErr: failed}
 	m = autostartManager{value: startFailValue, command: prev + " --require-host-tokens", process: startFailProc, legacy: &memoryTask{}}
-	if err := m.Install(ctx); !errors.Is(err, failed) {
+	if err := m.Install(ctx); !errors.Is(err, failed) || !errors.Is(err, errNoHub) {
 		t.Fatalf("start failure: %v", err)
 	}
 	if startFailProc.stops != 1 || startFailProc.starts != 1 || startFailValue.text != prev {

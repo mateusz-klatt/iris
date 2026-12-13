@@ -329,3 +329,43 @@ func TestSystemdInstallReportsFailedRestartAndRefusesForeignWithoutStopping(t *t
 		t.Fatalf("foreign unit ran systemctl: %v", run.calls)
 	}
 }
+
+func TestSystemdInstallRefusesControlCharactersBeforeWritingOrStopping(t *testing.T) {
+	ctx := context.Background()
+
+	// Fresh install: no unit file or directory is written and systemctl is never called.
+	freshHome := t.TempDir()
+	freshRun := &fakeRun{}
+	if err := newManager(freshHome, "", []string{"/opt/a\nb/iris", "serve"}, freshRun).Install(ctx); err == nil {
+		t.Fatal("expected refusal for newline in binary path")
+	}
+	freshUnit := filepath.Join(freshHome, ".config", "systemd", "user", "iris.service")
+	if _, err := os.Stat(freshUnit); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unit file exists after refusal: %v", err)
+	}
+	if len(freshRun.calls) != 0 {
+		t.Fatalf("systemctl ran on invalid argv: %v", freshRun.calls)
+	}
+
+	// Reinstall over an existing managed unit: the old unit stays untouched and the service is not stopped.
+	existingHome := t.TempDir()
+	if err := newManager(existingHome, "", []string{"/opt/iris", "serve"}, &fakeRun{}).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	existingUnit := filepath.Join(existingHome, ".config", "systemd", "user", "iris.service")
+	before, err := os.ReadFile(existingUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reinstallRun := &fakeRun{}
+	if err := newManager(existingHome, "", []string{"/opt/iris", "serve", "--token-file", "/tmp/bad\npath"}, reinstallRun).Install(ctx); err == nil {
+		t.Fatal("expected refusal for newline in flag argument")
+	}
+	after, err := os.ReadFile(existingUnit)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("existing unit changed after refusal: %v\n%s", err, after)
+	}
+	if len(reinstallRun.calls) != 0 {
+		t.Fatalf("systemctl ran on invalid reinstall: %v", reinstallRun.calls)
+	}
+}

@@ -824,6 +824,7 @@ func TestServeCommandQuotesOwnerPathsInTheHostShell(t *testing.T) {
 		{"linux", "/plain/owner.token", "/plain/hub.db", "iris serve --listen 127.0.0.1:7878 --token-file /plain/owner.token --db /plain/hub.db --require-host-tokens"},
 		{"linux", "/p/owner's $(date).token", "/p/hub db", `iris serve --listen 127.0.0.1:7878 --token-file '/p/owner'"'"'s $(date).token' --db '/p/hub db' --require-host-tokens`},
 		{"windows", `C:\Users\Owner's A B\owner.token`, `C:\DB\hub.db`, `iris serve --listen 127.0.0.1:7878 --token-file 'C:\Users\Owner''s A B\owner.token' --db 'C:\DB\hub.db' --require-host-tokens`},
+		{"windows", "C:\\Users\\O\u2018\u2019\u201a\u201bBrien\\owner.token", `C:\Users\R&D\hub.db`, "iris serve --listen 127.0.0.1:7878 --token-file 'C:\\Users\\O\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201bBrien\\owner.token' --db 'C:\\Users\\R&D\\hub.db' --require-host-tokens"},
 	} {
 		configured := serviceSettings{Listen: "127.0.0.1:7878", TokenFile: tc.tokenFile, Database: tc.database, RequireHostTokens: true}
 		if got := serveCommand(configured, tc.goos); got != tc.want {

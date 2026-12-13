@@ -1602,6 +1602,8 @@ Running `iris service install` (or local `iris setup`) over a running managed se
 service definition and restarts the hub with the new binary and flags, causing a short
 interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or
 stopping anything; otherwise it writes the unit and runs `daemon-reload`, `enable` and `restart`.
+It also refuses a control character in any argument and a quote or backslash in the path of the
+binary, because systemd can't start such a unit.
 On macOS, `install` refuses a plist without Iris's marker before changing anything; otherwise it
 writes the plist and runs `bootout` and `bootstrap`.
 On Windows the `Iris` value under
@@ -1615,7 +1617,8 @@ process), starts the new hub (restoring the previous Run value if spawning fails
 readiness. Because Windows identifies the managed hub from the PID file beside the target
 database, changing `--db` to another path or file name cannot stop a hub started for the previous
 database: if the listen address is unchanged, the probe refuses until that hub is stopped; if both
-database and listen address change, the old process keeps running until stopped separately.
+database and listen address change, the old process keeps running until stopped separately, and
+install prints the command that stops it.
 `service start` detaches `iris serve` without a console, logging beside the
 database; `service stop` checks the pid file's process creation time before termination.
 `iris service start` is a no-op if the hub is already running on every OS, and the database OS lock

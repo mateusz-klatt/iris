@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -251,6 +252,8 @@ func setup(args []string, env setupEnv) int {
 			serviceErr = err
 			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
 			code = 1
+		} else {
+			printOldHub(env.out, localService.saved, localService.settings, runtime.GOOS)
 		}
 	}
 	done := map[string]bool{}
@@ -394,9 +397,6 @@ var unquotedServiceArg = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
 // expands a word that starts with = to a command path, and a leading - reads like an option.
 var unquotedHostID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// PowerShell recognizes typographic single quotes and escapes each by doubling it.
-var powerShellSingleQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
-
 // serveCommand shows the managed arguments in PowerShell or POSIX shell syntax.
 func serveCommand(settings serviceSettings, goos string) string {
 	return shellCommand(append([]string{"iris"}, serviceServeArgs(settings)...), goos)
@@ -409,11 +409,11 @@ func shellCommand(args []string, goos string) string {
 			quoted[i] = arg
 			continue
 		}
-		escaped := strings.ReplaceAll(arg, "'", `'"'"'`)
 		if goos == "windows" {
-			escaped = powerShellSingleQuotes.Replace(arg)
+			quoted[i] = integrate.PowerShellQuote(arg)
+			continue
 		}
-		quoted[i] = "'" + escaped + "'"
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
 	}
 	return strings.Join(quoted, " ")
 }

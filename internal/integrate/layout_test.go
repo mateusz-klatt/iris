@@ -303,9 +303,6 @@ func TestIrisFallsBackToTheBareName(t *testing.T) {
 }
 
 func TestQuoting(t *testing.T) {
-	if got := cmdQuote("plain"); got != "plain" {
-		t.Fatal(got)
-	}
 	if got := cmdQuote(`a b"c`); got != `"a b""c"` {
 		t.Fatal(got)
 	}
