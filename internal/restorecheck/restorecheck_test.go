@@ -250,6 +250,25 @@ func TestScratchCopyRefusesAFileCreatedAfterListing(t *testing.T) {
 	}
 }
 
+func TestScratchCopyRemovesTheEmptyFileIfProtectionFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	failed := errors.New("cannot protect scratch copy")
+	real := protectCopy
+	t.Cleanup(func() { protectCopy = real })
+	protectCopy = func(got string) error {
+		if info, err := os.Stat(got); err != nil || info.Size() != 0 || got != path {
+			t.Fatalf("expected an empty scratch copy at %q, got %q (%v): %v", path, got, info, err)
+		}
+		return failed
+	}
+	if err := writeScratchCopy(path, []byte("backup bytes")); !errors.Is(err, failed) {
+		t.Fatalf("expected protection failure, got %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty scratch copy left behind: %v", err)
+	}
+}
+
 // A check that fails says FAIL and fails the run, so a bad restore cannot read as a good one.
 func TestAFailedCheckFailsTheRun(t *testing.T) {
 	real := dialWatch

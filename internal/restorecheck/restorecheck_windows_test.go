@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -44,5 +46,35 @@ func TestRestoreRefusesALockedBackupWithoutChangingIt(t *testing.T) {
 	}
 	if after, err := os.ReadFile(src); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("backup changed: %v", err)
+	}
+}
+
+func TestScratchCopyHasAProtectedOwnerOnlyDACL(t *testing.T) {
+	src, scratch := backup(t, false), t.TempDir()
+	// Give new children an inheritable ACE so a copy left to inherit fails this test.
+	if err := config.OwnerOnly(scratch); err != nil {
+		t.Fatal(err)
+	}
+	db, err := prepare(src, scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := windows.GetNamedSecurityInfo(db, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := actual.String()
+	_, gotACEs, _ := strings.Cut(got, "(")
+	_, wantACEs, _ := strings.Cut(want.String(), "(")
+	if !strings.HasPrefix(got, "D:P") || gotACEs != wantACEs {
+		t.Fatalf("scratch copy DACL = %s, want %s", got, want)
 	}
 }
