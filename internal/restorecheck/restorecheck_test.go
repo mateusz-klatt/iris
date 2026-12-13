@@ -335,10 +335,17 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	// Naming a regular file directly fails os.ReadDir with ENOTDIR on both Unix and Windows,
-	// whereas a path underneath a file returns ERROR_PATH_NOT_FOUND (ErrNotExist) on Windows.
-	if err := Run(context.Background(), src, file, Options{}, &out); err == nil || !strings.Contains(err.Error(), "list the scratch directory") {
-		t.Fatalf("a regular file as scratch directory: %v", err)
+	// Windows reports a regular file, and any path under one, as missing. A name it does not
+	// allow is a path it cannot list.
+	unlistable := file
+	if runtime.GOOS == "windows" {
+		unlistable = filepath.Join(filepath.Dir(file), "a|b")
+	}
+	if err := Run(context.Background(), src, unlistable, Options{}, &out); err == nil || !strings.Contains(err.Error(), "list the scratch directory") {
+		t.Fatalf("a scratch path that cannot be listed: %v", err)
+	}
+	if err := Run(context.Background(), src, file, Options{}, &out); err == nil {
+		t.Fatal("a regular file was accepted as scratch directory")
 	}
 	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), Options{}, &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
