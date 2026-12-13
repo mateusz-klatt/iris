@@ -4,6 +4,7 @@ Test names beginning with `TestCompat` use the `compat` build tag. The Windows r
 
 ## Dropped replies after hub commit
 
+- **Hook.** `TestEditAfterLostShimSuccessionReply` checks four edits against a live competing claim across the child's original lease. `TestLostShimReplyAdmission` checks the retry's session, lineage, generation and end floors, damaged evidence and an optional write failure.
 - **M2e/M2f, binding.** `TestM2eRow2DroppedReplyReplaysSameChild`, `TestM2eRefreshAndRenew`, and `TestM2fExactReplayAfterTwoLostReplies` cover reuse of the predecessor after a transport failure. The M2f test drops two committed replies and checks discovery and replay by a surviving Claude shim and a fresh Codex root. It verifies the published pair, one child, one creation event and a decreasing remaining lease.
 - **M2a, store.** `TestSucceedReplaysShimAndHookWinnersWithoutSideEffects` checks lease, claim, event, and generation-change state across replay.
 

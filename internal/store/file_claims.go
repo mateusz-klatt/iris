@@ -135,7 +135,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 			if err := refuseControl(raw); err != nil {
 				return nil, err
 			}
-			clean, err := cleanPath(raw, "exact", false)
+			clean, err := cleanPath(raw, false)
 			if err != nil {
 				return nil, err
 			}
@@ -207,12 +207,7 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		var text string
-		if _, held := c["fence"]; held {
-			text = claimConflictText(c, place) + " Message them with the send tool, or work on something else."
-		} else {
-			text = plannedConflictText(c, place)
-		}
+		text := groupedConflictText(c, place)
 		text += " Do not bypass this with a shell command."
 		if action == "deny" {
 			text += " Ask the human if you need help resolving this conflict."
@@ -444,6 +439,13 @@ func plannedConflictText(c map[string]any, place string) string {
 		paths += " and " + display.Inline(fmt.Sprint(c["claimed_path"]))
 	}
 	return fmt.Sprintf("Iris: this request names overlapping grants for %s across checkouts%s. Edit one checkout at a time, or work on something else.", paths, place)
+}
+
+func groupedConflictText(c map[string]any, place string) string {
+	if _, held := c["fence"]; held {
+		return claimConflictText(c, place) + " Message them with the send tool, or work on something else."
+	}
+	return plannedConflictText(c, place)
 }
 
 // coverOf is the coverage each plan has after a shared fence is adopted once.

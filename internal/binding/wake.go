@@ -44,6 +44,7 @@ func RegisterProcessWake(ctx context.Context, h *hubclient.Client, req hubclient
 	if req.Generation <= 0 {
 		return Bound{}, errGenerationFloor
 	}
+	req.OmitSessionLists = true
 	var resp hubclient.SessionResponse
 	if err := postProcessBound(ctx, h, "/v1/sessions", req, &resp); err != nil {
 		return Bound{}, err

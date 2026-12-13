@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import type { Overview } from "../src/api";
 
 test.beforeEach(async ({ page }) => {
   let account = {
@@ -28,8 +29,8 @@ const silentCodex = {
   last_hook_at: "",
 };
 
-async function serve(page: Page, overview: object, clients: object[], messages: object[] = []) {
-  await page.routeWebSocket("**/v1/ui/watch", () => {});
+async function serve(page: Page, overview: object, clients: object[], messages: object[] = [], onWatch: (socket: WebSocketRoute) => void = () => {}) {
+  await page.routeWebSocket("**/v1/ui/watch", onWatch);
   await page.route("**/v1/ui/overview", (route) => route.fulfill({ json: overview }));
   await page.route("**/v1/ui/doctor", (route) =>
     route.fulfill({ json: { hosts: [{ host: "laptop", checked_at: new Date().toISOString(), clients }] } }),
@@ -92,6 +93,43 @@ test("waits for the first session beside a silent client", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("Waiting for the first session.");
   await expect(page.getByText("No hook has arrived since install.")).toBeVisible();
   await expect(page.getByText("Cause:")).toBeVisible();
+});
+
+test("mail alerts pair by message ID across watch refreshes", async ({ page }) => {
+  const overview: Overview = {
+    repositories: [{ id: "rp_iris", name: "iris", aliases: [] }],
+    agents: [{ id: "ag_peer", name: "codex-peer", client: "codex", host: "local", repository_id: "rp_iris",
+      worktree: "/iris", branch: "main", state: "active", last_seen: "2026-11-09T10:00:00Z", unread: 0 }],
+    claims: [],
+    human_unread: 0,
+    unread_to_you: 0,
+  };
+  let watch: WebSocketRoute;
+  await serve(page, overview, [], [], (socket) => { watch = socket; });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "My messages" })).toBeVisible();
+  await expect(page.locator(".stream-status")).toHaveClass(/stream-live/);
+
+  overview.human_unread = 1;
+  overview.unread_to_you = 1;
+  overview.newest_mail = { id: "ms_first", thread_id: "ms_thread", sender: "human" };
+  overview.newest_to_you = { id: "ms_first", thread_id: "ms_thread", repository_id: "rp_iris",
+    sender_account_id: "ca_anna", sender_username: "anna", sender_display_name: "Anna" };
+  watch!.send(JSON.stringify({ kind: "changed", cursor: 1 }));
+  const alert = page.getByRole("status");
+  await expect(alert).toContainText("human wrote");
+  watch!.send(JSON.stringify({ kind: "mail_to_you", cursor: 1 }));
+  await expect(alert).toContainText("To you: Anna wrote");
+  await expect(alert).not.toContainText("human wrote");
+  const open = alert.getByRole("button", { name: "Open the conversation" });
+  await expect(open).toHaveCount(1);
+
+  overview.human_unread = 2;
+  overview.newest_mail = { id: "ms_reply", thread_id: "ms_thread", sender: "codex-peer" };
+  watch!.send(JSON.stringify({ kind: "person_mail", cursor: 2 }));
+  await expect(alert).toContainText("codex-peer wrote");
+  await expect(alert).toContainText("To you: Anna wrote");
+  await expect(open).toHaveCount(2);
 });
 
 test("delivery rows keep their subject and time inside the screen without button chrome", async ({ page }) => {

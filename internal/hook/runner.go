@@ -710,6 +710,7 @@ func (r Runner) registerWithAttempt(ctx context.Context, state *runState, ev Eve
 			req.Generation = 0
 			req.EndedThrough = max(attempt.endedFloor, endedThrough)
 			req.RetryGeneration = max(req.RetryGeneration, req.EndedThrough)
+			attempt.retryRecord = attempt.preSnap.Record
 			sess, err = send(ctx, req)
 			if hubclient.IsCode(err, "unauthorized") {
 				return hubclient.SessionResponse{}, attempt, err
@@ -950,6 +951,7 @@ func (r Runner) sessionReq(ev Event, repo gitinfo.Repo) (hubclient.SessionReques
 		ClientPIDStartMS: anc.StartMS,
 		SingleSession:    singleSession(ev.Client) || proc.SingleSession(anc, string(ev.Client)),
 		Source:           "hook",
+		OmitSessionLists: ev.Kind != KindSessionStart && ev.Kind != KindSubagentStart,
 	}, nil
 }
 
@@ -1059,7 +1061,11 @@ func isAbsPath(p string) bool {
 	if strings.HasPrefix(p, "/") {
 		return true
 	}
-	return len(p) >= 3 && p[1] == ':' && p[2] == '/'
+	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
+		return false
+	}
+	drive := p[0]
+	return ('A' <= drive && drive <= 'Z') || ('a' <= drive && drive <= 'z')
 }
 
 func joinPath(base, rel string) string {

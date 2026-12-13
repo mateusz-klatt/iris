@@ -112,14 +112,24 @@ func TestShellStatusAgainstRealHub(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "shared"), []byte("shell edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	const literal = "[slug].tsx"
+	if err = os.WriteFile(filepath.Join(root, literal), []byte("literal shell edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	request.Kind = "after"
 	request.Status, err = gitinfo.Status(ctx, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, err := client.Reconcile(ctx, request)
-	if err != nil || !strings.Contains(out.Message, "Shell edit detected") {
+	if err != nil || !strings.Contains(out.Message, "Shell edit detected") || len(out.Conflicts) != 1 || out.Conflicts[0].Path != "shared" {
 		t.Fatalf("missing shell conflict: %#v %v", out, err)
+	}
+	touch, err := client.Touch(ctx, hubclient.TouchRequest{
+		ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "after-shell", Paths: []string{literal},
+	})
+	if err != nil || touch.Action != "deny" || !strings.Contains(touch.Message, literal+" is held by "+shell.Agent.Name) {
+		t.Fatalf("shell did not claim the literal path: %+v %v", touch, err)
 	}
 }
 

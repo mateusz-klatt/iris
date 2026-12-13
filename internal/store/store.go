@@ -265,10 +265,12 @@ type transaction struct {
 	connectorGrantCursor *connectorGrantCursor
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
-	conn      *sql.Conn
-	ctx       context.Context
-	s         *Store
-	notify    bool
+	// Only cached may use the original remote spelling to check a pre-cleanup digest.
+	legacyRemoteRequest *Request
+	conn                *sql.Conn
+	ctx                 context.Context
+	s                   *Store
+	notify              bool
 	// expireTick records the monotonic tick of expire calls in this transaction,
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
@@ -420,6 +422,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	}
 	err = s.transact(startup, func(t *transaction) error {
 		if err := t.migrateSchema(clock.Now); err != nil {
+			return err
+		}
+		if err := t.cleanStoredRemotes(); err != nil {
 			return err
 		}
 		var marked int
@@ -1103,7 +1108,13 @@ func (t *transaction) cached(e execution, key, route string, request Request) (m
 		return nil, false, err
 	}
 	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
-		return nil, false, fail("key_reused", "retry key was used for a different request")
+		matches, err := t.matchesLegacyRemoteHash(e, stored, route, request.Source)
+		if err != nil {
+			return nil, false, err
+		}
+		if !matches {
+			return nil, false, fail("key_reused", "retry key was used for a different request")
+		}
 	}
 	var out map[string]any
 	decoder := json.NewDecoder(strings.NewReader(result))

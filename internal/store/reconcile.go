@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -105,16 +106,23 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 			e.WorktreeKey = key
 		}
 	}
-	for p := range r.Status {
-		if _, err = cleanPath(p, "exact", false); err != nil {
-			return nil, err
+	// Skip unusable status paths, such as a Unix filename with a backslash, so
+	// the remaining paths can still be reconciled. Keep them out of the baseline
+	// too. A nonempty snapshot with no usable path cannot establish a clean baseline.
+	status := maps.Clone(r.Status)
+	for p := range status {
+		if _, err := cleanPath(p, false); err != nil {
+			delete(status, p)
 		}
+	}
+	if len(status) == 0 && len(r.Status) > 0 {
+		return nil, fail("bad_request", "shell snapshot has no usable paths")
 	}
 	previous, scope, found, err := t.shellBaseline(e.ID)
 	if err != nil {
 		return nil, err
 	}
-	if err = t.keepShellSnapshot(e.ID, r.Status, r.Scope); err != nil {
+	if err = t.keepShellSnapshot(e.ID, status, r.Scope); err != nil {
 		return nil, err
 	}
 	// A snapshot is compared only with a baseline of the same scope, its submodule paths
@@ -125,7 +133,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// Only paths still changed after the command count. One that left the status was committed,
 	// stashed or restored by git in this worktree, which changes nothing in a holder's worktree,
 	// so it is neither warned about nor claimed.
-	changed, left := shellChanges(previous, r.Status, r.Scope)
+	changed, left := shellChanges(previous, status, r.Scope)
 	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, changed)
 	if err != nil {
 		return nil, err

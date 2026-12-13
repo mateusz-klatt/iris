@@ -13,14 +13,18 @@ import (
 // Call dispatches a domain operation. Writer operations share a single BEGIN IMMEDIATE
 // snapshot under Store.mu; pure console reads run on a query_only BEGIN DEFERRED snapshot
 // without acquiring Store.mu.
-func (s *Store) Call(ctx context.Context, operation string, r Request) (map[string]any, error) {
+func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[string]any, error) {
 	if isConsoleReadOperation(operation) {
-		return s.callRead(ctx, operation, r)
+		return s.callRead(ctx, operation, raw)
 	}
 	var out map[string]any
 	var refused *Error
 	var change *GenerationChange
 	err := s.transact(ctx, func(t *transaction) error {
+		r, changed := raw.withoutRemoteCredentials()
+		if changed {
+			t.legacyRemoteRequest = &raw
+		}
 		principal, authorized := ctx.Value(authorizationKey{}).(Principal)
 		if authorized {
 			if err := t.authorize(principal, operation, r); err != nil {

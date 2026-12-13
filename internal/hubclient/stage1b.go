@@ -92,7 +92,7 @@ type HeartbeatRequest struct {
 	SuccessionProof bool   `json:"succession_proof,omitempty"`
 }
 
-// SucceedRequest is the body of POST /v1/sessions/succeed/exact.
+// SucceedRequest supplies the body and optional header of POST /v1/sessions/succeed/exact.
 type SucceedRequest struct {
 	Client           string `json:"client"`
 	Host             string `json:"host"`
@@ -104,7 +104,10 @@ type SucceedRequest struct {
 	ClientPID        int64  `json:"client_pid,omitempty"`
 	ClientPIDStartMS int64  `json:"client_pid_start_ms,omitempty"`
 	SingleSession    bool   `json:"single_session,omitempty"`
+	OmitSessionLists bool   `json:"-"`
 }
+
+func (r SucceedRequest) omitSessionLists() bool { return r.OmitSessionLists }
 
 // Candidate decodes a session, bind, succeed, or heartbeat answer together with its
 // stage 1b classification metadata.

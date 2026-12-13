@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // Request contains the version-one wire fields. Unknown client metadata is ignored.
@@ -63,6 +65,9 @@ type Request struct {
 	// MalformedHostEncoding records a body host encoding that JSON decoding would replace.
 	// Bound authorization rejects it only on routes that consume that selector.
 	MalformedHostEncoding bool `json:"-"`
+
+	// OmitSessionLists is the caller's HTTP response preference, independent of registration.
+	OmitSessionLists bool `json:"-"`
 
 	// Connector selectors are supplied by the MCP transport after parsing its tool input.
 	ConnectorIdentityOnly bool `json:"-"`
@@ -250,7 +255,7 @@ var defaultPorts = map[string]string{"https": "443", "http": "80", "ssh": "22", 
 // https on one machine and over ssh on another has one alias. It returns nothing for a
 // host that may mean something different on another machine.
 func remoteAlias(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(gitinfo.StripRemoteCredentials(raw))
 	var host, repoPath, port string
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
 		if u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "ssh" && u.Scheme != "git" {
@@ -294,7 +299,7 @@ func localRepositoryAliases(r Request) []string {
 func checkoutRepositoryAlias(r Request) string {
 	remote := remoteAlias(r.RemoteURL)
 	if remote == "" {
-		remote = "literal:" + r.RemoteURL
+		remote = "literal:" + gitinfo.StripRemoteCredentials(r.RemoteURL)
 	}
 	return fmt.Sprintf("checkout:%q:%q:%q:%q", r.Host, strings.ReplaceAll(r.Worktree, "\\", "/"), strings.ReplaceAll(r.CommonDir, "\\", "/"), remote)
 }
@@ -608,7 +613,7 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 		if r.Source == "hook" {
 			e.HookSeenMS = t.s.clock.Now().UnixMilli()
 		}
-		return t.sessionResponse(e, lease, r.SuccessionProof)
+		return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -692,33 +697,36 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.Source == "hook" {
 		e.HookSeenMS = t.s.clock.Now().UnixMilli()
 	}
-	return t.sessionResponse(e, lease, r.SuccessionProof)
+	return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
 }
-func (t *transaction) sessionResponse(e execution, lease int64, classified bool) (map[string]any, error) {
+func (t *transaction) sessionResponse(e execution, lease int64, classified, omitLists bool) (map[string]any, error) {
 	out := baseBound(e, legacyCapabilities())
 	if classified {
 		out = bound(e)
 	}
 	out["handle"] = e.ID
 	out["lease_ms"] = lease
-	peers, err := t.agents(e.Repo)
-	if err != nil {
-		return nil, err
+	if !omitLists {
+		peers, err := t.agents(e.Repo)
+		if err != nil {
+			return nil, err
+		}
+		claims, err := t.claims(e.Repo)
+		if err != nil {
+			return nil, err
+		}
+		addSessionLists(out, e.Name, peers, claims)
 	}
-	out["peers"] = peers
-	claims, err := t.claims(e.Repo)
-	if err != nil {
-		return nil, err
-	}
-	out["claims"] = claims
 	var unread int
-	if err = t.row("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", e.AgentID).Scan(&unread); err != nil {
+	if err := t.row("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", e.AgentID).Scan(&unread); err != nil {
 		return nil, err
 	}
 	out["unread"] = unread
-	if out["attention"], err = t.attention(e); err != nil {
+	attention, err := t.attention(e)
+	if err != nil {
 		return nil, err
 	}
+	out["attention"] = attention
 	return out, nil
 }
 func (t *transaction) bind(r Request) (map[string]any, error) {
@@ -818,7 +826,7 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return t.sessionResponse(e, lease, r.SuccessionProof)
+		return t.sessionResponse(e, lease, r.SuccessionProof, r.OmitSessionLists)
 	}
 	if e, err = t.live(r.ExecutionID, r.Generation); err != nil {
 		return nil, err

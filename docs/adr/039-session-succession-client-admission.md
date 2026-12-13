@@ -302,6 +302,16 @@ refusal at or above the retained generation floor and sends that generation floo
 `retry_generation`. A failed write of the generation file alone never causes a
 generation-zero request.
 
+If the shim lost its reply, a registering hook can reach the child before the shim replays.
+The D9 retry must return the same session, `hook_seen:true` and a shim-created child immediately
+following the exact hook record read for the retry. Under the lock, the hook checks that the
+predecessor still matches, the generation floor has not advanced past it and both generations
+are above the end floor. It can then publish a hook record for the child and run the ordinary
+claim check. It preserves an already published matching child from either writer. If saving
+the new exact record fails, this repair leaves the generation file alone so the next hook can
+try again. The current claim check still runs. Once the hub has seen the hook, a shim can
+bind and renew the child without publishing anything locally.
+
 The hook checks the reply under the sessions lock before using it. A reply below the
 generation floor or at the same generation as the exact record with a different Execution
 ID fails admission. Where work intervenes, the hook repeats the locked check immediately

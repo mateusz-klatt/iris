@@ -23,7 +23,7 @@ type Repo struct {
 	Worktree   string // absolute worktree root
 	GitDir     string // this worktree's git directory
 	CommonDir  string // shared git directory
-	RemoteURL  string // origin, or the first remote
+	RemoteURL  string // origin, or the first remote, with credentials removed
 	RootCommit string // empty when the root is not cheap to read
 	Branch     string // empty when HEAD is detached
 	// WorktreeID names the worktree root by device and inode, the same through every path to
@@ -195,9 +195,9 @@ func readRemote(common string) string {
 		}
 	}
 	if origin != "" {
-		return origin
+		return StripRemoteCredentials(origin)
 	}
-	return first
+	return StripRemoteCredentials(first)
 }
 
 func unquote(s string) string {

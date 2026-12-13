@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -406,6 +407,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		writeError(w, err)
 		return
 	}
+	req.OmitSessionLists = r.Header.Get(hubclient.OmitSessionListsHeader) == "true"
 	if operation == "heartbeat" || operation == "end" {
 		req.ExecutionID = r.PathValue("id")
 	}
@@ -439,6 +441,9 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		}
 		writeError(w, err)
 		return
+	}
+	if operation == "touch" || operation == "touch_files" {
+		boundTouchRefusal(out)
 	}
 	writeJSON(w, out)
 }
@@ -482,6 +487,11 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 	if domain.Details == nil {
 		domain.Details = map[string]any{}
+	}
+	if domain.Code == "conflict" {
+		details, _ := domain.Details.(map[string]any)
+		boundConflictList(details)
+		domain.Message = boundConflictMessage(domain.Message)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(errorStatus(domain.Code))

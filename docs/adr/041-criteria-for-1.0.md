@@ -1,6 +1,6 @@
 # ADR 041: Criteria for Iris 1.0
 
-Status: accepted by the owner on 2026-11-27, together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
+Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendment-of-2026-12-12-criterion-3) on 2026-12-12. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
 
 **In short.** Iris stays at 0.x until all six criteria below hold. 1.0.0 is a promise that clients and operators can rely on the hub's contract and its rollback path. These criteria are the minimum evidence for that promise.
 
@@ -23,7 +23,7 @@ Iris 1.0.0 is tagged only when all of the following hold:
    - The owner has enabled `session_succession` on every fleet host.
    - The fleet has run with it for several days without a regression attributed to succession.
 2. **Host tokens are bound to their host.** ADR 040 is implemented, and enforcement is switched on in production. A host token can no longer act for another host's sessions.
-3. **Authoritative claim refusals deny the edit.** #464 is closed. Tool calls carry a per-occurrence identity, and `lost` and verified `key_reused` refusals of a pre-edit claim deny the edit. Every other failure keeps D3 fail-open.
+3. **Authoritative claim refusals deny the edit.** (Replaced by the [amendment below](#amendment-of-2026-12-12-criterion-3).) #464 is closed. Tool calls carry a per-occurrence identity, and `lost` and verified `key_reused` refusals of a pre-edit claim deny the edit. Every other failure keeps D3 fail-open.
 4. **The compatibility and rollback policy is written down.**
    - A document states what 1.x keeps compatible:
      - the MCP tools;
@@ -52,3 +52,24 @@ Iris 1.0.0 is tagged only when all of the following hold:
   - The seats split the work by operating system.
 - **A criterion can only be dropped or changed by a new decision recorded here.** Neither a deadline nor a single failing measurement changes it. Marking a path unsupported is allowed, and saying so is preferred to leaving it unmeasured.
 - **This ADR sets no date.**
+
+## Amendment of 2026-12-12: criterion 3
+
+**Accepted by the owner on 2026-12-12.** This text replaces criterion 3 above.
+
+**Criterion 3 now reads:**
+
+> **A `lost` error from the pre-edit touch denies the edit.** #464 is closed. For Claude Code and Codex calls that pass the ID checks of [D3, rule 8](../architecture.md#d3-one-hook-path-with-per-client-adapters), that error denies the edit. Every other error of that touch, `key_reused` included, and every other client keep D3 fail-open. Denials at registration (D9) and normal claim decisions still apply. Which clients 1.0 supports is decided under criterion 6.
+
+**What differs.** The earlier text also asked that a verified `key_reused` denies the edit. v0.15.0 denies on `lost` and leaves `key_reused` open.
+
+**Why.**
+
+- `key_reused` means only that the fingerprint stored for this agent and key does not match the incoming request. The hub cannot tell why.
+- A genuine retry can get it. If the checkout's recorded remote, or the session's generation, changed between two copies of one edit, the second copy no longer matches. The first may already hold the claim, so a denial would stop a correct edit.
+- A really different operation gets it only if it uses the same key. The hook makes the key from the client, the conversation and the call ID. So either the client reuses an ID, or the same agent sends another operation under the hook's key. No reused ID was seen in 9,423 Claude Code calls and 699 Codex calls in local logs, nor in the captures of repeated identical edits. This is an observation, not a promise by either vendor.
+
+**What stays open.**
+
+- If a client starts to reuse IDs, a second, different edit can pass without a claim. The release routine therefore [repeats the captures](../release.md#client-call-ids) for new client versions.
+- [#464](https://github.com/mateusz-klatt/iris/issues/464) sketches a digest that could show that two requests with one key differ in tool, paths or rename ends. It could not see a change of content alone. Adding a denial later needs a review against the [compatibility policy](../compatibility.md).
