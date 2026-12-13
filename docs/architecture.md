@@ -40,8 +40,9 @@ port, or a service name such as `http-alt` (ASCII letters in either case, digits
 hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
 address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
 
-Before opening the database, `iris serve` binds the port, prepares the owner token and loads any
-configured TLS certificate and key. It starts serving requests after the handler is ready.
+Before opening the database, `iris serve` checks that the port can be bound (closing that probe
+listener at once), loads any configured TLS certificate and key, and prepares the owner token.
+It binds the port again and starts serving requests only after the store and handler are ready.
 
 Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
@@ -921,8 +922,8 @@ Changes from the reference schema:
    idle sessions can reattach too. An unbound shim needs the hook's live generation file to
    reattach. Codex id-mode sub-agent and foreign-session lookups renew nothing. At the deadline,
    the recovering Execution is lost. Repeated restarts cannot extend the window, because an
-   existing deadline is never moved, and an expired generation is never revived. A failure to
-   bind the port, prepare the token or load the TLS key pair leaves the database untouched.
+   existing deadline is never moved, and an expired generation is never revived. A failed preflight
+   bind, TLS key-pair load or token preparation leaves the database untouched.
 
    A hook is a new process for every tool call, so it keeps the last generation for its session
    in a file beside the token and sends it as that proof. Without proof, a recovering session's
