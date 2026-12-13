@@ -1354,7 +1354,9 @@ describe("Iris operator console", () => {
     );
     const { unmount } = render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
-    expect(screen.getByText("No conversations with you yet")).toBeVisible();
+    expect(screen.queryByText("No conversations with you yet")).toBeNull();
+    expect(screen.queryByText("Loading messages…")).toBeNull();
+    expect(document.querySelector(".thread-list")).toHaveAttribute("aria-busy", "false");
     unmount();
 
     rejectFetch((url) => /\/v1\/ui\/threads\?/.test(url), abortError());
@@ -1364,7 +1366,216 @@ describe("Iris operator console", () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("No conversations with you yet")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+    expect(screen.queryByText("No conversations with you yet")).toBeNull();
+  });
+
+  it("shows a loading status instead of the empty state while the initial thread list is pending", async () => {
+    const pending = deferred<Response>();
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, human_unread: 64 })),
+      http.get("*/v1/ui/threads", ({ request }) => {
+        if (new URL(request.url).pathname !== "/v1/ui/threads") {
+          return undefined;
+        }
+        return pending.promise;
+      }),
+    );
+    try {
+      render(<App connect={() => () => {}} />);
+      expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "My messages64" })).toBeVisible();
+      const status = screen.getByRole("status");
+      expect(status).toBeVisible();
+      expect(status).toHaveTextContent("Loading messages…");
+      expect(status).toHaveClass("state-panel");
+      expect(document.querySelector(".thread-list")).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("No conversations with you yet")).toBeNull();
+
+      await act(async () => {
+        pending.resolve(HttpResponse.json(threadsPage));
+      });
+      expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(document.querySelector(".thread-list")).toHaveAttribute("aria-busy", "false");
+    } finally {
+      pending.resolve(HttpResponse.json(threadsPage));
+    }
+  });
+
+  it("shows loading before each list answers and shows the empty state only after an empty response", async () => {
+    const user = userEvent.setup({ delay: null });
+    const pending: Array<ReturnType<typeof deferred<Response>>> = [];
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, unread_to_you: 0 })),
+      http.get("*/v1/ui/threads", ({ request }) => {
+        if (new URL(request.url).pathname !== "/v1/ui/threads") {
+          return undefined;
+        }
+        const next = deferred<Response>();
+        pending.push(next);
+        return next.promise;
+      }),
+    );
+    try {
+      render(<App connect={() => () => {}} />);
+      expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const list = document.querySelector<HTMLElement>(".thread-list")!;
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(list).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("No conversations with you yet")).toBeNull();
+
+      await act(async () => {
+        pending[0]!.resolve(HttpResponse.json({ threads: [] }));
+      });
+      expect(await screen.findByText("No conversations with you yet")).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(list).toHaveAttribute("aria-busy", "false");
+
+      // Mail to you waits for its own response before showing empty text.
+      await user.click(screen.getByRole("button", { name: "Mail to you0" }));
+      await waitFor(() => expect(pending).toHaveLength(2));
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(list).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("No conversations with you yet")).toBeNull();
+      expect(screen.queryByText("No threads in this view.")).toBeNull();
+      await act(async () => {
+        pending[1]!.resolve(HttpResponse.json({ threads: [] }));
+      });
+      expect(await screen.findByText("No threads in this view.")).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(list).toHaveAttribute("aria-busy", "false");
+
+      // All activity waits for its own response before showing empty text.
+      await user.click(screen.getByRole("button", { name: "All activity" }));
+      await waitFor(() => expect(pending).toHaveLength(3));
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(list).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("No threads in this view.")).toBeNull();
+      await act(async () => {
+        pending[2]!.resolve(HttpResponse.json({ threads: [] }));
+      });
+      expect(await screen.findByText("No threads in this view.")).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(list).toHaveAttribute("aria-busy", "false");
+
+      // Changing the repository filter replaces old threads with loading until the filtered answer arrives.
+      await user.click(screen.getByRole("button", { name: /^My messages/ }));
+      await waitFor(() => expect(pending).toHaveLength(4));
+      await act(async () => {
+        pending[3]!.resolve(HttpResponse.json(threadsPage));
+      });
+      expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+
+      await user.selectOptions(within(screen.getByRole("region", { name: "Threads" })).getByRole("combobox", { name: "Repository" }), "rp_iris");
+      await waitFor(() => expect(pending).toHaveLength(5));
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(list).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByRole("button", { name: /Rollout check/ })).toBeNull();
+      expect(screen.queryByText("No threads in this view.")).toBeNull();
+      await act(async () => {
+        pending[4]!.resolve(HttpResponse.json({ threads: [] }));
+      });
+      expect(await screen.findByText("No threads in this view.")).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(list).toHaveAttribute("aria-busy", "false");
+
+      // A new search shows loading until its answer arrives.
+      await user.type(screen.getByRole("searchbox", { name: "Search mail" }), "probe");
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      await waitFor(() => expect(pending).toHaveLength(6));
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(list).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("No threads in this view.")).toBeNull();
+      expect(screen.queryByText("No matching messages.")).toBeNull();
+      await act(async () => {
+        pending[5]!.resolve(HttpResponse.json({ threads: [] }));
+      });
+      expect(await screen.findByText("No matching messages.")).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(list).toHaveAttribute("aria-busy", "false");
+    } finally {
+      for (const answer of pending) {
+        answer.resolve(HttpResponse.json({ threads: [] }));
+      }
+    }
+  });
+
+  it("clears a failed list error and shows loading when switching to another list", async () => {
+    const user = userEvent.setup({ delay: null });
+    const nextList = deferred<Response>();
+    let requests = 0;
+    server.use(
+      http.get("*/v1/ui/threads", ({ request }) => {
+        if (new URL(request.url).pathname !== "/v1/ui/threads") {
+          return undefined;
+        }
+        requests += 1;
+        if (requests === 1) {
+          return new HttpResponse(null, { status: 500 });
+        }
+        return nextList.promise;
+      }),
+    );
+    try {
+      render(<App connect={() => () => {}} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(screen.queryByText("No conversations with you yet")).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "All activity" }));
+      await waitFor(() => expect(requests).toBe(2));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+      expect(document.querySelector(".thread-list")).toHaveAttribute("aria-busy", "true");
+
+      await act(async () => {
+        nextList.resolve(HttpResponse.json(threadsPage));
+      });
+      expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+    } finally {
+      nextList.resolve(HttpResponse.json(threadsPage));
+    }
+  });
+
+  it("keeps threads visible without showing loading during a background refresh", async () => {
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let requests = 0;
+    const refreshPending = deferred<Response>();
+    server.use(
+      http.get("*/v1/ui/threads", ({ request }) => {
+        if (new URL(request.url).pathname !== "/v1/ui/threads") {
+          return undefined;
+        }
+        requests += 1;
+        if (requests === 1) {
+          return HttpResponse.json(threadsPage);
+        }
+        return refreshPending.promise;
+      }),
+    );
+    try {
+      render(<App refreshGap={0} connect={(frame) => { onFrame = frame; return () => {}; }} />);
+      expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+
+      act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+      await waitFor(() => expect(requests).toBe(2));
+      expect(screen.getByRole("button", { name: /Rollout check/ })).toBeVisible();
+      expect(screen.queryByText("Loading messages…")).toBeNull();
+      expect(screen.queryByText("No conversations with you yet")).toBeNull();
+      expect(document.querySelector(".thread-list")).toHaveAttribute("aria-busy", "false");
+
+      await act(async () => {
+        refreshPending.resolve(HttpResponse.json({
+          threads: [{ ...threadsPage.threads[0]!, subject: "Updated rollout check" }],
+        }));
+      });
+      expect(await screen.findByRole("button", { name: /Updated rollout check/ })).toBeVisible();
+    } finally {
+      refreshPending.resolve(HttpResponse.json(threadsPage));
+    }
   });
 
   it("keeps the active error when a replaced search succeeds late", async () => {
