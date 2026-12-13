@@ -92,8 +92,8 @@ one until newer attention arrived, though the counts included it and the inbox r
   bytes are copied.
 - The first start of a hub with migration 025 on a database that carries the marker gives it a new
   stream id and deletes the marker. Both happen in the start's own transaction, before the epoch
-  is raised. A failed bind, token preparation, TLS key-pair load or start transaction keeps the
-  marker and the old stream. Later starts on the same file
+  is raised. A failed preflight bind, TLS key-pair load, token preparation or start transaction
+  keeps the marker and the old stream. Later starts on the same file
   keep the new stream, and every copy of one backup gets a stream of its own at its first start.
   `iris serve` says on standard error when it starts on a marked database.
 - `iris admin mark-restored <database>` sets the marker in a database that has none, so that a copy

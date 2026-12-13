@@ -48,6 +48,11 @@ Registration `source` is exactly `hook`, `mcp`, `shim` or `watch`. An empty or o
 valid as a legacy non-hook source; any other value gets `bad_request`. `retry_generation` and
 `ended_through` must not be negative.
 
+A caller that needs only the registration metadata can send the optional HTTP header
+`Iris-Omit-Session-Lists: true`. The hub skips both lists and omits the `peers` and `claims`
+fields. This also applies to outside-git registration, exact succession and the registration
+inside a combined shell reconcile. Older hubs ignore the header and keep sending the lists.
+
 Response (without `"succession_proof":true`):
 
 ```json
@@ -59,6 +64,12 @@ Response (without `"succession_proof":true`):
  "capabilities":["shell_scope","file_claims"],"unread":0,
  "attention":{"unread":0,"available":0,"monitored":false,"identity":null,"high_water":17}}
 ```
+
+When requested, `peers` and `claims` share a 512 KiB budget for their encoded arrays. If they
+would exceed it, the hub gives space first to the caller's own claims, then to active agents,
+then to the other live claims, and finally to inactive agents. `peers_omitted` and
+`claims_omitted` count rows left out and appear only when their respective counts are positive.
+The arrays may be empty. These lists are for context. Claim checks use the hub's live records.
 
 With `"succession_proof":true` (and on `POST /v1/sessions/succeed/exact`), `capabilities`
 adds `"succession_proof"` (`["shell_scope","file_claims","batch_claims","succession_proof"]`) and the reply
@@ -359,7 +370,10 @@ Response, always 200 when the request is valid:
 ```
 
 The response also carries the `attention` block described under `POST /v1/sessions`.
-`action` is `allow`, `deny`, `ask` or `warn`. Paths are repository-relative with forward slashes.
+`action` is `allow`, `deny`, `ask` or `warn`. Paths are literal, repository-relative names with
+forward slashes. Characters such as `*`, `?`, `[`, `]` and `:` can be part of a name.
+Empty paths, absolute paths, Windows drive prefixes, `..` components, backslashes and control
+characters return `bad_request`. A touch rejected with `bad_request` leaves no retry record.
 In a conflict, `path` is the path as requested and `claimed_path` is the holder's claim as written.
 Claims compare by a key that ignores case and Unicode form, as `docs/adr/003-path-identity.md`
 describes, and always display the path as written.
@@ -375,6 +389,12 @@ extend an automatic claim's own expiry.
 
 Earlier hubs and stored retries from before the field was added may omit `claim_expires_at`.
 In a session response or claim list, `expires_at` already gives the claim's own expiry.
+
+For both touch routes, the hub keeps the decision and the first conflicts within a 512 KiB
+budget for the encoded conflict array. `conflicts_omitted` counts any additional conflicts.
+The hub may shorten an unusually long first conflict or message and omit oversized `ignored`
+and `unclaimed` diagnostics to keep the decision readable. The same conflict budget applies to
+explicit claim refusals, where the count appears inside `error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
@@ -418,7 +438,9 @@ attributed: its baseline is kept and no claim is taken, renewed or released.
 ```
 
 It returns `{"fence":12,"token":"...","expires_at":null}`, or 409 `conflict` with the conflicts in
-`details`.
+`details`. Large refusals include the first conflicts and `details.conflicts_omitted` as described above.
+Explicit paths, including grouped and batch claims, refuse `*`, `?`, `[`, `]` and `:`.
+Use a prefix claim on `src` to cover files under `src`.
 
 `POST /v1/claims/files` makes the same explicit claim on a path of another checkout than the
 Execution's own, such as a submodule's (ADR 033). It takes `checkout`, with the fields of a touch
@@ -458,8 +480,8 @@ counted before deduplication) may be sent in one call (`bad_request` otherwise).
 per-Execution limit applies atomically to the whole batch (`413 too_large` with
 `details.limit:"claim_limit"`, granting nothing). An ambiguous checkout refuses the whole call with
 `409 ambiguous` and grants nothing. Any overlap with another unrelated Execution refuses the whole
-call with `409 conflict`, lists every conflict across all requested paths in `details.conflicts`
-(shaped as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
+call with `409 conflict`, lists conflicts across the requested paths in `details.conflicts`
+(shaped and bounded as `touch/files` conflicts), persists a waiter for each conflicting path key, and grants zero claims. The waiter key holds no
 repository, so the same relative path in a superproject and a submodule shares one waiter.
 When all paths succeed, it returns HTTP 200 with a fence and release token per granted or upgraded
 claim:
@@ -1091,12 +1113,12 @@ operator may call it. A member sees a label only for an agent in a repository th
 account may read. The message list shows the sender's current label as `sender_label`,
 not a copy taken when the message was sent.
 
-When the account has unread mail, the overview also carries `newest_mail`: the newest
-unread message addressed to the person, with `thread_id` and `sender` (the hub name).
+When the shared address has unread mail visible to the account, the overview also carries
+`newest_mail`, the newest such message, with `id` (the message ID), `thread_id` and
+`sender` (the hub name). An older hub omits `id`, and an older console ignores it.
 `label` and `tone` are included only when they have a value and the sender's agent is
-in the same repository as that person's mailbox. A cross-repository envelope has the
-thread id and the sender's hub name alone. Each field is absent when it has no value,
-and `newest_mail` itself is absent when nothing is unread. An older console ignores it.
+in the same repository as the shared mailbox. A cross-repository envelope has only the
+message ID, thread ID and sender's hub name. `newest_mail` itself is absent when nothing is unread.
 
 The overview may also carry `recent_mail`: the newest messages in repositories this
 account can read, at most 32, newest first. A burst larger than that between two
@@ -1376,27 +1398,32 @@ while the tab is hidden. That refetch does not start the ten-second gap, so the 
 frame the hub sends next still refreshes the thread list and the fleet at once. It does
 wait when a refresh is already inside that gap. When a `person_mail` frame is already
 refetching that overview, this frame does not ask for a second one. Switching into
-every-message sound refetches the overview and takes that list as the baseline, so mail
-already on screen does not replay.
+every-message sound refetches the overview and takes its baseline from the first accepted
+overview requested after the switch, so older mail does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
 causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
 overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
 such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
-the socket was down.
+the socket was down. When a shared alert counts one message and its `newest_mail.id` matches
+the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
+when the shared count is higher, the IDs differ or an older hub omits the shared message ID.
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
 mail addressed to the person is the default, and a value of `on` saved by the earlier switch
-means that. Mail addressed to the person plays one tone when `human_unread` grows, the
-sender's tone or the derived default. Every visible message plays a tone for each new
-`recent_mail` row. The tone is the sender's chosen tone when this account can read the
-sender's repository. Otherwise, when `sender_id` is present, it is the stable tone derived
+means that. Mail addressed to the person plays the sender's tone or the derived default when
+`human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
+the same message ID are eligible for one tone. Every visible message queues tones for the senders
+of new `recent_mail` rows, one tone per sender in each refresh. The tone is the sender's chosen
+tone when this account can read the sender's repository. Otherwise, when `sender_id` is present,
+it is the stable tone derived
 from that id, including for a retired agent who is no longer on the fleet list. Otherwise
-it is the default chime. The gap between tones is keyed by `sender_id` when the hub sent it
-and otherwise by the hub name. At most one tone plays per sender in five seconds, and at
-least 400 milliseconds pass between any two tones.
+it is the default chime. When sound is set to mail addressed to the person, the gap between
+tones is keyed by the sending account for personal mail and by the hub name for other mail. When
+it is set to every visible message, the key is `sender_id`, or the hub name without one. At most one tone plays per sender
+in five seconds, and at least 400 milliseconds pass between any two tones.
 A tone that does not fit the sender gap is dropped. A message body never selects a tone.
 Tones are synthesised in the browser from the tone name.
 
@@ -1423,7 +1450,7 @@ A heartbeat or a watch monitor does not count. It is advice, not a health check.
 ## Cooperative Git and shell checks
 
 `POST /v1/guard/check` accepts `host`, `worktree`, `common_dir`, `remote_url`,
-`root_commit` and repository-relative `paths`. It creates no Execution, takes no
+`root_commit` and literal, repository-relative `paths`. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
 the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy` and `claim_auto_scope`
@@ -1464,7 +1491,9 @@ with that fence from the holding session before retrying. It does not assert tha
 is the holder. Release still checks generation and ownership; no new exemption is granted.
 
 `POST /v1/shell/reconcile` accepts `execution_id`, `generation`, `kind` (`before` or
-`after`), and `status`, a map of path to porcelain XY status. The hub stores a
+`after`), and `status`, a map of literal path to porcelain XY status. The hub skips unusable
+paths when the snapshot has other paths it can reconcile. A nonempty status with no
+usable path returns `bad_request` and leaves the baseline intact. The hub stores a
 snapshot per Execution. `before` establishes the baseline; `after` compares and
 replaces it, returning the same response shape. The first post without a baseline
 only records it. Multiple live Executions in the same host/worktree suppress

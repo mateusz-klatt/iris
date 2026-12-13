@@ -40,8 +40,9 @@ port, or a service name such as `http-alt` (ASCII letters in either case, digits
 hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
 address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
 
-Before opening the database, `iris serve` binds the port, prepares the owner token and loads any
-configured TLS certificate and key. It starts serving requests after the handler is ready.
+Before opening the database, `iris serve` checks that the port can be bound (closing that probe
+listener at once), loads any configured TLS certificate and key, and prepares the owner token.
+It binds the port again and starts serving requests only after the store and handler are ready.
 
 Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
@@ -151,6 +152,12 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    remains is a hook that stalls before its own deadline can act, or a hung process: on Antigravity
    that still denies every tool for as long as it lasts.
 4. Non-mutating tools return without touching the network.
+   SessionStart and SubagentStart use registration's peers and claims for context. Other hook
+   registrations, as well as the MCP and watch registrations, ask the hub to omit the lists
+   while keeping identity, capabilities and attention. An older hub ignores that header
+   and can still send a reply too large for the hook to read. A hub that bounds the lists tells
+   SessionStart how many entries it left out. The hook points to Fleet and Claims in the Iris
+   console for the rest.
 5. Outside a git worktree the hook registers, renews, tells attention and ends the session on
    the outside route, and an edit or a shell command there makes no request and takes no claim
    (ADR 034). When an Antigravity hook payload supplies no usable workspace path, it takes that
@@ -915,8 +922,8 @@ Changes from the reference schema:
    idle sessions can reattach too. An unbound shim needs the hook's live generation file to
    reattach. Codex id-mode sub-agent and foreign-session lookups renew nothing. At the deadline,
    the recovering Execution is lost. Repeated restarts cannot extend the window, because an
-   existing deadline is never moved, and an expired generation is never revived. A failure to
-   bind the port, prepare the token or load the TLS key pair leaves the database untouched.
+   existing deadline is never moved, and an expired generation is never revived. A failed preflight
+   bind, TLS key-pair load or token preparation leaves the database untouched.
 
    A hook is a new process for every tool call, so it keeps the last generation for its session
    in a file beside the token and sends it as that proof. Without proof, a recovering session's
@@ -1121,9 +1128,12 @@ Changes from the reference schema:
    process tuple uses the process-scoped D6 fallback, so Choice A checks the retained hook row.
    Genuine hookless D6 bootstrap and positive-generation D9 reattachment remain available.
    Eligible opted shims admit a hookless succession child only against matching local shim lineage.
-   After a dropped reply, a surviving predecessor record can authorize replay. Publication checks
-   that the predecessor still matches under the lock and commits the exact record before writing
-   the generation file. An opted Rung-3 shim or process-bound wake helper uses positive-generation
+   After a dropped reply, a surviving predecessor record can authorize replay. If a registering
+   hook reaches the child first, its D9 retry can establish the child's exact record from that
+   same predecessor and run the ordinary claim check. Once the hub has seen the hook, a shim
+   can renew the child without repairing the files. Publication checks that the predecessor
+   still matches under the lock and commits the exact record before writing the generation
+   file. An opted Rung-3 shim or process-bound wake helper uses positive-generation
    registration with its process tuple to reattach after a restart. Un-opted clients retain the
    v0.1.15 heartbeat recovery path.
 
@@ -1202,8 +1212,10 @@ A session outside any git checkout takes no claim at all: it belongs to its host
 sessions outside git, which is for mail only (ADR 034).
 
 A claim is `exact` or `prefix`, on repository-relative POSIX paths, with overlap at component
-boundaries, so that `src` does not cover `src2`. Globs are not supported, and paths that do not
-exist yet still conflict. An empty prefix, meaning the whole repository, needs an explicit flag.
+boundaries, so that `src` does not cover `src2`. Paths that do not exist yet still conflict.
+Explicit claim paths refuse `*`, `?`, `[`, `]` and `:`. To cover the contents of `src`, use a
+prefix claim on `src`. To reserve a route such as `app/[slug]/page.tsx` before editing, use a
+prefix claim on `app`. An empty prefix, meaning the whole repository, needs an explicit flag.
 
 **A pre-edit hook checks and claims in one step**, so protection exists without the model doing
 anything, and `explicit` claims are for planned work. The step is one idempotent transaction
@@ -1268,6 +1280,11 @@ Policies are checked against client capabilities. Codex does not support `ask` o
 hook, so there `ask` becomes `deny` with the instruction to ask the human. A policy is never
 silently weakened to an allow.
 
+Registration lists provide context. The touch transaction decides from live claims in every
+checkout it checks, including claims omitted from registration. A large touch refusal keeps its
+action and the first conflicts, and counts the rest. The limit on reply details cannot change
+which paths the hub checks, claims, or records a waiter for.
+
 ### D11. Repository identity and paths
 
 The hub assigns a repository id. Aliases point to it: normalised remote URL, root commit, and
@@ -1319,11 +1336,32 @@ allocates when nothing matches, never one it would have to choose among ambiguou
 Hooks work out the worktree root and remote by reading `.git` files directly, because spawning
 `git` on each hook is too slow, particularly on Windows. Root discovery follows at
 most 128 loose first-parent commits; packed, long or unreadable histories report
-an unknown root. It cannot distinguish a history rewrite in that case. Paths are stored repository-relative
-with forward slashes, with a per-repository case policy, and `..` escapes are rejected.
+an unknown root. It cannot distinguish a history rewrite in that case. Paths are stored
+repository-relative with forward slashes and a per-repository case policy. The hub compares edit
+and Git paths as literal names, including `*`, `?`, `[`, `]` and colons outside a leading
+Windows drive prefix. It refuses empty and absolute paths, drive prefixes, `..` components,
+backslashes and NUL. Edit touches also refuse other control characters.
+Older hubs can still return `bad_request` for these literal names. A rejected touch has no
+stored retry result, so the same request can be checked after upgrading the hub.
 Antigravity runs hooks in `.agents/`, so its adapter takes the root from `workspacePaths`.
 A `.git` that discovery finds but cannot stat, read or parse is a failure of its own, never the
 absence of a checkout, so its session is not taken for one outside git (ADR 034).
+
+Clients remove userinfo from discovered Git remotes before sending them. SSH URLs keep the login
+name and lose a password, and scp-style login names stay. Local paths and file URLs stay as they
+are. A remote whose credentials cannot be told from its address is treated as absent. The hub applies the same
+rules to incoming checkout metadata, including claim groups, so older clients can keep using
+their existing checkouts.
+
+Startup cleans stored remote fields and repository names in the same transaction, without
+changing the schema version. A repository name can contain an `@` from a folder or remote
+path. Startup keeps that name when the repository's own stored paths support it. The hub
+updates a cached refusal only when it can match the former name to the repository it renamed
+in that start. Duplicate alias spellings in one repository coalesce. An alias
+shared by distinct repositories remains ambiguous under the normal resolution rules. Existing
+sessions keep their repository and claims through the normal recovery path. A new session with
+only ambiguous evidence follows the existing isolation rules. The deployment guide explains
+rollback behaviour and cleanup limits. [Git remote credentials](deploy.md#git-remote-credentials)
 
 ### D12. Shell edits
 
@@ -1339,6 +1377,10 @@ will not interrupt, can still run past the limit, and the hook sends the kill wi
 see it land. On Windows only the process Iris started is killed, so what it started can outlive
 the limit; that has not been measured there.
 
+The hub skips unusable status paths, such as a Unix filename with a backslash, when it can
+keep the other paths. Skipped paths get no comparison or claim. A nonempty status with no
+usable path is refused and leaves the baseline intact.
+
 Status compares each path's two-letter code, not its content. A second change to a path that
 was already dirty therefore goes unseen. A submodule is a single path in its superproject: it
 shows ` M` once its tracked content changes, and nothing finer. Files that are only untracked
@@ -1350,8 +1392,9 @@ Execution's baseline and takes, renews and releases nothing for it (ADR 033).
 
 [ADR 018](adr/018-reduced-reconcile-scope.md) adds a reduced snapshot, for a worktree whose full
 status does not fit its budget. Its status runs with `--ignore-submodules=dirty`, which also
-hides tracked edits inside submodules, and the snapshot names the gitlink paths in the index
-that status read. The hub takes one only on `POST /v1/shell/scoped`, which a hub from before it
+hides tracked edits inside submodules, and the snapshot names the literal gitlink paths in the index
+that status read. An unusable gitlink path makes the scope invalid. The hub takes a reduced
+snapshot only on `POST /v1/shell/scoped`, which a hub from before it
 refuses, and compares two snapshots only when their scopes are equal, the submodule paths
 included. Any other baseline is replaced and nothing is attributed. In reduced scope a named
 submodule path that the status does not report is unknown, not clean. Nothing is released or

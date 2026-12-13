@@ -63,10 +63,10 @@ The runtime stage in `Dockerfile` and `deploy/compose.yaml` declare a distroless
 `HEALTHCHECK` running `/iris healthcheck --url http://127.0.0.1:7878/v1/status` (`interval: 30s`,
 `timeout: 5s`, `retries: 3`, `start_period: 150s`). `iris healthcheck` reads no client config or
 token, creates no session, adds no hub log line, and exits 0 only on HTTP 200 with
-`{"status":"ok"}`. During startup migrations and initial expiry (before `iris serve` binds
-its listener), connections are refused and absorbed by `start_period`; once listening—including
-throughout the 120-second session recovery window—`GET /v1/status` immediately returns HTTP 200
-`{"status":"ok"}` without waiting on SQLite. What this cannot do: if a container changes `--listen`
+`{"status":"ok"}`. After a brief preflight port check, startup migrations and initial expiry run before `iris serve`
+binds its serving listener, so connections are refused and absorbed by `start_period`; once
+listening—including throughout the 120-second session recovery window—`GET /v1/status` immediately
+returns HTTP 200 `{"status":"ok"}` without waiting on SQLite. What this cannot do: if a container changes `--listen`
 or serves TLS directly, the default URL will not reach it unless the container overrides `--url`.
 An `https://` URL succeeds only when the hub certificate chains to a CA already in the image, so
 a private certificate fails the check. A healthy status shows only that `/v1/status` answered
@@ -174,27 +174,38 @@ To deploy release `<tag>`, in one shell on the hub's machine:
    previous_version=$(docker exec iris /iris version)
    ```
 
-3. Back up the database and service files to an owner-only directory off the volume. Use the
-   running container's `iris serve` arguments and mounted state to set `db` from `--db`, `owner`
-   from `--token-file`, `key` from `--console-key-file`, and `marker` from `--host-token-marker`.
-   The default key adds `.console.key` to the database path. The default marker is `host-tokens`
-   beside the active owner file, which may have moved during
-   [host-token cutover](host-token-cutover.md#3-separate-the-hub-owner-file-from-the-local-client).
-   Set `key` or `marker` to an empty string only after confirming that file is absent. Stop the
-   deployment if any command in the backup block fails.
+3. Back up the database and service files to an owner-only directory off the volume. Match `db`
+   (`--db`), `owner` (`--token-file`), `key` (`--console-key-file`, default `<db>.console.key`) and
+   `marker` (`--host-token-marker`, default `host-tokens` beside the active owner file, which may
+   have moved during
+   [host-token cutover](host-token-cutover.md#3-separate-the-hub-owner-file-from-the-local-client))
+   to the running container's arguments and state. Set `key` or `marker` to an empty string only
+   after confirming that file is absent. Stop the deployment if the backup block fails.
 
    ```sh
-   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-   backup="before-$tag-$stamp.db"
-   backup_dir="/path/to/private-backups/before-$tag-$stamp"
-   (
-     set -e
+   backup="before-${tag:?}-$(date -u +%Y%m%dT%H%M%SZ).db" && (
+     set -eu
+     umask 077
+     backup="$backup"
+     db=/data/iris.db
+     owner=/data/hub.token
+     key=/data/iris.db.console.key # set to "" only after confirming no console key exists
+     marker=/data/host-tokens      # set to "" only after confirming no marker exists
+     backup_dir="/path/to/private-backups/${backup%.db}"
      mkdir -m 700 "$backup_dir"
      docker exec iris /iris admin backup "$db" "/data/$backup"
      docker cp "iris:/data/$backup" "$backup_dir/$backup"
      docker cp "iris:$owner" "$backup_dir/owner.token"
-     if [ -n "$key" ]; then docker cp "iris:$key" "$backup_dir/console.key"; fi
-     if [ -n "$marker" ]; then docker cp "iris:$marker" "$backup_dir/host-tokens"; fi
+     if [ -n "$key" ]; then
+       docker cp "iris:$key" "$backup_dir/console.key"
+     else
+       echo "skipped console.key (deployment has none)"
+     fi
+     if [ -n "$marker" ]; then
+       docker cp "iris:$marker" "$backup_dir/host-tokens"
+     else
+       echo "skipped host-tokens (deployment has none)"
+     fi
      chmod 600 "$backup_dir"/*
    )
    ```
@@ -475,32 +486,48 @@ counts, including zero at startup. The sweep cannot tell a probe from a real che
 that a client process exited, bound mail storage, or erase copies in backups. It changes hub records
 without changing client processes or checkout files. Claims remain advisory outside mediated actions.
 
-To take a backup while a native hub runs, set `db`, `owner`, `key` and `marker` from the running
-service as in [the container backup step](#deploying-the-public-hub-from-a-release-image). Set
-`backup_dir` to a new directory in private storage. Stop if the block fails.
+To take a backup while a native hub runs, match `db`, `owner`, `key` and `marker` to the running
+service as in [the container backup step](#deploying-the-public-hub-from-a-release-image), setting
+`key` or `marker` to an empty string only after confirming that file is absent, and point
+`backup_dir` at a new directory in private storage. Stop if the block fails.
 
 ```sh
 (
-  set -e
+  set -eu
+  umask 077
+  db=/path/to/iris.db
+  owner=/path/to/owner.token
+  key=/path/to/iris.db.console.key # set to "" only after confirming no console key exists
+  marker=/path/to/host-tokens      # set to "" only after confirming no marker exists
+  backup_dir="/path/to/private-backups/iris-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -m 700 "$backup_dir"
   iris admin backup "$db" "$backup_dir/iris.db"
   install -m 600 "$owner" "$backup_dir/owner.token"
-  if [ -n "$key" ]; then install -m 600 "$key" "$backup_dir/console.key"; fi
-  if [ -n "$marker" ]; then install -m 600 "$marker" "$backup_dir/host-tokens"; fi
+  if [ -n "$key" ]; then
+    install -m 600 "$key" "$backup_dir/console.key"
+  else
+    echo "skipped console.key (deployment has none)"
+  fi
+  if [ -n "$marker" ]; then
+    install -m 600 "$marker" "$backup_dir/host-tokens"
+  else
+    echo "skipped host-tokens (deployment has none)"
+  fi
 )
 ```
 
 `iris admin backup` captures only the database. The copy keeps SQLite's temporary storage in
 memory. It reads the database read-only,
 in one read transaction (SQLite's
-`VACUUM INTO`), so the copy is one moment of the live database with its WAL applied. Before SQLite
-fills `<name>.partial` beside the destination, Iris gives the empty file mode `0600` on Unix or a
-protected owner-only ACL on Windows. It sets the restore marker in the copy (below), runs
-SQLite's integrity check on it, and only then links it into place. It refuses a destination or
-`.partial` file that exists, the live database among them, and never replaces a file that appears
-meanwhile. A failed backup leaves nothing behind. It prints the schema version, the counts of
-messages and events, that the restore marker is set, and the restore-check command for the new
-file. Keep the separately copied owner token, console key and enforcement marker in private storage.
+`VACUUM INTO`), so the copy is one moment of the live database with its WAL applied. It creates a
+new owner-only `<name>.partial` directory beside the destination (`0700` on Unix or a protected
+owner-only ACL on Windows) and writes an empty owner-only copy inside it before SQLite fills it.
+It sets the restore marker in the copy (below), runs SQLite's integrity check on it, links it into
+place, and removes its temporary files and directory. It refuses a destination or `.partial` path
+that exists, the live database among them, and never replaces a file that appears meanwhile. A
+failed backup leaves nothing behind. It prints the schema version, the counts of messages and
+events, that the restore marker is set, and the restore-check command for the new file. Keep the
+separately copied owner token, console key and enforcement marker in private storage.
 
 To test a restore, never use the live volume. Copy a backup out of the archive, then run:
 
@@ -619,6 +646,42 @@ migration. On such a database, mail sent after the restore whose event is at or 
 client remembers may be announced by no hook or monitor and wake no one until newer attention
 arrives. A monitor that reconnects while its cursor is still ahead of the restored history gets a
 reset and catches up. The counts and the inbox show the mail in every case.
+
+### Git remote credentials
+
+Iris clients remove userinfo from Git remotes before sending them. SSH URLs keep the login name
+and lose a password, and scp-style login names such as `git@host:path` stay. Local paths and file
+URLs stay as they are, also with an `@`. A remote whose credentials cannot be told from its
+address, such as one with an unescaped `#` in the password, is treated as absent. The hub applies the same rules
+to older clients' requests, including grouped claims.
+
+On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
+names and names in cached grouped-claim refusals in one transaction. A name with an `@` stays
+when the repository's own recorded folders or credential-free remote paths are evidence for
+it. For unexplained names, including custom and historical names, startup keeps only the part
+after the last `@` because a name from a pathless URL could have included a credential.
+A checkout of a private remote that its client registered without a worktree ID leaves no such
+evidence, so its name can be shortened too. Only the displayed name changes.
+Startup updates a cached refusal only when the text uses the former name of a repository
+renamed during that start. It cannot reconstruct a name that an earlier cleanup already truncated.
+
+Alias collisions within a repository coalesce. Collisions across repositories leave both
+identities in place and use the normal ambiguity rules. Existing sessions recover their
+repository and claims as usual.
+
+The schema version and existing alias formats stay the same. An older image that
+supports that schema can open the cleaned database, and a client that sends the cleaned
+remote can look up the same checkout. An older client talking to a rolled-back hub can write
+the raw remote again. If the old hub needs a literal alias to distinguish histories, the
+raw spelling may fail to match it. In that case the guard reports ambiguity, and a fresh
+registration can get an isolated repository. The hub can verify a pre-upgrade claim retry
+digest when the old client still supplies the original spelling. A client that now sends
+the cleaned spelling may need a fresh retry key for an operation recorded with credentials.
+Before a rollback, remove credentials from the remotes of checkouts with older clients.
+
+Startup cleans current database records. It cannot clean earlier backups, logs, exports,
+Git configuration or other copies outside those records. It does not securely erase old
+SQLite page or journal contents.
 
 ### Repairing a repository identity split (ADR 012)
 

@@ -135,19 +135,31 @@ do not move to it.
 **Owner.** Take a new snapshot here and repeat this step immediately before
 the cutover window. Keep each snapshot in a new protected directory on
 independent storage. Record its time and which marker was present.
-Set `backup_key` and `backup_marker` to the recorded `key` and `marker` paths.
-Use an empty backup value only after confirming that file is absent.
+Set `backup_key` and `backup_marker` to the recorded `key` and `marker` paths;
+use an empty value only after confirming that file is absent.
 
 ```sh
-backup="/mnt/private-backup/iris-$(date -u +%Y%m%dT%H%M%SZ)"
-(
-  set -e
+backup="/mnt/private-backup/iris-$(date -u +%Y%m%dT%H%M%SZ)" && (
+  set -eu
   umask 077
+  backup="$backup"
+  db="${db:?}"
+  owner="${owner:?}"
+  backup_key="$key"       # set to "" only after confirming no console key exists
+  backup_marker="$marker" # set to "" only after confirming no marker exists
   mkdir -m 700 "$backup"
   iris admin backup "$db" "$backup/iris.db"
   install -m 600 "$owner" "$backup/owner.token"
-  if [ -n "$backup_key" ]; then install -m 600 "$backup_key" "$backup/iris.db.console.key"; fi
-  if [ -n "$backup_marker" ]; then install -m 600 "$backup_marker" "$backup/host-tokens"; fi
+  if [ -n "$backup_key" ]; then
+    install -m 600 "$backup_key" "$backup/iris.db.console.key"
+  else
+    echo "skipped console.key (deployment has none)"
+  fi
+  if [ -n "$backup_marker" ]; then
+    install -m 600 "$backup_marker" "$backup/host-tokens"
+  else
+    echo "skipped host-tokens (deployment has none)"
+  fi
   iris admin restore-check "$backup/iris.db" "$backup/check"
 )
 ```
@@ -157,22 +169,36 @@ pass and leave the archived database unchanged. Stop if the block fails.
 Archive service settings and, for containers, the compose file and image digest privately. A live database
 file copied by itself can omit WAL data. Use `iris admin backup`.
 
-For a container, use the same `backup` assignment with the owner's current
-`owner_in_container` from step 1. Set `db_in_container`, `key_in_container` and
-`marker_in_container` from the running container's arguments and state. Use an
-empty value for the key or marker only if the corresponding file is absent.
+For a container, match `db_in_container`, `key_in_container` and
+`marker_in_container` to the running container's arguments and state, with
+`owner_in_container` from step 1 (updated in step 3 if moved). Use an empty
+value for the key or marker only after confirming that file is absent.
 
 ```sh
-snapshot="/data/iris-cutover-$(date -u +%Y%m%dT%H%M%SZ).db"
-(
-  set -e
+backup="/mnt/private-backup/iris-$(date -u +%Y%m%dT%H%M%SZ)" && (
+  set -eu
+  umask 077
+  backup="$backup"
+  snapshot="/data/iris-cutover-$(date -u +%Y%m%dT%H%M%SZ).db"
+  db_in_container=/data/iris.db
+  owner_in_container="${owner_in_container:?}"
+  key_in_container=/data/iris.db.console.key # set to "" only after confirming no console key exists
+  marker_in_container=/data/host-tokens      # set to "" only after confirming no marker exists
   mkdir -m 700 "$backup"
   compose() { docker compose -f iris-compose.yml "$@"; }
   compose exec -T iris /iris admin backup "$db_in_container" "$snapshot"
   compose cp "iris:$snapshot" "$backup/iris.db"
   compose cp "iris:$owner_in_container" "$backup/owner.token"
-  if [ -n "$key_in_container" ]; then compose cp "iris:$key_in_container" "$backup/iris.db.console.key"; fi
-  if [ -n "$marker_in_container" ]; then compose cp "iris:$marker_in_container" "$backup/host-tokens"; fi
+  if [ -n "$key_in_container" ]; then
+    compose cp "iris:$key_in_container" "$backup/iris.db.console.key"
+  else
+    echo "skipped console.key (deployment has none)"
+  fi
+  if [ -n "$marker_in_container" ]; then
+    compose cp "iris:$marker_in_container" "$backup/host-tokens"
+  else
+    echo "skipped host-tokens (deployment has none)"
+  fi
   chmod 600 "$backup"/*
   iris admin restore-check "$backup/iris.db" "$backup/check"
 )
@@ -498,9 +524,11 @@ with no secret displayed. Stop on any write, ACL or ownership error.
 If owner commands run on another station, keep an owner-only copy of the new
 file there. With `owner_token` none is needed there.
 
-After step 7 passes, repeat step 2's copies into a new directory, so that a
-backup holds the current secret. Set `backup` to that directory, and leave `$before`
-as it is. Do not run step 2's restore check on that
+After step 7 passes, set `backup_marker="$marker"` again (or for a container,
+set `marker_in_container` to the container's published marker path) so the new
+backup includes the enforcement marker, and repeat step 2's copies into a new
+directory so it also holds the current secret. Set `backup` to that directory,
+and leave `$before` as it is. Do not run step 2's restore check on that
 archive: it reports `FAIL` for any enforced snapshot with active tokens. Run the
 three commands of step 8 instead, which prepare and check a separate copy. Keep
 the pre-cutover backup too. Only then remove `owner.next` and any other transfer

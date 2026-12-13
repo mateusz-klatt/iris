@@ -512,6 +512,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
   const heardSeq = useRef<number | null>(null);
+  const soundBaselineFrom = useRef(0);
   const toneState = useRef(emptyToneThrottle());
   const toneTimers = useRef(new Set<number>());
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
@@ -519,8 +520,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // pairs an overview with the order of a newer one that has landed but is not rendered yet.
   const [shown, setShown] = useState<{ overview: Overview; order: number } | null>(null);
   const overview = shown?.overview ?? null;
-  const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
-  const [toYouArrival, setToYouArrival] = useState<{ sender: string; threadId: string; repositoryId: string } | null>(null);
+  const [mailAlerts, setMailAlerts] = useState<{
+    shared: { id?: string; sender: string; label?: string; count: number; threadId?: string } | null;
+    personal: { id: string; sender: string; threadId: string; repositoryId: string } | null;
+  }>({ shared: null, personal: null });
+  const previousMailAlerts = useRef(mailAlerts);
+  const { shared: arrival, personal: toYouArrival } = mailAlerts;
   // The first overview request that can show mail a mail_to_you frame announced. The count alone
   // cannot say that mail arrived: regaining access to a repository raises it too.
   const toYouFrom = useRef<number | null>(null);
@@ -743,52 +748,71 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       toYouFrom.current = null;
     }
     const newestToYou = announced ? overview.newest_to_you : undefined;
+    const previous = previousMailAlerts.current;
+    let personal = previous.personal;
+    let shared = previous.shared;
     if (newestToYou !== undefined) {
-      const person = newestToYou.sender_display_name || newestToYou.sender_username!;
-      setToYouArrival({
+      const person = newestToYou.sender_display_name || newestToYou.sender_username;
+      personal = {
+        id: newestToYou.id,
         sender: newestToYou.sender_connector ? translationRef.current("accountUi.sharedAuthor", { person, sender: newestToYou.sender_connector }) : person,
         threadId: newestToYou.thread_id,
         repositoryId: newestToYou.repository_id,
-      });
-      // Every-message mode plays this mail from recent_mail. The shared address's tone below has
-      // the same sender for mail to both, so the sender gap keeps it to one.
-      if (inboxSoundRef.current === "mine") {
-        scheduleTones([{ sender: operatorName, tone: mailArrivalTone(undefined, overview.agents) }]);
-      }
+      };
     }
-    const previous = Number(document.body.dataset.humanUnread ?? "-1");
-    const arrived = previous >= 0 ? overview.human_unread - previous : 0;
+    const previousUnread = Number(document.body.dataset.humanUnread ?? "-1");
+    const arrived = previousUnread >= 0 ? overview.human_unread - previousUnread : 0;
+    const newestMail = overview.newest_mail;
     if (arrived > 0) {
-      // Mail to both is announced once, as the mail that names this person.
-      setArrival(newestToYou !== undefined && newestToYou.thread_id === overview.newest_mail?.thread_id ? null : {
-        sender: overview.newest_mail?.sender ?? "",
-        label: overview.newest_mail?.label,
+      shared = {
+        id: newestMail?.id,
+        sender: newestMail?.sender ?? "",
+        label: newestMail?.label,
         count: arrived,
-        threadId: overview.newest_mail?.thread_id,
-      });
-      // Every-message mode plays this mail from recent_mail when the hub sent
-      // that list. An older hub has no list, so the person tone still plays.
-      // Mail addressed to the person goes through the tone gap. Off still calls
-      // the player, which itself stays silent, so a missing device is the same path.
-      const mode = inboxSoundRef.current;
-      const tone = mailArrivalTone(overview.newest_mail, overview.agents);
+        threadId: newestMail?.thread_id,
+      };
+    }
+    if (shared?.count === 1 && shared.id !== undefined && shared.id === personal?.id) {
+      shared = null;
+    }
+    if (shared !== previous.shared || personal !== previous.personal) {
+      const alerts = { shared, personal };
+      previousMailAlerts.current = alerts;
+      setMailAlerts(alerts);
+    }
+    document.body.dataset.humanUnread = String(overview.human_unread);
+
+    // Every-message sound uses recent_mail when supplied. Hubs without that list can still
+    // sound for addressed mail after the baseline.
+    const mode = inboxSoundRef.current;
+    const addressTones = mode === "mine" || (mode === "all" && heardSeq.current !== null && !Array.isArray(overview.recent_mail));
+    if (addressTones && newestToYou !== undefined && newestToYou.id !== previous.shared?.id) {
+      scheduleTones([{ sender: newestToYou.sender_account_id, tone: "chime" }]);
+    }
+    // A shared alert can count several messages, but it supplies only one message for sound.
+    // The personal alert can already have supplied that message, in this overview or an earlier one.
+    if (arrived > 0 && (newestMail?.id === undefined || newestMail.id !== personal?.id)) {
+      const tone = mailArrivalTone(newestMail, overview.agents);
       if (mode === "off") {
         try {
           playNotificationTone(tone);
         } catch {
           // A missing audio device never blocks the refresh.
         }
-      } else if (mode === "mine" || !Array.isArray(overview.recent_mail)) {
-        scheduleTones([{ sender: overview.newest_mail?.sender ?? "", tone }]);
+      } else if (addressTones) {
+        const named = overview.newest_to_you;
+        const account = named?.id === newestMail?.id ? named?.sender_account_id : undefined;
+        const sender = account ?? newestMail?.sender ?? "";
+        scheduleTones([{ sender, tone }]);
       }
     }
-    document.body.dataset.humanUnread = String(overview.human_unread);
   }, [shown, scheduleTones]);
 
   useEffect(() => {
-    if (overview === null) {
+    if (shown === null || shown.order < soundBaselineFrom.current) {
       return;
     }
+    const { overview } = shown;
     const recent = overview.recent_mail ?? [];
     const maxSeq = recent.reduce((max, item) => Math.max(max, item.seq), 0);
     const heard = heardSeq.current;
@@ -805,7 +829,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       sender: toneSenderKey(item),
       tone: recentMailTone(item, overview.agents),
     })));
-  }, [overview, scheduleTones]);
+  }, [shown, scheduleTones]);
 
   const flushRead = useCallback((deferReload = false) => {
     const rendered = renderedThread.current;
@@ -1552,10 +1576,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (previous === "all") {
       clearToneTimers();
     }
-    // Entering every-message sound takes the next overview as the baseline,
-    // so mail already on screen does not replay.
+    // Only an overview requested after the switch can establish its baseline.
     if (next === "all") {
       heardSeq.current = null;
+      soundBaselineFrom.current = overviewOrder.current + 1;
       void reloadOverview();
     }
     setInboxSound(next);

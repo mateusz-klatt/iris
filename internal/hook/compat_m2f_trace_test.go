@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,6 +90,89 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 		t.Errorf("checked %d #480 claim group branch entries, want 19", reviewedBranchEntries)
 	}
 	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
+}
+
+func TestCompatM2fV0115ReplayCancellation(t *testing.T) {
+	if _, runHere := replayUnderHookParent(t, "claude"); !runHere {
+		return
+	}
+	old := compatBuildBinary(t, compatRepoRoot(t), compatHistoricalRefs["v0.1.15"])
+	current := compatBuildCurrentBinary(t)
+	dbDir := t.TempDir()
+	hub := startLiveCompatHubAt(t, old, dbDir)
+	direct := compatClient(compatHookEnv(t, hub), nil)
+	db, err := sql.Open("sqlite", filepath.Join(dbDir, "iris.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	repo := gitRepo(t)
+	event := replayHookEvent{
+		name: "Cursor sessionEnd", client: "cursor", event: "sessionEnd", cwd: repo,
+		payload: `{"session_id":"retry","conversation_id":"retry","cwd":` + quote(repo) + `}`,
+		routes:  []string{"/v1/sessions", "/end"}, wantRequests: 2,
+	}
+	for _, tc := range []struct {
+		name, label, bin string
+		cancel           bool
+		wantTotal        int
+		wantPlayerError  string
+		wantCountError   string
+	}{
+		{name: "legacy_cancellation", label: "v0.1.15", bin: old, cancel: true, wantTotal: 5,
+			wantPlayerError: "<nil>", wantCountError: "<nil>"},
+		{name: "current_cancellation", label: "M2 OFF", bin: current, cancel: true, wantTotal: 3,
+			wantPlayerError: "M2 OFF canceled a request on pass 1",
+			wantCountError:  "M2 OFF recorded 1 invocations and 3 requests, want 1 and 2"},
+		{name: "extra_completed_registration", label: "v0.1.15", bin: old, wantTotal: 3, wantPlayerError: "<nil>",
+			wantCountError: "v0.1.15 recorded 1 invocations and 3 requests, want 1 and 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer resetReplayHub(t, direct, db)
+			var stalled atomic.Bool
+			stall := func(req *http.Request) {
+				if req.Method == http.MethodPost && req.URL.Path == "/v1/sessions" && stalled.CompareAndSwap(false, true) {
+					// The backup can finish while this request waits for the client to cancel it.
+					<-req.Context().Done()
+				}
+			}
+			var beforeForward, afterRecord func(*http.Request)
+			if tc.cancel {
+				beforeForward = stall
+			} else {
+				// Withhold the first reply after the hub has already answered it.
+				afterRecord = stall
+			}
+			proxy := newCompatTraceWithGates(t, hub, nil, beforeForward, afterRecord)
+			results, err := replayHookPlayer(t, tc.label, tc.bin, hub, proxy, direct, db, []replayHookEvent{event})
+			trace, faults := proxy.recorded()
+			canceledRegistrations := 0
+			for i, req := range trace {
+				if req.status == 0 && req.uri == "/v1/sessions" && replayClientCanceled(faults[i]) {
+					canceledRegistrations++
+				} else if req.status != http.StatusOK || faults[i] != nil {
+					t.Fatalf("unexpected exchange %+v: %v", req, faults[i])
+				}
+			}
+			if (tc.cancel && canceledRegistrations != 1) || (!tc.cancel && canceledRegistrations != 0) {
+				t.Fatalf("unexpected number of canceled registrations in %+v: %d", trace, canceledRegistrations)
+			}
+			if len(trace) != tc.wantTotal {
+				t.Errorf("proxy recorded %d requests, want %d", len(trace), tc.wantTotal)
+			}
+			if got := fmt.Sprint(err); got != tc.wantPlayerError {
+				t.Errorf("player error = %s, want %s", got, tc.wantPlayerError)
+			}
+			err = checkReplayCounts(tc.label, results, 1, event.wantRequests)
+			if got := fmt.Sprint(err); got != tc.wantCountError {
+				t.Fatalf("count error = %s, want %s", got, tc.wantCountError)
+			}
+			if err == nil {
+				assertReplayRoutes(t, results[0].requests, event.routes)
+			}
+		})
+	}
 }
 
 // Re-exec the whole test under a client name so both Iris binaries get the
@@ -335,11 +419,15 @@ func replayHookFixtures(t *testing.T, repo string) []replayHookEvent {
 
 func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, parent proc.Snapshot, events []replayHookEvent, wantEvents, wantRequests int) (reviewedPeerOutputs, reviewedBranchEntries int) {
 	t.Helper()
-	legacy := replayHookPlayer(t, "v0.1.15", old, hub, proxy, direct, db, events)
+	legacy, err := replayHookPlayer(t, "v0.1.15", old, hub, proxy, direct, db, events)
+	if err != nil {
+		t.Fatal(err)
+	}
 	legacyIDs := resetReplayHub(t, direct, db)
-	// The binary under test is not excused. A status 0 from its own deadline
-	// fails this comparison on the first pass.
-	off, _ := replayHookBinary(t, current, hub, proxy, db, events)
+	off, err := replayHookPlayer(t, "M2 OFF", current, hub, proxy, direct, db, events)
+	if err != nil {
+		t.Error(err)
+	}
 	offIDs := resetReplayHub(t, direct, db)
 	// Keep checking stdout when a request differs so every reviewed peer output
 	// is exercised independently of wire parity.
@@ -379,8 +467,12 @@ func replayHookTraces(t *testing.T, old, current string, hub *liveCompatHub, pro
 				event.name, len(before), len(after), event.wantRequests)
 		}
 	}
-	assertReplayCounts(t, "v0.1.15", legacy, wantEvents, wantRequests)
-	assertReplayCounts(t, "M2 OFF", off, wantEvents, wantRequests)
+	if err := checkReplayCounts("v0.1.15", legacy, wantEvents, wantRequests); err != nil {
+		t.Error(err)
+	}
+	if err := checkReplayCounts("M2 OFF", off, wantEvents, wantRequests); err != nil {
+		t.Error(err)
+	}
 	var m2Differences []string
 	for i, event := range events {
 		t.Run(event.name, func(t *testing.T) {
@@ -559,15 +651,15 @@ func assertReplayRegistrationParent(t *testing.T, event string, trace []compatEx
 	}
 }
 
-func assertReplayCounts(t *testing.T, client string, results []replayHookResult, wantEvents, wantRequests int) {
-	t.Helper()
+func checkReplayCounts(client string, results []replayHookResult, wantEvents, wantRequests int) error {
 	requests := 0
 	for _, result := range results {
 		requests += len(result.requests)
 	}
 	if len(results) != wantEvents || requests != wantRequests {
-		t.Errorf("%s recorded %d invocations and %d requests, want %d and %d", client, len(results), requests, wantEvents, wantRequests)
+		return fmt.Errorf("%s recorded %d invocations and %d requests, want %d and %d", client, len(results), requests, wantEvents, wantRequests)
 	}
+	return nil
 }
 
 // Only captures identified in the independent built-in classification changes may differ in
@@ -623,25 +715,24 @@ func assertReplayRoutes(t *testing.T, requests []compatExchange, routes []string
 	}
 }
 
-// replayHookPlayer runs the historical binary through the events. v0.1.15
-// gives a loopback reconcile 300 ms. Under load the proxy is not scheduled
-// inside that budget, the client cancels, and that player fails open without
-// remembering generation 1. That pass is not a parity result: reset the hub
-// and play it again, at most three times. A finished pass is still compared
-// request for request, including generation. The current binary does not use
-// this; its own canceled reconcile fails the test.
-func replayHookPlayer(t *testing.T, label, bin string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, events []replayHookEvent) []replayHookResult {
+// A v0.1.15 hook can cancel a request when its budget runs out or a hedge wins.
+// Reset the hub and retry that player's entire pass, up to three attempts.
+// The current player gets one attempt. Compare finished passes request for request.
+func replayHookPlayer(t *testing.T, label, bin string, hub *liveCompatHub, proxy *compatTrace, direct *hubclient.Client, db *sql.DB, events []replayHookEvent) ([]replayHookResult, error) {
 	t.Helper()
-	if label != "v0.1.15" {
-		t.Fatalf("only the historical player may replay a canceled reconcile, not %s", label)
+	attempts := 1
+	if label == "v0.1.15" {
+		attempts = 3
 	}
-	const attempts = 3
 	for attempt := 1; ; attempt++ {
 		results, canceled := replayHookBinary(t, bin, hub, proxy, db, events)
-		if !canceled || attempt == attempts || t.Context().Err() != nil {
-			return results
+		if !canceled {
+			return results, nil
 		}
-		t.Logf("%s reconcile was canceled by its deadline; replaying the pass (%d/%d)", label, attempt, attempts-1)
+		if attempt == attempts || t.Context().Err() != nil {
+			return results, fmt.Errorf("%s canceled a request on pass %d", label, attempt)
+		}
+		t.Logf("%s canceled a request; replaying the pass (%d/%d)", label, attempt, attempts-1)
 		resetReplayHub(t, direct, db)
 	}
 }
@@ -655,7 +746,7 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 	offset := start
 	for _, event := range events {
 		result := runReplayHook(t, bin, env, event)
-		trace, _ := proxy.recorded()
+		trace := proxy.settledSnapshot()
 		result.requests = trace[offset:]
 		offset = len(trace)
 		if event.name == "start_after_end" {
@@ -672,7 +763,7 @@ func replayHookBinary(t *testing.T, bin string, hub *liveCompatHub, proxy *compa
 		}
 		results = append(results, result)
 	}
-	return results, proxy.reconcileCanceled(start)
+	return results, proxy.clientCanceled(start)
 }
 
 func replayClientCanceled(err error) bool {

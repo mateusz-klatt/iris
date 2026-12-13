@@ -15,7 +15,7 @@ import (
 )
 
 func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) {
-	for _, failure := range []string{"port in use", "invalid token file", "missing TLS certificate"} {
+	for _, failure := range []string{"port in use", "invalid token file", "missing TLS certificate", "bad TLS pair"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "hub.db")
@@ -46,7 +46,8 @@ func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) 
 			}
 
 			listen := "127.0.0.1:0"
-			tokenPath := filepath.Join(dir, "token-dir", "owner.token")
+			tokenDir := filepath.Join(dir, "token-dir")
+			tokenPath := filepath.Join(tokenDir, "owner.token")
 			var tlsFlags []string
 			switch failure {
 			case "port in use":
@@ -62,6 +63,15 @@ func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) 
 				}
 			case "missing TLS certificate":
 				tlsFlags = []string{"--tls-cert", filepath.Join(dir, "missing.pem"), "--tls-key", filepath.Join(dir, "missing.key")}
+			case "bad TLS pair":
+				certPath, keyPath := filepath.Join(dir, "bad.pem"), filepath.Join(dir, "bad.key")
+				if err := os.WriteFile(certPath, []byte("not a certificate"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(keyPath, []byte("not a key"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				tlsFlags = []string{"--tls-cert", certPath, "--tls-key", keyPath}
 			}
 			var startupErr error
 			_, stderr := capture(t, func() {
@@ -74,12 +84,26 @@ func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) 
 					t.Fatalf("expected a listen error, got %v", startupErr)
 				}
 			case "invalid token file":
-				if startupErr == nil || !strings.Contains(startupErr.Error(), "token must be a regular file") {
+				// Windows refuses to open the directory, before the hub can inspect it.
+				var openErr *os.PathError
+				refused := errors.As(startupErr, &openErr) && openErr.Path == tokenPath
+				if startupErr == nil || !refused && !strings.Contains(startupErr.Error(), "token must be a regular file") {
 					t.Fatalf("expected a token file error, got %v", startupErr)
 				}
 			case "missing TLS certificate":
 				if !errors.Is(startupErr, os.ErrNotExist) {
 					t.Fatalf("expected a missing certificate error, got %v", startupErr)
+				}
+			case "bad TLS pair":
+				if startupErr == nil || !strings.Contains(startupErr.Error(), "failed to find any PEM data") {
+					t.Fatalf("expected a PEM parse error, got %v", startupErr)
+				}
+			}
+			if failure != "invalid token file" {
+				for _, created := range []string{tokenPath, tokenDir} {
+					if _, err := os.Stat(created); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("failed start created %s: %v", created, err)
+					}
 				}
 			}
 			var epoch, markedMS int64
@@ -97,6 +121,44 @@ func TestServePreflightFailureLeavesRestoreAndRecoveryStateIntact(t *testing.T) 
 				t.Fatalf("a failed start announced %q", stderr)
 			}
 		})
+	}
+}
+
+func TestServeSecondBindFailureClosesStore(t *testing.T) {
+	origListen := serveListen
+	t.Cleanup(func() { serveListen = origListen })
+	bindFailed := errors.New("second bind refused")
+	calls := 0
+	serveListen = func(network, address string) (net.Listener, error) {
+		calls++
+		if calls == 1 {
+			return net.Listen(network, address)
+		}
+		return nil, bindFailed
+	}
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	tokenPath := filepath.Join(dir, "owner.token")
+	var serveErr error
+	_, stderr := capture(t, func() {
+		serveErr = run([]string{"serve", "--listen", "127.0.0.1:0", "--db", dbPath, "--token-file", tokenPath})
+	})
+	if !errors.Is(serveErr, bindFailed) {
+		t.Fatalf("expected second bind error, got %v", serveErr)
+	}
+	if calls != 2 {
+		t.Fatalf("serveListen called %d times, want 2", calls)
+	}
+	if strings.Contains(stderr, "listening") || strings.Contains(stderr, "retention sweep") {
+		t.Fatalf("failed second bind announced or swept: %q", stderr)
+	}
+	// Opening the store succeeds only if serve closed it on the second bind error.
+	s, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatalf("store remained locked after second bind error: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

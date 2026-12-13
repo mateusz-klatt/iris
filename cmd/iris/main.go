@@ -163,21 +163,13 @@ func run(args []string) error {
 	if *connectorPeople && !*connectorSend {
 		return errors.New("--connector-people needs --connector-send")
 	}
-	// Binding, preparing the token and loading TLS can fail before the store starts
-	// the recovery window or consumes the restore marker. Serve only once ready.
-	listener, err := serveListen("tcp", cfg.Listen)
+	// Two binds: the first keeps a taken port from using up the recovery window or the restore
+	// marker, the second keeps clients from waiting on a hub that is still migrating.
+	probe, err := serveListen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = listener.Close() }()
-	// If the marker and token share a new directory, protect it before Token creates it.
-	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
-		return err
-	}
-	token, err := config.Token(cfg.TokenFile)
-	if err != nil {
-		return err
-	}
+	_ = probe.Close()
 	var tlsConfig *tls.Config
 	if cfg.TLSCert != "" {
 		pair, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
@@ -185,6 +177,14 @@ func run(args []string) error {
 			return err
 		}
 		tlsConfig = &tls.Config{Certificates: []tls.Certificate{pair}}
+	}
+	// If the marker and token share a new directory, protect it before Token creates it.
+	if err = privateMarkerDirectory(filepath.Dir(*hostTokenMarker)); err != nil {
+		return err
+	}
+	token, err := config.Token(cfg.TokenFile)
+	if err != nil {
+		return err
 	}
 	s, err := store.OpenWithHostTokens(cfg.Database, nil, *hostTokenMarker, *requireHostTokens)
 	if err != nil {
@@ -194,6 +194,11 @@ func run(args []string) error {
 	if s.Restored() {
 		fmt.Fprintln(os.Stderr, "Iris: this database is a restored backup, so the hub runs on a new stream (ADR 006)")
 	}
+	listener, err := serveListen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }()
 	allowed := listenAllowedHosts(cfg.Listen, listener.Addr().String())
 	for _, host := range strings.Split(hosts, ",") {
 		if host = strings.TrimSpace(host); host != "" {
@@ -237,13 +242,20 @@ func run(args []string) error {
 		}
 	}()
 	// Retention (ADR 006): sweep at start, then hourly, until the hub stops.
-	go s.RunSweeps(ctx, time.Hour, os.Stderr)
+	sweepsCtx, stopSweeps := context.WithCancel(ctx)
+	sweepsDone := make(chan struct{})
+	go func() {
+		defer close(sweepsDone)
+		s.RunSweeps(sweepsCtx, time.Hour, os.Stderr)
+	}()
 	fmt.Fprintf(os.Stderr, "Iris listening on %s\n", listener.Addr())
 	if tlsConfig != nil {
 		err = server.ServeTLS(listener, "", "")
 	} else {
 		err = server.Serve(listener)
 	}
+	stopSweeps()
+	<-sweepsDone
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

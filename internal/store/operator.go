@@ -268,7 +268,7 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 		for rows.Next() {
 			var a string
 			rows.Scan(&a)
-			aliases = append(aliases, a)
+			aliases = append(aliases, cleanRepositoryAlias(a))
 			if rest, ok := strings.CutPrefix(a, outsidePrefix); ok {
 				kind, host = "outside", rest
 			}
@@ -500,18 +500,20 @@ func (t *transaction) recentVisibleMail(limit int) ([]map[string]any, error) {
 
 // newestPersonMailSQL is one unacked delivery to a human agent in a repository
 // the account may read. The caller appends that scope, then the order and limit.
-const newestPersonMailSQL = `SELECT m.thread_id AS thread_id,` + mailAgentLabel + `,CASE WHEN a.repository_id=human.repository_id THEN a.label ELSE '' END,CASE WHEN a.repository_id=human.repository_id THEN a.tone ELSE '' END FROM Delivery d JOIN Agent human ON human.id=d.recipient_agent_id JOIN Message m ON m.id=d.message_id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE human.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
+// The newest is the last stored, as in newestToYouSQL: the clock can step back,
+// and the console compares the two message IDs.
+const newestPersonMailSQL = `SELECT m.id,m.thread_id,` + mailAgentLabel + `,CASE WHEN a.repository_id=human.repository_id THEN a.label ELSE '' END,CASE WHEN a.repository_id=human.repository_id THEN a.tone ELSE '' END FROM Delivery d JOIN Agent human ON human.id=d.recipient_agent_id JOIN Message m ON m.id=d.message_id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE human.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
 
 func (t *transaction) newestPersonMail(scope string, args []any) (map[string]any, error) {
-	var threadID, sender, label, tone string
-	err := t.row(newestPersonMailSQL+scope+" ORDER BY m.created_ms DESC, m.rowid DESC, d.rowid DESC LIMIT 1", args...).Scan(&threadID, &sender, &label, &tone)
+	var id, threadID, sender, label, tone string
+	err := t.row(newestPersonMailSQL+scope+" ORDER BY m.rowid DESC, d.rowid DESC LIMIT 1", args...).Scan(&id, &threadID, &sender, &label, &tone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	mail := map[string]any{"thread_id": threadID, "sender": sender}
+	mail := map[string]any{"id": id, "thread_id": threadID, "sender": sender}
 	putText(mail, "label", label)
 	putText(mail, "tone", tone)
 	return mail, nil

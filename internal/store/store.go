@@ -265,10 +265,12 @@ type transaction struct {
 	connectorGrantCursor *connectorGrantCursor
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
-	conn      *sql.Conn
-	ctx       context.Context
-	s         *Store
-	notify    bool
+	// Only cached may use the original remote spelling to check a pre-cleanup digest.
+	legacyRemoteRequest *Request
+	conn                *sql.Conn
+	ctx                 context.Context
+	s                   *Store
+	notify              bool
 	// expireTick records the monotonic tick of expire calls in this transaction,
 	// published to Store.lastExpireTick only after COMMIT.
 	expireTick    int64
@@ -422,6 +424,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		if err := t.migrateSchema(clock.Now); err != nil {
 			return err
 		}
+		if err := t.cleanStoredRemotes(); err != nil {
+			return err
+		}
 		var marked int
 		if err := t.row("SELECT COUNT(*) FROM RestoreMarker").Scan(&marked); err != nil {
 			return err
@@ -552,6 +557,17 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 	return vfs.New(fsys)
 }
 
+// probeFS aliases the probed database to a fixed name so SQLite never treats a basename such as
+// ":memory:" as a special URI target while reading pending WAL frames through the read-only VFS.
+type probeFS struct {
+	dir  fs.FS
+	base string
+}
+
+func (p probeFS) Open(name string) (fs.File, error) {
+	return p.dir.Open(p.base + strings.TrimPrefix(name, "probe.db"))
+}
+
 func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
 	journal, err := startupSidecar(abs + "-journal")
 	if err != nil {
@@ -568,12 +584,12 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	}
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
-		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
+		id, fsCloser, err := newVFS(probeFS{dir: os.DirFS(filepath.Dir(abs)), base: filepath.Base(abs)})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = fsCloser.Close() }()
-		dsn = sqlitefile.URI(filepath.Base(abs)) + "?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+		dsn = "file:probe.db?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	}
 	db, err := openSQLite(driverName, dsn, 1)
 	if err != nil {
@@ -1103,7 +1119,13 @@ func (t *transaction) cached(e execution, key, route string, request Request) (m
 		return nil, false, err
 	}
 	if stored != hex.EncodeToString(fresh) && stored != hex.EncodeToString(legacyOperationHash(route, request)) {
-		return nil, false, fail("key_reused", "retry key was used for a different request")
+		matches, err := t.matchesLegacyRemoteHash(e, stored, route, request.Source)
+		if err != nil {
+			return nil, false, err
+		}
+		if !matches {
+			return nil, false, fail("key_reused", "retry key was used for a different request")
+		}
 	}
 	var out map[string]any
 	decoder := json.NewDecoder(strings.NewReader(result))

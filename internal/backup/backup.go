@@ -22,6 +22,9 @@ import (
 // protectCopy applies the Windows DACL. Tests can simulate a permission failure.
 var protectCopy = config.OwnerOnly
 
+// absPath resolves source and destination once. Tests can simulate a missing working directory.
+var absPath = filepath.Abs
+
 // Run copies the database at source to dest. It reads the source in one read transaction, as
 // SQLite's VACUUM INTO does, so the copy is a single moment of the live database with its WAL
 // applied, and it never writes to the source. It refuses a dest that exists, the live database
@@ -29,6 +32,14 @@ var protectCopy = config.OwnerOnly
 // fails rather than replace a file that appeared meanwhile, so a dest that exists is always a
 // checked copy. It writes what it copied and how to test a restore to out.
 func Run(ctx context.Context, source, dest string, out io.Writer) error {
+	source, err := absPath(source)
+	if err != nil {
+		return err
+	}
+	dest, err = absPath(dest)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(source)
 	if err != nil {
 		return err
@@ -39,35 +50,42 @@ func Run(ctx context.Context, source, dest string, out io.Writer) error {
 	if _, err := os.Lstat(dest); err == nil {
 		return fmt.Errorf("%s exists; a backup never writes over a file", dest)
 	}
-	// The partial copy is created empty and owner-only before SQLite fills it, as the database
-	// holds mail and token hashes; VACUUM INTO writes into an empty file.
-	partial := dest + ".partial"
-	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%s exists, perhaps from a backup that was stopped; remove it first", partial)
+	// Stage the partial copy inside a new owner-only directory beside dest so that on Windows
+	// neither the copy nor SQLite's journal inherits wider permissions from dest's folder, while
+	// staying on the same volume for os.Link.
+	stageDir := dest + ".partial"
+	if err := os.Mkdir(stageDir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%s exists, perhaps from a backup that was stopped; remove it first", stageDir)
+		}
+		return err
 	}
+	if err := protectCopy(stageDir); err != nil {
+		_ = os.Remove(stageDir)
+		return fmt.Errorf("protect the partial backup directory: %w", err)
+	}
+	partial := filepath.Join(stageDir, "copy.db")
+	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		_ = os.Remove(stageDir)
 		return err
 	}
 	_ = f.Close()
+	defer removeStaging(stageDir, partial)
 	if err := protectCopy(partial); err != nil {
-		_ = os.Remove(partial)
 		return fmt.Errorf("protect the partial backup: %w", err)
 	}
 	db, _ := sql.Open("sqlite", readOnly(source)) // the driver only records the name; Exec reports errors
 	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
-		_ = os.Remove(partial)
 		return fmt.Errorf("copy: %w", err)
 	}
 	// The copy carries the restore marker, so a hub started on it runs on a new stream (ADR 006).
 	// It is set before the copy is checked and published, so a published backup always has it.
 	if err := markCopy(ctx, partial); err != nil {
-		removeCopy(partial)
 		return fmt.Errorf("mark the copy for a restore: %w", err)
 	}
 	s, err := place(partial, dest)
-	_ = os.Remove(partial) // on success dest is a second link to the same file
 	if err != nil {
 		return err
 	}
@@ -85,11 +103,13 @@ var markCopy = func(ctx context.Context, path string) error {
 	return store.MarkRestore(ctx, db, time.Now())
 }
 
-// removeCopy removes an unpublished copy and anything SQLite left beside it.
-func removeCopy(path string) {
+// removeStaging removes the unpublished copy, anything SQLite left beside it, and the empty
+// staging directory. It removes only names this command created, never recursively.
+func removeStaging(dir, copyPath string) {
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
-		_ = os.Remove(path + suffix)
+		_ = os.Remove(copyPath + suffix)
 	}
+	_ = os.Remove(dir)
 }
 
 // place checks the copy and links it in as dest. verify is a variable so a test can make a
@@ -146,6 +166,5 @@ func readOnly(path string) string { return backupDSN(path, "ro") }
 func readWrite(path string) string { return backupDSN(path, "rw") }
 
 func backupDSN(path, mode string) string {
-	abs, _ := filepath.Abs(path) // Abs fails only when the working directory is gone
-	return sqlitefile.URI(abs) + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	return sqlitefile.URI(path) + "?mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }

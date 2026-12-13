@@ -92,7 +92,7 @@ func (t *transaction) merge(r Request, outside bool) (map[string]any, error) {
 	for rows.Next() {
 		var alias string
 		rows.Scan(&alias)
-		aliases = append(aliases, alias)
+		aliases = append(aliases, cleanRepositoryAlias(alias))
 	}
 	err = rows.Err()
 	_ = rows.Close()

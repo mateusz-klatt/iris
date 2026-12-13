@@ -79,27 +79,102 @@ func TestABackupOfARunningHub(t *testing.T) {
 	}
 }
 
-func TestBackupRemovesTheEmptyCopyIfProtectionFails(t *testing.T) {
+func TestBackupStagingProtectionAndCleanup(t *testing.T) {
 	src := live(t)
-	dest := filepath.Join(t.TempDir(), "backup.db")
-	failed := errors.New("cannot protect the copy")
-	real := protectCopy
-	t.Cleanup(func() { protectCopy = real })
-	protectCopy = func(path string) error {
-		if info, err := os.Stat(path); err != nil || info.Size() != 0 || path != dest+".partial" {
-			t.Fatalf("expected an empty partial backup, got %q with info %v: %v", path, info, err)
+
+	t.Run("directory protection fails", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "backup.db")
+		stageDir := dest + ".partial"
+		failed := errors.New("cannot protect the directory")
+		real := protectCopy
+		t.Cleanup(func() { protectCopy = real })
+		protectCopy = func(path string) error {
+			info, err := os.Stat(path)
+			if err != nil || !info.IsDir() || path != stageDir {
+				t.Fatalf("expected staging directory %q, got %q (%v): %v", stageDir, path, info, err)
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+				t.Fatalf("staging directory mode = %o, want 700", info.Mode().Perm())
+			}
+			return failed
 		}
-		return failed
-	}
-	var out bytes.Buffer
-	if err := Run(t.Context(), src, dest, &out); !errors.Is(err, failed) {
-		t.Errorf("expected the protection failure, got %v", err)
-	}
-	for _, path := range []string{dest, dest + ".partial"} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s left behind: %v", path, err)
+		if err := Run(t.Context(), src, dest, &bytes.Buffer{}); !errors.Is(err, failed) {
+			t.Fatalf("expected directory protection failure, got %v", err)
 		}
-	}
+		for _, path := range []string{dest, stageDir} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s left behind: %v", path, err)
+			}
+		}
+	})
+
+	t.Run("partial file creation fails without removing foreign file", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "backup.db")
+		stageDir := dest + ".partial"
+		foreign := filepath.Join(stageDir, "copy.db")
+		real := protectCopy
+		t.Cleanup(func() { protectCopy = real })
+		protectCopy = func(path string) error {
+			if path == stageDir {
+				return os.WriteFile(foreign, []byte("keep"), 0o600)
+			}
+			return real(path)
+		}
+		if err := Run(t.Context(), src, dest, &bytes.Buffer{}); !errors.Is(err, os.ErrExist) {
+			t.Fatalf("expected ErrExist when copy.db already exists, got %v", err)
+		}
+		if got, err := os.ReadFile(foreign); err != nil || string(got) != "keep" {
+			t.Fatalf("foreign file in staging directory changed or was deleted: %q %v", got, err)
+		}
+	})
+
+	t.Run("file protection fails", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "backup.db")
+		stageDir := dest + ".partial"
+		partial := filepath.Join(stageDir, "copy.db")
+		failed := errors.New("cannot protect the copy")
+		real := protectCopy
+		t.Cleanup(func() { protectCopy = real })
+		protectCopy = func(path string) error {
+			if path == stageDir {
+				return real(path)
+			}
+			if info, err := os.Stat(path); err != nil || info.Size() != 0 || path != partial {
+				t.Fatalf("expected an empty partial backup at %q, got %q with info %v: %v", partial, path, info, err)
+			}
+			return failed
+		}
+		if err := Run(t.Context(), src, dest, &bytes.Buffer{}); !errors.Is(err, failed) {
+			t.Errorf("expected the protection failure, got %v", err)
+		}
+		for _, path := range []string{dest, stageDir, partial} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s left behind: %v", path, err)
+			}
+		}
+	})
+
+	t.Run("cleanup does not delete foreign files inside staging directory", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "backup.db")
+		foreign := filepath.Join(dest+".partial", "unrelated.txt")
+		real := verify
+		t.Cleanup(func() { verify = real })
+		verify = func(path string) (summary, error) {
+			if err := os.WriteFile(foreign, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return real(path)
+		}
+		if err := Run(t.Context(), src, dest, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dest+".partial", "copy.db")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("staging copy was left behind: %v", err)
+		}
+		if got, err := os.ReadFile(foreign); err != nil || string(got) != "keep" {
+			t.Fatalf("foreign file was deleted by cleanup: %q %v", got, err)
+		}
+	})
 }
 
 // A backup never writes over a file, the live database included, nor over a partial copy left
@@ -207,5 +282,81 @@ func TestABackupNeedsNoTemporaryDirectory(t *testing.T) {
 	}
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "b.db"), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBackupResolvesRelativePathsAndLiteralSpecialNames(t *testing.T) {
+	work := t.TempDir()
+	src := filepath.Join(work, "hub.db")
+	s, err := store.Open(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	a, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: "h", SessionID: "a", Cwd: "/repo", Worktree: "/repo", Source: "hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: "h", SessionID: "b", Cwd: "/repo", Worktree: "/repo", Source: "hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Call(ctx, "messages", store.Request{ExecutionID: a["execution_id"].(string), Generation: a["generation"].(int64), Key: "k", To: []string{b["agent"].(map[string]any)["name"].(string)}, Body: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+
+	destDir := filepath.Join(work, "out")
+	if err := os.Mkdir(destDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "file:backup?a=1#b%20.db"
+	if runtime.GOOS == "windows" {
+		name = "backup # %20.db"
+	}
+	t.Chdir(destDir)
+	var out bytes.Buffer
+	if err := Run(ctx, filepath.Join("..", "hub.db"), name, &out); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != name {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("unexpected files in destination directory: %v, want [%q]", names, name)
+	}
+	dest := filepath.Join(destDir, name)
+	db, _ := sql.Open("sqlite", readOnly(dest))
+	defer func() { _ = db.Close() }()
+	var body string
+	if err := db.QueryRow("SELECT body FROM Message").Scan(&body); err != nil || body != "kept" {
+		t.Fatalf("backup lacks WAL message: %q %v", body, err)
+	}
+}
+
+func TestBackupReportsPathResolutionErrors(t *testing.T) {
+	src := live(t)
+	dest := filepath.Join(t.TempDir(), "backup.db")
+	for _, failAt := range []int{1, 2} {
+		failed := errors.New("working directory unavailable")
+		real := absPath
+		calls := 0
+		absPath = func(path string) (string, error) {
+			calls++
+			if calls == failAt {
+				return "", failed
+			}
+			return real(path)
+		}
+		err := Run(t.Context(), src, dest, &bytes.Buffer{})
+		absPath = real
+		if !errors.Is(err, failed) {
+			t.Fatalf("failAt=%d: got %v, want %v", failAt, err, failed)
+		}
 	}
 }

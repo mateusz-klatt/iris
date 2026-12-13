@@ -251,6 +251,25 @@ func TestScratchCopyRefusesAFileCreatedAfterListing(t *testing.T) {
 	}
 }
 
+func TestScratchCopyRemovesTheEmptyFileIfProtectionFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	failed := errors.New("cannot protect scratch copy")
+	real := protectCopy
+	t.Cleanup(func() { protectCopy = real })
+	protectCopy = func(got string) error {
+		if info, err := os.Stat(got); err != nil || info.Size() != 0 || got != path {
+			t.Fatalf("expected an empty scratch copy at %q, got %q (%v): %v", path, got, info, err)
+		}
+		return failed
+	}
+	if err := writeScratchCopy(path, []byte("backup bytes")); !errors.Is(err, failed) {
+		t.Fatalf("expected protection failure, got %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty scratch copy left behind: %v", err)
+	}
+}
+
 // A check that fails says FAIL and fails the run, so a bad restore cannot read as a good one.
 func TestAFailedCheckFailsTheRun(t *testing.T) {
 	real := dialWatch
@@ -317,6 +336,11 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
+	// Naming a regular file directly fails os.ReadDir with ENOTDIR on both Unix and Windows,
+	// whereas a path underneath a file returns ERROR_PATH_NOT_FOUND (ErrNotExist) on Windows.
+	if err := Run(context.Background(), src, file, Options{}, &out); err == nil || !strings.Contains(err.Error(), "list the scratch directory") {
+		t.Fatalf("a regular file as scratch directory: %v", err)
+	}
 	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), Options{}, &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
 	}

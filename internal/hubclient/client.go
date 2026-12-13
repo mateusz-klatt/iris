@@ -14,7 +14,10 @@ import (
 	"strings"
 )
 
-// SessionRequest is the body of POST /v1/sessions.
+// OmitSessionListsHeader requests a registration reply without peers or claims.
+const OmitSessionListsHeader = "Iris-Omit-Session-Lists"
+
+// SessionRequest supplies the body and optional header of POST /v1/sessions.
 type SessionRequest struct {
 	CommonDir  string `json:"common_dir"`
 	Generation int    `json:"generation"`
@@ -37,21 +40,26 @@ type SessionRequest struct {
 	SingleSession    bool   `json:"single_session"`
 	Source           string `json:"source"`
 	SuccessionProof  bool   `json:"succession_proof,omitempty"`
+	OmitSessionLists bool   `json:"-"`
 }
+
+func (r SessionRequest) omitSessionLists() bool { return r.OmitSessionLists }
 
 // SessionResponse is the registration result.
 type SessionResponse struct {
-	ExecutionID  string    `json:"execution_id"`
-	Generation   int       `json:"generation"`
-	Handle       string    `json:"handle"`
-	RepositoryID string    `json:"repository_id"`
-	Agent        Agent     `json:"agent"`
-	SessionID    string    `json:"session_id,omitempty"`
-	LeaseMS      int64     `json:"lease_ms"`
-	Peers        []Peer    `json:"peers"`
-	Claims       []Claim   `json:"claims"`
-	Unread       int       `json:"unread"`
-	Attention    Attention `json:"attention"`
+	ExecutionID   string    `json:"execution_id"`
+	Generation    int       `json:"generation"`
+	Handle        string    `json:"handle"`
+	RepositoryID  string    `json:"repository_id"`
+	Agent         Agent     `json:"agent"`
+	SessionID     string    `json:"session_id,omitempty"`
+	LeaseMS       int64     `json:"lease_ms"`
+	Peers         []Peer    `json:"peers"`
+	Claims        []Claim   `json:"claims"`
+	PeersOmitted  int       `json:"peers_omitted,omitempty"`
+	ClaimsOmitted int       `json:"claims_omitted,omitempty"`
+	Unread        int       `json:"unread"`
+	Attention     Attention `json:"attention"`
 	// Capabilities names what the hub accepts beyond version one; see ShellScopeCapable.
 	Capabilities []string `json:"capabilities"`
 	// Worktree is the Execution's own worktree, as the hub recorded it; an older hub names none.
@@ -375,6 +383,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, dest any) er
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if options, ok := body.(interface{ omitSessionLists() bool }); ok && options.omitSessionLists() {
+		req.Header.Set(OmitSessionListsHeader, "true")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

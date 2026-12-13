@@ -48,7 +48,13 @@ export function planTones(
     slot = lastGlobal + globalGapMs;
   }
   const planned: PlannedTone[] = [];
+  const senders = new Set<string>();
   for (const request of requests) {
+    // A long queue can span the sender gap. Each sender still gets one slot per batch.
+    if (senders.has(request.sender)) {
+      continue;
+    }
+    senders.add(request.sender);
     const heard = lastBySender[request.sender];
     if (heard !== undefined && slot < heard + senderGapMs) {
       continue;

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/sqlitefile"
@@ -276,14 +277,22 @@ func prepare(backup, scratch string) (string, error) {
 	return db, writeScratchCopy(db, raw)
 }
 
+// protectCopy applies the Windows DACL. Tests can simulate a permission failure.
+var protectCopy = config.OwnerOnly
+
 func writeScratchCopy(path string, raw []byte) error {
 	// Another rehearsal can create hub.db between the directory listing and this open.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(raw)
-	return errors.Join(err, f.Close())
+	if err = protectCopy(path); err == nil {
+		_, err = f.Write(raw)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 type session struct {
