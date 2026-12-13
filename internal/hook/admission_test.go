@@ -734,8 +734,8 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 	})
 
 	t.Run("OFF fresh SessionStart and PreToolUse lock contention hits acquireOnly and records silent", func(t *testing.T) {
-		// SessionStart and a shell read toldRevision and then preInspect. An edit's
-		// preInspect is the only acquisition. Each blocked acquireOnly spends hookLockBudget.
+		// SessionStart reads toldRevision and then preInspect. PreToolUse (edit or shell)
+		// skips toldRevision, so preInspect is its only acquisition. Each blocked acquireOnly spends hookLockBudget.
 		for _, tc := range []struct {
 			name, event, payloadStage string
 			acquisitions              int
@@ -754,7 +754,7 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				},
 			},
 			{
-				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 2,
+				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 1,
 				makePayload: func(r string) string {
 					return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"}}`, r)
 				},

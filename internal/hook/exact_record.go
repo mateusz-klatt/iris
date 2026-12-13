@@ -246,7 +246,7 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 			snap.EndedState = sessionproof.FileAbsent
 		}
 
-		current, genErr := readGenerationDeadline(prefix, mono, holdDeadline)
+		current, modTime, genErr := readGenerationModTimeDeadline(prefix, mono, holdDeadline)
 		switch {
 		case errors.Is(genErr, os.ErrDeadlineExceeded):
 			inspectErr = genErr
@@ -257,7 +257,7 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 			snap.Generation = current
 			snap.GenerationState = sessionproof.FileValid
 			if touchValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || current > snap.Ended) {
-				m.touchGeneration(prefix)
+				m.touchGeneration(prefix, modTime)
 			}
 		default:
 			snap.GenerationState = sessionproof.FileAbsent

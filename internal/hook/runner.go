@@ -353,7 +353,12 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	case KindSessionStart, KindSubagentStart:
 		state.at("session")
 		// What the session was told is read before the hub answers; see attentionNote.
-		rev := r.toldRevision(ev)
+		// A sub-agent that shares its root session never updates the root's told state.
+		recordTold := ev.Kind != KindSubagentStart || ev.ParentSessionID != ""
+		var rev int64
+		if recordTold {
+			rev = r.toldRevision(ev)
+		}
 		sess, attempt, err := r.registerWithAttempt(ctx, state, ev, repo, "session", nil)
 		if errors.Is(err, errOlderHub) {
 			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
@@ -374,7 +379,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			r.recordGrokSession(ev)
 			r.recordKimiSession(ev)
 		}
-		if ev.Kind == KindSubagentStart && ev.ParentSessionID == "" {
+		if !recordTold {
 			// A sub-agent that is its root session to Iris, as Claude Code's and Codex's are (ADR
 			// 017), reads this context with a model of its own. The root session's model never sees
 			// it, so it counts as told for no one. A sub-agent with a session of its own, as Grok's

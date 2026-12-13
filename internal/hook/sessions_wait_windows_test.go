@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -234,4 +235,108 @@ func TestWindowsSessionsLockRejectsLateAcquireOnlyGrant(t *testing.T) {
 		t.Fatalf("the discarded grant left the lock held: %v", err)
 	}
 	unlock()
+}
+
+func TestWindowsTouchSessionsLockThrottlesFromOpenHandle(t *testing.T) {
+	m := newFileMemory(t)
+	now := time.Unix(1_750_000_000, 0)
+	m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
+	lockPath := filepath.Join(m.dir, sessionsLock)
+
+	unlock, err := m.lock(hookLockBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+
+	for _, tc := range []struct {
+		name string
+		ts   time.Time
+	}{
+		{"recent past", now.Add(-time.Hour)},
+		{"recent future", now.Add(time.Hour)},
+	} {
+		t.Run("keeps "+tc.name, func(t *testing.T) {
+			if err := os.Chtimes(lockPath, tc.ts, tc.ts); err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := m.lock(hookLockBudget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+			if info, err := os.Stat(lockPath); err != nil || !info.ModTime().Equal(tc.ts) {
+				t.Fatalf("mtime changed for %s: got %v, want %v (err=%v)", tc.name, info.ModTime(), tc.ts, err)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		ts   time.Time
+	}{
+		{"2 days old", now.Add(-48 * time.Hour)},
+		{"25 hours in future", now.Add(25 * time.Hour)},
+	} {
+		t.Run("refreshes "+tc.name, func(t *testing.T) {
+			if err := os.Chtimes(lockPath, tc.ts, tc.ts); err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := m.lock(hookLockBudget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+			if info, err := os.Stat(lockPath); err != nil || !info.ModTime().Equal(now) {
+				t.Fatalf("mtime not refreshed for %s: got %v, want %v (err=%v)", tc.name, info.ModTime(), now, err)
+			}
+		})
+	}
+
+	t.Run("refreshes when GetFileTime fails", func(t *testing.T) {
+		recent := now.Add(-time.Hour)
+		if err := os.Chtimes(lockPath, recent, recent); err != nil {
+			t.Fatal(err)
+		}
+		orig := sessionsLockFileTime
+		t.Cleanup(func() { sessionsLockFileTime = orig })
+		sessionsLockFileTime = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+			return windows.ERROR_ACCESS_DENIED
+		}
+		unlock, err := m.lock(hookLockBudget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		if info, err := os.Stat(lockPath); err != nil || !info.ModTime().Equal(now) {
+			t.Fatalf("GetFileTime failure did not refresh mtime: got %v, want %v (err=%v)", info.ModTime(), now, err)
+		}
+	})
+}
+
+func TestWindowsRefreshAttentionAlwaysReplaces(t *testing.T) {
+	m := newFileMemory(t)
+	now := time.Unix(1_750_000_000, 0)
+	m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
+	if err := m.updateAttention("claude", "s", func(s *toldState) bool {
+		s.Rev = 3
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := m.counts("claude", "s")
+	if m.refreshAttention(path) {
+		t.Fatal("Windows refreshAttention returned true without DACL verification")
+	}
+	prepFailure := errors.New("temp prep failed")
+	brokenPrep := m
+	brokenPrep.restrict = func(p string) error {
+		if p != m.dir {
+			return prepFailure
+		}
+		return config.OwnerOnly(p)
+	}
+	if err := brokenPrep.updateAttention("claude", "s", func(*toldState) bool { return true }); !errors.Is(err, prepFailure) {
+		t.Fatalf("Windows unchanged updateAttention = %v, want %v", err, prepFailure)
+	}
 }

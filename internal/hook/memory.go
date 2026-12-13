@@ -30,6 +30,15 @@ type Memory interface {
 // session ends normally.
 const memoryAge = 30 * time.Hour * 24
 
+// sessionTimeRefreshAge bounds how often .lock and active session files update their
+// modification time. Pruning removes entries after memoryAge (30 days), so keeping an
+// active file's timestamp within a day of now avoids per-hook metadata writes.
+const sessionTimeRefreshAge = 24 * time.Hour
+
+func needsTimeRefresh(modTime, now time.Time) bool {
+	return modTime.Before(now.Add(-sessionTimeRefreshAge)) || modTime.After(now.Add(sessionTimeRefreshAge))
+}
+
 type endedProof string
 
 func (p endedProof) Error() string { return EndedGenerationRefused + " at " + string(p) }
@@ -91,31 +100,37 @@ func readSessionText(path string) string {
 }
 
 func readGeneration(path string) (int, error) {
-	return readGenerationDeadline(path, nil, time.Time{})
+	gen, _, err := readGenerationModTimeDeadline(path, nil, time.Time{})
+	return gen, err
 }
 
 func readGenerationDeadline(path string, now func() time.Time, deadline time.Time) (int, error) {
-	raw, err := readRegularBoundedBytesDeadline(path, GenerationReadLimit, now, deadline)
+	gen, _, err := readGenerationModTimeDeadline(path, now, deadline)
+	return gen, err
+}
+
+func readGenerationModTimeDeadline(path string, now func() time.Time, deadline time.Time) (int, time.Time, error) {
+	raw, modTime, err := readRegularBoundedBytesWithOpenInfoDeadline(path, GenerationReadLimit, now, deadline, generationFileOpen)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return 0, err
+		return 0, time.Time{}, err
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		if deadlineExpired(now, deadline) {
-			return 0, os.ErrDeadlineExceeded
+			return 0, time.Time{}, os.ErrDeadlineExceeded
 		}
 		// A dangling link occupies the generation path even if its target is missing.
 		if _, lerr := lstatSessionFile(path); sessionPathAbsent(path, lerr) {
-			return 0, nil
+			return 0, time.Time{}, nil
 		}
 	}
 	if err != nil {
-		return 0, ErrInvalidGeneration
+		return 0, time.Time{}, ErrInvalidGeneration
 	}
 	generation, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || generation <= 0 {
-		return 0, ErrInvalidGeneration
+		return 0, time.Time{}, ErrInvalidGeneration
 	}
-	return generation, nil
+	return generation, modTime, nil
 }
 
 // RecallGeneration keeps known proof fresh before a request can race idle pruning. Absent proof
@@ -129,7 +144,8 @@ func (m fileMemory) RecallGeneration(client, session string) (int, error) {
 	}
 	if err := m.underLock(func() {
 		var current int
-		current, readErr = readGeneration(path)
+		var modTime time.Time
+		current, modTime, readErr = readGenerationModTimeDeadline(path, nil, time.Time{})
 		if readErr != nil {
 			return
 		}
@@ -146,7 +162,7 @@ func (m fileMemory) RecallGeneration(client, session string) (int, error) {
 			return
 		}
 		if current == generation {
-			m.touchGeneration(path)
+			m.touchGeneration(path, modTime)
 		}
 	}); err != nil {
 		return 0, err
@@ -400,7 +416,7 @@ func (m fileMemory) retainGeneration(client, session string, generation int) end
 	_ = m.underLock(func() {
 		path := m.name(client, session)
 		endedPath := path + ".ended"
-		current, proofErr := readGeneration(path)
+		current, modTime, proofErr := readGenerationModTimeDeadline(path, nil, time.Time{})
 		ended, markerErr := readGeneration(endedPath)
 		switch {
 		case markerErr != nil:
@@ -419,14 +435,17 @@ func (m fileMemory) retainGeneration(client, session string, generation int) end
 				_ = m.replace(path, strconv.Itoa(generation))
 			}
 		case current == generation:
-			m.touchGeneration(path)
+			m.touchGeneration(path, modTime)
 		}
 	})
 	return marker
 }
 
-func (m fileMemory) touchGeneration(path string) {
+func (m fileMemory) touchGeneration(path string, modTime time.Time) {
 	now := m.clock()()
+	if !needsTimeRefresh(modTime, now) {
+		return
+	}
 	_ = os.Chtimes(path, now, now)
 }
 
@@ -558,7 +577,7 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 		return nil, failSessionsLock
 	}
 	// An Iris from before ADR 017 on the same host prunes any file untouched for 30 days, and a
-	// .lock it removed would leave two hooks locking two files. Each lock keeps the file young.
+	// .lock it removed would leave two hooks locking two files. Keep its time within a day of now.
 	touchSessionsLock(f, m.clock()())
 	return func() { _ = f.Close() }, nil
 }
@@ -716,30 +735,14 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 	if !f(&t) {
 		return nil
 	}
-	if prepErr != nil {
-		return prepErr
-	}
 	line := t.line()
 	if raw != line+"\n" || !m.refreshAttention(path) {
-		if err := writePreparedSessionFile(tmp, line); err != nil {
-			return err
+		if prepErr != nil {
+			return prepErr
 		}
-		err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
-		if err == nil {
-			tmp = ""
-		}
+		return m.replacePrepared(&tmp, path, line)
 	}
-	return err
-}
-
-// Replacing even an identical file can stall in rename while every session waits.
-// Refresh its age for pruning under the same lock. Only reuse a regular Unix file
-// with the expected permissions. Windows mode bits cannot verify the owner DACL,
-// so Windows keeps publishing the protected temporary file.
-func (m fileMemory) refreshAttention(path string) bool {
-	info, err := os.Lstat(path)
-	now := m.clock()()
-	return err == nil && info.Mode() == 0o600 && os.Chtimes(path, now, now) == nil
+	return nil
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
@@ -835,16 +838,9 @@ func (d wakeDoc) awaits(prompt string) bool {
 // matches nothing, and so does one that only contains the token. The match routes and does not
 // authenticate: a person who typed the exact message would consume the wake too (ADR 017).
 // Without a wake file it does nothing and takes no lock. Any other prompt takes the lock for one
-// read of the wake file; only a match protects the directory, outside the lock, and then takes
-// the lock again to read and write. With a wake file it cannot read, it does nothing.
-// consumeWake marks the newest attempt consumed when prompt is its whole message: the prompt
-// hook of the wake's own turn. A prompt that differs from the whole message, even by one byte,
-// matches nothing, and so does one that only contains the token. The match routes and does not
-// authenticate: a person who typed the exact message would consume the wake too (ADR 017).
-// Without a wake file it does nothing and takes no lock. Any other prompt takes the lock for one
-// read of the wake file; only a match protects the directory, outside the lock, and then takes
-// the lock again to read and write. With a wake file it cannot read, it does nothing.
-// Uses acquireOnly(hookLockBudget) per phase (v0.1.15 semantics, no hold deadline).
+// read of the wake file; only a match protects the directory and prepares its temporary file
+// outside the lock, then takes the lock again to read and write. With a wake file it cannot read,
+// it does nothing. Uses acquireOnly(hookLockBudget) per phase (v0.1.15 semantics, no hold deadline).
 func (m fileMemory) consumeWake(client, session, prompt string) error {
 	path := m.wakePath(client, session)
 	if _, err := os.Stat(path); err != nil {
@@ -857,10 +853,19 @@ func (m fileMemory) consumeWake(client, session, prompt string) error {
 	}); err != nil || !match {
 		return err
 	}
-	// As for the told state, the directory is protected before the lock.
+	// Protect the directory and prepare the temporary file before taking the lock.
 	if err := m.directory(); err != nil {
 		return err
 	}
+	tmp, err := prepareSessionFile(m.dir, "", m.restrict)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+	}()
 	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
 	if err != nil {
 		return err
@@ -873,7 +878,7 @@ func (m fileMemory) consumeWake(client, session, prompt string) error {
 	now := m.clock()()
 	d.attempts[len(d.attempts)-1]["consumed_ms"] = json.RawMessage(strconv.FormatInt(now.UnixMilli(), 10))
 	d.forget(now.Add(-memoryAge))
-	return m.replace(path, d.encode())
+	return m.replacePrepared(&tmp, path, d.encode())
 }
 
 // forget drops the token, message and answer of every attempt consumed before cutoff. That is all
@@ -904,6 +909,19 @@ func (m fileMemory) write(path, body string) error {
 		return err
 	}
 	return m.replace(path, body)
+}
+
+// replacePrepared writes body into a temporary file already prepared outside the lock and
+// publishes it onto path. On success it clears *tmp so the caller's deferred removal skips it.
+func (m fileMemory) replacePrepared(tmp *string, path, body string) error {
+	if err := writePreparedSessionFile(*tmp, body); err != nil {
+		return err
+	}
+	if err := replaceSessionFileDeadline(*tmp, path, time.Time{}, true, m.monoClock(), m.pause); err != nil {
+		return err
+	}
+	*tmp = ""
+	return nil
 }
 
 // replace is write in a directory already made and protected, for a caller that protected it

@@ -19,12 +19,22 @@ var (
 	newSessionsLockEvent     = func() (windows.Handle, error) { return windows.CreateEvent(nil, 1, 0, nil) }
 	submitSessionsLock       = windows.LockFileEx
 	waitForSessionsLockEvent = windows.WaitForSingleObject
+	sessionsLockFileTime     = windows.GetFileTime
 )
 
 func touchSessionsLock(f *os.File, now time.Time) {
+	handle := windows.Handle(f.Fd())
+	var mod windows.Filetime
+	if err := sessionsLockFileTime(handle, nil, nil, &mod); err == nil && !needsTimeRefresh(time.Unix(0, mod.Nanoseconds()), now) {
+		return
+	}
 	ts := windows.NsecToFiletime(now.UnixNano())
-	_ = windows.SetFileTime(windows.Handle(f.Fd()), nil, &ts, &ts)
+	_ = windows.SetFileTime(handle, nil, &ts, &ts)
 }
+
+// Windows mode bits cannot prove the owner DACL, so keep publishing the
+// protected temporary file without calling Lstat.
+func (fileMemory) refreshAttention(string) bool { return false }
 
 func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool {
 	event, err := newSessionsLockEvent()
