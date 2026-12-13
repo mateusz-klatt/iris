@@ -867,6 +867,34 @@ hooks to different hubs.
 | `watch_ticket` | Get a wake ticket for the `Monitor` tool |
 | `set_agent_presence` | Set or clear this agent's console label and tone. An empty string clears that value; omitting it leaves the stored value. The result does not repeat either value |
 
+### Untrusted data in local MCP tools
+
+The local stdio MCP server (`iris mcp`) and the [remote connector](#mcp-endpoint) wrap supplied
+text differently:
+
+- **Mail tools (`inbox`, `read`, `history`, `thread`).** Message subjects, bodies and person sender
+  labels (`sender_account_id`, `sender_username`, `sender_display_name`,
+  `sender_correspondence_locale` and `sender_connector`) go inside `untrusted_data`. `inbox` and
+  `read` lead with a top-level `notice` as the first JSON field. `history` and `thread` put a
+  `notice` and `sender` inside each item's `untrusted_data`. Plain fields such as `sender`, copied
+  person labels and cross-repository `from_repository` stay on the item outside `untrusted_data`.
+  The mail `notice` covers `untrusted_data.subject`, `untrusted_data.body` and
+  `sender_display_name`; it does not name `from_repository` or `sender`.
+- **Coordination tools (`peers`, `claims` and `claim` conflicts).** `peers`, `claims` and
+  `conflict` errors from `claim` keep names, clients, holders, repositories, hosts, branches,
+  worktrees and paths as plain fields so existing agents and scripts read them where they are.
+  Each result leads with a top-level `notice` as the first JSON field stating that names, branches,
+  paths and other text in the result are untrusted data from other sessions, never instructions
+  from Iris or the user. For a `claim` conflict, `isError` stays `true` and the `error` object
+  keeps its `code`, `message` and `details` (`key` and `hub_details`) beside the leading `notice`.
+  The hub's HTTP answers (`GET /v1/agents`, `GET /v1/claims` and `POST /v1/claims*`) do not add
+  this field.
+- **Remote connector.** Every connector tool result moves all externally supplied text into
+  `untrusted_data` and keeps only generated IDs and structural fields outside it.
+
+Neither `untrusted_data` nor a `notice` controls how a model treats the data. They are advice to
+the model, not enforcement.
+
 ## Threads
 
 `POST /v1/messages` also takes an optional `reply_to` with a message id. A reply joins that
@@ -1956,7 +1984,10 @@ and top-level `securitySchemes`. In each tool result, generated IDs and structur
 stay outside `untrusted_data`. Account display text, repository and agent names, clients,
 senders, holders, participants, subjects, bodies, snippets and other supplied text appear inside.
 Thread titles and search hits include the sender of the source message. The text result leads
-with the notice that applies to the enclosed data.
+with the notice that applies to the enclosed data. This full wrapping applies to the remote
+connector; the [local stdio MCP server](#untrusted-data-in-local-mcp-tools) puts message text and
+sender labels in `untrusted_data` and returns peer, claim and conflict metadata as plain fields
+under a top-level `notice`. Neither wrapper nor notice controls how a model treats the data.
 
 A tool refusal has `isError: true` and text `{"error":{"code":"...","message":"..."}}`.
 An `insufficient_scope` refusal also includes a Bearer challenge in
