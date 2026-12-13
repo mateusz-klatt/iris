@@ -287,10 +287,11 @@ Take the commit from `$previous_version` and compare the migration files directl
   the live-state and enforcement conditions above, reuse the live database. Writes made since
   the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
   v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
-- **Exit status 1:** the migrations differ.
+- **Exit status 1:** the migrations differ. Do not start the previous image on this database. Stop
+  the hub and restore the backup as described below.
 
-Then put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
-same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
+With exit status 0, put `$previous` back as the pinned image in `<host-compose>`, and replace the
+container the same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
 `$IMAGE`:
 
 ```sh
