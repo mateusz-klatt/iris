@@ -557,6 +557,17 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 	return vfs.New(fsys)
 }
 
+// probeFS aliases the probed database to a fixed name so SQLite never treats a basename such as
+// ":memory:" as a special URI target while reading pending WAL frames through the read-only VFS.
+type probeFS struct {
+	dir  fs.FS
+	base string
+}
+
+func (p probeFS) Open(name string) (fs.File, error) {
+	return p.dir.Open(p.base + strings.TrimPrefix(name, "probe.db"))
+}
+
 func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
 	journal, err := startupSidecar(abs + "-journal")
 	if err != nil {
@@ -573,12 +584,12 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	}
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
-		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
+		id, fsCloser, err := newVFS(probeFS{dir: os.DirFS(filepath.Dir(abs)), base: filepath.Base(abs)})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = fsCloser.Close() }()
-		dsn = sqlitefile.URI(filepath.Base(abs)) + "?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+		dsn = "file:probe.db?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	}
 	db, err := openSQLite(driverName, dsn, 1)
 	if err != nil {
