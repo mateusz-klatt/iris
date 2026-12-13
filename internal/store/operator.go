@@ -268,7 +268,7 @@ func (t *transaction) overviewRepositories() ([]map[string]any, error) {
 		for rows.Next() {
 			var a string
 			rows.Scan(&a)
-			aliases = append(aliases, a)
+			aliases = append(aliases, cleanRepositoryAlias(a))
 			if rest, ok := strings.CutPrefix(a, outsidePrefix); ok {
 				kind, host = "outside", rest
 			}

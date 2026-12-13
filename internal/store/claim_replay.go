@@ -2,8 +2,46 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/display"
 )
+
+// Grouped touch refusals can embed the repository name in their cached
+// message. Locate a renamed repository using the saved conflict and wording.
+// The decision, conflict details and retry fingerprint all stay intact.
+func cleanCachedGroupedRefusal(raw string, renamed map[string]repositoryRename) string {
+	var result map[string]json.RawMessage
+	var message string
+	var conflicts []map[string]any
+	if json.Unmarshal([]byte(raw), &result) != nil ||
+		json.Unmarshal(result["message"], &message) != nil ||
+		json.Unmarshal(result["conflicts"], &conflicts) != nil || len(conflicts) == 0 {
+		return raw
+	}
+	conflict := conflicts[0]
+	repo, _ := conflict["repository_id"].(string)
+	rename, exists := renamed[repo]
+	if !exists {
+		return raw
+	}
+	if _, ok := conflict["path"].(string); !ok {
+		return raw
+	}
+	const marker = "\x00"
+	prefix, suffix, _ := strings.Cut(groupedConflictText(conflict, marker), marker)
+	prefix += " in repository "
+	tail, hasPrefix := strings.CutPrefix(message, prefix)
+	name, notes, ok := strings.Cut(tail, suffix)
+	if !hasPrefix || !ok || name != display.Inline(rename.from) {
+		return raw
+	}
+	result["message"], _ = json.Marshal(prefix + display.Inline(rename.to) + suffix + notes)
+	encoded, _ := json.Marshal(result)
+	return string(encoded)
+}
 
 // touchReplay rechecks cached grants without renewing them. A scoped allow must
 // survive current claim policy, including after the repository opts out.

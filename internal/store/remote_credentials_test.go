@@ -1,0 +1,437 @@
+package store
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const fakeRemoteAuth = "fake-user:fake-pass"
+const cleanPrivateRemote = "https://forge"
+const oldPrivateRemote = "https://" + fakeRemoteAuth + "@forge"
+
+func assertCredentialFree(t *testing.T, value any) {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil || strings.Contains(string(raw), "fake-user") || strings.Contains(string(raw), "fake-pass") {
+		t.Fatal("result contained Git remote credentials or could not be encoded")
+	}
+}
+
+func oldCheckoutAlias(r Request, remote string) string {
+	return fmt.Sprintf("checkout:%q:%q:%q:%q", r.Host, r.Worktree, r.CommonDir, "literal:"+remote)
+}
+
+func TestIncomingRemoteCredentialsAreDiscarded(t *testing.T) {
+	s, _, _ := testStore(t)
+	r := rewriteRegistration("host", "current", "")
+	r.RemoteURL, r.WorktreeID = oldPrivateRemote, "directory"
+	out := call(t, s, "sessions", r)
+	var remote string
+	if err := s.db.QueryRow("SELECT remote_url FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&remote); err != nil || remote != cleanPrivateRemote {
+		t.Fatal("registration did not store the credential-free remote")
+	}
+	assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
+	assertCredentialFree(t, call(t, s, "unalias", Request{
+		RepositoryID: out["repository_id"].(string),
+		Aliases:      []string{oldCheckoutAlias(r, oldPrivateRemote), oldPrivateRemote, oldCheckoutAlias(r, "https://forge/at@sign.git")},
+		DryRun:       true,
+	}))
+	destination := r
+	destination.Host = "other-host"
+	other := call(t, s, "sessions", destination)
+	assertCredentialFree(t, call(t, s, "merge", Request{
+		FromRepository: out["repository_id"].(string), IntoRepository: other["repository_id"].(string), DryRun: true,
+	}))
+}
+
+func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
+	s, clock, file := testStore(t)
+	r, first := unknownCheckout(t, s, cleanPrivateRemote)
+	r.WorktreeID = "directory"
+	r.Generation = first["generation"].(int64)
+	call(t, s, "sessions", r)
+	repo := first["repository_id"].(string)
+	holder := Request{ExecutionID: first["execution_id"].(string), Generation: r.Generation}
+	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
+	// Reproduce what the old hub stored, including the name for a URL with no path.
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{"UPDATE RepositoryAlias SET alias=? WHERE alias=? AND repository_id=?", []any{oldCheckoutAlias(r, oldPrivateRemote), oldCheckoutAlias(r, cleanPrivateRemote), repo}},
+		{"UPDATE WorktreeAlias SET remote_url=? WHERE host_id=? AND worktree_id=?", []any{oldPrivateRemote, r.Host, r.WorktreeID}},
+		{"UPDATE Repository SET name=? WHERE id=?", []any{"fake-pass@forge", repo}},
+	} {
+		if _, err := s.db.Exec(q.sql, q.args...); err != nil {
+			t.Fatal("could not seed legacy checkout metadata")
+		}
+	}
+	version := count(t, s, "PRAGMA user_version")
+	for boot := range 2 {
+		if err := s.Close(); err != nil {
+			t.Fatal("could not close the hub database")
+		}
+		var err error
+		s, err = Open(file, clock)
+		if err != nil {
+			t.Fatal("could not reopen the hub database")
+		}
+		reopened := s
+		t.Cleanup(func() {
+			if reopened.lock != nil {
+				_ = reopened.Close()
+			}
+		})
+		if count(t, s, "PRAGMA user_version") != version {
+			t.Fatal("remote cleanup changed the database schema version")
+		}
+		if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias=? AND repository_id=?", oldCheckoutAlias(r, cleanPrivateRemote), repo) != 1 {
+			t.Fatal("startup lost the checkout's credential-free continuity")
+		}
+		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name='forge'", repo) != 1 {
+			t.Fatal("startup did not clean the stored repository name")
+		}
+		assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
+		for client, remote := range []string{oldPrivateRemote, cleanPrivateRemote} {
+			resume := r
+			resume.RemoteURL = remote
+			if got := call(t, s, "sessions", resume); got["execution_id"] != holder.ExecutionID || got["repository_id"] != repo {
+				t.Fatal("existing session lost its execution or repository")
+			}
+			guard := r
+			guard.Cwd, guard.Worktree = "/bind/iris", "/bind/iris"
+			guard.RemoteURL, guard.Paths = remote, []string{"held.go"}
+			call(t, s, "check", guard)
+			var path, stored string
+			if err := s.db.QueryRow("SELECT worktree,remote_url FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&path, &stored); err != nil || path != r.Worktree || stored != cleanPrivateRemote {
+				t.Fatal("the alternate path displaced the canonical checkout")
+			}
+			contender := resume
+			contender.SessionID, contender.Generation = fmt.Sprintf("contender-%d-%d", boot, client), 0
+			got := call(t, s, "sessions", contender)
+			if got["repository_id"] != repo {
+				t.Fatal("a fresh session in the checkout split the repository")
+			}
+			ex := Request{ExecutionID: got["execution_id"].(string), Generation: got["generation"].(int64)}
+			expectError(t, s, "claim", claimRequest(ex, "contend", "held.go", "exact"), "conflict")
+		}
+	}
+}
+
+func TestRemoteCleanupCollisionsPreserveRepositories(t *testing.T) {
+	s, clock, file := testStore(t)
+	r, a := unknownCheckout(t, s, cleanPrivateRemote)
+	first := r
+	// Use a quoted path and git directory to make sure the cleanup rewrites
+	// only the remote field with the same spelling the old resolver used.
+	r.Cwd, r.Worktree, r.CommonDir = `/src/"another:tree"`, `/src/"another:tree"`, `/git/with:colon`
+	r.SessionID = "known-checkout"
+	b := call(t, s, "sessions", r)
+	aID, bID := a["repository_id"].(string), b["repository_id"].(string)
+	if aID == bID {
+		t.Fatal("fixtures must be distinct repositories")
+	}
+	claimants := []struct {
+		request    Request
+		registered map[string]any
+	}{
+		{first, a},
+		{r, b},
+	}
+	for _, claimant := range claimants {
+		holder := Request{ExecutionID: claimant.registered["execution_id"].(string), Generation: claimant.registered["generation"].(int64)}
+		call(t, s, "claim", claimRequest(holder, "held", "same.go", "exact"))
+	}
+	clean := oldCheckoutAlias(r, cleanPrivateRemote)
+	dirty := oldCheckoutAlias(r, oldPrivateRemote)
+	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?),(?,?)", dirty, aID, dirty, bID); err != nil {
+		t.Fatal("could not seed same-repository and cross-repository collisions")
+	}
+	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", localRepositoryAliases(r)[0], aID); err != nil {
+		t.Fatal("could not seed ambiguous checkout history")
+	}
+	total := count(t, s, "SELECT COUNT(*) FROM Repository")
+	if err := s.Close(); err != nil {
+		t.Fatal("could not close the hub database")
+	}
+	s, err := Open(file, clock)
+	if err != nil {
+		t.Fatal("could not reopen the hub database")
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if count(t, s, "SELECT COUNT(*) FROM Repository") != total ||
+		count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias=?", clean) != 2 ||
+		count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias=?", dirty) != 0 {
+		t.Fatal("cleanup failed to coalesce duplicate spellings while preserving both repository mappings")
+	}
+	r.RemoteURL = oldPrivateRemote
+	expectError(t, s, "check", r, "ambiguous")
+	expectError(t, s, "merge", Request{FromRepository: aID, IntoRepository: bID, DryRun: true}, "conflict")
+	for i, claimant := range claimants {
+		resume := claimant.request
+		resume.Generation = claimant.registered["generation"].(int64)
+		if i == 0 {
+			resume.RemoteURL = oldPrivateRemote
+		}
+		got := call(t, s, "sessions", resume)
+		if got["repository_id"] != claimant.registered["repository_id"] || got["execution_id"] != claimant.registered["execution_id"] ||
+			count(t, s, "SELECT COUNT(*) FROM Claim WHERE execution_id=? AND revoked_ms IS NULL AND boot_epoch=?", got["execution_id"], s.epoch) != 1 {
+			t.Fatal("the collision displaced an existing repository, execution, or claim")
+		}
+	}
+}
+
+func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
+	s, clock, file := testStore(t)
+	r := rewriteRegistration("host", "current", "")
+	r.RemoteURL, r.WorktreeID = cleanPrivateRemote, "directory"
+	out := call(t, s, "sessions", r)
+	repo := out["repository_id"].(string)
+	holder := Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
+	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
+	editor, _ := session(t, s, 1)
+	denied := call(t, s, "touch_files", filesTouch(editor, "nested-refusal", ClaimGroup{
+		Worktree: r.Worktree, WorktreeID: r.WorktreeID, RemoteURL: r.RemoteURL, Paths: []string{"held.go"},
+	}))
+	message := denied["message"].(string)
+	if denied["action"] != "deny" || !strings.Contains(message, " in repository forge ") {
+		t.Fatal("could not cache a refusal that names another repository")
+	}
+	oldMessage := strings.Replace(message, " in repository forge ", " in repository fake-pass@forge ", 1)
+	if _, err := s.db.Exec("UPDATE Operation SET result_json=json_set(result_json,'$.message',?) WHERE key=?", oldMessage, "touch_files:nested-refusal"); err != nil {
+		t.Fatal("could not seed a legacy cached refusal")
+	}
+	dirty := oldCheckoutAlias(r, oldPrivateRemote)
+	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", dirty, repo); err != nil {
+		t.Fatal("could not seed a legacy checkout alias")
+	}
+	if _, err := s.db.Exec("UPDATE WorktreeAlias SET remote_url=?", oldPrivateRemote); err != nil {
+		t.Fatal("could not seed a legacy worktree alias")
+	}
+	if _, err := s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-pass@forge", repo); err != nil {
+		t.Fatal("could not seed a legacy name")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal("could not close the hub database")
+	}
+	fault := &storageFault{discover: true}
+	driver := registerFaultDriver(fault)
+	if opened, err := openDatabase(file, clock, driver); opened != nil || !errors.Is(err, errStorageFault) {
+		t.Fatal("injected commit failure did not prevent startup")
+	}
+	trace := fault.trace
+	writes, reads := 0, 0
+	for index, query := range trace {
+		switch {
+		case strings.HasPrefix(query, "UPDATE OR REPLACE RepositoryAlias SET alias="),
+			strings.HasPrefix(query, "UPDATE WorktreeAlias SET remote_url="),
+			strings.HasPrefix(query, "UPDATE Repository SET name="),
+			strings.HasPrefix(query, "UPDATE Operation SET result_json="):
+			writes++
+		case query == repositoryNameEvidenceSQL,
+			strings.HasPrefix(query, "SELECT rowid,result_json FROM Operation WHERE key GLOB 'touch_files:*'"):
+			reads++
+		default:
+			continue
+		}
+		fault.discover, fault.count, fault.at, fault.trace = false, 0, index+1, nil
+		if opened, err := openDatabase(file, clock, driver); opened != nil || !errors.Is(err, errStorageFault) {
+			t.Fatal("injected cleanup failure did not prevent startup")
+		}
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal("could not read database after failed startup")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var intact int
+	err = db.QueryRow(`SELECT (SELECT COUNT(*) FROM RepositoryAlias WHERE alias=?)
+	    +(SELECT COUNT(*) FROM WorktreeAlias WHERE remote_url=?)
+	    +(SELECT COUNT(*) FROM Repository WHERE name=?)
+	    +(SELECT COUNT(*) FROM Operation WHERE key='touch_files:nested-refusal' AND json_extract(result_json,'$.message')=?)`,
+		dirty, oldPrivateRemote, "fake-pass@forge", oldMessage).Scan(&intact)
+	if err != nil || intact != 4 || writes != 4 || reads != 2 {
+		t.Fatal("failed startup left partly cleaned metadata")
+	}
+}
+
+func TestGroupedClaimsReplayWithOldAndCleanRemoteSpellings(t *testing.T) {
+	s, _, file := testStore(t)
+	e, out := session(t, s, 1)
+	first := ClaimGroup{Worktree: "/repo/sub", WorktreeID: "sub", CommonDir: "/repo/sub/.git", RemoteURL: oldPrivateRemote, Paths: []string{"a.go"}}
+	second := ClaimGroup{Worktree: "/repo/other", WorktreeID: "other", RemoteURL: oldPrivateRemote + "/other.git", Paths: []string{"b.go"}}
+	r := filesTouch(e, "remote-retry", first, second)
+	granted := call(t, s, "touch_files", r)
+	if granted["action"] != "allow" || len(granted["granted"].([]map[string]any)) != 2 {
+		t.Fatal("could not establish claims for both checkouts")
+	}
+	r.Groups[0].Worktree = "/bind/sub"
+	r.Groups[0].RemoteURL, r.Groups[1].RemoteURL = cleanPrivateRemote, cleanPrivateRemote+"/other.git"
+	assertReplay := func(r Request) {
+		t.Helper()
+		got := call(t, s, "touch_files", r)
+		replayed := got["granted"].([]any)
+		if got["action"] != "allow" || len(replayed) != 2 {
+			t.Fatal("the alternate remote spelling did not replay both grouped claims")
+		}
+		for i, claim := range granted["granted"].([]map[string]any) {
+			saved := replayed[i].(map[string]any)
+			if number(saved["fence"]) != number(claim["fence"]) || saved["repository_id"] != claim["repository_id"] {
+				t.Fatal("the alternate remote spelling changed the grouped claim")
+			}
+		}
+	}
+	assertReplay(r)
+	// Exercise historical digests made either with or without a canonical
+	// checkout path. The current hub can still check them for an older client.
+	raw := filesTouch(e, "remote-retry", first, second)
+	digests := [][]byte{legacyOperationHash("touch_files", raw)}
+	if err := s.transact(t.Context(), func(tx *transaction) error {
+		ex, err := tx.live(e.ExecutionID, e.Generation)
+		if err != nil {
+			return err
+		}
+		hash, err := tx.operationHash(ex, "touch_files", raw)
+		digests = append(digests, hash)
+		return err
+	}); err != nil {
+		t.Fatal("could not reproduce the old grouped fingerprint")
+	}
+	if bytes.Equal(digests[0], digests[1]) {
+		t.Fatal("the legacy fallback must exercise both historical fingerprint forms")
+	}
+	for _, hash := range digests {
+		if _, err := s.db.Exec("UPDATE Operation SET request_hash=? WHERE principal_agent_id=? AND key=?", hash, out["agent"].(map[string]any)["id"], "touch_files:remote-retry"); err != nil {
+			t.Fatal("could not seed the old grouped fingerprint")
+		}
+		assertReplay(raw)
+	}
+	fault := installFaultDriver(t, s, file)
+	assertReplay(raw)
+	var lookup int
+	for index, query := range fault.trace {
+		if strings.HasPrefix(query, "SELECT worktree,remote_url,root_commit FROM WorktreeAlias") {
+			lookup = index + 1
+		}
+	}
+	if lookup == 0 {
+		t.Fatal("legacy digest replay did not check the established checkout")
+	}
+	fault.count, fault.at = 0, lookup
+	if out, err := s.Call(t.Context(), "touch_files", raw); out != nil || !errors.Is(err, errStorageFault) {
+		t.Fatal("legacy digest replay did not propagate a failed checkout lookup")
+	}
+	fault.at = 0
+	assertReplay(raw)
+	raw.Groups[0].Paths = []string{"different.go"}
+	expectError(t, s, "touch_files", raw, "key_reused")
+}
+
+func TestExplicitClaimCheckoutDiscardsRemoteCredentials(t *testing.T) {
+	s, _, _ := testStore(t)
+	e, _ := session(t, s, 1)
+	g := ClaimGroup{Worktree: "/repo/w1/child", WorktreeID: "child", RemoteURL: oldPrivateRemote, Prefix: "child"}
+	r := claimRequest(e, "nested", "child/a.go", "exact")
+	r.Checkout = &g
+	granted := call(t, s, "claim_files", r)
+	if g.RemoteURL != oldPrivateRemote {
+		t.Fatal("claim changed the caller's checkout metadata")
+	}
+	g.RemoteURL = cleanPrivateRemote
+	if got := call(t, s, "claim_files", r); got["token"] != granted["token"] {
+		t.Fatal("credential-free checkout did not replay the explicit claim")
+	}
+	assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
+}
+
+func TestConnectorReadUsesCleanedLegacyRepositoryName(t *testing.T) {
+	f := newConnectorFixture(t)
+	if _, err := f.s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-user@forge", f.repo); err != nil {
+		t.Fatal("could not seed a legacy repository name")
+	}
+	r := Request{Host: "host", Worktree: "/repo/w1"}
+	old := "https://" + "fake-user" + "@forge"
+	if _, err := f.s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", oldCheckoutAlias(r, old), f.repo); err != nil {
+		t.Fatal("could not seed a remote that used its username as a token")
+	}
+	f.s = restart(t, f.s, f.file, f.clock)
+	tokens := f.tokens(t, ConnectorScopeRead, 0)
+	principal := ConnectorPrincipalFor(tokens.AccessToken, connectorTestResource)
+	out, err := f.s.CallAuthorized(t.Context(), principal, "ui_overview", Request{ConnectorIdentityOnly: true})
+	if err != nil {
+		t.Fatal("connector could not read repository identity")
+	}
+	assertCredentialFree(t, out)
+	if repositories := out["repositories"].([]map[string]any); len(repositories) != 1 || repositories[0]["name"] != "forge" {
+		t.Fatal("connector did not retain the safe repository name")
+	}
+}
+
+func TestStartupCleansRepositoryNamesInCachedRefusals(t *testing.T) {
+	s, clock, file := testStore(t)
+	editor, _ := session(t, s, 1)
+	holder, repo := register(t, s, "holder", "/repo/child", cleanPrivateRemote, "")
+	call(t, s, "claim", claimRequest(holder, "hold", "a.go", "exact"))
+	r := filesTouch(editor, "nested-refusal", ClaimGroup{Worktree: "/repo/child", RemoteURL: cleanPrivateRemote, Paths: []string{"a.go"}})
+	denied := call(t, s, "touch_files", r)
+	message := denied["message"].(string)
+	if denied["action"] != "deny" || !strings.Contains(message, " in repository forge ") {
+		t.Fatal("could not cache a refusal that names another repository")
+	}
+	old := strings.Replace(message, " in repository forge ", " in repository fake-pass@forge ", 1)
+	if _, err := s.db.Exec("UPDATE Operation SET result_json=json_set(result_json,'$.message',?) WHERE key=?", old, "touch_files:nested-refusal"); err != nil {
+		t.Fatal("could not seed a legacy cached refusal")
+	}
+	if _, err := s.db.Exec("UPDATE Repository SET name=? WHERE id=?", "fake-pass@forge", repo); err != nil {
+		t.Fatal("could not seed the same legacy name on the repository")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal("could not close the hub database")
+	}
+	s, err := Open(file, clock)
+	if err != nil {
+		t.Fatal("could not reopen the hub database")
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var saved string
+	if err := s.db.QueryRow("SELECT json_extract(result_json,'$.message') FROM Operation WHERE key=?", "touch_files:nested-refusal").Scan(&saved); err != nil || saved != message {
+		t.Fatal("the cached refusal retained a credential or lost its message")
+	}
+}
+
+func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
+	renamed := map[string]repositoryRename{"rp_changed": {from: "old@forge", to: "forge"}}
+	for _, raw := range []string{
+		`{"message":"invalid JSON in repository name@forge"`,
+		`{"message":"a message in repository name@forge","conflicts":[]}`,
+		`{"message":"a conflict with no path in repository old@forge","conflicts":[{"repository_id":"rp_changed"}]}`,
+		`{"message":"Iris: a@b.go is held by holder in repository forge (explicit claim). The claim has no fixed expiry and may end if the holder stops renewing. Message them with the send tool, or work on something else.","conflicts":[{"repository_id":"rp_changed","path":"a@b.go","claimed_path":"a@b.go","holder":"holder","origin":"explicit","fence":3}]}`,
+		`{"message":"Iris: a.go is held by holder in repository old@forge (explicit claim). The claim has no fixed expiry and may end if the holder stops renewing. Message them with the send tool, or work on something else.","conflicts":[{"repository_id":"rp_kept","path":"a.go","claimed_path":"a.go","holder":"holder","origin":"explicit","fence":3}]}`,
+	} {
+		if cleanCachedGroupedRefusal(raw, renamed) != raw {
+			t.Fatal("remote cleanup altered an unrelated cached result")
+		}
+	}
+}
+
+func TestUnaliasRepeatsNoCredential(t *testing.T) {
+	s, _, _ := testStore(t)
+	_, repo := register(t, s, "one", "/work/a@corp", "", "")
+	out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: true, Aliases: []string{
+		"remote:" + oldPrivateRemote + "/repo.git",
+		"checkout:broken:" + oldPrivateRemote,
+		"local:other:/work/a@corp",
+		"checkout:broken",
+	}})
+	want := []string{"remote:" + cleanPrivateRemote + "/repo.git", "checkout:(malformed)", "local:other:/work/a@corp", "checkout:broken"}
+	if got := out["absent"].([]string); !slices.Equal(got, want) {
+		assertCredentialFree(t, out)
+		t.Fatalf("absent = %v, want %v", got, want)
+	}
+}

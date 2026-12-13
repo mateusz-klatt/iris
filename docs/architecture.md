@@ -1340,6 +1340,22 @@ Antigravity runs hooks in `.agents/`, so its adapter takes the root from `worksp
 A `.git` that discovery finds but cannot stat, read or parse is a failure of its own, never the
 absence of a checkout, so its session is not taken for one outside git (ADR 034).
 
+Clients remove userinfo from discovered Git remotes before sending them. SSH URLs keep the login
+name and lose a password, and scp-style login names stay. Local paths and file URLs stay as they
+are. A remote whose credentials cannot be told from its address is treated as absent. The hub applies the same
+rules to incoming checkout metadata, including claim groups, so older clients can keep using
+their existing checkouts.
+
+Startup cleans stored remote fields and repository names in the same transaction, without
+changing the schema version. A repository name can contain an `@` from a folder or remote
+path. Startup keeps that name when the repository's own stored paths support it. The hub
+updates a cached refusal only when it can match the former name to the repository it renamed
+in that start. Duplicate alias spellings in one repository coalesce. An alias
+shared by distinct repositories remains ambiguous under the normal resolution rules. Existing
+sessions keep their repository and claims through the normal recovery path. A new session with
+only ambiguous evidence follows the existing isolation rules. The deployment guide explains
+rollback behaviour and cleanup limits. [Git remote credentials](deploy.md#git-remote-credentials)
+
 ### D12. Shell edits
 
 A shell command is visible only as a string, so a pre-tool hook cannot tell what it will

@@ -595,6 +595,42 @@ migration. On such a database, mail sent after the restore whose event is at or 
 client remembers is announced by no hook or monitor and wakes no one until newer attention
 arrives. The counts and the inbox still show it.
 
+### Git remote credentials
+
+Iris clients remove userinfo from Git remotes before sending them. SSH URLs keep the login name
+and lose a password, and scp-style login names such as `git@host:path` stay. Local paths and file
+URLs stay as they are, also with an `@`. A remote whose credentials cannot be told from its
+address, such as one with an unescaped `#` in the password, is treated as absent. The hub applies the same rules
+to older clients' requests, including grouped claims.
+
+On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
+names and names in cached grouped-claim refusals in one transaction. A name with an `@` stays
+when the repository's own recorded folders or credential-free remote paths are evidence for
+it. For unexplained names, including custom and historical names, startup keeps only the part
+after the last `@` because a name from a pathless URL could have included a credential.
+A checkout of a private remote that its client registered without a worktree ID leaves no such
+evidence, so its name can be shortened too. Only the displayed name changes.
+Startup updates a cached refusal only when the text uses the former name of a repository
+renamed during that start. It cannot reconstruct a name that an earlier cleanup already truncated.
+
+Alias collisions within a repository coalesce. Collisions across repositories leave both
+identities in place and use the normal ambiguity rules. Existing sessions recover their
+repository and claims as usual.
+
+The schema version and existing alias formats stay the same. An older image that
+supports that schema can open the cleaned database, and a client that sends the cleaned
+remote can look up the same checkout. An older client talking to a rolled-back hub can write
+the raw remote again. If the old hub needs a literal alias to distinguish histories, the
+raw spelling may fail to match it. In that case the guard reports ambiguity, and a fresh
+registration can get an isolated repository. The hub can verify a pre-upgrade claim retry
+digest when the old client still supplies the original spelling. A client that now sends
+the cleaned spelling may need a fresh retry key for an operation recorded with credentials.
+Before a rollback, remove credentials from the remotes of checkouts with older clients.
+
+Startup cleans current database records. It cannot clean earlier backups, logs, exports,
+Git configuration or other copies outside those records. It does not securely erase old
+SQLite page or journal contents.
+
 ### Repairing a repository identity split (ADR 012)
 
 History rewrites can leave one origin attached to historical roots and several

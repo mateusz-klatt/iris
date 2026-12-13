@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // Request contains the version-one wire fields. Unknown client metadata is ignored.
@@ -253,7 +255,7 @@ var defaultPorts = map[string]string{"https": "443", "http": "80", "ssh": "22", 
 // https on one machine and over ssh on another has one alias. It returns nothing for a
 // host that may mean something different on another machine.
 func remoteAlias(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(gitinfo.StripRemoteCredentials(raw))
 	var host, repoPath, port string
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
 		if u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "ssh" && u.Scheme != "git" {
@@ -297,7 +299,7 @@ func localRepositoryAliases(r Request) []string {
 func checkoutRepositoryAlias(r Request) string {
 	remote := remoteAlias(r.RemoteURL)
 	if remote == "" {
-		remote = "literal:" + r.RemoteURL
+		remote = "literal:" + gitinfo.StripRemoteCredentials(r.RemoteURL)
 	}
 	return fmt.Sprintf("checkout:%q:%q:%q:%q", r.Host, strings.ReplaceAll(r.Worktree, "\\", "/"), strings.ReplaceAll(r.CommonDir, "\\", "/"), remote)
 }
