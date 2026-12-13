@@ -518,7 +518,13 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 			return b, err
 		}
 		if err := r.admitHeld(ctx, original, allowHookless, opted, before); err != nil {
-			r.markGenerationLossHeld(original, err, opted)
+			if before.GenerationFloor() > original.Generation {
+				// The hub lost this generation and a hook has moved the session on, so
+				// the caller can bind the current one.
+				r.dropHeld(original)
+			} else {
+				r.markGenerationLossHeld(original, err, opted)
+			}
 			return Bound{}, err
 		}
 		candidate, hbErr := r.sendHeartbeat(ctx, original, r.heartbeatSource(), opted)
@@ -1182,6 +1188,13 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, e
 	}
 	if err != nil {
 		r.markGenerationLossHeld(b, err, opted)
+		if r.bound == b && before.GenerationFloor() > b.Generation {
+			// A hook has moved the session on. Keep this generation only while the hub
+			// still has it; otherwise the next tick looks up the current one.
+			if _, bindErr := r.bindExecutionHeld(call, b, opted); hubLost(bindErr) {
+				r.dropHeld(b)
+			}
+		}
 		r.mu.Unlock()
 		return Bound{}, err
 	}
