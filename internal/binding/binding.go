@@ -518,10 +518,10 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 			return b, err
 		}
 		if err := r.admitHeld(ctx, original, allowHookless, opted, before); err != nil {
-			if before.GenerationFloor() > original.Generation {
+			if opted && err == errGenerationFloor && before.GenerationFloor() > original.Generation {
 				// The hub lost this generation and a hook has moved the session on, so
 				// the caller can bind the current one.
-				r.dropHeld(original)
+				r.markLostHeld(original, opted)
 			} else {
 				r.markGenerationLossHeld(original, err, opted)
 			}
@@ -1188,14 +1188,18 @@ func (r *Resolver) renew(ctx context.Context, b Bound, source string, primary, e
 	}
 	if err != nil {
 		r.markGenerationLossHeld(b, err, opted)
-		if r.bound == b && before.GenerationFloor() > b.Generation {
+		movedOn := opted && err == errGenerationFloor && r.bound == b && before.GenerationFloor() > b.Generation
+		r.mu.Unlock()
+		if movedOn {
 			// A hook has moved the session on. Keep this generation only while the hub
 			// still has it; otherwise the next tick looks up the current one.
-			if _, bindErr := r.bindExecutionHeld(call, b, opted); hubLost(bindErr) {
-				r.dropHeld(b)
+			req := map[string]any{"execution": b.ExecutionID, "client": r.Client, "host": r.Host}
+			if _, bindErr := r.requestCandidate(call, req, b.SessionID, b.Rung, opted); hubLost(bindErr) {
+				r.mu.Lock()
+				r.markLostHeld(b, opted)
+				r.mu.Unlock()
 			}
 		}
-		r.mu.Unlock()
 		return Bound{}, err
 	}
 	r.mu.Unlock()

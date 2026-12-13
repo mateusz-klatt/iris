@@ -1,6 +1,9 @@
 package binding
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"strconv"
 	"testing"
@@ -107,5 +110,93 @@ func TestLocalGenerationAloneKeepsTheLiveBinding(t *testing.T) {
 	}
 	if f.resolver.bound != old {
 		t.Fatalf("a local file alone changed the binding: %+v", f.resolver.bound)
+	}
+}
+
+type answer func(*http.Request) (*http.Response, error)
+
+func (f answer) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestTickAsksTheHubWithoutBlockingCalls(t *testing.T) {
+	f, old, _ := boundThenMovedOn(t, "claude", true)
+	next := f.resolver.Hub.HTTP.Transport
+	asked := false
+	f.resolver.Hub.HTTP.Transport = answer(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/v1/bind" {
+			return next.RoundTrip(req)
+		}
+		asked = true
+		if !f.resolver.mu.TryLock() {
+			t.Error("the tick holds the binding lock while it waits for the hub")
+		} else {
+			f.resolver.mu.Unlock()
+		}
+		return nil, errors.New("the hub does not answer")
+	})
+	if err := f.resolver.Heartbeat(t.Context(), "shim"); err != errGenerationFloor || !asked {
+		t.Fatalf("tick = %v, asked the hub: %t", err, asked)
+	}
+	if f.resolver.bound != old {
+		t.Fatalf("an unanswered question dropped the binding: %+v", f.resolver.bound)
+	}
+}
+
+func TestTickWithSuccessionOffKeepsALiveShimChild(t *testing.T) {
+	f := newLostPredecessor(t, "claude")
+	child, err := f.call(t)
+	if err != nil || !child.Class.IsHooklessSuccession() {
+		t.Fatalf("shim child = %+v, %v", child, err)
+	}
+	f.resolver.SuccessionEnabled = func(context.Context) bool { return false }
+	if err := os.WriteFile(f.proof, []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.requests)
+	if err := f.resolver.Heartbeat(t.Context(), "shim"); err != errGenerationFloor {
+		t.Fatalf("tick = %v", err)
+	}
+	if f.resolver.bound != child || len(f.requests) != before {
+		t.Fatalf("the live child was dropped: %+v after %+v", f.resolver.bound, f.requests[before:])
+	}
+}
+
+func TestEndedSessionStaysLostAfterTheBindingIsDropped(t *testing.T) {
+	f, _, current := boundThenMovedOn(t, "claude", true)
+	if _, err := f.hub.store.Call(t.Context(), "end", store.Request{ExecutionID: current, Generation: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.proof+".ended", []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if b, err := f.call(t); !IsCode(err, "lost") {
+			t.Fatalf("call in an ended session = %+v, %v", b, err)
+		}
+	}
+	if n := countPath(f.requests, "/v1/sessions"); n != 0 {
+		t.Fatalf("the shim registered %d sessions", n)
+	}
+}
+
+func TestExecutionOverrideGivesWayAfterTheHookMovedOn(t *testing.T) {
+	f := newLostPredecessor(t, "claude")
+	override := f.hookRegisters(t, 2)
+	env := f.resolver.Getenv
+	f.resolver.Getenv = func(key string) string {
+		if key == "IRIS_EXECUTION" {
+			return override
+		}
+		return env(key)
+	}
+	if b, err := f.call(t); err != nil || b.ExecutionID != override {
+		t.Fatalf("override = %+v, %v", b, err)
+	}
+	f.hub.clock.Advance(16 * time.Minute)
+	if _, err := f.hub.store.Call(t.Context(), "expire", store.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	current := f.hookRegisters(t, 3)
+	if b, err := f.call(t); err != nil || b.ExecutionID != current {
+		t.Fatalf("call after the hook moved on = %+v, %v", b, err)
 	}
 }
