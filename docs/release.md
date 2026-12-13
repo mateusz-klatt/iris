@@ -593,6 +593,41 @@ of both snapshot binaries and arm64 execution in these Actions jobs. It does not
 Gatekeeper, or amd64 execution. Its snapshot version string differs from a tag's.
 The Homebrew upload gate above still requires a real tag's signed and notarized CI run.
 
+## Client call IDs
+
+The hook denies a Claude Code or Codex edit on a `lost` error from the pre-edit touch only because
+each tool call has an ID of its own ([D3, rule 8](architecture.md#d3-one-hook-path-with-per-client-adapters)).
+Neither vendor promises that. Before a release, compare the versions of both clients that the release
+is tested with to the newest captures in `internal/hook/testdata/`: `PreToolUse-*-repeat-*` for both clients, and
+`PreToolUse-*-shell-*` for Codex patches made through its shell tool. If a version is newer, repeat
+the captures for that client:
+
+1. Start the client in a scratch checkout with its own configuration directory, without the Iris
+   hooks and MCP server. Nothing may reach the production hub.
+2. Install one `PreToolUse` hook that only saves its payload. Codex skips a hook that has not been
+   reviewed, so approve it there. Confirm that it fires.
+3. Have the client make the same edit twice in one turn, then once more after resuming the
+   conversation. For Codex, also run the same patch twice through its shell tool. Keep the payload of
+   every edit, also one that looks wrong.
+4. Check the captures. Within a group, the calls must have the same input and the same conversation
+   ID. Across all groups of a conversation, each call must have a new `tool_use_id`. Each decoded
+   payload must pass `ownCallID`. A missing required ID, another ID field that disagrees, or a shell
+   patch without `parent_tool_use_id` is a failed check.
+5. Add the captures as new files, with only home and project paths rewritten. Those with a verified
+   conversation also get entries in `fixtureWant` and in the expectations of the compatibility replay.
+   Save one without a verified conversation with the suffix `.json.invalid`, because
+   `TestDecodeFixtures` reads every `.json` file there and refuses it. Add a group that passed to
+   `TestRepeatedEditsCarryTheirOwnCallID`. Give a capture that failed a test of its own.
+
+**If two different calls in one conversation share an ID,** stop the release. Two deliveries of one
+call are not such a case. Open an issue with the captures and remove the client from `ownCallID`. Then
+change the tests of its older captures to match, and test that a `lost` error from its pre-edit touch
+allows the edit again.
+
+**If a payload does not pass `ownCallID`,** for example because the ID has a new shape, the hook already
+allows that edit on `lost`. Extend `ownCallID` only once the evidence shows that the client makes the ID itself for
+every call, and that it is not a number from the model provider.
+
 ## Release candidate runbook
 
 This retains the rc1 procedure and decisions below for archive verification. It does

@@ -106,10 +106,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 		if spec.Kind != "exact" && spec.Kind != "prefix" {
 			return fail("bad_request", "kind must be exact or prefix")
 		}
-		if err := refuseControl(spec.Path); err != nil {
-			return err
-		}
-		p, err := cleanPath(spec.Path, spec.Kind, r.RepoWide)
+		p, err := cleanExplicitPath(spec.Path, spec.Kind, r.RepoWide)
 		if err != nil {
 			return err
 		}

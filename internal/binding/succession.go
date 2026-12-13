@@ -247,6 +247,7 @@ func (r *Resolver) successionRequest(attempt *successionAttempt) hubclient.Succe
 		PriorGeneration:  attempt.priorGen,
 		PriorExecutionID: attempt.priorID,
 		EndedThrough:     attempt.maxEndedFloor,
+		OmitSessionLists: true,
 	}
 	ancestor := r.ancestor()
 	single := proc.SingleSession(ancestor, r.Client)

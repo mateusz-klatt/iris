@@ -655,6 +655,7 @@ func (r *Resolver) reattachByMemoryHeld(ctx context.Context, session string, run
 }
 
 func (r *Resolver) registerRecoveryHeld(ctx context.Context, req hubclient.SessionRequest, rung int, opted bool, before sessionproof.Snapshot) (Bound, error) {
+	req.OmitSessionLists = true
 	var resp hubclient.SessionResponse
 	var err error
 	if processBoundRecovery(req.Client, rung, opted) {
@@ -846,7 +847,7 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 	if err := r.fallbackGenerationError(ctx, session, opted); err != nil {
 		return Bound{}, err
 	}
-	req := hubclient.SessionRequest{Client: r.Client, SessionID: session, Host: r.Host, CWD: r.CWD, Source: "mcp", ClientPID: a.PID, ClientPIDStartMS: a.StartMS, SingleSession: single, SuccessionProof: opted}
+	req := hubclient.SessionRequest{Client: r.Client, SessionID: session, Host: r.Host, CWD: r.CWD, Source: "mcp", ClientPID: a.PID, ClientPIDStartMS: a.StartMS, SingleSession: single, SuccessionProof: opted, OmitSessionLists: true}
 	ephemeral := r.Getenv != nil && r.Getenv("IRIS_EPHEMERAL") == "1"
 	var repo gitinfo.Repo
 	err := gitinfo.ErrNotRepo

@@ -80,4 +80,15 @@ describe("tone spacing", () => {
       { sender: "ag_b", tone: "click", at: toneGlobalGapMs },
     ]);
   });
+
+  it("plays one tone per sender even when the batch takes longer than the sender gap", () => {
+    const first = { sender: "ag_first", tone: "bell" };
+    const distinct = Array.from({ length: Math.ceil(toneSenderGapMs / toneGlobalGapMs) }, (_, index) => ({
+      sender: `ag_${index}`, tone: "click",
+    }));
+    const requests = [first, ...distinct, { ...first, tone: "sparkle" }];
+    const planned = planTones(emptyToneThrottle(), requests, 0).planned;
+    expect(planned.map(({ sender, tone }) => ({ sender, tone }))).toEqual([first, ...distinct]);
+    expect(planned.at(-1)?.at).toBeGreaterThan(toneSenderGapMs);
+  });
 });

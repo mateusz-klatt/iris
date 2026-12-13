@@ -23,7 +23,6 @@ func TestAReducedScopeHasOneForm(t *testing.T) {
 		"too many paths":                 {Mode: "dirty", Submodules: many},
 		"an absolute path":               *scoped("/modules/one"),
 		"a parent traversal":             *scoped("../one"),
-		"a glob":                         *scoped("modules/*"),
 		"an empty path":                  *scoped(""),
 		"a trailing slash":               *scoped("modules/one/"),
 		"a dot segment":                  *scoped("./modules/one"),
@@ -37,6 +36,7 @@ func TestAReducedScopeHasOneForm(t *testing.T) {
 	for name, scope := range map[string]ShellScope{
 		"no submodules":    *scoped(),
 		"sorted and clean": *scoped("lib", "modules/one", "modules/two"),
+		"literal gitlinks": *scoped("modules/*", "modules/[name]", "modules/other:name"),
 		"the limit":        {Mode: "dirty", Submodules: many[:maxScopeSubmodules]},
 	} {
 		if err := validScope(scope); err != nil {

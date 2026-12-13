@@ -48,7 +48,7 @@ type registrationAttempt struct {
 	published      bool
 	executionID    string
 	admittedGen    int
-	candidate      hubclient.Candidate
+	retryRecord    sessionproof.Record
 	classification hubclient.Classification
 	preSnap        sessionproof.Snapshot
 }
@@ -314,7 +314,7 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 			return false, outErr
 		}
 		if cls.Kind == hubclient.CandidateShimSuccession {
-			if !cls.HookSeen || sess.Generation < 2 || sessionproof.ValidateExecutionID(sess.ExecutionID) != nil ||
+			if !cls.HookSeen || sess.SessionID != a.session || sess.Generation < 2 || sessionproof.ValidateExecutionID(sess.ExecutionID) != nil ||
 				!cand.PriorExecutionID.Valid || sessionproof.ValidateExecutionID(cand.PriorExecutionID.Value) != nil {
 				a.recordLocalVeto()
 				a.state.failMandatory(errUnusableClassification)
@@ -334,7 +334,6 @@ func (a *registrationAttempt) admitReply(ctx context.Context, sess hubclient.Ses
 				return false, outErr
 			}
 		}
-		a.candidate = cand
 		a.classification = cls
 	}
 
@@ -432,7 +431,10 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		tmpExec      string
 		tmpGen       string
 	)
-	if a.classification.Kind != "" && a.classification.Kind != hubclient.CandidateShimSuccession {
+	shimChild := a.classification.Kind == hubclient.CandidateShimSuccession
+	prior := sessionproof.Pair{Generation: a.classification.PriorGeneration, ExecutionID: a.classification.PriorExecutionID}
+	repair := shimChild && exactPredecessor(a.preSnap, prior) && a.retryRecord == a.preSnap.Record
+	if a.classification.Kind != "" && (!shimChild || repair) {
 		wantExec = sessionproof.Record{
 			Version:     sessionproof.FormatVersion,
 			Origin:      sessionproof.OriginHook,
@@ -550,19 +552,25 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		return false, errEndedGeneration
 	}
 
-	if a.classification.Kind == hubclient.CandidateShimSuccession {
-		if recState != sessionproof.FileValid || rec.Origin != sessionproof.OriginShim ||
-			rec.Generation != a.admittedGen || rec.ExecutionID != a.executionID ||
-			rec.PriorExecutionID != a.candidate.PriorExecutionID.Value {
+	if shimChild {
+		// SessionEnd also deletes the exact record, so check its marker before the record.
+		if prior.Generation <= a.endedFloor {
+			a.state.observe(endedProof(endedPath).Error())
+			a.recordLocalVeto()
+			return false, errEndedGeneration
+		}
+		// Registration established hook_seen even if the shim lost its reply.
+		// Preserve a matching child from either writer. Otherwise require the
+		// exact predecessor from the D9 retry to survive the locked recheck.
+		child := sessionproof.Pair{Generation: a.admittedGen, ExecutionID: a.executionID}
+		switch {
+		case matchingPublishedChild(snap, prior, child, rec.Origin == sessionproof.OriginHook):
+			needExecPrep = false
+		case !repair || rec != a.retryRecord || a.genFloor > prior.Generation:
 			a.recordLocalVeto()
 			a.state.observe(BindingGenerationRefused + " at " + execPath)
 			a.state.failMandatory(errUnusableClassification)
 			return false, errUnusableClassification
-		}
-		if a.endedFloor > 0 && recordEndedAt(rec, a.endedFloor) {
-			a.state.observe(endedProof(endedPath).Error())
-			a.recordLocalVeto()
-			return false, errEndedGeneration
 		}
 	} else if recState == sessionproof.FileValid && (rec.Generation > a.admittedGen || (rec.Generation == a.admittedGen && rec.ExecutionID != a.executionID)) {
 		a.recordLocalVeto()
@@ -582,14 +590,15 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	// proof write is still a write observation (ADR 039). The marker failure, when
 	// Forget reaches it, is recorded separately.
 	if needExecPrep && (recState != sessionproof.FileValid || rec != wantExec) {
-		if tmpExec != "" {
-			if publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) != nil {
-				a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
-			} else {
-				tmpExec = ""
-			}
+		if tmpExec != "" && publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) == nil {
+			tmpExec = ""
 		} else if prepExec {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
+			// A bare child generation would veto the next attempt from this predecessor.
+			if shimChild {
+				a.published = true
+				return true, nil
+			}
 		}
 	}
 	if genState != sessionproof.FileValid || gen != a.admittedGen {
