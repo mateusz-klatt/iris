@@ -249,6 +249,16 @@ edit denial. A normal same-host conflict or proof refusal keeps its own behavior
     enforcement, even with zero named tokens.
     [internal/store/store.go:276–308](../../internal/store/store.go#L276-L308),
     [SQLite schema table](https://www.sqlite.org/schematab.html).
+
+   **Amended on 2026-12-12 ([#719](https://github.com/mateusz-klatt/iris/issues/719)).** A new,
+   empty database starts in compatibility mode, unless `--require-host-tokens` or the enforcement
+   marker requires enforcement. Migration 034 seeds that mode. A local `iris setup` uses one
+   `hub.token` as the owner credential and as the client's token. An enforced hub refuses the owner
+   credential for sessions, and the hooks then allow edits without a claim. Enforcing by default
+   would therefore leave a new local installation without protection. `iris setup` can later create
+   a separate owner file and a bound token for the host, and then switch enforcement on.
+   Until then, the operator of a shared hub switches it on with the
+   [host-token cutover](../host-token-cutover.md).
 2. Mint new tokens with separate `name` and `host_id` inputs on owner-only
    `POST /v1/tokens/host`. Return its label, host ID and one-time secret. The
    issuance command requires a response confirming the requested binding.
