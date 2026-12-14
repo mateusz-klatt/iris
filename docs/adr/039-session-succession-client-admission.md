@@ -147,29 +147,33 @@ to 500 ms.
 
 Once the lock is granted on those paths, a fresh 50 ms monotonic hold budget starts immediately at
 the grant (counting `.lock` timestamp I/O inside the hold) for the reads, cleanup and optional
-writes under the lock, still capped at the caller's deadline; each mandatory read also checks the
-deadline after reading and closing the file. All mandatory reads complete before any cleanup,
-timestamp refresh or optional publication begins. If that hold runs past its 50 ms with a deadline
-timeout during the read-only mandatory phase—never on another read error, never when the wait
-itself ran out, never once any cleanup, timestamp refresh or publication has begun, and never
-after damaged evidence has been observed—the client releases the lock and repeats the step at most
-once from the start when the caller's remaining time still exceeds the entry reserve. The repeat
-preserves every end floor and generation floor observed in the first hold (and skips timestamp
-refresh, as well as expired-marker cleanup when an end floor was already observed), so its result
-is at least as strict as one clean pass.
+writes under the lock, capped at the caller's deadline on the first hold and at
+`caller deadline - reserve` on a retry so a late retry grant cannot spend the hub reserve; each
+mandatory read also checks the deadline after reading and closing the file. All mandatory reads
+complete before any cleanup, timestamp refresh or optional publication begins. If that hold runs
+past its 50 ms with a deadline timeout during the read-only mandatory phase—never on another read
+error, never when the wait itself ran out, never once any cleanup, timestamp refresh or
+publication has begun, and never after damaged evidence has been observed—the client releases the
+lock and repeats the step at most once from the start when the caller's remaining time still
+exceeds the entry reserve. The repeat preserves every end floor and generation floor observed in
+the first hold (and skips timestamp refresh, as well as expired-marker cleanup when an end floor
+was already observed), so its result is at least as strict as one clean pass.
 
 Other succession-evidence holds (SessionEnd marker write and cleanup, generation memory writes,
 opted-in evidence pruning and shim succession publication) keep one monotonic deadline from entry
 equal to the earlier of the caller's deadline and 50 ms across acquisition, reads, replacements
-and cleanup. Other `.lock` writers (attention, told, wake and `retainGeneration`) and every path
-with succession disabled keep v0.1.15's 50 ms acquisition-only budget per acquisition with no hold
-deadline and give way under contention (Codex wake consumption acquires once to check and a second
-time on a match; the background Antigravity wake helper uses a 1 s acquisition budget on its own
-helper directory lock). On Windows, an unchanged attention file is kept in place—refreshing its
-modification time only every 24 hours—when one handle opened without write or delete sharing
-confirms a regular, single-link, non-reparse file owned by the current user with a protected
-owner-only DACL and the exact expected bytes; in any other case the file is replaced. The
-admission reads and checks are mandatory. After a hub-confirmed end, writing the end marker is
+and cleanup. After a missed succession-enabled inspection with retained proof, the D9
+`retainGeneration` fallback caps its 50 ms wait at `caller deadline - reserve` and skips waiting
+when no time remains above the reserve. Other `.lock` writers (attention, told, wake and other
+`retainGeneration` callers) and every path with succession disabled keep v0.1.15's 50 ms
+acquisition-only budget per acquisition with no hold deadline and give way under contention (Codex
+wake consumption acquires once to check and a second time on a match; the background Antigravity
+wake scanner passes a 1 s acquisition budget to `Sessions.Lock` on the shared sessions directory,
+and Antigravity helper lifecycle writes use 1 s on the helper directory lock). On Windows, an
+unchanged attention file is kept in place—refreshing its modification time only every 24
+hours—when one handle opened without write or delete sharing confirms a regular, single-link,
+non-reparse file owned by the current user with a protected owner-only DACL and the exact expected
+bytes; in any other case the file is replaced. The admission reads and checks are mandatory. After a hub-confirmed end, writing the end marker is
 required before removing the evidence it vetoes. Writing the exact record and generation file is
 optional for an admitted hook's current operation. The client prepares protected temporary files
 before taking the lock and discards unused temporary files after releasing it. HTTP and diagnostic
@@ -531,9 +535,11 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    other mandatory checks complete. Damage or an incomplete mandatory check in the same
    attempt gives D3 allow and still vetoes publication and dependent requests. An
    authoritative claim decision retains its existing behavior. Wait, hold and retry budgets cover
-   succession-evidence holds only; other `.lock` writers keep v0.1.15's 50 ms acquisition-only
-   budget per acquisition (the background Antigravity wake helper passes 1 s on its own lock).
-   HTTP runs outside that lock.
+   succession-evidence holds only (with retry holds and the D9 `retainGeneration` fallback capped
+   at `caller deadline - reserve`); other `.lock` writers keep v0.1.15's 50 ms acquisition-only
+   budget per acquisition (the background Antigravity wake scanner passes 1 s to `Sessions.Lock`
+   on the shared sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper
+   directory lock). HTTP runs outside that lock.
 
 ## Limits
 

@@ -2536,9 +2536,10 @@ func TestEvidenceSecondTryKeepsFirstHoldVetoesAndEvidenceChanges(t *testing.T) {
 						if calls == 1 {
 							*now = now.Add(hookLockBudget)
 							corruptPath := execPath
-							if target == "ended" {
+							switch target {
+							case "ended":
 								corruptPath = marker
-							} else if target == "generation" {
+							case "generation":
 								corruptPath = prefix
 							}
 							if err := os.WriteFile(corruptPath, []byte("corrupt\n"), 0o600); err != nil {
@@ -2851,4 +2852,763 @@ func TestEvidenceNeverWaitsOrRetriesPastDeadlineMinusReserve(t *testing.T) {
 			t.Fatalf("remaining after hook = %v, want 20ms reserve (within 1.5s deadline)", rem)
 		}
 	})
+}
+
+func TestPartialExpiredCleanupUpdatesSnapshot(t *testing.T) {
+	t.Run("removes hash and execution while keeping ended marker on ordinary marker removal error", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return start }
+		session := "partial-clean-marker"
+		prefix := m.name("claude", session)
+		execPath := executionPath(prefix)
+		marker := endedMarkerPath(prefix)
+		m.Remember("claude", session, 2)
+		m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 2, ExecutionID: m2cExecID(91),
+		})
+		if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := start.Add(-memoryAge - time.Hour)
+		if err := os.Chtimes(marker, old, old); err != nil {
+			t.Fatal(err)
+		}
+
+		origRemove := removeSessionFile
+		t.Cleanup(func() { removeSessionFile = origRemove })
+		removeSessionFile = func(path string) error {
+			if path == marker {
+				return os.ErrPermission
+			}
+			return origRemove(path)
+		}
+
+		a := &registrationAttempt{
+			state:             &runState{stage: "session"},
+			ev:                Event{Client: ClientClaude, SessionID: session, Kind: KindPreTool},
+			mem:               m,
+			files:             m,
+			hasFiles:          true,
+			client:            "claude",
+			session:           session,
+			stage:             "session",
+			successionEnabled: true,
+		}
+		gen, endedThrough, err := a.preInspect(t.Context(), 0)
+		if err != nil || gen != 0 || endedThrough != 2 || a.vetoed {
+			t.Fatalf("preInspect after partial cleanup = (gen=%d, endedThrough=%d, err=%v, vetoed=%t), want (0, 2, nil, false)", gen, endedThrough, err, a.vetoed)
+		}
+		if a.preSnap.GenerationState != sessionproof.FileAbsent || a.preSnap.Generation != 0 {
+			t.Fatalf("snapshot generation = (%d, %v), want (0, FileAbsent)", a.preSnap.Generation, a.preSnap.GenerationState)
+		}
+		if a.preSnap.RecordState != sessionproof.FileAbsent {
+			t.Fatalf("snapshot record state = %v, want FileAbsent", a.preSnap.RecordState)
+		}
+		if a.preSnap.EndedState != sessionproof.FileValid || a.preSnap.Ended != 2 {
+			t.Fatalf("snapshot ended = (%d, %v), want (2, FileValid)", a.preSnap.Ended, a.preSnap.EndedState)
+		}
+		if _, err := os.Lstat(prefix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("hash file after partial cleanup = %v, want ErrNotExist", err)
+		}
+		if _, err := os.Lstat(execPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("execution file after partial cleanup = %v, want ErrNotExist", err)
+		}
+		if _, err := os.Lstat(marker); err != nil {
+			t.Fatalf("ended marker must stay on disk when its removal fails: %v", err)
+		}
+	})
+
+	t.Run("removes hash but keeps execution and ended marker when execution removal fails", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return start }
+		session := "partial-clean-exec"
+		prefix := m.name("claude", session)
+		execPath := executionPath(prefix)
+		marker := endedMarkerPath(prefix)
+		m.Remember("claude", session, 2)
+		m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+			Generation: 2, ExecutionID: m2cExecID(92),
+		})
+		if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := start.Add(-memoryAge - time.Hour)
+		if err := os.Chtimes(marker, old, old); err != nil {
+			t.Fatal(err)
+		}
+
+		origRemove := removeSessionFile
+		t.Cleanup(func() { removeSessionFile = origRemove })
+		removeSessionFile = func(path string) error {
+			if path == execPath {
+				return os.ErrPermission
+			}
+			return origRemove(path)
+		}
+
+		a := &registrationAttempt{
+			state:             &runState{stage: "session"},
+			ev:                Event{Client: ClientClaude, SessionID: session, Kind: KindPreTool},
+			mem:               m,
+			files:             m,
+			hasFiles:          true,
+			client:            "claude",
+			session:           session,
+			stage:             "session",
+			successionEnabled: true,
+		}
+		_, _, err := a.preInspect(t.Context(), 0)
+		if !errors.Is(err, errEndedGeneration) {
+			t.Fatalf("preInspect with remaining ended execution = %v, want errEndedGeneration", err)
+		}
+		if a.preSnap.GenerationState != sessionproof.FileAbsent || a.preSnap.Generation != 0 {
+			t.Fatalf("snapshot generation = (%d, %v), want (0, FileAbsent)", a.preSnap.Generation, a.preSnap.GenerationState)
+		}
+		if a.preSnap.RecordState != sessionproof.FileValid || a.preSnap.EndedState != sessionproof.FileValid || a.preSnap.Ended != 2 {
+			t.Fatalf("snapshot after exec removal failure = %+v, want valid record and ended marker 2", a.preSnap)
+		}
+	})
+}
+
+func TestReadEndMarkerUsesOpenFileModTimeWithoutLstatTimeout(t *testing.T) {
+	t.Run("readEndMarkerDeadline uses open-file mtime without calling Lstat", func(t *testing.T) {
+		dir := t.TempDir()
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		fresh := filepath.Join(dir, "fresh.ended")
+		aged := filepath.Join(dir, "aged.ended")
+		if err := os.WriteFile(fresh, []byte("3\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(fresh, start, start); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(aged, []byte("4\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := start.Add(-memoryAge - time.Hour)
+		if err := os.Chtimes(aged, old, old); err != nil {
+			t.Fatal(err)
+		}
+
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatCalls := 0
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			if path == fresh || path == aged {
+				lstatCalls++
+				clock = deadline
+			}
+			return origLstat(path)
+		}
+
+		m := fileMemory{now: func() time.Time { return start }, mono: func() time.Time { return clock }}
+		gen, expired, err := m.readEndMarkerDeadline(fresh, deadline)
+		if err != nil || gen != 3 || expired {
+			t.Fatalf("readEndMarkerDeadline(fresh) = (%d, %t, %v), want (3, false, nil)", gen, expired, err)
+		}
+		gen, expired, err = m.readEndMarkerDeadline(aged, deadline)
+		if err != nil || gen != 4 || !expired {
+			t.Fatalf("readEndMarkerDeadline(aged) = (%d, %t, %v), want (4, true, nil)", gen, expired, err)
+		}
+		if lstatCalls != 0 {
+			t.Fatalf("lstatSessionFile calls on readable markers = %d, want 0", lstatCalls)
+		}
+	})
+
+	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
+		t.Run(pathKind+" keeps end floor without Lstat expiry", func(t *testing.T) {
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			session := "end-lstat-" + pathKind
+			prefix := m.name("claude", session)
+			marker := endedMarkerPath(prefix)
+			m.Remember("claude", session, 2)
+			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+				Generation: 2, ExecutionID: m2cExecID(93),
+			})
+			if err := os.WriteFile(marker, []byte("3\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(marker, start, start); err != nil {
+				t.Fatal(err)
+			}
+
+			origLstat := lstatSessionFile
+			t.Cleanup(func() { lstatSessionFile = origLstat })
+			lstatSessionFile = func(path string) (os.FileInfo, error) {
+				info, err := origLstat(path)
+				if path == marker {
+					now = now.Add(hookLockBudget)
+					_ = os.Remove(marker)
+				}
+				return info, err
+			}
+
+			if pathKind == "inspectEvidence" {
+				snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
+				if err != nil || snap.EndedState != sessionproof.FileValid || snap.Ended != 3 {
+					t.Fatalf("inspectEvidenceWithTouch = (%+v, %v), want valid ended floor 3", snap, err)
+				}
+				return
+			}
+			a := &registrationAttempt{
+				state:             &runState{stage: "session"},
+				mem:               m,
+				files:             m,
+				hasFiles:          true,
+				client:            "claude",
+				session:           session,
+				stage:             "session",
+				successionEnabled: true,
+				admitted:          true,
+				admittedGen:       2,
+				executionID:       m2cExecID(93),
+				classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
+			}
+			ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
+			if ok || !errors.Is(err, errEndedGeneration) || a.endedFloor != 3 {
+				t.Fatalf("finalInspectAndPublishON = (%t, %v, endedFloor=%d), want (false, errEndedGeneration, 3)", ok, err, a.endedFloor)
+			}
+		})
+	}
+}
+
+func TestForgetEvidenceChecksDeadlineBeforeTempRewrite(t *testing.T) {
+	m := newFileMemory(t)
+	start := time.Unix(1_750_000_000, 0)
+	deadline := start.Add(hookLockBudget)
+	m.now = func() time.Time { return start }
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	prefix := m.name("claude", "forget-rewrite-deadline")
+	marker := endedMarkerPath(prefix)
+	if err := os.WriteFile(prefix, []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var preparedTmp string
+	origRestrict := m.restrict
+	m.restrict = func(p string) error {
+		if p != m.dir {
+			preparedTmp = p
+		}
+		return origRestrict(p)
+	}
+
+	readDone := false
+	afterSessionFileRead(t, marker, func() { readDone = true })
+	postReadMonoCalls := 0
+	var tmpContentAtCheck []byte
+	m.mono = func() time.Time {
+		if !readDone {
+			return start
+		}
+		postReadMonoCalls++
+		if postReadMonoCalls == 1 {
+			// Let readGenerationDeadline finish before the deadline so execution reaches the rewrite guard.
+			return start
+		}
+		if postReadMonoCalls == 2 {
+			tmpContentAtCheck, _ = os.ReadFile(preparedTmp)
+		}
+		return deadline
+	}
+
+	got := m.forgetEvidence("claude", "forget-rewrite-deadline", 1, deadline, true)
+	if got != marker {
+		t.Fatalf("forgetEvidence = %q, want %q", got, marker)
+	}
+	if postReadMonoCalls < 2 {
+		t.Fatalf("post-read deadline checks = %d, want at least 2", postReadMonoCalls)
+	}
+	if strings.TrimSpace(string(tmpContentAtCheck)) != "1" {
+		t.Fatalf("prepared temp at pre-rewrite deadline check = %q, want original \"1\" before rewrite", string(tmpContentAtCheck))
+	}
+	if m.Recall("claude", "forget-rewrite-deadline") != 3 {
+		t.Fatal("forgetEvidence removed proof despite aborting before temp rewrite")
+	}
+}
+
+func TestReadErrorCrossingDeadlineDoesNotRetryEvidenceHold(t *testing.T) {
+	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
+		for _, target := range []string{"ended", "hash", "execution"} {
+			t.Run(pathKind+"/"+target, func(t *testing.T) {
+				m := newFileMemory(t)
+				start := time.Unix(1_750_000_000, 0)
+				now := start
+				m.now = func() time.Time { return start }
+				m.mono = func() time.Time { return now }
+				session := "read-err-deadline-" + pathKind + "-" + target
+				prefix := m.name("claude", session)
+				marker := endedMarkerPath(prefix)
+				execPath := executionPath(prefix)
+				m.Remember("claude", session, 2)
+				m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+					Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+					Generation: 2, ExecutionID: m2cExecID(94),
+				})
+				if err := os.WriteFile(marker, []byte("1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				targetPath := marker
+				switch target {
+				case "hash":
+					targetPath = prefix
+				case "execution":
+					targetPath = execPath
+				}
+				lockPath := filepath.Join(m.dir, sessionsLock)
+				origLockOpen := openSessionsLock
+				origGenOpen := generationFileOpen
+				origExactOpen := exactRecordOpen
+				origClose := closeSessionReadFile
+				t.Cleanup(func() {
+					openSessionsLock = origLockOpen
+					generationFileOpen = origGenOpen
+					exactRecordOpen = origExactOpen
+					closeSessionReadFile = origClose
+				})
+				opens := 0
+				openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+					f, err := origLockOpen(path, flags, perm)
+					if path == lockPath && err == nil {
+						opens++
+					}
+					return f, err
+				}
+				generationFileOpen = func(path string) (*os.File, error) {
+					if path == targetPath {
+						return os.OpenFile(path, os.O_WRONLY, 0)
+					}
+					return origGenOpen(path)
+				}
+				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
+					if path == targetPath {
+						return os.OpenFile(path, os.O_WRONLY, 0)
+					}
+					return origExactOpen(path, expected)
+				}
+				closeSessionReadFile = func(f *os.File) error {
+					err := origClose(f)
+					if f.Name() == targetPath {
+						now = now.Add(hookLockBudget)
+					}
+					return err
+				}
+
+				if pathKind == "inspectEvidence" {
+					snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
+					if opens != 1 {
+						t.Fatalf("lock opens = %d, want 1 (read error crossing deadline must not retry)", opens)
+					}
+					switch target {
+					case "ended":
+						if snap.EndedState != sessionproof.FileDamaged {
+							t.Fatalf("ended state = %v, want FileDamaged (err=%v)", snap.EndedState, err)
+						}
+					case "hash":
+						if snap.GenerationState != sessionproof.FileDamaged {
+							t.Fatalf("generation state = %v, want FileDamaged (err=%v)", snap.GenerationState, err)
+						}
+					case "execution":
+						if err != nil || snap.RecordState != sessionproof.FileDamaged {
+							t.Fatalf("execution read = (%v, %v), want (FileDamaged, nil)", snap.RecordState, err)
+						}
+					}
+					return
+				}
+				a := &registrationAttempt{
+					state:             &runState{stage: "session"},
+					mem:               m,
+					files:             m,
+					hasFiles:          true,
+					client:            "claude",
+					session:           session,
+					stage:             "session",
+					successionEnabled: true,
+					admitted:          true,
+					admittedGen:       2,
+					executionID:       m2cExecID(94),
+					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
+				}
+				ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
+				if ok || err == nil {
+					t.Fatalf("finalInspectAndPublishON = (%t, %v), want veto", ok, err)
+				}
+				if opens != 1 {
+					t.Fatalf("lock opens = %d, want 1 (read error crossing deadline must not retry)", opens)
+				}
+				if !a.damaged {
+					t.Fatalf("attempt damaged = false, want true for %s read error crossing deadline", target)
+				}
+				if target == "execution" && !errors.Is(err, errDamagedAfterEnd) {
+					t.Fatalf("finalInspectAndPublishON on execution read error = %v, want errDamagedAfterEnd", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
+	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
+		t.Run(pathKind+"/late retry grant stops at deadline minus reserve", func(t *testing.T) {
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			session := "retry-reserve-cap-" + pathKind
+			prefix := m.name("claude", session)
+			m.Remember("claude", session, 1)
+			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+				Generation: 1, ExecutionID: m2cExecID(95),
+			})
+			// 300 ms deadline has 100 ms reserve -> reserve boundary is start + 200 ms.
+			deadline := start.Add(ReconcileDeadline)
+			reserve := evidenceHubReserve(start, deadline)
+			reserveBoundary := deadline.Add(-reserve)
+
+			var release func()
+			t.Cleanup(func() {
+				if release != nil {
+					release()
+				}
+			})
+			m.pause = func(d time.Duration) {
+				now = now.Add(d)
+				// Grant the retry lock 10 ms before deadline - reserve (start + 190 ms).
+				if !now.Before(reserveBoundary.Add(-10*time.Millisecond)) && release != nil {
+					release()
+					release = nil
+				}
+			}
+
+			lockPath := filepath.Join(m.dir, sessionsLock)
+			origLockOpen, origGenOpen, origExactOpen := openSessionsLock, generationFileOpen, exactRecordOpen
+			t.Cleanup(func() {
+				openSessionsLock = origLockOpen
+				generationFileOpen = origGenOpen
+				exactRecordOpen = origExactOpen
+			})
+			opens, exactOpens := 0, 0
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				if path == lockPath {
+					opens++
+					if opens == 2 {
+						openSessionsLock = origLockOpen
+						probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
+						u, err := probe.lock(0)
+						if err != nil {
+							t.Fatalf("contend retry lock: %v", err)
+						}
+						release = sync.OnceFunc(u)
+					}
+				}
+				return origLockOpen(path, flags, perm)
+			}
+			generationFileOpen = func(path string) (*os.File, error) {
+				if opens == 2 && path == prefix {
+					// Advance 15 ms: past deadline - reserve (+5 ms), still well inside grantedAt + 50 ms.
+					now = now.Add(15 * time.Millisecond)
+				}
+				return origGenOpen(path)
+			}
+			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
+				exactOpens++
+				if exactOpens == 1 {
+					now = now.Add(hookLockBudget)
+				}
+				return origExactOpen(path, expected)
+			}
+
+			var stepErr error
+			if pathKind == "inspectEvidence" {
+				_, stepErr = m.inspectEvidenceDeadline("claude", session, deadline, true, false)
+			} else {
+				a := &registrationAttempt{
+					state:             &runState{stage: "session"},
+					mem:               m,
+					files:             m,
+					hasFiles:          true,
+					client:            "claude",
+					session:           session,
+					stage:             "session",
+					successionEnabled: true,
+					admitted:          true,
+					admittedGen:       2,
+					executionID:       m2cExecID(96),
+					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
+				}
+				var ok bool
+				ok, stepErr = a.finalInspectAndPublishON(deadline)
+				if ok {
+					t.Fatal("finalInspectAndPublishON succeeded past deadline minus reserve")
+				}
+				if rec, ok := m2cReadExact(t, m, "claude", session); !ok || rec.Generation != 1 {
+					t.Fatalf("exact record changed after retry reserve expiry: (%+v, %t)", rec, ok)
+				}
+			}
+			if !errors.Is(stepErr, os.ErrDeadlineExceeded) {
+				t.Fatalf("late retry crossing reserve boundary = %v, want ErrDeadlineExceeded", stepErr)
+			}
+			if exactOpens != 1 {
+				t.Fatalf("exactRecordOpen calls = %d, want 1 (retry must stop at reserve boundary before exact read)", exactOpens)
+			}
+		})
+
+		t.Run(pathKind+"/late retry grant finishing before reserve boundary succeeds", func(t *testing.T) {
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			session := "retry-reserve-ok-" + pathKind
+			prefix := m.name("claude", session)
+			m.Remember("claude", session, 1)
+			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+				Generation: 1, ExecutionID: m2cExecID(97),
+			})
+			deadline := start.Add(ReconcileDeadline)
+			reserve := evidenceHubReserve(start, deadline)
+			reserveBoundary := deadline.Add(-reserve)
+
+			var release func()
+			t.Cleanup(func() {
+				if release != nil {
+					release()
+				}
+			})
+			m.pause = func(d time.Duration) {
+				now = now.Add(d)
+				if !now.Before(reserveBoundary.Add(-10*time.Millisecond)) && release != nil {
+					release()
+					release = nil
+				}
+			}
+
+			lockPath := filepath.Join(m.dir, sessionsLock)
+			origLockOpen, origGenOpen, origExactOpen := openSessionsLock, generationFileOpen, exactRecordOpen
+			t.Cleanup(func() {
+				openSessionsLock = origLockOpen
+				generationFileOpen = origGenOpen
+				exactRecordOpen = origExactOpen
+			})
+			opens, exactOpens := 0, 0
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				if path == lockPath {
+					opens++
+					if opens == 2 {
+						openSessionsLock = origLockOpen
+						probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
+						u, err := probe.lock(0)
+						if err != nil {
+							t.Fatalf("contend retry lock: %v", err)
+						}
+						release = sync.OnceFunc(u)
+					}
+				}
+				return origLockOpen(path, flags, perm)
+			}
+			generationFileOpen = func(path string) (*os.File, error) {
+				if opens == 2 && path == prefix {
+					// Advance 5 ms: still 5 ms before deadline - reserve.
+					now = now.Add(5 * time.Millisecond)
+				}
+				return origGenOpen(path)
+			}
+			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
+				exactOpens++
+				if exactOpens == 1 {
+					now = now.Add(hookLockBudget)
+				}
+				return origExactOpen(path, expected)
+			}
+
+			if pathKind == "inspectEvidence" {
+				snap, err := m.inspectEvidenceDeadline("claude", session, deadline, true, false)
+				if err != nil || snap.Generation != 1 {
+					t.Fatalf("inspectEvidenceDeadline = (%+v, %v), want G1", snap, err)
+				}
+			} else {
+				a := &registrationAttempt{
+					state:             &runState{stage: "session"},
+					mem:               m,
+					files:             m,
+					hasFiles:          true,
+					client:            "claude",
+					session:           session,
+					stage:             "session",
+					successionEnabled: true,
+					admitted:          true,
+					admittedGen:       2,
+					executionID:       m2cExecID(98),
+					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
+				}
+				if ok, err := a.finalInspectAndPublishON(deadline); !ok || err != nil {
+					t.Fatalf("finalInspectAndPublishON = (%t, %v), want (true, nil)", ok, err)
+				}
+			}
+			if rem := deadline.Sub(now); rem < reserve {
+				t.Fatalf("remaining after late retry = %v, want at least reserve %v", rem, reserve)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name           string
+		remAtHub       time.Duration
+		releaseAtWait  time.Duration
+		wantWait       time.Duration
+		wantOpens      int
+		wantRem        time.Duration
+		wantRestoredG2 bool
+	}{
+		{
+			name:      "D9 recheck at deadline minus reserve skips retainGeneration wait",
+			remAtHub:  60 * time.Millisecond,
+			wantWait:  40 * time.Millisecond,
+			wantOpens: 1,
+			wantRem:   20 * time.Millisecond,
+		},
+		{
+			name:      "D9 recheck caps retainGeneration wait at deadline minus reserve",
+			remAtHub:  780 * time.Millisecond, // reserve 260 ms -> 520 ms to reserve; preInspect waits 500 ms, retain waits 20 ms
+			wantWait:  520 * time.Millisecond,
+			wantOpens: 2,
+			wantRem:   260 * time.Millisecond,
+		},
+		{
+			name:           "D9 recheck retainGeneration late grant before reserve boundary restores proof",
+			remAtHub:       780 * time.Millisecond,
+			releaseAtWait:  510 * time.Millisecond,
+			wantWait:       510 * time.Millisecond,
+			wantOpens:      2,
+			wantRem:        270 * time.Millisecond,
+			wantRestoredG2: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t)
+			getenv := failureEnv(t)
+			m := sessionsFor(getenv)
+			start := time.Now().Add(time.Hour)
+			now := start
+			m.now = func() time.Time { return now }
+			m.mono = func() time.Time { return now }
+			session := "d9-retain-" + strings.ReplaceAll(tc.name, " ", "-")
+			m.Remember("claude", session, 2)
+			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+				Generation: 2, ExecutionID: m2cExecID(99),
+			})
+			prefix := m.name("claude", session)
+			lockPath := filepath.Join(m.dir, sessionsLock)
+
+			var release func()
+			t.Cleanup(func() {
+				if release != nil {
+					release()
+				}
+			})
+			inD9 := false
+			var waitedAfterHub time.Duration
+			m.pause = func(d time.Duration) {
+				now = now.Add(d)
+				if inD9 {
+					waitedAfterHub += d
+					if tc.releaseAtWait > 0 && waitedAfterHub >= tc.releaseAtWait && release != nil {
+						release()
+						release = nil
+					}
+				}
+			}
+			origLockOpen := openSessionsLock
+			t.Cleanup(func() { openSessionsLock = origLockOpen })
+			opensAfterHub := 0
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				f, err := origLockOpen(path, flags, perm)
+				if inD9 && path == lockPath && err == nil {
+					opensAfterHub++
+				}
+				return f, err
+			}
+
+			deadline := start.Add(DefaultDeadline)
+			regCalls := 0
+			h := &m2cHub{
+				regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+					regCalls++
+					if regCalls == 1 {
+						return hubclient.SessionResponse{}, lostWithHighest(2)
+					}
+					// On the D9 retry reply, registerWithAttempt immediately runs preInspect(ctx, floor)
+					// with retained=2. Contend the lock here so failMandatoryInspect runs retainGeneration.
+					now = deadline.Add(-tc.remAtHub)
+					_ = os.Remove(prefix)
+					u, err := m.lock(0)
+					if err != nil {
+						t.Fatalf("hold lock before D9 recheck: %v", err)
+					}
+					release = sync.OnceFunc(u)
+					inD9 = true
+					return m2cClassifiedSession(m2cExecID(100), 3, m2cExecID(99), "hook", "stale_retry", true), nil
+				},
+			}
+			target := filepath.Join(root, "d9.go")
+			r := Runner{
+				ClientName: "claude",
+				EventName:  "PreToolUse",
+				Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":%q}}`, session, root, target)),
+				Hub:        h,
+				Memory:     m,
+				Getenv:     successionProfile(t, getenv, true),
+				Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+				Now:        m.mono,
+				logAfter:   never,
+			}.withHubProfile()
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			out := r.execute(ctx, &runState{stage: "read"})
+			assertAllow(t, ClientClaude, out)
+			if regCalls != 2 {
+				t.Fatalf("RegisterSession calls = %d, want 2 (D9 retry path)", regCalls)
+			}
+			if waitedAfterHub != tc.wantWait {
+				t.Fatalf("D9 wait = %v, want %v", waitedAfterHub, tc.wantWait)
+			}
+			if opensAfterHub != tc.wantOpens {
+				t.Fatalf("D9 lock opens = %d, want %d", opensAfterHub, tc.wantOpens)
+			}
+			if rem := deadline.Sub(now); rem != tc.wantRem {
+				t.Fatalf("remaining after D9 hook = %v, want %v", rem, tc.wantRem)
+			}
+			if tc.wantRestoredG2 {
+				if release != nil {
+					release()
+					release = nil
+				}
+				if got := m.Recall("claude", session); got != 2 {
+					t.Fatalf("Recall after late retainGeneration grant = G%d, want G2", got)
+				}
+			}
+		})
+	}
 }

@@ -80,6 +80,17 @@ func lockBudgetDeadlineAt(now, callerDeadline time.Time) time.Time {
 	return limit
 }
 
+// evidenceHoldDeadline starts a 50 ms hold at lock grant, capped at callerDeadline
+// on the first hold and at callerDeadline - reserve on a retry so a late retry grant
+// cannot spend the hub reserve.
+func evidenceHoldDeadline(grantedAt, callerDeadline time.Time, reserve time.Duration, isRetry bool) time.Time {
+	holdCap := callerDeadline
+	if isRetry && !callerDeadline.IsZero() {
+		holdCap = callerDeadline.Add(-reserve)
+	}
+	return lockBudgetDeadlineAt(grantedAt, holdCap)
+}
+
 func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
 	return lockBudgetDeadlineAt(m.monoClock()(), callerDeadline)
 }
@@ -180,16 +191,11 @@ func (m fileMemory) readEndMarker(marker string) (generation int, expired bool, 
 }
 
 func (m fileMemory) readEndMarkerDeadline(marker string, deadline time.Time) (generation int, expired bool, err error) {
-	mono := m.monoClock()
-	generation, err = readGenerationDeadline(marker, mono, deadline)
+	generation, modTime, err := readGenerationModTimeDeadline(marker, m.monoClock(), deadline)
 	if generation == 0 {
 		return 0, false, err
 	}
-	info, statErr := lstatSessionFile(marker)
-	if deadlineExpired(mono, deadline) {
-		return 0, false, os.ErrDeadlineExceeded
-	}
-	return generation, statErr == nil && info.ModTime().Before(m.clock()().Add(-memoryAge)), nil
+	return generation, modTime.Before(m.clock()().Add(-memoryAge)), nil
 }
 
 // Remember keeps newer live proof and ignores replies for a generation another hook ended.
@@ -317,6 +323,9 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 	}
 	floor := max(ended, generation)
 	if floor != generation {
+		if deadlineExpired(mono, holdDeadline) {
+			return marker
+		}
 		if writePreparedSessionFile(tmp, strconv.Itoa(floor)) != nil {
 			return marker
 		}
@@ -416,8 +425,16 @@ type endMarker struct {
 // acquireOnly(hookLockBudget), no hold deadline). Only an absent proof is rewritten: a read
 // failure stays damaged, and an older one yields to the newer session.
 func (m fileMemory) retainGeneration(client, session string, generation int) endMarker {
+	return m.retainGenerationDeadline(client, session, generation, time.Time{})
+}
+
+func (m fileMemory) retainGenerationDeadline(client, session string, generation int, limit time.Time) endMarker {
+	mode := acquireOnly(hookLockBudget)
+	if !limit.IsZero() {
+		mode = m.fullHold(limit)
+	}
 	var marker endMarker
-	_ = m.underLock(func() {
+	_ = m.underLockMode(mode, func() {
 		path := m.name(client, session)
 		endedPath := path + ".ended"
 		current, modTime, proofErr := readGenerationModTimeDeadline(path, nil, time.Time{})
@@ -754,7 +771,11 @@ func (m fileMemory) toldRevision(client, session string) (int64, error) {
 }
 
 func (m fileMemory) underLock(f func()) error {
-	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
+	return m.underLockMode(acquireOnly(hookLockBudget), f)
+}
+
+func (m fileMemory) underLockMode(mode lockHoldMode, f func()) error {
+	unlock, err := m.lockAcquire(mode)
 	if err != nil {
 		return err
 	}

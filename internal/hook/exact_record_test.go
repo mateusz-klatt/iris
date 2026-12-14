@@ -1821,20 +1821,22 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 						expire()
 						return start
 					}
-				case "during cleanup", "generation read":
-					lstatSessionFile = func(path string) (os.FileInfo, error) {
-						info, err := origLstat(path)
-						if path == marker {
+				case "during cleanup":
+					prefixReads := 0
+					afterSessionFileRead(t, prefix2, func() {
+						prefixReads++
+						if prefixReads == 2 {
 							expire()
 						}
-						return info, err
-					}
+					})
 					removeSessionFile = func(path string) error {
 						if expired {
 							removedAfterExpiry = true
 						}
 						return origRemove(path)
 					}
+				case "generation read":
+					afterSessionFileRead(t, marker, expire)
 				case "post-cleanup reread":
 					// Report every removal as done without touching the file, so that a
 					// scanner holding one cannot end the cleanup before the marker.
@@ -1997,11 +1999,11 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		_ = os.Chtimes(raceEnded, old, old)
 		// ReadDir sees the aged marker; the check under the lock sees it refreshed. The file
 		// itself stays aged, so no write to it can meet a scanner's handle.
-		origLstat := lstatSessionFile
-		t.Cleanup(func() { lstatSessionFile = origLstat })
-		lstatSessionFile = func(path string) (os.FileInfo, error) {
-			info, err := origLstat(path)
-			if path == raceEnded && err == nil {
+		origStat := statSessionReadFile
+		t.Cleanup(func() { statSessionReadFile = origStat })
+		statSessionReadFile = func(f *os.File) (os.FileInfo, error) {
+			info, err := origStat(f)
+			if f.Name() == raceEnded && err == nil {
 				info = refreshedFileInfo{FileInfo: info, modTime: clock}
 			}
 			return info, err
@@ -2009,7 +2011,7 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		if err := mRace.pruneWithSuccession(clock.Add(hookLockBudget), true, nil); err != nil {
 			t.Fatal(err)
 		}
-		lstatSessionFile = origLstat
+		statSessionReadFile = origStat
 		if _, err := os.Lstat(raceEnded); err != nil {
 			t.Fatalf("prune removed non-expired .ended: %v", err)
 		}
@@ -2057,6 +2059,8 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 		_ = os.Chtimes(staleFile, old, old)
 		pruneClock := clock
 		pruneDeadline := pruneClock.Add(hookLockBudget)
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
 		lstatSessionFile = func(p string) (os.FileInfo, error) {
 			info, err := origLstat(p)
 			if p == staleFile {

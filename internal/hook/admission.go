@@ -89,11 +89,12 @@ func (a *registrationAttempt) recordLocalVeto() {
 	a.state.setLocalVeto()
 }
 
-func (a *registrationAttempt) failMandatoryInspect(err error, retained int) {
+func (a *registrationAttempt) failMandatoryInspect(err error, retained int, retainLimit time.Time) {
 	if errors.Is(err, failSessionsLock) {
 		if a.hasFiles && retained > 0 && !a.state.hasLocalVeto() {
-			// Preserve the proof already sent if pruning removed it while the lock was held.
-			a.files.retainGeneration(a.client, a.session, retained)
+			// Preserve the proof already sent if pruning removed it while the lock was held,
+			// without waiting past the caller's reserve boundary.
+			a.files.retainGenerationDeadline(a.client, a.session, retained, retainLimit)
 		}
 		a.state.observe(SessionsLockTimeout)
 	}
@@ -121,7 +122,7 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		if err != nil {
 			if errors.Is(err, failSessionsLock) {
 				a.state.enterMandatory(a.stage)
-				a.failMandatoryInspect(err, 0)
+				a.failMandatoryInspect(err, 0, time.Time{})
 				return 0, 0, err
 			}
 			a.recordLocalVeto()
@@ -149,14 +150,19 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		}
 	}
 
+	callerDeadline := lockDeadlineFromCtx(ctx)
+	var retainLimit time.Time
+	if a.successionEnabled && retained > 0 && !callerDeadline.IsZero() {
+		retainLimit = callerDeadline.Add(-evidenceHubReserve(a.files.monoClock()(), callerDeadline))
+	}
 	a.state.enterMandatory(a.stage)
-	snap, inspectErr := a.files.inspectEvidenceWithTouch(a.client, a.session, lockDeadlineFromCtx(ctx), a.successionEnabled, cleanExpired, true)
+	snap, inspectErr := a.files.inspectEvidenceWithTouch(a.client, a.session, callerDeadline, a.successionEnabled, cleanExpired, true)
 	if inspectErr != nil {
 		if snap.EndedState == sessionproof.FileValid {
 			a.endedFloor = max(a.endedFloor, snap.Ended)
 			a.confirmedEnd = true
 		}
-		a.failMandatoryInspect(inspectErr, retained)
+		a.failMandatoryInspect(inspectErr, retained, retainLimit)
 		return 0, a.endedFloor, inspectErr
 	}
 	a.state.leaveMandatory()
@@ -251,7 +257,7 @@ func (a *registrationAttempt) recheckEndedOnHubError(ctx context.Context, proofl
 			a.endedFloor = max(a.endedFloor, snap.Ended)
 			a.confirmedEnd = true
 		}
-		a.failMandatoryInspect(inspectErr, 0)
+		a.failMandatoryInspect(inspectErr, 0, time.Time{})
 		return inspectErr
 	}
 	a.state.leaveMandatory()
@@ -472,12 +478,12 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 	reserve := evidenceHubReserve(mono(), callerDeadline)
 	a.state.enterMandatory(a.stage)
-	ok, err, holdExpired := a.finalInspectAndPublishOnce(callerDeadline, reserve, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
+	ok, err, holdExpired := a.finalInspectAndPublishOnce(callerDeadline, reserve, false, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
 	if holdExpired && !a.damaged && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
-		ok, err, holdExpired = a.finalInspectAndPublishOnce(callerDeadline, reserve, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
+		ok, err, holdExpired = a.finalInspectAndPublishOnce(callerDeadline, reserve, true, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
 	}
 	if holdExpired {
-		a.failMandatoryInspect(err, 0)
+		a.failMandatoryInspect(err, 0, time.Time{})
 	}
 	return ok, err
 }
@@ -489,6 +495,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 func (a *registrationAttempt) finalInspectAndPublishOnce(
 	callerDeadline time.Time,
 	reserve time.Duration,
+	isRetry bool,
 	wantExec sessionproof.Record,
 	needExecPrep, shimChild bool,
 	prior sessionproof.Pair,
@@ -498,13 +505,13 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	mode := a.files.evidenceWait(callerDeadline, reserve)
 	unlock, grantedAt, lockErr := a.files.lockAcquireWithGrant(mode)
 	if lockErr != nil {
-		a.failMandatoryInspect(lockErr, 0)
+		a.failMandatoryInspect(lockErr, 0, time.Time{})
 		return false, lockErr, false
 	}
 	defer unlock()
 
 	mono := a.files.monoClock()
-	holdDeadline := lockBudgetDeadlineAt(grantedAt, callerDeadline)
+	holdDeadline := evidenceHoldDeadline(grantedAt, callerDeadline, reserve, isRetry)
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
 	execPath := executionPath(prefix)

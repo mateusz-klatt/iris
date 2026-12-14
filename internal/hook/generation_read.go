@@ -66,14 +66,14 @@ func readRegularBoundedBytesWithOpenInfoDeadline(path string, limit int64, now f
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(f, limit))
 	_ = closeSessionReadFile(f)
-	if deadlineExpired(now, deadline) {
-		return nil, time.Time{}, os.ErrDeadlineExceeded
-	}
 	if readErr != nil {
 		return nil, time.Time{}, readErr
 	}
 	if int64(len(raw)) == limit {
 		return nil, time.Time{}, ErrInvalidGeneration
+	}
+	if deadlineExpired(now, deadline) {
+		return nil, time.Time{}, os.ErrDeadlineExceeded
 	}
 	return raw, info.ModTime(), nil
 }
