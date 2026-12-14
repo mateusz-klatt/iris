@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -84,10 +83,29 @@ func TestStalledClientConfigCannotOutliveTheHookDeadline(t *testing.T) {
 // client.json: it falls back to the default token directory and logs the deadline failure.
 func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
-		entered := make(chan struct{})
-		var mark sync.Once
-		// Fire the hook deadline only after the run enters stage "session" and starts
-		// resolving the default client.json, so a slow runner cannot expire it earlier.
+		cfgBase, err := os.UserConfigDir()
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "UserConfigDir: %v\n", err)
+			os.Exit(2)
+		}
+		fifoPath := filepath.Join(cfgBase, "iris", "client.json")
+		readerConnected := make(chan struct{})
+		keepWriterOpen := make(chan struct{})
+		// Opening the writer end of the FIFO blocks until the hook itself opens the reader
+		// end; keeping it open without writing makes the hook's subsequent Read stall for
+		// good instead of getting EOF.
+		go func() {
+			w, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+			if err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "open FIFO writer: %v\n", err)
+				os.Exit(2)
+			}
+			defer func() { _ = w.Close() }()
+			close(readerConnected)
+			<-keepWriterOpen
+		}()
+		// Fire the hook deadline only after the hook has opened the default client.json
+		// FIFO (in stage "session") and entered its blocked Read.
 		hookAfter = func(d time.Duration) <-chan time.Time {
 			if d != hook.DefaultDeadline {
 				_, _ = fmt.Fprintf(os.Stderr, "hook deadline = %v, want %v\n", d, hook.DefaultDeadline)
@@ -95,7 +113,7 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 			}
 			fired := make(chan time.Time)
 			go func() {
-				<-entered
+				<-readerConnected
 				close(fired)
 			}()
 			return fired
@@ -109,7 +127,7 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 			}
 			return nil
 		}
-		// client.json is an unopened FIFO so the snapshot never completes; trip the
+		// client.json is a silent FIFO so the snapshot never completes; trip the
 		// recorder's 15 ms lookup budget directly instead of racing wall-clock time.
 		hookConfigAfter = func(d time.Duration) <-chan time.Time {
 			if d != 15*time.Millisecond {
@@ -120,21 +138,19 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 			close(fired)
 			return fired
 		}
-		os.Exit(runHookIO(
+		code := runHookIO(
 			[]string{"--client", "claude", "--event", "SessionStart"},
 			os.Stdin, os.Stdout, os.Stderr,
 			func(key string) string {
-				if key == "IRIS_TOKEN_FILE" {
-					mark.Do(func() { close(entered) })
-					return ""
-				}
-				if key == "IRIS_HUB_URL" {
+				if key == "IRIS_TOKEN_FILE" || key == "IRIS_HUB_URL" {
 					return ""
 				}
 				return os.Getenv(key)
 			},
 			hook.DefaultDeadline,
-		))
+		)
+		runtime.KeepAlive(keepWriterOpen)
+		os.Exit(code)
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)

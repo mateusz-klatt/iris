@@ -115,8 +115,16 @@ func TestHubVariablesOverrideClientJSON(t *testing.T) {
 	}
 
 	// Control: without the URL, the client.json beside the token file is used.
-	// Run after the MCP check so a late hedged copy to trap cannot race the MCP assertion.
-	runEdit(map[string]string{"IRIS_TOKEN_FILE": token})
+	// Use a fresh token directory so no sessions directory exists to require the 50 ms
+	// sessions lock before reaching the trap, and run after the MCP check so a late
+	// hedged copy to trap cannot race the MCP assertion.
+	controlDir := t.TempDir()
+	writeTrap(controlDir)
+	controlToken := filepath.Join(controlDir, "hub.token")
+	if err = os.WriteFile(controlToken, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runEdit(map[string]string{"IRIS_TOKEN_FILE": controlToken})
 	if trapped.Load() == 0 {
 		t.Fatal("the trap was never live, so the first check proves nothing")
 	}
