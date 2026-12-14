@@ -1578,10 +1578,24 @@ and text-free wake frames.
   integrate` writes user-level files only and never grants trust on a user's behalf. `iris doctor`
   reports trust state instead.
 - **Prompt injection.** Bodies of up to 16 KiB are data, marked by sender and delimited wherever
-  they reach a model. MCP tools place externally supplied text in `untrusted_data`, including
-  names, clients, senders, holders and participants. Search hits and thread titles carry their
-  message's sender attribution. Generated addressing IDs stay outside the envelope. The notice
-  cannot control how an assistant handles the data. Wake frames carry no text.
+  they reach a model. The two MCP surfaces wrap text differently:
+  - **Remote MCP connector.** Each successful tool result leads with a top-level `notice` and
+    places all externally supplied text inside `untrusted_data`, including account display text,
+    repository and agent names, clients, senders, holders, participants, branches, worktrees,
+    paths, subjects, bodies and snippets. Search hits and thread titles carry their message's
+    sender attribution. Generated addressing IDs and structural fields stay outside the envelope.
+    Argument and operation refusals return only error text, without a `notice` or `untrusted_data`.
+  - **Local stdio MCP server (`iris mcp`).** `inbox`, `read`, `history` and `thread` put message
+    subjects, bodies and person sender labels inside `untrusted_data`, while keeping `sender`,
+    copied person labels and `from_repository` as plain fields. `inbox` and `read` lead with the
+    top-level mail `notice`. That notice covers `untrusted_data.subject`, `untrusted_data.body` and
+    `sender_display_name`; it does not name `from_repository` or `sender`. `history` and `thread`
+    place a `notice` inside each item's `untrusted_data`. `peers`, `claims` and `claim` conflict
+    errors return names, clients, holders, repositories, hosts, branches, worktrees and paths as
+    plain fields under a leading top-level `notice`, so existing agents and scripts can read them
+    where they are.
+  Neither `untrusted_data` nor any `notice` controls how a model treats the data. They are advice
+  to the model, not enforcement. Wake frames carry no text.
 - **Denial of service.** Limits on claims per Execution, leases on everything, and a web UI that
   can revoke any claim. OAuth and unauthenticated MCP requests share a separate quota.
   MCP checks bearer shape and its index of committed digests before admitting a read-only
