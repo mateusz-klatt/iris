@@ -367,15 +367,18 @@ func hookShell(iris, client, event string) string {
 
 // hookCmd is the Windows command line. cmd.exe does not treat single quotes as quotes.
 func hookCmd(iris, client, event string) string {
-	return cmdQuote(iris) + " hook --client " + client + " --event " + event
+	// Codex asks the user to review a hook again when its command changes, so a path that cmd.exe
+	// reads correctly without quotes stays as it is.
+	if strings.ContainsAny(iris, " \t\"=&^(),;") {
+		iris = cmdQuote(iris)
+	}
+	return iris + " hook --client " + client + " --event " + event
 }
 
+// cmdQuote keeps s one word for cmd.exe. cmd.exe expands %VAR% inside quotes too when VAR is
+// defined, and no quoting on a cmd /c line can stop that.
 func cmdQuote(s string) string {
-	// A path containing '=' needs quotes even when it has no spaces.
-	if strings.ContainsAny(s, " \t\"=") {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
-	return s
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
 func shellQuote(s string) string {
@@ -388,8 +391,20 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func psQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+// PowerShell treats ASCII and typographic single quotes (U+2018..U+201B) as single-quoted
+// string delimiters and escapes each by doubling it.
+var powerShellSingleQuotes = strings.NewReplacer(
+	"'", "''",
+	"\u2018", "\u2018\u2018",
+	"\u2019", "\u2019\u2019",
+	"\u201a", "\u201a\u201a",
+	"\u201b", "\u201b\u201b",
+)
+
+// PowerShellQuote wraps s in a PowerShell single-quoted string so nothing inside it expands
+// or ends the literal.
+func PowerShellQuote(s string) string {
+	return "'" + powerShellSingleQuotes.Replace(s) + "'"
 }
 
 type manifest struct {

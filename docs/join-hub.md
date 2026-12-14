@@ -90,6 +90,8 @@ limits.
 ### Running the hub on this Mac
 
 With a loopback `--hub`, `iris setup` installs a LaunchAgent at `~/Library/LaunchAgents/iris.plist`.
+Running `iris service install` or local `iris setup` over a running service replaces the plist and
+restarts the hub with a short interruption so the updated binary and flags take effect.
 `iris service status` reports `active: true` only while the hub process runs. launchd restarts a hub
 that exits, so a job can stay loaded and be inactive. The command exits 0 when the hub runs, 3 when it is
 installed but not running, and 4 when it is not installed.

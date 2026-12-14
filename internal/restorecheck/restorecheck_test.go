@@ -95,6 +95,22 @@ func TestARestoredHubPassesEveryCheck(t *testing.T) {
 	}
 }
 
+func TestRestoreCheckOpensTheNamedScratchCopy(t *testing.T) {
+	name := "scratch # %20"
+	if runtime.GOOS != "windows" {
+		name += "?restored"
+	}
+	src := backup(t, true)
+	markBackup(t, src)
+	var out bytes.Buffer
+	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), name), Options{}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	if !strings.Contains(out.String(), "runs on a new stream") {
+		t.Fatal(out.String())
+	}
+}
+
 func TestTheRestoreCheckRequiresATypedConflictWithTheExpectedFloor(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -220,6 +236,39 @@ func TestTheRestoreCheckRefusesWhatIsNotACleanCopy(t *testing.T) {
 	}
 }
 
+func TestScratchCopyRefusesAFileCreatedAfterListing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first := []byte("first rehearsal")
+	if err := writeScratchCopy(path, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeScratchCopy(path, []byte("second rehearsal")); !errors.Is(err, os.ErrExist) {
+		t.Errorf("the second copy did not refuse the first: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, first) {
+		t.Fatalf("the first copy changed to %q: %v", got, err)
+	}
+}
+
+func TestScratchCopyRemovesTheEmptyFileIfProtectionFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	failed := errors.New("cannot protect scratch copy")
+	real := protectCopy
+	t.Cleanup(func() { protectCopy = real })
+	protectCopy = func(got string) error {
+		if info, err := os.Stat(got); err != nil || info.Size() != 0 || got != path {
+			t.Fatalf("expected an empty scratch copy at %q, got %q (%v): %v", path, got, info, err)
+		}
+		return failed
+	}
+	if err := writeScratchCopy(path, []byte("backup bytes")); !errors.Is(err, failed) {
+		t.Fatalf("expected protection failure, got %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty scratch copy left behind: %v", err)
+	}
+}
+
 // A check that fails says FAIL and fails the run, so a bad restore cannot read as a good one.
 func TestAFailedCheckFailsTheRun(t *testing.T) {
 	real := dialWatch
@@ -286,6 +335,18 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
+	// Windows reports a regular file, and any path under one, as missing. A name it does not
+	// allow is a path it cannot list.
+	unlistable := file
+	if runtime.GOOS == "windows" {
+		unlistable = filepath.Join(filepath.Dir(file), "a|b")
+	}
+	if err := Run(context.Background(), src, unlistable, Options{}, &out); err == nil || !strings.Contains(err.Error(), "list the scratch directory") {
+		t.Fatalf("a scratch path that cannot be listed: %v", err)
+	}
+	if err := Run(context.Background(), src, file, Options{}, &out); err == nil {
+		t.Fatal("a regular file was accepted as scratch directory")
+	}
 	if err := Run(context.Background(), src, filepath.Join(file, "scratch"), Options{}, &out); err == nil {
 		t.Fatal("a scratch directory under a file was accepted")
 	}

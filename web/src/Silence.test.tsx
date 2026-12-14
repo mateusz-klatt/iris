@@ -73,6 +73,7 @@ describe("quiet agents in the fleet", () => {
     })));
     render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Silence alert/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "What the silence alert counts" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Quiet settings" })).toBeNull();

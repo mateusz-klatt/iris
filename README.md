@@ -110,7 +110,9 @@ iris setup
 iris doctor
 ```
 
-Setup shows the hub and client configuration before writing it. A hub URL must not
+Setup shows the hub and client configuration before writing it. For a local hub,
+`iris setup` and `iris service install` restart a running managed hub with a short
+interruption so the current binary and flags take effect. A hub URL must not
 include a user name or password: Iris refuses one and does not print, store or send it.
 To join an existing hub,
 follow [Joining a hub](docs/join-hub.md) for the token location and platform-specific steps.

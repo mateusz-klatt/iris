@@ -3,6 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -198,6 +202,220 @@ func doHostRequest(t *testing.T, client *http.Client, url, hostHeader, bearer st
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+func TestServeUsesItsConfiguredTLSKeyPair(t *testing.T) {
+	dir := t.TempDir()
+	cert, certPath := certificateFor(t, net.IPv4(127, 0, 0, 1), dir)
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "hub.key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", "--tls-cert", certPath, "--tls-key", keyPath)
+	defer shutdown()
+	response, err := client.Get("https://" + addr + "/v1/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 {
+		t.Fatalf("TLS status request got %s over %s", response.Status, response.Proto)
+	}
+}
+
+type closeHookListener struct {
+	net.Listener
+	onClose func()
+}
+
+func (l *closeHookListener) Close() error {
+	err := l.Listener.Close()
+	if l.onClose != nil {
+		l.onClose()
+	}
+	return err
+}
+
+func TestServeClosesPreflightListenerBeforeOpeningStore(t *testing.T) {
+	origListen := serveListen
+	t.Cleanup(func() { serveListen = origListen })
+
+	var (
+		calls              int
+		firstAddr          string
+		secondAddr         string
+		firstClosed        bool
+		dbAbsentAtClose    bool
+		tokenAbsentAtClose bool
+		dialRefusedAtClose bool
+		dbPresentAtSecond  bool
+		firstClosedAtTwo   bool
+		dir                = t.TempDir()
+		dbPath             = filepath.Join(dir, "hub.db")
+		tokenPath          = filepath.Join(dir, "hub.token")
+	)
+
+	serveListen = func(network, address string) (net.Listener, error) {
+		calls++
+		l, err := net.Listen(network, address)
+		if err != nil {
+			return nil, err
+		}
+		if calls == 1 {
+			firstAddr = l.Addr().String()
+			return &closeHookListener{
+				Listener: l,
+				onClose: func() {
+					firstClosed = true
+					_, dbErr := os.Stat(dbPath)
+					dbAbsentAtClose = errors.Is(dbErr, os.ErrNotExist)
+					_, tokErr := os.Stat(tokenPath)
+					tokenAbsentAtClose = errors.Is(tokErr, os.ErrNotExist)
+					conn, dialErr := net.DialTimeout("tcp", firstAddr, time.Second)
+					if conn != nil {
+						_ = conn.Close()
+					}
+					dialRefusedAtClose = dialErr != nil
+				},
+			}, nil
+		}
+		firstClosedAtTwo = firstClosed
+		_, dbErr := os.Stat(dbPath)
+		dbPresentAtSecond = dbErr == nil
+		secondAddr = l.Addr().String()
+		return l, nil
+	}
+
+	origCtx := serveContext
+	ctx, cancel := context.WithCancel(context.Background())
+	serveContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		cancel()
+		serveContext = origCtx
+	})
+
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = errW
+	addrCh := make(chan string, 1)
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		scanner := bufio.NewScanner(errR)
+		sent := false
+		for scanner.Scan() {
+			if !sent {
+				if addr, ok := strings.CutPrefix(scanner.Text(), "Iris listening on "); ok {
+					addrCh <- strings.TrimSpace(addr)
+					sent = true
+				}
+			}
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run([]string{"serve", "--listen", "127.0.0.1:0", "--db", dbPath, "--token-file", tokenPath})
+	}()
+	stopHub := func() {
+		cancel()
+		select {
+		case runErr := <-errCh:
+			if runErr != nil {
+				t.Errorf("serve exited with error: %v", runErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the hub did not stop")
+		}
+		_ = errW.Close()
+		<-drainDone
+		_ = errR.Close()
+		os.Stderr = origStderr
+	}
+
+	var announced string
+	select {
+	case announced = <-addrCh:
+	case runErr := <-errCh:
+		cancel()
+		_ = errW.Close()
+		<-drainDone
+		_ = errR.Close()
+		os.Stderr = origStderr
+		t.Fatalf("serve exited before listening: %v", runErr)
+	case <-time.After(10 * time.Second):
+		stopHub()
+		t.Fatal("timed out waiting for serve to announce its bound address")
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	if code, body := doHostRequest(t, client, "http://"+secondAddr+"/v1/status", "", ""); code != http.StatusOK {
+		stopHub()
+		t.Fatalf("GET /v1/status on second listener %q = %d %q", secondAddr, code, body)
+	}
+	if firstAddr != secondAddr {
+		if code, body := doHostRequest(t, client, "http://"+secondAddr+"/v1/status", firstAddr, ""); code != http.StatusUnauthorized || !strings.Contains(body, "Host is not allowed") {
+			stopHub()
+			t.Fatalf("first listener host %q was allowed by second listener %q: %d %q", firstAddr, secondAddr, code, body)
+		}
+	}
+	stopHub()
+
+	if calls != 2 {
+		t.Fatalf("serveListen called %d times, want 2", calls)
+	}
+	if !firstClosed || !dbAbsentAtClose || !tokenAbsentAtClose || !dialRefusedAtClose {
+		t.Fatalf("preflight listener was not closed before store opened: closed=%v dbAbsent=%v tokenAbsent=%v dialRefused=%v", firstClosed, dbAbsentAtClose, tokenAbsentAtClose, dialRefusedAtClose)
+	}
+	if !firstClosedAtTwo || !dbPresentAtSecond || announced != secondAddr {
+		t.Fatalf("second bind state mismatch: firstClosed=%v dbPresent=%v announced=%q second=%q", firstClosedAtTwo, dbPresentAtSecond, announced, secondAddr)
+	}
+}
+
+func TestServeReportsAnUnexpectedListenerFailure(t *testing.T) {
+	listen := serveListen
+	t.Cleanup(func() { serveListen = listen })
+	serveListen = func(network, address string) (net.Listener, error) {
+		listener, err := net.Listen(network, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return listener, nil
+	}
+	dir := t.TempDir()
+	// Leave serveContext at its real signal.NotifyContext implementation so it runs on every OS,
+	// including Windows where a process cannot send itself SIGTERM.
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "owner.token")})
+	}()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("expected the listener failure to reach the caller, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not return after listener failure")
+	}
 }
 
 func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testing.T) {

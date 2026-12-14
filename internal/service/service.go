@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const Marker = "iris-managed"
@@ -51,13 +52,21 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 }
 
 // SystemdUnit is the user unit. argv is the iris serve command.
-func SystemdUnit(argv []string) []byte {
+func SystemdUnit(argv []string) ([]byte, error) {
 	var execStart strings.Builder
 	for i, arg := range argv {
 		if i > 0 {
 			execStart.WriteByte(' ')
 		}
-		execStart.WriteString(systemdQuote(arg))
+		quote := systemdQuote
+		if i == 0 {
+			quote = systemdProgram
+		}
+		quoted, err := quote(arg)
+		if err != nil {
+			return nil, err
+		}
+		execStart.WriteString(quoted)
 	}
 	return []byte(fmt.Sprintf(`# %s
 [Unit]
@@ -72,14 +81,33 @@ RestartSec=2
 
 [Install]
 WantedBy=default.target
-`, Marker, execStart.String()))
+`, Marker, execStart.String())), nil
 }
 
-func systemdQuote(s string) string {
-	if s == "" || strings.ContainsAny(s, " \t\"'\\") {
-		return strconv.Quote(s)
+// systemdProgram writes the first word of ExecStart. systemd expands only % there: it takes $
+// literally, so $$ would name another file. It refuses quotes and backslashes however they are
+// written, and then the unit can't start.
+func systemdProgram(s string) (string, error) {
+	if strings.ContainsAny(s, "\"'\\") {
+		return "", fmt.Errorf("systemd can't run a program with a quote or backslash in its path: %q", s)
 	}
-	return s
+	return systemdWord(s)
+}
+
+// systemdQuote writes a later word, where systemd also expands $ inside quotes.
+func systemdQuote(s string) (string, error) {
+	return systemdWord(strings.ReplaceAll(s, "$", "$$"))
+}
+
+func systemdWord(s string) (string, error) {
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("a systemd unit can't hold a control character: %q", s)
+	}
+	escaped := strings.ReplaceAll(s, "%", "%%")
+	if escaped == "" || strings.ContainsAny(escaped, " \"'\\") {
+		return strconv.Quote(escaped), nil
+	}
+	return escaped, nil
 }
 
 // LaunchdPlist is the user LaunchAgent. launchd sends both output streams to logPath, because

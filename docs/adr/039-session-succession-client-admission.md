@@ -248,6 +248,8 @@ predecessor's exact pair for another attempt. The resolver can retry while the e
 and the generation, end and process checks still permit it. A local veto leaves open later
 admission of the same candidate. An authoritative loss of an Execution at the hub prevents
 the resolver from reusing that Execution.
+When the hub has lost the cached Execution and the generation file names a newer one, the
+resolver drops its cached binding, so the next lookup can bind the generation a hook registered.
 
 **Retrying.** The plain shim's call and tick and the Codex root's call use the same internal
 transition to replay. Before each bounded `succeed` request, including a transport retry, the

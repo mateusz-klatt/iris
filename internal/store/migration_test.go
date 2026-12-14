@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -664,4 +665,38 @@ func TestStartupRefusalPreservesDatabaseAndWALBytes(t *testing.T) {
 			t.Fatalf("got %v want %v", err, wantErr)
 		}
 	})
+}
+
+func TestOpenRefusesMemoryNamedDatabaseWithWAL(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows filenames cannot contain a colon")
+	}
+	file := filepath.Join(t.TempDir(), ":memory:")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStartupWALCrashHelper$")
+	cmd.Env = append(os.Environ(), envStartupWALCrashDB+"="+file, envStartupWALCrashMode+"=unversioned_view")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wal crash helper: %v\n%s", err, out)
+	}
+	beforeDB, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeWAL, err := os.ReadFile(file + "-wal")
+	if err != nil || len(beforeWAL) == 0 {
+		t.Fatalf("expected non-empty WAL sidecar: len=%d err=%v", len(beforeWAL), err)
+	}
+	opened, err := Open(file, nil)
+	if err == nil {
+		_ = opened.Close()
+		t.Fatal("opened unversioned :memory: database with pending WAL frames")
+	}
+	if !strings.Contains(err.Error(), "unversioned database with existing schema objects") {
+		t.Fatalf("unexpected refusal error: %v", err)
+	}
+	if afterDB, err := os.ReadFile(file); err != nil || !bytes.Equal(afterDB, beforeDB) {
+		t.Fatalf("refusal modified :memory: main db: %v", err)
+	}
+	if afterWAL, err := os.ReadFile(file + "-wal"); err != nil || !bytes.Equal(afterWAL, beforeWAL) {
+		t.Fatalf("refusal modified :memory:-wal: %v", err)
+	}
 }

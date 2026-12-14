@@ -1293,6 +1293,7 @@ describe("console view URL routing", () => {
       .mockRejectedValueOnce(new Error("blocked"));
     window.history.replaceState(null, "", "?example=omitted#/activity/thread/ms_root");
     render(<App connect={() => () => {}} />);
+    await screen.findByRole("button", { name: /Open thread: Rollout check/ });
     await user.click(await screen.findByRole("button", { name: "Copy thread link" }));
     expect(clipboard).toHaveBeenNthCalledWith(1, `${window.location.origin}/#/messages/thread/ms_root`);
     expect(await screen.findByRole("status")).toHaveTextContent("Link copied.");

@@ -40,6 +40,10 @@ port, or a service name such as `http-alt` (ASCII letters in either case, digits
 hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
 address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
 
+Before opening the database, `iris serve` checks that the port can be bound (closing that probe
+listener at once), loads any configured TLS certificate and key, and prepares the owner token.
+It binds the port again and starts serving requests only after the store and handler are ready.
+
 Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
 before sending a request.
@@ -883,6 +887,8 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
+The hub, backup and restore commands escape database paths in SQLite file URIs so filename
+characters such as `?` and `#` stay part of the path.
 
 The hub logs one diagnostic after each committed generation replacement, naming the prior
 Execution and generation, the replacement, the registration operation and source, and whether
@@ -916,7 +922,8 @@ Changes from the reference schema:
    idle sessions can reattach too. An unbound shim needs the hook's live generation file to
    reattach. Codex id-mode sub-agent and foreign-session lookups renew nothing. At the deadline,
    the recovering Execution is lost. Repeated restarts cannot extend the window, because an
-   existing deadline is never moved, and an expired generation is never revived.
+   existing deadline is never moved, and an expired generation is never revived. A failed preflight
+   bind, TLS key-pair load or token preparation leaves the database untouched.
 
    A hook is a new process for every tool call, so it keeps the last generation for its session
    in a file beside the token and sends it as that proof. Without proof, a recovering session's
@@ -1609,18 +1616,37 @@ iris setup
 
 `iris setup` detects clients and shows one screen: the hub URL, with a non-local hub entered here,
 and the exact files it will write. It asks once, then installs the user service (launchd,
-`systemd --user` or HKCU Run), integrates the clients and runs `iris doctor`. It ends with
+`systemd --user` or HKCU Run), integrates the clients, waits briefly for a restarted local hub to
+answer, and runs `iris doctor`. It ends with
 the steps only a human can do, such as Codex's `/hooks` review, and reports `Iris inactive on
 <client>` for each one left undone, so that a green finish is never false. `iris integrate
 <client>` and `iris integrate --remove` do the parts separately; `iris integrate` also ends with
 the client's step that only a human can do.
+Running `iris service install` (or local `iris setup`) over a running managed service replaces the
+service definition and restarts the hub with the new binary and flags, causing a short
+interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or
+stopping anything; otherwise it writes the unit and runs `daemon-reload`, `enable` and `restart`.
+It also refuses a control character in any argument and a quote or backslash in the path of the
+binary, because systemd can't start such a unit.
+On macOS, `install` refuses a plist without Iris's marker before changing anything; otherwise it
+writes the plist and runs `bootout` and `bootstrap`.
 On Windows the `Iris` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` runs the stable binary with
 `service start`. The first real non-elevated Windows 11 setup measured access denied for
-Task Scheduler's ONLOGON registration: it requires elevation. Installation starts the hub
-immediately. `service start` detaches `iris serve` without a console, logging beside the
+Task Scheduler's ONLOGON registration: it requires elevation. Installation reads and writes the Run
+value first so a registry failure never stops a running hub, stops the managed hub identified by
+the PID and creation time beside the database, refuses with instructions to stop any other hub
+still answering on the listen address (restoring the previous Run value and starting no second
+process), starts the new hub (restoring the previous Run value if spawning fails) and waits for
+readiness. Because Windows identifies the managed hub from the PID file beside the target
+database, changing `--db` to another path or file name cannot stop a hub started for the previous
+database: if the listen address is unchanged, the probe refuses until that hub is stopped; if both
+database and listen address change, the old process keeps running until stopped separately, and
+install prints the command that stops it.
+`service start` detaches `iris serve` without a console, logging beside the
 database; `service stop` checks the pid file's process creation time before termination.
-Start is a no-op if the hub responds, and the database OS lock still guards against two hubs.
+`iris service start` is a no-op if the hub is already running on every OS, and the database OS lock
+still guards against two hubs.
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,

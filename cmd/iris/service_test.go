@@ -980,3 +980,99 @@ func TestStopStatusAndUninstallIgnoreAnInvalidSavedListen(t *testing.T) {
 		t.Fatalf("start argv %v stdout %q stderr %q", *argv, stdout, stderr)
 	}
 }
+
+func TestInstallNamesAHubItMayLeaveRunningOnWindows(t *testing.T) {
+	saved := serviceSettings{Listen: "127.0.0.1:7878", Database: `C:\old dir\hub.db`}
+	moved := serviceSettings{Listen: "127.0.0.1:7979", Database: `C:\new\hub.db`}
+	for _, tc := range []struct {
+		name        string
+		saved, next serviceSettings
+		goos, want  string
+	}{
+		{"database and address change", saved, moved, "windows", "A hub with the previous database may still run on 127.0.0.1:7878. Stop it with iris service stop --db 'C:\\old dir\\hub.db'\n"},
+		{"same address", saved, serviceSettings{Listen: saved.Listen, Database: moved.Database}, "windows", ""},
+		{"same database in another case", saved, serviceSettings{Listen: moved.Listen, Database: `c:\OLD dir\hub.db`}, "windows", ""},
+		{"first install", serviceSettings{}, moved, "windows", ""},
+		{"the service manager replaces the old hub", saved, moved, "linux", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			printOldHub(&out, tc.saved, tc.next, tc.goos)
+			if out.String() != tc.want {
+				t.Fatalf("got %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestServiceReinstallStagesSettingsBeforeRestartAndReportsFailure(t *testing.T) {
+	serviceSandbox(t)
+	dir := t.TempDir()
+	db, token := filepath.Join(dir, "hub.db"), filepath.Join(dir, "owner.token")
+	capture(t, func() {
+		if code := runService([]string{"install", "--listen", "127.0.0.1:9991", "--db", db, "--token-file", token}); code != 0 {
+			t.Fatalf("initial install exit %d", code)
+		}
+	})
+	settingsPath, err := serviceSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var installArgv []string
+	hostService = func(_, _ string, argv []string) service.Manager {
+		installArgv = slices.Clone(argv)
+		return testServiceInstaller{install: func() error {
+			// During restart, service.json keeps the previous settings while the complete
+			// new settings are already staged beside it for atomic publication.
+			current, err := loadServiceSettings()
+			if err != nil || current.RequireHostTokens {
+				t.Errorf("service.json changed before restart completed: %+v (%v)", current, err)
+			}
+			staged, err := filepath.Glob(filepath.Join(filepath.Dir(settingsPath), ".service-*.json"))
+			if err != nil || len(staged) != 1 {
+				t.Errorf("expected one staged settings file before restart, got %v (%v)", staged, err)
+				return nil
+			}
+			raw, err := os.ReadFile(staged[0])
+			if err != nil || !strings.Contains(string(raw), `"require_host_tokens":true`) {
+				t.Errorf("staged settings incomplete before restart: %q (%v)", raw, err)
+			}
+			return nil
+		}}
+	}
+	stdout, stderr := capture(t, func() {
+		if code := runService([]string{"install", "--require-host-tokens"}); code != 0 {
+			t.Fatalf("reinstall exit %d", code)
+		}
+	})
+	if stdout != "installed\n" || stderr != "" {
+		t.Fatalf("reinstall stdout=%q stderr=%q", stdout, stderr)
+	}
+	if !slices.Contains(installArgv, "--require-host-tokens") {
+		t.Fatalf("restart argv omitted --require-host-tokens: %v", installArgv)
+	}
+	saved, err := loadServiceSettings()
+	if err != nil || !saved.RequireHostTokens || saved.Listen != "127.0.0.1:9991" {
+		t.Fatalf("published settings = %+v (%v)", saved, err)
+	}
+
+	// A failed reinstall prints no "installed", reports the error and recovery command,
+	// and preserves the previously published settings.
+	foreignErr := errors.New("another hub is already answering on this address and is not managed by this service; stop that hub and run iris service install again")
+	hostService = func(string, string, []string) service.Manager {
+		return scriptedService{err: foreignErr}
+	}
+	stdout, stderr = capture(t, func() {
+		if code := runService([]string{"install", "--require-host-tokens=false"}); code != 1 {
+			t.Fatalf("failed reinstall exit %d", code)
+		}
+	})
+	if stdout != "" || !strings.Contains(stderr, foreignErr.Error()) || !strings.Contains(stderr, "Retry with iris service install") {
+		t.Fatalf("failed reinstall stdout=%q stderr=%q", stdout, stderr)
+	}
+	saved, err = loadServiceSettings()
+	if err != nil || !saved.RequireHostTokens {
+		t.Fatalf("failed reinstall modified service.json: %+v (%v)", saved, err)
+	}
+}

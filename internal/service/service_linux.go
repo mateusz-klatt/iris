@@ -28,6 +28,10 @@ func Host(home, configHome string, argv []string) Manager {
 }
 
 func (m systemdManager) Install(ctx context.Context) error {
+	unit, err := SystemdUnit(m.argv)
+	if err != nil {
+		return err
+	}
 	if data, err := os.ReadFile(m.unit); err == nil && !bytes.Contains(data, []byte(Marker)) {
 		return errors.New("iris.service exists and is not managed by Iris")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -36,13 +40,17 @@ func (m systemdManager) Install(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(m.unit), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(m.unit, SystemdUnit(m.argv), 0o644); err != nil {
+	if err := os.WriteFile(m.unit, unit, 0o644); err != nil {
 		return err
 	}
 	if _, err := m.run.Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err := m.run.Run(ctx, "systemctl", "--user", "enable", "--now", "iris.service")
+	if _, err := m.run.Run(ctx, "systemctl", "--user", "enable", "iris.service"); err != nil {
+		return err
+	}
+	// restart starts a stopped unit and replaces an active one with the new binary and flags.
+	_, err = m.run.Run(ctx, "systemctl", "--user", "restart", "iris.service")
 	return err
 }
 

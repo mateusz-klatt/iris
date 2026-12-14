@@ -80,10 +80,11 @@ func TestServeRequireHostTokensRefusesLegacyAtStartup(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "active unbound host tokens") {
 		t.Fatalf("expected refusal before serving with an unbound token: %v", err)
 	}
-	for _, file := range []string{ownerPath, filepath.Join(dir, "host-tokens")} {
-		if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("refused startup touched %s: %v", file, err)
-		}
+	if info, err := os.Stat(ownerPath); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("startup did not prepare the owner token before checking the store: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "host-tokens")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused startup published the enforcement marker: %v", err)
 	}
 	reopened, err := store.Open(path, nil)
 	if err != nil {
