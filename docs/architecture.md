@@ -1599,18 +1599,37 @@ iris setup
 
 `iris setup` detects clients and shows one screen: the hub URL, with a non-local hub entered here,
 and the exact files it will write. It asks once, then installs the user service (launchd,
-`systemd --user` or HKCU Run), integrates the clients and runs `iris doctor`. It ends with
+`systemd --user` or HKCU Run), integrates the clients, waits briefly for a restarted local hub to
+answer, and runs `iris doctor`. It ends with
 the steps only a human can do, such as Codex's `/hooks` review, and reports `Iris inactive on
 <client>` for each one left undone, so that a green finish is never false. `iris integrate
 <client>` and `iris integrate --remove` do the parts separately; `iris integrate` also ends with
 the client's step that only a human can do.
+Running `iris service install` (or local `iris setup`) over a running managed service replaces the
+service definition and restarts the hub with the new binary and flags, causing a short
+interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or
+stopping anything; otherwise it writes the unit and runs `daemon-reload`, `enable` and `restart`.
+It also refuses a control character in any argument and a quote or backslash in the path of the
+binary, because systemd can't start such a unit.
+On macOS, `install` refuses a plist without Iris's marker before changing anything; otherwise it
+writes the plist and runs `bootout` and `bootstrap`.
 On Windows the `Iris` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` runs the stable binary with
 `service start`. The first real non-elevated Windows 11 setup measured access denied for
-Task Scheduler's ONLOGON registration: it requires elevation. Installation starts the hub
-immediately. `service start` detaches `iris serve` without a console, logging beside the
+Task Scheduler's ONLOGON registration: it requires elevation. Installation reads and writes the Run
+value first so a registry failure never stops a running hub, stops the managed hub identified by
+the PID and creation time beside the database, refuses with instructions to stop any other hub
+still answering on the listen address (restoring the previous Run value and starting no second
+process), starts the new hub (restoring the previous Run value if spawning fails) and waits for
+readiness. Because Windows identifies the managed hub from the PID file beside the target
+database, changing `--db` to another path or file name cannot stop a hub started for the previous
+database: if the listen address is unchanged, the probe refuses until that hub is stopped; if both
+database and listen address change, the old process keeps running until stopped separately, and
+install prints the command that stops it.
+`service start` detaches `iris serve` without a console, logging beside the
 database; `service stop` checks the pid file's process creation time before termination.
-Start is a no-op if the hub responds, and the database OS lock still guards against two hubs.
+`iris service start` is a no-op if the hub is already running on every OS, and the database OS lock
+still guards against two hubs.
 The Run value starts at logon; it does not supervise or restart a crashed hub.
 `iris service status` exits as `systemctl status` and LSB do, on every OS, so that scripts can rely
 on it: 0 when the hub runs, 3 when it is installed but not running, 4 when it is not installed,

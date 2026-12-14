@@ -35,6 +35,11 @@ type autostartManager struct {
 	legacy  retired
 }
 
+var (
+	errForeignHub = errors.New("another hub is already answering on this address and is not managed by this service; stop that hub and run iris service install again")
+	errNoHub      = errors.New("the new hub did not start, so no hub is running for this service now; iris service start starts it with the previously installed settings")
+)
+
 func (m autostartManager) Start(ctx context.Context) error {
 	if m.process.Responds(ctx) {
 		return nil
@@ -42,12 +47,30 @@ func (m autostartManager) Start(ctx context.Context) error {
 	return m.process.Start(ctx)
 }
 func (m autostartManager) Stop(ctx context.Context) error { return m.process.Stop(ctx) }
+func (m autostartManager) restore(prev string) error {
+	if prev == "" {
+		return m.value.Remove()
+	}
+	return m.value.Write(prev)
+}
 func (m autostartManager) Install(ctx context.Context) error {
+	prev, err := m.value.Read()
+	if err != nil {
+		return err
+	}
+	// Write Run before stopping so a registry failure never leaves the running hub stopped.
 	if err := m.value.Write(m.command); err != nil {
 		return err
 	}
-	if err := m.Start(ctx); err != nil {
-		return err
+	if err := m.Stop(ctx); err != nil {
+		return errors.Join(err, m.restore(prev))
+	}
+	// Anything still answering after Stop is not the hub recorded beside this database.
+	if m.process.Responds(ctx) {
+		return errors.Join(errForeignHub, m.restore(prev))
+	}
+	if err := m.process.Start(ctx); err != nil {
+		return errors.Join(errNoHub, err, m.restore(prev))
 	}
 	// Installation verifies readiness; service start itself returns after spawning.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

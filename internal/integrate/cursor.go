@@ -120,7 +120,7 @@ func (c cursorClient) Canary(l Layout) (Invocation, error) {
 
 func cursorCommand(goos, iris, event string) string {
 	if goos == "windows" {
-		return "& " + psQuote(iris) + " hook --client cursor --event " + event
+		return "& " + PowerShellQuote(iris) + " hook --client cursor --event " + event
 	}
 	return hookShell(iris, Cursor, event)
 }
