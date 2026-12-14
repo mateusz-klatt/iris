@@ -185,10 +185,10 @@ func (m fileMemory) readEndMarkerDeadline(marker string, deadline time.Time) (ge
 	if generation == 0 {
 		return 0, false, err
 	}
+	info, statErr := lstatSessionFile(marker)
 	if deadlineExpired(mono, deadline) {
 		return 0, false, os.ErrDeadlineExceeded
 	}
-	info, statErr := lstatSessionFile(marker)
 	return generation, statErr == nil && info.ModTime().Before(m.clock()().Add(-memoryAge)), nil
 }
 
@@ -317,7 +317,7 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 	}
 	floor := max(ended, generation)
 	if floor != generation {
-		if deadlineExpired(mono, holdDeadline) || writePreparedSessionFile(tmp, strconv.Itoa(floor)) != nil {
+		if writePreparedSessionFile(tmp, strconv.Itoa(floor)) != nil {
 			return marker
 		}
 	}
@@ -522,17 +522,16 @@ func (m fileMemory) acquireOnlyWithCaller(callerDeadline time.Time) lockHoldMode
 	return acquireOnly(budget)
 }
 
-// evidenceWait bounds only waiting for the sessions lock. Once the lock is granted,
-// the hold starts its own 50 ms budget (still capped at callerDeadline).
+// evidenceWait bounds only waiting for the sessions lock. The hub reserve takes precedence,
+// so the wait ends at min(now+evidenceLockWait, callerDeadline-reserve); whenever at least
+// hookLockBudget remains above the reserve, the wait is at least hookLockBudget. Once the
+// lock is granted, the hold starts its own 50 ms budget (still capped at callerDeadline).
 func (m fileMemory) evidenceWait(callerDeadline time.Time, reserve time.Duration) lockHoldMode {
 	now := m.monoClock()()
 	limit := now.Add(evidenceLockWait)
 	if !callerDeadline.IsZero() {
 		if reserved := callerDeadline.Add(-reserve); reserved.Before(limit) {
 			limit = reserved
-		}
-		if floor := lockBudgetDeadlineAt(now, callerDeadline); limit.Before(floor) {
-			limit = floor
 		}
 	}
 	return lockHoldMode{holdDeadline: limit}
@@ -560,10 +559,15 @@ func (m fileMemory) lockDeadline(deadline time.Time) (func(), error) {
 }
 
 func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
+	unlock, _, err := m.lockAcquireWithGrant(mode)
+	return unlock, err
+}
+
+func (m fileMemory) lockAcquireWithGrant(mode lockHoldMode) (func(), time.Time, error) {
 	now := m.monoClock()
 	fullHold := !mode.holdDeadline.IsZero()
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	// A caller that writes protects the directory before it takes the lock: that costs Windows
 	// time in proportion to the files in it, about 80 ms for a thousand sessions' files, because
@@ -571,11 +575,11 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 	// so the lock protects the directory only where it has to make it.
 	if _, err := os.Stat(m.dir); err != nil {
 		if err := m.directory(); err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 	}
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	path := filepath.Join(m.dir, sessionsLock)
 	flags := os.O_RDWR
@@ -587,23 +591,23 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 	f, err := openSessionsLock(path, flags, 0o600)
 	if errors.Is(err, os.ErrNotExist) {
 		if fullHold && deadlineExpired(now, mode.holdDeadline) {
-			return nil, failSessionsLock
+			return nil, time.Time{}, failSessionsLock
 		}
 		// Concurrent creators open the same inode. Never truncate or replace it.
 		f, err = openSessionsLock(path, flags|os.O_CREATE, 0o600)
 	}
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
 		_ = f.Close()
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	// A restrictive Unix umask can create this file without owner read/write access. Restore
 	// those bits through the open descriptor before locking, so later hooks can reopen it.
 	if err := protectSessionsLock(f); err != nil {
 		_ = f.Close()
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	acqDeadline := mode.holdDeadline
 	if !fullHold {
@@ -611,19 +615,30 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 	}
 	if fullHold && deadlineExpired(now, acqDeadline) {
 		_ = f.Close()
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	if !m.takeSessionsLock(f, acqDeadline, mode.tryOnce) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
-	if !mode.tryOnce && deadlineExpired(now, acqDeadline) {
-		_ = f.Close()
-		return nil, failSessionsLock
+	// Register release immediately after the grant so a panic during post-grant
+	// checks or timestamp I/O never leaves the lock held.
+	release := func() { _ = f.Close() }
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
+	// Capture the grant time before .lock timestamp I/O so that I/O counts inside the hold.
+	grantedAt := now()
+	if !mode.tryOnce && !grantedAt.Before(acqDeadline) {
+		return nil, time.Time{}, failSessionsLock
 	}
 	// An Iris from before ADR 017 on the same host prunes any file untouched for 30 days, and a
 	// .lock it removed would leave two hooks locking two files. Keep its time within a day of now.
 	touchSessionsLock(f, m.clock()())
-	return func() { _ = f.Close() }, nil
+	handedOff = true
+	return release, grantedAt, nil
 }
 
 // takeSessionsLock owns f on failure. A successful caller closes it to release the lock.
@@ -739,11 +754,7 @@ func (m fileMemory) toldRevision(client, session string) (int64, error) {
 }
 
 func (m fileMemory) underLock(f func()) error {
-	return m.underLockMode(acquireOnly(hookLockBudget), f)
-}
-
-func (m fileMemory) underLockMode(mode lockHoldMode, f func()) error {
-	unlock, err := m.lockAcquire(mode)
+	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
 	if err != nil {
 		return err
 	}
@@ -780,7 +791,7 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 		return nil
 	}
 	line := t.line()
-	if raw == line+"\n" && m.refreshAttention(path) {
+	if raw == line+"\n" && m.refreshAttention(path, line+"\n") {
 		return nil
 	}
 	if prepErr != nil {

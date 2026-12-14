@@ -1053,22 +1053,30 @@ Changes from the reference schema:
    With succession on, optional publication prepares any needed temporary files before taking the
    final admission lock. Where a missed lock costs a claim (registration evidence checks, final
    admission and MCP evidence checks), the client waits until `min(now + 500 ms, caller deadline -
-   reserve)`—never past the caller's deadline and never below 50 ms where the deadline allows,
-   with a reserve of one third of remaining time capped at 400 ms (zero without a deadline)—and
-   starts a fresh 50 ms hold budget at lock grant, still capped at the caller's deadline. If that
-   hold runs out during the read-only mandatory phase (not when the wait ran out and not after
-   optional publication begins), the client releases the lock and repeats the step at most once
-   when more than the entry reserve remains. Other succession-evidence holds (SessionEnd marker
-   write and cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms
-   deadline from entry across wait and hold; attention, told, wake, `retainGeneration` and all
-   succession-off paths keep the 50 ms acquisition-only budget. On Windows, unchanged attention
-   files that confirm a regular, single-link, non-reparse file owned by the current user with a
-   protected owner-only DACL through one handle are kept in place (refreshing their timestamp
-   every 24 hours) instead of replaced. Lock holds are short (0.7 ms median); measured on Windows
-   under full CPU load across 1,920 edits with 8 and 24 parallel hooks, waiting up to 500 ms and
-   keeping unchanged attention files reduced missed claims from 902 to 74 (0 with 8 hooks) and
-   sped up idle hooks by 23 to 30%. With very many parallel hooks on a full CPU some edits can
-   still go through without a claim, and hooks may take longer there within their deadline.
+   reserve)`—the reserve wins, so a 50 ms wait applies only when at least 50 ms remain above the
+   reserve, with a reserve of one third of remaining time capped at 400 ms (zero without a
+   deadline)—and starts a fresh 50 ms hold budget immediately at lock grant (counting `.lock`
+   timestamp I/O inside the hold), still capped at the caller's deadline, checking the deadline
+   after the final mandatory read as well. All mandatory reads finish before any cleanup, timestamp
+   refresh or optional publication. If that hold runs out with a deadline timeout during the
+   read-only mandatory phase (not on another read error, not when the wait ran out, not once any
+   cleanup, timestamp refresh or publication has begun, and not after damaged evidence is seen),
+   the client releases the lock and repeats the step at most once when more than the entry reserve
+   remains, carrying forward every end floor and generation floor observed in the first hold so the
+   outcome is at least as strict as one clean pass. Other succession-evidence holds (SessionEnd
+   marker write and cleanup, generation writes, opted-in pruning and shim publication) keep one
+   50 ms deadline from entry across wait and hold; attention, told, wake, `retainGeneration` and
+   all succession-off paths keep the 50 ms acquisition-only budget per acquisition (Codex wake
+   consumption can acquire twice on a match, and the background Antigravity wake helper uses 1 s on
+   its own helper directory lock). On Windows, unchanged attention files that confirm a regular,
+   single-link, non-reparse file owned by the current user with a protected owner-only DACL and the
+   exact expected bytes through one handle opened without write or delete sharing are kept in place
+   (refreshing their timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms
+   median); measured on Windows under full CPU load across 1,920 edits with 8 and 24 parallel
+   hooks, waiting up to 500 ms and keeping unchanged attention files reduced missed claims from 902
+   to 74 (0 with 8 hooks) and sped up idle hooks by 23 to 30%. With very many parallel hooks on a
+   full CPU some edits can still go through without a claim, and hooks may take longer there within
+   their deadline.
    Evidence-read or lock-budget timeouts during binding,
    succession publication, or wake inspection surface as transient `unavailable` errors rather
    than `lost` or malformed proof. SessionEnd can leave an in-flight request with an older floor.
@@ -2345,7 +2353,8 @@ On `modernc.org/sqlite`, with real concurrency:
 - In ADR 039, bounded wait, grant-started hold and single read-phase retry budgets apply to
   claim-critical succession-evidence checks, other succession-evidence holds keep one 50 ms
   deadline across wait and hold, and other `.lock` writers and succession-off paths keep v0.1.15's
-  50 ms acquisition-only budget.
+  50 ms acquisition-only budget per acquisition (the background Antigravity wake helper passes 1 s
+  on its own lock).
 - An orphaned heartbeat cannot preserve ownership. A second, unregistered session in one process
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.

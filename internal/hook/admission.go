@@ -473,7 +473,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	reserve := evidenceHubReserve(mono(), callerDeadline)
 	a.state.enterMandatory(a.stage)
 	ok, err, holdExpired := a.finalInspectAndPublishOnce(callerDeadline, reserve, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
-	if holdExpired && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
+	if holdExpired && !a.damaged && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
 		ok, err, holdExpired = a.finalInspectAndPublishOnce(callerDeadline, reserve, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
 	}
 	if holdExpired {
@@ -484,8 +484,8 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 // finalInspectAndPublishOnce acquires the sessions lock, performs the mandatory reads and
 // checks, and runs optional publication. It reports holdExpired only when the 50 ms hold
-// ran out during the read-only mandatory reads, before any check or write ran, so the
-// caller may release the lock and repeat once without publishing twice.
+// ran out with os.ErrDeadlineExceeded during the read-only mandatory reads, before any
+// check or write ran, while keeping every observed floor and damage mark on the attempt.
 func (a *registrationAttempt) finalInspectAndPublishOnce(
 	callerDeadline time.Time,
 	reserve time.Duration,
@@ -496,7 +496,7 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	tmpExec, tmpGen *string,
 ) (ok bool, err error, holdExpired bool) {
 	mode := a.files.evidenceWait(callerDeadline, reserve)
-	unlock, lockErr := a.files.lockAcquire(mode)
+	unlock, grantedAt, lockErr := a.files.lockAcquireWithGrant(mode)
 	if lockErr != nil {
 		a.failMandatoryInspect(lockErr, 0)
 		return false, lockErr, false
@@ -504,7 +504,7 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	defer unlock()
 
 	mono := a.files.monoClock()
-	holdDeadline := a.files.lockBudgetDeadline(callerDeadline)
+	holdDeadline := lockBudgetDeadlineAt(grantedAt, callerDeadline)
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
 	execPath := executionPath(prefix)
@@ -512,10 +512,11 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	ended, expired, endErr := a.files.readEndMarkerDeadline(endedPath, holdDeadline)
 	endedState := sessionproof.FileAbsent
 	switch {
-	case errors.Is(endErr, ErrInvalidGeneration):
-		endedState = sessionproof.FileDamaged
-	case endErr != nil:
+	case errors.Is(endErr, os.ErrDeadlineExceeded):
 		return false, endErr, true
+	case endErr != nil:
+		endedState = sessionproof.FileDamaged
+		a.damaged = true
 	case !expired && ended > 0:
 		endedState = sessionproof.FileValid
 		a.endedFloor = max(a.endedFloor, ended)
@@ -525,12 +526,14 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	gen, genErr := readGenerationDeadline(prefix, mono, holdDeadline)
 	genState := sessionproof.FileAbsent
 	switch {
-	case errors.Is(genErr, ErrInvalidGeneration):
-		genState = sessionproof.FileDamaged
 	case errors.Is(genErr, os.ErrDeadlineExceeded):
 		return false, genErr, true
-	case genErr == nil && gen > 0:
+	case genErr != nil:
+		genState = sessionproof.FileDamaged
+		a.damaged = true
+	case gen > 0:
 		genState = sessionproof.FileValid
+		a.genFloor = max(a.genFloor, gen)
 	}
 
 	rec, recState, recErr := readExactRecordDeadline(execPath, mono, holdDeadline)

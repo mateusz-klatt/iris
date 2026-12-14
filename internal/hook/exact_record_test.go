@@ -671,6 +671,27 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		if !clock.Equal(deadline) || got != forgetMarker {
 			t.Fatalf("forgetEvidence ON did not fail before the floor write: %q", got)
 		}
+		// Failing to rewrite the prepared temp file to raise the floor keeps the existing marker.
+		clock = start
+		var preparedTmp string
+		mForgetTmp := mForget
+		mForgetTmp.restrict = func(p string) error {
+			if p != mForgetTmp.dir {
+				preparedTmp = p
+			}
+			return config.OwnerOnly(p)
+		}
+		restore = afterSessionFileRead(t, forgetMarker, func() {
+			_ = os.Remove(preparedTmp)
+		})
+		got = mForgetTmp.forgetEvidence("claude", "s", 1, deadline, true)
+		restore()
+		if preparedTmp == "" || got != forgetMarker {
+			t.Fatalf("forgetEvidence ON with vanished temp = %q (tmp=%q), want %q", got, preparedTmp, forgetMarker)
+		}
+		if ended, err := ReadGeneration(forgetMarker); err != nil || ended != 3 {
+			t.Fatalf("forgetEvidence ON altered existing .ended on temp write failure: (%d, %v)", ended, err)
+		}
 
 		// ON: pruneWithSuccession(true) expiry inside stale removal loop stops cleanly.
 		clock = start

@@ -28,7 +28,7 @@ func touchSessionsLock(f *os.File, now time.Time) {
 
 // Keep an unchanged attention file only when it is a private regular file with
 // a single link owned by this process; otherwise let updateAttention replace it.
-func (m fileMemory) refreshAttention(path string) bool {
+func (m fileMemory) refreshAttention(path, _ string) bool {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode() != 0o600 {
 		return false

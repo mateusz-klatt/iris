@@ -25,6 +25,7 @@ var (
 	attentionFileInfo        = windows.GetFileInformationByHandle
 	attentionFileType        = windows.GetFileType
 	attentionOwnerOnly       = config.HandleOwnedAndOwnerOnly
+	readAttentionFile        = windows.ReadFile
 	setAttentionFileTime     = windows.SetFileTime
 )
 
@@ -38,17 +39,18 @@ func touchSessionsLock(f *os.File, now time.Time) {
 	_ = windows.SetFileTime(handle, nil, &ts, &ts)
 }
 
-// Keep an unchanged attention file only when one open handle confirms a regular,
-// single-link non-reparse file owned by the current user with an owner-only DACL.
-func (m fileMemory) refreshAttention(path string) bool {
+// Keep an unchanged attention file only when one open handle (excluding write and
+// delete sharing) confirms a regular, single-link non-reparse file owned by the
+// current user with an owner-only DACL and the exact expected content.
+func (m fileMemory) refreshAttention(path, want string) bool {
 	pathp, err := windows.UTF16PtrFromString(extendedWindowsPath(path))
 	if err != nil {
 		return false
 	}
 	h, err := openAttentionFile(
 		pathp,
-		windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.READ_CONTROL,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.GENERIC_READ|windows.FILE_WRITE_ATTRIBUTES,
+		windows.FILE_SHARE_READ,
 		nil,
 		windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
@@ -70,12 +72,32 @@ func (m fileMemory) refreshAttention(path string) bool {
 	if !attentionOwnerOnly(h) {
 		return false
 	}
+	got, err := readAttentionHandle(h, len(want))
+	if err != nil || string(got) != want {
+		return false
+	}
 	now := m.clock()()
 	if !needsTimeRefresh(time.Unix(0, info.LastWriteTime.Nanoseconds()), now) {
 		return true
 	}
 	ts := windows.NsecToFiletime(now.UnixNano())
 	return setAttentionFileTime(h, nil, &ts, &ts) == nil
+}
+
+func readAttentionHandle(h windows.Handle, wantLen int) ([]byte, error) {
+	buf := make([]byte, wantLen+1)
+	total := 0
+	for total < len(buf) {
+		var n uint32
+		if err := readAttentionFile(h, buf[total:], &n, nil); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			break
+		}
+		total += int(n)
+	}
+	return buf[:total], nil
 }
 
 func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool {
