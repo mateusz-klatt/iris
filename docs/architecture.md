@@ -1572,11 +1572,12 @@ and text-free wake frames.
   reports trust state instead.
 - **Prompt injection.** Bodies of up to 16 KiB are data, marked by sender and delimited wherever
   they reach a model. The two MCP surfaces wrap text differently:
-  - **Remote MCP connector.** Every tool result places externally supplied text inside
-    `untrusted_data`, including account display text, repository and agent names, clients, senders,
-    holders, participants, branches, worktrees, paths, subjects, bodies and snippets, and leads
-    with a top-level `notice`. Search hits and thread titles carry their message's sender
-    attribution. Generated addressing IDs and structural fields stay outside the envelope.
+  - **Remote MCP connector.** Each successful tool result leads with a top-level `notice` and
+    places all externally supplied text inside `untrusted_data`, including account display text,
+    repository and agent names, clients, senders, holders, participants, branches, worktrees,
+    paths, subjects, bodies and snippets. Search hits and thread titles carry their message's
+    sender attribution. Generated addressing IDs and structural fields stay outside the envelope.
+    Argument and operation refusals return only error text, without a `notice` or `untrusted_data`.
   - **Local stdio MCP server (`iris mcp`).** `inbox`, `read`, `history` and `thread` put message
     subjects, bodies and person sender labels inside `untrusted_data`, while keeping `sender`,
     copied person labels and `from_repository` as plain fields. `inbox` and `read` lead with the

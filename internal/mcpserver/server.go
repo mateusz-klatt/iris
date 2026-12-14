@@ -213,10 +213,10 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			// on then, and no OFF observation anywhere in the call.
 			ctx = binding.WithSuccessionObservations(ctx)
 			b, primary, err := resolver.ResolveCall(ctx, in.Execution, session, thread)
-			if err != nil {
-				return toolError(err, successionOnAtReply(ctx, resolver)), nil
+			var out any
+			if err == nil {
+				out, err = call(ctx, resolver, b, primary, spec.name, in)
 			}
-			out, err := call(ctx, resolver, b, primary, spec.name, in)
 			if err != nil {
 				notice := ""
 				if spec.name == "claim" && hubclient.IsCode(err, "conflict") {

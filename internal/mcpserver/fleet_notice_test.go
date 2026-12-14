@@ -119,6 +119,12 @@ func assertLeadingFleetNotice(t *testing.T, label string, res wireToolResult, wa
 	if !strings.HasPrefix(structured, wantPrefix) {
 		t.Fatalf("%s structuredContent must lead with FleetNotice:\ngot:  %s\nwant prefix: %s", label, structured, wantPrefix)
 	}
+	return assertMatchingWireContent(t, label, res)
+}
+
+func assertMatchingWireContent(t *testing.T, label string, res wireToolResult) map[string]any {
+	t.Helper()
+	text := res.Content[0].Text
 	var fromText, fromStructured map[string]any
 	if err := json.Unmarshal([]byte(text), &fromText); err != nil {
 		t.Fatalf("%s invalid text JSON: %v", label, err)
@@ -127,7 +133,7 @@ func assertLeadingFleetNotice(t *testing.T, label string, res wireToolResult, wa
 		t.Fatalf("%s invalid structured JSON: %v", label, err)
 	}
 	if !reflect.DeepEqual(fromText, fromStructured) {
-		t.Fatalf("%s text and structuredContent differ:\ntext:       %s\nstructured: %s", label, text, structured)
+		t.Fatalf("%s text and structuredContent differ:\ntext:       %s\nstructured: %s", label, text, res.StructuredContent)
 	}
 	return fromText
 }
@@ -330,6 +336,35 @@ func TestPeersClaimsAndConflictsLeadWithFleetNotice(t *testing.T) {
 	}
 }
 
+func TestClaimBindingConflictLeadsWithFleetNotice(t *testing.T) {
+	// Fallback registration can find two outside-Git contexts for the same host.
+	const message = "more than one record holds this host's sessions outside git; ask the owner to repair it"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/bind":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":{"code":"unbound","message":"no session"}}`)
+		case "/v1/sessions/outside":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": hubclient.Error{Code: "conflict", Message: message}})
+		default:
+			t.Errorf("unexpected request during binding: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	env := map[string]string{"CLAUDE_CODE_SESSION_ID": "s", "IRIS_EPHEMERAL": "1"}
+	call := wireClient(t, &binding.Resolver{
+		Hub: &hubclient.Client{Config: config{srv.URL}}, Client: "claude", Host: "h", CWD: t.TempDir(),
+		Getenv: func(k string) string { return env[k] },
+	})
+	res := call("claim", map[string]any{"kind": "exact", "path": "a.go", "key": "k"})
+	got := assertLeadingFleetNotice(t, "claim binding conflict", res, true)
+	if !reflect.DeepEqual(got["error"], map[string]any{"code": "conflict", "message": message, "details": nil}) {
+		t.Fatalf("binding conflict changed: %#v", got)
+	}
+}
+
 func TestFleetNoticeRedactsConflictCredentialsAndSkipsOtherErrors(t *testing.T) {
 	// Claim conflict with URL credentials in hub error text/details: notice leads, credentials are redacted.
 	credHub := &fakeHub{
@@ -390,10 +425,7 @@ func TestFleetNoticeRedactsConflictCredentialsAndSkipsOtherErrors(t *testing.T) 
 			if !out.IsError {
 				t.Fatalf("%s expected error, got %s", tc.name, out.Content[0].Text)
 			}
-			var decoded map[string]any
-			if err := json.Unmarshal([]byte(out.Content[0].Text), &decoded); err != nil {
-				t.Fatal(err)
-			}
+			decoded := assertMatchingWireContent(t, tc.name, out)
 			if _, hasNotice := decoded["notice"]; hasNotice {
 				t.Fatalf("%s should not include notice: %s", tc.name, out.Content[0].Text)
 			}
