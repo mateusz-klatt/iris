@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -368,4 +369,228 @@ func TestTheCopyNeedsAScratchDirectoryAndAReadableBackup(t *testing.T) {
 	if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "s"), Options{}, &out); err == nil {
 		t.Fatal("an unreadable backup was copied")
 	}
+}
+
+func pinNow(t *testing.T, at time.Time) {
+	t.Helper()
+	real := now
+	calls := 0
+	now = func() time.Time {
+		calls++
+		if calls == 1 {
+			return at
+		}
+		// Any second wall-clock read would jump ahead and flip an open 1 ms deadline.
+		return at.Add(time.Hour)
+	}
+	t.Cleanup(func() { now = real })
+}
+
+func registerSession(t *testing.T, s *store.Store, host, sessionID string, generations int) string {
+	t.Helper()
+	ctx := context.Background()
+	var exID string
+	for g := 1; g <= generations; g++ {
+		res, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: host, SessionID: sessionID, Cwd: "/repo", Worktree: "/repo", Source: "hook"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exID = res["execution_id"].(string)
+		if g < generations {
+			if _, err := s.Call(ctx, "end", store.Request{ExecutionID: exID, Generation: int64(g)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return exID
+}
+
+func executionState(t *testing.T, path, id string) (state string, deadline sql.NullInt64) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.QueryRow("SELECT state,recovery_deadline FROM Execution WHERE id=?", id).Scan(&state, &deadline); err != nil {
+		t.Fatal(err)
+	}
+	return state, deadline
+}
+
+// Active rows whose saved recovery_deadline has already passed expire at startup under store's <=
+// rule. restore-check agrees with startup using one wall-clock instant so open deadlines cannot
+// flip between counting and opening, does not sample expired rows, and reports their count in a
+// plain line when non-zero.
+func TestRecoveryDeadlinesAgreeWithStartup(t *testing.T) {
+	// Pin the check clock a minute behind wall-clock time so an open deadline 1 ms ahead of at
+	// is already past real time.Now() and would fail if store.OpenWithHostTokens used wall time.
+	at := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+	atMS := at.UnixMilli()
+
+	t.Run("an expired row at the exact deadline", func(t *testing.T) {
+		pinNow(t, at)
+		src := filepath.Join(t.TempDir(), "backup.db")
+		s, err := store.Open(src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiredID := registerSession(t, s, "expired-host", "s-expired", 1)
+		alreadyLostID := registerSession(t, s, "lost-host", "s-lost", 1)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS, expiredID))
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET state='lost',recovery_deadline=%d WHERE id='%s'", atMS-60_000, alreadyLostID))
+
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		var out bytes.Buffer
+		if err := Run(context.Background(), src, scratch, Options{RequireHostTokens: true}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		text := out.String()
+		for _, want := range []string{
+			"ok   0 of 0 sessions active at backup time are recovering, none live",
+			"1 session(s) had already missed their recovery window and expired at startup; their agents start a fresh session or follow the restore floor recovery procedure",
+			"no session is recovering, so there is no restored authority to test",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("no %q in\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "FAIL") || strings.Contains(text, "gets no restored authority") {
+			t.Fatal(text)
+		}
+		if state, _ := executionState(t, filepath.Join(scratch, "hub.db"), expiredID); state != "lost" {
+			t.Fatalf("expired row state = %q, want lost", state)
+		}
+	})
+
+	t.Run("an open saved deadline", func(t *testing.T) {
+		pinNow(t, at)
+		src := filepath.Join(t.TempDir(), "backup.db")
+		s, err := store.Open(src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		openID := registerSession(t, s, "open-host", "s-open", 2)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS+1, openID))
+
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		var out bytes.Buffer
+		if err := Run(context.Background(), src, scratch, Options{RequireHostTokens: true}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		text := out.String()
+		for _, want := range []string{
+			"ok   1 of 1 sessions active at backup time are recovering, none live",
+			"ok   a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=2)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("no %q in\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "FAIL") || strings.Contains(text, "missed their recovery window") {
+			t.Fatal(text)
+		}
+		if state, dl := executionState(t, filepath.Join(scratch, "hub.db"), openID); state != "active" || !dl.Valid || dl.Int64 != atMS+1 {
+			t.Fatalf("open row = (%q, %+v), want (active, %d)", state, dl, atMS+1)
+		}
+	})
+
+	t.Run("a mix of expired, open, and no-deadline rows", func(t *testing.T) {
+		pinNow(t, at)
+		src := filepath.Join(t.TempDir(), "backup.db")
+		s, err := store.Open(src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Insert the expired row first with a higher generation so sampling it by mistake is
+		// immediately visible from highest_generation.
+		expiredID := registerSession(t, s, "expired-host", "s-expired", 3)
+		openID := registerSession(t, s, "open-host", "s-open", 2)
+		liveID := registerSession(t, s, "live-host", "s-live", 1)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS-21_287, expiredID))
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS+1, openID))
+
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		var out bytes.Buffer
+		if err := Run(context.Background(), src, scratch, Options{RequireHostTokens: true}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		text := out.String()
+		for _, want := range []string{
+			"ok   2 of 2 sessions active at backup time are recovering, none live",
+			"1 session(s) had already missed their recovery window and expired at startup; their agents start a fresh session or follow the restore floor recovery procedure",
+			"ok   a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=2)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("no %q in\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "FAIL") {
+			t.Fatal(text)
+		}
+		scratchDB := filepath.Join(scratch, "hub.db")
+		if state, _ := executionState(t, scratchDB, expiredID); state != "lost" {
+			t.Fatalf("expired row state = %q, want lost", state)
+		}
+		if state, dl := executionState(t, scratchDB, openID); state != "active" || !dl.Valid || dl.Int64 != atMS+1 {
+			t.Fatalf("open row = (%q, %+v), want (active, %d)", state, dl, atMS+1)
+		}
+		wantLiveDeadline := at.Add(120 * time.Second).UnixMilli()
+		if state, dl := executionState(t, scratchDB, liveID); state != "active" || !dl.Valid || dl.Int64 != wantLiveDeadline {
+			t.Fatalf("no-deadline row = (%q, %+v), want (active, %d)", state, dl, wantLiveDeadline)
+		}
+	})
+
+	t.Run("only expired rows", func(t *testing.T) {
+		pinNow(t, at)
+		src := filepath.Join(t.TempDir(), "backup.db")
+		s, err := store.Open(src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstID := registerSession(t, s, "host-one", "s1", 1)
+		secondID := registerSession(t, s, "host-two", "s2", 1)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS-21_287, firstID))
+		execBackup(t, src, fmt.Sprintf("UPDATE Execution SET recovery_deadline=%d WHERE id='%s'", atMS, secondID))
+		if err := store.MarkRestoredWithHostTokens(context.Background(), src, at); err != nil {
+			t.Fatal(err)
+		}
+
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		var out bytes.Buffer
+		if err := Run(context.Background(), src, scratch, Options{RequireHostTokens: true}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		text := out.String()
+		for _, want := range []string{
+			"ok   0 of 0 sessions active at backup time are recovering, none live",
+			"2 session(s) had already missed their recovery window and expired at startup; their agents start a fresh session or follow the restore floor recovery procedure",
+			"no session is recovering, so there is no restored authority to test",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("no %q in\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "FAIL") || strings.Contains(text, "gets no restored authority") {
+			t.Fatal(text)
+		}
+		scratchDB := filepath.Join(scratch, "hub.db")
+		for _, id := range []string{firstID, secondID} {
+			if state, _ := executionState(t, scratchDB, id); state != "lost" {
+				t.Fatalf("%s state = %q, want lost", id, state)
+			}
+		}
+	})
 }

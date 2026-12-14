@@ -324,6 +324,14 @@ console until all access has been restored and checked.
    That backup carries a restore marker, so the target's first start runs on a
    new stream and agents are told or woken once more for what is pending
    ([ADR 006](adr/006-retention-and-restore.md), amended).
+   For an enforced destination, prepare and check a copy of this second backup
+   too with `iris admin mark-restored --require-host-tokens` and
+   `iris admin restore-check --require-host-tokens`, and enroll host tokens only
+   after the final start. Starting the isolated candidate sets each active
+   session's 120-second recovery deadline and later restarts keep it, so a review
+   that takes longer than the recovery window leaves those sessions expired;
+   their agents then start a fresh session or follow the
+   [restore floor recovery procedure](adr/006-retention-and-restore.md#addendum-of-2026-11-22-the-restore-generation-floor).
    Preserve the new key with that database, start one named-authentication hub,
    repeat readiness/sign-in/revocation checks, and only then reopen public browser
    access. Do not copy the withheld old key back. The recorded local synthetic

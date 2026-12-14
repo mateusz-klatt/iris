@@ -101,9 +101,10 @@ copied host tokens. Start with the destination's current owner credential and en
 tokens.
 See [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore).
 
-The first start that uses up the restore marker begins a new event stream. A hub that has the remote
-connector then also revokes the copied connector grants, so people must approve their assistants
-again.
+On a hub binary with the remote connector, `iris admin mark-restored --require-host-tokens`
+already removes copied connector grants during preparation. The first start that uses up the
+restore marker begins a new event stream and removes any copied connector grants still present,
+even when `--connectors` is off. People must approve their assistants again.
 See the [restore runbook](deploy.md#retention-and-restore-adr-006) and
 [named-console recovery](console-activation.md#restore-a-database-with-browser-access-isolated).
 

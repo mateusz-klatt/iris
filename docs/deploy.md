@@ -280,8 +280,18 @@ restore the compatible pre-deploy backup as described below. Restoring that back
 mail and state written after it was taken, so first back up the current database to a separate
 private place.
 
-Put `$previous` back as the pinned image in `<host-compose>`, and replace the container the
-same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
+Take the commit from `$previous_version` and compare the migration files directly.
+`git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
+
+- **Exit status 0:** the two releases ship identical migrations. If the previous image also meets
+  the live-state and enforcement conditions above, reuse the live database. Writes made since
+  the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
+  v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
+- **Exit status 1:** the migrations differ. Do not start the previous image on this database. Stop
+  the hub and restore the backup as described below.
+
+With exit status 0, put `$previous` back as the pinned image in `<host-compose>`, and replace the
+container the same way. Install the command-line `iris` from that image with step 5, using `$previous` in place of
 `$IMAGE`:
 
 ```sh
@@ -298,16 +308,7 @@ The host keeps pulled images until they are removed. Keep the one running and th
 GHCR keeps the release images, so a removed one can be pulled again by digest and verified as in
 step 1.
 
-Take the commit from `$previous_version` and compare the migration files directly.
-`git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
-
-- **Exit status 0:** the two releases ship identical migrations. If the previous image also meets
-  the live-state and enforcement conditions above, reuse the live database. Writes made since
-  the upgrade remain subject to normal startup recovery and retention. A direct upgrade from
-  v0.1.13 to v0.1.14 is one example of matching migrations. Both stop at schema 28.
-- **Exit status 1:** the migrations differ.
-
-Do not use `git log` over that range for this check: it also lists a migration that was added and
+Do not use `git log` over that range for the migration check: it also lists a migration that was added and
 later reverted within the range, as ADR 037's 029 and 030 were before v0.1.14, although the release
 trees are identical. Iris does not refuse
 an older hub on a newer database, and it is not safe there. After a migration, stop the hub and
@@ -460,6 +461,8 @@ Both ways start the sole container named `iris`, with restart unless-stopped.
 (`true`, `false`, or `unknown`) as build arguments. The context excludes `.git`, so the image
 cannot discover that identity by itself. `iris version` inside the container and authenticated
 hub status report the same identity; unauthenticated status remains only `{"status":"ok"}`.
+A new hub starts without enforcing host-bound tokens. On a hub that several machines share, switch
+enforcement on with the [host-token cutover](host-token-cutover.md).
 The hub creates /data/hub.token once. Retrieve it through an administrator-controlled
 channel and distribute it privately; do not paste it into chat, URLs or shell history.
 Setup cannot fetch or provision this credential. Back up the database with
@@ -537,7 +540,8 @@ It copies the backup into an empty or new scratch directory. It must be able to 
 directory and refuses to overwrite a `hub.db` another process has created there. It opens the
 copy in a throwaway hub on a loopback port with a token of its own. It then checks:
 
-- that every session active at backup time is recovering, none live;
+- that every session active at backup time is recovering, none live. Sessions whose recovery window
+  had already passed are counted on a line of their own and do not fail the check;
 - that the restored hub answers status;
 - that a session presenting a generation the backup never saw receives a typed `409 lost`
   with the expected `highest_generation`;
@@ -597,7 +601,11 @@ still stopped:
    copy of the writes made since the older backup.
 2. Prepare a copy of the reviewed backup as described below, and require `restore-check` to pass on
    it, with the binary of the version that will run and the destination's host-token policy.
-3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files.
+3. Copy the checked file over `iris.db`, removing the old `-wal` and `-shm` files. Their leftovers make
+   the hub fail at start with `database disk image is malformed`. In a container, the file must
+   belong to the service's UID and GID (by default `65532:65532`) with mode `0600`, or the hub cannot
+   open it. The Iris image has no shell: use a helper image as in
+   [step 6 of the host-token cutover](host-token-cutover.md#6-stop-rotate-and-start-with-enforcement).
 
 Never move the backup file itself into place: the first start consumes the restore marker of the
 file it runs on, and the archive should keep a marked copy. If restore-check warned that the backup has no
@@ -636,8 +644,9 @@ from migration 025 on writes the marker by itself. A copy of the live file, a
 volume snapshot, or a backup made by an older binary carries one only if its source did, so it is
 normally unmarked; that includes the pre-deploy backup taken before the first release with that
 migration. On such a database, mail sent after the restore whose event is at or below a cursor a
-client remembers is announced by no hook or monitor and wakes no one until newer attention
-arrives. The counts and the inbox still show it.
+client remembers may be announced by no hook or monitor and wake no one until newer attention
+arrives. A monitor that reconnects while its cursor is still ahead of the restored history gets a
+reset and catches up. The counts and the inbox show the mail in every case.
 
 ### Git remote credentials
 
