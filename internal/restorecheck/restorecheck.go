@@ -64,7 +64,8 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	if err != nil {
 		return err
 	}
-	active, sample, err := activeSessions(db)
+	at := now()
+	active, expired, sample, err := activeSessions(db, at)
 	if err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	if marked {
 		c.line("the restore marker revokes every copied connector grant on the first successful startup")
 	} else {
-		grants, err := snapshotConnectorGrants(ctx, db)
+		grants, err := snapshotConnectorGrants(ctx, db, at)
 		switch {
 		case err != nil:
 			c.check(false, "count the backup's live connector grants: %v", err)
@@ -112,11 +113,11 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	if enforced {
 		// Copied credentials would stop an enforced start; the rehearsal is about recovery, so
 		// scratch revokes them and keeps the snapshot's restore-marker state.
-		if err := store.PrepareRehearsalCopy(ctx, db, time.Now()); err != nil {
+		if err := store.PrepareRehearsalCopy(ctx, db, at); err != nil {
 			return fmt.Errorf("prepare the copy for an enforced hub: %w", err)
 		}
 	}
-	s, err := store.OpenWithHostTokens(db, nil, "", enforced)
+	s, err := store.OpenWithHostTokens(db, fixedClock{at: at, start: time.Now()}, "", enforced)
 	if err != nil {
 		return fmt.Errorf("open the copy: %w", err)
 	}
@@ -124,6 +125,9 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 
 	recovering, _ := scalar(db, "SELECT COUNT(*) FROM Execution WHERE state='active' AND recovery_deadline IS NOT NULL") // the copy just opened
 	c.check(recovering == active, "%d of %d sessions active at backup time are recovering, none live", recovering, active)
+	if expired > 0 {
+		c.line("%d session(s) had already missed their recovery window and expired at startup; their agents start a fresh session or follow the restore floor recovery procedure", expired)
+	}
 
 	owner := randomToken()
 	listener, err := net.Listen("tcp", listen)
@@ -191,6 +195,8 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 		c.check(lostWithHighest(ctx, base, bearer, reg, sample.highest), "a session presenting a generation the backup does not have gets no restored authority (409 lost, highest_generation=%d)", sample.highest)
 	case active > 0:
 		c.line("no session active at backup time has a host ID that can be enrolled for a host-bound credential (ADR 040), so restored authority is not tested")
+	case expired > 0:
+		c.line("no session is recovering, so there is no restored authority to test")
 	default:
 		c.line("no session was active at backup time, so there is no restored authority to test")
 	}
@@ -294,25 +300,44 @@ type session struct {
 	highest                         int
 }
 
-// activeSessions counts the Executions active at backup time and returns the first whose host
-// ID can be enrolled for a host-bound credential, the only kind an enforced hub lets act for it.
-func activeSessions(path string) (int, *session, error) {
-	n, err := scalar(path, "SELECT COUNT(*) FROM Execution WHERE state='active'")
-	if err != nil {
-		return 0, nil, fmt.Errorf("read the copy: %w", err)
-	}
+// now returns the wall-clock instant a restore check evaluates against. Tests replace it to
+// exercise recovery-deadline boundaries without sleeping or depending on wall-clock speed.
+var now = time.Now
+
+// fixedClock pins the store's wall clock to the instant restorecheck inspected the copy, so an
+// open recovery_deadline cannot expire between counting active sessions and opening the store.
+// Tick stays monotonic for the throwaway hub's own leases.
+type fixedClock struct {
+	at, start time.Time
+}
+
+func (c fixedClock) Now() time.Time { return c.at }
+func (c fixedClock) Tick() int64    { return time.Since(c.start).Milliseconds() }
+
+// activeSessions counts the Executions startup will leave recovering at the given instant, counts any active
+// rows whose saved recovery_deadline has already passed under store's <= rule, and returns the
+// first recovering session whose host ID can be enrolled for a host-bound credential.
+func activeSessions(path string, at time.Time) (active, expired int, sample *session, err error) {
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
+	nowMS := at.UnixMilli()
+	err = db.QueryRow(`SELECT
+ COALESCE(SUM(CASE WHEN recovery_deadline IS NULL OR recovery_deadline>? THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN recovery_deadline IS NOT NULL AND recovery_deadline<=? THEN 1 ELSE 0 END),0)
+ FROM Execution WHERE state='active'`, nowMS, nowMS).Scan(&active, &expired)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("read the copy: %w", err)
+	}
 	for offset := 0; ; offset++ {
 		var s session
 		err = db.QueryRow(`SELECT e.host_id,e.client,e.session_id,e.worktree,
 		(SELECT MAX(h.generation) FROM Execution h WHERE h.host_id=e.host_id AND h.client=e.client AND h.session_id=e.session_id)
-		FROM Execution e WHERE e.state='active' ORDER BY e.rowid LIMIT 1 OFFSET ?`, offset).Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest)
+		FROM Execution e WHERE e.state='active' AND (e.recovery_deadline IS NULL OR e.recovery_deadline>?) ORDER BY e.rowid LIMIT 1 OFFSET ?`, nowMS, offset).Scan(&s.host, &s.client, &s.session, &s.worktree, &s.highest)
 		if errors.Is(err, sql.ErrNoRows) {
-			return n, nil, nil
+			return active, expired, nil, nil
 		}
 		if err != nil || store.ValidHostID(s.host) {
-			return n, &s, err
+			return active, expired, &s, err
 		}
 	}
 }
@@ -351,10 +376,10 @@ func snapshotPolicy(path string) (policy, error) {
 	return p, err
 }
 
-func snapshotConnectorGrants(ctx context.Context, path string) (int, error) {
+func snapshotConnectorGrants(ctx context.Context, path string, at time.Time) (int, error) {
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the query reports open errors
 	defer func() { _ = db.Close() }()
-	return store.CountCopiedConnectorGrants(ctx, db, time.Now())
+	return store.CountCopiedConnectorGrants(ctx, db, at)
 }
 
 // digest is the backup's content, to show the check left it as it was. An unreadable file
