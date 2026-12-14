@@ -1764,30 +1764,35 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				// Expiry is one-shot: only the first monotonic read after the named step sees the
-				// deadline. If the guard there did not return, later reads would see time
-				// before the deadline, inspection would finish, and the test would fail.
+				// Keep the fake clock monotonic so hitting deadline leaves zero remaining time
+				// (no second try) and verify that each guard stops before the next file step.
 				m := s.memory
-				// The named step fires once per inspection. If the guard after it stopped
-				// returning, a later pass through the same step cannot supply the error.
-				expireNext, fired := false, false
-				expire := func() {
-					if !fired {
-						fired, expireNext = true, true
-					}
-				}
+				expired := false
+				expire := func() { expired = true }
 				m.mono = func() time.Time {
-					if expireNext {
-						expireNext = false
+					if expired {
 						return deadline
 					}
 					return start
 				}
-				origLstat, origRemove := lstatSessionFile, removeSessionFile
+				origLstat, origRemove, origOpen, origExactStat := lstatSessionFile, removeSessionFile, generationFileOpen, exactRecordStat
 				t.Cleanup(func() {
 					clock = start
-					lstatSessionFile, removeSessionFile = origLstat, origRemove
+					lstatSessionFile, removeSessionFile, generationFileOpen, exactRecordStat = origLstat, origRemove, origOpen, origExactStat
 				})
+				var openedAfterExpiry, removedAfterExpiry, exactStatAfterExpiry bool
+				generationFileOpen = func(path string) (*os.File, error) {
+					if expired {
+						openedAfterExpiry = true
+					}
+					return origOpen(path)
+				}
+				exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+					if expired {
+						exactStatAfterExpiry = true
+					}
+					return origExactStat(path)
+				}
 				switch tc.name {
 				case "initial marker":
 					// The wall clock timestamps the acquired lock before the first read.
@@ -1803,6 +1808,12 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 						}
 						return info, err
 					}
+					removeSessionFile = func(path string) error {
+						if expired {
+							removedAfterExpiry = true
+						}
+						return origRemove(path)
+					}
 				case "post-cleanup reread":
 					// Report every removal as done without touching the file, so that a
 					// scanner holding one cannot end the cleanup before the marker.
@@ -1817,6 +1828,9 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 				}
 				if _, err := m.inspectEvidenceDeadline("claude", "deadline-steps", deadline, true, tc.cleanExpired); !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatalf("inspect expiry = %v, want ErrDeadlineExceeded", err)
+				}
+				if !expired || openedAfterExpiry || removedAfterExpiry || exactStatAfterExpiry {
+					t.Fatalf("guard did not stop at %s: expired=%t opened=%t removed=%t exactStat=%t", tc.name, expired, openedAfterExpiry, removedAfterExpiry, exactStatAfterExpiry)
 				}
 			})
 		}

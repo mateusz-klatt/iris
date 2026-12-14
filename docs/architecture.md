@@ -1044,8 +1044,25 @@ Changes from the reference schema:
    `os.Rename`. Registration inspects local evidence under the sessions lock and releases it
    before dispatch. With succession off, fresh SessionStart and PreToolUse also take the lock.
    With succession on, optional publication prepares any needed temporary files before taking the
-   final admission lock; mandatory reads and optional renames share a deadline within each
-   succession-evidence lock hold, and evidence-read or lock-budget timeouts during binding,
+   final admission lock. Where a missed lock costs a claim (registration evidence checks, final
+   admission and MCP evidence checks), the client waits until `min(now + 500 ms, caller deadline -
+   reserve)`—never past the caller's deadline and never below 50 ms where the deadline allows,
+   with a reserve of one third of remaining time capped at 400 ms (zero without a deadline)—and
+   starts a fresh 50 ms hold budget at lock grant, still capped at the caller's deadline. If that
+   hold runs out during the read-only mandatory phase (not when the wait ran out and not after
+   optional publication begins), the client releases the lock and repeats the step at most once
+   when more than the entry reserve remains. Other succession-evidence holds (SessionEnd marker
+   write and cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms
+   deadline from entry across wait and hold; attention, told, wake, `retainGeneration` and all
+   succession-off paths keep the 50 ms acquisition-only budget. On Windows, unchanged attention
+   files that confirm a regular, single-link, non-reparse file owned by the current user with a
+   protected owner-only DACL through one handle are kept in place (refreshing their timestamp
+   every 24 hours) instead of replaced. Lock holds are short (0.7 ms median); measured on Windows
+   under full CPU load across 1,920 edits with 8 and 24 parallel hooks, waiting up to 500 ms and
+   keeping unchanged attention files reduced missed claims from 902 to 74 (0 with 8 hooks) and
+   sped up idle hooks by 23 to 30%. With very many parallel hooks on a full CPU some edits can
+   still go through without a claim, and hooks may take longer there within their deadline.
+   Evidence-read or lock-budget timeouts during binding,
    succession publication, or wake inspection surface as transient `unavailable` errors rather
    than `lost` or malformed proof. SessionEnd can leave an in-flight request with an older floor.
    A readable marker vetoes hook proof and delayed generation writes at or below its value. A refusal can
@@ -2299,8 +2316,10 @@ On `modernc.org/sqlite`, with real concurrency:
   (`WorktreeIdentity`, `Repository.auto_claim_scope`, or `user_version` 29/30 without
   `prior_execution_id`) through a read-only VFS before opening writable handles, switching to WAL, or
   running any startup writes, leaving main, `-wal`, and `-shm` bytes unchanged on refusal.
-- In ADR 039 M2, the single deadline covers succession-evidence holds only; other `.lock` writers
-  keep v0.1.15's acquisition-only budget.
+- In ADR 039, bounded wait, grant-started hold and single read-phase retry budgets apply to
+  claim-critical succession-evidence checks, other succession-evidence holds keep one 50 ms
+  deadline across wait and hold, and other `.lock` writers and succession-off paths keep v0.1.15's
+  50 ms acquisition-only budget.
 - An orphaned heartbeat cannot preserve ownership. A second, unregistered session in one process
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.

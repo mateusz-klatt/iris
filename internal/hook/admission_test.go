@@ -1225,7 +1225,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		}
 		generationFileOpen = func(path string) (*os.File, error) {
 			if path == prefix {
-				clock.Store(now.Add(time.Hour).UnixNano())
+				// Advance past each attempt's 50 ms hold so both tries time out.
+				clock.Add(int64(time.Hour))
 			}
 			return OpenGenerationFile(path)
 		}
@@ -1579,7 +1580,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		hubFailed := false
 		generationFileOpen = func(path string) (*os.File, error) {
 			if hubFailed && path == proof {
-				clock.Store(now.Add(time.Hour).UnixNano())
+				// Advance past each attempt's 50 ms hold so both tries time out.
+				clock.Add(int64(time.Hour))
 			}
 			return origOpen(path)
 		}
@@ -1847,8 +1849,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 					generationFileOpen = func(path string) (*os.File, error) {
 						if strings.HasSuffix(path, ".ended") {
 							endedOpens++
-							if endedOpens == 2 {
-								clock.Store(now.Add(time.Hour).UnixNano())
+							if endedOpens >= 2 {
+								clock.Add(int64(time.Hour))
 							}
 						}
 						return OpenGenerationFile(path)
@@ -1857,8 +1859,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 					generationFileOpen = func(path string) (*os.File, error) {
 						if path == prefix {
 							genOpens++
-							if genOpens == 2 {
-								clock.Store(now.Add(time.Hour).UnixNano())
+							if genOpens >= 2 {
+								clock.Add(int64(time.Hour))
 							}
 						}
 						return OpenGenerationFile(path)
@@ -1866,8 +1868,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 				case "exec":
 					exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
 						exactOpens++
-						if exactOpens == 2 {
-							clock.Store(now.Add(time.Hour).UnixNano())
+						if exactOpens >= 2 {
+							clock.Add(int64(time.Hour))
 						}
 						return origExactOpen(path, expected)
 					}

@@ -304,3 +304,132 @@ func TestTokenRefusesAnExistingFileMovedBeforeProtection(t *testing.T) {
 		t.Fatalf("refusal recreated the moved token: %v", err)
 	}
 }
+
+func TestHandleOwnedAndOwnerOnly(t *testing.T) {
+	sid := currentUserSID(t)
+	file := tokenFile(t)
+	if err := OwnerOnly(file); err != nil {
+		t.Fatal(err)
+	}
+	openForCheck := func(t *testing.T, p string) windows.Handle {
+		t.Helper()
+		pathp, err := windows.UTF16PtrFromString(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := windows.CreateFile(
+			pathp,
+			windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.READ_CONTROL,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil,
+			windows.OPEN_EXISTING,
+			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+			0,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = windows.CloseHandle(h) })
+		return h
+	}
+
+	h := openForCheck(t, file)
+	if !HandleOwnedAndOwnerOnly(h) {
+		t.Fatal("protected owner-only file handle was rejected")
+	}
+
+	t.Run("real file with extra grant is rejected", func(t *testing.T) {
+		exposed := tokenFile(t)
+		sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + sid + ")(A;;FR;;;WD)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(exposed, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+			t.Fatal(err)
+		}
+		if HandleOwnedAndOwnerOnly(openForCheck(t, exposed)) {
+			t.Fatal("file granting Everyone read access was accepted")
+		}
+	})
+
+	const wantInfo = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
+	fileDACL := "D:P(A;;FA;;;" + sid + ")"
+	for _, tc := range []struct {
+		name    string
+		sddl    string
+		want    bool
+		readErr error
+		aceErr  bool
+	}{
+		{name: "matching owner and file DACL", sddl: "O:" + sid + fileDACL, want: true},
+		{name: "wrong owner", sddl: "O:WD" + fileDACL},
+		{name: "missing owner", sddl: fileDACL},
+		{name: "unprotected DACL", sddl: "O:" + sid + "D:(A;;FA;;;" + sid + ")"},
+		{name: "directory flags on file", sddl: "O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")"},
+		{name: "inherited ACE", sddl: "O:" + sid + "D:P(A;ID;FA;;;" + sid + ")"},
+		{name: "null DACL", sddl: "O:" + sid + "D:PNO_ACCESS_CONTROL"},
+		{name: "empty DACL", sddl: "O:" + sid + "D:P"},
+		{name: "extra grant", sddl: "O:" + sid + fileDACL + "(A;;FR;;;WD)"},
+		{name: "deny ACE", sddl: "O:" + sid + "D:P(D;;FA;;;" + sid + ")"},
+		{name: "wrong mask", sddl: "O:" + sid + "D:P(A;;FR;;;" + sid + ")"},
+		{name: "wrong ACE SID", sddl: "O:" + sid + "D:P(A;;FA;;;WD)"},
+		{name: "nil security descriptor"},
+		{name: "security read error", readErr: windows.ERROR_ACCESS_DENIED},
+		{name: "ACE read error", sddl: "O:" + sid + fileDACL, aceErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sd *windows.SECURITY_DESCRIPTOR
+			if tc.sddl != "" {
+				var err error
+				sd, err = windows.SecurityDescriptorFromString(tc.sddl)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			origGet, origACE := handleSecurity, ownerACE
+			t.Cleanup(func() { handleSecurity, ownerACE = origGet, origACE })
+			reads := 0
+			handleSecurity = func(gotHandle windows.Handle, typ windows.SE_OBJECT_TYPE, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+				reads++
+				if gotHandle != h || typ != windows.SE_FILE_OBJECT || info != wantInfo {
+					t.Fatalf("handleSecurity(%v, %v, %v), want (%v, %v, %v)", gotHandle, typ, info, h, windows.SE_FILE_OBJECT, wantInfo)
+				}
+				return sd, tc.readErr
+			}
+			if tc.aceErr {
+				ownerACE = func(*windows.ACL, uint32, **windows.ACCESS_ALLOWED_ACE) error { return windows.ERROR_INVALID_ACL }
+			}
+			if got := HandleOwnedAndOwnerOnly(h); got != tc.want || reads != 1 {
+				t.Fatalf("HandleOwnedAndOwnerOnly = %t (reads=%d), want %t (reads=1)", got, reads, tc.want)
+			}
+		})
+	}
+
+	t.Run("token owner failure rejects handle", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			fn   func() (*windows.Tokenuser, error)
+		}{
+			{"error", func() (*windows.Tokenuser, error) { return nil, errors.New("no token") }},
+			{"nil user", func() (*windows.Tokenuser, error) { return nil, nil }},
+			{"empty sid", func() (*windows.Tokenuser, error) { return &windows.Tokenuser{}, nil }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				origOwner, origGet := tokenOwner, handleSecurity
+				t.Cleanup(func() { tokenOwner, handleSecurity = origOwner, origGet })
+				tokenOwner = tc.fn
+				handleSecurity = func(windows.Handle, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+					t.Fatal("handleSecurity ran without a valid token owner")
+					return nil, nil
+				}
+				if HandleOwnedAndOwnerOnly(h) {
+					t.Fatal("handle accepted without token owner")
+				}
+			})
+		}
+	})
+}

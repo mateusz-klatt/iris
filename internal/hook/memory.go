@@ -72,12 +72,16 @@ func (m fileMemory) monoClock() func() time.Time {
 	return time.Now
 }
 
-func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
-	limit := m.monoClock()().Add(hookLockBudget)
+func lockBudgetDeadlineAt(now, callerDeadline time.Time) time.Time {
+	limit := now.Add(hookLockBudget)
 	if !callerDeadline.IsZero() && callerDeadline.Before(limit) {
 		return callerDeadline
 	}
 	return limit
+}
+
+func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
+	return lockBudgetDeadlineAt(m.monoClock()(), callerDeadline)
 }
 
 func (m fileMemory) name(client, session string) string {
@@ -465,14 +469,38 @@ const hookLockBudget = 50 * time.Millisecond
 // lockRetry is the pause between two tries for the lock.
 const lockRetry = 2 * time.Millisecond
 
-// lockHoldMode separates v0.1.15's acquisition-only budget from ADR 039's full-hold monotonic
-// deadline:
+const (
+	// evidenceLockWait bounds how long registration checks, final admission, and MCP
+	// evidence checks wait for the sessions lock when session_succession is enabled.
+	evidenceLockWait = 500 * time.Millisecond
+	// maxEvidenceHubReserve caps the time left after the lock wait for the caller's hub call.
+	maxEvidenceHubReserve = 400 * time.Millisecond
+)
+
+// evidenceHubReserve leaves time after the sessions lock for the caller's hub work:
+// one third of the caller's remaining time at entry, at most 400 ms. A caller without
+// a deadline has no reserve.
+func evidenceHubReserve(now, callerDeadline time.Time) time.Duration {
+	if callerDeadline.IsZero() {
+		return 0
+	}
+	rem := callerDeadline.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	return min(rem/3, maxEvidenceHubReserve)
+}
+
+func canRetryEvidenceHold(now, callerDeadline time.Time, reserve time.Duration) bool {
+	return callerDeadline.IsZero() || callerDeadline.Sub(now) > reserve
+}
+
+// lockHoldMode separates the acquisition-only budget from bounded succession-evidence holds:
 //   - acquireOnly (zero holdDeadline): attention/told writers, wake writers, prune, retainGeneration,
 //     and all OFF-mode evidence operations bound only lock acquisition (starting at tryLockFile)
 //     and hold no post-lock deadline.
-//   - fullHold (non-zero holdDeadline): only M2 succession-evidence operations under ON share one
-//     monotonic min(caller, now+50ms) deadline across acquisition, reads, replacements (including
-//     Windows CreateFile/SetFileInformationByHandle/MoveFileEx step checks), and cleanup.
+//   - fullHold (non-zero holdDeadline): succession-evidence holds under ON bound acquisition to
+//     holdDeadline; evidenceWait uses a longer wait limit and starts a fresh 50 ms hold at grant.
 type lockHoldMode struct {
 	acquireBudget time.Duration
 	tryOnce       bool
@@ -492,6 +520,22 @@ func (m fileMemory) acquireOnlyWithCaller(callerDeadline time.Time) lockHoldMode
 		}
 	}
 	return acquireOnly(budget)
+}
+
+// evidenceWait bounds only waiting for the sessions lock. Once the lock is granted,
+// the hold starts its own 50 ms budget (still capped at callerDeadline).
+func (m fileMemory) evidenceWait(callerDeadline time.Time, reserve time.Duration) lockHoldMode {
+	now := m.monoClock()()
+	limit := now.Add(evidenceLockWait)
+	if !callerDeadline.IsZero() {
+		if reserved := callerDeadline.Add(-reserve); reserved.Before(limit) {
+			limit = reserved
+		}
+		if floor := lockBudgetDeadlineAt(now, callerDeadline); limit.Before(floor) {
+			limit = floor
+		}
+	}
+	return lockHoldMode{holdDeadline: limit}
 }
 
 func (m fileMemory) fullHold(callerDeadline time.Time) lockHoldMode {
@@ -736,13 +780,13 @@ func (m fileMemory) updateAttention(client, session string, f func(*toldState) b
 		return nil
 	}
 	line := t.line()
-	if raw != line+"\n" || !m.refreshAttention(path) {
-		if prepErr != nil {
-			return prepErr
-		}
-		return m.replacePrepared(&tmp, path, line)
+	if raw == line+"\n" && m.refreshAttention(path) {
+		return nil
 	}
-	return nil
+	if prepErr != nil {
+		return prepErr
+	}
+	return m.replacePrepared(&tmp, path, line)
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -20,6 +21,11 @@ var (
 	submitSessionsLock       = windows.LockFileEx
 	waitForSessionsLockEvent = windows.WaitForSingleObject
 	sessionsLockFileTime     = windows.GetFileTime
+	openAttentionFile        = windows.CreateFile
+	attentionFileInfo        = windows.GetFileInformationByHandle
+	attentionFileType        = windows.GetFileType
+	attentionOwnerOnly       = config.HandleOwnedAndOwnerOnly
+	setAttentionFileTime     = windows.SetFileTime
 )
 
 func touchSessionsLock(f *os.File, now time.Time) {
@@ -32,9 +38,45 @@ func touchSessionsLock(f *os.File, now time.Time) {
 	_ = windows.SetFileTime(handle, nil, &ts, &ts)
 }
 
-// Windows mode bits cannot prove the owner DACL, so keep publishing the
-// protected temporary file without calling Lstat.
-func (fileMemory) refreshAttention(string) bool { return false }
+// Keep an unchanged attention file only when one open handle confirms a regular,
+// single-link non-reparse file owned by the current user with an owner-only DACL.
+func (m fileMemory) refreshAttention(path string) bool {
+	pathp, err := windows.UTF16PtrFromString(extendedWindowsPath(path))
+	if err != nil {
+		return false
+	}
+	h, err := openAttentionFile(
+		pathp,
+		windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ByHandleFileInformation
+	if attentionFileInfo(h, &info) != nil {
+		return false
+	}
+	const nonRegular = windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT | windows.FILE_ATTRIBUTE_DEVICE
+	ft, ftErr := attentionFileType(h)
+	if ftErr != nil || ft != windows.FILE_TYPE_DISK || info.FileAttributes&nonRegular != 0 || info.NumberOfLinks != 1 {
+		return false
+	}
+	if !attentionOwnerOnly(h) {
+		return false
+	}
+	now := m.clock()()
+	if !needsTimeRefresh(time.Unix(0, info.LastWriteTime.Nanoseconds()), now) {
+		return true
+	}
+	ts := windows.NsecToFiletime(now.UnixNano())
+	return setAttentionFileTime(h, nil, &ts, &ts) == nil
+}
 
 func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool {
 	event, err := newSessionsLockEvent()

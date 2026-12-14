@@ -197,15 +197,31 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	if client == "" || session == "" {
 		return sessionproof.Snapshot{}, nil
 	}
+	if !successionEnabled {
+		snap, err, _ := m.inspectEvidenceOnce(client, session, callerDeadline, 0, false, cleanExpired, touchValid)
+		return snap, err
+	}
+	mono := m.monoClock()
+	reserve := evidenceHubReserve(mono(), callerDeadline)
+	snap, err, held := m.inspectEvidenceOnce(client, session, callerDeadline, reserve, true, cleanExpired, touchValid)
+	if held && errors.Is(err, os.ErrDeadlineExceeded) && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
+		snap, err, _ = m.inspectEvidenceOnce(client, session, callerDeadline, reserve, true, cleanExpired, touchValid)
+	}
+	return snap, err
+}
+
+func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline time.Time, reserve time.Duration, successionEnabled, cleanExpired, touchValid bool) (_ sessionproof.Snapshot, _ error, held bool) {
 	prefix := m.name(client, session)
 	snap := sessionproof.Snapshot{BasePath: prefix}
-	// ADR 039 fullHold covers succession-evidence inspection only when session_succession is ON;
-	// when OFF, keep v0.1.15's acquisition-only budget (no hold deadline) and never open .execution.
-	mode := m.lockModeForSuccession(callerDeadline, successionEnabled)
-	holdDeadline := mode.holdDeadline
+	// When session_succession is OFF, keep the 50 ms acquisition-only budget
+	// (no hold deadline) and never open .execution.
+	mode := m.acquireOnlyWithCaller(callerDeadline)
 	mono := m.monoClock()
-	if !holdDeadline.IsZero() && deadlineExpired(mono, holdDeadline) {
-		return snap, os.ErrDeadlineExceeded
+	if successionEnabled {
+		mode = m.evidenceWait(callerDeadline, reserve)
+		if deadlineExpired(mono, mode.holdDeadline) {
+			return snap, os.ErrDeadlineExceeded, false
+		}
 	}
 	if _, err := lstatSessionFile(m.dir); sessionPathAbsent(m.dir, err) {
 		snap.GenerationState = sessionproof.FileAbsent
@@ -215,10 +231,16 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 		} else {
 			snap.RecordState = sessionproof.FileSkipped
 		}
-		return snap, nil
+		return snap, nil, false
 	}
 	var inspectErr error
 	if err := m.underLockMode(mode, func() {
+		held = true
+		var holdDeadline time.Time
+		if successionEnabled {
+			// Start the 50 ms hold budget once the lock is granted, capped at callerDeadline.
+			holdDeadline = m.lockBudgetDeadline(callerDeadline)
+		}
 		ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
 		if errors.Is(markerErr, os.ErrDeadlineExceeded) {
 			inspectErr = markerErr
@@ -275,9 +297,9 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 		snap.Record = rec
 		snap.RecordState = recState
 	}); err != nil {
-		return snap, err
+		return snap, err, false
 	}
-	return snap, inspectErr
+	return snap, inspectErr, held
 }
 
 // isExecutionFile reports whether path ends in the exact-record suffix.

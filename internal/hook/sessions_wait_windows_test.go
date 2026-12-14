@@ -314,29 +314,354 @@ func TestWindowsTouchSessionsLockThrottlesFromOpenHandle(t *testing.T) {
 	})
 }
 
-func TestWindowsRefreshAttentionAlwaysReplaces(t *testing.T) {
-	m := newFileMemory(t)
-	now := time.Unix(1_750_000_000, 0)
-	m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
-	if err := m.updateAttention("claude", "s", func(s *toldState) bool {
-		s.Rev = 3
-		return true
-	}); err != nil {
+func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
 		t.Fatal(err)
 	}
-	path := m.counts("claude", "s")
-	if m.refreshAttention(path) {
-		t.Fatal("Windows refreshAttention returned true without DACL verification")
-	}
-	prepFailure := errors.New("temp prep failed")
-	brokenPrep := m
-	brokenPrep.restrict = func(p string) error {
-		if p != m.dir {
-			return prepFailure
+	sid := user.User.Sid.String()
+
+	newAttentionFile := func(t *testing.T, session string, now time.Time) (fileMemory, string) {
+		t.Helper()
+		m := newFileMemory(t)
+		m.now = func() time.Time { return now }
+		m.mono = func() time.Time { return now }
+		if err := m.updateAttention("claude", session, func(s *toldState) bool {
+			s.Rev = 3
+			return true
+		}); err != nil {
+			t.Fatal(err)
 		}
-		return config.OwnerOnly(p)
+		path := m.counts("claude", session)
+		if err := os.Chtimes(path, now, now); err != nil {
+			t.Fatal(err)
+		}
+		return m, path
 	}
-	if err := brokenPrep.updateAttention("claude", "s", func(*toldState) bool { return true }); !errors.Is(err, prepFailure) {
-		t.Fatalf("Windows unchanged updateAttention = %v, want %v", err, prepFailure)
-	}
+
+	t.Run("keeps unchanged owner-only file through one handle and throttles time refresh", func(t *testing.T) {
+		now := time.Unix(1_750_000_000, 0)
+		m, path := newAttentionFile(t, "keep", now)
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Spy on every handle operation to confirm checks and time refresh share one handle.
+		origOpen, origInfo, origType, origOwner, origSetTime := openAttentionFile, attentionFileInfo, attentionFileType, attentionOwnerOnly, setAttentionFileTime
+		t.Cleanup(func() {
+			openAttentionFile, attentionFileInfo, attentionFileType, attentionOwnerOnly, setAttentionFileTime = origOpen, origInfo, origType, origOwner, origSetTime
+		})
+		var opened, infoH, typeH, ownerH, setTimeH windows.Handle
+		var openCount, setTimeCount int
+		openAttentionFile = func(name *uint16, access, mode uint32, sa *windows.SecurityAttributes, createmode, attrs uint32, templatefile windows.Handle) (windows.Handle, error) {
+			openCount++
+			h, err := origOpen(name, access, mode, sa, createmode, attrs, templatefile)
+			opened = h
+			return h, err
+		}
+		attentionFileInfo = func(h windows.Handle, data *windows.ByHandleFileInformation) error {
+			infoH = h
+			return origInfo(h, data)
+		}
+		attentionFileType = func(h windows.Handle) (uint32, error) {
+			typeH = h
+			return origType(h)
+		}
+		attentionOwnerOnly = func(h windows.Handle) bool {
+			ownerH = h
+			return origOwner(h)
+		}
+		setAttentionFileTime = func(h windows.Handle, ctime, atime, wtime *windows.Filetime) error {
+			setTimeCount++
+			setTimeH = h
+			return origSetTime(h, ctime, atime, wtime)
+		}
+
+		// Within 24 h past or future, updateAttention keeps the file without replacing or calling SetFileTime.
+		for _, ts := range []time.Time{now.Add(-time.Hour), now.Add(time.Hour)} {
+			if err := os.Chtimes(path, ts, ts); err != nil {
+				t.Fatal(err)
+			}
+			openCount, setTimeCount = 0, 0
+			opened, infoH, typeH, ownerH, setTimeH = 0, 0, 0, 0, 0
+			if err := m.updateAttention("claude", "keep", func(*toldState) bool { return true }); err != nil {
+				t.Fatalf("updateAttention(recent): %v", err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(ts) {
+				t.Fatalf("recent file changed: same=%t mtime=%v want=%v err=%v", os.SameFile(before, after), after.ModTime(), ts, err)
+			}
+			if openCount != 1 || infoH != opened || typeH != opened || ownerH != opened || setTimeCount != 0 {
+				t.Fatalf("handle checks: opens=%d setTime=%d handles=(%v,%v,%v,%v)", openCount, setTimeCount, opened, infoH, typeH, ownerH)
+			}
+		}
+
+		// Past 24 h old or future refreshes the same handle in place.
+		for _, ts := range []time.Time{now.Add(-48 * time.Hour), now.Add(25 * time.Hour)} {
+			if err := os.Chtimes(path, ts, ts); err != nil {
+				t.Fatal(err)
+			}
+			openCount, setTimeCount = 0, 0
+			opened, infoH, typeH, ownerH, setTimeH = 0, 0, 0, 0, 0
+			if err := m.updateAttention("claude", "keep", func(*toldState) bool { return true }); err != nil {
+				t.Fatalf("updateAttention(stale): %v", err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(now) {
+				t.Fatalf("stale file not refreshed in place: same=%t mtime=%v want=%v err=%v", os.SameFile(before, after), after.ModTime(), now, err)
+			}
+			if openCount != 1 || infoH != opened || typeH != opened || ownerH != opened || setTimeCount != 1 || setTimeH != opened {
+				t.Fatalf("stale handle checks: opens=%d setTime=%d handles=(%v,%v,%v,%v,%v)", openCount, setTimeCount, opened, infoH, typeH, ownerH, setTimeH)
+			}
+		}
+	})
+
+	t.Run("updateAttention ignores temp prep error only when unchanged and kept", func(t *testing.T) {
+		now := time.Unix(1_750_000_000, 0)
+		m, path := newAttentionFile(t, "prep", now)
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepFailure := errors.New("temp prep failed")
+		brokenPrep := m
+		brokenPrep.restrict = func(p string) error {
+			if p != m.dir {
+				return prepFailure
+			}
+			return config.OwnerOnly(p)
+		}
+		// Unchanged valid owner-only file reaches updateAttention's keep-in-place return nil.
+		if err := brokenPrep.updateAttention("claude", "prep", func(*toldState) bool { return true }); err != nil {
+			t.Fatalf("unchanged owner-only file failed on temp prep error: %v", err)
+		}
+		after, err := os.Lstat(path)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatalf("unchanged owner-only file was replaced despite prep error: %v, %v", after, err)
+		}
+		// Changed content must still replace and surface the temp prep error.
+		if err := brokenPrep.updateAttention("claude", "prep", func(s *toldState) bool {
+			s.Rev = 4
+			return true
+		}); !errors.Is(err, prepFailure) {
+			t.Fatalf("changed file = %v, want %v", err, prepFailure)
+		}
+	})
+
+	t.Run("replaces hard link, exposed DACL, unprotected DACL, and symlink", func(t *testing.T) {
+		t.Run("hard link", func(t *testing.T) {
+			now := time.Unix(1_750_000_000, 0)
+			m, path := newAttentionFile(t, "hardlink", now)
+			secondLink := filepath.Join(filepath.Dir(m.dir), "second-link")
+			if err := os.Link(path, secondLink); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.updateAttention("claude", "hardlink", func(*toldState) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || os.SameFile(before, after) {
+				t.Fatalf("hard-linked attention file was not replaced: %v, %v", after, err)
+			}
+			linkInfo, err := os.Lstat(secondLink)
+			if err != nil || !os.SameFile(before, linkInfo) {
+				t.Fatalf("second link no longer points at original file: %v, %v", linkInfo, err)
+			}
+		})
+
+		for _, tc := range []struct {
+			name      string
+			sddl      string
+			protected bool
+		}{
+			{"extra grant", "D:P(A;;FA;;;" + sid + ")(A;;FR;;;WD)", true},
+			{"unprotected DACL", "D:(A;;FA;;;" + sid + ")", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				now := time.Unix(1_750_000_000, 0)
+				m, path := newAttentionFile(t, "dacl-"+tc.name, now)
+				sd, err := windows.SecurityDescriptorFromString(tc.sddl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				acl, _, err := sd.DACL()
+				if err != nil {
+					t.Fatal(err)
+				}
+				infoFlags := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+				if tc.protected {
+					infoFlags = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+				}
+				if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, infoFlags, nil, nil, acl, nil); err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.Lstat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.updateAttention("claude", "dacl-"+tc.name, func(*toldState) bool { return true }); err != nil {
+					t.Fatal(err)
+				}
+				after, err := os.Lstat(path)
+				if err != nil || os.SameFile(before, after) {
+					t.Fatalf("%s attention file was not replaced: %v, %v", tc.name, after, err)
+				}
+				if !m.refreshAttention(path) {
+					t.Fatalf("replaced %s file did not pass refreshAttention", tc.name)
+				}
+			})
+		}
+
+		t.Run("real symlink when permitted", func(t *testing.T) {
+			now := time.Unix(1_750_000_000, 0)
+			m := newFileMemory(t)
+			m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
+			if err := m.directory(); err != nil {
+				t.Fatal(err)
+			}
+			line := (toldState{Rev: 3}).line() + "\n"
+			target := filepath.Join(filepath.Dir(m.dir), "target-attention")
+			if err := os.WriteFile(target, []byte(line), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.OwnerOnly(target); err != nil {
+				t.Fatal(err)
+			}
+			path := m.counts("claude", "symlink")
+			if err := os.Symlink(target, path); err != nil {
+				// Creating symlinks on Windows may require developer mode or elevation.
+				// Reparse-point rejection is still verified unconditionally below.
+				return
+			}
+			targetInfo, err := os.Lstat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.updateAttention("claude", "symlink", func(*toldState) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !after.Mode().IsRegular() || os.SameFile(targetInfo, after) {
+				t.Fatalf("symlinked attention file was not replaced with regular file: %v, %v", after, err)
+			}
+		})
+	})
+
+	t.Run("rejects every error and non-regular or wrong-owner condition", func(t *testing.T) {
+		now := time.Unix(1_750_000_000, 0)
+		m, path := newAttentionFile(t, "faults", now)
+
+		if m.refreshAttention("bad\x00path") {
+			t.Fatal("NUL path was accepted")
+		}
+		if m.refreshAttention(filepath.Join(m.dir, "missing.attention")) {
+			t.Fatal("missing file was accepted")
+		}
+		if m.refreshAttention(m.dir) {
+			t.Fatal("directory was accepted")
+		}
+
+		for _, tc := range []struct {
+			name  string
+			stale bool
+			fault func(t *testing.T)
+		}{
+			{
+				name: "GetFileInformationByHandle error",
+				fault: func(t *testing.T) {
+					orig := attentionFileInfo
+					t.Cleanup(func() { attentionFileInfo = orig })
+					attentionFileInfo = func(windows.Handle, *windows.ByHandleFileInformation) error {
+						return windows.ERROR_ACCESS_DENIED
+					}
+				},
+			},
+			{
+				name: "GetFileType error",
+				fault: func(t *testing.T) {
+					orig := attentionFileType
+					t.Cleanup(func() { attentionFileType = orig })
+					attentionFileType = func(windows.Handle) (uint32, error) {
+						return 0, windows.ERROR_INVALID_HANDLE
+					}
+				},
+			},
+			{
+				name: "non-disk file type",
+				fault: func(t *testing.T) {
+					orig := attentionFileType
+					t.Cleanup(func() { attentionFileType = orig })
+					attentionFileType = func(windows.Handle) (uint32, error) {
+						return windows.FILE_TYPE_PIPE, nil
+					}
+				},
+			},
+			{
+				name: "reparse point attribute",
+				fault: func(t *testing.T) {
+					orig := attentionFileInfo
+					t.Cleanup(func() { attentionFileInfo = orig })
+					attentionFileInfo = func(h windows.Handle, data *windows.ByHandleFileInformation) error {
+						if err := orig(h, data); err != nil {
+							return err
+						}
+						data.FileAttributes |= windows.FILE_ATTRIBUTE_REPARSE_POINT
+						return nil
+					}
+				},
+			},
+			{
+				name: "device attribute",
+				fault: func(t *testing.T) {
+					orig := attentionFileInfo
+					t.Cleanup(func() { attentionFileInfo = orig })
+					attentionFileInfo = func(h windows.Handle, data *windows.ByHandleFileInformation) error {
+						if err := orig(h, data); err != nil {
+							return err
+						}
+						data.FileAttributes |= windows.FILE_ATTRIBUTE_DEVICE
+						return nil
+					}
+				},
+			},
+			{
+				name: "owner or DACL rejected",
+				fault: func(t *testing.T) {
+					orig := attentionOwnerOnly
+					t.Cleanup(func() { attentionOwnerOnly = orig })
+					attentionOwnerOnly = func(windows.Handle) bool { return false }
+				},
+			},
+			{
+				name:  "SetFileTime error",
+				stale: true,
+				fault: func(t *testing.T) {
+					orig := setAttentionFileTime
+					t.Cleanup(func() { setAttentionFileTime = orig })
+					setAttentionFileTime = func(windows.Handle, *windows.Filetime, *windows.Filetime, *windows.Filetime) error {
+						return windows.ERROR_ACCESS_DENIED
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ts := now.Add(-time.Hour)
+				if tc.stale {
+					ts = now.Add(-48 * time.Hour)
+				}
+				if err := os.Chtimes(path, ts, ts); err != nil {
+					t.Fatal(err)
+				}
+				tc.fault(t)
+				if m.refreshAttention(path) {
+					t.Fatalf("%s was accepted", tc.name)
+				}
+			})
+		}
+	})
 }

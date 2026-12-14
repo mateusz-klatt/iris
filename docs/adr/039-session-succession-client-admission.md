@@ -134,17 +134,42 @@ child's exact record.
 
 ### Sessions lock budget
 
-For succession-evidence holds when succession is enabled, the client sets one monotonic deadline
-before requesting the sessions lock. It uses the earlier of the caller's deadline and 50 ms from
-entry. Acquisition, reads, file replacements and cleanup in that hold share the deadline. The
-single deadline covers succession-evidence holds, including opted-in evidence pruning. Other
-`.lock` writers (attention, told, wake and `retainGeneration`) and OFF-mode operations keep
-v0.1.15's acquisition-only budget with no hold deadline. The admission reads and checks are mandatory.
-After a hub-confirmed end, writing the end marker is required before removing the evidence
-it vetoes. Writing the exact record and generation file is optional for an admitted hook's
-current operation. The client prepares protected temporary files before taking the lock and
-discards unused temporary files after releasing it. HTTP and diagnostic logging run outside
-the lock.
+With succession enabled, paths where a missed lock costs a claim—the hook registration evidence
+check, final admission before a dependent request, and the evidence check used by MCP tools—wait
+for the sessions lock until the earlier of 500 ms from entry and the caller's deadline minus a
+reserve for hub work. The wait never runs past the caller's deadline and is never cut below 50 ms
+where the caller's deadline allows it. The reserve is one third of the caller's remaining time at
+entry, at most 400 ms, and zero when the caller has no deadline: a 300 ms local shell
+`ReconcileDeadline` keeps a 100 ms reserve and waits up to 200 ms, a 1 s remote shell deadline
+keeps 333 ms and waits up to 500 ms, a 1.5 s client hook deadline keeps 400 ms and waits up to
+500 ms, and a caller without a deadline waits up to 500 ms.
+
+Once the lock is granted on those paths, a fresh 50 ms monotonic hold budget starts for the reads,
+cleanup and optional writes under the lock, still capped at the caller's deadline. If that hold
+runs past its 50 ms during the read-only mandatory phase (never when the wait itself ran out, and
+never after final admission has passed its mandatory checks and begun optional publication), the
+client releases the lock and repeats the step at most once from the start when the caller's
+remaining time still exceeds the entry reserve.
+
+Other succession-evidence holds (SessionEnd marker write and cleanup, generation memory writes,
+opted-in evidence pruning and shim succession publication) keep one monotonic deadline from entry
+equal to the earlier of the caller's deadline and 50 ms across acquisition, reads, replacements
+and cleanup. Other `.lock` writers (attention, told, wake and `retainGeneration`) and every path
+with succession disabled keep v0.1.15's 50 ms acquisition-only budget with no hold deadline and
+give way under contention. On Windows, an unchanged attention file is kept in place—refreshing
+its modification time only every 24 hours—when one open handle confirms a regular, single-link,
+non-reparse file owned by the current user with a protected owner-only DACL; in any other case
+the file is replaced. The admission reads and checks are mandatory. After a hub-confirmed end,
+writing the end marker is required before removing the evidence it vetoes. Writing the exact
+record and generation file is optional for an admitted hook's current operation. The client
+prepares protected temporary files before taking the lock and discards unused temporary files
+after releasing it. HTTP and diagnostic logging run outside the lock.
+
+The lock hold itself is short (0.7 ms median), while waiters on a loaded host spend their time
+waiting to be scheduled. Measured on Windows under full CPU load across 1,920 edits with 8 and
+24 parallel hooks, waiting up to 500 ms for the lock together with keeping unchanged attention
+files reduced missed claims from 902 to 74 (and to 0 with 8 parallel hooks) and made idle hooks
+23 to 30% faster.
 
 On Windows the client checks the remaining time before each filesystem attempt, including
 the `MoveFileEx` fallback when the POSIX form is unsupported. The client does not sleep and
@@ -152,8 +177,10 @@ retry an optional replacement after a sharing violation while holding the sessio
 Other sessions in the directory use the same lock. A required end marker write can retry
 only within the same deadline, with pauses capped by the time remaining. When the time runs
 out, the client releases the lock and leaves unfinished optional work for a future
-operation. The deadline bounds Iris retries and waits. It cannot interrupt a filesystem
-call that has already begun or guarantee acquisition under contention.
+operation. With very many parallel hooks on a full CPU, some edits can still go through without
+a claim and hooks may take longer there, within their D3 deadline. The deadline bounds Iris
+retries and waits; it cannot interrupt a filesystem call that has already begun or guarantee
+acquisition under contention.
 
 ### Exact record lifecycle
 
@@ -488,9 +515,9 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    cannot deny an edit. A confirmed end follows D9 when the evidence is undamaged and the
    other mandatory checks complete. Damage or an incomplete mandatory check in the same
    attempt gives D3 allow and still vetoes publication and dependent requests. An
-   authoritative claim decision retains its existing behavior. The single deadline covers
-   succession-evidence holds only; other `.lock` writers keep v0.1.15's acquisition-only budget.
-   HTTP runs outside that lock.
+   authoritative claim decision retains its existing behavior. Wait, hold and retry budgets cover
+   succession-evidence holds only; other `.lock` writers keep v0.1.15's 50 ms acquisition-only
+   budget. HTTP runs outside that lock.
 
 ## Limits
 
