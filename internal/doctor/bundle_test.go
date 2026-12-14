@@ -44,6 +44,7 @@ func TestABundleCarriesNoSecretOnlyStatesAndCounts(t *testing.T) {
 	observed := line(integrate.Copilot, "observed", "unknown tool secret_tool_name", now.Add(-time.Hour)) +
 		line(integrate.Copilot, "observed", "cross-load: ran in a session of antigravity", now.Add(-time.Hour)) +
 		line(integrate.Copilot, "observed", "shell reconcile skipped (claim_reserve): 120 path(s)", now.Add(-time.Hour)) +
+		line(integrate.Copilot, "observed", "shell reconcile skipped (unusable_path): 2 path(s)", now.Add(-time.Hour)) +
 		line(integrate.Copilot, "observed", "shell reconcile skipped (unknown): 3 path(s)", now.Add(-time.Hour)) +
 		line(integrate.Copilot, "observed", "shell reconcile skipped (SECRET_REASON): 4 path(s)", now.Add(-time.Hour))
 	if err := os.WriteFile(filepath.Join(dir, "hook-failures.log"), []byte(failures), 0o600); err != nil {
@@ -105,6 +106,7 @@ func TestABundleCarriesNoSecretOnlyStatesAndCounts(t *testing.T) {
 			{Client: integrate.Copilot, Stage: "observed", Category: "other", Count: 1},
 			{Client: integrate.Copilot, Stage: "observed", Category: "shell reconcile skipped (claim_reserve)", Count: 1},
 			{Client: integrate.Copilot, Stage: "observed", Category: "shell reconcile skipped (unknown)", Count: 1},
+			{Client: integrate.Copilot, Stage: "observed", Category: "shell reconcile skipped (unusable_path)", Count: 1},
 			{Client: integrate.Copilot, Stage: "observed", Category: "unknown tool", Count: 1},
 		},
 		Guard:              "installed",

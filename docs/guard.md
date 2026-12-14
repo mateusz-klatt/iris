@@ -23,7 +23,11 @@ it runs in, using the hooks path that Git itself resolves: installed, not instal
 pre-commit hook without Iris. A missing guard does not fail doctor.
 
 `iris guard check` reads literal staged paths, including names such as `app/[slug]/page.tsx`,
-both ends of renames and deletions.
+both ends of renames and deletions. When a staged name cannot be compared by Iris (such as a
+backslash or a leading drive prefix like `a:1.txt`), Iris still checks every usable staged path,
+blocks any conflict among them, and names the unchecked paths on standard error. Against an older
+hub that refuses the whole list, the guard retries with the usable subset and prints the same
+warning for the skipped names.
 During a merge or a cherry-pick, it reads `MERGE_HEAD` (every head of an octopus merge) or
 `CHERRY_PICK_HEAD` from the worktree's git directory. It then checks only staged paths whose
 content differs from HEAD's and from every incoming commit's. A path that equals an incoming
@@ -83,6 +87,7 @@ host/worktree suppress attribution and warnings. Non-shell tools do not scan sta
 This detects changes and cannot undo them. Without a prior snapshot, the first post
 hook establishes a baseline. A file rewritten while retaining the same porcelain
 status cannot be distinguished from its previous state. Ignored files do not appear
-in Git status. The hub skips unusable status paths, such as a filename with a backslash,
-and still compares the usable paths. If every path is unusable, it keeps the previous baseline
-and refuses the snapshot. Timeouts, large status output and hub failures leave the tool usable.
+in Git status. The hub skips unusable status paths, such as a filename with a backslash or a
+leading drive prefix, and still records the baseline (empty when every path is unusable) and
+compares the usable paths. Skipped names are reported in the reconcile response and counted in
+`hook-observed.log` for `iris doctor`. Timeouts, large status output and hub failures leave the tool usable.

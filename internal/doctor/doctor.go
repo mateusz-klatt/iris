@@ -681,6 +681,9 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 			if n := reconcileSkipped[row.Client][hook.ReconcileSkippedClaimReserve]; n > 0 {
 				row.Detail = joinDetail(row.Detail, fmt.Sprintf("shell reconcile skipped %d path(s) due to the %s reserve (keeping headroom up to 500 live claims for edits and explicit claims); move dependency or cache directories outside the checkout or add them to .gitignore", n, hubclient.SkipReasonClaimReserve))
 			}
+			if n := reconcileSkipped[row.Client][hook.ReconcileSkippedUnusablePath]; n > 0 {
+				row.Detail = joinDetail(row.Detail, fmt.Sprintf("shell reconcile skipped %d status path(s) whose names cannot be compared or claimed", n))
+			}
 			if n := reconcileSkipped[row.Client][hook.ReconcileSkippedUnknown]; n > 0 {
 				row.Detail = joinDetail(row.Detail, fmt.Sprintf("shell reconcile skipped %d path(s) for an unrecognized reason", n))
 			}

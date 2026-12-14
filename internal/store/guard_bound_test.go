@@ -36,8 +36,12 @@ func TestGuardCheckWorstCaseFitsTheClientRead(t *testing.T) {
 			"branch": fills["branch"], "repository_id": fills["repository_id"], "fence": int64(math.MaxInt64) - int64(i),
 		}
 	}
+	unchecked := make([]string, guardUncheckedLimit+4)
+	for i := range unchecked {
+		unchecked[i] = "a:" + fills["path"]
+	}
 	out := finishGuard(map[string]any{
-		"message": "", "conflicts": conflicts, "advisories": advisories,
+		"message": "", "conflicts": conflicts, "advisories": advisories, "unchecked_paths": unchecked,
 		"case_policy": "insensitive", "claim_auto_scope": "repository",
 	})
 	raw, err := json.Marshal(out)
@@ -50,9 +54,16 @@ func TestGuardCheckWorstCaseFitsTheClientRead(t *testing.T) {
 	}
 	listed := out["conflicts"].([]map[string]any)
 	shown := out["advisories"].([]map[string]any)
+	skipped := out["unchecked_paths"].([]string)
 	if len(listed) != guardConflictLimit || out["conflict_count"] != len(conflicts) || out["conflicts_truncated"] != true ||
-		len(shown) != guardAdvisoryLimit || out["advisories_truncated"] != true {
-		t.Fatalf("page = %d/%v conflicts, %d advisories truncated %v", len(listed), out["conflict_count"], len(shown), out["advisories_truncated"])
+		len(shown) != guardAdvisoryLimit || out["advisories_truncated"] != true ||
+		len(skipped) != guardUncheckedLimit || out["unchecked_count"] != len(unchecked) || out["unchecked_truncated"] != true {
+		t.Fatalf("page = %d/%v conflicts, %d advisories truncated %v, %d/%v unchecked truncated %v", len(listed), out["conflict_count"], len(shown), out["advisories_truncated"], len(skipped), out["unchecked_count"], out["unchecked_truncated"])
+	}
+	for _, p := range skipped {
+		if !strings.HasSuffix(p, "…") || budget.Encoded(p) > guardStringBudget {
+			t.Fatalf("unchecked path encoded to %d bytes: %q", budget.Encoded(p), p)
+		}
 	}
 	for _, row := range listed {
 		for _, key := range []string{"path", "claimed_path", "holder", "branch", "worktree", "host"} {
