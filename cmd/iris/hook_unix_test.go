@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +83,62 @@ func TestStalledClientConfigCannotOutliveTheHookDeadline(t *testing.T) {
 // client.json: it falls back to the default token directory and logs the deadline failure.
 func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
-		os.Exit(runHookIO(
+		cfgBase, err := os.UserConfigDir()
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "UserConfigDir: %v\n", err)
+			os.Exit(2)
+		}
+		fifoPath := filepath.Join(cfgBase, "iris", "client.json")
+		readerConnected := make(chan struct{})
+		keepWriterOpen := make(chan struct{})
+		// Opening the writer end of the FIFO blocks until the hook itself opens the reader
+		// end; keeping it open without writing makes the hook's subsequent Read stall for
+		// good instead of getting EOF.
+		go func() {
+			w, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+			if err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "open FIFO writer: %v\n", err)
+				os.Exit(2)
+			}
+			defer func() { _ = w.Close() }()
+			close(readerConnected)
+			<-keepWriterOpen
+		}()
+		// Fire the hook deadline only after the hook has opened the default client.json
+		// FIFO (in stage "session") and entered its blocked Read.
+		hookAfter = func(d time.Duration) <-chan time.Time {
+			if d != hook.DefaultDeadline {
+				_, _ = fmt.Fprintf(os.Stderr, "hook deadline = %v, want %v\n", d, hook.DefaultDeadline)
+				os.Exit(2)
+			}
+			fired := make(chan time.Time)
+			go func() {
+				<-readerConnected
+				close(fired)
+			}()
+			return fired
+		}
+		// Failure logging is best effort under D3's 50 ms budget; hold that budget open so
+		// the child does not exit before the fallback log write finishes under load.
+		hookLogAfter = func(d time.Duration) <-chan time.Time {
+			if d != 50*time.Millisecond {
+				_, _ = fmt.Fprintf(os.Stderr, "log budget = %v, want 50ms\n", d)
+				os.Exit(2)
+			}
+			return nil
+		}
+		// client.json is a silent FIFO so the snapshot never completes; trip the
+		// recorder's 15 ms lookup budget directly instead of racing wall-clock time.
+		hookConfigAfter = func(d time.Duration) <-chan time.Time {
+			if d != 15*time.Millisecond {
+				_, _ = fmt.Fprintf(os.Stderr, "config budget = %v, want 15ms\n", d)
+				os.Exit(2)
+			}
+			fired := make(chan time.Time)
+			close(fired)
+			return fired
+		}
+		code := runHookIO(
 			[]string{"--client", "claude", "--event", "SessionStart"},
 			os.Stdin, os.Stdout, os.Stderr,
 			func(key string) string {
@@ -91,8 +147,10 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 				}
 				return os.Getenv(key)
 			},
-			80*time.Millisecond,
-		))
+			hook.DefaultDeadline,
+		)
+		runtime.KeepAlive(keepWriterOpen)
+		os.Exit(code)
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -117,14 +175,14 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestStalledDefaultClientConfigLogsDeadlineFailure$")
 	cmd.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1")
 	cmd.Stdin = strings.NewReader(`{"session_id":"s","cwd":"/workspace/project","hook_event_name":"SessionStart"}`)
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		t.Fatal("stalled default client.json escaped the hook deadline")
 	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v: stderr=%q", err, errBuf.String())
 	}
 	if want := hook.FallbackAllow(hook.ClientClaude).Stdout; !bytes.Equal(out.Bytes(), want) {
 		t.Fatalf("stdout %q, want the allow %q", out.Bytes(), want)
