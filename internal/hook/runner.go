@@ -115,6 +115,15 @@ type Runner struct {
 	shellFinished chan struct{}
 }
 
+// WithTestWaits returns a copy of r with its deadline, failure-log, and failure-config waits
+// replaced for tests in other packages. Nil leaves each wait at its default (time.After).
+func (r Runner) WithTestWaits(deadline, log, config func(time.Duration) <-chan time.Time) Runner {
+	r.after = deadline
+	r.logAfter = log
+	r.configAfter = config
+	return r
+}
+
 // hookProfile takes one lazy snapshot of the profile used for hub requests and
 // the session files beside its token. The token contents can still change.
 type hookProfile struct {

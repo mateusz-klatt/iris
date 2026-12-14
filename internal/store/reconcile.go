@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -107,17 +107,20 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		}
 	}
 	// Skip unusable status paths, such as a Unix filename with a backslash, so
-	// the remaining paths can still be reconciled. Keep them out of the baseline
-	// too. A nonempty snapshot with no usable path cannot establish a clean baseline.
-	status := maps.Clone(r.Status)
-	for p := range status {
-		if _, err := cleanPath(p, false); err != nil {
-			delete(status, p)
+	// the remaining paths can still be reconciled. Keep raw status keys in the
+	// stored baseline (matching pre-upgrade snapshots) and record the usable
+	// subset (empty when none are usable) so a later change to a usable file is
+	// still compared and claimed.
+	status := make(map[string]string, len(r.Status))
+	var unchecked []string
+	for raw, code := range r.Status {
+		if _, err := cleanPath(raw, false); err != nil {
+			unchecked = append(unchecked, raw)
+			continue
 		}
+		status[raw] = code
 	}
-	if len(status) == 0 && len(r.Status) > 0 {
-		return nil, fail("bad_request", "shell snapshot has no usable paths")
-	}
+	sort.Strings(unchecked)
 	previous, scope, found, err := t.shellBaseline(e.ID)
 	if err != nil {
 		return nil, err
@@ -128,12 +131,15 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// A snapshot is compared only with a baseline of the same scope, its submodule paths
 	// included. Any other baseline is replaced and nothing is attributed (ADR 018 decision 2).
 	if r.Kind == "before" || !found || scope != scopeKey(r.Scope) {
+		boundUncheckedPaths(empty, unchecked)
 		return empty, nil
 	}
 	// Only paths still changed after the command count. One that left the status was committed,
 	// stashed or restored by git in this worktree, which changes nothing in a holder's worktree,
 	// so it is neither warned about nor claimed.
 	changed, left := shellChanges(previous, status, r.Scope)
+	changed = cleanStatusPaths(changed)
+	left = cleanStatusPaths(left)
 	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, changed)
 	if err != nil {
 		return nil, err
@@ -173,7 +179,23 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	if text, _ := out["message"].(string); text != "" {
 		out["message"] = "Shell edit detected. " + text + " Iris detects these changes and cannot undo them."
 	}
+	boundUncheckedPaths(out, unchecked)
 	return out, nil
+}
+
+// cleanStatusPaths cleans validated status keys only where they are compared,
+// claimed or released, deduplicating spellings such as "dir/" and "dir".
+func cleanStatusPaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		p := path.Clean(raw)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // shellBaseline is what an Execution's next snapshot is compared with: a full one from

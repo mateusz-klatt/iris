@@ -190,6 +190,10 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 			_, _ = w.Write([]byte(`{"message":"","conflicts":[],"conflict_count":0,"conflicts_truncated":false}`))
 		case "counted-only":
 			_, _ = w.Write([]byte(`{"message":"","conflicts":[{"path":"held.go"}],"conflict_count":4}`))
+		case "unchecked-allow":
+			_, _ = w.Write([]byte(`{"message":"","conflicts":[],"conflict_count":0,"unchecked_paths":["a:1.txt"],"unchecked_count":1,"unchecked_truncated":false}`))
+		case "unchecked-conflict":
+			_, _ = w.Write([]byte(`{"message":"held by someone","conflicts":[{"path":"held.go"}],"conflict_count":1,"unchecked_paths":["a:1.txt","b\\c"],"unchecked_count":5,"unchecked_truncated":true}`))
 		default:
 			_, _ = w.Write([]byte(`{"message":"held by someone","conflicts":[]}`))
 		}
@@ -251,6 +255,24 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 	mode = "counted-only"
 	if err := runGuard([]string{"check"}); err == nil || err.Error() != "3 more conflicts were not listed." {
 		t.Fatal(err)
+	}
+	mode = "unchecked-allow"
+	_, errText = capture(t, func() {
+		if err := runGuard([]string{"check"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(errText, "guard did not check 1 staged path") || !strings.Contains(errText, "a:1.txt") {
+		t.Fatalf("unchecked allow stderr = %q", errText)
+	}
+	mode = "unchecked-conflict"
+	_, errText = capture(t, func() {
+		if err := runGuard([]string{"check"}); err == nil || !strings.Contains(err.Error(), "held by someone") {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(errText, "guard did not check 5 staged paths") || !strings.Contains(errText, "a:1.txt") || !strings.Contains(errText, "(and 3 more)") {
+		t.Fatalf("unchecked conflict stderr = %q", errText)
 	}
 }
 

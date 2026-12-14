@@ -374,10 +374,7 @@ func TestRecordFailureFallsBackWhenClientConfigStalls(t *testing.T) {
 			<-unblock
 			return nil, os.ErrNotExist
 		},
-		after:       never,
-		logAfter:    never,
-		configAfter: stalled,
-	}).Run()
+	}).WithTestWaits(never, never, stalled).Run()
 	assertAllow(t, ClientClaude, out)
 	entries, err := ReadRecentFailures(fallback, 10)
 	if err != nil || len(entries) != 1 || entries[0].Stage != "decode" || entries[0].Client != "claude" {

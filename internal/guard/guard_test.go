@@ -3,18 +3,22 @@ package guard
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	irisconfig "github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -416,4 +420,241 @@ func TestInstalledHookChainsAndStopsOnDenial(t *testing.T) {
 	if _, err = os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("original hook ran after Iris denied: %v", err)
 	}
+}
+
+func TestClassifyChecksUsableStagedPathsAgainstOlderHub(t *testing.T) {
+	dir := realPath(t, t.TempDir())
+	git(t, dir, "init")
+	git(t, dir, "remote", "add", "origin", "https://example.com/odd-guard.git")
+	seed(t, filepath.Join(dir, "app", "[slug]", "page.tsx"), "export default function Page() {}\n")
+	seed(t, filepath.Join(dir, "held.go"), "package held\n")
+	git(t, dir, "add", ".")
+
+	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	registered, err := s.Call(ctx, "sessions", store.Request{
+		Client: "codex", Host: "holder", SessionID: "holder",
+		Cwd: "/other", Worktree: "/other", RemoteURL: "https://example.com/odd-guard.git",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Call(ctx, "claim", store.Request{
+		ExecutionID: registered["execution_id"].(string), Generation: registered["generation"].(int64),
+		Key: "held", Path: "held.go", Kind: "exact",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an older (pre-#712) hub that refuses the entire /v1/guard/check request
+	// when any path contains glob or colon syntax.
+	server := httptest.NewUnstartedServer(nil)
+	u, _ := url.Parse("http://" + server.Listener.Addr().String())
+	realHub := hub.New(s, "test-token", []string{u.Host})
+	server.Config.Handler = olderGuardHub(realHub, true)
+	server.Start()
+	defer server.Close()
+	client := &hubclient.Client{Config: config{server.URL}}
+
+	report, err := Classify(ctx, dir, client)
+	if err != nil {
+		t.Fatalf("Classify failed as a whole against older hub: %v", err)
+	}
+	if !strings.Contains(report.Message, "held.go is held by") {
+		t.Fatalf("usable staged conflict missed: %+v", report)
+	}
+	if !slices.Equal(report.UncheckedPaths, []string{"app/[slug]/page.tsx"}) {
+		t.Fatalf("unchecked = %v, want [app/[slug]/page.tsx]", report.UncheckedPaths)
+	}
+}
+
+func TestGuardMixedVersionHubAndClientCompatibility(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	const remote = "https://example.com/mixed-guard.git"
+	registered, err := s.Call(ctx, "sessions", store.Request{
+		Client: "codex", Host: "holder", SessionID: "holder",
+		Cwd: "/other", Worktree: "/other", RemoteURL: remote,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Call(ctx, "claim", store.Request{
+		ExecutionID: registered["execution_id"].(string), Generation: registered["generation"].(int64),
+		Key: "held", Path: "held.go", Kind: "exact",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Call(ctx, "claim", store.Request{
+		ExecutionID: registered["execution_id"].(string), Generation: registered["generation"].(int64),
+		Key: "route", Path: "app", Kind: "prefix",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := hubclient.CheckRequest{Host: "committer", Worktree: "/committer", RemoteURL: remote}
+
+	// 1. Old client + new hub: old client sends mixed paths and decodes only legacy fields.
+	newSrv := httptest.NewUnstartedServer(nil)
+	u, _ := url.Parse("http://" + newSrv.Listener.Addr().String())
+	realHub := hub.New(s, "test-token", []string{u.Host})
+	newSrv.Config.Handler = realHub
+	newSrv.Start()
+	defer newSrv.Close()
+	newClient := &hubclient.Client{Config: config{newSrv.URL}}
+
+	var oldMixed struct {
+		Message   string            `json:"message"`
+		Conflicts []hubclient.Claim `json:"conflicts"`
+	}
+	r := req
+	r.Paths = []string{"a:1.txt", `back\slash`, "held.go"}
+	if err := newClient.Do(ctx, http.MethodPost, "/v1/guard/check", r, &oldMixed); err != nil {
+		t.Fatalf("old client + new hub mixed conflict failed: %v", err)
+	}
+	if len(oldMixed.Conflicts) != 1 || !strings.Contains(oldMixed.Message, "held.go is held by") {
+		t.Fatalf("old client + new hub missed conflict: %+v", oldMixed)
+	}
+
+	// Old client + new hub on conflict-free mixed paths: message stays empty so it allows.
+	var oldFree struct {
+		Message   string            `json:"message"`
+		Conflicts []hubclient.Claim `json:"conflicts"`
+	}
+	r.Paths = []string{"a:1.txt", "free.go"}
+	if err := newClient.Do(ctx, http.MethodPost, "/v1/guard/check", r, &oldFree); err != nil {
+		t.Fatalf("old client + new hub free mixed failed: %v", err)
+	}
+	if oldFree.Message != "" || len(oldFree.Conflicts) != 0 {
+		t.Fatalf("old client + new hub refused conflict-free mixed paths: %+v", oldFree)
+	}
+
+	// Old client + new hub on all-unusable paths: returns bad_request so old guard warns.
+	r.Paths = []string{"a:1.txt"}
+	if err := newClient.Do(ctx, http.MethodPost, "/v1/guard/check", r, &oldFree); !hubclient.IsCode(err, "bad_request") {
+		t.Fatalf("old client + new hub all-unusable err = %v, want bad_request", err)
+	}
+
+	// New client + new hub on all-unusable paths: falls back to empty check and reports unchecked.
+	res, err := checkPaths(ctx, newClient, r)
+	if err != nil || res.Message != "" || !slices.Equal(res.UncheckedPaths, []string{"a:1.txt"}) {
+		t.Fatalf("new client + new hub all-unusable = %+v %v", res, err)
+	}
+
+	// 2. New client + #712-era older hub (accepts [slug], refuses a:1.txt and backslash whole-list).
+	midSrv := httptest.NewUnstartedServer(nil)
+	midU, _ := url.Parse("http://" + midSrv.Listener.Addr().String())
+	midSrv.Config.Handler = olderGuardHub(hub.New(s, "test-token", []string{midU.Host}), false)
+	midSrv.Start()
+	defer midSrv.Close()
+	midClient := &hubclient.Client{Config: config{midSrv.URL}}
+
+	r.Paths = []string{"a:1.txt", `back\slash`, "app/[slug]/page.tsx"}
+	res, err = checkPaths(ctx, midClient, r)
+	if err != nil || !strings.Contains(res.Message, "app/[slug]/page.tsx is held by") || !slices.Equal(res.UncheckedPaths, []string{"a:1.txt", `back\slash`}) {
+		t.Fatalf("new client + #712 hub = %+v %v", res, err)
+	}
+
+	// 3. New client + pre-#712 older hub (refuses both a:1.txt and [slug] whole-list).
+	oldSrv := httptest.NewUnstartedServer(nil)
+	oldU, _ := url.Parse("http://" + oldSrv.Listener.Addr().String())
+	oldSrv.Config.Handler = olderGuardHub(hub.New(s, "test-token", []string{oldU.Host}), true)
+	oldSrv.Start()
+	defer oldSrv.Close()
+	oldClient := &hubclient.Client{Config: config{oldSrv.URL}}
+
+	r.Paths = []string{"a:1.txt", "app/[slug]/page.tsx", "held.go"}
+	res, err = checkPaths(ctx, oldClient, r)
+	if err != nil || !strings.Contains(res.Message, "held.go is held by") || !slices.Equal(res.UncheckedPaths, []string{"a:1.txt", "app/[slug]/page.tsx"}) {
+		t.Fatalf("new client + pre-#712 hub = %+v %v", res, err)
+	}
+
+	// 4. Non-path bad_request is returned unchanged without infinite retries.
+	alwaysBad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"bad_request","message":"host required","details":{}}}`))
+	}))
+	defer alwaysBad.Close()
+	r.Paths = []string{"a:1.txt", "held.go"}
+	if _, err := checkPaths(ctx, &hubclient.Client{Config: config{alwaysBad.URL}}, r); !hubclient.IsCode(err, "bad_request") {
+		t.Fatalf("non-path bad_request err = %v", err)
+	}
+
+	// 5. Non-bad_request error on retry stops immediately and surfaces that error.
+	calls := 0
+	badThenDenied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"bad_request","message":"bad path","details":{}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"revoked","details":{}}}`))
+	}))
+	defer badThenDenied.Close()
+	if _, err := checkPaths(ctx, &hubclient.Client{Config: config{badThenDenied.URL}}, r); !hubclient.IsCode(err, "unauthorized") {
+		t.Fatalf("retry non-bad_request err = %v", err)
+	}
+}
+
+func TestGuardPathUsableMatchesStoreRules(t *testing.T) {
+	for _, bad := range []string{"", ".", "/abs", "../escape", "sub/../other", `a\b`, "nul\x00", "a:1.txt", "C:/drive", "./C:/drive"} {
+		if guardPathUsable(bad, false) || guardPathUsable(bad, true) {
+			t.Errorf("guardPathUsable(%q) accepted unusable path", bad)
+		}
+	}
+	for _, literal := range []string{"app/[slug]/page.tsx", "1:/file", "dir/a:b.txt", "file*?.txt"} {
+		if !guardPathUsable(literal, false) {
+			t.Errorf("guardPathUsable(%q, false) rejected valid literal path", literal)
+		}
+		if guardPathUsable(literal, true) {
+			t.Errorf("guardPathUsable(%q, true) accepted legacy-disallowed path", literal)
+		}
+	}
+	for _, plain := range []string{"held.go", "src/sub/file.go"} {
+		if !guardPathUsable(plain, false) || !guardPathUsable(plain, true) {
+			t.Errorf("guardPathUsable(%q) rejected ordinary path", plain)
+		}
+	}
+}
+
+// olderGuardHub wraps a real hub to refuse the whole /v1/guard/check list when any path
+// fails either the #712 rules (legacy=false) or the pre-#712 rules (legacy=true).
+func olderGuardHub(next http.Handler, legacy bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var req hubclient.CheckRequest
+		if err := json.Unmarshal(body, &req); err == nil {
+			for _, p := range req.Paths {
+				bad := strings.ContainsAny(p, "\\\x00") || strings.HasPrefix(p, "/") ||
+					(len(p) >= 2 && p[1] == ':' && (('A' <= p[0] && p[0] <= 'Z') || ('a' <= p[0] && p[0] <= 'z')))
+				if legacy {
+					bad = bad || strings.ContainsAny(p, "*?[]:")
+				}
+				if bad {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"code":"bad_request","message":"claim path must be a relative POSIX path without globs","details":{}}}`))
+					return
+				}
+			}
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		next.ServeHTTP(w, r)
+	})
 }

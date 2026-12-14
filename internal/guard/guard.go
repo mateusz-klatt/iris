@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -178,6 +179,9 @@ type Report struct {
 	Conflicts          []hubclient.Claim
 	ConflictCount      *int
 	ConflictsTruncated bool
+	UncheckedPaths     []string
+	UncheckedCount     *int
+	UncheckedTruncated bool
 }
 
 // Check inspects both ends of staged renames, including deletions and unusual names.
@@ -221,14 +225,110 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 	if err != nil {
 		return Report{}, err
 	}
-	result, err := hub.CheckPaths(ctx, hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Paths: paths})
+	result, err := checkPaths(ctx, hub, hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Paths: paths})
 	if err != nil {
 		return Report{}, err
 	}
 	return Report{
 		Message: result.Message, Advisories: result.Advisories, Conflicts: result.Conflicts,
 		ConflictCount: result.ConflictCount, ConflictsTruncated: result.ConflictsTruncated,
+		UncheckedPaths: result.UncheckedPaths, UncheckedCount: result.UncheckedCount, UncheckedTruncated: result.UncheckedTruncated,
 	}, nil
+}
+
+// checkPaths sends staged paths to the hub. A current hub splits usable and unusable
+// names in one call when at least one path is usable. On bad_request — an older hub
+// refusing the whole list, or any hub when every staged path is unusable — the client
+// retries with the usable subset (first current rules, then pre-#712 rules if an older
+// hub still refuses globs or colons) and returns the skipped names for display.
+func checkPaths(ctx context.Context, hub *hubclient.Client, req hubclient.CheckRequest) (hubclient.CheckResponse, error) {
+	result, err := hub.CheckPaths(ctx, req)
+	if !hubclient.IsCode(err, "bad_request") {
+		return result, err
+	}
+	prevSkipped := 0
+	for _, legacy := range []bool{false, true} {
+		usable, skipped := splitGuardPaths(req.Paths, legacy)
+		if len(skipped) == prevSkipped {
+			continue
+		}
+		prevSkipped = len(skipped)
+		retry := req
+		retry.Paths = usable
+		result, err = hub.CheckPaths(ctx, retry)
+		if err == nil {
+			result.UncheckedPaths = skipped
+			result.UncheckedCount = nil
+			result.UncheckedTruncated = false
+			return result, nil
+		}
+		if !hubclient.IsCode(err, "bad_request") {
+			return hubclient.CheckResponse{}, err
+		}
+	}
+	return hubclient.CheckResponse{}, err
+}
+
+func splitGuardPaths(paths []string, legacy bool) (usable, skipped []string) {
+	usable = make([]string, 0, len(paths))
+	for _, p := range paths {
+		if guardPathUsable(p, legacy) {
+			usable = append(usable, p)
+		} else {
+			skipped = append(skipped, p)
+		}
+	}
+	return usable, skipped
+}
+
+func guardPathUsable(raw string, legacy bool) bool {
+	if strings.ContainsAny(raw, "\\\x00") || path.IsAbs(raw) {
+		return false
+	}
+	if legacy && strings.ContainsAny(raw, "*?[]:") {
+		return false
+	}
+	for _, part := range strings.Split(raw, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	p := path.Clean(raw)
+	if p == "." {
+		return false
+	}
+	if len(p) >= 2 && p[1] == ':' && (('A' <= p[0] && p[0] <= 'Z') || ('a' <= p[0] && p[0] <= 'z')) {
+		return false
+	}
+	return true
+}
+
+// UncheckedText warns about staged paths Iris could not compare against claims.
+// Every path is escaped onto one line, as AdvisoryText escapes its fields.
+func UncheckedText(paths []string, total *int) string {
+	count := len(paths)
+	if total != nil && *total > count {
+		count = *total
+	}
+	if count == 0 {
+		return ""
+	}
+	noun, pronoun := "paths", "their names"
+	if count == 1 {
+		noun, pronoun = "path", "its name"
+	}
+	header := fmt.Sprintf("Iris: guard did not check %d staged %s because Iris cannot compare %s against claims", count, noun, pronoun)
+	if len(paths) == 0 {
+		return header + "."
+	}
+	shown := make([]string, len(paths))
+	for i, p := range paths {
+		shown[i] = display.Inline(p)
+	}
+	if omitted := count - len(paths); omitted > 0 {
+		return fmt.Sprintf("%s: %s (and %d more).", header, strings.Join(shown, ", "), omitted)
+	}
+	return header + ": " + strings.Join(shown, ", ") + "."
 }
 
 // AdvisoryText is the sentence a new guard prints. It is not part of Message:

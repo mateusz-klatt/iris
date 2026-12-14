@@ -24,7 +24,7 @@ func TestInvalidOperationsLeaveStateUnchanged(t *testing.T) {
 		{"claim", claimRequest(a, "kind", "file", "glob"), "bad_request"}, {"release", Request{ExecutionID: a.ExecutionID, Generation: 1, Fence: 99999}, "conflict"},
 		{"messages", Request{ExecutionID: a.ExecutionID, Generation: 1, Key: "empty"}, "bad_request"},
 		{"messages", Request{ExecutionID: a.ExecutionID, Generation: 1, Key: "huge", Body: strings.Repeat("x", 16385)}, "too_large"},
-		{"reconcile", a, "bad_request"}, {"reconcile", Request{ExecutionID: a.ExecutionID, Generation: 1, Kind: "before", Status: map[string]string{"../bad": " M"}}, "bad_request"},
+		{"reconcile", a, "bad_request"}, {"reconcile_scoped", Request{ExecutionID: a.ExecutionID, Generation: 1, Kind: "before", Scope: &ShellScope{Mode: "dirty", Submodules: []string{"../bad"}}}, "bad_request"},
 		{"sessions", Request{}, "bad_request"}, {"sessions", Request{Client: "codex", SessionID: "new", Host: "host", Cwd: "/new", Generation: 9}, "lost"},
 		{"sessions", Request{Client: "codex", SessionID: "1", Host: "host", Cwd: "/repo/w1", Generation: 9}, "lost"},
 		{"sessions", Request{Client: "codex", SessionID: "child", Host: "host", Cwd: "/repo/w1", ParentSessionID: "missing"}, "bad_request"},

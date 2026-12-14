@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,12 +15,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/store"
@@ -1291,61 +1294,82 @@ func TestConnectorMCPInactiveAccountsNeverWaitForAuthentication(t *testing.T) {
 	}
 }
 
-type connectorWaitContext struct {
-	context.Context
-	waiting chan struct{}
-	once    sync.Once
-}
-
-func (c *connectorWaitContext) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.waiting) })
-	return c.Context.Done()
+// connectorBubbleSetup builds a connector-enabled Hub with no real network listener so it
+// can run inside a testing/synctest bubble, where virtual time does not advance while the
+// test goroutine is running.
+func connectorBubbleSetup(t *testing.T) *Hub {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "console.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := New(s, "test-secret", nil)
+	h.console = newConsoleAuth(bytes.Repeat([]byte{9}, 32))
+	h.console.verify = func(password, record string) (bool, error) {
+		return password == consoleTestPassword && record == dummyConsoleHash, nil
+	}
+	h.console.create = func(string) (string, error) { return dummyConsoleHash, nil }
+	if err := h.SetPublicURL(connectorOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.EnableConnectors(); err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
 
 func TestConnectorMCPAuthWaitRespectsCancellationAndRevocation(t *testing.T) {
 	for _, revoked := range []bool{false, true} {
-		h, _ := connectorSetup(t)
-		consoleAccount(t, h, "Person", "member")
-		access, _, clientID, secret := connectorAccessToken(t, h, "Person")
-		for range cap(h.mcpAuthSlots) {
-			h.mcpAuthSlots <- struct{}{}
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		observed := &connectorWaitContext{Context: ctx, waiting: make(chan struct{})}
-		r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(mcpRequest("tools/list", 1, nil))).WithContext(observed)
-		r.Header = mcpHeader(access)
-		done := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			done <- w
-		}()
-		select {
-		case <-observed.waiting:
-		case <-time.After(time.Second):
-			cancel()
-			t.Fatal("authentication never began waiting")
-		}
-		want := 429
-		if revoked {
-			w := connectorCall(h, "POST", "/mcp/revoke", url.Values{"token": {access}}.Encode(), basicAuth(clientID, secret))
-			if w.Code != 200 {
-				cancel()
-				t.Fatal("could not revoke a waiting request's grant")
+		synctest.Test(t, func(t *testing.T) {
+			h := connectorBubbleSetup(t)
+			consoleAccount(t, h, "Person", "member")
+			access, _, clientID, secret := connectorAccessToken(t, h, "Person")
+			for range cap(h.mcpAuthSlots) {
+				h.mcpAuthSlots <- struct{}{}
 			}
-			want = 401
-		}
-		before := h.store.TransactionCount()
-		if revoked {
-			<-h.mcpAuthSlots
-		} else {
-			cancel()
-		}
-		w := <-done
-		cancel()
-		if w.Code != want || h.store.TransactionCount() != before {
-			t.Errorf("revoked=%t: waiting bearer reached SQLite or returned %d, want %d", revoked, w.Code, want)
-		}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := httptest.NewRequest("POST", connectorIssuer, strings.NewReader(mcpRequest("tools/list", 1, nil))).WithContext(ctx)
+			r.Header = mcpHeader(access)
+			done := make(chan *httptest.ResponseRecorder, 1)
+			start := time.Now()
+			go func() {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				done <- w
+			}()
+			// Wait until the request is durably blocked on h.mcpAuthSlots. Bubble time
+			// stays at start while this goroutine revokes or cancels, so the 200 ms auth
+			// wait cannot expire before that action runs.
+			synctest.Wait()
+			select {
+			case w := <-done:
+				t.Fatalf("revoked=%t: authentication returned %d instead of waiting", revoked, w.Code)
+			default:
+			}
+			if _, users := connectorAuthUsers(h); users != 1 {
+				t.Fatalf("revoked=%t: authentication never entered its wait (users=%d)", revoked, users)
+			}
+			want := http.StatusTooManyRequests
+			if revoked {
+				w := connectorCall(h, "POST", "/mcp/revoke", url.Values{"token": {access}}.Encode(), basicAuth(clientID, secret))
+				if w.Code != http.StatusOK {
+					t.Fatal("could not revoke a waiting request's grant")
+				}
+				want = http.StatusUnauthorized
+			}
+			before := h.store.TransactionCount()
+			if revoked {
+				<-h.mcpAuthSlots
+			} else {
+				cancel()
+			}
+			w := <-done
+			if w.Code != want || h.store.TransactionCount() != before || time.Since(start) != 0 {
+				t.Errorf("revoked=%t: waiting bearer reached SQLite, waited %v, or returned %d, want %d", revoked, time.Since(start), w.Code, want)
+			}
+		})
 	}
 }
 
