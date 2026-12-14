@@ -258,3 +258,20 @@ func bytesOf(n int) []byte {
 	}
 	return b
 }
+
+func TestCheckResponseTotalUnchecked(t *testing.T) {
+	if got := (CheckResponse{}).TotalUnchecked(); got != 0 {
+		t.Fatalf("empty TotalUnchecked = %d, want 0", got)
+	}
+	if got := (CheckResponse{UncheckedPaths: []string{"a:1.txt", `b\c`}}).TotalUnchecked(); got != 2 {
+		t.Fatalf("listed-only TotalUnchecked = %d, want 2", got)
+	}
+	n := 105
+	if got := (CheckResponse{UncheckedPaths: []string{"a:1.txt"}, UncheckedCount: &n, UncheckedTruncated: true}).TotalUnchecked(); got != 105 {
+		t.Fatalf("truncated TotalUnchecked = %d, want 105", got)
+	}
+	small := 1
+	if got := (CheckResponse{UncheckedPaths: []string{"a:1.txt", `b\c`}, UncheckedCount: &small}).TotalUnchecked(); got != 2 {
+		t.Fatalf("smaller-count TotalUnchecked = %d, want 2", got)
+	}
+}

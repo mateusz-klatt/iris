@@ -39,9 +39,28 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.checkPaths(repo, r.Host, r.Worktree, incoming, "", r.Paths)
+	// Split usable and unusable paths so one odd staged name never disables checks
+	// for the remaining files. Keep returning bad_request when every supplied path
+	// is unusable so older guards still warn rather than allowing silently.
+	usable := make([]string, 0, len(r.Paths))
+	var unchecked []string
+	for _, raw := range r.Paths {
+		p, err := cleanPath(raw, false)
+		if err != nil {
+			unchecked = append(unchecked, raw)
+			continue
+		}
+		usable = append(usable, p)
+	}
+	if len(r.Paths) > 0 && len(usable) == 0 {
+		return nil, fail("bad_request", "guard check has no usable paths")
+	}
+	out, err := t.checkPaths(repo, r.Host, r.Worktree, incoming, "", usable)
 	if err != nil {
 		return nil, err
+	}
+	if len(unchecked) > 0 {
+		out["unchecked_paths"] = unchecked
 	}
 	// Shell reconcile calls checkPaths and keeps every overlap. Only this route
 	// is read by a client that stops at 1 MiB, so only this route is bounded.
@@ -71,11 +90,7 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 	}
 	conflicts := []map[string]any{}
 	advisories := []map[string]any{}
-	for _, raw := range paths {
-		p, err := cleanPath(raw, false)
-		if err != nil {
-			return nil, err
-		}
+	for _, p := range paths {
 		key := pathKey(p, policy)
 		for _, c := range claims {
 			if !overlaps(key, "exact", c.Key, c.Kind) {
@@ -187,6 +202,7 @@ const maxNamedFences = 20
 
 // guardConflictLimit is how many conflict entries POST /v1/guard/check returns.
 // guardAdvisoryLimit applies the same cap to advisories, which share that body.
+// guardUncheckedLimit applies the same cap to unchecked_paths.
 // guardStringBudget is the most bytes one of those entries' path, holder,
 // branch, worktree, host or repository id may take inside a JSON string.
 // guardResponseBudget is the most the bounded body encodes to. A client reads
@@ -194,6 +210,7 @@ const maxNamedFences = 20
 const (
 	guardConflictLimit  = 100
 	guardAdvisoryLimit  = 100
+	guardUncheckedLimit = 100
 	guardStringBudget   = 256
 	guardResponseBudget = 384 << 10
 )
@@ -264,7 +281,32 @@ func finishGuard(out map[string]any) map[string]any {
 		}
 		out["advisories_truncated"] = truncated
 	}
+	if unchecked, ok := out["unchecked_paths"].([]string); ok {
+		boundUncheckedPaths(out, unchecked)
+	}
 	return out
+}
+
+// boundUncheckedPaths caps unusable paths reported by guard check and shell reconcile
+// so long or numerous odd names stay well under the client's 1 MiB response limit.
+// When empty, nothing is added so normal responses keep their existing fields.
+func boundUncheckedPaths(out map[string]any, paths []string) {
+	total := len(paths)
+	if total == 0 {
+		return
+	}
+	truncated := total > guardUncheckedLimit
+	shown := paths
+	if truncated {
+		shown = paths[:guardUncheckedLimit]
+	}
+	listed := make([]string, len(shown))
+	for i, p := range shown {
+		listed[i] = boundGuardText(p)
+	}
+	out["unchecked_paths"] = listed
+	out["unchecked_count"] = total
+	out["unchecked_truncated"] = truncated
 }
 
 func boundGuardFields(row map[string]any, keys []string) {

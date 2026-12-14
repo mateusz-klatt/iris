@@ -337,6 +337,8 @@ const (
 	LimitRequestBody = "request_body_limit"
 	// SkipReasonClaimReserve identifies reconcile paths left unclaimed to preserve edit headroom.
 	SkipReasonClaimReserve = "claim_reserve"
+	// SkipReasonUnusablePath identifies status paths reconcile skipped because their names cannot be compared or claimed.
+	SkipReasonUnusablePath = "unusable_path"
 )
 
 // Limit returns the allowlisted limit identifier decoded from details.limit
@@ -643,6 +645,22 @@ type CheckResponse struct {
 	Skipped int `json:"skipped,omitempty"`
 	// SkipReason names why a shell reconcile left changed paths unclaimed.
 	SkipReason string `json:"skip_reason,omitempty"`
+	// UncheckedPaths names paths the hub could not compare, capped at 100.
+	UncheckedPaths []string `json:"unchecked_paths,omitempty"`
+	// UncheckedCount is how many paths could not be compared. Nil means the field
+	// was omitted, and the caller uses len(UncheckedPaths).
+	UncheckedCount *int `json:"unchecked_count,omitempty"`
+	// UncheckedTruncated is true when UncheckedPaths is shorter than UncheckedCount.
+	UncheckedTruncated bool `json:"unchecked_truncated,omitempty"`
+}
+
+// TotalUnchecked returns how many paths the hub could not compare, preferring
+// UncheckedCount over len(UncheckedPaths) when larger.
+func (r CheckResponse) TotalUnchecked() int {
+	if r.UncheckedCount != nil && *r.UncheckedCount > len(r.UncheckedPaths) {
+		return *r.UncheckedCount
+	}
+	return len(r.UncheckedPaths)
 }
 
 // AllowlistedSkipReason returns the allowlisted skip reason for a shell reconcile that left

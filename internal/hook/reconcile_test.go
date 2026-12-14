@@ -230,6 +230,7 @@ func TestParseReconcileSkipped(t *testing.T) {
 		wantOK   bool
 	}{
 		{"shell reconcile skipped (claim_reserve): 120 path(s)", ReconcileSkippedClaimReserve, 120, true},
+		{"shell reconcile skipped (unusable_path): 2 path(s)", ReconcileSkippedUnusablePath, 2, true},
 		{"shell reconcile skipped (unknown): 3 path(s)", ReconcileSkippedUnknown, 3, true},
 		{"shell reconcile skipped (secret): 3 path(s)", "", 0, false},
 		{"shell reconcile skipped (claim_reserve): 3", "", 0, false},
@@ -386,5 +387,78 @@ func TestShellReserveAllowsFollowUpEditsAndLogsObservation(t *testing.T) {
 	failures, err := ReadRecentFailures(token, 10)
 	if err != nil || len(failures) != 1 || failures[0].Error != "hub request failed: too_large (claim_limit)" {
 		t.Fatalf("failures at 500 cap = %+v, err = %v", failures, err)
+	}
+}
+
+func TestShellReconcileFirstSnapshotOnlyUnusableStillClaimsLaterChange(t *testing.T) {
+	root := gitRepo(t)
+	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+	server.Start()
+	defer server.Close()
+
+	token := tokenFile(t)
+	getenv := func(key string) string {
+		switch key {
+		case "IRIS_TOKEN_FILE":
+			return token
+		case "IRIS_HUB_URL":
+			return server.URL
+		default:
+			return ""
+		}
+	}
+	client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}}
+	runHook := func(event, body string, status func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error)) Output {
+		return Runner{
+			ClientName:    "claude",
+			EventName:     event,
+			Stdin:         strings.NewReader(body),
+			Getenv:        getenv,
+			Hub:           client,
+			Host:          func() string { return "testhost" },
+			Ancestor:      func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			Status:        status,
+			ShellDeadline: time.Minute,
+			after:         never,
+			logAfter:      never,
+		}.Run()
+	}
+
+	shellPayload := fmt.Sprintf(`{"session_id":"s-unusable","cwd":%q,"tool_name":"Bash","tool_input":{"command":"touch mine.go"}}`, root)
+	beforeOut := runHook("PreToolUse", shellPayload, func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+		return map[string]string{`back\slash`: "??"}, nil
+	})
+	assertAllow(t, ClientClaude, beforeOut)
+	if failures, err := ReadRecentFailures(token, 10); err != nil || len(failures) != 0 {
+		t.Fatalf("first all-unusable snapshot failed open: %+v %v", failures, err)
+	}
+
+	afterOut := runHook("PostToolUse", shellPayload, func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+		return map[string]string{`back\slash`: "??", "mine.go": "??"}, nil
+	})
+	assertAllow(t, ClientClaude, afterOut)
+	obs, err := ReadRecentObservations(token, 10)
+	if err != nil || len(obs) != 2 || obs[0].Error != "shell reconcile skipped (unusable_path): 1 path(s)" || obs[1].Error != "shell reconcile skipped (unusable_path): 1 path(s)" {
+		t.Fatalf("observations = %+v, err = %v", obs, err)
+	}
+
+	var bound hubclient.SessionResponse
+	if err := client.Do(context.Background(), "POST", "/v1/bind", map[string]any{"client": "claude", "host": "testhost", "session_id": "s-unusable"}, &bound); err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Claims []struct{ Path string }
+	}
+	if err := client.Do(context.Background(), "GET", "/v1/claims?repository_id="+url.QueryEscape(bound.RepositoryID), nil, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Claims) != 1 || listed.Claims[0].Path != "mine.go" {
+		t.Fatalf("claims = %+v, want [mine.go]", listed.Claims)
 	}
 }

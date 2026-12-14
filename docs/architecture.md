@@ -186,8 +186,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    Unknown tools,
-   cross-loads, and shell reconcile skips at the `claim_reserve` headroom ceiling (`shell reconcile
-   skipped (claim_reserve): <count> path(s)`, or `unknown` when omitted or unrecognized) are not
+   cross-loads, and shell reconcile skips (`shell reconcile skipped (claim_reserve): <count>
+   path(s)` at the headroom ceiling, `shell reconcile skipped (unusable_path): <count> path(s)`
+   for unusable status names, or `unknown` when omitted or unrecognized) are not
    failures, but doctor reports them too, from `hook-observed.log` (gap review
    C4), using the same relocated-plus-default merge. Neither is a session-file operation a hook
    skipped, such as a told state its lock budget kept it from writing: the hook's allow or deny is
@@ -1370,9 +1371,11 @@ will not interrupt, can still run past the limit, and the hook sends the kill wi
 see it land. On Windows only the process Iris started is killed, so what it started can outlive
 the limit; that has not been measured there.
 
-The hub skips unusable status paths, such as a Unix filename with a backslash, when it can
-keep the other paths. Skipped paths get no comparison or claim. A nonempty status with no
-usable path is refused and leaves the baseline intact.
+The hub skips unusable status paths, such as a Unix filename with a backslash or a leading
+drive prefix, and still records the usable subset (empty when none are usable) as the baseline
+so later changes to usable files are compared and claimed. Skipped paths get no comparison or
+claim; the response names them in `unchecked_paths`, an `after` response notes them in `message`,
+and the hook records the count in `hook-observed.log`.
 
 Status compares each path's two-letter code, not its content. A second change to a path that
 was already dirty therefore goes unseen. A submodule is a single path in its superproject: it

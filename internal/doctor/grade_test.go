@@ -208,6 +208,7 @@ func TestReconcileReserveObservationIsReportedAndStaysOK(t *testing.T) {
 	}
 	log := obsLine(integrate.Claude, "shell reconcile skipped (claim_reserve): 120 path(s)") +
 		obsLine(integrate.Claude, "shell reconcile skipped (claim_reserve): 5 path(s)") +
+		obsLine(integrate.Claude, "shell reconcile skipped (unusable_path): 2 path(s)") +
 		obsLine(integrate.Codex, "shell reconcile skipped (unknown): 7 path(s)")
 	if err := os.WriteFile(filepath.Join(filepath.Dir(token), "hook-observed.log"), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
@@ -227,8 +228,9 @@ func TestReconcileReserveObservationIsReportedAndStaysOK(t *testing.T) {
 	}
 	claude := res.Report.Clients[0]
 	for _, want := range []string{
-		"observed in 24 h: shell reconcile skipped (claim_reserve) (2)",
+		"observed in 24 h: shell reconcile skipped (claim_reserve) (2); shell reconcile skipped (unusable_path) (1)",
 		"shell reconcile skipped 125 path(s) due to the claim_reserve reserve",
+		"shell reconcile skipped 2 status path(s) whose names cannot be compared or claimed",
 		".gitignore",
 	} {
 		if !strings.Contains(claude.Detail, want) {

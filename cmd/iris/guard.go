@@ -40,6 +40,9 @@ func runGuard(args []string) error {
 			fmt.Fprintf(os.Stderr, "Iris: guard could not check claims; allowing commit: %v\n", err)
 			return nil
 		}
+		if text := guard.UncheckedText(report.UncheckedPaths, report.UncheckedCount); text != "" {
+			fmt.Fprintln(os.Stderr, text)
+		}
 		if err := guardRefusal(report); err != nil {
 			return err
 		}

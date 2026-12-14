@@ -1469,8 +1469,16 @@ is absent it refuses when `conflicts` is not empty. `path`, `claimed_path`, `hol
 and `host` are shortened so each takes at most 256 bytes inside a JSON string; a shortened value
 ends with an ellipsis. `advisories` is capped at 100 entries in the same way (`advisories_truncated`
 when that happens; `repository_id` is bounded like the other strings), so a refusal fits in the
-client's 1 MiB read and is not mistaken for a hub failure. Shell reconciliation is not this page:
-it has no `conflict_count` and does not apply the cap. Git's staged rename
+client's 1 MiB read and is not mistaken for a hub failure. When `paths` mixes usable and unusable
+names (such as backslashes, leading drive prefixes, absolute paths or `..` components), the hub
+compares every usable path and names the skipped ones in `unchecked_paths` (capped at 100 entries
+bounded to 256 bytes each, with `unchecked_count` and `unchecked_truncated`, all omitted when none
+were skipped). `message` stays empty when no usable path conflicts, so older guards do not refuse a
+conflict-free commit; if `paths` is nonempty and holds no usable path, the hub still returns
+`bad_request` so older guards warn rather than allowing silently. A current `iris guard check` warns
+about `unchecked_paths` on standard error and falls back to retrying the usable subset when an
+older hub refuses the whole list with `bad_request`. Shell reconciliation is not this page:
+it has no `conflict_count` and does not apply the conflict cap. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
@@ -1492,8 +1500,12 @@ is the holder. Release still checks generation and ownership; no new exemption i
 
 `POST /v1/shell/reconcile` accepts `execution_id`, `generation`, `kind` (`before` or
 `after`), and `status`, a map of literal path to porcelain XY status. The hub skips unusable
-paths when the snapshot has other paths it can reconcile. A nonempty status with no
-usable path returns `bad_request` and leaves the baseline intact. The hub stores a
+paths, records the remaining usable subset (empty when none are usable) as the baseline, and
+names the skipped paths in `unchecked_paths` (capped at 100 entries bounded to 256 bytes each,
+with `unchecked_count` and `unchecked_truncated`, omitted when none were skipped). `message`
+stays empty unless there is a conflict, advisory or reserve skip, so a persistent odd untracked
+file does not repeat in model context after every command; the hook records the count in
+`hook-observed.log` for `iris doctor`. The hub stores a
 snapshot per Execution. `before` establishes the baseline; `after` compares and
 replaces it, returning the same response shape. The first post without a baseline
 only records it. Multiple live Executions in the same host/worktree suppress

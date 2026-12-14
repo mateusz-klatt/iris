@@ -174,6 +174,9 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		if out.Skipped > 0 {
 			state.observe(reconcileSkippedObservation(out.AllowlistedSkipReason(), out.Skipped))
 		}
+		if n := out.TotalUnchecked(); n > 0 {
+			state.observe(reconcileSkippedObservation(hubclient.SkipReasonUnusablePath, n))
+		}
 		// After a command, the answer's attention is said as an edit's is (ADR 017, decision 6).
 		note := ""
 		if ev.Kind == KindPostTool && out.Attention != nil && carriesToolContext(ev.Client) {
@@ -345,6 +348,9 @@ const (
 	// ReconcileSkippedClaimReserve is the observation kind recorded when shell reconcile
 	// leaves changed paths unclaimed to preserve live-claim headroom for edits.
 	ReconcileSkippedClaimReserve = "shell reconcile skipped (" + hubclient.SkipReasonClaimReserve + ")"
+	// ReconcileSkippedUnusablePath is the observation kind recorded when shell reconcile
+	// skips status paths whose names cannot be compared or claimed.
+	ReconcileSkippedUnusablePath = "shell reconcile skipped (" + hubclient.SkipReasonUnusablePath + ")"
 	// ReconcileSkippedUnknown is the observation kind recorded when shell reconcile skips
 	// paths without a recognized allowlisted reason.
 	ReconcileSkippedUnknown = "shell reconcile skipped (unknown)"
@@ -352,16 +358,19 @@ const (
 
 func reconcileSkippedObservation(reason string, skipped int) string {
 	kind := ReconcileSkippedUnknown
-	if reason == hubclient.SkipReasonClaimReserve {
+	switch reason {
+	case hubclient.SkipReasonClaimReserve:
 		kind = ReconcileSkippedClaimReserve
+	case hubclient.SkipReasonUnusablePath:
+		kind = ReconcileSkippedUnusablePath
 	}
 	return fmt.Sprintf("%s: %d path(s)", kind, skipped)
 }
 
 // ParseReconcileSkipped parses an observation recorded by shell reconcile when it skipped
-// claiming paths. It returns the allowlisted kind, skipped path count, and true on match.
+// claiming or checking paths. It returns the allowlisted kind, skipped path count, and true on match.
 func ParseReconcileSkipped(text string) (kind string, skipped int, ok bool) {
-	for _, candidate := range []string{ReconcileSkippedClaimReserve, ReconcileSkippedUnknown} {
+	for _, candidate := range []string{ReconcileSkippedClaimReserve, ReconcileSkippedUnusablePath, ReconcileSkippedUnknown} {
 		rest, matched := strings.CutPrefix(text, candidate+": ")
 		if !matched {
 			continue

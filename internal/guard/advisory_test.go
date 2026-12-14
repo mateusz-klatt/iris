@@ -20,3 +20,27 @@ func TestAdvisoryTextNamesTheOverlapAndUnknownLocation(t *testing.T) {
 		t.Fatal(two)
 	}
 }
+
+func TestUncheckedTextNamesAndEscapesSkippedPaths(t *testing.T) {
+	if UncheckedText(nil, nil) != "" {
+		t.Fatal(UncheckedText(nil, nil))
+	}
+	one := UncheckedText([]string{"a:1.txt"}, nil)
+	if one != "Iris: guard did not check 1 staged path because Iris cannot compare its name against claims: a:1.txt." {
+		t.Fatalf("one = %q", one)
+	}
+	two := UncheckedText([]string{"a:1.txt", "b\\c\nd"}, nil)
+	if two != `Iris: guard did not check 2 staged paths because Iris cannot compare their names against claims: a:1.txt, b\c\u000ad.` {
+		t.Fatalf("two = %q", two)
+	}
+	five := 5
+	truncated := UncheckedText([]string{"a:1.txt", `b\c`}, &five)
+	if truncated != `Iris: guard did not check 5 staged paths because Iris cannot compare their names against claims: a:1.txt, b\c (and 3 more).` {
+		t.Fatalf("truncated = %q", truncated)
+	}
+	three := 3
+	countOnly := UncheckedText(nil, &three)
+	if countOnly != "Iris: guard did not check 3 staged paths because Iris cannot compare their names against claims." {
+		t.Fatalf("countOnly = %q", countOnly)
+	}
+}
