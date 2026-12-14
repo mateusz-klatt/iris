@@ -93,10 +93,8 @@ interface MailboxPage<Item> {
 }
 
 interface MailboxList extends MailboxPage<ThreadSummary> {
-  searchFilters?: string;
+  filters: string;
 }
-
-const emptyMailbox: MailboxList = { items: [] };
 
 function openingKey(opening: ThreadOpening): string {
   return `${opening.id}:${opening.generation}`;
@@ -589,17 +587,18 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [query, setQuery] = useState(initialFilters?.q ?? "");
   const [searchDraft, setSearchDraft] = useState(initialFilters?.q ?? "");
   const [searchSort, setSearchSort] = useState<SearchSort>(initialFilters?.sort ?? "newest");
-  const effectiveSort: SearchSort = query.trim() === "" ? "newest" : searchSort;
+  const isSearch = query.trim() !== "";
+  const effectiveSort: SearchSort = isSearch ? searchSort : "newest";
   const filters = threadFilters(repositoryId, participant, query, effectiveSort, toYou);
-  const searchFilters = query.trim() === "" ? undefined : filters;
-  const [loadedMailbox, setMailbox] = useState<MailboxList>(emptyMailbox);
-  const mailbox = loadedMailbox.searchFilters === searchFilters ? loadedMailbox : emptyMailbox;
-  // Wait whenever the loaded list belongs to other filters, including just after a search is
-  // cleared: its matches are not the inbox, and an empty panel would flash until threads load.
-  const waitingForMailbox = loadedMailbox.searchFilters !== searchFilters;
+  const [loadedMailbox, setMailbox] = useState<MailboxList | null>(null);
+  // Wait until the current filters have an answer, so neither the empty state nor another view's
+  // threads flash before the first response arrives.
+  const mailbox = loadedMailbox?.filters === filters ? loadedMailbox : null;
   // Keep the number of opened pages for the current search or thread filters.
   const [openedPages, setOpenedPages] = useState({ filters: "", pages: 1 });
-  const [threadsError, setThreadsError] = useState(false);
+  const [threadsErrorFilters, setThreadsErrorFilters] = useState<string | null>(null);
+  const threadsError = threadsErrorFilters === filters;
+  const loadingMailbox = mailbox === null && !threadsError;
   const [openedThread, setOpenedThread] = useState<ThreadOpening | null>(() => {
     const link = initialRoute.kind === "allowed" ? initialRoute.route.messageTarget : undefined;
     return link === undefined ? null : { id: link.threadId, generation: 0, link, restored: true };
@@ -1385,7 +1384,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           break;
         }
       }
-      return { items, next: before, searchFilters };
+      return { items, next: before, filters };
     };
     void loadMailbox()
       .then((result) => {
@@ -1393,12 +1392,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           if (effectiveSort === "relevance" && result.items.length > 0 && !result.items.some((item) => item.match !== undefined)) {
             setSearchSort("newest");
             setNotice(translationRef.current("operator.sortRelevanceUnavailable"));
-            setMailbox({ ...result, searchFilters: threadFilters(repositoryId, participant, query, "newest", toYou) });
-            setThreadsError(false);
+            setMailbox({ ...result, filters: threadFilters(repositoryId, participant, query, "newest", toYou) });
+            setThreadsErrorFilters(null);
             return;
           }
           setMailbox(result);
-          setThreadsError(false);
+          setThreadsErrorFilters(null);
         }
       })
       .catch((error: unknown) => {
@@ -1406,14 +1405,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           return;
         }
         if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
-          setMailbox(emptyMailbox);
+          setMailbox(null);
         }
-        setThreadsError(true);
+        setThreadsErrorFilters(filters);
       });
     return () => {
       ignore = true;
     };
-  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, searchFilters, threadRevision, toYou]);
+  }, [effectiveSort, filters, participant, openedPages, phase, query, repositoryId, threadRevision, toYou]);
 
   const applyReplySuggestion = useCallback((messages: ThreadMessage[], scope: string, agents: Agent[]) => {
     const fresh = resolveReplySuggestion(messages, member, agents, me, peopleRef.current ?? [], translationRef.current);
@@ -1978,7 +1977,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       {overview.repositories.map((repository) => <option key={repository.id} value={repository.id}>{recordName(repository, t)} · {repository.id}</option>)}
                     </select>
                   </label>
-                  {searchFilters !== undefined ? <label>{t("operator.searchSort")}
+                  {isSearch ? <label>{t("operator.searchSort")}
                     <select id="iris-mail-sort" name="sort" value={searchSort} onChange={(event) => {
                       const nextSort = event.target.value as SearchSort;
                       setNotice("");
@@ -2000,40 +1999,45 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 </form>
                 <div className="mailbox-layout" data-reading={selectedId !== null ? "yes" : "no"}>
                   <div ref={mailboxList} className="mailbox-list">
-                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1} aria-describedby={notice.length > 0 ? noticeId : undefined}>{t(searchFilters !== undefined ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
+                    <div className="panel-heading"><h2 ref={listTitle} tabIndex={-1} aria-describedby={notice.length > 0 ? noticeId : undefined}>{t(isSearch ? "operator.messageSearchResults" : "operator.threads")}</h2></div>
                     {threadsError ? <p role="alert">{t("operator.loadError")}</p> : null}
+                    {loadingMailbox ? <p className="state-panel" role="status">{t("inbox.loading")}</p> : null}
                     {/* Search results, or their empty state, are announced once they arrive; the inbox is not. */}
-                    <div className="thread-list" aria-busy={waitingForMailbox && !threadsError} aria-live={searchFilters !== undefined ? "polite" : undefined}>
-                      {waitingForMailbox ? null : mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(searchFilters !== undefined ? "operator.emptyMessageSearch" : mailScope === "mine" && !toYou && query === "" && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{searchFilters === undefined && !toYou ? <p>{t("console.emptyHint")}</p> : null}</div> : (
-                        <ul className="message-list">
-                          {mailbox.items.map((item) => <li key={item.id}>
-                            <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 || item.to_you?.unread ? "yes" : "no"} onClick={(event) => {
-                              if (mailbox.searchFilters === undefined) {
-                                openThread(item.id, event.currentTarget);
-                              } else {
-                                openSearchTarget(item.match !== undefined ? { threadId: item.id, messageId: item.match.message_id } : { threadId: item.id }, event.currentTarget);
-                              }
-                            }}>
-                              <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
-                              <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· <bdi>{author.sender_display_name || author.sender_username}</bdi>{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map((person, index) => <Fragment key={person.id}>{index > 0 ? ", " : null}<bdi>{personName(person)}</bdi></Fragment>)}</span>}</span>
-                              {item.match !== undefined ? (
-                                <span className="thread-match">
-                                  <span className="thread-match-meta">
-                                    <span>{item.match.sender_account_id ? <SharedAuthor person={item.match.sender_display_name || item.match.sender_username} sender={item.match.sender_connector ?? item.match.sender} locale={item.match.sender_correspondence_locale} /> : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
-                                    <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
-                                  </span>
-                                  <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
-                                </span>
-                              ) : null}
-                              <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span>{item.to_you === undefined ? null : <span data-unread={item.to_you.unread > 0 ? "yes" : "no"}>{t("people.toYou")}: {t("operator.unread", { count: item.to_you.unread })}</span>}<span data-unread={item.unread > 0 ? "yes" : "no"}>{t("operator.unread", { count: item.unread })}</span></span>
-                              <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
-                            </button>
-                          </li>)}
-                        </ul>
+                    <div className="thread-list" aria-busy={loadingMailbox} aria-live={isSearch ? "polite" : undefined}>
+                      {mailbox === null ? null : (
+                        <>
+                          {mailbox.items.length === 0 ? <div className="thread-empty"><h3>{t(isSearch ? "operator.emptyMessageSearch" : mailScope === "mine" && !toYou && repositoryId === "" ? "console.emptyInbox" : "operator.emptyThreads")}</h3>{!isSearch && !toYou ? <p>{t("console.emptyHint")}</p> : null}</div> : (
+                            <ul className="message-list">
+                              {mailbox.items.map((item) => <li key={item.id}>
+                                <button type="button" className="thread-row" aria-current={item.id === selectedId ? "true" : undefined} data-unread={item.unread > 0 || item.to_you?.unread ? "yes" : "no"} onClick={(event) => {
+                                  if (!isSearch) {
+                                    openThread(item.id, event.currentTarget);
+                                  } else {
+                                    openSearchTarget(item.match !== undefined ? { threadId: item.id, messageId: item.match.message_id } : { threadId: item.id }, event.currentTarget);
+                                  }
+                                }}>
+                                  <span className="thread-row-top"><strong>{item.subject}</strong><time dateTime={item.last_at}>{formatWhen(item.last_at, i18n.language)}</time></span>
+                                  <span className="thread-participants">{item.participants.map((name, index) => <Fragment key={name}>{index > 0 ? ", " : null}<AgentName name={name} label={item.participant_labels?.[name]} /></Fragment>)}{item.authors?.map((author) => <Fragment key={JSON.stringify([author.sender_account_id, author.sender_username, author.sender_display_name, author.sender_correspondence_locale ?? null])}>{" "}<span className="thread-author">· <bdi>{author.sender_display_name || author.sender_username}</bdi>{author.sender_correspondence_locale ? t("accountUi.correspondenceLabel", { locale: author.sender_correspondence_locale }) : ""}</span></Fragment>)}{item.people === undefined ? null : <span className="thread-people"> · {t("message.to")}: {item.people.map((person, index) => <Fragment key={person.id}>{index > 0 ? ", " : null}<bdi>{personName(person)}</bdi></Fragment>)}</span>}</span>
+                                  {item.match !== undefined ? (
+                                    <span className="thread-match">
+                                      <span className="thread-match-meta">
+                                        <span>{item.match.sender_account_id ? <SharedAuthor person={item.match.sender_display_name || item.match.sender_username} sender={item.match.sender_connector ?? item.match.sender} locale={item.match.sender_correspondence_locale} /> : <AgentName name={item.match.sender} label={item.participant_labels?.[item.match.sender]} />}</span>
+                                        <time dateTime={item.match.created_at}>{formatWhen(item.match.created_at, i18n.language)}</time>
+                                      </span>
+                                      <span className="message-search-snippet" dir="auto">{item.match.snippet}</span>
+                                    </span>
+                                  ) : null}
+                                  <span className="thread-row-bottom"><span>{t("inbox.count", { count: item.count })}</span>{item.to_you === undefined ? null : <span data-unread={item.to_you.unread > 0 ? "yes" : "no"}>{t("people.toYou")}: {t("operator.unread", { count: item.to_you.unread })}</span>}<span data-unread={item.unread > 0 ? "yes" : "no"}>{t("operator.unread", { count: item.unread })}</span></span>
+                                  <span className="sr-only">{t("operator.openThread", { subject: item.subject })}</span>
+                                </button>
+                              </li>)}
+                            </ul>
+                          )}
+                          {mailbox.next !== undefined ? <button type="button" className="back-link" onClick={() => {
+                            setOpenedPages((opened) => ({ filters, pages: opened.filters === filters ? opened.pages + 1 : 2 }));
+                          }}>{t(!isSearch ? "operator.olderThreads" : effectiveSort === "relevance" ? "operator.moreMessageResults" : "operator.olderMessageResults")}</button> : null}
+                        </>
                       )}
-                      {mailbox.next !== undefined ? <button type="button" className="back-link" onClick={() => {
-                        setOpenedPages((opened) => ({ filters, pages: opened.filters === filters ? opened.pages + 1 : 2 }));
-                      }}>{t(searchFilters === undefined ? "operator.olderThreads" : effectiveSort === "relevance" ? "operator.moreMessageResults" : "operator.olderMessageResults")}</button> : null}
                     </div>
                   </div>
                   {selectedId === null ? <div className="thread-empty"><h2>{t("console.selectThread")}</h2><p>{t("console.selectHint")}</p></div> : (

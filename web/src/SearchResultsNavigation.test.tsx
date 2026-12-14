@@ -365,6 +365,7 @@ it("announces search results politely and waits for the inbox after the search i
   await user.clear(field);
   await user.click(screen.getByRole("button", { name: "Search" }));
   await waitFor(() => expect(screen.queryByText("No matching messages.")).toBeNull());
+  expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
   expect(list).toHaveAttribute("aria-busy", "true");
   expect(list).not.toHaveAttribute("aria-live");
   expect(screen.queryByText("No conversations with you yet")).toBeNull();
@@ -374,6 +375,7 @@ it("announces search results politely and waits for the inbox after the search i
     await released;
   });
   expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
+  expect(screen.queryByText("Loading messages…")).toBeNull();
   expect(list).toHaveAttribute("aria-busy", "false");
 });
 
@@ -475,6 +477,7 @@ it("falls back to newest sort with a neutral notice when the hub ignores relevan
   expect(await screen.findByText("No matching messages.")).toBeVisible();
   await user.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "relevance");
   await waitFor(() => expect(window.location.hash).toBe("#/messages?q=nothing&sort=relevance"));
+  expect(await screen.findByText("No matching messages.")).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Sort" })).toHaveValue("relevance");
   expect(screen.queryByRole("status")).toBeNull();
 });

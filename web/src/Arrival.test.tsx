@@ -65,6 +65,7 @@ describe("mail addressed to the person", () => {
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Open the conversation" })).toBeNull();
 
@@ -165,6 +166,7 @@ describe("mail addressed to the person", () => {
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     act(() => onFrame?.({ cursor: 2, kind: "person_mail" }));
     act(() => onFrame?.({ cursor: 3, kind: "changed" }));
     await act(async () => {
@@ -266,6 +268,7 @@ describe("mail addressed to the person", () => {
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
 
     // Two concurrent person_mail pings: the second settles before the first.

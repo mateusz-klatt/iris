@@ -197,6 +197,7 @@ describe("a tone for every visible message", () => {
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     recent = [mail(2, "codex-sample", "knock", "ag_codex"), mail(1, "claude-host", "click", "ag_claude")];
     const seen = fetches;
     act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
@@ -253,6 +254,7 @@ describe("a tone for every visible message", () => {
     let onFrame: ((frame: WatchFrame) => void) | undefined;
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={60_000} />);
     expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Rollout check/ })).toBeVisible();
     unread = 2;
     recent = [
       mail(2, "claude-host", "bell", "ag_claude"),
