@@ -195,17 +195,17 @@ func TestAncestorFailureSendsNoProcess(t *testing.T) {
 func TestClaimPathsKeepsARenameOnlyWhenBothEndsAreInside(t *testing.T) {
 	repo := gitinfo.Repo{Worktree: "/r"}
 	r := Runner{}
-	_, from, to := r.claimPaths(repo, Event{RenameFrom: "/r/a", RenameTo: "/r/b", Paths: []string{"/r/a"}})
-	if from != "a" || to != "b" {
-		t.Fatal(from, to)
+	_, from, to, unusable := r.claimPaths(repo, Event{RenameFrom: "/r/a", RenameTo: "/r/b", Paths: []string{"/r/a"}})
+	if from != "a" || to != "b" || unusable != 0 {
+		t.Fatal(from, to, unusable)
 	}
-	_, from, to = r.claimPaths(repo, Event{RenameFrom: "/r/a", RenameTo: "/elsewhere/b"})
-	if from != "" || to != "" {
-		t.Fatal(from, to)
+	_, from, to, unusable = r.claimPaths(repo, Event{RenameFrom: "/r/a", RenameTo: "/elsewhere/b"})
+	if from != "" || to != "" || unusable != 0 {
+		t.Fatal(from, to, unusable)
 	}
-	_, from, to = r.claimPaths(repo, Event{RenameFrom: "/elsewhere/a", RenameTo: "/r/b"})
-	if from != "" || to != "" {
-		t.Fatal(from, to)
+	_, from, to, unusable = r.claimPaths(repo, Event{RenameFrom: "/elsewhere/a", RenameTo: "/r/b"})
+	if from != "" || to != "" || unusable != 0 {
+		t.Fatal(from, to, unusable)
 	}
 }
 

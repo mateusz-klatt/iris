@@ -190,9 +190,10 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    Unknown tools,
-   cross-loads, and shell reconcile skips (`shell reconcile skipped (claim_reserve): <count>
-   path(s)` at the headroom ceiling, `shell reconcile skipped (unusable_path): <count> path(s)`
-   for unusable status names, or `unknown` when omitted or unrecognized) are not
+   cross-loads, unusable edit paths (`unusable edit path`), and shell reconcile skips (`shell
+   reconcile skipped (claim_reserve): <count> path(s)` at the headroom ceiling, `shell reconcile
+   skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
+   or unrecognized) are not
    failures, but doctor reports them too, from `hook-observed.log` (gap review
    C4), using the same relocated-plus-default merge. Neither is a session-file operation a hook
    skipped, such as a told state its lock budget kept it from writing: the hook's allow or deny is

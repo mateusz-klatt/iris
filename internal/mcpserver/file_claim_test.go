@@ -75,6 +75,16 @@ func TestAnExplicitClaimIsPlacedInTheCheckoutThatHoldsIt(t *testing.T) {
 	if _, ok, err := fileClaim(gone, "frontend/src/x.ts"); ok || err == nil || !strings.Contains(err.Error(), "is not a directory on this host") {
 		t.Fatalf("an absent worktree: %v %v", ok, err)
 	}
+
+	// If gitinfo.Relative refuses the placed checkout relative to the bound worktree
+	// (for example, a relative bound worktree on disk), fileClaim must return an error
+	// naming the claim path rather than silently returning an empty prefix.
+	t.Chdir(filepath.Dir(root))
+	relBound := binding.Bound{Worktree: filepath.Base(root), Capabilities: capable.Capabilities}
+	const claimPath = "frontend/src/x.ts"
+	if checkout, ok, err := fileClaim(relBound, claimPath); ok || err == nil || !strings.Contains(err.Error(), claimPath) {
+		t.Fatalf("unplaceable checkout: checkout=%v ok=%v err=%v, want error naming %q", checkout, ok, err, claimPath)
+	}
 }
 
 // The claim tool sends a submodule's path to the grouped route with its checkout, and the rest to
@@ -117,5 +127,36 @@ func TestTheClaimToolRefusesASessionOutsideGit(t *testing.T) {
 	out, failed := use(t, connect(t, f), "claim", map[string]any{"kind": "exact", "path": "frontend/src/x.ts", "key": "k"})
 	if !failed || !strings.Contains(fmt.Sprint(out), "outside any git checkout") || strings.Contains(fmt.Sprint(out), "not a directory") || len(f.calls) != 0 {
 		t.Fatalf("%v %v, calls %v", out, failed, f.calls)
+	}
+}
+
+func TestTheClaimToolRefusesInvalidPathsLocallyNamingThePath(t *testing.T) {
+	root := superproject(t)
+	worktree, _ := json.Marshal(root)
+	bind := fmt.Sprintf(`{"execution_id":"ex","generation":3,"repository_id":"rp","worktree":%s,"capabilities":["shell_scope","file_claims","batch_claims"]}`, worktree)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"single backslash", map[string]any{"kind": "exact", "path": `a\b.go`, "key": "k1"}, `a\b.go`},
+		{"single drive-like colon", map[string]any{"kind": "exact", "path": "c:/x.txt", "key": "k2"}, "c:/x.txt"},
+		{"batch with odd sibling", map[string]any{
+			"claims": []map[string]any{
+				{"kind": "exact", "path": "ok.go"},
+				{"kind": "exact", "path": `a\b.go`},
+			},
+			"key": "k3",
+		}, `a\b.go`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeHub{reply: `{}`, bind: bind}
+			out, failed := use(t, connect(t, f), "claim", tc.args)
+			errObj, _ := out["error"].(map[string]any)
+			msg, _ := errObj["message"].(string)
+			if !failed || errObj["code"] != "bad_request" || !strings.Contains(msg, fmt.Sprintf("%q", tc.want)) || len(f.calls) != 0 {
+				t.Fatalf("got out=%v failed=%v calls=%v; want local bad_request naming %q with 0 hub calls", out, failed, f.calls, tc.want)
+			}
+		})
 	}
 }

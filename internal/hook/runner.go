@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -473,12 +474,18 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		if len(ev.Paths) == 0 {
 			return state.fail(failNoPaths, allow)
 		}
-		paths, from, to := r.claimPaths(repo, ev)
+		paths, from, to, ownUnusable := r.claimPaths(repo, ev)
 		// Other checkouts are looked for before registering only when the event's own holds none
 		// of the paths: then they alone decide whether the edit needs the hub at all.
 		var groups []hubclient.ClaimGroup
+		var groupUnusable int
 		if len(paths) == 0 {
-			if groups = r.fileGroups(repo, ev); len(groups) == 0 {
+			groups, groupUnusable = r.fileGroups(repo, ev)
+			if len(groups) == 0 {
+				if max(ownUnusable, groupUnusable) > 0 {
+					state.observe(UnusableEditPath)
+					return state.fail(failNoPaths, allow)
+				}
 				return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
 			}
 		}
@@ -514,7 +521,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		if useFileClaims && groups == nil {
 			// Each file is claimed in the repository of the checkout it lies in (ADR 033).
 			// Intervening fileGroups work runs before the final admission check & publication.
-			groups = r.fileGroups(repo, ev)
+			groups, groupUnusable = r.fileGroups(repo, ev)
 		}
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			if admitErr == errEndedGeneration {
@@ -523,12 +530,22 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			return state.fail(admitErr, r.failOpen(state, ev, admitErr, allow))
 		}
 		r.learnScope(sess.Capabilities)
+		unusable := ownUnusable
+		if useFileClaims {
+			unusable = groupUnusable
+		}
+		if unusable > 0 {
+			state.observe(UnusableEditPath)
+		}
 		state.at("touch")
 		var touch hubclient.TouchResponse
 		if useFileClaims {
 			touch, err = files.TouchFiles(ctx, hubclient.TouchFilesRequest{ExecutionID: sess.ExecutionID, Generation: sess.Generation, ToolCallID: ev.ToolCallID, Groups: groups})
 		} else if len(paths) == 0 {
 			// An older hub takes paths of the event's checkout only, and none of these is.
+			if unusable > 0 {
+				return state.fail(failNoPaths, allow)
+			}
 			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
 		} else {
 			touch, err = r.Hub.Touch(ctx, hubclient.TouchRequest{
@@ -1026,61 +1043,60 @@ func singleSession(c Client) bool {
 	}
 }
 
-func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string) {
-	paths = repoPaths(repo.Worktree, ev.CWD, ev.Paths)
+// UnusableEditPath is the observation recorded when an edit hook refuses an
+// ambiguous or malformed path instead of guessing which file it writes.
+const UnusableEditPath = "unusable edit path"
+
+func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string, unusable int) {
+	paths, bad := repoPaths(repo.Worktree, ev.CWD, ev.Paths)
 	if ev.RenameFrom != "" {
-		if rel, err := relOne(repo.Worktree, ev.CWD, ev.RenameFrom); err == nil {
-			from = rel
-		}
+		from = resolveOne(repo.Worktree, ev.CWD, ev.RenameFrom, &bad)
 	}
 	if ev.RenameTo != "" {
-		if rel, err := relOne(repo.Worktree, ev.CWD, ev.RenameTo); err == nil {
-			to = rel
-		}
+		to = resolveOne(repo.Worktree, ev.CWD, ev.RenameTo, &bad)
 	}
 	if from == "" || to == "" {
 		from, to = "", ""
 	}
-	return paths, from, to
+	return paths, from, to, len(bad)
 }
 
-func repoPaths(root, cwd string, paths []string) []string {
+func repoPaths(root, cwd string, paths []string) ([]string, map[string]bool) {
 	var out []string
 	seen := map[string]bool{}
+	var bad map[string]bool
 	for _, p := range paths {
-		rel, err := relOne(root, cwd, p)
-		if err != nil || rel == "" || seen[rel] {
+		rel := resolveOne(root, cwd, p, &bad)
+		if rel == "" || seen[rel] {
 			continue
 		}
 		seen[rel] = true
 		out = append(out, rel)
 	}
-	return out
+	return out, bad
 }
 
-func relOne(root, cwd, p string) (string, error) {
-	if !isAbsPath(p) && cwd != "" {
-		p = joinPath(cwd, p)
+func resolveOne(root, cwd, p string, bad *map[string]bool) string {
+	rel, err := gitinfo.Resolve(root, cwd, p)
+	if err != nil {
+		if errors.Is(err, gitinfo.ErrUnusable) {
+			*bad = markUnusable(*bad, p)
+		}
+		return ""
 	}
-	return gitinfo.Relative(root, p)
+	if _, err := claimpath.CleanTouch(rel); err != nil {
+		*bad = markUnusable(*bad, p)
+		return ""
+	}
+	return rel
 }
 
-func isAbsPath(p string) bool {
-	p = strings.ReplaceAll(p, "\\", "/")
-	if strings.HasPrefix(p, "/") {
-		return true
+func markUnusable(bad map[string]bool, p string) map[string]bool {
+	if bad == nil {
+		bad = map[string]bool{}
 	}
-	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
-		return false
-	}
-	drive := p[0]
-	return ('A' <= drive && drive <= 'Z') || ('a' <= drive && drive <= 'z')
-}
-
-func joinPath(base, rel string) string {
-	base = strings.TrimRight(strings.ReplaceAll(base, "\\", "/"), "/")
-	rel = strings.TrimLeft(strings.ReplaceAll(rel, "\\", "/"), "/")
-	return base + "/" + rel
+	bad[p] = true
+	return bad
 }
 
 func readPayload(r io.Reader) ([]byte, error) {

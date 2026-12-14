@@ -47,9 +47,9 @@ func TestFileGroupsPlaceEachPathInItsOwnCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := Event{CWD: root, Paths: []string{filepath.Join(root, "README.md"), "frontend/src/x.ts", filepath.Join(other, "src", "main.go"), filepath.Join(t.TempDir(), "loose.txt"), "README.md"}, RenameFrom: "frontend/src/old.ts", RenameTo: "frontend/src/new.ts"}
-	groups := Runner{}.fileGroups(repo, ev)
-	if len(groups) != 3 {
-		t.Fatalf("groups %+v", groups)
+	groups, unusable := Runner{}.fileGroups(repo, ev)
+	if len(groups) != 3 || unusable != 0 {
+		t.Fatalf("groups %+v unusable %d", groups, unusable)
 	}
 	if groups[0].Worktree != root || groups[0].Branch != "main" || !reflect.DeepEqual(groups[0].Paths, []string{"README.md"}) {
 		t.Fatalf("superproject group %+v", groups[0])
@@ -62,8 +62,8 @@ func TestFileGroupsPlaceEachPathInItsOwnCheckout(t *testing.T) {
 		t.Fatalf("other project group %+v", groups[2])
 	}
 	// Relative paths go from the worktree when the event names no working directory.
-	if got := (Runner{}).fileGroups(repo, Event{Paths: []string{"frontend/src/x.ts"}}); len(got) != 1 || got[0].Paths[0] != "src/x.ts" {
-		t.Fatalf("without a working directory: %+v", got)
+	if got, bad := (Runner{}).fileGroups(repo, Event{Paths: []string{"frontend/src/x.ts"}}); len(got) != 1 || got[0].Paths[0] != "src/x.ts" || bad != 0 {
+		t.Fatalf("without a working directory: %+v bad=%d", got, bad)
 	}
 }
 
@@ -81,13 +81,13 @@ func TestAnUnreadableNestedCheckoutLeavesItsPathsWithTheEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups := Runner{}.fileGroups(repo, Event{CWD: root, Paths: []string{"vendor/lib/a.go"}})
-	if len(groups) != 1 || groups[0].Worktree != root || groups[0].Paths[0] != "vendor/lib/a.go" {
-		t.Fatalf("groups %+v", groups)
+	groups, unusable := Runner{}.fileGroups(repo, Event{CWD: root, Paths: []string{"vendor/lib/a.go"}})
+	if len(groups) != 1 || groups[0].Worktree != root || groups[0].Paths[0] != "vendor/lib/a.go" || unusable != 0 {
+		t.Fatalf("groups %+v unusable=%d", groups, unusable)
 	}
 	// A directory that is in no checkout at all, and outside the event's, takes nothing.
-	if got := (Runner{}).fileGroups(repo, Event{CWD: root, Paths: []string{"/"}}); len(got) != 0 {
-		t.Fatalf("the filesystem root: %+v", got)
+	if got, bad := (Runner{}).fileGroups(repo, Event{CWD: root, Paths: []string{"/"}}); len(got) != 0 || bad != 0 {
+		t.Fatalf("the filesystem root: %+v bad=%d", got, bad)
 	}
 }
 

@@ -1,0 +1,464 @@
+package hook
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/store"
+)
+
+func TestHookPathResolutionNotes2And3BeforeJoin(t *testing.T) {
+	// Note 2: D:outside.txt must never be joined to C:\repo as C:\repo\D:outside.txt,
+	// and C:secret.go must resolve against a same-drive subdirectory cwd.
+	if got, bad := repoPaths(`C:\repo`, `C:\repo\sub`, []string{`D:outside.txt`}); len(got) != 0 || len(bad) != 0 {
+		t.Errorf("D:outside.txt resolved inside C:\\repo: got=%q bad=%v", got, bad)
+	}
+	if got, bad := repoPaths(`C:\repo`, `C:\repo\sub`, []string{`C:secret.go`}); !slices.Equal(got, []string{"sub/secret.go"}) || len(bad) != 0 {
+		t.Errorf("C:secret.go with same-drive cwd = %q bad=%v, want [sub/secret.go]", got, bad)
+	}
+	if got, bad := repoPaths(`C:\repo`, `D:\other`, []string{`C:secret.go`}); len(got) != 0 || len(bad) != 1 {
+		t.Errorf("C:secret.go with other-drive cwd = %q bad=%v, want 1 unusable", got, bad)
+	}
+
+	// Note 3 & B4: on POSIX, c:/x.txt joins to a subdirectory cwd (which the hub accepts
+	// as nested/c:/x.txt), while a\b.go and root-level c:/x.txt are flagged as unusable
+	// before contacting the hub rather than silently mangling backslashes into slashes.
+	if got, bad := repoPaths("/worktree", "/worktree/nested", []string{"c:/x.txt", `a\b.go`}); !slices.Equal(got, []string{"nested/c:/x.txt"}) || !bad[`a\b.go`] || len(bad) != 1 {
+		t.Errorf("POSIX subdir relative paths = %q bad=%v, want [nested/c:/x.txt] and bad[a\\b.go]", got, bad)
+	}
+	if got, bad := repoPaths("/worktree", "/worktree", []string{"c:/x.txt", `a\b.go`}); len(got) != 0 || !bad["c:/x.txt"] || !bad[`a\b.go`] || len(bad) != 2 {
+		t.Errorf("POSIX root odd paths = %q bad=%v, want 0 usable and 2 unusable", got, bad)
+	}
+}
+
+func TestHookUnusablePathIsObservedNotSilent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cwd  string
+		path string
+	}{
+		{"bad directory ADS", `C:\repo`, `C:\repo\dir:stream\x.txt`},
+		{"drive-relative on repo drive without matching cwd", `D:\other`, `C:secret.go`},
+		{"drive-relative on other drive in fileGroups", `C:\repo`, `D:outside.txt`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := failureEnv(t)
+			token := getenv("IRIS_TOKEN_FILE")
+			repo := gitinfo.Repo{Worktree: `C:\repo`, GitDir: `C:\repo\.git`, CommonDir: `C:\repo\.git`}
+			body, err := json.Marshal(map[string]any{
+				"session_id":  "s-unusable",
+				"cwd":         tc.cwd,
+				"tool_name":   "Write",
+				"tool_use_id": "call-1",
+				"tool_input":  map[string]string{"file_path": tc.path},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hubCalls := 0
+			out := Runner{
+				ClientName: "claude",
+				EventName:  "PreToolUse",
+				Stdin:      bytes.NewReader(body),
+				Getenv:     getenv,
+				Hub:        &countingHub{fn: func() { hubCalls++ }},
+				Find:       func(string) (gitinfo.Repo, error) { return repo, nil },
+				Host:       func() string { return "testhost" },
+				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+				after:      never,
+				logAfter:   never,
+			}.Run()
+			assertAllow(t, ClientClaude, out)
+			if hubCalls != 0 {
+				t.Fatalf("unusable edit contacted hub %d times", hubCalls)
+			}
+			obs, err := ReadRecentObservations(token, 10)
+			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
+			}
+			fails, err := ReadRecentFailures(token, 10)
+			if err != nil || len(fails) != 1 || fails[0].Stage != "paths" || fails[0].Error != string(failNoPaths) {
+				t.Fatalf("failures = %+v, err = %v; want paths/%s", fails, err, failNoPaths)
+			}
+		})
+	}
+}
+
+func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
+	root := gitRepo(t)
+	badPath := filepath.Join(root, "dir:stream", "x.txt")
+	if runtime.GOOS != "windows" {
+		// Force Windows family for this synthetic ADS check on Unix too.
+		root = `C:\repo`
+		badPath = `C:\repo\dir:stream\x.txt`
+	}
+
+	makePatch := func(paths ...string) []byte {
+		patch := "*** Begin Patch\n"
+		for _, p := range paths {
+			patch += "*** Add File: " + p + "\n+ok\n"
+		}
+		body, err := json.Marshal(map[string]any{
+			"session_id":  "editor",
+			"cwd":         root,
+			"tool_name":   "apply_patch",
+			"tool_use_id": "call-mixed",
+			"tool_input":  map[string]string{"command": patch + "*** End Patch"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+
+	for _, tc := range []struct {
+		name string
+		caps []string
+	}{
+		{"modern file_claims hub", []string{"shell_scope", "file_claims"}},
+		{"older plain touch hub", []string{"shell_scope"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := failureEnv(t)
+			token := getenv("IRIS_TOKEN_FILE")
+			var files []hubclient.TouchFilesRequest
+			var plain []hubclient.TouchRequest
+			h := fileHub{capabilities: tc.caps, files: &files, plain: &plain}
+			repo := gitinfo.Repo{Worktree: root, GitDir: root + string(filepath.Separator) + ".git", CommonDir: root + string(filepath.Separator) + ".git"}
+			out := Runner{
+				ClientName: "codex",
+				EventName:  "PreToolUse",
+				Stdin:      bytes.NewReader(makePatch(badPath, "held.go")),
+				Getenv:     getenv,
+				Hub:        h,
+				Find:       func(string) (gitinfo.Repo, error) { return repo, nil },
+				Host:       func() string { return "testhost" },
+				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+				after:      never,
+				logAfter:   never,
+			}.Run()
+			if len(tc.caps) == 2 {
+				if len(files) != 1 || !slices.Equal(files[0].Groups[0].Paths, []string{"held.go"}) {
+					t.Fatalf("TouchFiles = %+v, want held.go", files)
+				}
+			} else {
+				if len(plain) != 1 || !slices.Equal(plain[0].Paths, []string{"held.go"}) {
+					t.Fatalf("Touch = %+v, want held.go", plain)
+				}
+			}
+			obs, err := ReadRecentObservations(token, 10)
+			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
+			}
+			_ = out
+		})
+	}
+
+	// Older hub without file_claims when one path is in another checkout and another is unusable:
+	// no own-repo paths can be sent, so the hook observes and logs failNoPaths instead of silent allow.
+	realRoot := gitRepo(t)
+	realOther := gitRepo(t)
+	realRepo, err := gitinfo.Find(realRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getenv := failureEnv(t)
+	token := getenv("IRIS_TOKEN_FILE")
+	var files []hubclient.TouchFilesRequest
+	var plain []hubclient.TouchRequest
+	older := fileHub{capabilities: []string{"shell_scope"}, files: &files, plain: &plain}
+	patch := "*** Begin Patch\n*** Add File: " + filepath.Join(realOther, "a.go") + "\n+ok\n*** Add File: rel.go\n+ok\n*** End Patch"
+	olderBody, err := json.Marshal(map[string]any{
+		"session_id":  "editor-older",
+		"cwd":         "relative-cwd",
+		"tool_name":   "apply_patch",
+		"tool_use_id": "call-older",
+		"tool_input":  map[string]string{"command": patch},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Runner{
+		ClientName: "codex",
+		EventName:  "PreToolUse",
+		Stdin:      bytes.NewReader(olderBody),
+		Getenv:     getenv,
+		Hub:        older,
+		Find: func(dir string) (gitinfo.Repo, error) {
+			if dir == "relative-cwd" {
+				return realRepo, nil
+			}
+			return gitinfo.Find(dir)
+		},
+		Host:     func() string { return "testhost" },
+		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+		after:    never,
+		logAfter: never,
+	}.Run()
+	assertAllow(t, ClientCodex, out)
+	if len(plain) != 0 || len(files) != 0 {
+		t.Fatalf("unexpected hub touch: plain=%+v files=%+v", plain, files)
+	}
+	obs, err := ReadRecentObservations(token, 10)
+	if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+		t.Fatalf("observations = %+v, err = %v", obs, err)
+	}
+	fails, err := ReadRecentFailures(token, 10)
+	if err != nil || len(fails) != 1 || fails[0].Error != string(failNoPaths) {
+		t.Fatalf("failures = %+v, err = %v", fails, err)
+	}
+}
+
+func TestHookPOSIXBackslashAndDriveLikePathsFailOpenVisiblyAgainstRealHub(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+	server.Start()
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name, cwd, path string
+	}{
+		{"backslash in POSIX filename", "/worktree", `/worktree/a\b.go`},
+		{"drive-like relative POSIX path", "/worktree", "c:/x.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := tokenFile(t)
+			getenv := func(key string) string {
+				switch key {
+				case "IRIS_TOKEN_FILE":
+					return token
+				case "IRIS_HUB_URL":
+					return server.URL
+				default:
+					return ""
+				}
+			}
+			client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}}
+			repo := gitinfo.Repo{Worktree: "/worktree", GitDir: "/worktree/.git", CommonDir: "/worktree/.git", RemoteURL: "https://example.com/team/posix.git", RootCommit: "root"}
+			body, err := json.Marshal(map[string]any{
+				"session_id":  "posix-" + tc.name,
+				"cwd":         tc.cwd,
+				"tool_name":   "Write",
+				"tool_use_id": "call-" + tc.name,
+				"tool_input":  map[string]string{"file_path": tc.path},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := Runner{
+				ClientName: "claude",
+				EventName:  "PreToolUse",
+				Stdin:      bytes.NewReader(body),
+				Getenv:     getenv,
+				Hub:        client,
+				Find:       func(string) (gitinfo.Repo, error) { return repo, nil },
+				Host:       func() string { return "testhost" },
+				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+				after:      never,
+				logAfter:   never,
+			}.Run()
+			assertAllow(t, ClientClaude, out)
+			obs, err := ReadRecentObservations(token, 10)
+			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
+			}
+			fails, err := ReadRecentFailures(token, 10)
+			if err != nil || len(fails) != 1 || fails[0].Stage != "paths" || fails[0].Error != string(failNoPaths) {
+				t.Fatalf("failures = %+v, err = %v; want paths / %s (not a hub bad_request)", fails, err, failNoPaths)
+			}
+		})
+	}
+}
+
+func TestHookPOSIXMultiFileEditClaimsSiblingsAndObservesOddNameAgainstRealHub(t *testing.T) {
+	for _, tc := range []struct {
+		name, odd string
+	}{
+		{"backslash sibling", `a\b.go`},
+		{"drive-like sibling", "c:/x.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = database.Close() }()
+			server := httptest.NewUnstartedServer(nil)
+			server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+			server.Start()
+			defer server.Close()
+
+			token := tokenFile(t)
+			getenv := func(key string) string {
+				switch key {
+				case "IRIS_TOKEN_FILE":
+					return token
+				case "IRIS_HUB_URL":
+					return server.URL
+				default:
+					return ""
+				}
+			}
+			client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}}
+			repo := gitinfo.Repo{Worktree: "/worktree", GitDir: "/worktree/.git", CommonDir: "/worktree/.git", RemoteURL: "https://example.com/team/posix-multi.git", RootCommit: "root"}
+			patch := "*** Begin Patch\n*** Add File: ok.go\n+ok\n*** Add File: " + tc.odd + "\n+odd\n*** End Patch"
+			runPatch := func(sessionID, callID string) Output {
+				body, err := json.Marshal(map[string]any{
+					"session_id":  sessionID,
+					"cwd":         "/worktree",
+					"tool_name":   "apply_patch",
+					"tool_use_id": callID,
+					"tool_input":  map[string]string{"command": patch},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return Runner{
+					ClientName: "codex",
+					EventName:  "PreToolUse",
+					Stdin:      bytes.NewReader(body),
+					Getenv:     getenv,
+					Hub:        client,
+					Find:       func(string) (gitinfo.Repo, error) { return repo, nil },
+					Host:       func() string { return "testhost" },
+					Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+					after:      never,
+					logAfter:   never,
+				}.Run()
+			}
+
+			assertAllow(t, ClientCodex, runPatch("posix-editor", "call-1"))
+			var bound hubclient.SessionResponse
+			if err := client.Do(t.Context(), "POST", "/v1/bind", map[string]any{
+				"client": "codex", "host": "testhost", "session_id": "posix-editor",
+			}, &bound); err != nil {
+				t.Fatal(err)
+			}
+			var listed struct{ Claims []hubclient.Claim }
+			if err := client.Do(t.Context(), "GET", "/v1/claims?repository_id="+url.QueryEscape(bound.RepositoryID), nil, &listed); err != nil {
+				t.Fatal(err)
+			}
+			if len(listed.Claims) != 1 || listed.Claims[0].Path != "ok.go" {
+				t.Fatalf("claims = %+v, want [ok.go]", listed.Claims)
+			}
+			obs, err := ReadRecentObservations(token, 10)
+			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
+			}
+			fails, err := ReadRecentFailures(token, 10)
+			if err != nil || len(fails) != 0 {
+				t.Fatalf("touch failed despite usable sibling: failures=%+v err=%v", fails, err)
+			}
+
+			// A peer editing the same multi-file patch must still be denied on ok.go.
+			assertRealDeny(t, ClientCodex, runPatch("posix-peer", "call-2"), "ok.go", bound.Agent.Name)
+		})
+	}
+}
+
+func TestHookWindowsADSClaimsAndBlocksRealFileAgainstRealHub(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("NTFS ADS real-file hook check runs on Windows")
+	}
+	root := t.TempDir()
+	if out, err := exec.Command("git", "init", root).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	target := filepath.Join(root, "file.txt")
+	if err := os.WriteFile(target, []byte("before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	database, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	server := httptest.NewUnstartedServer(nil)
+	server.Config.Handler = hub.New(database, "secret", []string{server.Listener.Addr().String()})
+	server.Start()
+	defer server.Close()
+	token := tokenFile(t)
+	getenv := func(key string) string {
+		switch key {
+		case "IRIS_TOKEN_FILE":
+			return token
+		case "IRIS_HUB_URL":
+			return server.URL
+		default:
+			return ""
+		}
+	}
+	client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}}
+	runEdit := func(sessionID, callID, filePath string) Output {
+		body, err := json.Marshal(map[string]any{
+			"session_id":  sessionID,
+			"cwd":         root,
+			"tool_name":   "Write",
+			"tool_use_id": callID,
+			"tool_input":  map[string]string{"file_path": filePath},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      bytes.NewReader(body),
+			Getenv:     getenv,
+			Hub:        client,
+			Host:       func() string { return "testhost" },
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:      never,
+			logAfter:   never,
+		}.Run()
+	}
+
+	adsPath := target + "::$DATA"
+	assertAllow(t, ClientClaude, runEdit("ads-editor", "call-ads", adsPath))
+	// Confirm writing through the ADS actually modifies file.txt on disk.
+	if err := os.WriteFile(adsPath, []byte("after-ads\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "after-ads\n" {
+		t.Fatalf("file.txt after ADS write = %q, err=%v", got, err)
+	}
+	var bound hubclient.SessionResponse
+	if err := client.Do(t.Context(), "POST", "/v1/bind", map[string]any{
+		"client": "claude", "host": "testhost", "session_id": "ads-editor",
+	}, &bound); err != nil {
+		t.Fatal(err)
+	}
+	var listed struct{ Claims []hubclient.Claim }
+	if err := client.Do(t.Context(), "GET", "/v1/claims?repository_id="+url.QueryEscape(bound.RepositoryID), nil, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Claims) != 1 || listed.Claims[0].Path != "file.txt" {
+		t.Fatalf("claims = %+v, want single claim on file.txt", listed.Claims)
+	}
+
+	// Another session trying to edit via plain path, :stream, or verbatim \\?\ must be denied.
+	for i, spelling := range []string{target, target + ":stream", `\\?\` + target} {
+		out := runEdit("peer-editor", "call-peer-"+string(rune('0'+i)), spelling)
+		assertRealDeny(t, ClientClaude, out, "file.txt", bound.Agent.Name)
+	}
+	if failures, err := ReadRecentFailures(token, 10); err != nil || len(failures) != 0 {
+		t.Fatalf("unexpected failures: %+v %v", failures, err)
+	}
+}

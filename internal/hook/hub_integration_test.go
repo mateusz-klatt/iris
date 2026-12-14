@@ -213,9 +213,16 @@ func TestHookChecksLiteralBracketedPathsAgainstRealHub(t *testing.T) {
 }
 
 func TestEditPathsAllowColonAfterNonDriveCharacter(t *testing.T) {
-	paths := repoPaths("/worktree", "/worktree/nested", []string{"1:/edit", "?:/edit", "C:/outside"})
-	if len(paths) != 2 || paths[0] != "nested/1:/edit" || paths[1] != "nested/?:/edit" {
-		t.Fatalf("relative edit paths: %q", paths)
+	// On POSIX, drive-like prefixes are ordinary relative directory names, so C:/outside
+	// joins to the subdirectory cwd alongside 1:/edit and ?:/edit.
+	paths, bad := repoPaths("/worktree", "/worktree/nested", []string{"1:/edit", "?:/edit", "C:/outside"})
+	if len(bad) != 0 || len(paths) != 3 || paths[0] != "nested/1:/edit" || paths[1] != "nested/?:/edit" || paths[2] != "nested/C:/outside" {
+		t.Fatalf("POSIX relative edit paths: %q bad=%v", paths, bad)
+	}
+	// On Windows, C:/outside is on drive C: and escapes a worktree on drive D:.
+	winPaths, winBad := repoPaths(`D:\worktree`, `D:\worktree\nested`, []string{"C:/outside", `sub\edit.go`})
+	if len(winBad) != 0 || len(winPaths) != 1 || winPaths[0] != "nested/sub/edit.go" {
+		t.Fatalf("Windows edit paths: %q bad=%v", winPaths, winBad)
 	}
 }
 
