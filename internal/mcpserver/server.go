@@ -213,12 +213,16 @@ func New(resolver *binding.Resolver, opts ...Option) *mcp.Server {
 			// on then, and no OFF observation anywhere in the call.
 			ctx = binding.WithSuccessionObservations(ctx)
 			b, primary, err := resolver.ResolveCall(ctx, in.Execution, session, thread)
-			if err != nil {
-				return toolError(err, successionOnAtReply(ctx, resolver)), nil
+			var out any
+			if err == nil {
+				out, err = call(ctx, resolver, b, primary, spec.name, in)
 			}
-			out, err := call(ctx, resolver, b, primary, spec.name, in)
 			if err != nil {
-				return toolError(err, successionOnAtReply(ctx, resolver)), nil
+				notice := ""
+				if spec.name == "claim" && hubclient.IsCode(err, "conflict") {
+					notice = untrusted.FleetNotice
+				}
+				return toolErrorWithNotice(err, successionOnAtReply(ctx, resolver), notice), nil
 			}
 			raw, _ := json.Marshal(out)
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}, nil
@@ -319,6 +323,10 @@ func successionOnAtReply(ctx context.Context, resolver *binding.Resolver) bool {
 }
 
 func toolError(err error, succession bool) *mcp.CallToolResult {
+	return toolErrorWithNotice(err, succession, "")
+}
+
+func toolErrorWithNotice(err error, succession bool, notice string) *mcp.CallToolResult {
 	var typed *hubclient.Error
 	if !errors.As(err, &typed) {
 		typed = &hubclient.Error{Code: "unavailable", Message: err.Error()}
@@ -332,9 +340,12 @@ func toolError(err error, succession bool) *mcp.CallToolResult {
 	// copy. An error without one keeps its bytes.
 	typed = &hubclient.Error{Code: hubclient.Sanitize(typed.Code), Message: hubclient.Sanitize(typed.Message), Details: hubclient.Redact(typed.Details)}
 	out := map[string]any{"error": typed}
+	if notice != "" {
+		raw := noticeResult(out, notice)
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: raw}
+	}
 	raw, _ := json.Marshal(out)
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: out}
-
 }
 
 // receiptDeadline bounds the receipt a fetch posts before its tool result goes back (ADR 010).
@@ -528,6 +539,9 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 	}
 	var out map[string]any
 	err := h.Do(ctx, method, path, body, &out)
+	if err == nil && (name == "peers" || name == "claims") {
+		return noticeResult(out, untrusted.FleetNotice), nil
+	}
 	if err == nil && (name == "inbox" || name == "history" || name == "thread") {
 		field, idField := "deliveries", "delivery_id"
 		if name != "inbox" {
@@ -583,7 +597,7 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 				cancel()
 			}
 			if name == "inbox" {
-				return mailResult(out), nil
+				return noticeResult(out, mailNotice), nil
 			}
 		}
 	}
@@ -593,7 +607,7 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		copyMessageAuthor(out, data)
 		out["untrusted_data"] = data
 		delete(out, "body")
-		return mailResult(out), nil
+		return noticeResult(out, mailNotice), nil
 	}
 	if err == nil && (name == "send" || name == "claim") {
 		out["key"] = body["key"]
@@ -615,12 +629,15 @@ func fmtInt(i int) string { raw, _ := json.Marshal(i); return string(raw) }
 
 const mailNotice = untrusted.MailNotice
 
-// mailResult puts the notice first so a client retaining a prefix sees it before the mail.
-// Inbox and read always supply at least one other field, and all values are JSON data.
-func mailResult(out map[string]any) json.RawMessage {
+// noticeResult puts text in a leading top-level notice field so a client retaining a prefix sees
+// it before the rest of the result. All values in out are JSON data.
+func noticeResult(out map[string]any, text string) json.RawMessage {
 	delete(out, "notice")
+	notice, _ := json.Marshal(text)
+	if len(out) == 0 {
+		return json.RawMessage(`{"notice":` + string(notice) + "}")
+	}
 	fields, _ := json.Marshal(out)
-	notice, _ := json.Marshal(mailNotice)
 	return json.RawMessage(`{"notice":` + string(notice) + "," + string(fields[1:]))
 }
 
