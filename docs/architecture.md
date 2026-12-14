@@ -190,7 +190,8 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    Unknown tools,
-   cross-loads, unusable edit paths (`unusable edit path`), and shell reconcile skips (`shell
+   cross-loads, unusable or escaped edit paths (`unusable edit path`, `edit path outside worktree`),
+   and shell reconcile skips (`shell
    reconcile skipped (claim_reserve): <count> path(s)` at the headroom ceiling, `shell reconcile
    skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
    or unrecognized) are not

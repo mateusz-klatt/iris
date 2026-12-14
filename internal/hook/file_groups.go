@@ -2,7 +2,6 @@ package hook
 
 import (
 	"context"
-	"errors"
 
 	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
@@ -19,9 +18,8 @@ type fileTouchHub interface {
 // or above the file that has a .git entry, so a submodule's file is its own repository's, wherever
 // the session was started (ADR 033). repo is the event's checkout, which is not read again. A path
 // that cannot be placed belongs to repo, as it did before, when it lies inside it; otherwise it is
-// left out, as a path outside git takes no claim (D3, rule 5). It also returns how many distinct
-// raw paths could not be resolved safely (gitinfo.ErrUnusable) so the hook records an observation.
-func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup, int) {
+// returned in skipped with its reason ("unusable" or "escape") so no refusal is silent.
+func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup, []skippedPath) {
 	raw := append([]string{}, ev.Paths...)
 	for _, p := range []string{ev.RenameFrom, ev.RenameTo} {
 		if p != "" {
@@ -31,23 +29,23 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup,
 	var groups []hubclient.ClaimGroup
 	index := map[string]int{}
 	seen := map[string]bool{}
-	var bad map[string]bool
+	var skipped []skippedPath
+	var seenSkip map[string]bool
 	places := map[string]gitinfo.Repo{}
 	for _, p := range raw {
-		abs, dir, err := gitinfo.ResolveAbs(repo.Worktree, ev.CWD, p)
+		rp, err := gitinfo.ResolvePath(repo.Worktree, ev.CWD, p)
 		if err != nil {
-			if errors.Is(err, gitinfo.ErrUnusable) {
-				bad = markUnusable(bad, p)
-			}
+			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonFor(err))
 			continue
 		}
-		place := r.placeOf(dir, repo, places)
-		rel, err := gitinfo.Relative(place.Worktree, abs)
+		place := r.placeOf(rp.Dir(), repo, places)
+		rel, err := rp.RelativeTo(place.Worktree)
 		if err != nil {
+			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonFor(err))
 			continue
 		}
 		if _, err := claimpath.CleanTouch(rel); err != nil {
-			bad = markUnusable(bad, p)
+			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonUnusable)
 			continue
 		}
 		i, found := index[place.GitDir]
@@ -62,7 +60,7 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup,
 		seen[place.GitDir+"\x00"+rel] = true
 		groups[i].Paths = append(groups[i].Paths, rel)
 	}
-	return groups, len(bad)
+	return groups, skipped
 }
 
 // placeOf is the checkout that holds dir, as gitinfo.Place finds it, read with the runner's finder.

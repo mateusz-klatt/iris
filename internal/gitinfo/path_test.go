@@ -99,7 +99,7 @@ func TestRelativeWindowsExtendedAndUNC(t *testing.T) {
 	if got, err := Relative(`\\?\C:\repo.`, `C:\repo\held.txt`); !errors.Is(err, ErrEscape) {
 		t.Errorf("verbatim root with trailing dot matched non-dot path: %q, %v", got, err)
 	}
-	if got, err := Relative(`\\server\share\repo`, `\\server\other\repo\x`); !errors.Is(err, ErrEscape) {
+	if got, err := Relative(`\\server\share\repo`, `\\server\alt\repo\x`); !errors.Is(err, ErrEscape) {
 		t.Errorf("different UNC share matched: %q, %v", got, err)
 	}
 	for _, bad := range []string{
@@ -214,6 +214,105 @@ func TestWindowsRealFilesADSAndVerbatim(t *testing.T) {
 	}
 }
 
+func TestRelativeWindowsIntermediateTrailingSpaceAndDot(t *testing.T) {
+	// Measured on Windows 11: intermediate components never lose trailing spaces or
+	// multiple dots, and only lose a single trailing dot when not preceded by a dot.
+	for _, tc := range []struct {
+		root, path, want string
+		wantErr          error
+	}{
+		{`C:\repo`, `C:\repo \a.txt`, "", ErrEscape},
+		{`C:\repo`, `\\.\C:\repo \a.txt`, "", ErrEscape},
+		{`C:\repo`, `//?/C:/repo /a.txt`, "", ErrEscape},
+		{`\\server\share\repo`, `\\server\share\repo \a.txt`, "", ErrEscape},
+		{`\\server\share\repo`, `//?/UNC/server/share/repo /a.txt`, "", ErrEscape},
+		{`C:\repo`, `C:\repo.\a.txt`, "a.txt", nil},
+		{`C:\repo`, `C:\repo..\a.txt`, "", ErrEscape},
+		{`C:\repo`, `C:\repo .\a.txt`, "", ErrEscape},
+		{`C:\repo`, `C:\repo. \a.txt`, "", ErrEscape},
+		{`C:\repo`, `C:\repo\d . \x.go. .`, "d . /x.go", nil},
+		{`C:\repo`, `C:\repo\d.\x.go. .`, "d/x.go", nil},
+	} {
+		got, err := Relative(tc.root, tc.path)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("Relative(%q, %q) = %q, %v; want error %v", tc.root, tc.path, got, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("Relative(%q, %q) = %q, %v; want %q", tc.root, tc.path, got, err, tc.want)
+		}
+	}
+}
+
+func TestWindowsRealDirectoriesTrailingSpaceAndDot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("NTFS trailing-space and trailing-dot directory check runs on Windows")
+	}
+	base := t.TempDir()
+	dirPlain := filepath.Join(base, "repo")
+	dirSpace := `\\?\` + base + `\repo `
+	dirDot := `\\?\` + base + `\repo.`
+	t.Cleanup(func() {
+		_ = os.RemoveAll(dirSpace)
+		_ = os.RemoveAll(dirDot)
+	})
+	for _, d := range []string{dirPlain, dirSpace, dirDot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, body := range map[string]string{
+		filepath.Join(dirPlain, "a.txt"): "PLAIN",
+		dirSpace + `\a.txt`:              "SPACE",
+		dirDot + `\a.txt`:                "DOT",
+	} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	slashBase := filepath.ToSlash(base)
+	uncBase := `\\localhost\` + base[:1] + `$` + base[2:]
+	for _, sp := range []struct {
+		name, root, repoRoot, sep string
+	}{
+		{"plain", base, dirPlain, `\`},
+		{"dev", `\\.\` + base, dirPlain, `\`},
+		{"fwd-ext", `//?/` + slashBase, dirPlain, `/`},
+		{"unc", uncBase, uncBase + `\repo`, `\`},
+	} {
+		t.Run(sp.name, func(t *testing.T) {
+			spaceFile := sp.root + sp.sep + "repo " + sp.sep + "a.txt"
+			if body, err := os.ReadFile(spaceFile); err != nil || string(body) != "SPACE" {
+				t.Fatalf("ReadFile(%q) = %q, %v; want SPACE", spaceFile, body, err)
+			}
+			if got, err := Relative(sp.repoRoot, spaceFile); !errors.Is(err, ErrEscape) {
+				t.Fatalf("Relative(%q, %q) = %q, %v; want ErrEscape (must not map repo  into repo)", sp.repoRoot, spaceFile, got, err)
+			}
+
+			dotDirFile := sp.root + sp.sep + "repo." + sp.sep + "a.txt"
+			if body, err := os.ReadFile(dotDirFile); err != nil || string(body) != "PLAIN" {
+				t.Fatalf("ReadFile(%q) = %q, %v; want PLAIN", dotDirFile, body, err)
+			}
+			if got, err := Relative(sp.repoRoot, dotDirFile); err != nil || got != "a.txt" {
+				t.Fatalf("Relative(%q, %q) = %q, %v; want a.txt", sp.repoRoot, dotDirFile, got, err)
+			}
+
+			for _, leaf := range []string{"a.txt.", "a.txt "} {
+				p := sp.root + sp.sep + "repo" + sp.sep + leaf
+				if body, err := os.ReadFile(p); err != nil || string(body) != "PLAIN" {
+					t.Fatalf("ReadFile(%q) = %q, %v; want PLAIN", p, body, err)
+				}
+				if got, err := Relative(sp.repoRoot, p); err != nil || got != "a.txt" {
+					t.Fatalf("Relative(%q, %q) = %q, %v; want a.txt", sp.repoRoot, p, got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestIsAbs(t *testing.T) {
 	for _, tc := range []struct {
 		path string
@@ -253,15 +352,15 @@ func TestResolveWithCWDAndEdgeErrors(t *testing.T) {
 		// Windows drive-relative with and without matching cwd (B2).
 		{`C:\repo`, `C:\repo\sub`, `C:secret.go`, "sub/secret.go", nil},
 		{`C:\repo`, `C:\repo\sub`, `C:file.txt:stream`, "sub/file.txt", nil},
-		{`C:\repo`, `C:\other`, `C:secret.go`, "", ErrEscape},
-		{`C:\repo`, `D:\other`, `C:secret.go`, "", ErrUnusable},
+		{`C:\repo`, `C:\work`, `C:secret.go`, "", ErrEscape},
+		{`C:\repo`, `D:\work`, `C:secret.go`, "", ErrUnusable},
 		{`C:\repo`, `C:\repo\sub`, `D:outside.txt`, "", ErrEscape},
-		{`C:\repo`, `D:\other`, `D:outside.txt`, "", ErrEscape},
+		{`C:\repo`, `D:\work`, `D:outside.txt`, "", ErrEscape},
 		{`C:\repo`, "", `C:secret.go`, "", ErrUnusable},
 		// Windows drive-rooted (\... and /...) resolved against cwd's volume.
 		{`C:\repo`, `C:\repo\sub`, `\repo\a.go`, "a.go", nil},
 		{`C:\repo`, `C:\repo\sub`, "/", "", ErrEscape},
-		{`C:\repo`, `D:\other`, `\repo\a.go`, "", ErrEscape},
+		{`C:\repo`, `D:\work`, `\repo\a.go`, "", ErrEscape},
 		{`C:\repo`, "", `\repo\a.go`, "", ErrUnusable},
 		{`C:\repo`, "relative", `\repo\a.go`, "", ErrUnusable},
 		// Windows ordinary relative and invalid cwd/root/extended spellings.
@@ -302,36 +401,76 @@ func TestResolveWithCWDAndEdgeErrors(t *testing.T) {
 	}
 }
 
-func TestResolveAbsAndSameDir(t *testing.T) {
+func TestResolvePathAndSameDir(t *testing.T) {
 	for _, tc := range []struct {
-		root, cwd, path, wantAbs, wantDir string
-		wantErr                           error
+		root, cwd, path, wantDir, relRoot, wantRel string
+		wantErr, relErr                            error
 	}{
-		{`C:\repo`, `C:\repo\sub`, `C:secret.go`, `C:\repo\sub\secret.go`, `C:\repo\sub`, nil},
-		{`C:\repo`, `C:\repo`, "/", `C:\`, `C:\`, nil},
-		{`C:\repo`, "", `\\?\C:\repo\held.txt`, `C:\repo\held.txt`, `C:\repo`, nil},
-		{`C:\repo`, "", `\\?\C:\repo\held.txt.`, `\\?\C:\repo\held.txt.`, `C:\repo`, nil},
-		{`\\server\share\repo`, "", `\\server\share\repo\x`, `\\server\share\repo\x`, `\\server\share\repo`, nil},
-		{`\\server\share\repo`, "", `\\server\share`, `\\server\share`, `\\server\share`, nil},
-		{`\\server\share\repo`, "", `\\?\UNC\server\share\repo\file.go.`, `\\?\UNC\server\share\repo\file.go.`, `\\server\share\repo`, nil},
-		{`C:\repo`, `C:\repo\sub`, `D:outside.txt`, "", "", ErrUnusable},
-		{`C:\repo`, "", `C:secret.go`, "", "", ErrUnusable},
-		{`C:\repo`, "", `C:\repo\dir:bad\x.txt`, "", "", ErrUnusable},
-		{"/worktree", "/worktree/nested", `a\b.go`, `/worktree/nested/a\b.go`, "/worktree/nested", nil},
-		{"/worktree", "/worktree/nested", "c:/x.txt", "/worktree/nested/c:/x.txt", "/worktree/nested/c:", nil},
-		{"/worktree", "/worktree", "/", "/", "/", nil},
-		{"/worktree", "relative", "a.go", "", "", ErrUnusable},
+		{`C:\repo`, `C:\repo\sub`, `C:secret.go`, `C:\repo\sub`, `C:\repo`, "sub/secret.go", nil, nil},
+		{`C:\repo`, `C:\repo`, "/", `C:\`, `C:\repo`, "", nil, ErrEscape},
+		{`C:\repo`, "", `\\?\C:\repo\held.txt`, `C:\repo`, `C:\repo`, "held.txt", nil, nil},
+		{`C:\repo`, "", `\\?\C:\repo\held.txt.`, `C:\repo`, `C:\repo`, "held.txt.", nil, nil},
+		{`C:\repo`, "", `C:\repo\file.txt.::$DATA`, `C:\repo`, `C:\repo`, "file.txt.", nil, nil},
+		{`C:\repo`, "", `C:\repo\file.txt ::$DATA`, `C:\repo`, `C:\repo`, "file.txt ", nil, nil},
+		{`C:\repo`, "", `C:\repo \a.txt`, `\\?\C:\repo `, `C:\repo`, "", nil, ErrEscape},
+		{`\\server\share\repo`, "", `\\server\share\repo\x`, `\\server\share\repo`, `\\server\share\repo`, "x", nil, nil},
+		{`\\server\share\repo`, "", `\\server\share`, `\\server\share`, `\\server\share\repo`, "", nil, ErrEscape},
+		{`\\server\share\repo`, "", `\\server\share\repo \x`, `\\?\UNC\server\share\repo `, `\\server\share\repo`, "", nil, ErrEscape},
+		{`\\server\share\repo`, "", `\\?\UNC\server\share\repo\file.go.`, `\\server\share\repo`, `\\server\share\repo`, "file.go.", nil, nil},
+		{`C:\repo`, `C:\repo\sub`, `D:outside.txt`, "", "", "", ErrUnusable, nil},
+		{`C:\repo`, "", `C:secret.go`, "", "", "", ErrUnusable, nil},
+		{`C:\repo`, "", `C:\repo\dir:bad\x.txt`, "", "", "", ErrUnusable, nil},
+		{"/worktree", "/worktree/nested", `a\b.go`, "/worktree/nested", "/worktree", `nested/a\b.go`, nil, nil},
+		{"/worktree", "/worktree/nested", "c:/x.txt", "/worktree/nested/c:", "/worktree", "nested/c:/x.txt", nil, nil},
+		{"/worktree", "/worktree", "/", "/", "/worktree", "", nil, ErrEscape},
+		{"/worktree", "relative", "a.go", "", "", "", ErrUnusable, nil},
 	} {
-		abs, dir, err := ResolveAbs(tc.root, tc.cwd, tc.path)
+		rp, err := ResolvePath(tc.root, tc.cwd, tc.path)
 		if tc.wantErr != nil {
 			if !errors.Is(err, tc.wantErr) {
-				t.Errorf("ResolveAbs(%q, %q, %q) = (%q, %q, %v); want error %v", tc.root, tc.cwd, tc.path, abs, dir, err, tc.wantErr)
+				t.Errorf("ResolvePath(%q, %q, %q) = %+v, %v; want error %v", tc.root, tc.cwd, tc.path, rp, err, tc.wantErr)
 			}
 			continue
 		}
-		if err != nil || abs != tc.wantAbs || dir != tc.wantDir {
-			t.Errorf("ResolveAbs(%q, %q, %q) = (%q, %q, %v); want (%q, %q)", tc.root, tc.cwd, tc.path, abs, dir, err, tc.wantAbs, tc.wantDir)
+		if err != nil || rp.Dir() != tc.wantDir {
+			t.Errorf("ResolvePath(%q, %q, %q) dir = %q, err = %v; want dir %q", tc.root, tc.cwd, tc.path, rp.Dir(), err, tc.wantDir)
+			continue
 		}
+		gotRel, relErr := rp.RelativeTo(tc.relRoot)
+		if tc.relErr != nil {
+			if !errors.Is(relErr, tc.relErr) {
+				t.Errorf("RelativeTo(%q) = %q, %v; want error %v", tc.relRoot, gotRel, relErr, tc.relErr)
+			}
+			continue
+		}
+		if relErr != nil || gotRel != tc.wantRel {
+			t.Errorf("RelativeTo(%q) = %q, %v; want %q", tc.relRoot, gotRel, relErr, tc.wantRel)
+		}
+	}
+
+	// Cross-family and invalid-root RelativeTo rejections.
+	winRP, err := ResolvePath(`C:\repo`, "", `C:\repo\a.go`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := winRP.RelativeTo("/worktree"); !errors.Is(err, ErrEscape) {
+		t.Errorf("win RelativeTo POSIX = %v, want ErrEscape", err)
+	}
+	if _, err := winRP.RelativeTo(`\\?\Volume{1}\repo`); !errors.Is(err, ErrUnusable) {
+		t.Errorf("win RelativeTo Volume = %v, want ErrUnusable", err)
+	}
+	if _, err := winRP.RelativeTo(`D:\repo`); !errors.Is(err, ErrEscape) {
+		t.Errorf("win RelativeTo D: = %v, want ErrEscape", err)
+	}
+	posixRP, err := ResolvePath("/worktree", "", "/worktree/a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := posixRP.RelativeTo(`C:\repo`); !errors.Is(err, ErrEscape) {
+		t.Errorf("POSIX RelativeTo Windows = %v, want ErrEscape", err)
+	}
+	if _, err := posixRP.RelativeTo("relative"); !errors.Is(err, ErrEscape) {
+		t.Errorf("POSIX RelativeTo relative = %v, want ErrEscape", err)
 	}
 
 	for _, tc := range []struct {

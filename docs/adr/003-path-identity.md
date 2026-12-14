@@ -76,8 +76,13 @@ host. Otherwise the repository opts out.
   only the hook is affected.
 - A claim made in a repository that opted out.
 - An absolute path whose worktree root is spelled in another case on a case-insensitive POSIX volume,
-  such as macOS. `gitinfo.Relative` compares a POSIX root exactly. A drive-letter root now compares
-  without case, and drops the trailing dots and spaces that Win32 removes.
+  such as macOS. `gitinfo.Relative` compares a POSIX root exactly. Windows drive, UNC, and `\\?\`
+  paths compare without case unconditionally, and non-verbatim Windows paths strip trailing dots and
+  spaces according to Win32 rules (final component strips all trailing dots and spaces; intermediate
+  components strip only a single trailing dot when not preceded by a dot, keeping trailing spaces).
+  Because Windows case-folding is unconditional and lexical, a directory with per-directory case
+  sensitivity enabled (`fsutil file setCaseSensitiveInfo`) whose path differs from the worktree root
+  only by case could be matched to the checkout.
 
 Hooks and the guard remain cooperative, and a hook that misses its deadline still fails open.
 

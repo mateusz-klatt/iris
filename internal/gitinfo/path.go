@@ -68,38 +68,85 @@ func Resolve(root, cwd, path string) (string, error) {
 	return strings.Join(rest, "/"), nil
 }
 
-// ResolveAbs resolves path to its canonical absolute path and parent directory using
-// root's path family and cwd. Ordinary relative paths fall back to root when cwd is empty;
-// Windows drive-relative and drive-rooted paths require a matching cwd and otherwise return
-// ErrUnusable so callers never guess a file in the wrong directory.
-func ResolveAbs(root, cwd, path string) (abs, dir string, err error) {
+// ResolvedPath holds a path that has already been parsed and normalized once under
+// its root's Windows or POSIX rules. Carrying it through checkout placement avoids
+// re-parsing a formatted string, guaranteeing plain and grouped touches agree on
+// the exact repository-relative key.
+type ResolvedPath struct {
+	windows bool
+	win     winPath
+	posix   []string
+	dir     string
+}
+
+// Dir is the parent directory of the resolved path, for checkout discovery (Place).
+func (p ResolvedPath) Dir() string { return p.dir }
+
+// RelativeTo returns p relative to root without re-parsing or re-normalizing p's segments.
+func (p ResolvedPath) RelativeTo(root string) (string, error) {
+	if p.windows {
+		if !isWindowsFamily(root) {
+			return "", ErrEscape
+		}
+		rp, err := parseWindowsBase(root)
+		if err != nil {
+			return "", err
+		}
+		if rp.vol != p.win.vol {
+			return "", ErrEscape
+		}
+		rest, ok := matchPrefix(rp.parts, p.win.parts, true)
+		if !ok || len(rest) == 0 {
+			return "", ErrEscape
+		}
+		return strings.Join(rest, "/"), nil
+	}
+	if isWindowsFamily(root) || !strings.HasPrefix(root, "/") {
+		return "", ErrEscape
+	}
+	rp := clean(strings.Split(root, "/"), true)
+	rest, ok := matchPrefix(rp, p.posix, false)
+	if !ok || len(rest) == 0 {
+		return "", ErrEscape
+	}
+	return strings.Join(rest, "/"), nil
+}
+
+// ResolvePath resolves path once under root's path family and cwd, returning its
+// normalized components and parent directory for checkout placement. Ordinary relative
+// paths fall back to root when cwd is empty; Windows drive-relative and drive-rooted
+// paths require a matching cwd and otherwise return ErrUnusable.
+func ResolvePath(root, cwd, path string) (ResolvedPath, error) {
 	if isWindowsFamily(root) {
 		_, pp, err := resolveWindows(root, cwd, path)
 		if err != nil {
-			return "", "", err
+			return ResolvedPath{}, err
 		}
 		if pp.kind != winAbs {
-			return "", "", ErrUnusable
+			return ResolvedPath{}, ErrUnusable
 		}
-		abs = formatWindowsPath(pp, pp.parts)
 		dirParts := pp.parts
 		if len(dirParts) > 0 {
 			dirParts = dirParts[:len(dirParts)-1]
 		}
-		dir = formatWindowsPath(pp, dirParts)
-		return abs, dir, nil
+		return ResolvedPath{
+			windows: true,
+			win:     pp,
+			dir:     formatWindowsDir(pp, dirParts),
+		}, nil
 	}
 	_, pp, err := resolvePOSIX(root, cwd, path)
 	if err != nil {
-		return "", "", err
+		return ResolvedPath{}, err
 	}
-	abs = "/" + strings.Join(pp, "/")
 	dirParts := pp
 	if len(dirParts) > 0 {
 		dirParts = dirParts[:len(dirParts)-1]
 	}
-	dir = "/" + strings.Join(dirParts, "/")
-	return abs, dir, nil
+	return ResolvedPath{
+		posix: pp,
+		dir:   "/" + strings.Join(dirParts, "/"),
+	}, nil
 }
 
 // sameDir reports whether dir names the same directory as root under root's path rules.
@@ -164,13 +211,12 @@ const (
 )
 
 type winPath struct {
-	kind     winKind
-	vol      string
-	drive    string
-	server   string
-	share    string
-	verbatim bool
-	parts    []string
+	kind   winKind
+	vol    string
+	drive  string
+	server string
+	share  string
+	parts  []string
 }
 
 func resolveWindows(root, cwd, p string) (rp, pp winPath, err error) {
@@ -241,13 +287,12 @@ func parseWindowsBase(s string) (winPath, error) {
 
 func joinWin(base winPath, rel []string) winPath {
 	return winPath{
-		kind:     winAbs,
-		vol:      base.vol,
-		drive:    base.drive,
-		server:   base.server,
-		share:    base.share,
-		verbatim: base.verbatim,
-		parts:    clean(append(append([]string{}, base.parts...), rel...), true),
+		kind:   winAbs,
+		vol:    base.vol,
+		drive:  base.drive,
+		server: base.server,
+		share:  base.share,
+		parts:  clean(append(append([]string{}, base.parts...), rel...), true),
 	}
 }
 
@@ -279,7 +324,6 @@ func parseWindowsPath(s string) (winPath, error) {
 		if err != nil {
 			return winPath{}, err
 		}
-		wp.verbatim = true
 		wp.parts = parts
 		return wp, nil
 	}
@@ -291,7 +335,7 @@ func parseWindowsPath(s string) (winPath, error) {
 		if err != nil {
 			return winPath{}, err
 		}
-		wp.parts = win32Names(clean(strings.Split(tail, `\`), true))
+		wp.parts = cleanWindowsTail(tail, true)
 		return wp, nil
 	}
 	// Standard UNC paths (\\server\share or //server/share), also Win32-normalized.
@@ -306,7 +350,7 @@ func parseWindowsPath(s string) (winPath, error) {
 			vol:    "unc:" + strings.ToLower(server) + "/" + strings.ToLower(share),
 			server: server,
 			share:  share,
-			parts:  win32Names(clean(strings.Split(tail, `\`), true)),
+			parts:  cleanWindowsTail(tail, true),
 		}, nil
 	}
 	// Drive-letter paths: C:\... / C:/... (absolute) or C:... (drive-relative).
@@ -320,14 +364,14 @@ func parseWindowsPath(s string) (winPath, error) {
 				kind:  winAbs,
 				vol:   vol,
 				drive: drive,
-				parts: win32Names(clean(strings.Split(rest[1:], `\`), true)),
+				parts: cleanWindowsTail(rest[1:], true),
 			}, nil
 		}
 		return winPath{
 			kind:  winDriveRel,
 			vol:   vol,
 			drive: drive,
-			parts: win32Names(clean(strings.Split(rest, `\`), false)),
+			parts: cleanWindowsTail(rest, false),
 		}, nil
 	}
 	// Drive-rooted path: single leading \ or /, relative to the current drive's root.
@@ -335,15 +379,20 @@ func parseWindowsPath(s string) (winPath, error) {
 		norm := strings.ReplaceAll(s, "/", `\`)
 		return winPath{
 			kind:  winRootRel,
-			parts: win32Names(clean(strings.Split(norm[1:], `\`), true)),
+			parts: cleanWindowsTail(norm[1:], true),
 		}, nil
 	}
 	// Ordinary relative path.
 	norm := strings.ReplaceAll(s, "/", `\`)
 	return winPath{
 		kind:  winRel,
-		parts: win32Names(clean(strings.Split(norm, `\`), false)),
+		parts: cleanWindowsTail(norm, false),
 	}, nil
+}
+
+func cleanWindowsTail(tail string, abs bool) []string {
+	trailingSlash := strings.HasSuffix(tail, `\`)
+	return win32Names(clean(strings.Split(tail, `\`), abs), trailingSlash)
 }
 
 func parseExtendedVolume(rest string) (winPath, string, error) {
@@ -436,8 +485,11 @@ func stripWindowsADS(parts []string, allDirs bool) ([]string, error) {
 	return out, nil
 }
 
-func formatWindowsPath(wp winPath, parts []string) string {
-	useVerbatim := wp.verbatim && hasTrailingDotOrSpace(parts)
+// formatWindowsDir builds an OS directory path for Place/os.Lstat. Whenever any
+// component ends in a dot or space, it uses the verbatim \\?\ prefix so Win32
+// does not strip it and inspect a different directory on disk.
+func formatWindowsDir(wp winPath, parts []string) string {
+	useVerbatim := hasTrailingDotOrSpace(parts)
 	var prefix string
 	if wp.drive != "" {
 		if useVerbatim {
@@ -467,15 +519,22 @@ func hasTrailingDotOrSpace(parts []string) bool {
 	return false
 }
 
-// win32Names drops the trailing dots and spaces that Win32 removes from every name.
-// A name made only of them is left alone, as Win32 does not reduce it to nothing.
-func win32Names(parts []string) []string {
+// win32Names applies Win32's trailing dot/space normalization (measured on Windows 11):
+// intermediate components (and a final component followed by a separator) strip at most
+// one trailing '.' when preceded by a non-'.' character and keep trailing spaces intact;
+// a final component without a trailing separator strips all trailing dots and spaces
+// unless the name is made solely of them.
+func win32Names(parts []string, trailingSlash bool) []string {
 	out := make([]string, len(parts))
 	for i, seg := range parts {
-		out[i] = seg
-		if t := strings.TrimRight(seg, ". "); t != "" {
-			out[i] = t
+		if i < len(parts)-1 || trailingSlash {
+			if len(seg) >= 2 && seg[len(seg)-1] == '.' && seg[len(seg)-2] != '.' {
+				seg = seg[:len(seg)-1]
+			}
+		} else if t := strings.TrimRight(seg, ". "); t != "" {
+			seg = t
 		}
+		out[i] = seg
 	}
 	return out
 }

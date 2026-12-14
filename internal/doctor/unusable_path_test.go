@@ -19,8 +19,10 @@ func TestUnusableEditPathObservationInDoctorAndBundle(t *testing.T) {
 	if err := os.WriteFile(token, []byte("tok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	obs := fmt.Sprintf(`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n",
-		now.Add(-time.Minute).Format(time.RFC3339), hook.UnusableEditPath)
+	obs := fmt.Sprintf(`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n"+
+		`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n",
+		now.Add(-2*time.Minute).Format(time.RFC3339), hook.UnusableEditPath,
+		now.Add(-time.Minute).Format(time.RFC3339), hook.EscapedEditPath)
 	if err := os.WriteFile(filepath.Join(dir, "hook-observed.log"), []byte(obs), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,11 +35,12 @@ func TestUnusableEditPathObservationInDoctorAndBundle(t *testing.T) {
 	if err := applyFailures(&res, token, now); err != nil {
 		t.Fatal(err)
 	}
-	if got := res.Report.Clients[0].Detail; !strings.Contains(got, "observed in 24 h: "+hook.UnusableEditPath+" (1)") {
-		t.Fatalf("doctor detail = %q, want %s", got, hook.UnusableEditPath)
+	detail := res.Report.Clients[0].Detail
+	if !strings.Contains(detail, hook.UnusableEditPath+" (1)") || !strings.Contains(detail, hook.EscapedEditPath+" (1)") {
+		t.Fatalf("doctor detail = %q, want %s and %s", detail, hook.UnusableEditPath, hook.EscapedEditPath)
 	}
 	bundle := NewBundle(res, "v1.0.0", now)
-	if len(bundle.Observations) != 1 || bundle.Observations[0].Category != hook.UnusableEditPath || bundle.Observations[0].Count != 1 {
-		t.Fatalf("bundle observations = %+v, want [%s x1]", bundle.Observations, hook.UnusableEditPath)
+	if len(bundle.Observations) != 2 || bundle.Observations[0].Category != hook.EscapedEditPath || bundle.Observations[1].Category != hook.UnusableEditPath {
+		t.Fatalf("bundle observations = %+v, want [%s, %s]", bundle.Observations, hook.EscapedEditPath, hook.UnusableEditPath)
 	}
 }
