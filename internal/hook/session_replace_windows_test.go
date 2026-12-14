@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -467,5 +468,59 @@ func TestForgetEvidenceDeadlineOnProofReadAfterRenameRetry(t *testing.T) {
 	}
 	if got, err := readGeneration(proof); err != nil || got != 3 {
 		t.Fatalf("proof after cleanup budget expired = G%d, %v, want G3", got, err)
+	}
+}
+
+func TestRetainGenerationDeadlineBoundsWindowsRenameRetry(t *testing.T) {
+	m := newFileMemory(t)
+	start := time.Unix(1_750_000_000, 0)
+	now := start
+	limit := start.Add(20 * time.Millisecond)
+	m.now = func() time.Time { return start }
+	m.mono = func() time.Time { return now }
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := m.lock(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	t.Cleanup(release)
+
+	var lockWaited, renameWaited time.Duration
+	granted := false
+	m.pause = func(d time.Duration) {
+		now = now.Add(d)
+		if !granted {
+			lockWaited += d
+			// Grant late with only 4 ms left before limit (even multiple of lockRetry).
+			if lockWaited >= 16*time.Millisecond {
+				granted = true
+				release()
+			}
+			return
+		}
+		renameWaited += d
+	}
+
+	origSetInfo := winSetFileInformationHandle
+	t.Cleanup(func() { winSetFileInformationHandle = origSetInfo })
+	winSetFileInformationHandle = func(windows.Handle, uint32, *byte, uint32) error {
+		return windows.ERROR_SHARING_VIOLATION
+	}
+
+	m.retainGenerationDeadline("claude", "win-d9-late", 2, limit)
+	if !now.Equal(limit) {
+		t.Fatalf("clock after late Windows rename retry = %v, want limit %v (diff %v)", now, limit, now.Sub(limit))
+	}
+	if renameWaited != 4*time.Millisecond {
+		t.Fatalf("Windows rename retry pause = %v, want 4ms (bounded by limit, not fresh 50ms)", renameWaited)
+	}
+	if got := m.Recall("claude", "win-d9-late"); got != 0 {
+		t.Fatalf("Recall after bounded rename failure = G%d, want G0", got)
+	}
+	if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+		t.Fatalf("leftover temp files after bounded rename failure: %v (%v)", temps, err)
 	}
 }

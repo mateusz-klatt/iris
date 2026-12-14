@@ -1155,17 +1155,44 @@ func TestEvidenceHoldStartsAtLockGrant(t *testing.T) {
 	})
 }
 
-func TestEvidenceSecondTryOnHoldExpiry(t *testing.T) {
+func TestEvidenceHoldExpiryDoesNotRepeat(t *testing.T) {
 	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
 		t.Run(pathKind, func(t *testing.T) {
-			runStep := func(m fileMemory, session string, callerDeadline time.Time) (*runState, error) {
-				if pathKind == "inspectEvidence" {
-					_, err := m.inspectEvidenceDeadline("claude", session, callerDeadline, true, false)
-					return nil, err
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			m.now = func() time.Time { return now }
+			m.mono = func() time.Time { return now }
+			session := "hold-expiry-once-" + pathKind
+			m.Remember("claude", session, 1)
+			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+				Generation: 1, ExecutionID: m2cExecID(29),
+			})
+			lockPath := filepath.Join(m.dir, sessionsLock)
+			origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
+			t.Cleanup(func() {
+				openSessionsLock = origLockOpen
+				exactRecordOpen = origExactOpen
+			})
+			opens := 0
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				f, err := origLockOpen(path, flags, perm)
+				if path == lockPath && err == nil {
+					opens++
 				}
-				state := &runState{stage: "session"}
+				return f, err
+			}
+			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
+				now = now.Add(hookLockBudget)
+				return origExactOpen(path, expected)
+			}
+			var stepErr error
+			if pathKind == "inspectEvidence" {
+				_, stepErr = m.inspectEvidenceDeadline("claude", session, start.Add(DefaultDeadline), true, false)
+			} else {
 				a := &registrationAttempt{
-					state:             state,
+					state:             &runState{stage: "session"},
 					mem:               m,
 					files:             m,
 					hasFiles:          true,
@@ -1178,297 +1205,23 @@ func TestEvidenceSecondTryOnHoldExpiry(t *testing.T) {
 					executionID:       m2cExecID(30),
 					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
 				}
-				_, err := a.finalInspectAndPublishON(callerDeadline)
-				return state, err
+				var ok bool
+				ok, stepErr = a.finalInspectAndPublishON(start.Add(DefaultDeadline))
+				if ok {
+					t.Fatal("finalInspectAndPublishON succeeded after hold expiry")
+				}
 			}
-
-			setup := func(t *testing.T, session string) (fileMemory, *time.Time) {
-				t.Helper()
-				m := newFileMemory(t)
-				now := time.Unix(1_750_000_000, 0)
-				m.now = func() time.Time { return now }
-				m.mono = func() time.Time { return now }
-				m.Remember("claude", session, 1)
-				m2cWriteExact(t, m, "claude", session, sessionproof.Record{
-					Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-					Generation: 1, ExecutionID: m2cExecID(29),
-				})
-				return m, &now
+			if !errors.Is(stepErr, os.ErrDeadlineExceeded) {
+				t.Fatalf("expired hold = %v, want ErrDeadlineExceeded", stepErr)
 			}
-
-			t.Run("second try succeeds after releasing the lock", func(t *testing.T) {
-				m, now := setup(t, "retry-ok")
-				start := *now
-				lockPath := filepath.Join(m.dir, sessionsLock)
-				origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-				t.Cleanup(func() {
-					openSessionsLock = origLockOpen
-					exactRecordOpen = origExactOpen
-				})
-				opens, exactOpens := 0, 0
-				releasedBeforeRetry := false
-				openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-					if path == lockPath {
-						opens++
-						if opens == 2 {
-							probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
-							openSessionsLock = origLockOpen
-							unlock, err := probe.lock(0)
-							if err == nil {
-								releasedBeforeRetry = true
-								unlock()
-							}
-						}
-					}
-					return origLockOpen(path, flags, perm)
-				}
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					exactOpens++
-					if exactOpens == 1 {
-						*now = now.Add(hookLockBudget)
-					}
-					return origExactOpen(path, expected)
-				}
-				if _, err := runStep(m, "retry-ok", start.Add(DefaultDeadline)); err != nil {
-					t.Fatalf("second try failed: %v", err)
-				}
-				if opens != 2 || !releasedBeforeRetry {
-					t.Fatalf("opens=%d releasedBeforeRetry=%t, want 2 and true", opens, releasedBeforeRetry)
-				}
-			})
-
-			t.Run("second try hold expires and stops after one repeat", func(t *testing.T) {
-				m, now := setup(t, "retry-fail")
-				start := *now
-				lockPath := filepath.Join(m.dir, sessionsLock)
-				origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-				t.Cleanup(func() {
-					openSessionsLock = origLockOpen
-					exactRecordOpen = origExactOpen
-				})
-				opens := 0
-				openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-					if path == lockPath {
-						opens++
-					}
-					return origLockOpen(path, flags, perm)
-				}
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					*now = now.Add(hookLockBudget)
-					return origExactOpen(path, expected)
-				}
-				if _, err := runStep(m, "retry-fail", start.Add(DefaultDeadline)); !errors.Is(err, os.ErrDeadlineExceeded) {
-					t.Fatalf("double expiry = %v, want ErrDeadlineExceeded", err)
-				}
-				if opens != 2 {
-					t.Fatalf("lock opens = %d, want 2 (at most one repeat)", opens)
-				}
-			})
-
-			t.Run("second try wait runs out and fails once", func(t *testing.T) {
-				m, now := setup(t, "retry-wait-fail")
-				start := *now
-				m.pause = func(d time.Duration) { *now = now.Add(d) }
-				lockPath := filepath.Join(m.dir, sessionsLock)
-				origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-				t.Cleanup(func() {
-					openSessionsLock = origLockOpen
-					exactRecordOpen = origExactOpen
-				})
-				var release func()
-				t.Cleanup(func() {
-					if release != nil {
-						release()
-					}
-				})
-				opens, exactOpens := 0, 0
-				openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-					if path == lockPath {
-						opens++
-						if opens == 2 {
-							openSessionsLock = origLockOpen
-							probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
-							unlock, err := probe.lock(0)
-							if err != nil {
-								t.Fatalf("hold lock before second try: %v", err)
-							}
-							release = sync.OnceFunc(unlock)
-						}
-					}
-					return origLockOpen(path, flags, perm)
-				}
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					exactOpens++
-					if exactOpens == 1 {
-						*now = now.Add(hookLockBudget)
-					}
-					return origExactOpen(path, expected)
-				}
-				state, err := runStep(m, "retry-wait-fail", start.Add(DefaultDeadline))
-				if !errors.Is(err, failSessionsLock) {
-					t.Fatalf("second try wait timeout = %v, want failSessionsLock", err)
-				}
-				if opens != 2 {
-					t.Fatalf("lock opens = %d, want 2", opens)
-				}
-				if state != nil {
-					obs := state.observations()
-					if len(obs) != 1 || obs[0] != SessionsLockTimeout {
-						t.Fatalf("observations = %v, want single %q", obs, SessionsLockTimeout)
-					}
-				}
-			})
-
-			for _, tc := range []struct {
-				name      string
-				waitSpent time.Duration
-			}{
-				// 300 ms deadline has 100 ms reserve; hold adds 50 ms so remaining is 100 ms or 90 ms.
-				{"remaining equals reserve", 150 * time.Millisecond},
-				{"remaining below reserve", 160 * time.Millisecond},
-			} {
-				t.Run("no second try when "+tc.name, func(t *testing.T) {
-					m, now := setup(t, "no-retry-"+strings.ReplaceAll(tc.name, " ", "-"))
-					start := *now
-					unlock, err := m.lock(0)
-					if err != nil {
-						t.Fatal(err)
-					}
-					release := sync.OnceFunc(unlock)
-					t.Cleanup(release)
-					var waited time.Duration
-					m.pause = func(d time.Duration) {
-						*now = now.Add(d)
-						waited += d
-						if waited >= tc.waitSpent {
-							release()
-						}
-					}
-					lockPath := filepath.Join(m.dir, sessionsLock)
-					origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-					t.Cleanup(func() {
-						openSessionsLock = origLockOpen
-						exactRecordOpen = origExactOpen
-					})
-					opens := 0
-					openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-						f, err := origLockOpen(path, flags, perm)
-						if path == lockPath && err == nil {
-							opens++
-						}
-						return f, err
-					}
-					exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-						*now = now.Add(hookLockBudget)
-						return origExactOpen(path, expected)
-					}
-					if _, err := runStep(m, "no-retry-"+strings.ReplaceAll(tc.name, " ", "-"), start.Add(ReconcileDeadline)); !errors.Is(err, os.ErrDeadlineExceeded) {
-						t.Fatalf("expired hold = %v, want ErrDeadlineExceeded", err)
-					}
-					if opens != 1 {
-						t.Fatalf("lock opens = %d, want 1 (too little time left for second try)", opens)
-					}
-				})
+			if opens != 1 {
+				t.Fatalf("lock opens = %d, want 1 (no second try on hold expiry)", opens)
 			}
 		})
 	}
 }
 
-func TestFinalAdmissionRepeatedWithoutPublishingTwice(t *testing.T) {
-	t.Run("mandatory read timeout repeats once and publishes each file once", func(t *testing.T) {
-		root := gitRepo(t)
-		getenv := failureEnv(t)
-		m := sessionsFor(getenv)
-		start := time.Now().Add(time.Hour)
-		now := start
-		m.now = func() time.Time { return now }
-		m.mono = func() time.Time { return now }
-		m.Remember("claude", "pub-once", 1)
-		m2cWriteExact(t, m, "claude", "pub-once", sessionproof.Record{
-			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-			Generation: 1, ExecutionID: m2cExecID(41),
-		})
-
-		prefix := m.name("claude", "pub-once")
-		execPath := executionPath(prefix)
-		lockPath := filepath.Join(m.dir, sessionsLock)
-		origLockOpen, origExactOpen, origPublish := openSessionsLock, exactRecordOpen, publishSessionFile
-		t.Cleanup(func() {
-			openSessionsLock = origLockOpen
-			exactRecordOpen = origExactOpen
-			publishSessionFile = origPublish
-		})
-
-		var inFinal bool
-		finalLockOpens, finalExactOpens := 0, 0
-		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-			if inFinal && path == lockPath {
-				finalLockOpens++
-			}
-			return origLockOpen(path, flags, perm)
-		}
-		exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-			if inFinal && path == execPath {
-				finalExactOpens++
-				if finalExactOpens == 1 {
-					now = now.Add(hookLockBudget)
-				}
-			}
-			return origExactOpen(path, expected)
-		}
-		publishes := map[string]int{}
-		publishSessionFile = func(oldpath, newpath string, deadline time.Time, required bool, mono func() time.Time, pause func(time.Duration)) error {
-			publishes[newpath]++
-			return origPublish(oldpath, newpath, deadline, required, mono, pause)
-		}
-
-		h := &m2cHub{
-			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
-				inFinal = true
-				return m2cClassifiedSession(m2cExecID(42), 2, m2cExecID(41), "hook", "stale_retry", true), nil
-			},
-			filesFunc: func(context.Context, hubclient.TouchFilesRequest) (hubclient.TouchResponse, error) {
-				inFinal = false
-				return hubclient.TouchResponse{Action: "allow"}, nil
-			},
-		}
-		target := filepath.Join(root, "b.go")
-		r := Runner{
-			ClientName: "claude",
-			EventName:  "PreToolUse",
-			Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":"pub-once","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":%q}}`, root, target)),
-			Hub:        h,
-			Memory:     m,
-			Getenv:     successionProfile(t, getenv, true),
-			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-			Now:        m.mono,
-			logAfter:   never,
-		}.withHubProfile()
-		ctx, cancel := context.WithDeadline(t.Context(), start.Add(DefaultDeadline))
-		defer cancel()
-		state := &runState{stage: "read"}
-		out := r.execute(ctx, state)
-		assertAllow(t, ClientClaude, out)
-		if finalLockOpens != 2 {
-			t.Fatalf("final admission lock opens = %d, want 2", finalLockOpens)
-		}
-		if publishes[execPath] != 1 || publishes[prefix] != 1 {
-			t.Fatalf("publish counts = %v, want 1 each for .execution and <hash>", publishes)
-		}
-		if !slices.Contains(h.trace, "touch_files:id="+m2cExecID(42)+":gen=2") {
-			t.Fatalf("TouchFiles did not run: %v", h.trace)
-		}
-		if rec, ok := m2cReadExact(t, m, "claude", "pub-once"); !ok || rec.Generation != 2 || rec.ExecutionID != m2cExecID(42) {
-			t.Fatalf("exact record = (%+v, %t)", rec, ok)
-		}
-		if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
-			t.Fatalf("generation = (%d, %v), want 2", gen, err)
-		}
-		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
-			t.Fatalf("leftover temp files: %v (%v)", temps, err)
-		}
-	})
-
+func TestFinalAdmissionOptionalPublishExpiry(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		expireOn     string
@@ -1836,113 +1589,6 @@ func TestNonClaimCallersAndSuccessionOffKeep50msBudget(t *testing.T) {
 	})
 }
 
-func TestEvidenceSecondTryWaitPreservesReserve(t *testing.T) {
-	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-		t.Run(pathKind, func(t *testing.T) {
-			m := newFileMemory(t)
-			start := time.Unix(1_750_000_000, 0)
-			now := start
-			m.now = func() time.Time { return now }
-			m.mono = func() time.Time { return now }
-			session := "retry-reserve-" + pathKind
-			m.Remember("claude", session, 1)
-			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
-				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-				Generation: 1, ExecutionID: m2cExecID(60),
-			})
-
-			// 300 ms deadline has a 100 ms reserve (max wait boundary = start + 200 ms).
-			// Hold 1 waits 140 ms and expires at 190 ms (110 ms left > 100 ms reserve),
-			// so the second try runs and its wait must stop at 10 ms (200 ms total).
-			unlock, err := m.lock(0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			release := sync.OnceFunc(unlock)
-			t.Cleanup(release)
-			var secondRelease func()
-			t.Cleanup(func() {
-				if secondRelease != nil {
-					secondRelease()
-				}
-			})
-
-			waitPhase := 1
-			var waited1, waited2 time.Duration
-			m.pause = func(d time.Duration) {
-				now = now.Add(d)
-				if waitPhase == 1 {
-					waited1 += d
-					if waited1 >= 140*time.Millisecond {
-						release()
-					}
-				} else {
-					waited2 += d
-				}
-			}
-
-			lockPath := filepath.Join(m.dir, sessionsLock)
-			origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-			t.Cleanup(func() {
-				openSessionsLock = origLockOpen
-				exactRecordOpen = origExactOpen
-			})
-			opens := 0
-			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-				if path == lockPath {
-					opens++
-					if opens == 2 {
-						waitPhase = 2
-						openSessionsLock = origLockOpen
-						probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
-						u, err := probe.lock(0)
-						if err != nil {
-							t.Fatalf("hold lock for second wait: %v", err)
-						}
-						secondRelease = sync.OnceFunc(u)
-					}
-				}
-				return origLockOpen(path, flags, perm)
-			}
-			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-				now = now.Add(hookLockBudget)
-				return origExactOpen(path, expected)
-			}
-
-			deadline := start.Add(ReconcileDeadline)
-			var stepErr error
-			if pathKind == "inspectEvidence" {
-				_, stepErr = m.inspectEvidenceDeadline("claude", session, deadline, true, false)
-			} else {
-				a := &registrationAttempt{
-					state:             &runState{stage: "session"},
-					mem:               m,
-					files:             m,
-					hasFiles:          true,
-					client:            "claude",
-					session:           session,
-					stage:             "session",
-					successionEnabled: true,
-					admitted:          true,
-					admittedGen:       2,
-					executionID:       m2cExecID(61),
-					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
-				}
-				_, stepErr = a.finalInspectAndPublishON(deadline)
-			}
-			if !errors.Is(stepErr, failSessionsLock) {
-				t.Fatalf("second try wait = %v, want failSessionsLock", stepErr)
-			}
-			if opens != 2 || waited1 != 140*time.Millisecond || waited2 != 10*time.Millisecond {
-				t.Fatalf("opens=%d waited1=%v waited2=%v, want 2, 140ms, 10ms", opens, waited1, waited2)
-			}
-			if rem := deadline.Sub(now); rem != 100*time.Millisecond {
-				t.Fatalf("remaining after second wait = %v, want full 100ms reserve", rem)
-			}
-		})
-	}
-}
-
 func TestEvidenceHoldCountsLockTimestampIOAndChecksFinalReadDeadline(t *testing.T) {
 	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
 		t.Run(pathKind, func(t *testing.T) {
@@ -2033,548 +1679,6 @@ func TestEvidenceHoldCountsLockTimestampIOAndChecksFinalReadDeadline(t *testing.
 			})
 		})
 	}
-}
-
-func TestInspectEvidenceRetryIsReadOnlyAndStopsAfterCleanup(t *testing.T) {
-	t.Run("generation timestamp refresh does not run before a retryable timeout", func(t *testing.T) {
-		m := newFileMemory(t)
-		start := time.Unix(1_750_000_000, 0)
-		now := start
-		m.now = func() time.Time { return now }
-		m.mono = func() time.Time { return now }
-		m.Remember("claude", "p1-touch", 2)
-		m2cWriteExact(t, m, "claude", "p1-touch", sessionproof.Record{
-			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-			Generation: 2, ExecutionID: m2cExecID(65),
-		})
-		prefix := m.name("claude", "p1-touch")
-		old := start.Add(-48 * time.Hour)
-		if err := os.Chtimes(prefix, old, old); err != nil {
-			t.Fatal(err)
-		}
-
-		lockPath := filepath.Join(m.dir, sessionsLock)
-		origLockOpen, origExactOpen := openSessionsLock, exactRecordOpen
-		t.Cleanup(func() {
-			openSessionsLock = origLockOpen
-			exactRecordOpen = origExactOpen
-		})
-		opens, exactOpens := 0, 0
-		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-			f, err := origLockOpen(path, flags, perm)
-			if path == lockPath && err == nil {
-				opens++
-			}
-			return f, err
-		}
-		var mtimeBeforeTimeout time.Time
-		exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-			exactOpens++
-			if exactOpens == 1 {
-				info, err := os.Stat(prefix)
-				if err != nil {
-					t.Fatalf("stat prefix before timeout: %v", err)
-				}
-				mtimeBeforeTimeout = info.ModTime()
-				now = now.Add(hookLockBudget)
-			}
-			return origExactOpen(path, expected)
-		}
-
-		snap, err := m.inspectEvidenceWithTouch("claude", "p1-touch", start.Add(DefaultDeadline), true, false, true)
-		if err != nil || snap.Generation != 2 || snap.Record.ExecutionID != m2cExecID(65) {
-			t.Fatalf("inspectEvidenceWithTouch = (%+v, %v)", snap, err)
-		}
-		if opens != 2 {
-			t.Fatalf("lock opens = %d, want 2", opens)
-		}
-		if !mtimeBeforeTimeout.Equal(old) {
-			t.Fatalf("first hold refreshed generation mtime before retryable read: got %v, want %v", mtimeBeforeTimeout, old)
-		}
-	})
-
-	t.Run("expired cleanup waits until after mandatory reads and never repeats after starting", func(t *testing.T) {
-		t.Run("phase 1 timeout deletes nothing before repeating", func(t *testing.T) {
-			m := newFileMemory(t)
-			start := time.Unix(1_750_000_000, 0)
-			now := start
-			m.now = func() time.Time { return now }
-			m.mono = func() time.Time { return now }
-			prefix := m.name("claude", "p1-phase1")
-			marker := endedMarkerPath(prefix)
-			if err := m.directory(); err != nil {
-				t.Fatal(err)
-			}
-			// Pre-create .lock so counting opens reflects lock acquisitions rather than ENOENT creation fallback.
-			if unlock, err := m.lock(0); err != nil {
-				t.Fatal(err)
-			} else {
-				unlock()
-			}
-			if err := os.WriteFile(prefix, []byte("2\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			execPath := writeTestExecutionRecord(t, m, "claude", "p1-phase1", sessionproof.Record{
-				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-				Generation: 2, ExecutionID: m2cExecID(66),
-			})
-			if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			old := start.Add(-memoryAge - time.Hour)
-			if err := os.Chtimes(marker, old, old); err != nil {
-				t.Fatal(err)
-			}
-
-			origRemove, origExactOpen := removeSessionFile, exactRecordOpen
-			t.Cleanup(func() {
-				removeSessionFile = origRemove
-				exactRecordOpen = origExactOpen
-			})
-			removedInFirstHold := false
-			exactOpens := 0
-			removeSessionFile = func(path string) error {
-				if exactOpens == 0 {
-					removedInFirstHold = true
-				}
-				return origRemove(path)
-			}
-			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-				exactOpens++
-				if exactOpens == 1 {
-					for _, p := range []string{prefix, execPath, marker} {
-						if _, err := os.Lstat(p); err != nil {
-							t.Errorf("file %s disappeared before first exact-record read: %v", filepath.Base(p), err)
-						}
-					}
-					now = now.Add(hookLockBudget)
-				}
-				return origExactOpen(path, expected)
-			}
-
-			snap, err := m.inspectEvidenceWithTouch("claude", "p1-phase1", start.Add(DefaultDeadline), true, true, true)
-			if err != nil {
-				t.Fatalf("inspectEvidenceWithTouch = (%+v, %v)", snap, err)
-			}
-			if removedInFirstHold {
-				t.Fatal("first hold removed files before the retryable exact-record read")
-			}
-			if snap.EndedState != sessionproof.FileValid || snap.Ended != 2 {
-				t.Fatalf("second hold dropped observed expired end floor: %+v", snap)
-			}
-		})
-
-		t.Run("mid-cleanup deadline expiry does not repeat", func(t *testing.T) {
-			m := newFileMemory(t)
-			start := time.Unix(1_750_000_000, 0)
-			now := start
-			m.now = func() time.Time { return now }
-			m.mono = func() time.Time { return now }
-			prefix := m.name("claude", "p1-midclean")
-			marker := endedMarkerPath(prefix)
-			if err := m.directory(); err != nil {
-				t.Fatal(err)
-			}
-			// Pre-create .lock so counting opens reflects lock acquisitions rather than ENOENT creation fallback.
-			if unlock, err := m.lock(0); err != nil {
-				t.Fatal(err)
-			} else {
-				unlock()
-			}
-			if err := os.WriteFile(prefix, []byte("2\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			execPath := writeTestExecutionRecord(t, m, "claude", "p1-midclean", sessionproof.Record{
-				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-				Generation: 2, ExecutionID: m2cExecID(67),
-			})
-			if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			old := start.Add(-memoryAge - time.Hour)
-			if err := os.Chtimes(marker, old, old); err != nil {
-				t.Fatal(err)
-			}
-
-			lockPath := filepath.Join(m.dir, sessionsLock)
-			origLockOpen, origRemove := openSessionsLock, removeSessionFile
-			t.Cleanup(func() {
-				openSessionsLock = origLockOpen
-				removeSessionFile = origRemove
-			})
-			opens := 0
-			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-				f, err := origLockOpen(path, flags, perm)
-				if path == lockPath && err == nil {
-					opens++
-				}
-				return f, err
-			}
-			removeSessionFile = func(path string) error {
-				err := origRemove(path)
-				if path == prefix {
-					// Expire after removing <hash>, before removing .execution and .ended.
-					now = now.Add(hookLockBudget)
-				}
-				return err
-			}
-
-			if _, err := m.inspectEvidenceWithTouch("claude", "p1-midclean", start.Add(DefaultDeadline), true, true, true); !errors.Is(err, os.ErrDeadlineExceeded) {
-				t.Fatalf("mid-cleanup expiry = %v, want ErrDeadlineExceeded", err)
-			}
-			if opens != 1 {
-				t.Fatalf("lock opens = %d, want 1 (must not repeat after partial cleanup)", opens)
-			}
-			if _, err := os.Lstat(execPath); err != nil {
-				t.Fatalf(".execution should remain untouched after expiry: %v", err)
-			}
-			if _, err := os.Lstat(marker); err != nil {
-				t.Fatalf(".ended marker should stay effective after partial cleanup: %v", err)
-			}
-		})
-	})
-}
-
-func TestEvidenceSecondTryKeepsFirstHoldVetoesAndEvidenceChanges(t *testing.T) {
-	newAttempt := func(m fileMemory, session string, admittedGen int, execID string) *registrationAttempt {
-		return &registrationAttempt{
-			state:             &runState{stage: "session"},
-			mem:               m,
-			files:             m,
-			hasFiles:          true,
-			client:            "claude",
-			session:           session,
-			stage:             "session",
-			successionEnabled: true,
-			admitted:          true,
-			admittedGen:       admittedGen,
-			executionID:       execID,
-			classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
-		}
-	}
-
-	seed := func(t *testing.T, session string, gen int, execID string, ended int) (fileMemory, *time.Time, string, string, string) {
-		t.Helper()
-		m := newFileMemory(t)
-		now := time.Unix(1_750_000_000, 0)
-		m.now = func() time.Time { return now }
-		m.mono = func() time.Time { return now }
-		if err := m.directory(); err != nil {
-			t.Fatal(err)
-		}
-		// Pre-create .lock so lock acquisition counters see steady-state single opens.
-		if unlock, err := m.lock(0); err != nil {
-			t.Fatal(err)
-		} else {
-			unlock()
-		}
-		prefix := m.name("claude", session)
-		marker := endedMarkerPath(prefix)
-		if gen > 0 {
-			if err := os.WriteFile(prefix, []byte(fmt.Sprintf("%d\n", gen)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		execPath := writeTestExecutionRecord(t, m, "claude", session, sessionproof.Record{
-			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-			Generation: max(gen, 1), ExecutionID: execID,
-		})
-		if ended > 0 {
-			if err := os.WriteFile(marker, []byte(fmt.Sprintf("%d\n", ended)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return m, &now, prefix, execPath, marker
-	}
-
-	t.Run("end marker disappears between holds keeps end floor", func(t *testing.T) {
-		for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-			t.Run(pathKind, func(t *testing.T) {
-				m, now, _, _, marker := seed(t, "end-drop-"+pathKind, 2, m2cExecID(70), 2)
-				start := *now
-				origExactOpen := exactRecordOpen
-				t.Cleanup(func() { exactRecordOpen = origExactOpen })
-				calls := 0
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					calls++
-					if calls == 1 {
-						*now = now.Add(hookLockBudget)
-						_ = os.Remove(marker)
-					}
-					return origExactOpen(path, expected)
-				}
-				if pathKind == "inspectEvidence" {
-					snap, err := m.inspectEvidenceWithTouch("claude", "end-drop-"+pathKind, start.Add(DefaultDeadline), true, false, false)
-					if err != nil || snap.EndedState != sessionproof.FileValid || snap.Ended != 2 {
-						t.Fatalf("snap = (%+v, %v), want Ended=2/FileValid", snap, err)
-					}
-				} else {
-					a := newAttempt(m, "end-drop-"+pathKind, 2, m2cExecID(70))
-					ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-					if ok || !errors.Is(err, errEndedGeneration) {
-						t.Fatalf("finalAdmission = (%t, %v), want (false, errEndedGeneration)", ok, err)
-					}
-				}
-				if calls != 2 {
-					t.Fatalf("exactRecordOpen calls = %d, want 2", calls)
-				}
-			})
-		}
-	})
-
-	t.Run("end marker appears between holds stops admission", func(t *testing.T) {
-		for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-			t.Run(pathKind, func(t *testing.T) {
-				m, now, _, _, marker := seed(t, "end-appear-"+pathKind, 2, m2cExecID(72), 0)
-				start := *now
-				origExactOpen := exactRecordOpen
-				t.Cleanup(func() { exactRecordOpen = origExactOpen })
-				calls := 0
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					calls++
-					if calls == 1 {
-						*now = now.Add(hookLockBudget)
-						if err := os.WriteFile(marker, []byte("2\n"), 0o600); err != nil {
-							t.Fatal(err)
-						}
-					}
-					return origExactOpen(path, expected)
-				}
-				if pathKind == "inspectEvidence" {
-					snap, err := m.inspectEvidenceWithTouch("claude", "end-appear-"+pathKind, start.Add(DefaultDeadline), true, false, false)
-					if err != nil || snap.EndedState != sessionproof.FileValid || snap.Ended != 2 {
-						t.Fatalf("snap = (%+v, %v), want Ended=2/FileValid", snap, err)
-					}
-				} else {
-					a := newAttempt(m, "end-appear-"+pathKind, 2, m2cExecID(72))
-					ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-					if ok || !errors.Is(err, errEndedGeneration) {
-						t.Fatalf("finalAdmission = (%t, %v), want (false, errEndedGeneration)", ok, err)
-					}
-				}
-				if calls != 2 {
-					t.Fatalf("exactRecordOpen calls = %d, want 2", calls)
-				}
-			})
-		}
-	})
-
-	t.Run("generation floor seen in first hold survives removal or rollback before second hold", func(t *testing.T) {
-		for _, change := range []string{"removed", "lowered"} {
-			for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-				t.Run(pathKind+"_"+change, func(t *testing.T) {
-					session := "gen-keep-" + pathKind + "-" + change
-					m, now, prefix, _, _ := seed(t, session, 5, m2cExecID(74), 0)
-					// Replace .execution with G2 so only Hold 1's <hash>=5 raises the floor above 2.
-					writeTestExecutionRecord(t, m, "claude", session, sessionproof.Record{
-						Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-						Generation: 2, ExecutionID: m2cExecID(74),
-					})
-					start := *now
-					origExactOpen := exactRecordOpen
-					t.Cleanup(func() { exactRecordOpen = origExactOpen })
-					calls := 0
-					exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-						calls++
-						if calls == 1 {
-							*now = now.Add(hookLockBudget)
-							if change == "removed" {
-								_ = os.Remove(prefix)
-							} else if err := os.WriteFile(prefix, []byte("2\n"), 0o600); err != nil {
-								t.Fatal(err)
-							}
-						}
-						return origExactOpen(path, expected)
-					}
-					if pathKind == "inspectEvidence" {
-						snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
-						if err != nil || snap.GenerationState != sessionproof.FileValid || snap.Generation != 5 {
-							t.Fatalf("snap = (%+v, %v), want Generation=5/FileValid", snap, err)
-						}
-					} else {
-						a := newAttempt(m, session, 2, m2cExecID(74))
-						ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-						if ok || err == nil {
-							t.Fatalf("finalAdmission admitted G2 despite Hold 1 G5 floor: (%t, %v)", ok, err)
-						}
-						if a.published {
-							t.Fatal("vetoed finalAdmission marked published")
-						}
-					}
-					if calls != 2 {
-						t.Fatalf("exactRecordOpen calls = %d, want 2", calls)
-					}
-				})
-			}
-		}
-	})
-
-	t.Run("generation floor rising between holds stops admission", func(t *testing.T) {
-		for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-			t.Run(pathKind, func(t *testing.T) {
-				session := "gen-rise-" + pathKind
-				m, now, prefix, _, _ := seed(t, session, 2, m2cExecID(75), 0)
-				start := *now
-				origExactOpen := exactRecordOpen
-				t.Cleanup(func() { exactRecordOpen = origExactOpen })
-				calls := 0
-				exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-					calls++
-					if calls == 1 {
-						*now = now.Add(hookLockBudget)
-						if err := os.WriteFile(prefix, []byte("5\n"), 0o600); err != nil {
-							t.Fatal(err)
-						}
-					}
-					return origExactOpen(path, expected)
-				}
-				if pathKind == "inspectEvidence" {
-					snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
-					if err != nil || snap.GenerationState != sessionproof.FileValid || snap.Generation != 5 {
-						t.Fatalf("snap = (%+v, %v), want Generation=5/FileValid", snap, err)
-					}
-				} else {
-					a := newAttempt(m, session, 2, m2cExecID(75))
-					ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-					if ok || err == nil {
-						t.Fatalf("finalAdmission admitted G2 despite Hold 2 G5 floor: (%t, %v)", ok, err)
-					}
-				}
-				if calls != 2 {
-					t.Fatalf("exactRecordOpen calls = %d, want 2", calls)
-				}
-			})
-		}
-	})
-
-	t.Run("damage seen in first hold is final and never retries even if repaired", func(t *testing.T) {
-		for _, damagedFile := range []string{"ended", "generation"} {
-			for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-				t.Run(pathKind+"_"+damagedFile, func(t *testing.T) {
-					session := "dmg-first-" + pathKind + "-" + damagedFile
-					m, now, prefix, _, marker := seed(t, session, 2, m2cExecID(76), 0)
-					start := *now
-					if damagedFile == "ended" {
-						if err := os.WriteFile(marker, []byte("corrupt\n"), 0o600); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						if err := os.WriteFile(prefix, []byte("corrupt\n"), 0o600); err != nil {
-							t.Fatal(err)
-						}
-					}
-
-					lockPath := filepath.Join(m.dir, sessionsLock)
-					origLockOpen, origGenOpen, origExactOpen := openSessionsLock, generationFileOpen, exactRecordOpen
-					t.Cleanup(func() {
-						openSessionsLock = origLockOpen
-						generationFileOpen = origGenOpen
-						exactRecordOpen = origExactOpen
-					})
-					opens := 0
-					openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-						f, err := origLockOpen(path, flags, perm)
-						if path == lockPath && err == nil {
-							opens++
-						}
-						return f, err
-					}
-					if damagedFile == "ended" {
-						generationFileOpen = func(path string) (*os.File, error) {
-							if path == prefix {
-								*now = now.Add(hookLockBudget)
-								// Repair the damaged .ended marker before any retry could run.
-								_ = os.Remove(marker)
-							}
-							return origGenOpen(path)
-						}
-					} else {
-						exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-							*now = now.Add(hookLockBudget)
-							// Repair damaged <hash> before any retry could run.
-							if err := os.WriteFile(prefix, []byte("2\n"), 0o600); err != nil {
-								t.Fatal(err)
-							}
-							return origExactOpen(path, expected)
-						}
-					}
-
-					if pathKind == "inspectEvidence" {
-						if _, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false); !errors.Is(err, os.ErrDeadlineExceeded) {
-							t.Fatalf("inspectEvidence = %v, want ErrDeadlineExceeded", err)
-						}
-					} else {
-						a := newAttempt(m, session, 2, m2cExecID(76))
-						ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-						if ok || !errors.Is(err, os.ErrDeadlineExceeded) {
-							t.Fatalf("finalAdmission = (%t, %v), want (false, ErrDeadlineExceeded)", ok, err)
-						}
-						if a.published {
-							t.Fatal("damaged first hold published evidence")
-						}
-					}
-					if opens != 1 {
-						t.Fatalf("lock opens = %d, want 1 (observed damage must not retry)", opens)
-					}
-				})
-			}
-		}
-	})
-
-	t.Run("damage appearing between holds stops admission and is not hidden by first hold", func(t *testing.T) {
-		for _, target := range []string{"ended", "generation", "execution"} {
-			for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-				t.Run(pathKind+"_"+target, func(t *testing.T) {
-					session := "dmg-second-" + pathKind + "-" + target
-					m, now, prefix, execPath, marker := seed(t, session, 2, m2cExecID(77), 1)
-					start := *now
-					origExactOpen := exactRecordOpen
-					t.Cleanup(func() { exactRecordOpen = origExactOpen })
-					calls := 0
-					exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-						calls++
-						if calls == 1 {
-							*now = now.Add(hookLockBudget)
-							corruptPath := execPath
-							switch target {
-							case "ended":
-								corruptPath = marker
-							case "generation":
-								corruptPath = prefix
-							}
-							if err := os.WriteFile(corruptPath, []byte("corrupt\n"), 0o600); err != nil {
-								t.Fatal(err)
-							}
-						}
-						return origExactOpen(path, expected)
-					}
-					if pathKind == "inspectEvidence" {
-						snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
-						if err != nil {
-							t.Fatalf("inspectEvidence = (%+v, %v)", snap, err)
-						}
-						if (target == "ended" && snap.EndedState != sessionproof.FileDamaged) ||
-							(target == "generation" && snap.GenerationState != sessionproof.FileDamaged) ||
-							(target == "execution" && snap.RecordState != sessionproof.FileDamaged) {
-							t.Fatalf("damage on %s hidden in merged snapshot: %+v", target, snap)
-						}
-					} else {
-						a := newAttempt(m, session, 2, m2cExecID(77))
-						ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
-						if ok || err == nil {
-							t.Fatalf("finalAdmission admitted despite %s damage in second hold: (%t, %v)", target, ok, err)
-						}
-						if a.published {
-							t.Fatal("damaged second hold published evidence")
-						}
-					}
-					if calls != 2 {
-						t.Fatalf("exactRecordOpen calls = %d, want 2", calls)
-					}
-				})
-			}
-		}
-	})
 }
 
 func TestSessionsLockReleasedOnPanicAfterGrant(t *testing.T) {
@@ -3265,221 +2369,325 @@ func TestReadErrorCrossingDeadlineDoesNotRetryEvidenceHold(t *testing.T) {
 	}
 }
 
-func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
+func TestExactRecordStatErrorCrossingDeadlineIsDamaged(t *testing.T) {
+	t.Run("readExactRecordDeadline classifies stat permission error and non-regular file before deadline check", func(t *testing.T) {
+		dir := t.TempDir()
+		execPath := filepath.Join(dir, "rec.execution")
+		dirPath := filepath.Join(dir, "dir.execution")
+		if err := os.MkdirAll(dirPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat := exactRecordStat
+		t.Cleanup(func() { exactRecordStat = origStat })
+
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			clock = deadline
+			return nil, exactRecordID{}, os.ErrPermission
+		}
+		if _, st, err := readExactRecordDeadline(execPath, func() time.Time { return clock }, deadline); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
+			t.Fatalf("late stat permission error = (%v, %v), want (FileDamaged, ErrInvalidRecord)", st, err)
+		}
+
+		clock = start
+		exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+			info, id, err := origStat(path)
+			clock = deadline
+			return info, id, err
+		}
+		if _, st, err := readExactRecordDeadline(dirPath, func() time.Time { return clock }, deadline); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
+			t.Fatalf("late non-regular stat = (%v, %v), want (FileDamaged, ErrInvalidRecord)", st, err)
+		}
+	})
+
 	for _, pathKind := range []string{"inspectEvidence", "finalAdmission"} {
-		t.Run(pathKind+"/late retry grant stops at deadline minus reserve", func(t *testing.T) {
+		t.Run(pathKind, func(t *testing.T) {
 			m := newFileMemory(t)
 			start := time.Unix(1_750_000_000, 0)
 			now := start
 			m.now = func() time.Time { return start }
 			m.mono = func() time.Time { return now }
-			session := "retry-reserve-cap-" + pathKind
+			session := "late-exec-stat-" + pathKind
 			prefix := m.name("claude", session)
-			m.Remember("claude", session, 1)
+			execPath := executionPath(prefix)
+			m.Remember("claude", session, 2)
 			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
 				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-				Generation: 1, ExecutionID: m2cExecID(95),
+				Generation: 2, ExecutionID: m2cExecID(95),
 			})
-			// 300 ms deadline has 100 ms reserve -> reserve boundary is start + 200 ms.
-			deadline := start.Add(ReconcileDeadline)
-			reserve := evidenceHubReserve(start, deadline)
-			reserveBoundary := deadline.Add(-reserve)
-
-			var release func()
-			t.Cleanup(func() {
-				if release != nil {
-					release()
-				}
-			})
-			m.pause = func(d time.Duration) {
-				now = now.Add(d)
-				// Grant the retry lock 10 ms before deadline - reserve (start + 190 ms).
-				if !now.Before(reserveBoundary.Add(-10*time.Millisecond)) && release != nil {
-					release()
-					release = nil
-				}
-			}
-
-			lockPath := filepath.Join(m.dir, sessionsLock)
-			origLockOpen, origGenOpen, origExactOpen := openSessionsLock, generationFileOpen, exactRecordOpen
-			t.Cleanup(func() {
-				openSessionsLock = origLockOpen
-				generationFileOpen = origGenOpen
-				exactRecordOpen = origExactOpen
-			})
-			opens, exactOpens := 0, 0
-			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-				if path == lockPath {
-					opens++
-					if opens == 2 {
-						openSessionsLock = origLockOpen
-						probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
-						u, err := probe.lock(0)
-						if err != nil {
-							t.Fatalf("contend retry lock: %v", err)
-						}
-						release = sync.OnceFunc(u)
-					}
-				}
-				return origLockOpen(path, flags, perm)
-			}
-			generationFileOpen = func(path string) (*os.File, error) {
-				if opens == 2 && path == prefix {
-					// Advance 15 ms: past deadline - reserve (+5 ms), still well inside grantedAt + 50 ms.
-					now = now.Add(15 * time.Millisecond)
-				}
-				return origGenOpen(path)
-			}
-			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-				exactOpens++
-				if exactOpens == 1 {
+			origStat := exactRecordStat
+			t.Cleanup(func() { exactRecordStat = origStat })
+			exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+				if path == execPath {
 					now = now.Add(hookLockBudget)
+					return nil, exactRecordID{}, os.ErrPermission
 				}
-				return origExactOpen(path, expected)
+				return origStat(path)
 			}
-
-			var stepErr error
 			if pathKind == "inspectEvidence" {
-				_, stepErr = m.inspectEvidenceDeadline("claude", session, deadline, true, false)
-			} else {
-				a := &registrationAttempt{
-					state:             &runState{stage: "session"},
-					mem:               m,
-					files:             m,
-					hasFiles:          true,
-					client:            "claude",
-					session:           session,
-					stage:             "session",
-					successionEnabled: true,
-					admitted:          true,
-					admittedGen:       2,
-					executionID:       m2cExecID(96),
-					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
+				snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, false)
+				if err != nil || snap.RecordState != sessionproof.FileDamaged {
+					t.Fatalf("inspectEvidenceWithTouch = (%+v, %v), want FileDamaged with nil err", snap, err)
 				}
-				var ok bool
-				ok, stepErr = a.finalInspectAndPublishON(deadline)
-				if ok {
-					t.Fatal("finalInspectAndPublishON succeeded past deadline minus reserve")
-				}
-				if rec, ok := m2cReadExact(t, m, "claude", session); !ok || rec.Generation != 1 {
-					t.Fatalf("exact record changed after retry reserve expiry: (%+v, %t)", rec, ok)
-				}
+				return
 			}
-			if !errors.Is(stepErr, os.ErrDeadlineExceeded) {
-				t.Fatalf("late retry crossing reserve boundary = %v, want ErrDeadlineExceeded", stepErr)
+			a := &registrationAttempt{
+				state:             &runState{stage: "session"},
+				mem:               m,
+				files:             m,
+				hasFiles:          true,
+				client:            "claude",
+				session:           session,
+				stage:             "session",
+				successionEnabled: true,
+				admitted:          true,
+				admittedGen:       2,
+				executionID:       m2cExecID(95),
+				classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
 			}
-			if exactOpens != 1 {
-				t.Fatalf("exactRecordOpen calls = %d, want 1 (retry must stop at reserve boundary before exact read)", exactOpens)
-			}
-		})
-
-		t.Run(pathKind+"/late retry grant finishing before reserve boundary succeeds", func(t *testing.T) {
-			m := newFileMemory(t)
-			start := time.Unix(1_750_000_000, 0)
-			now := start
-			m.now = func() time.Time { return start }
-			m.mono = func() time.Time { return now }
-			session := "retry-reserve-ok-" + pathKind
-			prefix := m.name("claude", session)
-			m.Remember("claude", session, 1)
-			m2cWriteExact(t, m, "claude", session, sessionproof.Record{
-				Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
-				Generation: 1, ExecutionID: m2cExecID(97),
-			})
-			deadline := start.Add(ReconcileDeadline)
-			reserve := evidenceHubReserve(start, deadline)
-			reserveBoundary := deadline.Add(-reserve)
-
-			var release func()
-			t.Cleanup(func() {
-				if release != nil {
-					release()
-				}
-			})
-			m.pause = func(d time.Duration) {
-				now = now.Add(d)
-				if !now.Before(reserveBoundary.Add(-10*time.Millisecond)) && release != nil {
-					release()
-					release = nil
-				}
-			}
-
-			lockPath := filepath.Join(m.dir, sessionsLock)
-			origLockOpen, origGenOpen, origExactOpen := openSessionsLock, generationFileOpen, exactRecordOpen
-			t.Cleanup(func() {
-				openSessionsLock = origLockOpen
-				generationFileOpen = origGenOpen
-				exactRecordOpen = origExactOpen
-			})
-			opens, exactOpens := 0, 0
-			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
-				if path == lockPath {
-					opens++
-					if opens == 2 {
-						openSessionsLock = origLockOpen
-						probe := fileMemory{dir: m.dir, now: m.now, mono: m.mono, restrict: m.restrict}
-						u, err := probe.lock(0)
-						if err != nil {
-							t.Fatalf("contend retry lock: %v", err)
-						}
-						release = sync.OnceFunc(u)
-					}
-				}
-				return origLockOpen(path, flags, perm)
-			}
-			generationFileOpen = func(path string) (*os.File, error) {
-				if opens == 2 && path == prefix {
-					// Advance 5 ms: still 5 ms before deadline - reserve.
-					now = now.Add(5 * time.Millisecond)
-				}
-				return origGenOpen(path)
-			}
-			exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
-				exactOpens++
-				if exactOpens == 1 {
-					now = now.Add(hookLockBudget)
-				}
-				return origExactOpen(path, expected)
-			}
-
-			if pathKind == "inspectEvidence" {
-				snap, err := m.inspectEvidenceDeadline("claude", session, deadline, true, false)
-				if err != nil || snap.Generation != 1 {
-					t.Fatalf("inspectEvidenceDeadline = (%+v, %v), want G1", snap, err)
-				}
-			} else {
-				a := &registrationAttempt{
-					state:             &runState{stage: "session"},
-					mem:               m,
-					files:             m,
-					hasFiles:          true,
-					client:            "claude",
-					session:           session,
-					stage:             "session",
-					successionEnabled: true,
-					admitted:          true,
-					admittedGen:       2,
-					executionID:       m2cExecID(98),
-					classification:    hubclient.Classification{Kind: hubclient.CandidateOrdinary},
-				}
-				if ok, err := a.finalInspectAndPublishON(deadline); !ok || err != nil {
-					t.Fatalf("finalInspectAndPublishON = (%t, %v), want (true, nil)", ok, err)
-				}
-			}
-			if rem := deadline.Sub(now); rem < reserve {
-				t.Fatalf("remaining after late retry = %v, want at least reserve %v", rem, reserve)
+			ok, err := a.finalInspectAndPublishON(start.Add(DefaultDeadline))
+			if ok || !errors.Is(err, errLocalProofDamaged) {
+				t.Fatalf("finalInspectAndPublishON = (%t, %v), want (false, errLocalProofDamaged)", ok, err)
 			}
 		})
 	}
+}
+
+func TestD9RetainFallbackCapsAtReserve(t *testing.T) {
+	// Contend the lock until 4 ms before limit, then verify each post-grant step stops at limit.
+	contendLateGrant := func(t *testing.T, m *fileMemory, now *time.Time, limit time.Time) {
+		t.Helper()
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := m.lock(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := sync.OnceFunc(unlock)
+		t.Cleanup(release)
+		m.pause = func(d time.Duration) {
+			*now = now.Add(d)
+			if !now.Before(limit.Add(-4 * time.Millisecond)) {
+				release()
+			}
+		}
+	}
+
+	t.Run("late grant stops after first read crosses limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+		prefix := m.name("claude", "retain-read1")
+		endedPath := endedMarkerPath(prefix)
+
+		origOpen := generationFileOpen
+		t.Cleanup(func() { generationFileOpen = origOpen })
+		openedEnded := false
+		generationFileOpen = func(path string) (*os.File, error) {
+			if path == prefix {
+				now = limit
+			}
+			if path == endedPath {
+				openedEnded = true
+			}
+			return origOpen(path)
+		}
+		tempCreated := false
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				tempCreated = true
+			}
+			return origRestrict(p)
+		}
+
+		m.retainGenerationDeadline("claude", "retain-read1", 2, limit)
+		if openedEnded || tempCreated {
+			t.Fatalf("post-expiry work ran after first read: openedEnded=%t tempCreated=%t", openedEnded, tempCreated)
+		}
+		if got := m.Recall("claude", "retain-read1"); got != 0 {
+			t.Fatalf("Recall = G%d, want G0", got)
+		}
+	})
+
+	t.Run("late grant stops after ended read crosses limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+		prefix := m.name("claude", "retain-read2")
+		endedPath := endedMarkerPath(prefix)
+		if err := os.WriteFile(endedPath, []byte("1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		origOpen := generationFileOpen
+		t.Cleanup(func() { generationFileOpen = origOpen })
+		generationFileOpen = func(path string) (*os.File, error) {
+			if path == endedPath {
+				now = limit
+			}
+			return origOpen(path)
+		}
+		tempCreated := false
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				tempCreated = true
+			}
+			return origRestrict(p)
+		}
+
+		marker := m.retainGenerationDeadline("claude", "retain-read2", 2, limit)
+		if marker.Damaged || tempCreated {
+			t.Fatalf("post-expiry work ran after ended read: marker=%+v tempCreated=%t", marker, tempCreated)
+		}
+		if got := m.Recall("claude", "retain-read2"); got != 0 {
+			t.Fatalf("Recall = G%d, want G0", got)
+		}
+	})
+
+	t.Run("late grant skips timestamp refresh past limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		prefix := m.name("claude", "retain-touch")
+		endedPath := endedMarkerPath(prefix)
+		if err := os.WriteFile(prefix, []byte("2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := start.Add(-48 * time.Hour)
+		if err := os.Chtimes(prefix, old, old); err != nil {
+			t.Fatal(err)
+		}
+		contendLateGrant(t, &m, &now, limit)
+
+		// Let both reads succeed, then hit limit on the guard right before touchGeneration.
+		endedLstatDone := false
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == endedPath {
+				endedLstatDone = true
+			}
+			return info, err
+		}
+		m.mono = func() time.Time {
+			if endedLstatDone {
+				now = limit
+			}
+			return now
+		}
+
+		m.retainGenerationDeadline("claude", "retain-touch", 2, limit)
+		info, err := os.Stat(prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.ModTime().Equal(old) {
+			t.Fatalf("touchGeneration refreshed mtime past limit: got %v, want %v", info.ModTime(), old)
+		}
+	})
+
+	t.Run("late grant skips temp creation in replace past limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+		prefix := m.name("claude", "retain-replace-pre")
+		endedPath := endedMarkerPath(prefix)
+
+		// Let both absent reads succeed, then hit limit right before replaceDeadline creates a temp file.
+		endedLstatDone := false
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == endedPath {
+				endedLstatDone = true
+			}
+			return info, err
+		}
+		m.mono = func() time.Time {
+			if endedLstatDone {
+				now = limit
+			}
+			return now
+		}
+		tempCreated := false
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				tempCreated = true
+			}
+			return origRestrict(p)
+		}
+
+		m.retainGenerationDeadline("claude", "retain-replace-pre", 2, limit)
+		if tempCreated {
+			t.Fatal("replaceDeadline created a temp file past limit")
+		}
+		if got := m.Recall("claude", "retain-replace-pre"); got != 0 {
+			t.Fatalf("Recall = G%d, want G0", got)
+		}
+	})
+
+	t.Run("late grant aborts rename in replace past limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+
+		// Cross limit while preparing the temp file so replaceSessionFileDeadline aborts rename.
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				now = limit
+			}
+			return origRestrict(p)
+		}
+
+		m.retainGenerationDeadline("claude", "retain-replace-rename", 2, limit)
+		if got := m.Recall("claude", "retain-replace-rename"); got != 0 {
+			t.Fatalf("Recall after expired rename = G%d, want G0", got)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files after expired rename: %v (%v)", temps, err)
+		}
+	})
 
 	for _, tc := range []struct {
-		name           string
-		remAtHub       time.Duration
-		releaseAtWait  time.Duration
-		wantWait       time.Duration
-		wantOpens      int
-		wantRem        time.Duration
-		wantRestoredG2 bool
+		name               string
+		remAtHub           time.Duration
+		releaseAtWait      time.Duration
+		expireTempRestrict bool
+		wantWait           time.Duration
+		wantOpens          int
+		wantRem            time.Duration
+		wantRestoredG2     bool
 	}{
 		{
 			name:      "D9 recheck at deadline minus reserve skips retainGeneration wait",
@@ -3503,6 +2711,16 @@ func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
 			wantOpens:      2,
 			wantRem:        270 * time.Millisecond,
 			wantRestoredG2: true,
+		},
+		{
+			name:               "D9 recheck retainGeneration late grant stops replace at deadline minus reserve",
+			remAtHub:           780 * time.Millisecond,
+			releaseAtWait:      516 * time.Millisecond,
+			expireTempRestrict: true,
+			wantWait:           516 * time.Millisecond,
+			wantOpens:          2,
+			wantRem:            260 * time.Millisecond,
+			wantRestoredG2:     false,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3540,6 +2758,17 @@ func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
 					}
 				}
 			}
+			deadline := start.Add(DefaultDeadline)
+			if tc.expireTempRestrict {
+				origRestrict := m.restrict
+				m.restrict = func(p string) error {
+					if inD9 && p != m.dir {
+						// Advance the remaining 4 ms to deadline - reserve during temp prep.
+						now = deadline.Add(-tc.wantRem)
+					}
+					return origRestrict(p)
+				}
+			}
 			origLockOpen := openSessionsLock
 			t.Cleanup(func() { openSessionsLock = origLockOpen })
 			opensAfterHub := 0
@@ -3551,7 +2780,6 @@ func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
 				return f, err
 			}
 
-			deadline := start.Add(DefaultDeadline)
 			regCalls := 0
 			h := &m2cHub{
 				regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
@@ -3600,14 +2828,19 @@ func TestRetryHoldAndD9RetainFallbackCapAtReserve(t *testing.T) {
 			if rem := deadline.Sub(now); rem != tc.wantRem {
 				t.Fatalf("remaining after D9 hook = %v, want %v", rem, tc.wantRem)
 			}
+			if release != nil {
+				release()
+				release = nil
+			}
+			wantGen := 0
 			if tc.wantRestoredG2 {
-				if release != nil {
-					release()
-					release = nil
-				}
-				if got := m.Recall("claude", session); got != 2 {
-					t.Fatalf("Recall after late retainGeneration grant = G%d, want G2", got)
-				}
+				wantGen = 2
+			}
+			if got := m.Recall("claude", session); got != wantGen {
+				t.Fatalf("Recall after D9 fallback = G%d, want G%d", got, wantGen)
+			}
+			if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+				t.Fatalf("leftover temp files after D9 fallback: %v (%v)", temps, err)
 			}
 		})
 	}

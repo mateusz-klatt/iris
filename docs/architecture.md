@@ -1056,36 +1056,34 @@ Changes from the reference schema:
    reserve)`—the reserve wins, so a 50 ms wait applies only when at least 50 ms remain above the
    reserve, with a reserve of one third of remaining time capped at 400 ms (zero without a
    deadline)—and starts a fresh 50 ms hold budget immediately at lock grant (counting `.lock`
-   timestamp I/O inside the hold), capped at the caller's deadline on the first hold and at
-   `caller deadline - reserve` on a retry so a late retry grant cannot spend the reserve, checking
-   the deadline after the final mandatory read as well. All mandatory reads finish before any
-   cleanup, timestamp refresh or optional publication. If that hold runs out with a deadline
-   timeout during the read-only mandatory phase (not on another read error, not when the wait ran
-   out, not once any cleanup, timestamp refresh or publication has begun, and not after damaged
-   evidence is seen), the client releases the lock and repeats the step at most once when more
-   than the entry reserve remains, carrying forward every end floor and generation floor observed
-   in the first hold so the outcome is at least as strict as one clean pass. Other
-   succession-evidence holds (SessionEnd marker write and cleanup, generation writes, opted-in
-   pruning and shim publication) keep one 50 ms deadline from entry across wait and hold; the D9
-   `retainGeneration` fallback after a missed succession-enabled inspection also caps its 50 ms
-   acquisition wait at `caller deadline - reserve`. Attention, told, wake, other `retainGeneration`
-   callers and all succession-off paths keep the 50 ms acquisition-only budget per acquisition
-   (Codex wake consumption can acquire twice on a match; the background Antigravity wake scanner
-   passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper
-   lifecycle writes use 1 s on the helper directory lock). On Windows, unchanged attention files
-   that confirm a regular, single-link, non-reparse file owned by the current user with a
-   protected owner-only DACL and the exact expected bytes through one handle opened without write
-   or delete sharing are kept in place (refreshing their timestamp every 24 hours) instead of
-   replaced. Lock holds are short (0.7 ms median); measured on Windows under full CPU load across
-   1,920 edits with 8 and 24 parallel hooks, waiting up to 500 ms and keeping unchanged attention
-   files reduced missed claims from 902 to 74 and sped up idle hooks by 23 to 30% (with no misses
-   on an idle host; for 24 hooks, median latency fell from 47.6 to 33.6 ms). Under full CPU load,
-   the remaining limit is: with 8 parallel hooks, 0 of 480 edits missed a claim with 50 files in
-   the sessions directory and 7 of 480 missed with 850 files; with 24 parallel hooks, about 5 to
-   12% of edits still went through without a claim, and p99 latency was 1.3 to 1.7 s. The
-   deadline bounds Iris waits and retries; it cannot interrupt a filesystem call that has already
-   begun or guarantee acquisition or completion when the host scheduler starves hooks under full
-   CPU load.
+   timestamp I/O inside the hold), capped at the caller's deadline, checking the deadline after
+   the final mandatory read as well. All mandatory reads finish before any cleanup, timestamp
+   refresh or optional publication. Each step runs once: if the hold runs out before mandatory
+   work finishes, the client releases the lock and returns the timeout without repeating (failing
+   open or vetoing as before). Other succession-evidence holds (SessionEnd marker write and
+   cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms deadline from
+   entry across wait and hold; after a missed succession-enabled inspection with retained proof,
+   the D9 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms,
+   caller deadline - reserve)` across acquisition, both reads, timestamp refresh and replacement
+   (including Windows rename retries), skipping work when no time remains above the reserve.
+   Attention, told, wake, other `retainGeneration` callers and all succession-off paths keep the
+   50 ms acquisition-only budget per acquisition (Codex wake consumption can acquire twice on a
+   match; the background Antigravity wake scanner passes 1 s to `Sessions.Lock` on the shared
+   sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper directory
+   lock). On Windows, unchanged attention files that confirm a regular, single-link, non-reparse
+   file owned by the current user with a protected owner-only DACL and the exact expected bytes
+   through one handle opened without write or delete sharing are kept in place (refreshing their
+   timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms median); measured
+   on Windows under full CPU load across 1,920 edits with 8 and 24 parallel hooks (measured with a
+   second hold attempt present; will be measured again on the single-attempt design), waiting up
+   to 500 ms and keeping unchanged attention files reduced missed claims from 902 to 74 and sped
+   up idle hooks by 23 to 30% (with no misses on an idle host; for 24 hooks, median latency fell
+   from 47.6 to 33.6 ms). Under full CPU load, the remaining limit in that measurement was: with 8
+   parallel hooks, 0 of 480 edits missed a claim with 50 files in the sessions directory and 7 of
+   480 missed with 850 files; with 24 parallel hooks, about 5 to 12% of edits still went through
+   without a claim, and p99 latency was 1.3 to 1.7 s. The deadline bounds Iris waits and retries;
+   it cannot interrupt a filesystem call that has already begun or guarantee acquisition or
+   completion when the host scheduler starves hooks under full CPU load.
    Evidence-read or lock-budget timeouts during binding,
    succession publication, or wake inspection surface as transient `unavailable` errors rather
    than `lost` or malformed proof. SessionEnd can leave an in-flight request with an older floor.
@@ -2373,13 +2371,14 @@ On `modernc.org/sqlite`, with real concurrency:
   (`WorktreeIdentity`, `Repository.auto_claim_scope`, or `user_version` 29/30 without
   `prior_execution_id`) through a read-only VFS before opening writable handles, switching to WAL, or
   running any startup writes, leaving main, `-wal`, and `-shm` bytes unchanged on refusal.
-- In ADR 039, bounded wait, grant-started hold and single read-phase retry budgets apply to
-  claim-critical succession-evidence checks (with the retry hold and D9 `retainGeneration`
-  fallback capped at `caller deadline - reserve`), other succession-evidence holds keep one 50 ms
-  deadline across wait and hold, and other `.lock` writers and succession-off paths keep v0.1.15's
-  50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner passes
-  1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle writes
-  use 1 s on the helper directory lock).
+- In ADR 039, bounded wait and grant-started hold budgets apply to claim-critical
+  succession-evidence checks with no second try (and the D9 `retainGeneration` fallback bounds
+  acquisition, reads, timestamp refresh and replacement at `min(now + 50 ms, caller deadline -
+  reserve)`), other succession-evidence holds keep one 50 ms deadline across wait and hold, and
+  other `.lock` writers and succession-off paths keep v0.1.15's 50 ms acquisition-only budget per
+  acquisition (the background Antigravity wake scanner passes 1 s to `Sessions.Lock` on the
+  shared sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper
+  directory lock).
 - An orphaned heartbeat cannot preserve ownership. A second, unregistered session in one process
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.

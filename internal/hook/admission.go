@@ -93,7 +93,7 @@ func (a *registrationAttempt) failMandatoryInspect(err error, retained int, reta
 	if errors.Is(err, failSessionsLock) {
 		if a.hasFiles && retained > 0 && !a.state.hasLocalVeto() {
 			// Preserve the proof already sent if pruning removed it while the lock was held,
-			// without waiting past the caller's reserve boundary.
+			// without running past the caller's reserve boundary.
 			a.files.retainGenerationDeadline(a.client, a.session, retained, retainLimit)
 		}
 		a.state.observe(SessionsLockTimeout)
@@ -477,41 +477,16 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	}()
 
 	reserve := evidenceHubReserve(mono(), callerDeadline)
-	a.state.enterMandatory(a.stage)
-	ok, err, holdExpired := a.finalInspectAndPublishOnce(callerDeadline, reserve, false, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
-	if holdExpired && !a.damaged && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
-		ok, err, holdExpired = a.finalInspectAndPublishOnce(callerDeadline, reserve, true, wantExec, needExecPrep, shimChild, prior, repair, prepExec, prepGen, &tmpExec, &tmpGen)
-	}
-	if holdExpired {
-		a.failMandatoryInspect(err, 0, time.Time{})
-	}
-	return ok, err
-}
-
-// finalInspectAndPublishOnce acquires the sessions lock, performs the mandatory reads and
-// checks, and runs optional publication. It reports holdExpired only when the 50 ms hold
-// ran out with os.ErrDeadlineExceeded during the read-only mandatory reads, before any
-// check or write ran, while keeping every observed floor and damage mark on the attempt.
-func (a *registrationAttempt) finalInspectAndPublishOnce(
-	callerDeadline time.Time,
-	reserve time.Duration,
-	isRetry bool,
-	wantExec sessionproof.Record,
-	needExecPrep, shimChild bool,
-	prior sessionproof.Pair,
-	repair, prepExec, prepGen bool,
-	tmpExec, tmpGen *string,
-) (ok bool, err error, holdExpired bool) {
 	mode := a.files.evidenceWait(callerDeadline, reserve)
+	a.state.enterMandatory(a.stage)
 	unlock, grantedAt, lockErr := a.files.lockAcquireWithGrant(mode)
 	if lockErr != nil {
 		a.failMandatoryInspect(lockErr, 0, time.Time{})
-		return false, lockErr, false
+		return false, lockErr
 	}
 	defer unlock()
 
-	mono := a.files.monoClock()
-	holdDeadline := evidenceHoldDeadline(grantedAt, callerDeadline, reserve, isRetry)
+	holdDeadline := lockBudgetDeadlineAt(grantedAt, callerDeadline)
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
 	execPath := executionPath(prefix)
@@ -520,7 +495,8 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	endedState := sessionproof.FileAbsent
 	switch {
 	case errors.Is(endErr, os.ErrDeadlineExceeded):
-		return false, endErr, true
+		a.failMandatoryInspect(endErr, 0, time.Time{})
+		return false, endErr
 	case endErr != nil:
 		endedState = sessionproof.FileDamaged
 		a.damaged = true
@@ -534,7 +510,8 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 	genState := sessionproof.FileAbsent
 	switch {
 	case errors.Is(genErr, os.ErrDeadlineExceeded):
-		return false, genErr, true
+		a.failMandatoryInspect(genErr, 0, time.Time{})
+		return false, genErr
 	case genErr != nil:
 		genState = sessionproof.FileDamaged
 		a.damaged = true
@@ -545,7 +522,8 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 
 	rec, recState, recErr := readExactRecordDeadline(execPath, mono, holdDeadline)
 	if errors.Is(recErr, os.ErrDeadlineExceeded) {
-		return false, recErr, true
+		a.failMandatoryInspect(recErr, 0, time.Time{})
+		return false, recErr
 	}
 
 	a.state.leaveMandatory()
@@ -554,7 +532,7 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 		a.state.observe(damagedGenerationObservation(endedPath))
 		a.damaged = true
 		a.recordLocalVeto()
-		return false, errDamagedEndMarker, false
+		return false, errDamagedEndMarker
 	}
 
 	snap := sessionproof.Snapshot{
@@ -572,16 +550,16 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 		a.recordLocalVeto()
 		if a.confirmedEnd {
 			a.state.failMandatory(errDamagedAfterEnd)
-			return false, errDamagedAfterEnd, false
+			return false, errDamagedAfterEnd
 		}
-		return false, errLocalProofDamaged, false
+		return false, errLocalProofDamaged
 	}
 
 	a.genFloor = max(a.genFloor, snap.GenerationFloor())
 	if a.endedFloor > 0 && a.admittedGen <= a.endedFloor {
 		a.state.observe(endedProof(endedPath).Error())
 		a.recordLocalVeto()
-		return false, errEndedGeneration, false
+		return false, errEndedGeneration
 	}
 
 	if shimChild {
@@ -589,7 +567,7 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 		if prior.Generation <= a.endedFloor {
 			a.state.observe(endedProof(endedPath).Error())
 			a.recordLocalVeto()
-			return false, errEndedGeneration, false
+			return false, errEndedGeneration
 		}
 		// Registration established hook_seen even if the shim lost its reply.
 		// Preserve a matching child from either writer. Otherwise require the
@@ -602,46 +580,45 @@ func (a *registrationAttempt) finalInspectAndPublishOnce(
 			a.recordLocalVeto()
 			a.state.observe(BindingGenerationRefused + " at " + execPath)
 			a.state.failMandatory(errUnusableClassification)
-			return false, errUnusableClassification, false
+			return false, errUnusableClassification
 		}
 	} else if recState == sessionproof.FileValid && (rec.Generation > a.admittedGen || (rec.Generation == a.admittedGen && rec.ExecutionID != a.executionID)) {
 		a.recordLocalVeto()
 		a.state.observe(BindingGenerationRefused + " at " + execPath)
 		a.state.failMandatory(errUnusableClassification)
-		return false, errUnusableClassification, false
+		return false, errUnusableClassification
 	}
 
 	if a.admittedGen < a.genFloor {
 		a.recordLocalVeto()
-		return false, refuseRestoreFloor(a.state, a.ev, a.mem, a.genFloor, RestoreFloorRefused), false
+		return false, refuseRestoreFloor(a.state, a.ev, a.mem, a.genFloor, RestoreFloorRefused)
 	}
 
 	// Mandatory admission checks are complete. Optional evidence writes may fail
-	// without blocking dependent tool/session actions or grading silent, and are
-	// never repeated so an admitted step cannot drop its claim or publish twice.
+	// without blocking dependent tool/session actions or grading silent.
 	if needExecPrep && (recState != sessionproof.FileValid || rec != wantExec) {
-		if *tmpExec != "" && publishSessionFile(*tmpExec, execPath, holdDeadline, false, mono, a.files.pause) == nil {
-			*tmpExec = ""
+		if tmpExec != "" && publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) == nil {
+			tmpExec = ""
 		} else if prepExec {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + execPath)
 			// A bare child generation would veto the next attempt from this predecessor.
 			if shimChild {
 				a.published = true
-				return true, nil, false
+				return true, nil
 			}
 		}
 	}
 	if genState != sessionproof.FileValid || gen != a.admittedGen {
-		if *tmpGen != "" {
-			if publishSessionFile(*tmpGen, prefix, holdDeadline, false, mono, a.files.pause) != nil {
+		if tmpGen != "" {
+			if publishSessionFile(tmpGen, prefix, holdDeadline, false, mono, a.files.pause) != nil {
 				a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
 			} else {
-				*tmpGen = ""
+				tmpGen = ""
 			}
 		} else if prepGen {
 			a.state.observe(SessionEvidenceWriteFailed + " at " + prefix)
 		}
 	}
 	a.published = true
-	return true, nil, false
+	return true, nil
 }

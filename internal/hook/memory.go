@@ -80,17 +80,6 @@ func lockBudgetDeadlineAt(now, callerDeadline time.Time) time.Time {
 	return limit
 }
 
-// evidenceHoldDeadline starts a 50 ms hold at lock grant, capped at callerDeadline
-// on the first hold and at callerDeadline - reserve on a retry so a late retry grant
-// cannot spend the hub reserve.
-func evidenceHoldDeadline(grantedAt, callerDeadline time.Time, reserve time.Duration, isRetry bool) time.Time {
-	holdCap := callerDeadline
-	if isRetry && !callerDeadline.IsZero() {
-		holdCap = callerDeadline.Add(-reserve)
-	}
-	return lockBudgetDeadlineAt(grantedAt, holdCap)
-}
-
 func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
 	return lockBudgetDeadlineAt(m.monoClock()(), callerDeadline)
 }
@@ -433,12 +422,20 @@ func (m fileMemory) retainGenerationDeadline(client, session string, generation 
 	if !limit.IsZero() {
 		mode = m.fullHold(limit)
 	}
+	mono := m.monoClock()
+	holdDeadline := mode.holdDeadline
 	var marker endMarker
 	_ = m.underLockMode(mode, func() {
 		path := m.name(client, session)
 		endedPath := path + ".ended"
-		current, modTime, proofErr := readGenerationModTimeDeadline(path, nil, time.Time{})
-		ended, markerErr := readGeneration(endedPath)
+		current, modTime, proofErr := readGenerationModTimeDeadline(path, mono, holdDeadline)
+		if errors.Is(proofErr, os.ErrDeadlineExceeded) {
+			return
+		}
+		ended, markerErr := readGenerationDeadline(endedPath, mono, holdDeadline)
+		if errors.Is(markerErr, os.ErrDeadlineExceeded) {
+			return
+		}
 		switch {
 		case markerErr != nil:
 			marker = endMarker{Path: endedPath, Damaged: true}
@@ -453,9 +450,12 @@ func (m fileMemory) retainGenerationDeadline(client, session string, generation 
 				return
 			}
 			if generation > ended {
-				_ = m.replace(path, strconv.Itoa(generation))
+				_ = m.replaceDeadline(path, strconv.Itoa(generation), holdDeadline)
 			}
 		case current == generation:
+			if deadlineExpired(mono, holdDeadline) {
+				return
+			}
 			m.touchGeneration(path, modTime)
 		}
 	})
@@ -506,10 +506,6 @@ func evidenceHubReserve(now, callerDeadline time.Time) time.Duration {
 		return 0
 	}
 	return min(rem/3, maxEvidenceHubReserve)
-}
-
-func canRetryEvidenceHold(now, callerDeadline time.Time, reserve time.Duration) bool {
-	return callerDeadline.IsZero() || callerDeadline.Sub(now) > reserve
 }
 
 // lockHoldMode separates the acquisition-only budget from bounded succession-evidence holds:
@@ -1003,11 +999,19 @@ func (m fileMemory) replacePrepared(tmp *string, path, body string) error {
 // replace is write in a directory already made and protected, for a caller that protected it
 // before taking the lock. Uses v0.1.15's fresh per-rename retry budget (zero hold deadline).
 func (m fileMemory) replace(path, body string) error {
+	return m.replaceDeadline(path, body, time.Time{})
+}
+
+func (m fileMemory) replaceDeadline(path, body string, deadline time.Time) error {
+	mono := m.monoClock()
+	if deadlineExpired(mono, deadline) {
+		return os.ErrDeadlineExceeded
+	}
 	tmp, err := prepareSessionFile(m.dir, body, m.restrict)
 	if err != nil {
 		return err
 	}
-	err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
+	err = replaceSessionFileDeadline(tmp, path, deadline, true, mono, m.pause)
 	if err != nil {
 		_ = os.Remove(tmp)
 	}

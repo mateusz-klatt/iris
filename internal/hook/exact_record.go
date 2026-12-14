@@ -80,11 +80,11 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 		return sessionproof.Record{}, "", os.ErrDeadlineExceeded
 	}
 	linfo, id, lerr := exactRecordStat(path)
-	if deadlineExpired(now, deadline) {
-		return sessionproof.Record{}, "", os.ErrDeadlineExceeded
-	}
 	if lerr != nil {
 		if sessionPathAbsent(path, lerr) {
+			if deadlineExpired(now, deadline) {
+				return sessionproof.Record{}, "", os.ErrDeadlineExceeded
+			}
 			return sessionproof.Record{}, sessionproof.FileAbsent, nil
 		}
 		return sessionproof.Record{}, sessionproof.FileDamaged, fmt.Errorf("%w: %v", sessionproof.ErrInvalidRecord, lerr)
@@ -199,38 +199,6 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	if client == "" || session == "" {
 		return sessionproof.Snapshot{}, nil
 	}
-	if !successionEnabled {
-		snap, err, _ := m.inspectEvidenceOnce(client, session, callerDeadline, 0, false, false, cleanExpired, touchValid)
-		return snap, err
-	}
-	mono := m.monoClock()
-	reserve := evidenceHubReserve(mono(), callerDeadline)
-	snap, err, retryable := m.inspectEvidenceOnce(client, session, callerDeadline, reserve, true, false, cleanExpired, touchValid)
-	if retryable && !snap.AnyDamaged() && canRetryEvidenceHold(mono(), callerDeadline, reserve) {
-		// Never discard an end floor observed on the first hold or touch files on a retry.
-		retryClean := cleanExpired && snap.EndedState != sessionproof.FileValid
-		snap2, err2, _ := m.inspectEvidenceOnce(client, session, callerDeadline, reserve, true, true, retryClean, false)
-		snap = mergeEvidenceSnapshots(snap, snap2)
-		err = err2
-	}
-	return snap, err
-}
-
-// mergeEvidenceSnapshots carries valid end and generation floors from a timed-out first hold
-// into the second hold's snapshot while never hiding damage observed on the second hold.
-func mergeEvidenceSnapshots(first, second sessionproof.Snapshot) sessionproof.Snapshot {
-	if first.EndedState == sessionproof.FileValid && second.EndedState != sessionproof.FileDamaged {
-		second.Ended = max(second.Ended, first.Ended)
-		second.EndedState = sessionproof.FileValid
-	}
-	if first.GenerationState == sessionproof.FileValid && second.GenerationState != sessionproof.FileDamaged {
-		second.Generation = max(second.Generation, first.Generation)
-		second.GenerationState = sessionproof.FileValid
-	}
-	return second
-}
-
-func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline time.Time, reserve time.Duration, successionEnabled, isRetry, cleanExpired, touchValid bool) (_ sessionproof.Snapshot, _ error, retryable bool) {
 	prefix := m.name(client, session)
 	snap := sessionproof.Snapshot{BasePath: prefix}
 	// When session_succession is OFF, keep the 50 ms acquisition-only budget
@@ -238,9 +206,10 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 	mode := m.acquireOnlyWithCaller(callerDeadline)
 	mono := m.monoClock()
 	if successionEnabled {
+		reserve := evidenceHubReserve(mono(), callerDeadline)
 		mode = m.evidenceWait(callerDeadline, reserve)
 		if deadlineExpired(mono, mode.holdDeadline) {
-			return snap, os.ErrDeadlineExceeded, false
+			return snap, os.ErrDeadlineExceeded
 		}
 	}
 	if _, err := lstatSessionFile(m.dir); sessionPathAbsent(m.dir, err) {
@@ -251,25 +220,24 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 		} else {
 			snap.RecordState = sessionproof.FileSkipped
 		}
-		return snap, nil, false
+		return snap, nil
 	}
 	unlock, grantedAt, err := m.lockAcquireWithGrant(mode)
 	if err != nil {
-		return snap, err, false
+		return snap, err
 	}
 	defer unlock()
 
 	var holdDeadline time.Time
 	if successionEnabled {
 		// Start the 50 ms hold budget at lock grant, counting .lock timestamp I/O inside it.
-		holdDeadline = evidenceHoldDeadline(grantedAt, callerDeadline, reserve, isRetry)
+		holdDeadline = lockBudgetDeadlineAt(grantedAt, callerDeadline)
 	}
 
-	// Read-only mandatory phase: finish every evidence read before any cleanup or touch,
-	// so only an expiry here can repeat the step without partial file changes.
+	// Finish every mandatory evidence read before any cleanup or timestamp refresh.
 	ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
 	if errors.Is(markerErr, os.ErrDeadlineExceeded) {
-		return snap, markerErr, true
+		return snap, markerErr
 	}
 	switch {
 	case markerErr != nil:
@@ -284,7 +252,7 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 	current, modTime, genErr := readGenerationModTimeDeadline(prefix, mono, holdDeadline)
 	switch {
 	case errors.Is(genErr, os.ErrDeadlineExceeded):
-		return snap, genErr, true
+		return snap, genErr
 	case genErr != nil:
 		snap.GenerationState = sessionproof.FileDamaged
 	case current > 0:
@@ -299,13 +267,13 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 	} else {
 		rec, recState, recErr := readExactRecordDeadline(executionPath(prefix), mono, holdDeadline)
 		if errors.Is(recErr, os.ErrDeadlineExceeded) {
-			return snap, recErr, true
+			return snap, recErr
 		}
 		snap.Record = rec
 		snap.RecordState = recState
 	}
 
-	// Post-read maintenance runs only after all mandatory reads complete and is never retried.
+	// Post-read maintenance runs only after all mandatory reads complete.
 	if cleanExpired && snap.EndedState == sessionproof.FileValid && expired {
 		removedHash, removedExec, cleaned, cleanErr := m.cleanupExpiredEndDetail(prefix, snap.Ended, holdDeadline, successionEnabled)
 		if removedHash {
@@ -317,11 +285,11 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 			snap.RecordState = sessionproof.FileAbsent
 		}
 		if errors.Is(cleanErr, os.ErrDeadlineExceeded) {
-			return snap, cleanErr, false
+			return snap, cleanErr
 		}
 		if cleaned {
 			if deadlineExpired(mono, holdDeadline) {
-				return snap, os.ErrDeadlineExceeded, false
+				return snap, os.ErrDeadlineExceeded
 			}
 			snap.Ended = 0
 			snap.EndedState = sessionproof.FileAbsent
@@ -330,7 +298,7 @@ func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline t
 	if touchValid && snap.GenerationState == sessionproof.FileValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || snap.Generation > snap.Ended) {
 		m.touchGeneration(prefix, modTime)
 	}
-	return snap, nil, false
+	return snap, nil
 }
 
 // isExecutionFile reports whether path ends in the exact-record suffix.
