@@ -22,6 +22,8 @@ const SessionEvidenceCleanupFailed = "session evidence cleanup failed"
 var (
 	lstatSessionFile      = os.Lstat
 	removeSessionFile     = os.Remove
+	createSessionTempFile = os.CreateTemp
+	closeSessionTempFile  = (*os.File).Close
 	exactRecordStat       = statExactRecordFile
 	exactRecordOpen       = openExactRecordFile
 	readShimPublication   = fileMemory.readShimSnapshot
@@ -41,20 +43,35 @@ func recordEndedAt(rec sessionproof.Record, ended int) bool {
 }
 
 func prepareSessionFile(dir, body string, restrict func(string) error) (string, error) {
-	f, err := os.CreateTemp(dir, ".tmp-*")
+	return prepareSessionFileDeadline(dir, body, restrict, nil, time.Time{})
+}
+
+func prepareSessionFileDeadline(dir, body string, restrict func(string) error, now func() time.Time, deadline time.Time) (string, error) {
+	if deadlineExpired(now, deadline) {
+		return "", os.ErrDeadlineExceeded
+	}
+	f, err := createSessionTempFile(dir, ".tmp-*")
 	if err != nil {
 		return "", err
 	}
 	tmp := f.Name()
 	if body != "" {
-		_, err = f.WriteString(strings.TrimRight(body, "\n") + "\n")
+		if deadlineExpired(now, deadline) {
+			err = os.ErrDeadlineExceeded
+		} else {
+			_, err = f.WriteString(strings.TrimRight(body, "\n") + "\n")
+		}
 	}
-	if closeErr := f.Close(); err == nil {
+	if closeErr := closeSessionTempFile(f); err == nil {
 		err = closeErr
 	}
 	// The file is protected before it gets its name, so it is never readable as an entry.
 	if err == nil && restrict != nil {
-		err = restrict(tmp)
+		if deadlineExpired(now, deadline) {
+			err = os.ErrDeadlineExceeded
+		} else {
+			err = restrict(tmp)
+		}
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -81,10 +98,11 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 	}
 	linfo, id, lerr := exactRecordStat(path)
 	if lerr != nil {
-		if sessionPathAbsent(path, lerr) {
-			if deadlineExpired(now, deadline) {
-				return sessionproof.Record{}, "", os.ErrDeadlineExceeded
-			}
+		absent, absErr := sessionPathAbsentDeadline(path, lerr, now, deadline)
+		if absErr != nil {
+			return sessionproof.Record{}, "", absErr
+		}
+		if absent {
 			return sessionproof.Record{}, sessionproof.FileAbsent, nil
 		}
 		return sessionproof.Record{}, sessionproof.FileDamaged, fmt.Errorf("%w: %v", sessionproof.ErrInvalidRecord, lerr)
@@ -295,7 +313,7 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 			snap.EndedState = sessionproof.FileAbsent
 		}
 	}
-	if touchValid && snap.GenerationState == sessionproof.FileValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || snap.Generation > snap.Ended) {
+	if touchValid && snap.GenerationState == sessionproof.FileValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || snap.Generation > snap.Ended) && !deadlineExpired(mono, holdDeadline) {
 		m.touchGeneration(prefix, modTime)
 	}
 	return snap, nil

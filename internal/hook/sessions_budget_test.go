@@ -2453,6 +2453,61 @@ func TestExactRecordStatErrorCrossingDeadlineIsDamaged(t *testing.T) {
 			}
 		})
 	}
+
+	for _, kind := range []string{"permission_error", "directory"} {
+		t.Run("inspectEvidence skips Chtimes after late exact-record stat "+kind+" and keeps damage", func(t *testing.T) {
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			session := "late-stat-touch-" + kind
+			prefix := m.name("claude", session)
+			execPath := executionPath(prefix)
+			m.Remember("claude", session, 2)
+			old := start.Add(-48 * time.Hour)
+			if err := os.Chtimes(prefix, old, old); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "directory" {
+				if err := os.MkdirAll(execPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				m2cWriteExact(t, m, "claude", session, sessionproof.Record{
+					Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook,
+					Generation: 2, ExecutionID: m2cExecID(96),
+				})
+			}
+
+			origStat := exactRecordStat
+			t.Cleanup(func() { exactRecordStat = origStat })
+			exactRecordStat = func(path string) (os.FileInfo, exactRecordID, error) {
+				if path == execPath {
+					now = now.Add(hookLockBudget)
+					if kind == "permission_error" {
+						return nil, exactRecordID{}, os.ErrPermission
+					}
+				}
+				return origStat(path)
+			}
+
+			snap, err := m.inspectEvidenceWithTouch("claude", session, start.Add(DefaultDeadline), true, false, true)
+			if err != nil || snap.RecordState != sessionproof.FileDamaged {
+				t.Fatalf("inspectEvidenceWithTouch = (%+v, %v), want FileDamaged with nil err", snap, err)
+			}
+			if snap.GenerationState != sessionproof.FileValid || snap.Generation != 2 {
+				t.Fatalf("snapshot generation = (%d, %v), want (2, FileValid)", snap.Generation, snap.GenerationState)
+			}
+			info, statErr := os.Stat(prefix)
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if !info.ModTime().Equal(old) {
+				t.Fatalf("touchGeneration refreshed mtime past deadline: got %v, want %v", info.ModTime(), old)
+			}
+		})
+	}
 }
 
 func TestD9RetainFallbackCapsAtReserve(t *testing.T) {
@@ -2649,6 +2704,99 @@ func TestD9RetainFallbackCapsAtReserve(t *testing.T) {
 		}
 		if got := m.Recall("claude", "retain-replace-pre"); got != 0 {
 			t.Fatalf("Recall = G%d, want G0", got)
+		}
+	})
+
+	t.Run("late grant stops before write in prepareSessionFile past limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+
+		origCreate, origClose := createSessionTempFile, closeSessionTempFile
+		t.Cleanup(func() {
+			createSessionTempFile = origCreate
+			closeSessionTempFile = origClose
+		})
+		createSessionTempFile = func(dir, pattern string) (*os.File, error) {
+			f, err := origCreate(dir, pattern)
+			if err == nil {
+				now = limit
+			}
+			return f, err
+		}
+		var bytesAtClose []byte
+		closeSessionTempFile = func(f *os.File) error {
+			err := origClose(f)
+			bytesAtClose, _ = os.ReadFile(f.Name())
+			return err
+		}
+		restrictCalled := false
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				restrictCalled = true
+			}
+			return origRestrict(p)
+		}
+
+		m.retainGenerationDeadline("claude", "retain-prep-write", 2, limit)
+		if len(bytesAtClose) != 0 {
+			t.Fatalf("prepareSessionFile wrote %q past limit, want empty temp file", string(bytesAtClose))
+		}
+		if restrictCalled {
+			t.Fatal("prepareSessionFile ran ACL restriction after expiring before write")
+		}
+		if got := m.Recall("claude", "retain-prep-write"); got != 0 {
+			t.Fatalf("Recall = G%d, want G0", got)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files after expired write: %v (%v)", temps, err)
+		}
+	})
+
+	t.Run("late grant stops before ACL in prepareSessionFile past limit", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Unix(1_750_000_000, 0)
+		now := start
+		limit := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		contendLateGrant(t, &m, &now, limit)
+
+		origClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = origClose })
+		var bytesAtClose []byte
+		closeSessionTempFile = func(f *os.File) error {
+			err := origClose(f)
+			bytesAtClose, _ = os.ReadFile(f.Name())
+			now = limit
+			return err
+		}
+		restrictCalled := false
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p != m.dir {
+				restrictCalled = true
+			}
+			return origRestrict(p)
+		}
+
+		m.retainGenerationDeadline("claude", "retain-prep-acl", 2, limit)
+		if string(bytesAtClose) != "2\n" {
+			t.Fatalf("bytes before ACL expiry = %q, want \"2\\n\"", string(bytesAtClose))
+		}
+		if restrictCalled {
+			t.Fatal("prepareSessionFile ran ACL restriction past limit")
+		}
+		if got := m.Recall("claude", "retain-prep-acl"); got != 0 {
+			t.Fatalf("Recall = G%d, want G0", got)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files after expired ACL: %v (%v)", temps, err)
 		}
 	})
 

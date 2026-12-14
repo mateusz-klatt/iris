@@ -1004,10 +1004,7 @@ func (m fileMemory) replace(path, body string) error {
 
 func (m fileMemory) replaceDeadline(path, body string, deadline time.Time) error {
 	mono := m.monoClock()
-	if deadlineExpired(mono, deadline) {
-		return os.ErrDeadlineExceeded
-	}
-	tmp, err := prepareSessionFile(m.dir, body, m.restrict)
+	tmp, err := prepareSessionFileDeadline(m.dir, body, m.restrict, mono, deadline)
 	if err != nil {
 		return err
 	}
