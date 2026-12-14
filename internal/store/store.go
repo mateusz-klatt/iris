@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 	_ "modernc.org/sqlite"
 	"modernc.org/sqlite/vfs"
 )
@@ -403,7 +403,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 		unlockDatabase(lock)
 		return nil, err
 	}
-	db, err := openSQLite(driverName, abs, 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
+	db, err := openSQLite(driverName, sqlitefile.URI(abs), 1, "PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "PRAGMA temp_store=MEMORY")
 	if err != nil {
 		unlockDatabase(lock)
 		return nil, err
@@ -532,7 +532,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 	return s, nil
 }
 func readOnlyDSN(abs string) string {
-	return "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	return sqlitefile.URI(abs) + "?_pragma=foreign_keys(ON)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 }
 
 // temp_store=MEMORY: the hub's image is FROM scratch, with no temporary directory, and a large
@@ -557,6 +557,17 @@ func newReadOnlyVFS(fsys fs.FS) (string, io.Closer, error) {
 	return vfs.New(fsys)
 }
 
+// probeFS aliases the probed database to a fixed name so SQLite never treats a basename such as
+// ":memory:" as a special URI target while reading pending WAL frames through the read-only VFS.
+type probeFS struct {
+	dir  fs.FS
+	base string
+}
+
+func (p probeFS) Open(name string) (fs.File, error) {
+	return p.dir.Open(p.base + strings.TrimPrefix(name, "probe.db"))
+}
+
 func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func(fs.FS) (string, io.Closer, error)) error {
 	journal, err := startupSidecar(abs + "-journal")
 	if err != nil {
@@ -571,14 +582,14 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(abs)}).EscapedPath() + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
-		id, fsCloser, err := newVFS(os.DirFS(filepath.Dir(abs)))
+		id, fsCloser, err := newVFS(probeFS{dir: os.DirFS(filepath.Dir(abs)), base: filepath.Base(abs)})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = fsCloser.Close() }()
-		dsn = "file:" + (&url.URL{Path: filepath.Base(abs)}).EscapedPath() + "?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
+		dsn = "file:probe.db?vfs=" + id + "&_pragma=locking_mode(EXCLUSIVE)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	}
 	db, err := openSQLite(driverName, dsn, 1)
 	if err != nil {

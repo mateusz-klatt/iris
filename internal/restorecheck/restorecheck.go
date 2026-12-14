@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -232,8 +234,7 @@ func (c *checker) check(ok bool, format string, args ...any) {
 	c.line(mark+" "+format, args...)
 }
 
-// prepare refuses a scratch directory that holds anything, copies the backup into it, and
-// returns the copy's path.
+// prepare copies the backup into an empty or missing scratch directory and returns its path.
 func prepare(backup, scratch string) (string, error) {
 	info, err := os.Stat(backup)
 	if err != nil {
@@ -249,12 +250,16 @@ func prepare(backup, scratch string) (string, error) {
 	}
 	// One absolute path names the copy for every reader and writer below. Under a symlinked
 	// working directory a relative one resolves one way through the operating system and
-	// another through filepath.Abs, which SQLite's URI uses. Abs fails only without a working
-	// directory, and then MkdirAll of the empty path fails too.
+	// another through filepath.Abs, which SQLite's URI uses.
 	scratch, absErr := filepath.Abs(scratch)
-	if entries, err := os.ReadDir(scratch); err == nil && len(entries) > 0 {
+	entries, err := os.ReadDir(scratch)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("list the scratch directory: %w", err)
+	}
+	if len(entries) > 0 {
 		return "", errors.New("the scratch directory is not empty")
 	}
+	// An Abs failure leaves scratch empty, which MkdirAll also refuses.
 	if err := errors.Join(absErr, os.MkdirAll(scratch, 0o700)); err != nil {
 		return "", err
 	}
@@ -263,7 +268,25 @@ func prepare(backup, scratch string) (string, error) {
 		return "", err
 	}
 	db := filepath.Join(scratch, "hub.db")
-	return db, os.WriteFile(db, raw, 0o600)
+	return db, writeScratchCopy(db, raw)
+}
+
+// protectCopy applies the Windows DACL. Tests can simulate a permission failure.
+var protectCopy = config.OwnerOnly
+
+func writeScratchCopy(path string, raw []byte) error {
+	// Another rehearsal can create hub.db between the directory listing and this open.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = protectCopy(path); err == nil {
+		_, err = f.Write(raw)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 type session struct {
@@ -278,7 +301,7 @@ func activeSessions(path string) (int, *session, error) {
 	if err != nil {
 		return 0, nil, fmt.Errorf("read the copy: %w", err)
 	}
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
 	for offset := 0; ; offset++ {
 		var s session
@@ -304,7 +327,7 @@ type policy struct {
 // snapshotPolicy reads the snapshot's credentials before anything migrates it. Before migration
 // 034 a snapshot has no saved policy and binds no credential to a host.
 func snapshotPolicy(path string) (policy, error) {
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
 	var p policy
 	var tokens, bound, saved int
@@ -329,7 +352,7 @@ func snapshotPolicy(path string) (policy, error) {
 }
 
 func snapshotConnectorGrants(ctx context.Context, path string) (int, error) {
-	db, _ := sql.Open("sqlite", path) // the query reports open errors
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the query reports open errors
 	defer func() { _ = db.Close() }()
 	return store.CountCopiedConnectorGrants(ctx, db, time.Now())
 }
@@ -345,7 +368,7 @@ func digest(path string) [sha256.Size]byte {
 // carries a restore marker. A copy from before migration 025, without the marker's table,
 // carries none.
 func restoreState(path string) (stream string, marked bool) {
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; a failed read leaves the zero value
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; a failed read leaves the zero value
 	defer func() { _ = db.Close() }()
 	_ = db.QueryRow("SELECT stream_id FROM Meta WHERE id=1").Scan(&stream)
 	var n int
@@ -355,7 +378,7 @@ func restoreState(path string) (stream string, marked bool) {
 
 // scalar reads one number from the copy, on a connection of its own.
 func scalar(path, query string, args ...any) (int, error) {
-	db, _ := sql.Open("sqlite", path) // the driver only records the name; the query reports errors
+	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
 	var n int
 	err := db.QueryRow(query, args...).Scan(&n)

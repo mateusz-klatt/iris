@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/sqlitefile"
 )
 
 // restoreMarkerTable is the restore marker's table, as migration 025 creates it. A backup of a
@@ -107,7 +109,7 @@ func markRestoredCopy(ctx context.Context, filename string, made time.Time, requ
 			return err
 		}
 	}
-	db, _ := sql.Open(driverName, abs) // sql.Open only records the name of a registered driver
+	db, _ := sql.Open(driverName, sqlitefile.URI(abs)) // sql.Open only records the name of a registered driver
 	defer func() { _ = db.Close() }()
 	conn, err := db.Conn(ctx)
 	if err != nil {

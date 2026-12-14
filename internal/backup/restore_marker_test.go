@@ -96,7 +96,9 @@ func TestACopyThatCannotBeMarkedIsNotPublished(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "backup.db")
 	real := markCopy
 	t.Cleanup(func() { markCopy = real })
+	var partialPath string
 	markCopy = func(_ context.Context, path string) error {
+		partialPath = path
 		// SQLite's rollback journal is the file a failed write can leave.
 		if err := os.WriteFile(path+"-journal", nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -107,7 +109,7 @@ func TestACopyThatCannotBeMarkedIsNotPublished(t *testing.T) {
 	if err := Run(context.Background(), src, dest, &out); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("marking failed and Run said %v", err)
 	}
-	for _, path := range []string{dest, dest + ".partial", dest + ".partial-journal"} {
+	for _, path := range []string{dest, dest + ".partial", partialPath, partialPath + "-journal"} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s left behind: %v", path, err)
 		}

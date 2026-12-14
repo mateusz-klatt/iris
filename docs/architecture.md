@@ -40,6 +40,10 @@ port, or a service name such as `http-alt` (ASCII letters in either case, digits
 hyphens, with a letter), which `net.Listen` looks up locally, ignoring case. A refused listen
 address is not quoted. A remote hub therefore means TLS or an SSH tunnel.
 
+Before opening the database, `iris serve` checks that the port can be bound (closing that probe
+listener at once), loads any configured TLS certificate and key, and prepares the owner token.
+It binds the port again and starts serving requests only after the store and handler are ready.
+
 Hub URL validation refuses userinfo before saving the configuration or sending a request. The
 unauthenticated `iris healthcheck --url` accepts HTTP or HTTPS and also refuses userinfo
 before sending a request.
@@ -883,6 +887,8 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
 
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
+The hub, backup and restore commands escape database paths in SQLite file URIs so filename
+characters such as `?` and `#` stay part of the path.
 
 The hub logs one diagnostic after each committed generation replacement, naming the prior
 Execution and generation, the replacement, the registration operation and source, and whether
@@ -916,7 +922,8 @@ Changes from the reference schema:
    idle sessions can reattach too. An unbound shim needs the hook's live generation file to
    reattach. Codex id-mode sub-agent and foreign-session lookups renew nothing. At the deadline,
    the recovering Execution is lost. Repeated restarts cannot extend the window, because an
-   existing deadline is never moved, and an expired generation is never revived.
+   existing deadline is never moved, and an expired generation is never revived. A failed preflight
+   bind, TLS key-pair load or token preparation leaves the database untouched.
 
    A hook is a new process for every tool call, so it keeps the last generation for its session
    in a file beside the token and sends it as that proof. Without proof, a recovering session's
