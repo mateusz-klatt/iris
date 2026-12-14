@@ -66,6 +66,12 @@ func TestHubVariablesOverrideClientJSON(t *testing.T) {
 	if err = os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	origAfter, origLogAfter := hookAfter, hookLogAfter
+	t.Cleanup(func() { hookAfter, hookLogAfter = origAfter, origLogAfter })
+	never := func(time.Duration) <-chan time.Time { return nil }
+	// Control the hook's deadline and failure-log waits: this test verifies configuration
+	// precedence, not how fast a loaded runner executes git and the scratch hub.
+	hookAfter, hookLogAfter = never, never
 	payload, _ := json.Marshal(map[string]any{"session_id": "s", "cwd": repo, "tool_name": "Edit", "tool_use_id": "t", "tool_input": map[string]string{"file_path": filepath.Join(repo, "a.go")}})
 	runEdit := func(vars map[string]string) []byte {
 		t.Helper()
@@ -83,12 +89,6 @@ func TestHubVariablesOverrideClientJSON(t *testing.T) {
 	if err != nil || claims["counts"].(map[string]int)["Claim"] != 1 {
 		t.Fatalf("the hook did not claim on the scratch hub: %v %v", claims, err)
 	}
-	// Control: without the URL, the client.json beside the token file is used.
-	runEdit(map[string]string{"IRIS_TOKEN_FILE": token})
-	if trapped.Load() == 0 {
-		t.Fatal("the trap was never live, so the first check proves nothing")
-	}
-	trapped.Store(0)
 
 	// The MCP binds to the session the hook registered above: it never registers one itself.
 	exe, _ := os.Executable()
@@ -112,5 +112,12 @@ func TestHubVariablesOverrideClientJSON(t *testing.T) {
 	// Bound on the scratch hub, to the hook's Execution, not to one of its own.
 	if status["counts"].(map[string]int)["Execution"] != 1 {
 		t.Fatalf("whoami was not bound to the hook's Execution on the scratch hub: %v", status)
+	}
+
+	// Control: without the URL, the client.json beside the token file is used.
+	// Run after the MCP check so a late hedged copy to trap cannot race the MCP assertion.
+	runEdit(map[string]string{"IRIS_TOKEN_FILE": token})
+	if trapped.Load() == 0 {
+		t.Fatal("the trap was never live, so the first check proves nothing")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,16 +84,56 @@ func TestStalledClientConfigCannotOutliveTheHookDeadline(t *testing.T) {
 // client.json: it falls back to the default token directory and logs the deadline failure.
 func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
+		entered := make(chan struct{})
+		var mark sync.Once
+		// Fire the hook deadline only after the run enters stage "session" and starts
+		// resolving the default client.json, so a slow runner cannot expire it earlier.
+		hookAfter = func(d time.Duration) <-chan time.Time {
+			if d != hook.DefaultDeadline {
+				_, _ = fmt.Fprintf(os.Stderr, "hook deadline = %v, want %v\n", d, hook.DefaultDeadline)
+				os.Exit(2)
+			}
+			fired := make(chan time.Time)
+			go func() {
+				<-entered
+				close(fired)
+			}()
+			return fired
+		}
+		// Failure logging is best effort under D3's 50 ms budget; hold that budget open so
+		// the child does not exit before the fallback log write finishes under load.
+		hookLogAfter = func(d time.Duration) <-chan time.Time {
+			if d != 50*time.Millisecond {
+				_, _ = fmt.Fprintf(os.Stderr, "log budget = %v, want 50ms\n", d)
+				os.Exit(2)
+			}
+			return nil
+		}
+		// client.json is an unopened FIFO so the snapshot never completes; trip the
+		// recorder's 15 ms lookup budget directly instead of racing wall-clock time.
+		hookConfigAfter = func(d time.Duration) <-chan time.Time {
+			if d != 15*time.Millisecond {
+				_, _ = fmt.Fprintf(os.Stderr, "config budget = %v, want 15ms\n", d)
+				os.Exit(2)
+			}
+			fired := make(chan time.Time)
+			close(fired)
+			return fired
+		}
 		os.Exit(runHookIO(
 			[]string{"--client", "claude", "--event", "SessionStart"},
 			os.Stdin, os.Stdout, os.Stderr,
 			func(key string) string {
-				if key == "IRIS_TOKEN_FILE" || key == "IRIS_HUB_URL" {
+				if key == "IRIS_TOKEN_FILE" {
+					mark.Do(func() { close(entered) })
+					return ""
+				}
+				if key == "IRIS_HUB_URL" {
 					return ""
 				}
 				return os.Getenv(key)
 			},
-			80*time.Millisecond,
+			hook.DefaultDeadline,
 		))
 	}
 	home := t.TempDir()
@@ -117,14 +159,14 @@ func TestStalledDefaultClientConfigLogsDeadlineFailure(t *testing.T) {
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestStalledDefaultClientConfigLogsDeadlineFailure$")
 	cmd.Env = append(os.Environ(), "IRIS_TEST_HOOK_CHILD=1")
 	cmd.Stdin = strings.NewReader(`{"session_id":"s","cwd":"/workspace/project","hook_event_name":"SessionStart"}`)
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		t.Fatal("stalled default client.json escaped the hook deadline")
 	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v: stderr=%q", err, errBuf.String())
 	}
 	if want := hook.FallbackAllow(hook.ClientClaude).Stdout; !bytes.Equal(out.Bytes(), want) {
 		t.Fatalf("stdout %q, want the allow %q", out.Bytes(), want)

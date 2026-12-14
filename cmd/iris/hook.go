@@ -17,6 +17,14 @@ import (
 // machine runs it.
 var hookShellDeadline time.Duration
 
+// hookAfter, hookLogAfter, and hookConfigAfter replace hook.Runner's deadline, failure-log, and
+// failure-config waits in tests. Nil, as in every real hook, leaves each wait at time.After.
+var (
+	hookAfter       func(time.Duration) <-chan time.Time
+	hookLogAfter    func(time.Duration) <-chan time.Time
+	hookConfigAfter func(time.Duration) <-chan time.Time
+)
+
 func runHook(args []string) int {
 	return runHookIO(args, os.Stdin, os.Stdout, os.Stderr, os.Getenv, hook.DefaultDeadline)
 }
@@ -34,7 +42,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		name = clientFromArgs(args)
 	}
 	cfg := hubclient.EnvConfig{Getenv: getenv}
-	out := hook.Runner{
+	out := (hook.Runner{
 		ClientName: name,
 		EventName:  *event,
 		Stdin:      stdin,
@@ -44,7 +52,7 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		Hub:           &hubclient.Client{Config: cfg, HTTP: hubclient.HedgedClient()},
 		Deadline:      deadline,
 		ShellDeadline: hookShellDeadline,
-	}.Run()
+	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).Run()
 	_, _ = stdout.Write(out.Stdout)
 	_, _ = stderr.Write(out.Stderr)
 	return out.Exit
