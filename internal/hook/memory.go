@@ -225,6 +225,8 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 		}
 	}()
 	// Directory and temp-file setup stay outside the 50 ms lock budget.
+	// With succession OFF, acquireOnly applies without a caller deadline. With one,
+	// fullHold caps acquisition and the reads and writes use the caller's deadline.
 	mode := acquireOnly(hookLockBudget)
 	if successionEnabled || !callerDeadline.IsZero() {
 		mode = m.fullHold(callerDeadline)

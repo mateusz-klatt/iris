@@ -182,7 +182,7 @@ optional for an admitted hook's current operation. The client prepares protected
 before taking the lock and discards unused temporary files after releasing it. HTTP and diagnostic
 logging run outside the lock.
 
-The lock hold itself is short (0.7 ms median), while waiters on a loaded host spend their time
+An earlier run measured a median lock hold of 0.7 ms. Waiters on a loaded host spend their time
 waiting to be scheduled. The single-attempt design was measured on Windows 11 under full CPU
 load: 16 busy loops, one repeat of 240 operations per cell, and an edit operation of
 registration plus one `Touch` against an in-process hub inside the 1.5 s client deadline. It was

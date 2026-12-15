@@ -1030,15 +1030,19 @@ func TestExactRecordDeadlineCheckpointsAnd60msAntigravitySync(t *testing.T) {
 		defer cancel()
 		r := Runner{Memory: m}
 		ev := Event{Client: ClientClaude, SessionID: "s"}
-		_, err = r.reconcileSession(ctx, &runState{}, newOneCallHub(), ev, gitinfo.Repo{Worktree: "/repo"}, "before", map[string]string{})
-		if err != nil {
-			t.Fatalf("reconcileSession err = %v", err)
+		hub := newOneCallHub()
+		_, err = r.reconcileSession(ctx, &runState{}, hub, ev, gitinfo.Repo{Worktree: "/repo"}, "before", map[string]string{})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("reconcileSession err = %v, want ErrDeadlineExceeded after publication used the remaining budget", err)
+		}
+		if len(*hub.sent) != 1 || *hub.registered != 0 {
+			t.Fatalf("combined requests = %d, separate registrations = %d, want (1, 0)", len(*hub.sent), *hub.registered)
 		}
 		if slept != 4*time.Millisecond {
 			t.Fatalf("reconcileSession slept %v waiting on held lock, want 4ms caller cap instead of fresh 50ms", slept)
 		}
 		if m.Recall(string(ev.Client), ev.SessionID) != 0 {
-			t.Fatal("rememberWithDeadline wrote proof past caller acquisition cap")
+			t.Fatal("publication wrote proof past caller acquisition cap")
 		}
 	})
 }

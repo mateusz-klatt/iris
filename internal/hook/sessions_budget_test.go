@@ -4103,37 +4103,68 @@ func TestOFFInspectionAndFinalInspectReturnMandatoryTimeoutPastDeadline(t *testi
 		}
 	})
 
-	t.Run("OFF expiry during publication setup preserves generation and blocks TouchFiles", func(t *testing.T) {
-		session := "off-publication-expired"
-		_, _, m, now, deadline, h, r := newEditEnv(t, session)
-		prefix := m.name("claude", session)
-		prevReg := h.regFunc
-		h.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
-			reply, err := prevReg(ctx, req)
-			reply.Capabilities = []string{"file_claims"}
-			return reply, err
-		}
-		origCreate := createSessionTempFile
-		t.Cleanup(func() { createSessionTempFile = origCreate })
-		createSessionTempFile = func(dir, pattern string) (*os.File, error) {
-			f, err := origCreate(dir, pattern)
-			if dir == m.dir && err == nil {
-				*now = deadline
-			}
-			return f, err
-		}
-		ctx, cancel := context.WithDeadline(t.Context(), deadline)
-		defer cancel()
-		state := &runState{stage: "read"}
-		assertAllow(t, ClientClaude, r.execute(ctx, state))
-		if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
-			t.Errorf("generation after publication setup expiry = (G%d, %v), want (G2, nil)", gen, err)
-		}
-		if len(h.trace) != 1 || !strings.HasPrefix(h.trace[0], "register:") {
-			t.Errorf("hub calls = %v, want only registration", h.trace)
-		}
-		if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Errorf("state failure = %v, want ErrDeadlineExceeded", err)
+	t.Run("OFF expiry during publication setup blocks dependent requests", func(t *testing.T) {
+		for _, tc := range []struct {
+			request, event, toolFields string
+		}{
+			{request: "TouchFiles"},
+			{request: "Reconcile", event: "PreToolUse", toolFields: `,"tool_name":"Bash","tool_input":{"command":"echo hi"}`},
+			{request: "EndExecution", event: "SessionEnd"},
+		} {
+			t.Run(tc.request, func(t *testing.T) {
+				const session = "off-publication-expired"
+				root, _, m, now, deadline, h, r := newEditEnv(t, session)
+				prefix := m.name("claude", session)
+				if tc.event != "" {
+					r.EventName = tc.event
+					r.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":%q%s}`, session, root, tc.event, tc.toolFields))
+				}
+				prevReg := h.regFunc
+				h.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+					reply, err := prevReg(ctx, req)
+					reply.Capabilities = []string{"file_claims"}
+					return reply, err
+				}
+				r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+					return map[string]string{}, nil
+				}
+				r.shellTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+					return context.WithDeadline(ctx, deadline)
+				}
+				var tmp string
+				origCreate := createSessionTempFile
+				t.Cleanup(func() { createSessionTempFile = origCreate })
+				createSessionTempFile = func(dir, pattern string) (*os.File, error) {
+					f, err := origCreate(dir, pattern)
+					if dir == m.dir && err == nil {
+						tmp = f.Name()
+						*now = deadline
+					}
+					return f, err
+				}
+				ctx, cancel := context.WithDeadline(t.Context(), deadline)
+				defer cancel()
+				state := &runState{stage: "read"}
+				assertAllow(t, ClientClaude, r.execute(ctx, state))
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("context timer fired before the fake deadline check: %v", err)
+				}
+				if tmp == "" {
+					t.Fatal("publication setup did not create a temporary file")
+				}
+				if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("temporary file after publication setup expiry: stat error = %v, want ErrNotExist", err)
+				}
+				if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
+					t.Errorf("generation after publication setup expiry = (G%d, %v), want (G2, nil)", gen, err)
+				}
+				if len(h.trace) != 1 || !strings.HasPrefix(h.trace[0], "register:") {
+					t.Errorf("hub calls = %v, want only registration", h.trace)
+				}
+				if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Errorf("state failure = %v, want ErrDeadlineExceeded", err)
+				}
+			})
 		}
 	})
 }

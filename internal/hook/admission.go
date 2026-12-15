@@ -389,6 +389,10 @@ func (r Runner) finalAdmitAndPublish(ctx context.Context, a *registrationAttempt
 			return false, err
 		}
 		a.files.rememberWithSuccession(a.client, a.session, a.admittedGen, callerDeadline, false)
+		// Best-effort publication can use up the caller's deadline.
+		if deadlineExpired(a.files.monoClock(), callerDeadline) {
+			return false, os.ErrDeadlineExceeded
+		}
 		a.published = true
 		return true, nil
 	}

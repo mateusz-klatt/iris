@@ -531,10 +531,6 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			}
 			return state.fail(admitErr, r.failOpen(state, ev, admitErr, allow))
 		}
-		// OFF generation publication is best effort, but it can use up the caller's deadline.
-		if attempt.hasFiles && !attempt.successionEnabled && deadlineExpired(attempt.files.monoClock(), lockDeadlineFromCtx(ctx)) {
-			return state.fail(os.ErrDeadlineExceeded, r.failOpen(state, ev, os.ErrDeadlineExceeded, allow))
-		}
 		r.learnScope(sess.Capabilities)
 		state.at("touch")
 		var touch hubclient.TouchResponse
