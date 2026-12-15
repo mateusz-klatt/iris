@@ -142,7 +142,13 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			return
 		}
 		run.setRepo(repo)
-		rev := r.toldRevision(ev)
+		// Only a post-tool shell hook on a client whose context reaches the model
+		// uses the attention reply, so skip taking the sessions lock otherwise.
+		wantAttention := ev.Kind == KindPostTool && carriesToolContext(ev.Client)
+		var rev int64
+		if wantAttention {
+			rev = r.toldRevision(ctx, ev)
+		}
 		out, fromGit, err := r.shell(ctx, hub, ev, repo, state, run)
 		if fromGit {
 			// A failed git status fails open without the hub's context.
@@ -179,7 +185,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		}
 		// After a command, the answer's attention is said as an edit's is (ADR 017, decision 6).
 		note := ""
-		if ev.Kind == KindPostTool && out.Attention != nil && carriesToolContext(ev.Client) {
+		if wantAttention && out.Attention != nil {
 			note = r.attentionNote(ctx, ev, *out.Attention, false, rev)
 		}
 		switch {

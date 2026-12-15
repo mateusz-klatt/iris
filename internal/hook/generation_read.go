@@ -30,41 +30,50 @@ func deadlineExpired(now func() time.Time, deadline time.Time) bool {
 }
 
 func readRegularBoundedBytesDeadline(path string, limit int64, now func() time.Time, deadline time.Time) ([]byte, error) {
-	return readRegularBoundedBytesWithOpenDeadline(path, limit, now, deadline, generationFileOpen)
+	raw, _, err := readRegularBoundedBytesWithOpenInfoDeadline(path, limit, now, deadline, generationFileOpen)
+	return raw, err
 }
 
 func readRegularBoundedBytesWithOpenDeadline(path string, limit int64, now func() time.Time, deadline time.Time, open func(string) (*os.File, error)) ([]byte, error) {
+	raw, _, err := readRegularBoundedBytesWithOpenInfoDeadline(path, limit, now, deadline, open)
+	return raw, err
+}
+
+func readRegularBoundedBytesWithOpenInfoDeadline(path string, limit int64, now func() time.Time, deadline time.Time, open func(string) (*os.File, error)) ([]byte, time.Time, error) {
 	if deadlineExpired(now, deadline) {
-		return nil, os.ErrDeadlineExceeded
+		return nil, time.Time{}, os.ErrDeadlineExceeded
 	}
 	f, err := open(path)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if deadlineExpired(now, deadline) {
 		_ = f.Close()
-		return nil, os.ErrDeadlineExceeded
+		return nil, time.Time{}, os.ErrDeadlineExceeded
 	}
 	info, statErr := statSessionReadFile(f)
 	if statErr != nil {
 		_ = f.Close()
-		return nil, statErr
+		return nil, time.Time{}, statErr
 	}
 	if !info.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, ErrInvalidGeneration
+		return nil, time.Time{}, ErrInvalidGeneration
 	}
 	if deadlineExpired(now, deadline) {
 		_ = f.Close()
-		return nil, os.ErrDeadlineExceeded
+		return nil, time.Time{}, os.ErrDeadlineExceeded
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(f, limit))
 	_ = closeSessionReadFile(f)
 	if readErr != nil {
-		return nil, readErr
+		return nil, time.Time{}, readErr
 	}
 	if int64(len(raw)) == limit {
-		return nil, ErrInvalidGeneration
+		return nil, time.Time{}, ErrInvalidGeneration
 	}
-	return raw, nil
+	if deadlineExpired(now, deadline) {
+		return nil, time.Time{}, os.ErrDeadlineExceeded
+	}
+	return raw, info.ModTime(), nil
 }

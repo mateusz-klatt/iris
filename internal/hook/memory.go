@@ -30,6 +30,15 @@ type Memory interface {
 // session ends normally.
 const memoryAge = 30 * time.Hour * 24
 
+// sessionTimeRefreshAge bounds how often .lock and active session files update their
+// modification time. Pruning removes entries after memoryAge (30 days), so keeping an
+// active file's timestamp within a day of now avoids per-hook metadata writes.
+const sessionTimeRefreshAge = 24 * time.Hour
+
+func needsTimeRefresh(modTime, now time.Time) bool {
+	return modTime.Before(now.Add(-sessionTimeRefreshAge)) || modTime.After(now.Add(sessionTimeRefreshAge))
+}
+
 type endedProof string
 
 func (p endedProof) Error() string { return EndedGenerationRefused + " at " + string(p) }
@@ -63,12 +72,16 @@ func (m fileMemory) monoClock() func() time.Time {
 	return time.Now
 }
 
-func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
-	limit := m.monoClock()().Add(hookLockBudget)
+func lockBudgetDeadlineAt(now, callerDeadline time.Time) time.Time {
+	limit := now.Add(hookLockBudget)
 	if !callerDeadline.IsZero() && callerDeadline.Before(limit) {
 		return callerDeadline
 	}
 	return limit
+}
+
+func (m fileMemory) lockBudgetDeadline(callerDeadline time.Time) time.Time {
+	return lockBudgetDeadlineAt(m.monoClock()(), callerDeadline)
 }
 
 func (m fileMemory) name(client, session string) string {
@@ -78,40 +91,60 @@ func (m fileMemory) name(client, session string) string {
 
 // read returns a file's first line.
 func (m fileMemory) read(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	first, _, _ := strings.Cut(string(raw), "\n")
+	first, _, _ := strings.Cut(readSessionText(path), "\n")
 	return strings.TrimSpace(first)
 }
 
+var (
+	readSessionTextFile = os.ReadFile
+	mkdirSessionDir     = os.MkdirAll
+)
+
+func readSessionText(path string) string {
+	raw, err := readSessionTextFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func readGeneration(path string) (int, error) {
-	return readGenerationDeadline(path, nil, time.Time{})
+	gen, _, err := readGenerationModTimeDeadline(path, nil, time.Time{})
+	return gen, err
 }
 
 func readGenerationDeadline(path string, now func() time.Time, deadline time.Time) (int, error) {
-	raw, err := readRegularBoundedBytesDeadline(path, GenerationReadLimit, now, deadline)
+	gen, _, err := readGenerationModTimeDeadline(path, now, deadline)
+	return gen, err
+}
+
+func readGenerationModTimeDeadline(path string, now func() time.Time, deadline time.Time) (int, time.Time, error) {
+	raw, modTime, err := readRegularBoundedBytesWithOpenInfoDeadline(path, GenerationReadLimit, now, deadline, generationFileOpen)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return 0, err
+		return 0, time.Time{}, err
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		if deadlineExpired(now, deadline) {
-			return 0, os.ErrDeadlineExceeded
+			return 0, time.Time{}, os.ErrDeadlineExceeded
 		}
 		// A dangling link occupies the generation path even if its target is missing.
-		if _, lerr := lstatSessionFile(path); sessionPathAbsent(path, lerr) {
-			return 0, nil
+		_, lerr := lstatSessionFile(path)
+		absent, absErr := sessionPathAbsentDeadline(path, lerr, now, deadline)
+		if absErr != nil {
+			return 0, time.Time{}, absErr
+		}
+		if absent {
+			return 0, time.Time{}, nil
 		}
 	}
 	if err != nil {
-		return 0, ErrInvalidGeneration
+		return 0, time.Time{}, ErrInvalidGeneration
 	}
 	generation, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || generation <= 0 {
-		return 0, ErrInvalidGeneration
+		return 0, time.Time{}, ErrInvalidGeneration
 	}
-	return generation, nil
+	return generation, modTime, nil
 }
 
 // RecallGeneration keeps known proof fresh before a request can race idle pruning. Absent proof
@@ -125,7 +158,8 @@ func (m fileMemory) RecallGeneration(client, session string) (int, error) {
 	}
 	if err := m.underLock(func() {
 		var current int
-		current, readErr = readGeneration(path)
+		var modTime time.Time
+		current, modTime, readErr = readGenerationModTimeDeadline(path, nil, time.Time{})
 		if readErr != nil {
 			return
 		}
@@ -142,7 +176,7 @@ func (m fileMemory) RecallGeneration(client, session string) (int, error) {
 			return
 		}
 		if current == generation {
-			m.touchGeneration(path)
+			m.touchGeneration(path, modTime)
 		}
 	}); err != nil {
 		return 0, err
@@ -156,16 +190,11 @@ func (m fileMemory) readEndMarker(marker string) (generation int, expired bool, 
 }
 
 func (m fileMemory) readEndMarkerDeadline(marker string, deadline time.Time) (generation int, expired bool, err error) {
-	mono := m.monoClock()
-	generation, err = readGenerationDeadline(marker, mono, deadline)
+	generation, modTime, err := readGenerationModTimeDeadline(marker, m.monoClock(), deadline)
 	if generation == 0 {
 		return 0, false, err
 	}
-	if deadlineExpired(mono, deadline) {
-		return 0, false, os.ErrDeadlineExceeded
-	}
-	info, statErr := lstatSessionFile(marker)
-	return generation, statErr == nil && info.ModTime().Before(m.clock()().Add(-memoryAge)), nil
+	return generation, modTime.Before(m.clock()().Add(-memoryAge)), nil
 }
 
 // Remember keeps newer live proof and ignores replies for a generation another hook ended.
@@ -182,10 +211,11 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 	if generation <= 0 {
 		return
 	}
-	if err := m.directory(); err != nil {
+	mono := m.monoClock()
+	if err := m.directoryDeadline(mono, callerDeadline); err != nil {
 		return
 	}
-	tmp, err := prepareSessionFile(m.dir, strconv.Itoa(generation), m.restrict)
+	tmp, err := prepareSessionFileDeadline(m.dir, strconv.Itoa(generation), m.restrict, mono, callerDeadline)
 	if err != nil {
 		return
 	}
@@ -194,11 +224,17 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 			_ = os.Remove(tmp)
 		}
 	}()
-	// ADR 039 fullHold (ON) and acquireOnly (OFF) start after m.directory() and prepareSessionFile
-	// so Windows ACL propagation over large session directories stays outside the lock hold budget.
-	mode := m.lockModeForSuccession(callerDeadline, successionEnabled)
-	holdDeadline := mode.holdDeadline
-	mono := m.monoClock()
+	// Directory and temp-file setup stay outside the 50 ms lock budget.
+	// With succession OFF, acquireOnly applies without a caller deadline. With one,
+	// fullHold caps acquisition and the reads and writes use the caller's deadline.
+	mode := acquireOnly(hookLockBudget)
+	if successionEnabled || !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
+	holdDeadline := callerDeadline
+	if successionEnabled {
+		holdDeadline = mode.holdDeadline
+	}
 	unlock, err := m.lockAcquire(mode)
 	if err != nil {
 		return
@@ -215,22 +251,23 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 	if err != nil {
 		return
 	}
-	// Under OFF (zero holdDeadline), optional=false preserves v0.1.15's fresh per-rename retry.
-	// Under ON (non-zero holdDeadline), ADR 039 treats <hash> publication as optional (no retry sleep).
-	requiredRename := holdDeadline.IsZero()
 	switch {
 	case markerErr == nil && expired && current <= ended:
 		// Clear stale proof and exact evidence before their veto, and clear the expired veto
 		// before publishing the accepted generation to lock-free binding readers.
-		if cleaned, _ := m.cleanupExpiredEnd(path, ended, holdDeadline, successionEnabled); cleaned {
-			if replaceSessionFileDeadline(tmp, path, holdDeadline, requiredRename, mono, m.pause) == nil {
-				tmp = ""
-			}
+		if cleaned, _ := m.cleanupExpiredEnd(path, ended, holdDeadline, successionEnabled); !cleaned {
+			return
 		}
-	case generation > ended && generation >= current:
-		if replaceSessionFileDeadline(tmp, path, holdDeadline, requiredRename, mono, m.pause) == nil {
-			tmp = ""
-		}
+	case generation <= ended || generation < current:
+		return
+	}
+	// OFF keeps its fresh rename retry budget, capped at the caller's deadline.
+	renameDeadline := holdDeadline
+	if !successionEnabled && !callerDeadline.IsZero() {
+		renameDeadline = m.lockBudgetDeadline(callerDeadline)
+	}
+	if replaceSessionFileDeadline(tmp, path, renameDeadline, !successionEnabled, mono, m.pause) == nil {
+		tmp = ""
 	}
 }
 
@@ -293,7 +330,10 @@ func (m fileMemory) forgetEvidenceObserved(client, session string, generation in
 	}
 	floor := max(ended, generation)
 	if floor != generation {
-		if deadlineExpired(mono, holdDeadline) || writePreparedSessionFile(tmp, strconv.Itoa(floor)) != nil {
+		if deadlineExpired(mono, holdDeadline) {
+			return marker
+		}
+		if writePreparedSessionFile(tmp, strconv.Itoa(floor)) != nil {
 			return marker
 		}
 	}
@@ -392,12 +432,28 @@ type endMarker struct {
 // acquireOnly(hookLockBudget), no hold deadline). Only an absent proof is rewritten: a read
 // failure stays damaged, and an older one yields to the newer session.
 func (m fileMemory) retainGeneration(client, session string, generation int) endMarker {
+	return m.retainGenerationDeadline(client, session, generation, time.Time{})
+}
+
+func (m fileMemory) retainGenerationDeadline(client, session string, generation int, limit time.Time) endMarker {
+	mode := acquireOnly(hookLockBudget)
+	if !limit.IsZero() {
+		mode = m.fullHold(limit)
+	}
+	mono := m.monoClock()
+	holdDeadline := mode.holdDeadline
 	var marker endMarker
-	_ = m.underLock(func() {
+	_ = m.underLockMode(mode, func() {
 		path := m.name(client, session)
 		endedPath := path + ".ended"
-		current, proofErr := readGeneration(path)
-		ended, markerErr := readGeneration(endedPath)
+		current, modTime, proofErr := readGenerationModTimeDeadline(path, mono, holdDeadline)
+		if errors.Is(proofErr, os.ErrDeadlineExceeded) {
+			return
+		}
+		ended, markerErr := readGenerationDeadline(endedPath, mono, holdDeadline)
+		if errors.Is(markerErr, os.ErrDeadlineExceeded) {
+			return
+		}
 		switch {
 		case markerErr != nil:
 			marker = endMarker{Path: endedPath, Damaged: true}
@@ -412,17 +468,23 @@ func (m fileMemory) retainGeneration(client, session string, generation int) end
 				return
 			}
 			if generation > ended {
-				_ = m.replace(path, strconv.Itoa(generation))
+				_ = m.replaceDeadline(path, strconv.Itoa(generation), holdDeadline)
 			}
 		case current == generation:
-			m.touchGeneration(path)
+			if deadlineExpired(mono, holdDeadline) {
+				return
+			}
+			m.touchGeneration(path, modTime)
 		}
 	})
 	return marker
 }
 
-func (m fileMemory) touchGeneration(path string) {
+func (m fileMemory) touchGeneration(path string, modTime time.Time) {
 	now := m.clock()()
+	if !needsTimeRefresh(modTime, now) {
+		return
+	}
 	_ = os.Chtimes(path, now, now)
 }
 
@@ -432,6 +494,8 @@ func (m fileMemory) touchGeneration(path string) {
 // once and never pruned, renamed or replaced, so every process locks the same file.
 const sessionsLock = ".lock"
 
+var openSessionsLock = os.OpenFile
+
 // hookLockBudget is how long a hook tries for the lock (and bounds a full succession-evidence
 // hold when session_succession is ON). Nobody holds it across a network call or while a client
 // runs, or while the directory is protected; a hold is file reads and writes only.
@@ -440,14 +504,34 @@ const hookLockBudget = 50 * time.Millisecond
 // lockRetry is the pause between two tries for the lock.
 const lockRetry = 2 * time.Millisecond
 
-// lockHoldMode separates v0.1.15's acquisition-only budget from ADR 039's full-hold monotonic
-// deadline:
+const (
+	// evidenceLockWait bounds how long registration checks, final admission, and MCP
+	// evidence checks wait for the sessions lock when session_succession is enabled.
+	evidenceLockWait = 500 * time.Millisecond
+	// maxEvidenceHubReserve caps the time left after the lock wait for the caller's hub call.
+	maxEvidenceHubReserve = 400 * time.Millisecond
+)
+
+// evidenceHubReserve leaves time after the sessions lock for the caller's hub work:
+// one third of the caller's remaining time at entry, at most 400 ms. A caller without
+// a deadline has no reserve.
+func evidenceHubReserve(now, callerDeadline time.Time) time.Duration {
+	if callerDeadline.IsZero() {
+		return 0
+	}
+	rem := callerDeadline.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	return min(rem/3, maxEvidenceHubReserve)
+}
+
+// lockHoldMode separates the acquisition-only budget from bounded succession-evidence holds:
 //   - acquireOnly (zero holdDeadline): attention/told writers, wake writers, prune, retainGeneration,
 //     and all OFF-mode evidence operations bound only lock acquisition (starting at tryLockFile)
 //     and hold no post-lock deadline.
-//   - fullHold (non-zero holdDeadline): only M2 succession-evidence operations under ON share one
-//     monotonic min(caller, now+50ms) deadline across acquisition, reads, replacements (including
-//     Windows CreateFile/SetFileInformationByHandle/MoveFileEx step checks), and cleanup.
+//   - fullHold (non-zero holdDeadline): succession-evidence holds under ON bound acquisition to
+//     holdDeadline; evidenceWait uses a longer wait limit and starts a fresh 50 ms hold at grant.
 type lockHoldMode struct {
 	acquireBudget time.Duration
 	tryOnce       bool
@@ -467,6 +551,21 @@ func (m fileMemory) acquireOnlyWithCaller(callerDeadline time.Time) lockHoldMode
 		}
 	}
 	return acquireOnly(budget)
+}
+
+// evidenceWait bounds only waiting for the sessions lock. The hub reserve takes precedence,
+// so the wait ends at min(now+evidenceLockWait, callerDeadline-reserve); whenever at least
+// hookLockBudget remains above the reserve, the wait is at least hookLockBudget. Once the
+// lock is granted, the hold starts its own 50 ms budget (still capped at callerDeadline).
+func (m fileMemory) evidenceWait(callerDeadline time.Time, reserve time.Duration) lockHoldMode {
+	now := m.monoClock()()
+	limit := now.Add(evidenceLockWait)
+	if !callerDeadline.IsZero() {
+		if reserved := callerDeadline.Add(-reserve); reserved.Before(limit) {
+			limit = reserved
+		}
+	}
+	return lockHoldMode{holdDeadline: limit}
 }
 
 func (m fileMemory) fullHold(callerDeadline time.Time) lockHoldMode {
@@ -491,41 +590,55 @@ func (m fileMemory) lockDeadline(deadline time.Time) (func(), error) {
 }
 
 func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
+	unlock, _, err := m.lockAcquireWithGrant(mode)
+	return unlock, err
+}
+
+func (m fileMemory) lockAcquireWithGrant(mode lockHoldMode) (func(), time.Time, error) {
 	now := m.monoClock()
 	fullHold := !mode.holdDeadline.IsZero()
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	// A caller that writes protects the directory before it takes the lock: that costs Windows
 	// time in proportion to the files in it, about 80 ms for a thousand sessions' files, because
 	// Windows applies the directory's inheritable protection to each. The lock file holds nothing,
 	// so the lock protects the directory only where it has to make it.
 	if _, err := os.Stat(m.dir); err != nil {
-		if err := m.directory(); err != nil {
-			return nil, err
+		if err := m.directoryDeadline(now, mode.holdDeadline); err != nil {
+			return nil, time.Time{}, err
 		}
 	}
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	path := filepath.Join(m.dir, sessionsLock)
-	flags := os.O_RDWR | os.O_CREATE
+	flags := os.O_RDWR
 	if !mode.tryOnce && m.pause == nil {
 		flags |= sessionsLockOpenFlags
 	}
-	f, err := os.OpenFile(path, flags, 0o600)
+	// On Linux even an existing file opened with O_CREATE can wait for
+	// directory changes (including unrelated renames) before we reach flock.
+	f, err := openSessionsLock(path, flags, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		if fullHold && deadlineExpired(now, mode.holdDeadline) {
+			return nil, time.Time{}, failSessionsLock
+		}
+		// Concurrent creators open the same inode. Never truncate or replace it.
+		f, err = openSessionsLock(path, flags|os.O_CREATE, 0o600)
+	}
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if fullHold && deadlineExpired(now, mode.holdDeadline) {
 		_ = f.Close()
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	// A restrictive Unix umask can create this file without owner read/write access. Restore
 	// those bits through the open descriptor before locking, so later hooks can reopen it.
 	if err := protectSessionsLock(f); err != nil {
 		_ = f.Close()
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	acqDeadline := mode.holdDeadline
 	if !fullHold {
@@ -533,19 +646,30 @@ func (m fileMemory) lockAcquire(mode lockHoldMode) (func(), error) {
 	}
 	if fullHold && deadlineExpired(now, acqDeadline) {
 		_ = f.Close()
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
 	if !m.takeSessionsLock(f, acqDeadline, mode.tryOnce) {
-		return nil, failSessionsLock
+		return nil, time.Time{}, failSessionsLock
 	}
-	if !mode.tryOnce && deadlineExpired(now, acqDeadline) {
-		_ = f.Close()
-		return nil, failSessionsLock
+	// Register release immediately after the grant so a panic during post-grant
+	// checks or timestamp I/O never leaves the lock held.
+	release := func() { _ = f.Close() }
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
+	// Capture the grant time before .lock timestamp I/O so that I/O counts inside the hold.
+	grantedAt := now()
+	if !mode.tryOnce && !grantedAt.Before(acqDeadline) {
+		return nil, time.Time{}, failSessionsLock
 	}
 	// An Iris from before ADR 017 on the same host prunes any file untouched for 30 days, and a
-	// .lock it removed would leave two hooks locking two files. Each lock keeps the file young.
+	// .lock it removed would leave two hooks locking two files. Keep its time within a day of now.
 	touchSessionsLock(f, m.clock()())
-	return func() { _ = f.Close() }, nil
+	handedOff = true
+	return release, grantedAt, nil
 }
 
 // takeSessionsLock owns f on failure. A successful caller closes it to release the lock.
@@ -635,12 +759,12 @@ func (t toldState) line() string {
 // attentionMemory keeps, per session, what the session was told of its attention (gap review A4,
 // ADR 017), changed only under the sessions directory's lock.
 type attentionMemory interface {
-	// toldRevision reads the told state's revision under the lock. When the lock is not taken in
-	// budget it gives fromReplay, which no told state has, with the error.
-	toldRevision(client, session string) (int64, error)
-	// updateAttention lets f change the session's told state under the lock, and writes it when f
-	// returns true. It writes nothing when the lock is not taken in budget.
-	updateAttention(client, session string, f func(*toldState) bool) error
+	// toldRevisionDeadline reads the told state's revision under the lock within callerDeadline.
+	// When the lock is not taken in budget it gives fromReplay, which no told state has, with the error.
+	toldRevisionDeadline(client, session string, callerDeadline time.Time) (int64, error)
+	// updateAttentionDeadline lets f change the session's told state under the lock, and writes it
+	// when f returns true, stopping at callerDeadline. It writes nothing when the lock is not taken.
+	updateAttentionDeadline(client, session string, callerDeadline time.Time, f func(*toldState) bool) error
 	// forgetAttention removes the session's told state under the lock.
 	forgetAttention(client, session string) error
 }
@@ -653,11 +777,32 @@ func (m fileMemory) counts(client, session string) string {
 
 // toldRevision uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no post-lock hold deadline).
 func (m fileMemory) toldRevision(client, session string) (int64, error) {
+	return m.toldRevisionDeadline(client, session, time.Time{})
+}
+
+func (m fileMemory) toldRevisionDeadline(client, session string, callerDeadline time.Time) (int64, error) {
+	mono := m.monoClock()
+	mode := acquireOnly(hookLockBudget)
+	if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
 	rev := fromReplay
-	err := m.underLock(func() {
+	err := m.underLockMode(mode, func() {
+		if deadlineExpired(mono, callerDeadline) {
+			return
+		}
 		rev = parseTold(m.read(m.counts(client, session))).Rev
 	})
-	return rev, err
+	if err != nil {
+		if !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return fromReplay, os.ErrDeadlineExceeded
+		}
+		return fromReplay, err
+	}
+	if rev == fromReplay {
+		return fromReplay, os.ErrDeadlineExceeded
+	}
+	return rev, nil
 }
 
 func (m fileMemory) underLock(f func()) error {
@@ -676,40 +821,65 @@ func (m fileMemory) underLockMode(mode lockHoldMode, f func()) error {
 
 // updateAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
 func (m fileMemory) updateAttention(client, session string, f func(*toldState) bool) error {
+	return m.updateAttentionDeadline(client, session, time.Time{}, f)
+}
+
+func (m fileMemory) updateAttentionDeadline(client, session string, callerDeadline time.Time, f func(*toldState) bool) error {
+	mono := m.monoClock()
 	// The directory is protected before the lock: on Windows that costs time in proportion to the
 	// files in it, and the lock is held only for a few small reads and writes.
-	if err := m.directory(); err != nil {
+	if err := m.directoryDeadline(mono, callerDeadline); err != nil {
 		return err
 	}
 	// Creating and protecting the temporary file does not depend on the told state.
 	// Leave the read, decision and publication in one hold.
-	tmp, prepErr := prepareSessionFile(m.dir, "", m.restrict)
+	tmp, prepErr := prepareSessionFileDeadline(m.dir, "", m.restrict, mono, callerDeadline)
+	if errors.Is(prepErr, os.ErrDeadlineExceeded) {
+		return prepErr
+	}
 	defer func() {
-		if tmp != "" {
-			_ = os.Remove(tmp)
+		if tmp != "" && !deadlineExpired(mono, callerDeadline) {
+			_ = removeSessionFile(tmp)
 		}
 	}()
-	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
+	mode := acquireOnly(hookLockBudget)
+	if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
+	unlock, err := m.lockAcquire(mode)
 	if err != nil {
+		if !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return os.ErrDeadlineExceeded
+		}
 		return err
 	}
 	defer unlock()
+	if deadlineExpired(mono, callerDeadline) {
+		return os.ErrDeadlineExceeded
+	}
 	path := m.counts(client, session)
-	t := parseTold(m.read(path))
+	raw := readSessionText(path)
+	if deadlineExpired(mono, callerDeadline) {
+		return os.ErrDeadlineExceeded
+	}
+	first, _, _ := strings.Cut(raw, "\n")
+	t := parseTold(first)
 	if !f(&t) {
 		return nil
+	}
+	line := t.line()
+	if raw == line+"\n" {
+		if deadlineExpired(mono, callerDeadline) {
+			return os.ErrDeadlineExceeded
+		}
+		if m.refreshAttention(path, line+"\n") {
+			return nil
+		}
 	}
 	if prepErr != nil {
 		return prepErr
 	}
-	if err := writePreparedSessionFile(tmp, t.line()); err != nil {
-		return err
-	}
-	err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
-	if err == nil {
-		tmp = ""
-	}
-	return err
+	return m.replacePreparedDeadline(&tmp, path, line, callerDeadline)
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
@@ -805,16 +975,9 @@ func (d wakeDoc) awaits(prompt string) bool {
 // matches nothing, and so does one that only contains the token. The match routes and does not
 // authenticate: a person who typed the exact message would consume the wake too (ADR 017).
 // Without a wake file it does nothing and takes no lock. Any other prompt takes the lock for one
-// read of the wake file; only a match protects the directory, outside the lock, and then takes
-// the lock again to read and write. With a wake file it cannot read, it does nothing.
-// consumeWake marks the newest attempt consumed when prompt is its whole message: the prompt
-// hook of the wake's own turn. A prompt that differs from the whole message, even by one byte,
-// matches nothing, and so does one that only contains the token. The match routes and does not
-// authenticate: a person who typed the exact message would consume the wake too (ADR 017).
-// Without a wake file it does nothing and takes no lock. Any other prompt takes the lock for one
-// read of the wake file; only a match protects the directory, outside the lock, and then takes
-// the lock again to read and write. With a wake file it cannot read, it does nothing.
-// Uses acquireOnly(hookLockBudget) per phase (v0.1.15 semantics, no hold deadline).
+// read of the wake file; only a match protects the directory and prepares its temporary file
+// outside the lock, then takes the lock again to read and write. With a wake file it cannot read,
+// it does nothing. Uses acquireOnly(hookLockBudget) per phase (v0.1.15 semantics, no hold deadline).
 func (m fileMemory) consumeWake(client, session, prompt string) error {
 	path := m.wakePath(client, session)
 	if _, err := os.Stat(path); err != nil {
@@ -827,10 +990,19 @@ func (m fileMemory) consumeWake(client, session, prompt string) error {
 	}); err != nil || !match {
 		return err
 	}
-	// As for the told state, the directory is protected before the lock.
+	// Protect the directory and prepare the temporary file before taking the lock.
 	if err := m.directory(); err != nil {
 		return err
 	}
+	tmp, err := prepareSessionFile(m.dir, "", m.restrict)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+	}()
 	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
 	if err != nil {
 		return err
@@ -843,7 +1015,7 @@ func (m fileMemory) consumeWake(client, session, prompt string) error {
 	now := m.clock()()
 	d.attempts[len(d.attempts)-1]["consumed_ms"] = json.RawMessage(strconv.FormatInt(now.UnixMilli(), 10))
 	d.forget(now.Add(-memoryAge))
-	return m.replace(path, d.encode())
+	return m.replacePrepared(&tmp, path, d.encode())
 }
 
 // forget drops the token, message and answer of every attempt consumed before cutoff. That is all
@@ -861,8 +1033,18 @@ func (d wakeDoc) forget(cutoff time.Time) {
 
 // directory makes the sessions directory and protects it.
 func (m fileMemory) directory() error {
-	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+	return m.directoryDeadline(nil, time.Time{})
+}
+
+func (m fileMemory) directoryDeadline(mono func() time.Time, deadline time.Time) error {
+	if deadlineExpired(mono, deadline) {
+		return os.ErrDeadlineExceeded
+	}
+	if err := mkdirSessionDir(m.dir, 0o700); err != nil {
 		return err
+	}
+	if deadlineExpired(mono, deadline) {
+		return os.ErrDeadlineExceeded
 	}
 	return m.restrict(m.dir)
 }
@@ -876,14 +1058,39 @@ func (m fileMemory) write(path, body string) error {
 	return m.replace(path, body)
 }
 
+// replacePrepared writes body into a temporary file already prepared outside the lock and
+// publishes it onto path. On success it clears *tmp so the caller's deferred removal skips it.
+func (m fileMemory) replacePrepared(tmp *string, path, body string) error {
+	return m.replacePreparedDeadline(tmp, path, body, time.Time{})
+}
+
+func (m fileMemory) replacePreparedDeadline(tmp *string, path, body string, deadline time.Time) error {
+	mono := m.monoClock()
+	if err := writePreparedSessionFileDeadline(*tmp, body, mono, deadline); err != nil {
+		return err
+	}
+	// Keep the 50 ms rename retry budget, capped by the caller's deadline; never pass a zero deadline.
+	renameDeadline := m.lockBudgetDeadline(deadline)
+	if err := replaceSessionFileDeadline(*tmp, path, renameDeadline, true, mono, m.pause); err != nil {
+		return err
+	}
+	*tmp = ""
+	return nil
+}
+
 // replace is write in a directory already made and protected, for a caller that protected it
 // before taking the lock. Uses v0.1.15's fresh per-rename retry budget (zero hold deadline).
 func (m fileMemory) replace(path, body string) error {
-	tmp, err := prepareSessionFile(m.dir, body, m.restrict)
+	return m.replaceDeadline(path, body, time.Time{})
+}
+
+func (m fileMemory) replaceDeadline(path, body string, deadline time.Time) error {
+	mono := m.monoClock()
+	tmp, err := prepareSessionFileDeadline(m.dir, body, m.restrict, mono, deadline)
 	if err != nil {
 		return err
 	}
-	err = replaceSessionFileDeadline(tmp, path, time.Time{}, true, m.monoClock(), m.pause)
+	err = replaceSessionFileDeadline(tmp, path, deadline, true, mono, m.pause)
 	if err != nil {
 		_ = os.Remove(tmp)
 	}

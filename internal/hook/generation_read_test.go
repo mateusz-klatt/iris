@@ -170,4 +170,42 @@ func TestReadRegularBoundedBytesDeadlineStopsAtEachCheck(t *testing.T) {
 			t.Fatalf("open file leaked after pre-read deadline expiry")
 		}
 	})
+
+	t.Run("expired after read and close", func(t *testing.T) {
+		clock := time.Unix(1_000, 0)
+		deadline := clock.Add(10 * time.Millisecond)
+		origClose := closeSessionReadFile
+		t.Cleanup(func() { closeSessionReadFile = origClose })
+		closeSessionReadFile = func(f *os.File) error {
+			err := origClose(f)
+			clock = deadline
+			return err
+		}
+		if _, err := readRegularBoundedBytesDeadline(valid, GenerationReadLimit, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("expired after read and close = %v, want ErrDeadlineExceeded", err)
+		}
+	})
+
+	t.Run("read error crossing deadline is not masked as timeout", func(t *testing.T) {
+		clock := time.Unix(1_000, 0)
+		deadline := clock.Add(10 * time.Millisecond)
+		origOpen := generationFileOpen
+		origClose := closeSessionReadFile
+		t.Cleanup(func() {
+			generationFileOpen = origOpen
+			closeSessionReadFile = origClose
+		})
+		generationFileOpen = func(path string) (*os.File, error) {
+			return os.OpenFile(path, os.O_WRONLY, 0)
+		}
+		closeSessionReadFile = func(f *os.File) error {
+			err := origClose(f)
+			clock = deadline
+			return err
+		}
+		_, err := readRegularBoundedBytesDeadline(valid, GenerationReadLimit, func() time.Time { return clock }, deadline)
+		if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("read error crossing deadline = %v, want underlying read error", err)
+		}
+	})
 }

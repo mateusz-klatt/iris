@@ -2,7 +2,9 @@ package hook
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -57,15 +59,18 @@ func (r Runner) consumeWake(ev Event) {
 
 // toldRevision is the told state's revision before the hook asks the hub, for attentionNote. One
 // the lock kept from being read is fromReplay, so that answer is no evidence of a restore, and
-// the failure goes to the log doctor reads.
-func (r Runner) toldRevision(ev Event) int64 {
+// the failure goes to the log doctor reads. When ctx has expired, reading is skipped.
+func (r Runner) toldRevision(ctx context.Context, ev Event) int64 {
+	if ctx.Err() != nil {
+		return fromReplay
+	}
 	am, ok := r.memory().(attentionMemory)
 	if !ok {
 		return 0
 	}
-	rev, err := am.toldRevision(string(ev.Client), ev.SessionID)
-	if err != nil {
-		r.recordFailure(stageSessionFiles, err, nil)
+	rev, err := am.toldRevisionDeadline(string(ev.Client), ev.SessionID, lockDeadlineFromCtx(ctx))
+	if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
 	}
 	return rev
 }
@@ -83,19 +88,24 @@ const fromReplay int64 = -1
 // the log doctor reads (D3). If ctx is already done when it is checked under the lock, no note is
 // decided and the told state is not written: the caller would not show the note.
 func (r Runner) attentionNote(ctx context.Context, ev Event, now hubclient.Attention, said bool, rev int64) string {
+	if ctx.Err() != nil {
+		return ""
+	}
 	am, ok := r.memory().(attentionMemory)
 	if !ok {
 		return ""
 	}
 	var note string
-	if err := am.updateAttention(string(ev.Client), ev.SessionID, func(t *toldState) bool {
+	if err := am.updateAttentionDeadline(string(ev.Client), ev.SessionID, lockDeadlineFromCtx(ctx), func(t *toldState) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		note = decide(t, now, said, promptEvent(ev), rev, r.now().UnixMilli())
 		return true
 	}); err != nil {
-		r.recordFailure(stageSessionFiles, err, nil)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
+		}
 		return ""
 	}
 	return note

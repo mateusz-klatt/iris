@@ -91,11 +91,11 @@ func TestTwoHooksRacingNeverLowerTheToldCursor(t *testing.T) {
 	m := newFileMemory(t)
 	r := Runner{Memory: m}
 	ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "s"}
-	if note := r.attentionNote(context.Background(), ev, pending(100, 1, 0), false, r.toldRevision(ev)); note == "" {
+	if note := r.attentionNote(context.Background(), ev, pending(100, 1, 0), false, r.toldRevision(context.Background(), ev)); note == "" {
 		t.Fatal("the first identity was not said")
 	}
-	slow := r.toldRevision(ev) // the slower hook reads this before asking the hub
-	if note := r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(ev)); note == "" {
+	slow := r.toldRevision(context.Background(), ev) // the slower hook reads this before asking the hub
+	if note := r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(context.Background(), ev)); note == "" {
 		t.Fatal("the newer identity was not said")
 	}
 	older := hubclient.Attention{Unread: 1, HighWater: 160, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 150}}
@@ -112,7 +112,7 @@ func TestTwoHooksRacingNeverLowerTheToldCursor(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 10 {
-				rev := r.toldRevision(ev)
+				rev := r.toldRevision(context.Background(), ev)
 				cursor := hub.Add(1)
 				r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 1, HighWater: cursor, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: cursor}}, false, rev)
 			}
@@ -155,13 +155,13 @@ func TestANoteIsNotDecidedOnceTheCallerHasGivenUp(t *testing.T) {
 	ev := Event{Client: ClientCodex, Kind: KindPostTool, SessionID: "s"}
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
-	if note := r.attentionNote(done, ev, pending(100, 1, 0), false, r.toldRevision(ev)); note != "" {
+	if note := r.attentionNote(done, ev, pending(100, 1, 0), false, r.toldRevision(done, ev)); note != "" {
 		t.Fatalf("decided after the caller gave up: %s", note)
 	}
 	if _, err := os.Stat(m.counts("codex", "s")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("wrote after the caller gave up: %v", err)
 	}
-	if note := r.attentionNote(context.Background(), ev, pending(100, 1, 0), false, r.toldRevision(ev)); note == "" {
+	if note := r.attentionNote(context.Background(), ev, pending(100, 1, 0), false, r.toldRevision(context.Background(), ev)); note == "" {
 		t.Fatal("the note was lost")
 	}
 }
@@ -173,23 +173,23 @@ func TestAToldCursorAboveTheHighWaterMarkIsSaidOnceMore(t *testing.T) {
 	m := newFileMemory(t)
 	r := Runner{Memory: m}
 	ev := Event{Client: ClientCodex, Kind: KindPrompt, SessionID: "s"}
-	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(ev))
+	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(context.Background(), ev))
 	restored := hubclient.Attention{Unread: 1, HighWater: 160, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 150}}
-	if note := r.attentionNote(context.Background(), ev, restored, false, r.toldRevision(ev)); !strings.Contains(note, "1 unread message") {
+	if note := r.attentionNote(context.Background(), ev, restored, false, r.toldRevision(context.Background(), ev)); !strings.Contains(note, "1 unread message") {
 		t.Fatalf("a restored hub's attention was not said again: %q", note)
 	}
-	if note := r.attentionNote(context.Background(), ev, restored, false, r.toldRevision(ev)); note != "" {
+	if note := r.attentionNote(context.Background(), ev, restored, false, r.toldRevision(context.Background(), ev)); note != "" {
 		t.Fatalf("said a third time: %s", note)
 	}
 	// With nothing pending, a restore voids the told state, and the next attention is new.
-	r.attentionNote(context.Background(), ev, pending(300, 1, 0), false, r.toldRevision(ev))
-	r.attentionNote(context.Background(), ev, hubclient.Attention{HighWater: 40, Identity: hubclient.Identity{Known: true}}, false, r.toldRevision(ev))
-	if note := r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 1, HighWater: 42, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 41}}, false, r.toldRevision(ev)); note == "" {
+	r.attentionNote(context.Background(), ev, pending(300, 1, 0), false, r.toldRevision(context.Background(), ev))
+	r.attentionNote(context.Background(), ev, hubclient.Attention{HighWater: 40, Identity: hubclient.Identity{Known: true}}, false, r.toldRevision(context.Background(), ev))
+	if note := r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 1, HighWater: 42, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 41}}, false, r.toldRevision(context.Background(), ev)); note == "" {
 		t.Fatal("attention after a restore with nothing pending was not said")
 	}
 	// The SessionStart context states what is pending, so a restore found there is said by it.
-	r.attentionNote(context.Background(), ev, pending(500, 1, 0), false, r.toldRevision(ev))
-	r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 1, HighWater: 60, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 55}}, true, r.toldRevision(ev))
+	r.attentionNote(context.Background(), ev, pending(500, 1, 0), false, r.toldRevision(context.Background(), ev))
+	r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 1, HighWater: 60, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 55}}, true, r.toldRevision(context.Background(), ev))
 	if told := toldOf(m, ClientCodex, "s"); told.Cursor != 55 {
 		t.Fatalf("the context's restore left %+v", told)
 	}
@@ -204,7 +204,7 @@ func TestTheSameIdentityIsSaidOnceMoreAfterTenMinutes(t *testing.T) {
 	prompt := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "s"}
 	edit := Event{Client: ClientClaude, Kind: KindPreTool, SessionID: "s"}
 	note := func(ev Event, at hubclient.Attention) string {
-		return r.attentionNote(context.Background(), ev, at, false, r.toldRevision(ev))
+		return r.attentionNote(context.Background(), ev, at, false, r.toldRevision(context.Background(), ev))
 	}
 	if note(prompt, pending(100, 1, 0)) == "" {
 		t.Fatal("first note missing")
@@ -237,7 +237,7 @@ func TestTheSameIdentityIsSaidOnceMoreAfterTenMinutes(t *testing.T) {
 		t.Fatal("a newer identity was not said")
 	}
 	clock = clock.Add(2 * secondNoteAfter)
-	r.attentionNote(context.Background(), prompt, pending(150, 1, 0), true, r.toldRevision(prompt))
+	r.attentionNote(context.Background(), prompt, pending(150, 1, 0), true, r.toldRevision(context.Background(), prompt))
 	if got := note(prompt, pending(150, 1, 0)); got != "" {
 		t.Fatalf("the context's telling was repeated: %s", got)
 	}
@@ -312,12 +312,12 @@ func TestARevisionTheLockKeptFromBeingReadIsRecorded(t *testing.T) {
 	m := sessionsFor(env)
 	r := Runner{ClientName: "codex", Getenv: env, logAfter: never}.withHubProfile()
 	ev := Event{Client: ClientCodex, Kind: KindPrompt, SessionID: "s"}
-	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(ev))
+	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(context.Background(), ev))
 	release, err := m.lock(hookLockBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev := r.toldRevision(ev)
+	rev := r.toldRevision(context.Background(), ev)
 	release()
 	restored := hubclient.Attention{Unread: 1, HighWater: 160, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 150}}
 	if note := r.attentionNote(context.Background(), ev, restored, false, rev); note != "" || rev != fromReplay {
@@ -404,16 +404,16 @@ func TestAnOldFileAndAnOlderHubBehaveAsBefore(t *testing.T) {
 	if err := m.write(m.counts("claude", "s"), "2 0 2 0"); err != nil {
 		t.Fatal(err)
 	}
-	if note := r.attentionNote(context.Background(), ev, pending(100, 2, 0), false, r.toldRevision(ev)); note != "" {
+	if note := r.attentionNote(context.Background(), ev, pending(100, 2, 0), false, r.toldRevision(context.Background(), ev)); note != "" {
 		t.Fatalf("the old file's told counts were said again: %s", note)
 	}
 	if told := toldOf(m, ClientClaude, "s"); told.Stream != testStream || told.Cursor != 100 {
 		t.Fatalf("the identity was not taken as told: %+v", told)
 	}
-	if note := r.attentionNote(context.Background(), ev, pending(130, 2, 0), false, r.toldRevision(ev)); !strings.Contains(note, "2 unread messages") {
+	if note := r.attentionNote(context.Background(), ev, pending(130, 2, 0), false, r.toldRevision(context.Background(), ev)); !strings.Contains(note, "2 unread messages") {
 		t.Fatalf("one handled and one new were not said: %q", note)
 	}
-	if note := r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 3}, false, r.toldRevision(ev)); !strings.Contains(note, "3 unread messages") {
+	if note := r.attentionNote(context.Background(), ev, hubclient.Attention{Unread: 3}, false, r.toldRevision(context.Background(), ev)); !strings.Contains(note, "3 unread messages") {
 		t.Fatalf("an older hub's counts: %q", note)
 	}
 	if told := toldOf(m, ClientClaude, "s"); told.Cursor != 130 || told.Told != (Counts{3, 0}) {

@@ -11,6 +11,7 @@ import (
 // account fails this for a file it has just created, and the partial file must still go.
 var tokenOwner = windows.GetCurrentProcessToken().GetTokenUser
 var ownerSecurity = windows.GetNamedSecurityInfo
+var handleSecurity = windows.GetSecurityInfo
 var ownerACE = windows.GetAce
 var setOwnerSecurity = windows.SetNamedSecurityInfo
 
@@ -44,11 +45,33 @@ func OwnerOnly(path string) error {
 	return restrictWith(path, inherit, user.User.Sid)
 }
 
+// HandleOwnedAndOwnerOnly reports whether an open file handle is owned by the current
+// user and has a protected DACL granting full access to that user only.
+func HandleOwnedAndOwnerOnly(handle windows.Handle) bool {
+	user, err := tokenOwner()
+	if err != nil || user == nil || user.User.Sid == nil {
+		return false
+	}
+	sd, err := handleSecurity(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil || sd == nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !windows.EqualSid(owner, user.User.Sid) {
+		return false
+	}
+	return securityDescriptorDACLMatches(sd, 0, user.User.Sid)
+}
+
 func ownerDACLMatches(path string, flags uint8, user *windows.SID) bool {
 	sd, err := ownerSecurity(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil || sd == nil {
 		return false
 	}
+	return securityDescriptorDACLMatches(sd, flags, user)
+}
+
+func securityDescriptorDACLMatches(sd *windows.SECURITY_DESCRIPTOR, flags uint8, user *windows.SID) bool {
 	control, _, err := sd.Control()
 	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
 		return false

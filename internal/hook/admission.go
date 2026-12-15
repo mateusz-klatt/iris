@@ -61,12 +61,12 @@ func lockDeadlineFromCtx(ctx context.Context) time.Time {
 func endedMarkerPath(prefix string) string { return prefix + ".ended" }
 
 // successionEnabled is the run's session_succession from the profile snapshot, and off without
-// a profile or once the run's context has ended.
-func (r Runner) successionEnabled(ctx context.Context) bool {
-	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
+// a profile. An expired context never switches the mode to succession off.
+func (r Runner) successionEnabled() bool {
+	return r.profile != nil && r.profile.load().SnapshotSuccession()
 }
 
-func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {
+func (r Runner) newRegistrationAttempt(_ context.Context, state *runState, ev Event, stage string) *registrationAttempt {
 	m := r.memory()
 	a := &registrationAttempt{
 		state:             state,
@@ -75,7 +75,7 @@ func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev 
 		client:            string(ev.Client),
 		session:           ev.SessionID,
 		stage:             stage,
-		successionEnabled: r.successionEnabled(ctx),
+		successionEnabled: r.successionEnabled(),
 	}
 	if files, ok := m.(fileMemory); ok {
 		a.files = files
@@ -89,11 +89,12 @@ func (a *registrationAttempt) recordLocalVeto() {
 	a.state.setLocalVeto()
 }
 
-func (a *registrationAttempt) failMandatoryInspect(err error, retained int) {
+func (a *registrationAttempt) failMandatoryInspect(err error, retained int, retainLimit time.Time) {
 	if errors.Is(err, failSessionsLock) {
 		if a.hasFiles && retained > 0 && !a.state.hasLocalVeto() {
-			// Preserve the proof already sent if pruning removed it while the lock was held.
-			a.files.retainGeneration(a.client, a.session, retained)
+			// Preserve the proof already sent if pruning removed it while the lock was held,
+			// without running past the caller's reserve boundary.
+			a.files.retainGenerationDeadline(a.client, a.session, retained, retainLimit)
 		}
 		a.state.observe(SessionsLockTimeout)
 	}
@@ -121,7 +122,7 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		if err != nil {
 			if errors.Is(err, failSessionsLock) {
 				a.state.enterMandatory(a.stage)
-				a.failMandatoryInspect(err, 0)
+				a.failMandatoryInspect(err, 0, time.Time{})
 				return 0, 0, err
 			}
 			a.recordLocalVeto()
@@ -138,6 +139,13 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 	cleanExpired := !a.cleanedExpired
 	a.cleanedExpired = true
 
+	callerDeadline := lockDeadlineFromCtx(ctx)
+	if ctx.Err() != nil || deadlineExpired(a.files.monoClock(), callerDeadline) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(os.ErrDeadlineExceeded, 0, time.Time{})
+		return 0, a.endedFloor, os.ErrDeadlineExceeded
+	}
+
 	// Per §1 exception 3a, a fresh SessionStart or PreToolUse still inspects <hash> and .ended
 	// under one sessions lock when session_succession is OFF using acquireOnly (v0.1.15 acquisition
 	// budget). Other OFF events without local files keep skipping the lock when both are absent.
@@ -149,14 +157,21 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		}
 	}
 
+	var retainLimit time.Time
+	if retained > 0 && !callerDeadline.IsZero() {
+		retainLimit = callerDeadline
+		if a.successionEnabled {
+			retainLimit = callerDeadline.Add(-evidenceHubReserve(a.files.monoClock()(), callerDeadline))
+		}
+	}
 	a.state.enterMandatory(a.stage)
-	snap, inspectErr := a.files.inspectEvidenceWithTouch(a.client, a.session, lockDeadlineFromCtx(ctx), a.successionEnabled, cleanExpired, true)
+	snap, inspectErr := a.files.inspectEvidenceWithTouch(a.client, a.session, callerDeadline, a.successionEnabled, cleanExpired, true)
 	if inspectErr != nil {
 		if snap.EndedState == sessionproof.FileValid {
 			a.endedFloor = max(a.endedFloor, snap.Ended)
 			a.confirmedEnd = true
 		}
-		a.failMandatoryInspect(inspectErr, retained)
+		a.failMandatoryInspect(inspectErr, retained, retainLimit)
 		return 0, a.endedFloor, inspectErr
 	}
 	a.state.leaveMandatory()
@@ -251,7 +266,7 @@ func (a *registrationAttempt) recheckEndedOnHubError(ctx context.Context, proofl
 			a.endedFloor = max(a.endedFloor, snap.Ended)
 			a.confirmedEnd = true
 		}
-		a.failMandatoryInspect(inspectErr, 0)
+		a.failMandatoryInspect(inspectErr, 0, time.Time{})
 		return inspectErr
 	}
 	a.state.leaveMandatory()
@@ -374,6 +389,10 @@ func (r Runner) finalAdmitAndPublish(ctx context.Context, a *registrationAttempt
 			return false, err
 		}
 		a.files.rememberWithSuccession(a.client, a.session, a.admittedGen, callerDeadline, false)
+		// Best-effort publication can use up the caller's deadline.
+		if deadlineExpired(a.files.monoClock(), callerDeadline) {
+			return false, os.ErrDeadlineExceeded
+		}
 		a.published = true
 		return true, nil
 	}
@@ -384,7 +403,13 @@ func (r Runner) finalAdmitAndPublish(ctx context.Context, a *registrationAttempt
 func (a *registrationAttempt) finalInspectOFF(callerDeadline time.Time) error {
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
-	ended, expired, endErr := a.files.readEndMarker(endedPath)
+	mono := a.files.monoClock()
+	ended, expired, endErr := a.files.readEndMarkerDeadline(endedPath, callerDeadline)
+	if errors.Is(endErr, os.ErrDeadlineExceeded) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(endErr, 0, time.Time{})
+		return endErr
+	}
 	if endErr != nil {
 		a.state.observe(damagedGenerationObservation(endedPath))
 		a.damaged = true
@@ -396,7 +421,12 @@ func (a *registrationAttempt) finalInspectOFF(callerDeadline time.Time) error {
 		a.confirmedEnd = true
 	}
 
-	gen, genErr := readGenerationDeadline(prefix, a.files.monoClock(), callerDeadline)
+	gen, genErr := readGenerationDeadline(prefix, mono, callerDeadline)
+	if errors.Is(genErr, os.ErrDeadlineExceeded) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(genErr, 0, time.Time{})
+		return genErr
+	}
 	if errors.Is(genErr, ErrInvalidGeneration) {
 		if a.confirmedEnd {
 			a.state.observe(damagedGenerationObservation(prefix))
@@ -470,16 +500,17 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		}
 	}()
 
+	reserve := evidenceHubReserve(mono(), callerDeadline)
+	mode := a.files.evidenceWait(callerDeadline, reserve)
 	a.state.enterMandatory(a.stage)
-	mode := a.files.fullHold(callerDeadline)
-	unlock, lockErr := a.files.lockAcquire(mode)
+	unlock, grantedAt, lockErr := a.files.lockAcquireWithGrant(mode)
 	if lockErr != nil {
-		a.failMandatoryInspect(lockErr, 0)
+		a.failMandatoryInspect(lockErr, 0, time.Time{})
 		return false, lockErr
 	}
 	defer unlock()
 
-	holdDeadline := mode.holdDeadline
+	holdDeadline := lockBudgetDeadlineAt(grantedAt, callerDeadline)
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
 	execPath := executionPath(prefix)
@@ -487,11 +518,12 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	ended, expired, endErr := a.files.readEndMarkerDeadline(endedPath, holdDeadline)
 	endedState := sessionproof.FileAbsent
 	switch {
-	case errors.Is(endErr, ErrInvalidGeneration):
-		endedState = sessionproof.FileDamaged
-	case endErr != nil:
-		a.failMandatoryInspect(endErr, 0)
+	case errors.Is(endErr, os.ErrDeadlineExceeded):
+		a.failMandatoryInspect(endErr, 0, time.Time{})
 		return false, endErr
+	case endErr != nil:
+		endedState = sessionproof.FileDamaged
+		a.damaged = true
 	case !expired && ended > 0:
 		endedState = sessionproof.FileValid
 		a.endedFloor = max(a.endedFloor, ended)
@@ -501,18 +533,20 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 	gen, genErr := readGenerationDeadline(prefix, mono, holdDeadline)
 	genState := sessionproof.FileAbsent
 	switch {
-	case errors.Is(genErr, ErrInvalidGeneration):
-		genState = sessionproof.FileDamaged
 	case errors.Is(genErr, os.ErrDeadlineExceeded):
-		a.failMandatoryInspect(genErr, 0)
+		a.failMandatoryInspect(genErr, 0, time.Time{})
 		return false, genErr
-	case genErr == nil && gen > 0:
+	case genErr != nil:
+		genState = sessionproof.FileDamaged
+		a.damaged = true
+	case gen > 0:
 		genState = sessionproof.FileValid
+		a.genFloor = max(a.genFloor, gen)
 	}
 
 	rec, recState, recErr := readExactRecordDeadline(execPath, mono, holdDeadline)
 	if errors.Is(recErr, os.ErrDeadlineExceeded) {
-		a.failMandatoryInspect(recErr, 0)
+		a.failMandatoryInspect(recErr, 0, time.Time{})
 		return false, recErr
 	}
 
@@ -586,9 +620,6 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 
 	// Mandatory admission checks are complete. Optional evidence writes may fail
 	// without blocking dependent tool/session actions or grading silent.
-	// SessionEnd publishes here, before EndExecution and the end marker. A failed
-	// proof write is still a write observation (ADR 039). The marker failure, when
-	// Forget reaches it, is recorded separately.
 	if needExecPrep && (recState != sessionproof.FileValid || rec != wantExec) {
 		if tmpExec != "" && publishSessionFile(tmpExec, execPath, holdDeadline, false, mono, a.files.pause) == nil {
 			tmpExec = ""

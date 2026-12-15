@@ -6,12 +6,23 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 )
 
 func sessionPathAbsent(_ string, err error) bool {
 	return errors.Is(err, os.ErrNotExist)
+}
+
+func sessionPathAbsentDeadline(_ string, err error, now func() time.Time, deadline time.Time) (bool, error) {
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if deadlineExpired(now, deadline) {
+		return false, os.ErrDeadlineExceeded
+	}
+	return true, nil
 }
 
 type exactRecordID struct {
