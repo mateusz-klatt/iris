@@ -78,7 +78,7 @@ func (cursorAdapter) Decode(eventName string, payload []byte) (Event, error) {
 		prefix := ev.CWD + `\`
 		fixPath := func(path string) string {
 			if suffix, ok := strings.CutPrefix(path, prefix); ok {
-				return ev.CWD + "/" + suffix
+				return strings.TrimSuffix(ev.CWD, "/") + "/" + suffix
 			}
 			return path
 		}

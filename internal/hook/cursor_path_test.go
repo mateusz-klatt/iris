@@ -9,6 +9,8 @@ import (
 func TestCursorRebasedWorkspaceSeparator(t *testing.T) {
 	for _, tc := range []struct{ workspace, path, want string }{
 		{"/worktree", `/worktree\probe.txt`, "/worktree/probe.txt"},
+		{"/worktree/", `/worktree/\probe.txt`, "/worktree/probe.txt"},
+		{"/", `/\probe.txt`, "/probe.txt"},
 		{"/worktree", `/worktree/a\b.go`, `/worktree/a\b.go`},
 		{"/worktree", `/worktree-other\probe.txt`, `/worktree-other\probe.txt`},
 		{`C:\worktree`, `C:\worktree\probe.txt`, `C:\worktree\probe.txt`},

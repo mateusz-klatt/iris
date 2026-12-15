@@ -1384,7 +1384,8 @@ backslashes and NUL. Edit touches also refuse other control characters.
 Older hubs can still return `bad_request` for these literal names. A rejected touch has no
 stored retry result, so the same request can be checked after upgrading the hub.
 For compatibility with rebased Cursor Windows payloads, the Cursor adapter treats a backslash
-immediately after the exact POSIX workspace path as a separator. Backslashes within a POSIX
+immediately after the payload's POSIX working directory (its `cwd`, or else the first
+workspace root) as a separator. Backslashes within a POSIX
 filename remain literal and the hook cannot claim those names.
 Antigravity runs hooks in `.agents/`, so its adapter takes the root from `workspacePaths`.
 A `.git` that discovery finds but cannot stat, read or parse is a failure of its own, never the
