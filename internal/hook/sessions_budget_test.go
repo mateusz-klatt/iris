@@ -3450,6 +3450,31 @@ func TestUpdateAttentionDeadlineStopsBeforeEachStep(t *testing.T) {
 		}
 	})
 
+	t.Run("deadline-free temp write keeps a fresh rename budget", func(t *testing.T) {
+		m, now, _, c := newTracker(t)
+		prevClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = prevClose })
+		closeSessionTempFile = func(f *os.File) error {
+			err := prevClose(f)
+			if c.opensPrepared != 0 {
+				*now = now.Add(hookLockBudget)
+			}
+			return err
+		}
+		want := toldState{Latest: Counts{2, 0}}
+		err := m.updateAttention("claude", "att-no-deadline", func(s *toldState) bool {
+			*s = want
+			return true
+		})
+		if err != nil {
+			t.Fatalf("deadline-free replacement = %v", err)
+		}
+		got, err := os.ReadFile(m.counts("claude", "att-no-deadline"))
+		if err != nil || string(got) != want.line()+"\n" {
+			t.Fatalf("published attention = %q, err = %v, want %q", got, err, want.line()+"\n")
+		}
+	})
+
 	t.Run("expired before deferred remove skips removeSessionFile", func(t *testing.T) {
 		m, now, deadline, c := newTracker(t)
 		err := m.updateAttentionDeadline("claude", "att-exp-remove", deadline, func(*toldState) bool {

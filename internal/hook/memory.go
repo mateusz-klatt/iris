@@ -879,6 +879,9 @@ func (m fileMemory) updateAttentionDeadline(client, session string, callerDeadli
 	if prepErr != nil {
 		return prepErr
 	}
+	if callerDeadline.IsZero() {
+		return m.replacePrepared(&tmp, path, line)
+	}
 	// Writing the temp and replacing the destination share one 50 ms budget.
 	return m.replacePreparedDeadline(&tmp, path, line, m.lockBudgetDeadline(callerDeadline))
 }
@@ -1070,7 +1073,7 @@ func (m fileMemory) replacePreparedDeadline(tmp *string, path, body string, dead
 	if err := writePreparedSessionFileDeadline(*tmp, body, mono, deadline); err != nil {
 		return err
 	}
-	// Wake writers without a hold deadline keep a fresh retry budget for the rename.
+	// Writers without a hold deadline keep a fresh retry budget for the rename.
 	if deadline.IsZero() {
 		deadline = m.lockBudgetDeadline(deadline)
 	}

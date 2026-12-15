@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -262,9 +263,22 @@ func (f *recorderLog) Close() error {
 
 func TestFailureRecorderStopsAtPostDeadlineIOBound(t *testing.T) {
 	steps := []string{"token lookup", "lstat", "open", "lock", "stat", "read tail", "truncate", "rewrite tail", "seek", "write"}
-	for i, skipped := range steps {
-		t.Run(skipped, func(t *testing.T) {
+	for i, next := range steps {
+		name := next
+		if next == "rewrite tail" {
+			name = "expiry after truncate keeps the tail"
+		}
+		t.Run(name, func(t *testing.T) {
 			token := fullLog(t)
+			logPath := failurePath(token)
+			var tail []byte
+			if next == "rewrite tail" {
+				full, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, tail, _ = bytes.Cut(full[len(full)-failureLogLimit/2:], []byte("\n"))
+			}
 			workDeadline := time.Now().Add(time.Hour)
 			ctx, cancel := context.WithDeadline(t.Context(), workDeadline)
 			defer cancel()
@@ -303,6 +317,13 @@ func TestFailureRecorderStopsAtPostDeadlineIOBound(t *testing.T) {
 			}
 			r.recordEntriesDeadline(ctx, Failure{Stage: "session"})
 			want := slices.Clone(steps[:i])
+			if next == "rewrite tail" {
+				want = append(want, next)
+				got, err := os.ReadFile(logPath)
+				if err != nil || !bytes.Equal(got, tail) {
+					t.Errorf("log after expiry during rotation has %d bytes, want the retained %d-byte tail, err = %v", len(got), len(tail), err)
+				}
+			}
 			if i > slices.Index(steps, "open") {
 				want = append(want, "close")
 			}

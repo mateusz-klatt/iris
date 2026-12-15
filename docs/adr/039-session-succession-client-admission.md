@@ -164,11 +164,14 @@ Windows rename retries), skipping work immediately when no time remains above th
 caller's absolute deadline across directory and temporary-file preparation, `.lock` acquisition
 (capped at `min(50 ms, remaining)`), reads, timestamp refresh, replacement (write and Windows
 rename retries share a 50 ms budget starting before the write) and deferred temporary-file
-removal, skipping each step once its deadline expires. If preparation fails, it can still close
-and remove the unpublished temporary file it created. Hook failure logging (`recordFailure`) is
-best effort and can start I/O until `deadline + 50 ms` under D3. An attention or told step
-skipped on expiry produces no failure log entry. The post-deadline limit can also keep a
-best-effort attention or told failure entry from being written. Succession-disabled inspection
+removal, skipping each step once its deadline expires. Without a caller deadline, the attention
+write has no hold deadline and the rename gets a fresh 50 ms retry budget. If preparation
+fails, it can still close and remove the unpublished temporary file it created. Hook failure
+logging (`recordFailure`) uses D3's best-effort window through `deadline + 50 ms`. Once rotation
+truncates the log, the worker finishes restoring the retained tail even on expiry. It checks
+the deadline again before seeking or appending a new entry. An attention or told step skipped
+on expiry produces no failure log entry. The post-deadline limit can also keep a best-effort
+attention or told failure entry from being written. Succession-disabled inspection
 also checks the caller's deadline before filesystem or lock work (and an expired context never
 switches succession off), and its D9
 `retainGeneration` fallback caps work at `min(now + 50 ms, caller deadline)`. Wake, other
@@ -560,8 +563,9 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    deadline across wait and hold, hook attention/told paths and succession-disabled inspection also
    stop at the caller's deadline across filesystem steps, lock waits, replacements and deferred
    temp removal. Failed preparation can still clean up its own unpublished temporary file.
-   Failure logging uses D3's 50 ms post-deadline window, and attention or told work skipped on
-   expiry produces no entry for that skip. Wake and non-deadline `.lock` writers keep
+   Failure logging uses D3's 50 ms post-deadline window. Rotation finishes restoring the retained
+   tail once truncation succeeds, even on expiry. Attention or told work skipped on expiry
+   produces no entry for that skip. Wake and non-deadline `.lock` writers keep
    v0.1.15's 50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner
    passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle
    writes use 1 s on the helper directory lock). HTTP runs outside that lock.

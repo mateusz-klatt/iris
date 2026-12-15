@@ -631,9 +631,7 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 		if err = f.Truncate(0); err != nil {
 			return err
 		}
-		if deadlineExpired(now, deadline) {
-			return os.ErrDeadlineExceeded
-		}
+		// Once truncation succeeds, restore the retained tail even if the deadline expired.
 		if _, err = f.WriteAt(tail, 0); err != nil {
 			return err
 		}
