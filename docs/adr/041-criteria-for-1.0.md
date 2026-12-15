@@ -1,12 +1,12 @@
 # ADR 041: Criteria for Iris 1.0
 
-Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendment-of-2026-12-12-criterion-3) on 2026-12-12. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
+Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendment-of-2026-12-12-criterion-3) on 2026-12-12. [Criteria 1 and 5 were changed](#amendment-of-2026-12-15-criteria-1-and-5) on 2026-12-15, and 1.0.0 was released that day. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
 
 **In short.** Iris stays at 0.x until all six criteria below hold. 1.0.0 is a promise that clients and operators can rely on the hub's contract and its rollback path. These criteria are the minimum evidence for that promise.
 
 ## Context
 
-- **v0.1.17** is the current release, deployed on 2026-11-27.
+- **v0.1.17** was the current release when this ADR was written, deployed on 2026-11-27.
 - **No 1.0 bar was written down before this ADR.** Neither `docs/` nor the ADRs, nor the ADR 039 plan, said what would make a release final.
 - **What remains open:**
   - Session succession ([ADR 039](039-session-succession-client-admission.md) stage 1b) is still being implemented, and it defaults off.
@@ -16,9 +16,9 @@ Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendmen
 
 ## Decision
 
-Iris 1.0.0 is tagged only when all of the following hold:
+Iris 1.0.0 is tagged only when all of the following hold. (The [amendment of 2026-12-15](#amendment-of-2026-12-15-criteria-1-and-5) waived the soak in criterion 1 and replaced criterion 5; 1.0.0 was tagged under the amended criteria.)
 
-1. **Session succession is on across the fleet and stable.**
+1. **Session succession is on across the fleet and stable.** (Its soak was waived by the [amendment of 2026-12-15](#amendment-of-2026-12-15-criteria-1-and-5).)
    - ADR 039 stage 1b has shipped.
    - The owner has enabled `session_succession` on every fleet host.
    - The fleet has run with it for several days without a regression attributed to succession.
@@ -33,7 +33,7 @@ Iris 1.0.0 is tagged only when all of the following hold:
      - the database schema across upgrades.
    - It also states how each release says whether rolling back the image alone is supported or a backup restore is needed.
    - A change that breaks the policy needs a new major version.
-5. **One release candidate runs in production unchanged.** A `1.0.0-rc` tag is deployed to the production hub and the fleet's CLIs. The final tag points at the same commit as the candidate. A fix found during the candidate means a new candidate.
+5. **One release candidate runs in production unchanged.** (Replaced by the [amendment of 2026-12-15](#amendment-of-2026-12-15-criteria-1-and-5).) A `1.0.0-rc` tag is deployed to the production hub and the fleet's CLIs. The final tag points at the same commit as the candidate. A fix found during the candidate means a new candidate.
 6. **Every supported client path is measured, or marked unsupported.** Each row in `status.md` that says "not measured" falls into one of two groups:
    - measured live on Linux, macOS and Windows, with the evidence recorded;
    - marked unsupported on that system, with the reason.
@@ -42,7 +42,7 @@ Iris 1.0.0 is tagged only when all of the following hold:
 
 ## Consequences
 
-- **The expected order:**
+- **The expected order** (as planned in 2026-11; 1.0.0 shipped on 2026-12-15 under the amended criteria):
   - 0.1.18 ships ADR 039 stage 1b with succession off by default. The owner then enables it.
   - A later 0.x release implements ADR 040 and #464.
   - Then the compatibility document, the release candidate and the final tag.
@@ -73,3 +73,21 @@ Iris 1.0.0 is tagged only when all of the following hold:
 
 - If a client starts to reuse IDs, a second, different edit can pass without a claim. The release routine therefore [repeats the captures](../release.md#client-call-ids) for new client versions.
 - [#464](https://github.com/mateusz-klatt/iris/issues/464) sketches a digest that could show that two requests with one key differ in tool, paths or rename ends. It could not see a change of content alone. Adding a denial later needs a review against the [compatibility policy](../compatibility.md).
+
+## Amendment of 2026-12-15: criteria 1 and 5
+
+**Decided by the owner on 2026-12-15.** In the owner's words: "zrobmy odrazu 1.0.0... pozniej nawyzej sie zrobi latket 1.0.1" (release 1.0.0 now; if needed, a 1.0.1 patch follows). The owner confirmed it the same day.
+
+**What changes:**
+- **Criterion 1:** stage 1b and succession on every fleet host are still required. Only the several days without a regression before the tag are waived.
+- **Criterion 5 now reads:** 1.0.0 is tagged directly on a `main` commit that passed main CI and the [recorded local checks](https://github.com/mateusz-klatt/iris/pull/756#issuecomment-7743478848), including race tests of the packages that #717 and #750 changed. There is no `1.0.0-rc` tag, no candidate period in production and no promotion of a candidate.
+- **Unchanged:** criteria 2, 3, 4 and 6 stand as written. #697 records them as met, with every fix tracked for 1.0.
+
+**What this means for 1.0.x:**
+- 1.0.0 shipped without a production soak before release. A regression found in production ships as a 1.0.x patch release.
+- Each 1.x release's notes name its rollback target and procedure ([compatibility](../compatibility.md#rollback-in-release-notes)). For 1.0.0 that is an image-only rollback to v0.16.0, because 1.0.0 has no migration.
+
+**Measurements at release:**
+- `iris doctor --live` for Antigravity was not run, because the fleet's model policy excludes the fixed model it uses (#755).
+- Live Windows repeats of the client rows that changed after #691 and #700 were not run before release.
+- #728 records the macOS repeats on v0.16.0: native tests, and the Claude Code and Codex session and claims after a hub restart.
