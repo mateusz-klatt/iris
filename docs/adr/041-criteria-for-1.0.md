@@ -80,7 +80,7 @@ Iris 1.0.0 is tagged only when all of the following hold. (The [amendment of 202
 
 **What changes:**
 - **Criterion 1:** stage 1b and succession on every fleet host are still required. Only the several days without a regression before the tag are waived.
-- **Criterion 5 now reads:** 1.0.0 is tagged directly on a `main` commit that passed main CI and the full local post-merge gate ([gate record for 1.0.0](https://github.com/mateusz-klatt/iris/pull/756#issuecomment-7743478848)). There is no `1.0.0-rc` tag, no candidate period in production and no promotion of a candidate.
+- **Criterion 5 now reads:** 1.0.0 is tagged directly on a `main` commit that passed main CI and the [recorded local checks](https://github.com/mateusz-klatt/iris/pull/756#issuecomment-7743478848), including race tests of the packages that #717 and #750 changed. There is no `1.0.0-rc` tag, no candidate period in production and no promotion of a candidate.
 - **Unchanged:** criteria 2, 3, 4 and 6 stand as written. #697 records them as met, with every fix tracked for 1.0.
 
 **What this means for 1.0.x:**
