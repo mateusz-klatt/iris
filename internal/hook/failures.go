@@ -455,9 +455,11 @@ func (r Runner) recordEntries(entries ...Failure) {
 
 func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 	budget := failureLogBudget
+	var logDeadline time.Time
 	if deadline, ok := ctx.Deadline(); ok {
 		// D3 allows up to failureLogBudget after the work deadline, and no more.
-		rem := deadline.Add(failureLogBudget).Sub(r.now())
+		logDeadline = deadline.Add(failureLogBudget)
+		rem := logDeadline.Sub(r.now())
 		if rem <= 0 {
 			return
 		}
@@ -472,6 +474,9 @@ func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 		}
 		defer close(done)
 		defer func() { _ = recover() }()
+		if deadlineExpired(r.now, logDeadline) {
+			return
+		}
 		token, errPath := r.logTokenPath()
 		if errPath != nil {
 			return
@@ -487,7 +492,9 @@ func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
 		}
 		for _, entry := range entries {
 			entry.Time, entry.Client, entry.Event = now, client, event
-			_ = appendFailureOpen(open, token, entry)
+			if err := appendFailureOpen(open, token, entry, r.now, logDeadline); err == os.ErrDeadlineExceeded {
+				return
+			}
 		}
 	}()
 	after := r.logAfter
@@ -538,6 +545,8 @@ var openFailureLog = func(path string, flag int, perm os.FileMode) (logFile, err
 	return os.OpenFile(path, flag, perm)
 }
 
+var lstatFailureLog = os.Lstat
+
 func failurePath(tokenFile string) string {
 	return filepath.Join(filepath.Dir(tokenFile), "hook-failures.log")
 }
@@ -549,10 +558,13 @@ func observedPath(tokenFile string) string {
 }
 
 func appendFailure(tokenFile string, entry Failure) error {
-	return appendFailureOpen(openFailureLog, tokenFile, entry)
+	return appendFailureOpen(openFailureLog, tokenFile, entry, nil, time.Time{})
 }
 
-func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tokenFile string, entry Failure) error {
+func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tokenFile string, entry Failure, now func() time.Time, deadline time.Time) error {
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
+	}
 	path := failurePath(tokenFile)
 	if entry.Observed() {
 		path = observedPath(tokenFile)
@@ -562,18 +574,27 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 	// removed it; foreground `iris integrate`, `iris setup`, `iris serve` or token placement
 	// creates that directory.
 	// Only a special file is refused here. Anything Lstat cannot inspect, opening reports.
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+	if info, err := lstatFailureLog(path); err == nil && !info.Mode().IsRegular() {
 		return errors.New("failure log is not a regular file")
+	}
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
 	}
 	f, err := open(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
+	}
 	if err = tryLockFile(f); err != nil {
 		return err
 	}
 	defer unlockFile(f)
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
+	}
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -592,6 +613,9 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 	if info.Size()+int64(len(line)) > failureLogLimit {
 		size := min(info.Size(), int64(failureLogLimit/2))
 		tail := make([]byte, size)
+		if deadlineExpired(now, deadline) {
+			return os.ErrDeadlineExceeded
+		}
 		if _, err = f.ReadAt(tail, info.Size()-size); err != nil {
 			return err
 		}
@@ -601,15 +625,27 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 		} else {
 			tail = nil
 		}
+		if deadlineExpired(now, deadline) {
+			return os.ErrDeadlineExceeded
+		}
 		if err = f.Truncate(0); err != nil {
 			return err
+		}
+		if deadlineExpired(now, deadline) {
+			return os.ErrDeadlineExceeded
 		}
 		if _, err = f.WriteAt(tail, 0); err != nil {
 			return err
 		}
 	}
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
+	}
 	if _, err = f.Seek(0, io.SeekEnd); err != nil {
 		return err
+	}
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
 	}
 	_, err = f.Write(line)
 	return err

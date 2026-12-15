@@ -16,6 +16,39 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestAttentionRefreshStopsBeforeUnixTimestampWrite(t *testing.T) {
+	m := newFileMemory(t)
+	path := filepath.Join(m.dir, "session.attention")
+	if err := m.directory(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_750_000_000, 0)
+	old := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	clock := now
+	deadline := now.Add(time.Millisecond)
+	m.mono = func() time.Time { return clock }
+	m.now = func() time.Time {
+		clock = deadline
+		return now
+	}
+	if m.refreshAttention(path, "", deadline) {
+		t.Fatal("attention refresh succeeded at the deadline")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(old) {
+		t.Fatalf("modification time = %v, want %v", info.ModTime(), old)
+	}
+}
+
 func TestSessionsLockRemainsUsableUnderRestrictiveUmask(t *testing.T) {
 	if os.Getenv("IRIS_TEST_SESSION_LOCK_UMASK") != "1" {
 		// Umask is process-wide. Keep it in a helper process so unrelated tests and background

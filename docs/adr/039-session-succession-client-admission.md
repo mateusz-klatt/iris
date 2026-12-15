@@ -139,7 +139,8 @@ check, final admission before a dependent request, and the evidence check used b
 for the sessions lock until the earlier of 500 ms from entry and the caller's deadline minus a
 reserve for hub work. The reserve takes precedence, so the wait never cuts into it and never runs
 past the caller's deadline; a 50 ms wait applies only when at least 50 ms remain above the
-reserve. The reserve is one third of the caller's remaining time at entry, at most 400 ms, and zero
+reserve. Evidence inspection sets the wait limit before looking up the sessions directory. The
+reserve is one third of the caller's remaining time at entry, at most 400 ms, and zero
 when the caller has no deadline: a 300 ms local shell `ReconcileDeadline` keeps a 100 ms reserve
 and waits up to 200 ms, a 1 s remote shell deadline keeps 333 ms and waits up to 500 ms, a 1.5 s
 client hook deadline keeps 400 ms and waits up to 500 ms, and a caller without a deadline waits up
@@ -162,11 +163,14 @@ deadline - reserve)` across acquisition, both reads, timestamp refresh and repla
 Windows rename retries), skipping work immediately when no time remains above the reserve. Hook attention (`attentionNote`, `cursorFollow`) and told (`toldRevision`) paths carry the
 caller's absolute deadline across directory and temporary-file preparation, `.lock` acquisition
 (capped at `min(50 ms, remaining)`), reads, timestamp refresh, replacement (write and Windows
-rename retries capped at `min(50 ms, remaining)`) and deferred temporary-file removal, skipping
-the step once the deadline expires. Hook failure logging (`recordFailure`) keeps D3's post-deadline
-window: up to 50 ms after the work deadline, never dropped at the work deadline and never running
-past `deadline + 50 ms`. Succession-disabled inspection also checks the caller's deadline before
-filesystem or lock work (and an expired context never switches succession off), and its D9
+rename retries share a 50 ms budget starting before the write) and deferred temporary-file
+removal, skipping each step once its deadline expires. If preparation fails, it can still close
+and remove the unpublished temporary file it created. Hook failure logging (`recordFailure`) is
+best effort and can start I/O until `deadline + 50 ms` under D3. An attention or told step
+skipped on expiry produces no failure log entry. The post-deadline limit can also keep a
+best-effort attention or told failure entry from being written. Succession-disabled inspection
+also checks the caller's deadline before filesystem or lock work (and an expired context never
+switches succession off), and its D9
 `retainGeneration` fallback caps work at `min(now + 50 ms, caller deadline)`. Wake, other
 `retainGeneration` callers and callers without a deadline keep v0.1.15's 50 ms acquisition-only
 budget per acquisition with no hold deadline and give way under contention (Codex wake consumption
@@ -555,8 +559,9 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    `min(now + 50 ms, caller deadline - reserve)`); other succession-evidence holds keep one 50 ms
    deadline across wait and hold, hook attention/told paths and succession-disabled inspection also
    stop at the caller's deadline across filesystem steps, lock waits, replacements and deferred
-   temp removal (while hook failure logging uses at most D3's 50 ms window after the work deadline
-   without dropping entries at the work deadline), and wake or non-deadline `.lock` writers keep
+   temp removal. Failed preparation can still clean up its own unpublished temporary file.
+   Failure logging uses D3's 50 ms post-deadline window, and attention or told work skipped on
+   expiry produces no entry for that skip. Wake and non-deadline `.lock` writers keep
    v0.1.15's 50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner
    passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle
    writes use 1 s on the helper directory lock). HTTP runs outside that lock.

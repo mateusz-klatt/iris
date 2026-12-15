@@ -557,10 +557,10 @@ func (m fileMemory) acquireOnlyWithCaller(callerDeadline time.Time) lockHoldMode
 // so the wait ends at min(now+evidenceLockWait, callerDeadline-reserve); whenever at least
 // hookLockBudget remains above the reserve, the wait is at least hookLockBudget. Once the
 // lock is granted, the hold starts its own 50 ms budget (still capped at callerDeadline).
-func (m fileMemory) evidenceWait(callerDeadline time.Time, reserve time.Duration) lockHoldMode {
-	now := m.monoClock()()
+func evidenceWait(now, callerDeadline time.Time) lockHoldMode {
 	limit := now.Add(evidenceLockWait)
 	if !callerDeadline.IsZero() {
+		reserve := evidenceHubReserve(now, callerDeadline)
 		if reserved := callerDeadline.Add(-reserve); reserved.Before(limit) {
 			limit = reserved
 		}
@@ -872,14 +872,15 @@ func (m fileMemory) updateAttentionDeadline(client, session string, callerDeadli
 		if deadlineExpired(mono, callerDeadline) {
 			return os.ErrDeadlineExceeded
 		}
-		if m.refreshAttention(path, line+"\n") {
+		if m.refreshAttention(path, line+"\n", callerDeadline) {
 			return nil
 		}
 	}
 	if prepErr != nil {
 		return prepErr
 	}
-	return m.replacePreparedDeadline(&tmp, path, line, callerDeadline)
+	// Writing the temp and replacing the destination share one 50 ms budget.
+	return m.replacePreparedDeadline(&tmp, path, line, m.lockBudgetDeadline(callerDeadline))
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
@@ -1069,9 +1070,11 @@ func (m fileMemory) replacePreparedDeadline(tmp *string, path, body string, dead
 	if err := writePreparedSessionFileDeadline(*tmp, body, mono, deadline); err != nil {
 		return err
 	}
-	// Keep the 50 ms rename retry budget, capped by the caller's deadline; never pass a zero deadline.
-	renameDeadline := m.lockBudgetDeadline(deadline)
-	if err := replaceSessionFileDeadline(*tmp, path, renameDeadline, true, mono, m.pause); err != nil {
+	// Wake writers without a hold deadline keep a fresh retry budget for the rename.
+	if deadline.IsZero() {
+		deadline = m.lockBudgetDeadline(deadline)
+	}
+	if err := replaceSessionFileDeadline(*tmp, path, deadline, true, mono, m.pause); err != nil {
 		return err
 	}
 	*tmp = ""
