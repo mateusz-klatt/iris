@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -37,6 +38,49 @@ func TestHookFailOpenOnBadJSON(t *testing.T) {
 	if out.Len() != 0 || err.Len() != 0 {
 		t.Fatalf("stdout %q stderr %q", out.String(), err.String())
 	}
+}
+
+func TestHookDeliversWholeAllowWhenClientResumesReading(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "missing", "token")
+	synctest.Test(t, func(t *testing.T) {
+		stdin, input := io.Pipe()
+		defer func() { _ = input.Close() }()
+		output, stdout := io.Pipe()
+		defer func() { _ = output.Close() }()
+		exited := make(chan int, 1)
+		go func() {
+			defer func() { _ = stdout.Close() }()
+			exited <- runHookIO([]string{"--client", "antigravity", "--event", "pre_tool_use"},
+				stdin, stdout, io.Discard, func(key string) string {
+					if key == "IRIS_TOKEN_FILE" {
+						return token
+					}
+					return ""
+				}, hook.DefaultDeadline)
+		}()
+
+		// Keep stdin open and idle so the watchdog supplies the allow. Read its first byte,
+		// then leave the rest backpressured past both D3 budgets using the fake clock.
+		var first [1]byte
+		if _, err := io.ReadFull(output, first[:]); err != nil {
+			t.Fatal(err)
+		}
+		<-time.After(time.Second)
+		synctest.Wait()
+		select {
+		case code := <-exited:
+			t.Fatalf("hook exited with code %d while its response was only partly read", code)
+		default:
+		}
+
+		rest, err := io.ReadAll(output)
+		if got := string(first[:]) + string(rest); err != nil || got != "{\"decision\":\"allow\"}\n" {
+			t.Fatalf("allow response %q, read error %v", got, err)
+		}
+		if code := <-exited; code != 0 {
+			t.Fatalf("exit %d, want 0 after writing the allow", code)
+		}
+	})
 }
 
 func TestClientFromArgsRecoversTheNameTheFlagParserDropped(t *testing.T) {
