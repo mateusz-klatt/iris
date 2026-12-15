@@ -1081,15 +1081,12 @@ Changes from the reference schema:
    Antigravity helper lifecycle writes use 1 s on the helper directory lock). On Windows, unchanged attention files that confirm a regular, single-link, non-reparse
    file owned by the current user with a protected owner-only DACL and the exact expected bytes
    through one handle opened without write or delete sharing are kept in place (refreshing their
-   timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms median); measured
-   on Windows under full CPU load across 1,920 edits with 8 and 24 parallel hooks (measured with a
-   second hold attempt present; will be measured again on the single-attempt design), waiting up
-   to 500 ms and keeping unchanged attention files reduced missed claims from 902 to 74 and sped
-   up idle hooks by 23 to 30% (with no misses on an idle host; for 24 hooks, median latency fell
-   from 47.6 to 33.6 ms). Under full CPU load, the remaining limit in that measurement was: with 8
-   parallel hooks, 0 of 480 edits missed a claim with 50 files in the sessions directory and 7 of
-   480 missed with 850 files; with 24 parallel hooks, about 5 to 12% of edits still went through
-   without a claim, and p99 latency was 1.3 to 1.7 s. The deadline bounds Iris waits and retries;
+   timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms median). On Windows
+   under full CPU load (one repeat of 240 operations per cell), no edit hook ran past its 1.5 s
+   deadline. With 8 parallel hooks no edit went through without a claim. With 24 parallel hooks,
+   18 edits went through without a claim with 50 files in the sessions directory and 2 with 850
+   files, against 68 and 43 with the previous 50 ms budget. The price is latency: p95 rose to
+   846 ms and 414 ms, against 189 ms and 186 ms. ADR 039 gives the full table. The deadline bounds Iris waits and retries;
    it cannot interrupt a filesystem call that has already begun or guarantee acquisition or
    completion when the host scheduler starves hooks under full CPU load.
    Evidence-read or lock-budget timeouts during binding,

@@ -705,6 +705,7 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			ticks.Add(int64(time.Hour))
 		}
 		var deadline atomic.Int64
+		var enteredExpired atomic.Bool
 		h := &m2cHub{}
 		out := Runner{
 			ClientName: "claude", EventName: "SessionStart",
@@ -717,12 +718,24 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				deadline.Store(int64(d))
 				fired := make(chan time.Time, 1)
 				go func() {
-					<-entered
+					timer := time.NewTimer(5 * time.Second)
+					defer timer.Stop()
+					select {
+					case <-entered:
+					case <-workerDone:
+						return
+					case <-timer.C:
+						enteredExpired.Store(true)
+					}
 					fired <- time.Time{}
 				}()
 				return fired
 			},
 		}.Run()
+		if enteredExpired.Load() {
+			releaseLock()
+			t.Fatalf("worker did not reach the first lock pause within 5s: lockOpens=%d pauses=%d", lockOpens.Load(), pauses.Load())
+		}
 		assertAllow(t, ClientClaude, out)
 		if time.Duration(deadline.Load()) != 25*time.Millisecond {
 			t.Fatalf("deadline = %s, want 25ms", time.Duration(deadline.Load()))

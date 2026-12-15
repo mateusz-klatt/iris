@@ -128,7 +128,12 @@ func readGenerationModTimeDeadline(path string, now func() time.Time, deadline t
 			return 0, time.Time{}, os.ErrDeadlineExceeded
 		}
 		// A dangling link occupies the generation path even if its target is missing.
-		if _, lerr := lstatSessionFile(path); sessionPathAbsent(path, lerr) {
+		_, lerr := lstatSessionFile(path)
+		absent, absErr := sessionPathAbsentDeadline(path, lerr, now, deadline)
+		if absErr != nil {
+			return 0, time.Time{}, absErr
+		}
+		if absent {
 			return 0, time.Time{}, nil
 		}
 	}
@@ -206,10 +211,11 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 	if generation <= 0 {
 		return
 	}
-	if err := m.directory(); err != nil {
+	mono := m.monoClock()
+	if err := m.directoryDeadline(mono, callerDeadline); err != nil {
 		return
 	}
-	tmp, err := prepareSessionFile(m.dir, strconv.Itoa(generation), m.restrict)
+	tmp, err := prepareSessionFileDeadline(m.dir, strconv.Itoa(generation), m.restrict, mono, callerDeadline)
 	if err != nil {
 		return
 	}
@@ -218,11 +224,15 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 			_ = os.Remove(tmp)
 		}
 	}()
-	// ADR 039 fullHold (ON) and acquireOnly (OFF) start after m.directory() and prepareSessionFile
-	// so Windows ACL propagation over large session directories stays outside the lock hold budget.
-	mode := m.lockModeForSuccession(callerDeadline, successionEnabled)
-	holdDeadline := mode.holdDeadline
-	mono := m.monoClock()
+	// Directory and temp-file setup stay outside the 50 ms lock budget.
+	mode := acquireOnly(hookLockBudget)
+	if successionEnabled || !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
+	holdDeadline := callerDeadline
+	if successionEnabled {
+		holdDeadline = mode.holdDeadline
+	}
 	unlock, err := m.lockAcquire(mode)
 	if err != nil {
 		return
@@ -239,22 +249,23 @@ func (m fileMemory) rememberWithSuccession(client, session string, generation in
 	if err != nil {
 		return
 	}
-	// Under OFF (zero holdDeadline), optional=false preserves v0.1.15's fresh per-rename retry.
-	// Under ON (non-zero holdDeadline), ADR 039 treats <hash> publication as optional (no retry sleep).
-	requiredRename := holdDeadline.IsZero()
 	switch {
 	case markerErr == nil && expired && current <= ended:
 		// Clear stale proof and exact evidence before their veto, and clear the expired veto
 		// before publishing the accepted generation to lock-free binding readers.
-		if cleaned, _ := m.cleanupExpiredEnd(path, ended, holdDeadline, successionEnabled); cleaned {
-			if replaceSessionFileDeadline(tmp, path, holdDeadline, requiredRename, mono, m.pause) == nil {
-				tmp = ""
-			}
+		if cleaned, _ := m.cleanupExpiredEnd(path, ended, holdDeadline, successionEnabled); !cleaned {
+			return
 		}
-	case generation > ended && generation >= current:
-		if replaceSessionFileDeadline(tmp, path, holdDeadline, requiredRename, mono, m.pause) == nil {
-			tmp = ""
-		}
+	case generation <= ended || generation < current:
+		return
+	}
+	// OFF keeps its fresh rename retry budget, capped at the caller's deadline.
+	renameDeadline := holdDeadline
+	if !successionEnabled && !callerDeadline.IsZero() {
+		renameDeadline = m.lockBudgetDeadline(callerDeadline)
+	}
+	if replaceSessionFileDeadline(tmp, path, renameDeadline, !successionEnabled, mono, m.pause) == nil {
+		tmp = ""
 	}
 }
 

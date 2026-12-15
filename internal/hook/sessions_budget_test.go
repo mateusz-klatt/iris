@@ -1456,15 +1456,19 @@ func TestNonClaimCallersAndSuccessionOffKeep50msBudget(t *testing.T) {
 			}
 		})
 
-		t.Run("forgetEvidenceObserved_"+label+" keeps 50 ms", func(t *testing.T) {
+		t.Run("forgetEvidenceObserved_"+label+" caps the lock wait at 50 ms and the caller deadline", func(t *testing.T) {
 			m, now, waited, hold := newContended(t)
 			m.Remember("claude", "s", 2)
-			hold()
 			wantMarker := endedMarkerPath(m.name("claude", "s"))
-			if failed := m.forgetEvidenceObserved("claude", "s", 2, now.Add(DefaultDeadline), on, nil); failed != wantMarker {
-				t.Fatalf("forgetEvidenceObserved(%t) = %q, want %q", on, failed, wantMarker)
+			for _, remaining := range []time.Duration{DefaultDeadline, 4 * time.Millisecond} {
+				hold()
+				if failed := m.forgetEvidenceObserved("claude", "s", 2, now.Add(remaining), on, nil); failed != wantMarker {
+					t.Fatalf("forgetEvidenceObserved(%t) = %q, want %q", on, failed, wantMarker)
+				}
+				if want := min(remaining, hookLockBudget); *waited != want {
+					t.Fatalf("waited %v, want %v", *waited, want)
+				}
 			}
-			assert50ms(t, *waited)
 		})
 	}
 
@@ -2634,24 +2638,30 @@ func TestD9RetainFallbackCapsAtReserve(t *testing.T) {
 		contendLateGrant(t, &m, &now, limit)
 
 		// Let both reads succeed, then hit limit on the guard right before touchGeneration.
-		endedLstatDone := false
+		deadlineChecksAfterLstat := 0
 		origLstat := lstatSessionFile
 		t.Cleanup(func() { lstatSessionFile = origLstat })
 		lstatSessionFile = func(path string) (os.FileInfo, error) {
-			info, err := origLstat(path)
 			if path == endedPath {
-				endedLstatDone = true
+				deadlineChecksAfterLstat = 2
+				return nil, os.ErrNotExist
 			}
-			return info, err
+			return origLstat(path)
 		}
 		m.mono = func() time.Time {
-			if endedLstatDone {
-				now = limit
+			if deadlineChecksAfterLstat > 0 {
+				deadlineChecksAfterLstat--
+				if deadlineChecksAfterLstat == 0 {
+					now = limit
+				}
 			}
 			return now
 		}
 
 		m.retainGenerationDeadline("claude", "retain-touch", 2, limit)
+		if !now.Equal(limit) {
+			t.Fatal("retainGenerationDeadline did not reach the timestamp refresh guard")
+		}
 		info, err := os.Stat(prefix)
 		if err != nil {
 			t.Fatal(err)
@@ -4057,4 +4067,73 @@ func TestOFFInspectionAndFinalInspectReturnMandatoryTimeoutPastDeadline(t *testi
 			}
 		})
 	}
+
+	t.Run("OFF late confirming lstat reports mandatory timeout and blocks publication and Touch", func(t *testing.T) {
+		session := "off-final-absent"
+		_, _, m, now, deadline, h, r := newEditEnv(t, session)
+		prefix := m.name("claude", session)
+		prevReg := h.regFunc
+		h.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+			if err := os.Remove(prefix); err != nil {
+				t.Fatal(err)
+			}
+			return prevReg(ctx, req)
+		}
+		origLstat := lstatSessionFile
+		t.Cleanup(func() { lstatSessionFile = origLstat })
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == prefix && errors.Is(err, os.ErrNotExist) {
+				*now = deadline
+			}
+			return info, err
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		state := &runState{stage: "read"}
+		assertAllow(t, ClientClaude, r.execute(ctx, state))
+		if _, err := os.Stat(prefix); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("generation published after late confirming lstat: stat error = %v", err)
+		}
+		if len(h.trace) != 1 || !strings.HasPrefix(h.trace[0], "register:") {
+			t.Errorf("hub calls = %v, want only registration", h.trace)
+		}
+		if _, err := state.mandatoryStatus(nil); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("mandatoryStatus = %v, want ErrDeadlineExceeded", err)
+		}
+	})
+
+	t.Run("OFF expiry during publication setup preserves generation and blocks TouchFiles", func(t *testing.T) {
+		session := "off-publication-expired"
+		_, _, m, now, deadline, h, r := newEditEnv(t, session)
+		prefix := m.name("claude", session)
+		prevReg := h.regFunc
+		h.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+			reply, err := prevReg(ctx, req)
+			reply.Capabilities = []string{"file_claims"}
+			return reply, err
+		}
+		origCreate := createSessionTempFile
+		t.Cleanup(func() { createSessionTempFile = origCreate })
+		createSessionTempFile = func(dir, pattern string) (*os.File, error) {
+			f, err := origCreate(dir, pattern)
+			if dir == m.dir && err == nil {
+				*now = deadline
+			}
+			return f, err
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		state := &runState{stage: "read"}
+		assertAllow(t, ClientClaude, r.execute(ctx, state))
+		if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
+			t.Errorf("generation after publication setup expiry = (G%d, %v), want (G2, nil)", gen, err)
+		}
+		if len(h.trace) != 1 || !strings.HasPrefix(h.trace[0], "register:") {
+			t.Errorf("hub calls = %v, want only registration", h.trace)
+		}
+		if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("state failure = %v, want ErrDeadlineExceeded", err)
+		}
+	})
 }

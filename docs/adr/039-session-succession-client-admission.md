@@ -183,15 +183,22 @@ before taking the lock and discards unused temporary files after releasing it. H
 logging run outside the lock.
 
 The lock hold itself is short (0.7 ms median), while waiters on a loaded host spend their time
-waiting to be scheduled. Measured on Windows under full CPU load across 1,920 edits with 8 and
-24 parallel hooks (measured with a second hold attempt present; will be measured again on the
-single-attempt design), waiting up to 500 ms for the lock together with keeping unchanged
-attention files reduced missed claims from 902 to 74 and sped up idle hooks by 23 to 30% (with no
-misses on an idle host; for 24 hooks, median latency fell from 47.6 to 33.6 ms). Under full CPU
-load, the remaining limit in that measurement was: with 8 parallel hooks, 0 of 480 edits missed a
-claim with 50 files in the sessions directory and 7 of 480 missed with 850 files; with 24 parallel
-hooks, about 5 to 12% of edits still went through without a claim, and p99 latency was 1.3 to
-1.7 s.
+waiting to be scheduled. The single-attempt design was measured on Windows 11 under full CPU
+load: 16 busy loops, one repeat of 240 operations per cell, and an edit operation of
+registration plus one `Touch` against an in-process hub inside the 1.5 s client deadline. It was
+compared with the previous 50 ms budget in the same interleaved run.
+
+| Files in sessions directory | Parallel hooks | Edits without a claim, 50 ms budget | Edits without a claim, this design | Latency p95 / max, 50 ms budget | Latency p95 / max, this design |
+|---:|---:|---:|---:|---:|---:|
+| 50 | 8 | 2 | 0 | 106 / 127 ms | 150 / 197 ms |
+| 50 | 24 | 68 | 18 | 189 / 228 ms | 846 / 1,132 ms |
+| 850 | 8 | 0 | 0 | 128 / 166 ms | 126 / 150 ms |
+| 850 | 24 | 43 | 2 | 186 / 210 ms | 414 / 544 ms |
+
+No operation ran past its deadline. At 24 parallel hooks the design trades latency for claims:
+a hook waits for the lock instead of giving up after 50 ms, so p95 latency rises, while edits
+without a claim fall by 74% with 50 files and by 95% with 850 files. One repeat is a small
+sample, and the host load came from synthetic busy loops, so other workloads can differ.
 
 On Windows the client checks the remaining time before each filesystem attempt, including
 the `MoveFileEx` fallback when the POSIX form is unsupported. The client does not sleep and

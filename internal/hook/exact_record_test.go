@@ -645,15 +645,26 @@ func TestDeadlineChecksInEvidenceWritersAndScanners(t *testing.T) {
 		// Expire after confirming there is no .ended marker, before publishing it.
 		origLstat := lstatSessionFile
 		t.Cleanup(func() { lstatSessionFile = origLstat })
+		deadlineChecksAfterLstat := 0
 		lstatSessionFile = func(path string) (os.FileInfo, error) {
-			info, err := origLstat(path)
 			if path == forgetMarker {
-				clock = deadline
+				deadlineChecksAfterLstat = 2
+				return nil, os.ErrNotExist
 			}
-			return info, err
+			return origLstat(path)
+		}
+		mForget.mono = func() time.Time {
+			if deadlineChecksAfterLstat > 0 {
+				deadlineChecksAfterLstat--
+				if deadlineChecksAfterLstat == 0 {
+					clock = deadline
+				}
+			}
+			return clock
 		}
 		got := mForget.forgetEvidence("claude", "s", 3, deadline, true)
 		lstatSessionFile = origLstat
+		mForget.mono = m.mono
 		if !clock.Equal(deadline) || got != forgetMarker {
 			t.Fatalf("forgetEvidence ON did not fail before .ended replacement: %q", got)
 		}
