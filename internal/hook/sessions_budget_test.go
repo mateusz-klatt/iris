@@ -2993,3 +2993,854 @@ func TestD9RetainFallbackCapsAtReserve(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateAttentionDeadlineStopsBeforeEachStep(t *testing.T) {
+	newTracker := func(t *testing.T) (fileMemory, *time.Time, time.Time, *struct {
+		mkdirs, dirRestricts, tmpCreates, tmpRestricts, lockOpens, reads, opensPrepared, removes int
+	}) {
+		t.Helper()
+		m := newFileMemory(t)
+		start := time.Now().Add(time.Hour)
+		now := start
+		deadline := start.Add(20 * time.Millisecond)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		counts := &struct {
+			mkdirs, dirRestricts, tmpCreates, tmpRestricts, lockOpens, reads, opensPrepared, removes int
+		}{}
+		origMkdir, origCreate, origLockOpen, origRead, origOpenPrep, origRemove := mkdirSessionDir, createSessionTempFile, openSessionsLock, readSessionTextFile, openPreparedSessionFile, removeSessionFile
+		t.Cleanup(func() {
+			mkdirSessionDir = origMkdir
+			createSessionTempFile = origCreate
+			openSessionsLock = origLockOpen
+			readSessionTextFile = origRead
+			openPreparedSessionFile = origOpenPrep
+			removeSessionFile = origRemove
+		})
+		origRestrict := m.restrict
+		m.restrict = func(p string) error {
+			if p == m.dir {
+				counts.dirRestricts++
+			} else {
+				counts.tmpRestricts++
+			}
+			return origRestrict(p)
+		}
+		mkdirSessionDir = func(p string, perm os.FileMode) error {
+			if p == m.dir {
+				counts.mkdirs++
+			}
+			return origMkdir(p, perm)
+		}
+		createSessionTempFile = func(dir, pattern string) (*os.File, error) {
+			if dir == m.dir {
+				counts.tmpCreates++
+			}
+			return origCreate(dir, pattern)
+		}
+		lockPath := filepath.Join(m.dir, sessionsLock)
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			f, err := origLockOpen(path, flags, perm)
+			if path == lockPath && err == nil {
+				counts.lockOpens++
+			}
+			return f, err
+		}
+		readSessionTextFile = func(path string) ([]byte, error) {
+			if strings.HasSuffix(path, ".attention") {
+				counts.reads++
+			}
+			return origRead(path)
+		}
+		openPreparedSessionFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+			counts.opensPrepared++
+			return origOpenPrep(name, flag, perm)
+		}
+		removeSessionFile = func(path string) error {
+			if strings.HasPrefix(filepath.Base(path), ".tmp-") {
+				counts.removes++
+			}
+			return origRemove(path)
+		}
+		return m, &now, deadline, counts
+	}
+
+	t.Run("expired before directory skips all filesystem and lock work", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		*now = deadline
+		callbackRan := false
+		err := m.updateAttentionDeadline("claude", "att-exp-dir", deadline, func(*toldState) bool {
+			callbackRan = true
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.mkdirs != 0 || c.dirRestricts != 0 || c.tmpCreates != 0 || c.tmpRestricts != 0 || c.lockOpens != 0 || c.reads != 0 || callbackRan {
+			t.Fatalf("work ran past deadline: %+v callback=%t", *c, callbackRan)
+		}
+		// Runner.attentionNote skips failure logging and returns empty on deadline expiry.
+		env := failureEnv(t)
+		logCalled := false
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Getenv:     env,
+			Now:        m.mono,
+			logAfter: func(time.Duration) <-chan time.Time {
+				logCalled = true
+				return never(0)
+			},
+			openLog: func(string, int, os.FileMode) (logFile, error) {
+				logCalled = true
+				return nil, os.ErrPermission
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "att-exp-dir"}
+		if note := r.attentionNote(ctx, ev, pending(100, 1, 0), false, 0); note != "" || logCalled {
+			t.Fatalf("attentionNote past deadline = (%q, logCalled=%t), want empty and no log", note, logCalled)
+		}
+	})
+
+	t.Run("expired after MkdirAll skips directory ACL", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevMkdir := mkdirSessionDir
+		mkdirSessionDir = func(p string, perm os.FileMode) error {
+			err := prevMkdir(p, perm)
+			if p == m.dir {
+				*now = deadline
+			}
+			return err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-acl", deadline, func(*toldState) bool { return true })
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.mkdirs != 1 || c.dirRestricts != 0 || c.tmpCreates != 0 || c.lockOpens != 0 {
+			t.Fatalf("counts after MkdirAll expiry = %+v, want only mkdirs=1", *c)
+		}
+	})
+
+	t.Run("expired after directory ACL skips temp creation", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevRestrict := m.restrict
+		m.restrict = func(p string) error {
+			err := prevRestrict(p)
+			if p == m.dir {
+				*now = deadline
+			}
+			return err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-tmp", deadline, func(*toldState) bool { return true })
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.dirRestricts != 1 || c.tmpCreates != 0 || c.lockOpens != 0 {
+			t.Fatalf("counts after dir ACL expiry = %+v, want only dirRestricts=1", *c)
+		}
+	})
+
+	t.Run("expired after CreateTemp skips temp ACL and lock", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevCreate := createSessionTempFile
+		createSessionTempFile = func(dir, pattern string) (*os.File, error) {
+			f, err := prevCreate(dir, pattern)
+			if dir == m.dir && err == nil {
+				*now = deadline
+			}
+			return f, err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-tmpacl", deadline, func(*toldState) bool { return true })
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.tmpCreates != 1 || c.tmpRestricts != 0 || c.lockOpens != 0 {
+			t.Fatalf("counts after CreateTemp expiry = %+v, want tmpCreates=1 only", *c)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files: %v (%v)", temps, err)
+		}
+	})
+
+	t.Run("expired after temp ACL skips lock acquisition", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevRestrict := m.restrict
+		m.restrict = func(p string) error {
+			err := prevRestrict(p)
+			if p != m.dir {
+				*now = deadline
+			}
+			return err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-lock", deadline, func(*toldState) bool { return true })
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.tmpRestricts != 1 || c.lockOpens != 0 || c.removes != 0 {
+			t.Fatalf("counts after temp ACL expiry = %+v, want tmpRestricts=1, lockOpens=0, removes=0", *c)
+		}
+	})
+
+	t.Run("contended lock wait caps at caller deadline instead of 50 ms", func(t *testing.T) {
+		m, now, _, _ := newTracker(t)
+		deadline := now.Add(14 * time.Millisecond)
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := m.lock(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		var waited time.Duration
+		m.pause = func(d time.Duration) {
+			*now = now.Add(d)
+			waited += d
+		}
+		if err := m.updateAttentionDeadline("claude", "att-wait-cap", deadline, func(*toldState) bool { return true }); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("contended updateAttentionDeadline = %v, want ErrDeadlineExceeded", err)
+		}
+		if waited != 14*time.Millisecond {
+			t.Fatalf("waited = %v, want 14ms (capped at caller deadline)", waited)
+		}
+	})
+
+	t.Run("expired after lock grant skips readSessionText and callback", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		m.now = func() time.Time {
+			// touchSessionsLock calls m.clock()() after lock grant.
+			*now = deadline
+			return *now
+		}
+		callbackRan := false
+		err := m.updateAttentionDeadline("claude", "att-exp-grant", deadline, func(*toldState) bool {
+			callbackRan = true
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.reads != 0 || callbackRan {
+			t.Fatalf("ran after post-grant expiry: reads=%d callback=%t", c.reads, callbackRan)
+		}
+	})
+
+	t.Run("expired during readSessionText skips callback", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevRead := readSessionTextFile
+		readSessionTextFile = func(path string) ([]byte, error) {
+			raw, err := prevRead(path)
+			if strings.HasSuffix(path, ".attention") {
+				*now = deadline
+			}
+			return raw, err
+		}
+		callbackRan := false
+		err := m.updateAttentionDeadline("claude", "att-exp-read", deadline, func(*toldState) bool {
+			callbackRan = true
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if c.reads != 1 || callbackRan {
+			t.Fatalf("ran after read expiry: reads=%d callback=%t", c.reads, callbackRan)
+		}
+	})
+
+	t.Run("expired before refreshAttention keeps aged mtime untouched", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		start := *now
+		if err := m.updateAttention("claude", "att-exp-refresh", func(s *toldState) bool {
+			s.Latest, s.Told = Counts{1, 0}, Counts{1, 0}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		attPath := m.counts("claude", "att-exp-refresh")
+		old := start.Add(-48 * time.Hour)
+		if err := os.Chtimes(attPath, old, old); err != nil {
+			t.Fatal(err)
+		}
+		c.opensPrepared = 0
+		err := m.updateAttentionDeadline("claude", "att-exp-refresh", deadline, func(*toldState) bool {
+			*now = deadline
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		info, statErr := os.Stat(attPath)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if !info.ModTime().Equal(old) || c.opensPrepared != 0 {
+			t.Fatalf("refreshAttention or replace ran past deadline: mtime=%v want=%v opensPrepared=%d", info.ModTime(), old, c.opensPrepared)
+		}
+	})
+
+	t.Run("expired before replacePrepared open does not open temp or return note", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Now: func() time.Time {
+				// attentionNote calls r.now() inside the callback to decide the note.
+				*now = deadline
+				return *now
+			},
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "att-exp-prepopen"}
+		if note := r.attentionNote(ctx, ev, pending(100, 1, 0), false, 0); note != "" {
+			t.Fatalf("attentionNote returned %q despite expired replacePrepared", note)
+		}
+		if c.opensPrepared != 0 {
+			t.Fatalf("openPreparedSessionFile calls = %d, want 0", c.opensPrepared)
+		}
+		if _, err := os.Stat(m.counts("claude", "att-exp-prepopen")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attention file written past deadline: %v", err)
+		}
+	})
+
+	t.Run("expired after openPreparedSessionFile skips write and rename", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevOpen := openPreparedSessionFile
+		var openedTmp string
+		openPreparedSessionFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+			f, err := prevOpen(name, flag, perm)
+			if err == nil {
+				openedTmp = name
+				*now = deadline
+			}
+			return f, err
+		}
+		origClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = origClose })
+		wroteAfterOpen := false
+		closeSessionTempFile = func(f *os.File) error {
+			err := origClose(f)
+			if f.Name() == openedTmp {
+				wroteAfterOpen = true
+			}
+			return err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-prepwrite", deadline, func(s *toldState) bool {
+			s.Latest = Counts{1, 0}
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if wroteAfterOpen {
+			t.Fatal("writePreparedSessionFile wrote past deadline after OpenFile")
+		}
+		if _, statErr := os.Stat(m.counts("claude", "att-exp-prepwrite")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("attention file renamed past deadline: %v", statErr)
+		}
+		if c.removes != 0 {
+			t.Fatalf("deferred temp remove ran past deadline: removes=%d", c.removes)
+		}
+	})
+
+	t.Run("expired after writePreparedSessionFile skips rename", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		origClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = origClose })
+		closes := 0
+		closeSessionTempFile = func(f *os.File) error {
+			err := origClose(f)
+			closes++
+			// Close 1 is prepareSessionFileDeadline; close 2 is writePreparedSessionFileDeadline.
+			if closes == 2 {
+				*now = deadline
+			}
+			return err
+		}
+		err := m.updateAttentionDeadline("claude", "att-exp-rename", deadline, func(s *toldState) bool {
+			s.Latest = Counts{2, 0}
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("err = %v, want ErrDeadlineExceeded", err)
+		}
+		if _, statErr := os.Stat(m.counts("claude", "att-exp-rename")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("attention file renamed past deadline: %v", statErr)
+		}
+		if c.removes != 0 {
+			t.Fatalf("deferred temp remove ran past deadline: removes=%d", c.removes)
+		}
+	})
+
+	t.Run("expired before deferred remove skips removeSessionFile", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		err := m.updateAttentionDeadline("claude", "att-exp-remove", deadline, func(*toldState) bool {
+			*now = deadline
+			return false
+		})
+		if err != nil {
+			t.Fatalf("err = %v, want nil when callback declines write", err)
+		}
+		if c.tmpCreates != 1 || c.removes != 0 {
+			t.Fatalf("counts = %+v, want tmpCreates=1 and removes=0 past deadline", *c)
+		}
+	})
+
+	t.Run("unused temp file is removed before deadline", func(t *testing.T) {
+		m, _, deadline, c := newTracker(t)
+		if err := m.updateAttentionDeadline("claude", "att-clean-remove", deadline, func(*toldState) bool {
+			return false
+		}); err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if c.tmpCreates != 1 || c.removes != 1 {
+			t.Fatalf("counts = %+v, want tmpCreates=1 and removes=1 before deadline", *c)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files before deadline: %v (%v)", temps, err)
+		}
+	})
+
+	t.Run("mid-call cancellation aborts attentionNote and cursorFollow before write", func(t *testing.T) {
+		for _, kind := range []string{"attentionNote", "cursorFollow"} {
+			t.Run(kind, func(t *testing.T) {
+				m := newFileMemory(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				origRead := readSessionTextFile
+				t.Cleanup(func() { readSessionTextFile = origRead })
+				readSessionTextFile = func(path string) ([]byte, error) {
+					raw, err := origRead(path)
+					if strings.HasSuffix(path, ".attention") {
+						cancel()
+					}
+					return raw, err
+				}
+				r := Runner{ClientName: "cursor", Memory: m}
+				ev := Event{Client: ClientCursor, Kind: KindPrompt, SessionID: "mid-cancel-" + kind}
+				if kind == "attentionNote" {
+					if note := r.attentionNote(ctx, ev, pending(100, 1, 0), false, 0); note != "" {
+						t.Fatalf("attentionNote after mid-call cancel = %q, want empty", note)
+					}
+				} else {
+					if r.cursorFollow(ctx, ev, pending(100, 1, 0), 0) {
+						t.Fatal("cursorFollow after mid-call cancel = true, want false")
+					}
+				}
+				if _, err := os.Stat(m.counts("cursor", ev.SessionID)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("wrote attention file after mid-call cancel: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("cursorFollow skips expired deadline without logging", func(t *testing.T) {
+		m, now, deadline, _ := newTracker(t)
+		*now = deadline
+		logCalled := false
+		r := Runner{
+			ClientName: "cursor",
+			Memory:     m,
+			Getenv:     failureEnv(t),
+			Now:        m.mono,
+			logAfter: func(time.Duration) <-chan time.Time {
+				logCalled = true
+				return never(0)
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientCursor, Kind: KindStop, SessionID: "cursor-exp"}
+		if r.cursorFollow(ctx, ev, pending(100, 1, 0), 0) || logCalled {
+			t.Fatalf("cursorFollow past deadline logged=%t, want false and no log", logCalled)
+		}
+	})
+}
+
+func TestRecordFailureDeadlineBoundsAndSkipsPastDeadline(t *testing.T) {
+	t.Run("at work deadline still logs with full 50 ms D3 post-deadline budget", func(t *testing.T) {
+		env := failureEnv(t)
+		past := time.Now().Add(-time.Second)
+		ctx, cancel := context.WithDeadline(t.Context(), past)
+		defer cancel()
+		if ctx.Err() == nil {
+			t.Fatal("expected work deadline ctx to be expired")
+		}
+		var gotBudget time.Duration
+		r := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Getenv:     env,
+			Now:        func() time.Time { return past },
+			logAfter: func(d time.Duration) <-chan time.Time {
+				gotBudget = d
+				return never(0)
+			},
+		}.withHubProfile()
+		r.recordFailureDeadline(ctx, stageSessionFiles, failSessionsLock, nil)
+		if gotBudget != failureLogBudget {
+			t.Fatalf("budget at work deadline = %v, want %v", gotBudget, failureLogBudget)
+		}
+		fails, err := ReadRecentFailures(env("IRIS_TOKEN_FILE"), 10)
+		if err != nil || len(fails) != 1 || fails[0].Error != string(failSessionsLock) {
+			t.Fatalf("failure dropped at work deadline: fails=%+v err=%v", fails, err)
+		}
+	})
+
+	t.Run("partial overrun past work deadline caps failure log at deadline plus 50 ms", func(t *testing.T) {
+		env := failureEnv(t)
+		workDeadline := time.Now().Add(time.Hour)
+		now := workDeadline.Add(35 * time.Millisecond)
+		ctx, cancel := context.WithDeadline(t.Context(), workDeadline)
+		defer cancel()
+		var gotBudget time.Duration
+		blockOpen := make(chan struct{})
+		t.Cleanup(func() { close(blockOpen) })
+		r := Runner{
+			ClientName: "claude",
+			Getenv:     env,
+			Now:        func() time.Time { return now },
+			openLog: func(string, int, os.FileMode) (logFile, error) {
+				<-blockOpen
+				return nil, os.ErrPermission
+			},
+			logAfter: func(d time.Duration) <-chan time.Time {
+				gotBudget = d
+				ch := make(chan time.Time, 1)
+				ch <- now
+				return ch
+			},
+		}.withHubProfile()
+		r.recordFailureDeadline(ctx, stageSessionFiles, failSessionsLock, nil)
+		if gotBudget != 15*time.Millisecond {
+			t.Fatalf("budget 35ms past work deadline = %v, want 15ms", gotBudget)
+		}
+	})
+
+	t.Run("at or past work deadline plus 50 ms skips logging", func(t *testing.T) {
+		workDeadline := time.Now().Add(time.Hour)
+		ctx, cancel := context.WithDeadline(t.Context(), workDeadline)
+		defer cancel()
+		called := false
+		r := Runner{
+			ClientName: "claude",
+			Getenv:     failureEnv(t),
+			Now:        func() time.Time { return workDeadline.Add(failureLogBudget) },
+			logAfter: func(time.Duration) <-chan time.Time {
+				called = true
+				return never(0)
+			},
+			openLog: func(string, int, os.FileMode) (logFile, error) {
+				called = true
+				return nil, os.ErrPermission
+			},
+		}.withHubProfile()
+		r.recordFailureDeadline(ctx, stageSessionFiles, failSessionsLock, nil)
+		if called {
+			t.Fatal("recordFailureDeadline ran past work deadline + 50ms")
+		}
+	})
+
+	t.Run("attention failure before work deadline keeps 50 ms budget without exceeding deadline plus 50 ms", func(t *testing.T) {
+		env := failureEnv(t)
+		m := sessionsFor(env)
+		start := time.Now().Add(time.Hour)
+		now := start
+		m.now = func() time.Time { return now }
+		m.mono = func() time.Time { return now }
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := m.lock(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		m.pause = func(d time.Duration) { now = now.Add(d) }
+
+		// 65 ms left: updateAttention waits 50 ms and fails with failSessionsLock at deadline-15ms;
+		// the log budget is min(50ms, (deadline+50ms) - now) = 50ms.
+		deadline := start.Add(65 * time.Millisecond)
+		var gotBudget time.Duration
+		blockOpen := make(chan struct{})
+		t.Cleanup(func() { close(blockOpen) })
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Getenv:     env,
+			Now:        m.mono,
+			openLog: func(string, int, os.FileMode) (logFile, error) {
+				<-blockOpen
+				return nil, os.ErrPermission
+			},
+			logAfter: func(d time.Duration) <-chan time.Time {
+				gotBudget = d
+				ch := make(chan time.Time, 1)
+				ch <- now
+				return ch
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "att-log-cap"}
+		if note := r.attentionNote(ctx, ev, pending(100, 1, 0), false, 0); note != "" {
+			t.Fatalf("attentionNote = %q, want empty", note)
+		}
+		if gotBudget != failureLogBudget {
+			t.Fatalf("failure log budget = %v, want %v", gotBudget, failureLogBudget)
+		}
+	})
+}
+
+func TestToldRevisionDeadlineStopsBeforeLockReadAndLog(t *testing.T) {
+	t.Run("expired before lock skips lock, read, and failure log", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Now().Add(time.Hour)
+		deadline := start
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return deadline }
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		lockPath := filepath.Join(m.dir, sessionsLock)
+		origLockOpen, origRead := openSessionsLock, readSessionTextFile
+		t.Cleanup(func() {
+			openSessionsLock = origLockOpen
+			readSessionTextFile = origRead
+		})
+		lockOpens, reads := 0, 0
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			f, err := origLockOpen(path, flags, perm)
+			if path == lockPath && err == nil {
+				lockOpens++
+			}
+			return f, err
+		}
+		readSessionTextFile = func(path string) ([]byte, error) {
+			if strings.HasSuffix(path, ".attention") {
+				reads++
+			}
+			return origRead(path)
+		}
+		logCalled := false
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Getenv:     failureEnv(t),
+			Now:        m.mono,
+			logAfter: func(time.Duration) <-chan time.Time {
+				logCalled = true
+				return never(0)
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "told-exp"}
+		if rev := r.toldRevision(ctx, ev); rev != fromReplay {
+			t.Fatalf("toldRevision = %d, want fromReplay", rev)
+		}
+		if lockOpens != 0 || reads != 0 || logCalled {
+			t.Fatalf("ran past deadline: lockOpens=%d reads=%d logCalled=%t", lockOpens, reads, logCalled)
+		}
+	})
+
+	t.Run("contended lock wait caps at caller deadline and skips failure log", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Now().Add(time.Hour)
+		now := start
+		deadline := start.Add(14 * time.Millisecond)
+		m.now = func() time.Time { return now }
+		m.mono = func() time.Time { return now }
+		if err := m.directory(); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := m.lock(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		var waited time.Duration
+		m.pause = func(d time.Duration) {
+			now = now.Add(d)
+			waited += d
+		}
+		logCalled := false
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Getenv:     failureEnv(t),
+			Now:        m.mono,
+			logAfter: func(time.Duration) <-chan time.Time {
+				logCalled = true
+				return never(0)
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "told-wait-cap"}
+		if rev := r.toldRevision(ctx, ev); rev != fromReplay {
+			t.Fatalf("toldRevision = %d, want fromReplay", rev)
+		}
+		if waited != 14*time.Millisecond || logCalled {
+			t.Fatalf("waited=%v logCalled=%t, want 14ms and false", waited, logCalled)
+		}
+	})
+
+	t.Run("expired after lock grant skips readSessionText and failure log", func(t *testing.T) {
+		m := newFileMemory(t)
+		start := time.Now().Add(time.Hour)
+		now := start
+		deadline := start.Add(20 * time.Millisecond)
+		m.mono = func() time.Time { return now }
+		m.now = func() time.Time {
+			now = deadline
+			return now
+		}
+		origRead := readSessionTextFile
+		t.Cleanup(func() { readSessionTextFile = origRead })
+		reads := 0
+		readSessionTextFile = func(path string) ([]byte, error) {
+			if strings.HasSuffix(path, ".attention") {
+				reads++
+			}
+			return origRead(path)
+		}
+		logCalled := false
+		r := Runner{
+			ClientName: "claude",
+			Memory:     m,
+			Getenv:     failureEnv(t),
+			Now:        m.mono,
+			logAfter: func(time.Duration) <-chan time.Time {
+				logCalled = true
+				return never(0)
+			},
+		}.withHubProfile()
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPrompt, SessionID: "told-exp-grant"}
+		if rev := r.toldRevision(ctx, ev); rev != fromReplay {
+			t.Fatalf("toldRevision = %d, want fromReplay", rev)
+		}
+		if reads != 0 || logCalled {
+			t.Fatalf("ran past post-grant deadline: reads=%d logCalled=%t", reads, logCalled)
+		}
+	})
+}
+
+func TestExpiredContextKeepsSuccessionAndStopsOffInspectBeforeIO(t *testing.T) {
+	t.Run("expired context does not flip successionEnabled off", func(t *testing.T) {
+		getenv := successionProfile(t, failureEnv(t), true)
+		r := Runner{ClientName: "claude", Getenv: getenv}.withHubProfile()
+		pastCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		ev := Event{Client: ClientClaude, Kind: KindPostTool, SessionID: "exp-succ"}
+		attempt := r.newRegistrationAttempt(pastCtx, &runState{stage: "shell session"}, ev, "shell session")
+		if !attempt.successionEnabled {
+			t.Fatal("expired context flipped attempt.successionEnabled to false")
+		}
+		canceledCtx, cancel2 := context.WithCancel(t.Context())
+		cancel2()
+		attempt2 := r.newRegistrationAttempt(canceledCtx, &runState{stage: "shell session"}, ev, "shell session")
+		if !attempt2.successionEnabled {
+			t.Fatal("canceled context flipped attempt.successionEnabled to false")
+		}
+	})
+
+	for _, enabled := range []bool{true, false} {
+		label := "OFF"
+		if enabled {
+			label = "ON"
+		}
+		t.Run("preInspect and inspectEvidenceWithTouch "+label+" stop before lstat and lock at expired deadline", func(t *testing.T) {
+			getenv := successionProfile(t, failureEnv(t), enabled)
+			m := sessionsFor(getenv)
+			start := time.Now().Add(time.Hour)
+			deadline := start
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return deadline }
+			m.Remember("claude", "exp-inspect-"+label, 2)
+
+			origLstat, origLockOpen := lstatSessionFile, openSessionsLock
+			t.Cleanup(func() {
+				lstatSessionFile = origLstat
+				openSessionsLock = origLockOpen
+			})
+			lstats, lockOpens := 0, 0
+			lstatSessionFile = func(path string) (os.FileInfo, error) {
+				lstats++
+				return origLstat(path)
+			}
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				lockOpens++
+				return origLockOpen(path, flags, perm)
+			}
+
+			// Direct inspectEvidenceWithTouch must stop before lstat and lock on both ON and OFF.
+			if _, err := m.inspectEvidenceWithTouch("claude", "exp-inspect-"+label, deadline, enabled, false, true); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("inspectEvidenceWithTouch %s = %v, want ErrDeadlineExceeded", label, err)
+			}
+			if lstats != 0 || lockOpens != 0 {
+				t.Fatalf("inspectEvidenceWithTouch %s did I/O past deadline: lstats=%d lockOpens=%d", label, lstats, lockOpens)
+			}
+
+			// preInspect on PostTool shell (OFF pre-check path) and PreTool must also stop before lstat and lock.
+			r := Runner{ClientName: "claude", Memory: m, Getenv: getenv}.withHubProfile()
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			for _, kind := range []Kind{KindPostTool, KindPreTool} {
+				ev := Event{Client: ClientClaude, Kind: kind, SessionID: "exp-inspect-" + label}
+				attempt := r.newRegistrationAttempt(ctx, &runState{stage: "shell session"}, ev, "shell session")
+				if attempt.successionEnabled != enabled {
+					t.Fatalf("successionEnabled = %t, want %t", attempt.successionEnabled, enabled)
+				}
+				if _, _, err := attempt.preInspect(ctx, 0); !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("preInspect %s %v = %v, want ErrDeadlineExceeded", label, kind, err)
+				}
+				if lstats != 0 || lockOpens != 0 {
+					t.Fatalf("preInspect %s %v did I/O past deadline: lstats=%d lockOpens=%d", label, kind, lstats, lockOpens)
+				}
+			}
+		})
+
+		t.Run("inspectEvidenceWithTouch "+label+" stops before lock when dir lstat crosses deadline", func(t *testing.T) {
+			getenv := successionProfile(t, failureEnv(t), enabled)
+			m := sessionsFor(getenv)
+			start := time.Now().Add(time.Hour)
+			now := start
+			deadline := start.Add(10 * time.Millisecond)
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			if err := m.directory(); err != nil {
+				t.Fatal(err)
+			}
+
+			origLstat, origLockOpen := lstatSessionFile, openSessionsLock
+			t.Cleanup(func() {
+				lstatSessionFile = origLstat
+				openSessionsLock = origLockOpen
+			})
+			lockOpens := 0
+			lstatSessionFile = func(path string) (os.FileInfo, error) {
+				info, err := origLstat(path)
+				if path == m.dir {
+					now = deadline
+				}
+				return info, err
+			}
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				lockOpens++
+				return origLockOpen(path, flags, perm)
+			}
+
+			if _, err := m.inspectEvidenceWithTouch("claude", "exp-after-lstat-"+label, deadline, enabled, false, true); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("inspectEvidenceWithTouch %s after lstat expiry = %v, want ErrDeadlineExceeded", label, err)
+			}
+			if lockOpens != 0 {
+				t.Fatalf("inspectEvidenceWithTouch %s opened lock past deadline after dir lstat: %d", label, lockOpens)
+			}
+		})
+	}
+}

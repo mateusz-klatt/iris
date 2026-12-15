@@ -1067,11 +1067,18 @@ Changes from the reference schema:
    the D9 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms,
    caller deadline - reserve)` across acquisition, both reads, timestamp refresh and replacement
    (including Windows rename retries), skipping work when no time remains above the reserve.
-   Attention, told, wake, other `retainGeneration` callers and all succession-off paths keep the
-   50 ms acquisition-only budget per acquisition (Codex wake consumption can acquire twice on a
-   match; the background Antigravity wake scanner passes 1 s to `Sessions.Lock` on the shared
-   sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper directory
-   lock). On Windows, unchanged attention files that confirm a regular, single-link, non-reparse
+   Hook attention and told paths carry the caller's absolute deadline across directory and
+   temporary-file preparation, `.lock` acquisition (capped at `min(50 ms, remaining)`), reads,
+   timestamp refresh, replacement (write and Windows rename retries capped at `min(50 ms,
+   remaining)`) and deferred temporary-file removal, skipping the step once the deadline expires,
+   while hook failure logging keeps D3's up-to-50 ms window after the work deadline without
+   running past `deadline + 50 ms`; succession-off inspection also stops before filesystem or lock
+   work once the caller's deadline passes (and an expired context never switches succession off),
+   with its D9 `retainGeneration` fallback capped at `min(now + 50 ms, caller deadline)`. Wake,
+   other `retainGeneration` callers and callers without a deadline keep the 50 ms acquisition-only
+   budget per acquisition (Codex wake consumption can acquire twice on a match; the background
+   Antigravity wake scanner passes 1 s to `Sessions.Lock` on the shared sessions directory, and
+   Antigravity helper lifecycle writes use 1 s on the helper directory lock). On Windows, unchanged attention files that confirm a regular, single-link, non-reparse
    file owned by the current user with a protected owner-only DACL and the exact expected bytes
    through one handle opened without write or delete sharing are kept in place (refreshing their
    timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms median); measured
@@ -2378,11 +2385,13 @@ On `modernc.org/sqlite`, with real concurrency:
 - In ADR 039, bounded wait and grant-started hold budgets apply to claim-critical
   succession-evidence checks with no second try (and the D9 `retainGeneration` fallback bounds
   acquisition, reads, timestamp refresh and replacement at `min(now + 50 ms, caller deadline -
-  reserve)`), other succession-evidence holds keep one 50 ms deadline across wait and hold, and
-  other `.lock` writers and succession-off paths keep v0.1.15's 50 ms acquisition-only budget per
-  acquisition (the background Antigravity wake scanner passes 1 s to `Sessions.Lock` on the
-  shared sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper
-  directory lock).
+  reserve)`), other succession-evidence holds keep one 50 ms deadline across wait and hold, hook
+  attention/told paths and succession-off inspection also stop at the caller's deadline across
+  filesystem steps, lock waits, replacements and deferred temp removal (while hook failure logging
+  stays within D3's 50 ms post-deadline window), and wake or non-deadline `.lock` writers keep
+  v0.1.15's 50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner
+  passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle
+  writes use 1 s on the helper directory lock).
 - An orphaned heartbeat cannot preserve ownership. A second, unregistered session in one process
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.

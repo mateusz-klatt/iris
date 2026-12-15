@@ -159,13 +159,20 @@ equal to the earlier of the caller's deadline and 50 ms across acquisition, read
 and cleanup. After a missed succession-enabled inspection with retained proof, the D9
 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms, caller
 deadline - reserve)` across acquisition, both reads, timestamp refresh and replacement (including
-Windows rename retries), skipping work immediately when no time remains above the reserve. Other
-`.lock` writers (attention, told, wake and other `retainGeneration` callers) and every path with
-succession disabled keep v0.1.15's 50 ms acquisition-only budget per acquisition with no hold
-deadline and give way under contention (Codex wake consumption acquires once to check and a second
-time on a match; the background Antigravity wake scanner passes a 1 s acquisition budget to
-`Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle writes use 1 s
-on the helper directory lock). On Windows, an unchanged attention file is kept in place—refreshing
+Windows rename retries), skipping work immediately when no time remains above the reserve. Hook attention (`attentionNote`, `cursorFollow`) and told (`toldRevision`) paths carry the
+caller's absolute deadline across directory and temporary-file preparation, `.lock` acquisition
+(capped at `min(50 ms, remaining)`), reads, timestamp refresh, replacement (write and Windows
+rename retries capped at `min(50 ms, remaining)`) and deferred temporary-file removal, skipping
+the step once the deadline expires. Hook failure logging (`recordFailure`) keeps D3's post-deadline
+window: up to 50 ms after the work deadline, never dropped at the work deadline and never running
+past `deadline + 50 ms`. Succession-disabled inspection also checks the caller's deadline before
+filesystem or lock work (and an expired context never switches succession off), and its D9
+`retainGeneration` fallback caps work at `min(now + 50 ms, caller deadline)`. Wake, other
+`retainGeneration` callers and callers without a deadline keep v0.1.15's 50 ms acquisition-only
+budget per acquisition with no hold deadline and give way under contention (Codex wake consumption
+acquires once to check and a second time on a match; the background Antigravity wake scanner passes
+a 1 s acquisition budget to `Sessions.Lock` on the shared sessions directory, and Antigravity helper
+lifecycle writes use 1 s on the helper directory lock). On Windows, an unchanged attention file is kept in place—refreshing
 its modification time only every 24 hours—when one handle opened without write or delete sharing
 confirms a regular, single-link, non-reparse file owned by the current user with a protected
 owner-only DACL and the exact expected bytes; in any other case the file is replaced. The
@@ -194,8 +201,11 @@ only within the same deadline, with pauses capped by the time remaining. When th
 out, the client releases the lock and leaves unfinished optional work for a future
 operation. With very many parallel hooks on a full CPU, edits can still go through without
 a claim and hook latency approaches the D3 deadline (as measured above). The deadline bounds Iris
-retries and waits; it cannot interrupt a filesystem call that has already begun or guarantee
-acquisition under contention.
+retries and waits; it cannot interrupt a filesystem call that has already begun, guarantee
+acquisition under contention, or stop CPU starvation of a lock holder. On Windows under full CPU
+load, measured stretches lasted 213 to 807 ms with under 1 ms of CPU time, including one while
+holding `.lock`, so a preempted process can hold `.lock` or run past its deadline until the OS
+schedules it again.
 
 ### Exact record lifecycle
 
@@ -536,12 +546,20 @@ transient `unavailable` errors rather than `lost` or malformed proof.
    hold budgets cover claim-critical succession-evidence checks with no second try (and the D9
    `retainGeneration` fallback bounds acquisition, reads, timestamp refresh and replacement at
    `min(now + 50 ms, caller deadline - reserve)`); other succession-evidence holds keep one 50 ms
-   deadline across wait and hold, and other `.lock` writers keep v0.1.15's 50 ms acquisition-only
-   budget per acquisition (the background Antigravity wake scanner passes 1 s to `Sessions.Lock`
-   on the shared sessions directory, and Antigravity helper lifecycle writes use 1 s on the helper
-   directory lock). HTTP runs outside that lock.
+   deadline across wait and hold, hook attention/told paths and succession-disabled inspection also
+   stop at the caller's deadline across filesystem steps, lock waits, replacements and deferred
+   temp removal (while hook failure logging uses at most D3's 50 ms window after the work deadline
+   without dropping entries at the work deadline), and wake or non-deadline `.lock` writers keep
+   v0.1.15's 50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner
+   passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle
+   writes use 1 s on the helper directory lock). HTTP runs outside that lock.
 
 ## Limits
+
+CPU starvation of a lock holder is a limit no deadline check can stop: on Windows under full CPU
+load, measured stretches lasted 213 to 807 ms with under 1 ms of CPU time, including one while
+holding `.lock`. A preempted process cannot check its deadline or release `.lock` until the OS
+schedules it again.
 
 A dropped reply can be replayed while the predecessor's exact record remains usable and the
 hub can still return the live child. Local deletion, expiry, a held Windows handle or an

@@ -147,7 +147,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 		wantAttention := ev.Kind == KindPostTool && carriesToolContext(ev.Client)
 		var rev int64
 		if wantAttention {
-			rev = r.toldRevision(ev)
+			rev = r.toldRevision(ctx, ev)
 		}
 		out, fromGit, err := r.shell(ctx, hub, ev, repo, state, run)
 		if fromGit {

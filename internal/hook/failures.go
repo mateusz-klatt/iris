@@ -425,6 +425,10 @@ func (r Runner) recordFailure(stage string, err error, shape *PayloadShape) {
 	r.record(stage, failureText(err), shape)
 }
 
+func (r Runner) recordFailureDeadline(ctx context.Context, stage string, err error, shape *PayloadShape) {
+	r.recordEntriesDeadline(ctx, Failure{Stage: stage, Error: failureText(err), Shape: shape})
+}
+
 // logTokenPath resolves the token file whose directory holds hook-failures.log without
 // blocking indefinitely on a stalled client.json. IRIS_TOKEN_FILE wins over client.json,
 // so client.json is not read when it is set. Otherwise client.json may relocate token_file,
@@ -446,6 +450,19 @@ func (r Runner) record(stage, text string, shape *PayloadShape) {
 
 // recordEntries shares the log budget when a single run has both a failure and an observation.
 func (r Runner) recordEntries(entries ...Failure) {
+	r.recordEntriesDeadline(context.Background(), entries...)
+}
+
+func (r Runner) recordEntriesDeadline(ctx context.Context, entries ...Failure) {
+	budget := failureLogBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		// D3 allows up to failureLogBudget after the work deadline, and no more.
+		rem := deadline.Add(failureLogBudget).Sub(r.now())
+		if rem <= 0 {
+			return
+		}
+		budget = min(budget, rem)
+	}
 	// Logging is best effort. A slow disk, permissions failure or competing writer
 	// must not delay the allow response beyond this small, fixed budget.
 	done := make(chan struct{})
@@ -479,7 +496,7 @@ func (r Runner) recordEntries(entries ...Failure) {
 	}
 	select {
 	case <-done:
-	case <-after(failureLogBudget):
+	case <-after(budget):
 	}
 }
 

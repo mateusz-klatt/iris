@@ -1684,10 +1684,10 @@ func TestOFFImmunityAndIndependentInspectAndForgetAndPrune(t *testing.T) {
 				t.Fatalf("InspectEvidence created sessions dir on absent session: %v", statErr)
 			}
 		}
-		// Already-expired caller deadline fails under ON fullHold even on absent dir, while OFF acquireOnly stays unaffected.
+		// Already-expired caller deadline stops before directory or lock I/O on both OFF and ON.
 		past := time.Now().Add(-time.Second)
-		if snapOffPast, err := s.InspectEvidence("claude", "s", past, false, false); err != nil || snapOffPast.RecordState != sessionproof.FileSkipped {
-			t.Fatalf("InspectEvidence OFF past deadline = (%+v, %v), want FileSkipped/nil", snapOffPast, err)
+		if _, err := s.InspectEvidence("claude", "s", past, false, false); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("InspectEvidence OFF expired = %v, want ErrDeadlineExceeded", err)
 		}
 		if _, err := s.InspectEvidence("claude", "s", past, true, false); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("InspectEvidence ON expired = %v, want ErrDeadlineExceeded", err)

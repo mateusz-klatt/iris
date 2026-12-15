@@ -61,12 +61,12 @@ func lockDeadlineFromCtx(ctx context.Context) time.Time {
 func endedMarkerPath(prefix string) string { return prefix + ".ended" }
 
 // successionEnabled is the run's session_succession from the profile snapshot, and off without
-// a profile or once the run's context has ended.
-func (r Runner) successionEnabled(ctx context.Context) bool {
-	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
+// a profile. An expired context never switches the mode to succession off.
+func (r Runner) successionEnabled() bool {
+	return r.profile != nil && r.profile.load().SnapshotSuccession()
 }
 
-func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {
+func (r Runner) newRegistrationAttempt(_ context.Context, state *runState, ev Event, stage string) *registrationAttempt {
 	m := r.memory()
 	a := &registrationAttempt{
 		state:             state,
@@ -75,7 +75,7 @@ func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev 
 		client:            string(ev.Client),
 		session:           ev.SessionID,
 		stage:             stage,
-		successionEnabled: r.successionEnabled(ctx),
+		successionEnabled: r.successionEnabled(),
 	}
 	if files, ok := m.(fileMemory); ok {
 		a.files = files
@@ -139,6 +139,13 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 	cleanExpired := !a.cleanedExpired
 	a.cleanedExpired = true
 
+	callerDeadline := lockDeadlineFromCtx(ctx)
+	if ctx.Err() != nil || deadlineExpired(a.files.monoClock(), callerDeadline) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(os.ErrDeadlineExceeded, 0, time.Time{})
+		return 0, a.endedFloor, os.ErrDeadlineExceeded
+	}
+
 	// Per §1 exception 3a, a fresh SessionStart or PreToolUse still inspects <hash> and .ended
 	// under one sessions lock when session_succession is OFF using acquireOnly (v0.1.15 acquisition
 	// budget). Other OFF events without local files keep skipping the lock when both are absent.
@@ -150,10 +157,12 @@ func (a *registrationAttempt) preInspect(ctx context.Context, retained int) (gen
 		}
 	}
 
-	callerDeadline := lockDeadlineFromCtx(ctx)
 	var retainLimit time.Time
-	if a.successionEnabled && retained > 0 && !callerDeadline.IsZero() {
-		retainLimit = callerDeadline.Add(-evidenceHubReserve(a.files.monoClock()(), callerDeadline))
+	if retained > 0 && !callerDeadline.IsZero() {
+		retainLimit = callerDeadline
+		if a.successionEnabled {
+			retainLimit = callerDeadline.Add(-evidenceHubReserve(a.files.monoClock()(), callerDeadline))
+		}
 	}
 	a.state.enterMandatory(a.stage)
 	snap, inspectErr := a.files.inspectEvidenceWithTouch(a.client, a.session, callerDeadline, a.successionEnabled, cleanExpired, true)

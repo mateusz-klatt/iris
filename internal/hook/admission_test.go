@@ -647,21 +647,22 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			t.Fatal(err)
 		}
 		releaseLock := sync.OnceFunc(release)
-		// Release the file lock only after the goroutine has finished its later
-		// acquisition. A new fullHold is now+hookLockBudget on the jumped clock, so it
-		// still retries while this lock is held; releasing early would let it through.
+		// Release the file lock only after the goroutine has finished toldRevision's
+		// contention log and stopped before any second lock wait on the canceled ctx.
 		t.Cleanup(releaseLock)
 
 		// The first pause is toldRevision's acquireOnly, which is not inside the mandatory
 		// section. Hold that pause, then fire the 25ms deadline. The deadline is one
 		// lockRetry into the 50ms budget, so directory protection and a slow Sleep cannot
-		// decide which one wins.
+		// decide which one wins. Once unblocked after cancellation, preInspect must stop
+		// immediately instead of starting a second 50ms lock wait.
 		start := time.Now()
 		var ticks atomic.Int64
 		ticks.Store(start.UnixNano())
 		var pauses atomic.Int64
 		var firstPause atomic.Int64
 		var overflow atomic.Bool
+		var loggedCalls atomic.Int64
 		entered := make(chan struct{})
 		releasePause := make(chan struct{})
 		drained := make(chan struct{})
@@ -687,14 +688,8 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				ticks.Store(start.Add(time.Hour).UnixNano())
 				return
 			}
-			if n > int64(hookLockBudget/lockRetry)+1 {
-				overflow.Store(true)
-				panic("lock retry continued past the acquisition budget")
-			}
-			ticks.Add(int64(d))
-			if n == int64(hookLockBudget/lockRetry)+1 {
-				markDrained()
-			}
+			overflow.Store(true)
+			panic("lock retry continued past canceled context")
 		}
 		var deadline atomic.Int64
 		h := &m2cHub{}
@@ -704,6 +699,11 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			Hub:   h, Memory: m, Getenv: successionProfile(t, getenv, true),
 			Deadline: 25 * time.Millisecond,
 			logAfter: never,
+			logged: func() {
+				if loggedCalls.Add(1) == 2 {
+					markDrained()
+				}
+			},
 			after: func(d time.Duration) <-chan time.Time {
 				deadline.Store(int64(d))
 				fired := make(chan time.Time, 1)
@@ -730,6 +730,9 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 		}
 		unblock()
 		<-drained
+		if overflow.Load() || pauses.Load() != 1 {
+			t.Fatalf("canceled context started another lock retry: pauses=%d overflow=%t", pauses.Load(), overflow.Load())
+		}
 		releaseLock()
 	})
 

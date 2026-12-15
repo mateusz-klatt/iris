@@ -524,3 +524,83 @@ func TestRetainGenerationDeadlineBoundsWindowsRenameRetry(t *testing.T) {
 		t.Fatalf("leftover temp files after bounded rename failure: %v (%v)", temps, err)
 	}
 }
+
+func TestUpdateAttentionDeadlineBoundsWindowsRenameRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		remaining      time.Duration
+		perAttemptStep time.Duration
+		wantAttempts   int
+		wantWait       time.Duration
+		wantRemoveCall int
+	}{
+		{
+			name:           "tight caller deadline caps rename retry and skips deferred temp remove",
+			remaining:      4 * time.Millisecond,
+			wantAttempts:   4,
+			wantWait:       4 * time.Millisecond,
+			wantRemoveCall: 0,
+		},
+		{
+			name:           "long caller deadline keeps 50 ms rename cap and removes unused temp before deadline",
+			remaining:      time.Second,
+			perAttemptStep: 10 * time.Millisecond,
+			wantAttempts:   5,
+			wantWait:       4 * time.Millisecond,
+			wantRemoveCall: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newFileMemory(t)
+			start := time.Unix(1_750_000_000, 0)
+			now := start
+			deadline := start.Add(tc.remaining + 20*time.Millisecond)
+			m.now = func() time.Time { return start }
+			m.mono = func() time.Time { return now }
+			if err := m.directory(); err != nil {
+				t.Fatal(err)
+			}
+
+			var renameWaited time.Duration
+			m.pause = func(d time.Duration) {
+				now = now.Add(d)
+				renameWaited += d
+			}
+
+			origSetInfo, origRemove := winSetFileInformationHandle, removeSessionFile
+			t.Cleanup(func() {
+				winSetFileInformationHandle = origSetInfo
+				removeSessionFile = origRemove
+			})
+			attempts := 0
+			winSetFileInformationHandle = func(windows.Handle, uint32, *byte, uint32) error {
+				attempts++
+				now = now.Add(tc.perAttemptStep)
+				return windows.ERROR_SHARING_VIOLATION
+			}
+			removes := 0
+			removeSessionFile = func(path string) error {
+				removes++
+				return origRemove(path)
+			}
+
+			err := m.updateAttentionDeadline("claude", "win-att-rename", deadline, func(s *toldState) bool {
+				now = deadline.Add(-tc.remaining)
+				s.Latest = Counts{1, 0}
+				return true
+			})
+			if err == nil {
+				t.Fatal("updateAttentionDeadline unexpectedly succeeded under sharing violation")
+			}
+			if attempts != tc.wantAttempts || renameWaited != tc.wantWait {
+				t.Fatalf("Windows rename retries = (%d attempts, %v wait), want (%d, %v)", attempts, renameWaited, tc.wantAttempts, tc.wantWait)
+			}
+			if removes != tc.wantRemoveCall {
+				t.Fatalf("deferred temp removes = %d, want %d", removes, tc.wantRemoveCall)
+			}
+			if _, statErr := os.Stat(m.counts("claude", "win-att-rename")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("attention file created despite failed rename: %v", statErr)
+			}
+		})
+	}
+}

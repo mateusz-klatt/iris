@@ -95,8 +95,13 @@ func (m fileMemory) read(path string) string {
 	return strings.TrimSpace(first)
 }
 
+var (
+	readSessionTextFile = os.ReadFile
+	mkdirSessionDir     = os.MkdirAll
+)
+
 func readSessionText(path string) string {
-	raw, err := os.ReadFile(path)
+	raw, err := readSessionTextFile(path)
 	if err != nil {
 		return ""
 	}
@@ -587,7 +592,7 @@ func (m fileMemory) lockAcquireWithGrant(mode lockHoldMode) (func(), time.Time, 
 	// Windows applies the directory's inheritable protection to each. The lock file holds nothing,
 	// so the lock protects the directory only where it has to make it.
 	if _, err := os.Stat(m.dir); err != nil {
-		if err := m.directory(); err != nil {
+		if err := m.directoryDeadline(now, mode.holdDeadline); err != nil {
 			return nil, time.Time{}, err
 		}
 	}
@@ -741,12 +746,12 @@ func (t toldState) line() string {
 // attentionMemory keeps, per session, what the session was told of its attention (gap review A4,
 // ADR 017), changed only under the sessions directory's lock.
 type attentionMemory interface {
-	// toldRevision reads the told state's revision under the lock. When the lock is not taken in
-	// budget it gives fromReplay, which no told state has, with the error.
-	toldRevision(client, session string) (int64, error)
-	// updateAttention lets f change the session's told state under the lock, and writes it when f
-	// returns true. It writes nothing when the lock is not taken in budget.
-	updateAttention(client, session string, f func(*toldState) bool) error
+	// toldRevisionDeadline reads the told state's revision under the lock within callerDeadline.
+	// When the lock is not taken in budget it gives fromReplay, which no told state has, with the error.
+	toldRevisionDeadline(client, session string, callerDeadline time.Time) (int64, error)
+	// updateAttentionDeadline lets f change the session's told state under the lock, and writes it
+	// when f returns true, stopping at callerDeadline. It writes nothing when the lock is not taken.
+	updateAttentionDeadline(client, session string, callerDeadline time.Time, f func(*toldState) bool) error
 	// forgetAttention removes the session's told state under the lock.
 	forgetAttention(client, session string) error
 }
@@ -759,11 +764,32 @@ func (m fileMemory) counts(client, session string) string {
 
 // toldRevision uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no post-lock hold deadline).
 func (m fileMemory) toldRevision(client, session string) (int64, error) {
+	return m.toldRevisionDeadline(client, session, time.Time{})
+}
+
+func (m fileMemory) toldRevisionDeadline(client, session string, callerDeadline time.Time) (int64, error) {
+	mono := m.monoClock()
+	mode := acquireOnly(hookLockBudget)
+	if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
 	rev := fromReplay
-	err := m.underLock(func() {
+	err := m.underLockMode(mode, func() {
+		if deadlineExpired(mono, callerDeadline) {
+			return
+		}
 		rev = parseTold(m.read(m.counts(client, session))).Rev
 	})
-	return rev, err
+	if err != nil {
+		if !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return fromReplay, os.ErrDeadlineExceeded
+		}
+		return fromReplay, err
+	}
+	if rev == fromReplay {
+		return fromReplay, os.ErrDeadlineExceeded
+	}
+	return rev, nil
 }
 
 func (m fileMemory) underLock(f func()) error {
@@ -782,39 +808,65 @@ func (m fileMemory) underLockMode(mode lockHoldMode, f func()) error {
 
 // updateAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
 func (m fileMemory) updateAttention(client, session string, f func(*toldState) bool) error {
+	return m.updateAttentionDeadline(client, session, time.Time{}, f)
+}
+
+func (m fileMemory) updateAttentionDeadline(client, session string, callerDeadline time.Time, f func(*toldState) bool) error {
+	mono := m.monoClock()
 	// The directory is protected before the lock: on Windows that costs time in proportion to the
 	// files in it, and the lock is held only for a few small reads and writes.
-	if err := m.directory(); err != nil {
+	if err := m.directoryDeadline(mono, callerDeadline); err != nil {
 		return err
 	}
 	// Creating and protecting the temporary file does not depend on the told state.
 	// Leave the read, decision and publication in one hold.
-	tmp, prepErr := prepareSessionFile(m.dir, "", m.restrict)
+	tmp, prepErr := prepareSessionFileDeadline(m.dir, "", m.restrict, mono, callerDeadline)
+	if errors.Is(prepErr, os.ErrDeadlineExceeded) {
+		return prepErr
+	}
 	defer func() {
-		if tmp != "" {
-			_ = os.Remove(tmp)
+		if tmp != "" && !deadlineExpired(mono, callerDeadline) {
+			_ = removeSessionFile(tmp)
 		}
 	}()
-	unlock, err := m.lockAcquire(acquireOnly(hookLockBudget))
+	mode := acquireOnly(hookLockBudget)
+	if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	}
+	unlock, err := m.lockAcquire(mode)
 	if err != nil {
+		if !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return os.ErrDeadlineExceeded
+		}
 		return err
 	}
 	defer unlock()
+	if deadlineExpired(mono, callerDeadline) {
+		return os.ErrDeadlineExceeded
+	}
 	path := m.counts(client, session)
 	raw := readSessionText(path)
+	if deadlineExpired(mono, callerDeadline) {
+		return os.ErrDeadlineExceeded
+	}
 	first, _, _ := strings.Cut(raw, "\n")
 	t := parseTold(first)
 	if !f(&t) {
 		return nil
 	}
 	line := t.line()
-	if raw == line+"\n" && m.refreshAttention(path, line+"\n") {
-		return nil
+	if raw == line+"\n" {
+		if deadlineExpired(mono, callerDeadline) {
+			return os.ErrDeadlineExceeded
+		}
+		if m.refreshAttention(path, line+"\n") {
+			return nil
+		}
 	}
 	if prepErr != nil {
 		return prepErr
 	}
-	return m.replacePrepared(&tmp, path, line)
+	return m.replacePreparedDeadline(&tmp, path, line, callerDeadline)
 }
 
 // forgetAttention uses acquireOnly(hookLockBudget) (v0.1.15 semantics, no hold deadline).
@@ -968,8 +1020,18 @@ func (d wakeDoc) forget(cutoff time.Time) {
 
 // directory makes the sessions directory and protects it.
 func (m fileMemory) directory() error {
-	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+	return m.directoryDeadline(nil, time.Time{})
+}
+
+func (m fileMemory) directoryDeadline(mono func() time.Time, deadline time.Time) error {
+	if deadlineExpired(mono, deadline) {
+		return os.ErrDeadlineExceeded
+	}
+	if err := mkdirSessionDir(m.dir, 0o700); err != nil {
 		return err
+	}
+	if deadlineExpired(mono, deadline) {
+		return os.ErrDeadlineExceeded
 	}
 	return m.restrict(m.dir)
 }
@@ -986,10 +1048,17 @@ func (m fileMemory) write(path, body string) error {
 // replacePrepared writes body into a temporary file already prepared outside the lock and
 // publishes it onto path. On success it clears *tmp so the caller's deferred removal skips it.
 func (m fileMemory) replacePrepared(tmp *string, path, body string) error {
-	if err := writePreparedSessionFile(*tmp, body); err != nil {
+	return m.replacePreparedDeadline(tmp, path, body, time.Time{})
+}
+
+func (m fileMemory) replacePreparedDeadline(tmp *string, path, body string, deadline time.Time) error {
+	mono := m.monoClock()
+	if err := writePreparedSessionFileDeadline(*tmp, body, mono, deadline); err != nil {
 		return err
 	}
-	if err := replaceSessionFileDeadline(*tmp, path, time.Time{}, true, m.monoClock(), m.pause); err != nil {
+	// Keep the 50 ms rename retry budget, capped by the caller's deadline; never pass a zero deadline.
+	renameDeadline := m.lockBudgetDeadline(deadline)
+	if err := replaceSessionFileDeadline(*tmp, path, renameDeadline, true, mono, m.pause); err != nil {
 		return err
 	}
 	*tmp = ""
