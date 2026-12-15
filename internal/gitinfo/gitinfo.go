@@ -35,7 +35,13 @@ type Repo struct {
 // file is followed. RootCommit is set only when a short loose-object walk
 // reaches a parentless commit.
 func Find(start string) (Repo, error) {
-	dir, err := filepath.Abs(start)
+	dir := start
+	var err error
+	// On Windows filepath.Abs calls GetFullPathName, which can normalize the
+	// trailing space or dot that a verbatim path was chosen to preserve.
+	if !filepath.IsAbs(start) || !strings.HasPrefix(start, `\\?\`) {
+		dir, err = filepath.Abs(start)
+	}
 	if start == "" || err != nil {
 		return Repo{}, ErrNotRepo
 	}
@@ -46,12 +52,13 @@ func Find(start string) (Repo, error) {
 		// not stat, is not the absence of one: reading it as a file fails as unreadable.
 		present := statErr == nil || !errors.Is(statErr, fs.ErrNotExist)
 		if !present {
-			_, err = os.Lstat(gitPath)
+			_, err := os.Lstat(gitPath)
 			present = err == nil
 		}
 		if present {
 			gitDir := gitPath
 			if statErr != nil || !info.IsDir() {
+				var err error
 				gitDir, err = readGitdirFile(gitPath)
 				if err != nil {
 					return Repo{}, err

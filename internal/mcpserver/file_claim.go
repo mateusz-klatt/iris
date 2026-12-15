@@ -1,15 +1,27 @@
 package mcpserver
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
+
+func validateExplicitClaimPath(raw, kind string, wide bool) error {
+	if _, err := claimpath.CleanExplicit(raw, kind, wide); err != nil {
+		return &hubclient.Error{
+			Code:    "bad_request",
+			Message: fmt.Sprintf("claim path %q: %s", raw, err),
+		}
+	}
+	return nil
+}
 
 func outsideGitError() error {
 	return &hubclient.Error{
@@ -52,7 +64,13 @@ func placeCheckout(b binding.Bound, raw string, places map[string]gitinfo.Repo) 
 		return gitinfo.Repo{}, "", false, nil
 	}
 	// Place stops at the session's worktree, so a checkout it finds lies inside it.
-	prefix, _ := gitinfo.Relative(own.Worktree, filepath.Join(place.Worktree, ".git"))
+	prefix, err := gitinfo.Relative(own.Worktree, filepath.Join(place.Worktree, ".git"))
+	if err != nil {
+		return gitinfo.Repo{}, "", false, &hubclient.Error{
+			Code:    "bad_request",
+			Message: fmt.Sprintf("claim path %q cannot be placed in its checkout: %s", raw, err),
+		}
+	}
 	return place, strings.TrimSuffix(prefix, "/.git"), true, nil
 }
 

@@ -389,6 +389,9 @@ func editRunner(t *testing.T, c Client, url string) Runner {
 
 func editPayload(c Client, root string) string {
 	file := filepath.Join(root, "src", "a.go")
+	if strings.HasPrefix(root, "/") && !strings.HasPrefix(root, "//") {
+		file = strings.TrimRight(root, "/") + "/src/a.go"
+	}
 	switch c {
 	case ClientCopilot:
 		return fmt.Sprintf(`{"sessionId":"s1","cwd":%q,"toolName":"apply_patch","toolArgs":%q}`, root, "*** Begin Patch\n*** Add File: src/a.go\n+x\n*** End Patch\n")

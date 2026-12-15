@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // AgyStop is the part of an Antigravity Stop payload that decides whether to ask for a
@@ -46,7 +48,7 @@ func (antigravityAdapter) Decode(eventName string, payload []byte) (Event, error
 	// The hook process runs in .agents/. The repository is workspacePaths; ignore blank or
 	// relative entries so repo discovery never resolves them against the hook process directory.
 	for _, ws := range p.WorkspacePaths {
-		if strings.TrimSpace(ws) == "" || !isAbsPath(ws) {
+		if strings.TrimSpace(ws) == "" || !gitinfo.IsAbs(ws) {
 			continue
 		}
 		ev.Workspaces = append(ev.Workspaces, ws)

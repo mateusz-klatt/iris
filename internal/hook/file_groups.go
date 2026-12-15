@@ -2,8 +2,8 @@ package hook
 
 import (
 	"context"
-	"path/filepath"
 
+	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
@@ -18,8 +18,8 @@ type fileTouchHub interface {
 // or above the file that has a .git entry, so a submodule's file is its own repository's, wherever
 // the session was started (ADR 033). repo is the event's checkout, which is not read again. A path
 // that cannot be placed belongs to repo, as it did before, when it lies inside it; otherwise it is
-// left out, as a path outside git takes no claim (D3, rule 5).
-func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) []hubclient.ClaimGroup {
+// returned in skipped with its observation text.
+func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup, map[string]string) {
 	raw := append([]string{}, ev.Paths...)
 	for _, p := range []string{ev.RenameFrom, ev.RenameTo} {
 		if p != "" {
@@ -29,19 +29,22 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) []hubclient.ClaimGroup {
 	var groups []hubclient.ClaimGroup
 	index := map[string]int{}
 	seen := map[string]bool{}
+	skipped := map[string]string{}
 	places := map[string]gitinfo.Repo{}
 	for _, p := range raw {
-		abs := p
-		if !isAbsPath(abs) {
-			base := ev.CWD
-			if base == "" {
-				base = repo.Worktree
-			}
-			abs = joinPath(base, abs)
+		rp, err := gitinfo.ResolvePath(repo.Worktree, ev.CWD, p)
+		if err != nil {
+			skipped[p] = skipReasonFor(err)
+			continue
 		}
-		place := r.placeOf(filepath.Dir(abs), repo, places)
-		rel, err := gitinfo.Relative(place.Worktree, abs)
-		if err != nil || rel == "" {
+		place := r.placeOf(rp.Dir(), repo, places)
+		rel, err := rp.RelativeTo(place.Worktree)
+		if err != nil {
+			skipped[p] = skipReasonFor(err)
+			continue
+		}
+		if _, err := claimpath.CleanTouch(rel); err != nil {
+			skipped[p] = UnusableEditPath
 			continue
 		}
 		i, found := index[place.GitDir]
@@ -56,7 +59,7 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) []hubclient.ClaimGroup {
 		seen[place.GitDir+"\x00"+rel] = true
 		groups[i].Paths = append(groups[i].Paths, rel)
 	}
-	return groups
+	return groups, skipped
 }
 
 // placeOf is the checkout that holds dir, as gitinfo.Place finds it, read with the runner's finder.

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/claimpath"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -482,13 +483,18 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		if len(ev.Paths) == 0 {
 			return state.fail(failNoPaths, allow)
 		}
-		paths, from, to := r.claimPaths(repo, ev)
+		paths, from, to, ownSkipped := r.claimPaths(repo, ev)
 		// Other checkouts are looked for before registering only when the event's own holds none
 		// of the paths: then they alone decide whether the edit needs the hub at all.
 		var groups []hubclient.ClaimGroup
+		var groupSkipped map[string]string
+		var groupsResolved bool
 		if len(paths) == 0 {
-			if groups = r.fileGroups(repo, ev); len(groups) == 0 {
-				return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
+			groups, groupSkipped = r.fileGroups(repo, ev)
+			groupsResolved = true
+			if len(groups) == 0 {
+				observeSkippedPaths(state, groupSkipped)
+				return r.allowWithoutClaimPaths(state, ev, allow, groupSkipped)
 			}
 		}
 		// Touch needs an execution id. The hook only has the client session id,
@@ -520,11 +526,16 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		}
 		files, useFileClaims := r.Hub.(fileTouchHub)
 		useFileClaims = useFileClaims && hubclient.FileClaimsCapable(sess.Capabilities)
-		if useFileClaims && groups == nil {
+		if useFileClaims && !groupsResolved {
 			// Each file is claimed in the repository of the checkout it lies in (ADR 033).
 			// Intervening fileGroups work runs before the final admission check & publication.
-			groups = r.fileGroups(repo, ev)
+			groups, groupSkipped = r.fileGroups(repo, ev)
 		}
+		skipped := ownSkipped
+		if useFileClaims {
+			skipped = groupSkipped
+		}
+		observeSkippedPaths(state, skipped)
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			if admitErr == errEndedGeneration {
 				return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: endedSessionRefused}))
@@ -532,13 +543,14 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			return state.fail(admitErr, r.failOpen(state, ev, admitErr, allow))
 		}
 		r.learnScope(sess.Capabilities)
+		if (useFileClaims && len(groups) == 0) || (!useFileClaims && len(paths) == 0) {
+			state.at("paths")
+			return r.allowWithoutClaimPaths(state, ev, allow, skipped)
+		}
 		state.at("touch")
 		var touch hubclient.TouchResponse
 		if useFileClaims {
 			touch, err = files.TouchFiles(ctx, hubclient.TouchFilesRequest{ExecutionID: sess.ExecutionID, Generation: sess.Generation, ToolCallID: ev.ToolCallID, Groups: groups})
-		} else if len(paths) == 0 {
-			// An older hub takes paths of the event's checkout only, and none of these is.
-			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
 		} else {
 			touch, err = r.Hub.Touch(ctx, hubclient.TouchRequest{
 				ExecutionID: sess.ExecutionID,
@@ -1035,61 +1047,78 @@ func singleSession(c Client) bool {
 	}
 }
 
-func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string) {
-	paths = repoPaths(repo.Worktree, ev.CWD, ev.Paths)
-	if ev.RenameFrom != "" {
-		if rel, err := relOne(repo.Worktree, ev.CWD, ev.RenameFrom); err == nil {
-			from = rel
+const (
+	// UnusableEditPath is the observation recorded when an edit hook refuses an
+	// ambiguous or malformed path instead of guessing which file it writes.
+	UnusableEditPath = "unusable edit path"
+	// EscapedEditPath is the observation recorded when an edit hook cannot claim
+	// a path because it escapes the checkout(s) Iris tracks.
+	EscapedEditPath = "edit path outside worktree"
+)
+
+func skipReasonFor(err error) string {
+	if errors.Is(err, gitinfo.ErrEscape) {
+		return EscapedEditPath
+	}
+	return UnusableEditPath
+}
+
+func observeSkippedPaths(state *runState, skipped map[string]string) {
+	// Raw paths only deduplicate refusals within one edit. The log gets the fixed reasons.
+	for _, s := range skipped {
+		state.observe(s)
+	}
+}
+
+func (r Runner) allowWithoutClaimPaths(state *runState, ev Event, allow Output, skipped map[string]string) Output {
+	for _, reason := range skipped {
+		if reason == UnusableEditPath {
+			return state.fail(failNoPaths, allow)
 		}
 	}
+	return r.finish(state, ev, allow)
+}
+
+func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string, skipped map[string]string) {
+	paths, skipped = repoPaths(repo.Worktree, ev.CWD, ev.Paths)
+	if ev.RenameFrom != "" {
+		from = resolveOne(repo.Worktree, ev.CWD, ev.RenameFrom, skipped)
+	}
 	if ev.RenameTo != "" {
-		if rel, err := relOne(repo.Worktree, ev.CWD, ev.RenameTo); err == nil {
-			to = rel
-		}
+		to = resolveOne(repo.Worktree, ev.CWD, ev.RenameTo, skipped)
 	}
 	if from == "" || to == "" {
 		from, to = "", ""
 	}
-	return paths, from, to
+	return paths, from, to, skipped
 }
 
-func repoPaths(root, cwd string, paths []string) []string {
+func repoPaths(root, cwd string, paths []string) ([]string, map[string]string) {
 	var out []string
 	seen := map[string]bool{}
+	skipped := map[string]string{}
 	for _, p := range paths {
-		rel, err := relOne(root, cwd, p)
-		if err != nil || rel == "" || seen[rel] {
+		rel := resolveOne(root, cwd, p, skipped)
+		if rel == "" || seen[rel] {
 			continue
 		}
 		seen[rel] = true
 		out = append(out, rel)
 	}
-	return out
+	return out, skipped
 }
 
-func relOne(root, cwd, p string) (string, error) {
-	if !isAbsPath(p) && cwd != "" {
-		p = joinPath(cwd, p)
+func resolveOne(root, cwd, p string, skipped map[string]string) string {
+	rel, err := gitinfo.Resolve(root, cwd, p)
+	if err != nil {
+		skipped[p] = skipReasonFor(err)
+		return ""
 	}
-	return gitinfo.Relative(root, p)
-}
-
-func isAbsPath(p string) bool {
-	p = strings.ReplaceAll(p, "\\", "/")
-	if strings.HasPrefix(p, "/") {
-		return true
+	if _, err := claimpath.CleanTouch(rel); err != nil {
+		skipped[p] = UnusableEditPath
+		return ""
 	}
-	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
-		return false
-	}
-	drive := p[0]
-	return ('A' <= drive && drive <= 'Z') || ('a' <= drive && drive <= 'z')
-}
-
-func joinPath(base, rel string) string {
-	base = strings.TrimRight(strings.ReplaceAll(base, "\\", "/"), "/")
-	rel = strings.TrimLeft(strings.ReplaceAll(rel, "\\", "/"), "/")
-	return base + "/" + rel
+	return rel
 }
 
 func readPayload(r io.Reader) ([]byte, error) {

@@ -438,6 +438,11 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 			if caps := b.Capabilities.List(); hubclient.SuccessionProofCapable(caps) && !hubclient.BatchClaimsCapable(caps) {
 				return nil, olderHubBatchError()
 			}
+			for _, item := range in.Claims {
+				if err := validateExplicitClaimPath(item.Path, item.Kind, in.RepoWide); err != nil {
+					return nil, err
+				}
+			}
 			own, groups, err := fileClaimBatch(b, in.Claims)
 			if err != nil {
 				return nil, err
@@ -450,6 +455,9 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 				body["groups"] = groups
 			}
 		} else {
+			if err := validateExplicitClaimPath(in.Path, in.Kind, in.RepoWide); err != nil {
+				return nil, err
+			}
 			path = "/v1/claims"
 			body["kind"] = in.Kind
 			body["path"] = in.Path

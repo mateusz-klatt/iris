@@ -173,8 +173,9 @@ Against the production hub, over TLS:
   are owner-only on Windows too (#61).
 - **Path identity.** Claims compare a key that ignores case and Unicode form (ADR 003, #47). On APFS
   every pair in the ADR's table was refused by the hook and by the guard. On NTFS, trailing dots and
-  spaces and a differently cased worktree root are refused (#53). Short names, junctions and
-  symlinks are listed in the ADR as not caught.
+  spaces and a differently cased worktree root are refused (#53). Short names, junctions, symlinks,
+  and per-directory case-sensitive Windows directories (Windows drive, UNC, and `\\?\` roots fold
+  case unconditionally) are listed in the ADR as limits.
 - **Per-host tokens.** `iris token add`, `list` and `revoke` (#23). Only the owner token manages
   tokens (#52) or removes records (#54). The move from the shared token was rehearsed with a live
   session and written as a runbook (`docs/deploy.md`, #62). The macOS host moved to its own token

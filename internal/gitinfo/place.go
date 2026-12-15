@@ -19,8 +19,7 @@ func Place(dir string, known Repo, find func(string) (Repo, error), places map[s
 			break
 		}
 		passed = append(passed, d)
-		// Relative refuses the root itself, so the root is the directory whose .git is ".git".
-		if rel, err := Relative(known.Worktree, filepath.Join(d, ".git")); err == nil && rel == ".git" {
+		if sameDir(known.Worktree, d) {
 			break
 		}
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {

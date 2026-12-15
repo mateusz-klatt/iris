@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mateusz-klatt/iris/internal/display"
+	"github.com/mateusz-klatt/iris/internal/claimpath"
 )
 
 type claim struct {
@@ -167,49 +167,26 @@ func (t *transaction) ownClaimsElsewhere(out []map[string]any, execution, repo s
 // repository with such a file still reconciles; they are escaped where shown. Every
 // C0 and C1 control character is refused, tab included, since no claim needs one.
 func refuseControl(raw string) error {
-	if display.HasControl(raw) {
-		return fail("bad_request", "claim path must not contain control characters such as a newline")
+	if err := claimpath.RefuseControl(raw); err != nil {
+		return fail("bad_request", err.Error())
 	}
 	return nil
 }
 
 func cleanExplicitPath(raw, kind string, wide bool) (string, error) {
-	if err := refuseControl(raw); err != nil {
-		return "", err
+	p, err := claimpath.CleanExplicit(raw, kind, wide)
+	if err != nil {
+		return "", fail("bad_request", err.Error())
 	}
-	if strings.ContainsAny(raw, "*?[]") {
-		return "", fail("bad_request", "explicit claim paths cannot contain *, ?, [ or ]. To cover a directory, use a prefix claim with the directory path")
-	}
-	if strings.Contains(raw, ":") {
-		return "", fail("bad_request", "explicit claim paths cannot contain a colon")
-	}
-	p, err := cleanPath(raw, true)
-	if err == nil && p == "" && (kind != "prefix" || !wide) {
-		return "", fail("bad_request", "empty prefix needs repo_wide=true")
-	}
-	return p, err
+	return p, nil
 }
 
 // cleanPath treats paths reported by tools and Git as literal, repository-relative names.
 // Only an explicit repository-wide prefix may name the root.
 func cleanPath(raw string, allowRoot bool) (string, error) {
-	if strings.ContainsAny(raw, "\\\x00") || path.IsAbs(raw) {
-		return "", fail("bad_request", "path must be a relative POSIX path")
-	}
-	for _, part := range strings.Split(raw, "/") {
-		if part == ".." {
-			return "", fail("bad_request", "path must not contain a parent traversal")
-		}
-	}
-	p := path.Clean(raw)
-	if _, _, drive := drivePath(p); drive {
-		return "", fail("bad_request", "path must not have a Windows drive prefix")
-	}
-	if p == "." {
-		if !allowRoot {
-			return "", fail("bad_request", "path must not be empty")
-		}
-		return "", nil
+	p, err := claimpath.Clean(raw, allowRoot)
+	if err != nil {
+		return "", fail("bad_request", err.Error())
 	}
 	return p, nil
 }

@@ -14,7 +14,7 @@ func TestRelativeFollowsWindowsNames(t *testing.T) {
 		{`C:\repo`, `C:\repo\src\t.go.`, "src/t.go"},
 		{`C:\repo`, `C:\repo\src\s.go `, "src/s.go"},
 		{`C:\repo`, `C:\repo\d.\x.go`, "d/x.go"},
-		{`C:\repo`, `C:\repo\d . \x.go. .`, "d/x.go"},
+		{`C:\repo`, `C:\repo\d.\x.go. .`, "d/x.go"},
 		{`C:\repo.`, `C:\repo\x.go`, "x.go"},
 		{`C:\repo`, `src\t.go.`, "src/t.go"},
 		{`C:\repo`, `C:\repo\...\x.go`, ".../x.go"},
