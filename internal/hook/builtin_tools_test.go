@@ -585,21 +585,31 @@ func TestANearNameStaysUnknown(t *testing.T) {
 	}
 }
 
-// An unknown tool's name comes from the client and is echoed only through the redaction step.
-func TestUnknownToolLineHidesURLCredentials(t *testing.T) {
-	payload := `{"session_id":"s1","cwd":"/workspace/project","hook_event_name":"PreToolUse","tool_name":"https://user:s3cret@x.example/","tool_input":{},"tool_use_id":"t1"}`
-	env := failureEnv(t)
-	out := Runner{
-		ClientName: "claude",
-		EventName:  "PreToolUse",
-		Stdin:      strings.NewReader(payload),
-		Getenv:     env,
-		Hub:        &countingHub{fn: func() {}},
-		after:      never,
-		logAfter:   never,
-	}.Run()
-	assertAllow(t, ClientClaude, out)
-	if string(out.Stderr) != "iris: unknown tool https://x.example/\n" {
-		t.Fatalf("stderr %q", out.Stderr)
+func TestUnknownToolLineRedactsAndBoundsName(t *testing.T) {
+	for _, tc := range []struct{ name, tool, want string }{
+		{"URL", "https://user:s3cret@x.example/", "https://x.example/"},
+		{"long URL", "https://user:" + strings.Repeat("s", 128) + "@x.example/\n\x1b" + strings.Repeat("a", 4096),
+			"https://x.example/??" + strings.Repeat("a", 44)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, err := json.Marshal(tc.tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":` + string(tool) + `,"tool_input":{},"tool_use_id":"t1"}`
+			out := Runner{
+				ClientName: "claude",
+				EventName:  "PreToolUse",
+				Stdin:      strings.NewReader(payload),
+				Getenv:     failureEnv(t),
+				Hub:        &countingHub{fn: func() {}},
+				after:      never,
+				logAfter:   never,
+			}.Run()
+			assertAllow(t, ClientClaude, out)
+			if want := "iris: unknown tool " + tc.want + "\n"; string(out.Stderr) != want {
+				t.Fatalf("stderr %q, want %q", out.Stderr, want)
+			}
+		})
 	}
 }

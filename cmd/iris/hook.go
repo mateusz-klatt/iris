@@ -53,8 +53,13 @@ func runHookIO(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv 
 		Deadline:      deadline,
 		ShellDeadline: hookShellDeadline,
 	}).WithTestWaits(hookAfter, hookLogAfter, hookConfigAfter).Run()
-	_, _ = stdout.Write(out.Stdout)
-	_, _ = stderr.Write(out.Stderr)
+	// An empty write can still wait for the descriptor's write lock.
+	if len(out.Stdout) != 0 {
+		_, _ = stdout.Write(out.Stdout)
+	}
+	if len(out.Stderr) != 0 {
+		_, _ = stderr.Write(out.Stderr)
+	}
 	return out.Exit
 }
 
