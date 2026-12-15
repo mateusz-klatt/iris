@@ -1052,8 +1052,44 @@ Changes from the reference schema:
    `os.Rename`. Registration inspects local evidence under the sessions lock and releases it
    before dispatch. With succession off, fresh SessionStart and PreToolUse also take the lock.
    With succession on, optional publication prepares any needed temporary files before taking the
-   final admission lock; mandatory reads and optional renames share a deadline within each
-   succession-evidence lock hold, and evidence-read or lock-budget timeouts during binding,
+   final admission lock. Where a missed lock costs a claim (registration evidence checks, final
+   admission and MCP evidence checks), the client waits until `min(now + 500 ms, caller deadline -
+   reserve)`—the reserve wins, so a 50 ms wait applies only when at least 50 ms remain above the
+   reserve, with a reserve of one third of remaining time capped at 400 ms (zero without a
+   deadline)—and starts a fresh 50 ms hold budget immediately at lock grant (counting `.lock`
+   timestamp I/O inside the hold), capped at the caller's deadline, checking the deadline after
+   the final mandatory read as well. All mandatory reads finish before any cleanup, timestamp
+   refresh or optional publication. Each step runs once: if the hold runs out before mandatory
+   work finishes, the client releases the lock and returns the timeout without repeating (failing
+   open or vetoing as before). Other succession-evidence holds (SessionEnd marker write and
+   cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms deadline from
+   entry across wait and hold; after a missed succession-enabled inspection with retained proof,
+   the D9 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms,
+   caller deadline - reserve)` across acquisition, both reads, timestamp refresh and replacement
+   (including Windows rename retries), skipping work when no time remains above the reserve.
+   Hook attention and told paths carry the caller's absolute deadline across directory and
+   temporary-file preparation, `.lock` acquisition (capped at `min(50 ms, remaining)`), reads,
+   timestamp refresh, replacement (write and Windows rename retries capped at `min(50 ms,
+   remaining)`) and deferred temporary-file removal, skipping the step once the deadline expires,
+   while hook failure logging keeps D3's up-to-50 ms window after the work deadline without
+   running past `deadline + 50 ms`; succession-off inspection also stops before filesystem or lock
+   work once the caller's deadline passes (and an expired context never switches succession off),
+   with its D9 `retainGeneration` fallback capped at `min(now + 50 ms, caller deadline)`. Wake,
+   other `retainGeneration` callers and callers without a deadline keep the 50 ms acquisition-only
+   budget per acquisition (Codex wake consumption can acquire twice on a match; the background
+   Antigravity wake scanner passes 1 s to `Sessions.Lock` on the shared sessions directory, and
+   Antigravity helper lifecycle writes use 1 s on the helper directory lock). On Windows, unchanged attention files that confirm a regular, single-link, non-reparse
+   file owned by the current user with a protected owner-only DACL and the exact expected bytes
+   through one handle opened without write or delete sharing are kept in place (refreshing their
+   timestamp every 24 hours) instead of replaced. Lock holds are short (0.7 ms median). On Windows
+   under full CPU load (one repeat of 240 operations per cell), no edit hook ran past its 1.5 s
+   deadline. With 8 parallel hooks no edit went through without a claim. With 24 parallel hooks,
+   18 edits went through without a claim with 50 files in the sessions directory and 2 with 850
+   files, against 68 and 43 with the previous 50 ms budget. The price is latency: p95 rose to
+   846 ms and 414 ms, against 189 ms and 186 ms. ADR 039 gives the full table. The deadline bounds Iris waits and retries;
+   it cannot interrupt a filesystem call that has already begun or guarantee acquisition or
+   completion when the host scheduler starves hooks under full CPU load.
+   Evidence-read or lock-budget timeouts during binding,
    succession publication, or wake inspection surface as transient `unavailable` errors rather
    than `lost` or malformed proof. SessionEnd can leave an in-flight request with an older floor.
    A readable marker vetoes hook proof and delayed generation writes at or below its value. A refusal can
@@ -2343,8 +2379,16 @@ On `modernc.org/sqlite`, with real concurrency:
   (`WorktreeIdentity`, `Repository.auto_claim_scope`, or `user_version` 29/30 without
   `prior_execution_id`) through a read-only VFS before opening writable handles, switching to WAL, or
   running any startup writes, leaving main, `-wal`, and `-shm` bytes unchanged on refusal.
-- In ADR 039 M2, the single deadline covers succession-evidence holds only; other `.lock` writers
-  keep v0.1.15's acquisition-only budget.
+- In ADR 039, bounded wait and grant-started hold budgets apply to claim-critical
+  succession-evidence checks with no second try (and the D9 `retainGeneration` fallback bounds
+  acquisition, reads, timestamp refresh and replacement at `min(now + 50 ms, caller deadline -
+  reserve)`), other succession-evidence holds keep one 50 ms deadline across wait and hold, hook
+  attention/told paths and succession-off inspection also stop at the caller's deadline across
+  filesystem steps, lock waits, replacements and deferred temp removal (while hook failure logging
+  stays within D3's 50 ms post-deadline window), and wake or non-deadline `.lock` writers keep
+  v0.1.15's 50 ms acquisition-only budget per acquisition (the background Antigravity wake scanner
+  passes 1 s to `Sessions.Lock` on the shared sessions directory, and Antigravity helper lifecycle
+  writes use 1 s on the helper directory lock).
 - An orphaned heartbeat cannot preserve ownership. A second, unregistered session in one process
   cannot bind to the first. In id mode, a tool call that names its session binds only that
   session's Execution, never through a handle.

@@ -34,7 +34,7 @@ func (r Runner) cursorStop(ctx context.Context, state *runState, ev Event, repo 
 		return r.finish(state, ev, quiet)
 	}
 	state.at("session")
-	rev := r.toldRevision(ev)
+	rev := r.toldRevision(ctx, ev)
 	sess, err := r.register(ctx, state, ev, repo)
 	if errors.Is(err, errOlderHub) {
 		return r.finish(state, ev, quiet)
@@ -52,6 +52,9 @@ func (r Runner) cursorStop(ctx context.Context, state *runState, ev Event, repo 
 // A lock or a deadline that prevents the write reports false, so the hook does not say
 // what it did not remember.
 func (r Runner) cursorFollow(ctx context.Context, ev Event, now hubclient.Attention, rev int64) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	id := now.Identity
 	if !id.Known || !id.Pending {
 		return false
@@ -61,7 +64,7 @@ func (r Runner) cursorFollow(ctx context.Context, ev Event, now hubclient.Attent
 		return false
 	}
 	follow := false
-	if err := am.updateAttention(string(ev.Client), ev.SessionID, func(t *toldState) bool {
+	if err := am.updateAttentionDeadline(string(ev.Client), ev.SessionID, lockDeadlineFromCtx(ctx), func(t *toldState) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -78,7 +81,9 @@ func (r Runner) cursorFollow(ctx context.Context, ev Event, now hubclient.Attent
 		follow = true
 		return true
 	}); err != nil {
-		r.recordFailure(stageSessionFiles, err, nil)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
+		}
 		return false
 	}
 	return follow

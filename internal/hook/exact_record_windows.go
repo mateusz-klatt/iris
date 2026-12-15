@@ -6,31 +6,49 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"golang.org/x/sys/windows"
 )
 
 func sessionPathAbsent(path string, err error) bool {
+	absent, _ := sessionPathAbsentDeadline(path, err, nil, time.Time{})
+	return absent
+}
+
+func sessionPathAbsentDeadline(path string, err error, now func() time.Time, deadline time.Time) (bool, error) {
 	if !errors.Is(err, os.ErrNotExist) {
-		return false
+		return false, nil
+	}
+	if deadlineExpired(now, deadline) {
+		return false, os.ErrDeadlineExceeded
 	}
 	if !errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-		return true
+		return true, nil
 	}
 	// On Windows, ERROR_PATH_NOT_FOUND can mean either a missing parent directory or an
 	// existing non-directory ancestor (Unix ENOTDIR); only missing directories count as absent.
 	for cur := filepath.Dir(filepath.Clean(path)); ; {
 		info, lerr := lstatSessionFile(cur)
 		if lerr == nil {
-			return info.IsDir()
+			if !info.IsDir() {
+				return false, nil
+			}
+			if deadlineExpired(now, deadline) {
+				return false, os.ErrDeadlineExceeded
+			}
+			return true, nil
 		}
 		if !errors.Is(lerr, os.ErrNotExist) {
-			return false
+			return false, nil
+		}
+		if deadlineExpired(now, deadline) {
+			return false, os.ErrDeadlineExceeded
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return true
+			return true, nil
 		}
 		cur = parent
 	}

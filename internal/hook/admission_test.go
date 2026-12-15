@@ -647,35 +647,49 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			t.Fatal(err)
 		}
 		releaseLock := sync.OnceFunc(release)
-		// Release the file lock only after the goroutine has finished its later
-		// acquisition. A new fullHold is now+hookLockBudget on the jumped clock, so it
-		// still retries while this lock is held; releasing early would let it through.
+		// Release the file lock only after the worker goroutine has exited.
 		t.Cleanup(releaseLock)
 
 		// The first pause is toldRevision's acquireOnly, which is not inside the mandatory
 		// section. Hold that pause, then fire the 25ms deadline. The deadline is one
 		// lockRetry into the 50ms budget, so directory protection and a slow Sleep cannot
-		// decide which one wins.
+		// decide which one wins. Once unblocked after cancellation, preInspect must stop
+		// immediately without making a second lock attempt.
 		start := time.Now()
 		var ticks atomic.Int64
 		ticks.Store(start.UnixNano())
 		var pauses atomic.Int64
 		var firstPause atomic.Int64
+		var lockOpens atomic.Int64
 		var overflow atomic.Bool
 		entered := make(chan struct{})
 		releasePause := make(chan struct{})
-		drained := make(chan struct{})
+		workerDone := make(chan struct{})
 		var stopPause sync.Once
-		var drainOnce sync.Once
 		unblock := func() { stopPause.Do(func() { close(releasePause) }) }
-		markDrained := func() { drainOnce.Do(func() { close(drained) }) }
+
+		lockPath := filepath.Join(m.dir, sessionsLock)
+		origLockOpen := openSessionsLock
+		t.Cleanup(func() { openSessionsLock = origLockOpen })
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			if path == lockPath {
+				lockOpens.Add(1)
+			}
+			return origLockOpen(path, flags, perm)
+		}
+
+		waitWorker := func(where string) {
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-workerDone:
+			case <-timer.C:
+				t.Errorf("worker goroutine did not exit (%s): lockOpens=%d pauses=%d", where, lockOpens.Load(), pauses.Load())
+			}
+		}
 		t.Cleanup(func() {
 			unblock()
-			select {
-			case <-entered:
-				<-drained
-			default:
-			}
+			waitWorker("cleanup")
 		})
 		m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
 		m.pause = func(d time.Duration) {
@@ -687,33 +701,41 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				ticks.Store(start.Add(time.Hour).UnixNano())
 				return
 			}
-			if n > int64(hookLockBudget/lockRetry)+1 {
-				overflow.Store(true)
-				panic("lock retry continued past the acquisition budget")
-			}
-			ticks.Add(int64(d))
-			if n == int64(hookLockBudget/lockRetry)+1 {
-				markDrained()
-			}
+			overflow.Store(true)
+			ticks.Add(int64(time.Hour))
 		}
 		var deadline atomic.Int64
+		var enteredExpired atomic.Bool
 		h := &m2cHub{}
 		out := Runner{
 			ClientName: "claude", EventName: "SessionStart",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
 			Hub:   h, Memory: m, Getenv: successionProfile(t, getenv, true),
-			Deadline: 25 * time.Millisecond,
-			logAfter: never,
+			Deadline:    25 * time.Millisecond,
+			logAfter:    never,
+			runFinished: workerDone,
 			after: func(d time.Duration) <-chan time.Time {
 				deadline.Store(int64(d))
 				fired := make(chan time.Time, 1)
 				go func() {
-					<-entered
+					timer := time.NewTimer(5 * time.Second)
+					defer timer.Stop()
+					select {
+					case <-entered:
+					case <-workerDone:
+						return
+					case <-timer.C:
+						enteredExpired.Store(true)
+					}
 					fired <- time.Time{}
 				}()
 				return fired
 			},
 		}.Run()
+		if enteredExpired.Load() {
+			releaseLock()
+			t.Fatalf("worker did not reach the first lock pause within 5s: lockOpens=%d pauses=%d", lockOpens.Load(), pauses.Load())
+		}
 		assertAllow(t, ClientClaude, out)
 		if time.Duration(deadline.Load()) != 25*time.Millisecond {
 			t.Fatalf("deadline = %s, want 25ms", time.Duration(deadline.Load()))
@@ -729,13 +751,16 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			t.Fatalf("expected one non-degraded silent deadline failure, got %+v err=%v", fails, err)
 		}
 		unblock()
-		<-drained
+		waitWorker("after unblock")
+		if lockOpens.Load() != 1 || overflow.Load() || pauses.Load() != 1 {
+			t.Fatalf("canceled context attempted another lock: lockOpens=%d pauses=%d overflow=%t", lockOpens.Load(), pauses.Load(), overflow.Load())
+		}
 		releaseLock()
 	})
 
 	t.Run("OFF fresh SessionStart and PreToolUse lock contention hits acquireOnly and records silent", func(t *testing.T) {
-		// SessionStart and a shell read toldRevision and then preInspect. An edit's
-		// preInspect is the only acquisition. Each blocked acquireOnly spends hookLockBudget.
+		// SessionStart reads toldRevision and then preInspect. PreToolUse (edit or shell)
+		// skips toldRevision, so preInspect is its only acquisition. Each blocked acquireOnly spends hookLockBudget.
 		for _, tc := range []struct {
 			name, event, payloadStage string
 			acquisitions              int
@@ -754,7 +779,7 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				},
 			},
 			{
-				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 2,
+				name: "PreToolUse shell", event: "PreToolUse", payloadStage: "shell session", acquisitions: 1,
 				makePayload: func(r string) string {
 					return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"}}`, r)
 				},
@@ -1225,7 +1250,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		}
 		generationFileOpen = func(path string) (*os.File, error) {
 			if path == prefix {
-				clock.Store(now.Add(time.Hour).UnixNano())
+				// Advance past each attempt's 50 ms hold so both tries time out.
+				clock.Add(int64(time.Hour))
 			}
 			return OpenGenerationFile(path)
 		}
@@ -1579,7 +1605,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 		hubFailed := false
 		generationFileOpen = func(path string) (*os.File, error) {
 			if hubFailed && path == proof {
-				clock.Store(now.Add(time.Hour).UnixNano())
+				// Advance past each attempt's 50 ms hold so both tries time out.
+				clock.Add(int64(time.Hour))
 			}
 			return origOpen(path)
 		}
@@ -1847,8 +1874,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 					generationFileOpen = func(path string) (*os.File, error) {
 						if strings.HasSuffix(path, ".ended") {
 							endedOpens++
-							if endedOpens == 2 {
-								clock.Store(now.Add(time.Hour).UnixNano())
+							if endedOpens >= 2 {
+								clock.Add(int64(time.Hour))
 							}
 						}
 						return OpenGenerationFile(path)
@@ -1857,8 +1884,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 					generationFileOpen = func(path string) (*os.File, error) {
 						if path == prefix {
 							genOpens++
-							if genOpens == 2 {
-								clock.Store(now.Add(time.Hour).UnixNano())
+							if genOpens >= 2 {
+								clock.Add(int64(time.Hour))
 							}
 						}
 						return OpenGenerationFile(path)
@@ -1866,8 +1893,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
 				case "exec":
 					exactRecordOpen = func(path string, expected exactRecordID) (*os.File, error) {
 						exactOpens++
-						if exactOpens == 2 {
-							clock.Store(now.Add(time.Hour).UnixNano())
+						if exactOpens >= 2 {
+							clock.Add(int64(time.Hour))
 						}
 						return origExactOpen(path, expected)
 					}

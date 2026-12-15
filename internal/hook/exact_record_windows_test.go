@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
 	"golang.org/x/sys/windows"
@@ -218,4 +219,204 @@ func TestReadExactRecordDeadlineWindowsOpenRacesAndDamage(t *testing.T) {
 	if _, st, err := readExactRecordDeadline(oversized, nil, timeZero); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
 		t.Fatalf("oversized exact record = (%v, %v), want FileDamaged/ErrInvalidRecord", st, err)
 	}
+}
+
+func TestReadExactRecordDeadlineWindowsPathNotFoundStopsAtDeadline(t *testing.T) {
+	dir := t.TempDir()
+	missingLeaf := filepath.Join(dir, "missing", "sessions", "rec.execution")
+	pathErr := &os.PathError{Op: "lstat", Path: missingLeaf, Err: windows.ERROR_PATH_NOT_FOUND}
+
+	t.Run("late ERROR_PATH_NOT_FOUND skips ancestor lookups", func(t *testing.T) {
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			clock = deadline
+			return nil, exactRecordID{}, pathErr
+		}
+		ancestorCalls := 0
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			ancestorCalls++
+			return origLstat(path)
+		}
+		if _, _, err := readExactRecordDeadline(missingLeaf, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("late ERROR_PATH_NOT_FOUND = %v, want ErrDeadlineExceeded", err)
+		}
+		if ancestorCalls != 0 {
+			t.Fatalf("ancestor lstatSessionFile calls = %d, want 0 past deadline", ancestorCalls)
+		}
+	})
+
+	t.Run("mid-walk expiry stops further ancestor lookups", func(t *testing.T) {
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			return nil, exactRecordID{}, pathErr
+		}
+		ancestorCalls := 0
+		lstatSessionFile = func(string) (os.FileInfo, error) {
+			ancestorCalls++
+			clock = deadline
+			return nil, os.ErrNotExist
+		}
+		if _, _, err := readExactRecordDeadline(missingLeaf, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("mid-walk expiry = %v, want ErrDeadlineExceeded", err)
+		}
+		if ancestorCalls != 1 {
+			t.Fatalf("ancestor lstatSessionFile calls = %d, want 1", ancestorCalls)
+		}
+	})
+
+	t.Run("late ERROR_ACCESS_DENIED keeps damage", func(t *testing.T) {
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			clock = deadline
+			return nil, exactRecordID{}, windows.ERROR_ACCESS_DENIED
+		}
+		ancestorCalls := 0
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			ancestorCalls++
+			return origLstat(path)
+		}
+		if _, st, err := readExactRecordDeadline(missingLeaf, func() time.Time { return clock }, deadline); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
+			t.Fatalf("late ERROR_ACCESS_DENIED = (%v, %v), want (FileDamaged, ErrInvalidRecord)", st, err)
+		}
+		if ancestorCalls != 0 {
+			t.Fatalf("ancestor lstatSessionFile calls = %d, want 0", ancestorCalls)
+		}
+	})
+
+	t.Run("late terminal directory lookup returns deadline exceeded", func(t *testing.T) {
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		directLeaf := filepath.Join(dir, "rec.execution")
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			return nil, exactRecordID{}, &os.PathError{Op: "lstat", Path: directLeaf, Err: windows.ERROR_PATH_NOT_FOUND}
+		}
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == dir && err == nil {
+				clock = deadline
+			}
+			return info, err
+		}
+		if _, st, err := readExactRecordDeadline(directLeaf, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) || st != "" {
+			t.Fatalf("late terminal dir lookup = (%v, %v), want (\"\", ErrDeadlineExceeded)", st, err)
+		}
+	})
+
+	t.Run("late terminal file ancestor keeps damage", func(t *testing.T) {
+		fileParent := filepath.Join(dir, "file-parent")
+		if err := os.WriteFile(fileParent, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		underFile := filepath.Join(fileParent, "rec.execution")
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			return nil, exactRecordID{}, &os.PathError{Op: "lstat", Path: underFile, Err: windows.ERROR_PATH_NOT_FOUND}
+		}
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			info, err := origLstat(path)
+			if path == fileParent && err == nil {
+				clock = deadline
+			}
+			return info, err
+		}
+		if _, st, err := readExactRecordDeadline(underFile, func() time.Time { return clock }, deadline); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
+			t.Fatalf("late terminal file ancestor = (%v, %v), want (FileDamaged, ErrInvalidRecord)", st, err)
+		}
+	})
+
+	t.Run("late volume root lookup returns deadline exceeded", func(t *testing.T) {
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origStat, origLstat := exactRecordStat, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordStat = origStat
+			lstatSessionFile = origLstat
+		})
+		rootLeaf := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "rec.execution")
+		exactRecordStat = func(string) (os.FileInfo, exactRecordID, error) {
+			return nil, exactRecordID{}, &os.PathError{Op: "lstat", Path: rootLeaf, Err: windows.ERROR_PATH_NOT_FOUND}
+		}
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			if filepath.Dir(path) == path {
+				clock = deadline
+			}
+			return nil, os.ErrNotExist
+		}
+		if _, st, err := readExactRecordDeadline(rootLeaf, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) || st != "" {
+			t.Fatalf("late volume root lookup = (%v, %v), want (\"\", ErrDeadlineExceeded)", st, err)
+		}
+	})
+
+	t.Run("late open-race ERROR_PATH_NOT_FOUND skips ancestor lookups", func(t *testing.T) {
+		raceLeaf := filepath.Join(dir, "open-race.execution")
+		if err := os.WriteFile(raceLeaf, []byte("placeholder"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origOpen, origLstat := exactRecordOpen, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordOpen = origOpen
+			lstatSessionFile = origLstat
+		})
+		openCalled := false
+		exactRecordOpen = func(string, exactRecordID) (*os.File, error) {
+			openCalled = true
+			return nil, os.ErrNotExist
+		}
+		ancestorCalls := 0
+		lstatSessionFile = func(path string) (os.FileInfo, error) {
+			if !openCalled {
+				return origLstat(path)
+			}
+			if path == raceLeaf {
+				clock = deadline
+				return nil, &os.PathError{Op: "lstat", Path: raceLeaf, Err: windows.ERROR_PATH_NOT_FOUND}
+			}
+			ancestorCalls++
+			return origLstat(path)
+		}
+		if _, st, err := readExactRecordDeadline(raceLeaf, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) || st != "" {
+			t.Fatalf("late open-race ERROR_PATH_NOT_FOUND = (%v, %v), want (\"\", ErrDeadlineExceeded)", st, err)
+		}
+		if ancestorCalls != 0 {
+			t.Fatalf("ancestor lstatSessionFile calls = %d, want 0 past deadline", ancestorCalls)
+		}
+	})
 }

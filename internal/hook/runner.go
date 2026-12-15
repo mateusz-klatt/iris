@@ -113,6 +113,9 @@ type Runner struct {
 	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
 	// generation publish that follows a stalled breaker write.
 	shellFinished chan struct{}
+	// runFinished is closed when Run's worker goroutine exits. Nil in production; tests set it
+	// to wait for worker exit independently of lock or logging callbacks.
+	runFinished chan struct{}
 }
 
 // WithTestWaits returns a copy of r with its deadline, failure-log, and failure-config waits
@@ -232,6 +235,7 @@ func (r Runner) Run() Output {
 	// The run and its failure recorder share one profile snapshot, so a failure is logged beside
 	// the token the run used without reading client.json again. Taking it reads nothing.
 	r = r.withHubProfile()
+	ctx := context.Background()
 	defer func() {
 		var entries []Failure
 		for _, obs := range observations {
@@ -241,7 +245,7 @@ func (r Runner) Run() Output {
 			entries = append(entries, Failure{Stage: failureStage, Error: failureText(failure), Shape: state.payloadShape()})
 		}
 		if len(entries) != 0 {
-			r.recordEntries(entries...)
+			r.recordEntriesDeadline(ctx, entries...)
 		}
 	}()
 	deadline := r.Deadline
@@ -250,10 +254,7 @@ func (r Runner) Run() Output {
 	}
 	after := r.after
 	parent := context.Background()
-	var (
-		ctx    context.Context
-		cancel context.CancelFunc
-	)
+	var cancel context.CancelFunc
 	if after == nil {
 		after = time.After
 		entryDeadline := time.Now().Add(deadline)
@@ -267,6 +268,9 @@ func (r Runner) Run() Output {
 	defer cancel()
 	ch := make(chan Output, 1)
 	go func() {
+		if r.runFinished != nil {
+			defer close(r.runFinished)
+		}
 		defer func() {
 			if recover() != nil {
 				state.fail(failPanic, allow)
@@ -362,7 +366,12 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	case KindSessionStart, KindSubagentStart:
 		state.at("session")
 		// What the session was told is read before the hub answers; see attentionNote.
-		rev := r.toldRevision(ev)
+		// A sub-agent that shares its root session never updates the root's told state.
+		recordTold := ev.Kind != KindSubagentStart || ev.ParentSessionID != ""
+		var rev int64
+		if recordTold {
+			rev = r.toldRevision(ctx, ev)
+		}
 		sess, attempt, err := r.registerWithAttempt(ctx, state, ev, repo, "session", nil)
 		if errors.Is(err, errOlderHub) {
 			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
@@ -377,13 +386,13 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		if ev.Kind == KindSessionStart {
 			if files, ok := r.memory().(fileMemory); ok {
 				if err := files.pruneWithSuccession(lockDeadlineFromCtx(ctx), attempt.successionEnabled, state.observe); err != nil {
-					r.recordFailure(stageSessionFiles, err, nil)
+					r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
 				}
 			}
 			r.recordGrokSession(ev)
 			r.recordKimiSession(ev)
 		}
-		if ev.Kind == KindSubagentStart && ev.ParentSessionID == "" {
+		if !recordTold {
 			// A sub-agent that is its root session to Iris, as Claude Code's and Codex's are (ADR
 			// 017), reads this context with a model of its own. The root session's model never sees
 			// it, so it counts as told for no one. A sub-agent with a session of its own, as Grok's
@@ -402,7 +411,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 	case KindPrompt, KindPreInvocation:
 		// One registration per user turn: idempotent, hedged, and within the deadline.
 		state.at("session")
-		rev := r.toldRevision(ev)
+		rev := r.toldRevision(ctx, ev)
 		sess, attempt, err := r.registerWithAttempt(ctx, state, ev, repo, "session", nil)
 		if errors.Is(err, errOlderHub) {
 			return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))
@@ -464,7 +473,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		// What the session was told goes with it; its wake file stays (ADR 017, decision 3).
 		if am, ok := r.memory().(attentionMemory); ok {
 			if err := am.forgetAttention(string(ev.Client), ev.SessionID); err != nil {
-				r.recordFailure(stageSessionFiles, err, nil)
+				r.recordFailureDeadline(ctx, stageSessionFiles, err, nil)
 			}
 		}
 		return r.finish(state, ev, Encode(ev, Decision{Action: ActionAllow}))

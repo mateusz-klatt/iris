@@ -1135,6 +1135,15 @@ func ScanAntigravityWakeSession(s *Sessions, sessionID, transcriptHint string, n
 	if err := s.Protect(); err != nil {
 		return false, false, err
 	}
+	tmp, err := prepareSessionFile(s.memory.dir, "", s.memory.restrict)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+	}()
 	// Wake cursor/consumption updates keep v0.1.15's acquisition-only lock budget (no hold deadline).
 	unlock, err := s.Lock(budget)
 	if err != nil {
@@ -1153,7 +1162,7 @@ func ScanAntigravityWakeSession(s *Sessions, sessionID, transcriptHint string, n
 	if pass.Matched {
 		newest["consumed_ms"] = json.RawMessage(strconv.FormatInt(now.UnixMilli(), 10))
 		d.forget(now.Add(-memoryAge))
-		return true, false, s.memory.replace(wakePath, d.encode())
+		return true, false, s.memory.replacePrepared(&tmp, wakePath, d.encode())
 	}
 	var stored AntigravityScanCursor
 	_ = json.Unmarshal(newest["scan"], &stored)
@@ -1163,5 +1172,5 @@ func ScanAntigravityWakeSession(s *Sessions, sessionID, transcriptHint string, n
 	// AntigravityScanCursor holds only strings, int64 and bool, so Marshal cannot fail.
 	rawScan, _ := json.Marshal(pass.Next)
 	newest["scan"] = rawScan
-	return false, pass.HasMore, s.memory.replace(wakePath, d.encode())
+	return false, pass.HasMore, s.memory.replacePrepared(&tmp, wakePath, d.encode())
 }

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,11 +20,84 @@ var (
 	newSessionsLockEvent     = func() (windows.Handle, error) { return windows.CreateEvent(nil, 1, 0, nil) }
 	submitSessionsLock       = windows.LockFileEx
 	waitForSessionsLockEvent = windows.WaitForSingleObject
+	sessionsLockFileTime     = windows.GetFileTime
+	openAttentionFile        = windows.CreateFile
+	attentionFileInfo        = windows.GetFileInformationByHandle
+	attentionFileType        = windows.GetFileType
+	attentionOwnerOnly       = config.HandleOwnedAndOwnerOnly
+	readAttentionFile        = windows.ReadFile
+	setAttentionFileTime     = windows.SetFileTime
 )
 
 func touchSessionsLock(f *os.File, now time.Time) {
+	handle := windows.Handle(f.Fd())
+	var mod windows.Filetime
+	if err := sessionsLockFileTime(handle, nil, nil, &mod); err == nil && !needsTimeRefresh(time.Unix(0, mod.Nanoseconds()), now) {
+		return
+	}
 	ts := windows.NsecToFiletime(now.UnixNano())
-	_ = windows.SetFileTime(windows.Handle(f.Fd()), nil, &ts, &ts)
+	_ = windows.SetFileTime(handle, nil, &ts, &ts)
+}
+
+// Keep an unchanged attention file only when one open handle (excluding write and
+// delete sharing) confirms a regular, single-link non-reparse file owned by the
+// current user with an owner-only DACL and the exact expected content.
+func (m fileMemory) refreshAttention(path, want string) bool {
+	pathp, err := windows.UTF16PtrFromString(extendedWindowsPath(path))
+	if err != nil {
+		return false
+	}
+	h, err := openAttentionFile(
+		pathp,
+		windows.GENERIC_READ|windows.FILE_WRITE_ATTRIBUTES,
+		windows.FILE_SHARE_READ,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ByHandleFileInformation
+	if attentionFileInfo(h, &info) != nil {
+		return false
+	}
+	const nonRegular = windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT | windows.FILE_ATTRIBUTE_DEVICE
+	ft, ftErr := attentionFileType(h)
+	if ftErr != nil || ft != windows.FILE_TYPE_DISK || info.FileAttributes&nonRegular != 0 || info.NumberOfLinks != 1 {
+		return false
+	}
+	if !attentionOwnerOnly(h) {
+		return false
+	}
+	got, err := readAttentionHandle(h, len(want))
+	if err != nil || string(got) != want {
+		return false
+	}
+	now := m.clock()()
+	if !needsTimeRefresh(time.Unix(0, info.LastWriteTime.Nanoseconds()), now) {
+		return true
+	}
+	ts := windows.NsecToFiletime(now.UnixNano())
+	return setAttentionFileTime(h, nil, &ts, &ts) == nil
+}
+
+func readAttentionHandle(h windows.Handle, wantLen int) ([]byte, error) {
+	buf := make([]byte, wantLen+1)
+	total := 0
+	for total < len(buf) {
+		var n uint32
+		if err := readAttentionFile(h, buf[total:], &n, nil); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			break
+		}
+		total += int(n)
+	}
+	return buf[:total], nil
 }
 
 func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool {

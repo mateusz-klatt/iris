@@ -20,12 +20,15 @@ const SessionEvidenceWriteFailed = "session evidence write failed"
 const SessionEvidenceCleanupFailed = "session evidence cleanup failed"
 
 var (
-	lstatSessionFile      = os.Lstat
-	removeSessionFile     = os.Remove
-	exactRecordStat       = statExactRecordFile
-	exactRecordOpen       = openExactRecordFile
-	readShimPublication   = fileMemory.readShimSnapshot
-	errOFFUnknownExecKeep = errors.New("cannot retire .ended under OFF while .execution survives above ended floor")
+	lstatSessionFile        = os.Lstat
+	removeSessionFile       = os.Remove
+	createSessionTempFile   = os.CreateTemp
+	closeSessionTempFile    = (*os.File).Close
+	openPreparedSessionFile = os.OpenFile
+	exactRecordStat         = statExactRecordFile
+	exactRecordOpen         = openExactRecordFile
+	readShimPublication     = fileMemory.readShimSnapshot
+	errOFFUnknownExecKeep   = errors.New("cannot retire .ended under OFF while .execution survives above ended floor")
 	// publishSessionFile renames one prepared session file onto its final name.
 	// Succession publication passes required=false, so a sharing violation returns
 	// without sleeping. Tests replace it to fail one of the two renames.
@@ -41,20 +44,35 @@ func recordEndedAt(rec sessionproof.Record, ended int) bool {
 }
 
 func prepareSessionFile(dir, body string, restrict func(string) error) (string, error) {
-	f, err := os.CreateTemp(dir, ".tmp-*")
+	return prepareSessionFileDeadline(dir, body, restrict, nil, time.Time{})
+}
+
+func prepareSessionFileDeadline(dir, body string, restrict func(string) error, now func() time.Time, deadline time.Time) (string, error) {
+	if deadlineExpired(now, deadline) {
+		return "", os.ErrDeadlineExceeded
+	}
+	f, err := createSessionTempFile(dir, ".tmp-*")
 	if err != nil {
 		return "", err
 	}
 	tmp := f.Name()
 	if body != "" {
-		_, err = f.WriteString(strings.TrimRight(body, "\n") + "\n")
+		if deadlineExpired(now, deadline) {
+			err = os.ErrDeadlineExceeded
+		} else {
+			_, err = f.WriteString(strings.TrimRight(body, "\n") + "\n")
+		}
 	}
-	if closeErr := f.Close(); err == nil {
+	if closeErr := closeSessionTempFile(f); err == nil {
 		err = closeErr
 	}
 	// The file is protected before it gets its name, so it is never readable as an entry.
 	if err == nil && restrict != nil {
-		err = restrict(tmp)
+		if deadlineExpired(now, deadline) {
+			err = os.ErrDeadlineExceeded
+		} else {
+			err = restrict(tmp)
+		}
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -64,12 +82,23 @@ func prepareSessionFile(dir, body string, restrict func(string) error) (string, 
 }
 
 func writePreparedSessionFile(path, body string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0o600)
+	return writePreparedSessionFileDeadline(path, body, nil, time.Time{})
+}
+
+func writePreparedSessionFileDeadline(path, body string, now func() time.Time, deadline time.Time) error {
+	if deadlineExpired(now, deadline) {
+		return os.ErrDeadlineExceeded
+	}
+	f, err := openPreparedSessionFile(path, os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
+	if deadlineExpired(now, deadline) {
+		_ = f.Close()
+		return os.ErrDeadlineExceeded
+	}
 	_, err = f.WriteString(strings.TrimRight(body, "\n") + "\n")
-	if closeErr := f.Close(); err == nil {
+	if closeErr := closeSessionTempFile(f); err == nil {
 		err = closeErr
 	}
 	return err
@@ -81,10 +110,11 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 	}
 	linfo, id, lerr := exactRecordStat(path)
 	if lerr != nil {
-		if sessionPathAbsent(path, lerr) {
-			if deadlineExpired(now, deadline) {
-				return sessionproof.Record{}, "", os.ErrDeadlineExceeded
-			}
+		absent, absErr := sessionPathAbsentDeadline(path, lerr, now, deadline)
+		if absErr != nil {
+			return sessionproof.Record{}, "", absErr
+		}
+		if absent {
 			return sessionproof.Record{}, sessionproof.FileAbsent, nil
 		}
 		return sessionproof.Record{}, sessionproof.FileDamaged, fmt.Errorf("%w: %v", sessionproof.ErrInvalidRecord, lerr)
@@ -102,7 +132,12 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 		if deadlineExpired(now, deadline) {
 			return sessionproof.Record{}, "", os.ErrDeadlineExceeded
 		}
-		if _, serrr := lstatSessionFile(path); sessionPathAbsent(path, serrr) {
+		_, serrr := lstatSessionFile(path)
+		absent, absErr := sessionPathAbsentDeadline(path, serrr, now, deadline)
+		if absErr != nil {
+			return sessionproof.Record{}, "", absErr
+		}
+		if absent {
 			return sessionproof.Record{}, sessionproof.FileAbsent, nil
 		}
 		return sessionproof.Record{}, sessionproof.FileDamaged, sessionproof.ErrInvalidRecord
@@ -120,13 +155,18 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 // cleanupExpiredEnd removes aged session proof and exact execution artifacts when allowed,
 // leaving <hash>.ended in place until every eligible file is retired and removing .ended LAST.
 func (m fileMemory) cleanupExpiredEnd(prefix string, ended int, deadline time.Time, successionEnabled bool) (bool, error) {
+	_, _, cleaned, err := m.cleanupExpiredEndDetail(prefix, ended, deadline, successionEnabled)
+	return cleaned, err
+}
+
+func (m fileMemory) cleanupExpiredEndDetail(prefix string, ended int, deadline time.Time, successionEnabled bool) (removedHash, removedExec, cleaned bool, err error) {
 	mono := m.monoClock()
 	marker := prefix + ".ended"
 	execPath := executionPath(prefix)
 
 	current, genErr := readGenerationDeadline(prefix, mono, deadline)
 	if genErr != nil {
-		return false, genErr
+		return false, false, false, genErr
 	}
 	removeHash := current > 0 && current <= ended
 
@@ -134,10 +174,10 @@ func (m fileMemory) cleanupExpiredEnd(prefix string, ended int, deadline time.Ti
 	if successionEnabled {
 		rec, recState, recErr := readExactRecordDeadline(execPath, mono, deadline)
 		if errors.Is(recErr, os.ErrDeadlineExceeded) {
-			return false, recErr
+			return false, false, false, recErr
 		}
 		if recState == sessionproof.FileDamaged {
-			return false, recErr
+			return false, false, false, recErr
 		}
 		if recState == sessionproof.FileValid && recordEndedAt(rec, ended) {
 			removeExec = true
@@ -146,19 +186,16 @@ func (m fileMemory) cleanupExpiredEnd(prefix string, ended int, deadline time.Ti
 			}
 		}
 	} else {
-		if deadlineExpired(mono, deadline) {
-			return false, os.ErrDeadlineExceeded
-		}
 		_, lerr := lstatSessionFile(execPath)
 		switch {
 		case sessionPathAbsent(execPath, lerr):
 		case lerr != nil:
-			return false, lerr
+			return false, false, false, lerr
 		case current > ended:
 			// Under OFF, never open .execution content (F2). Keep .ended in place when a live
 			// <hash> > ended sits beside an .execution of unknown content so a shim record with
 			// prior <= ended cannot lose its end veto upon re-enable.
-			return false, errOFFUnknownExecKeep
+			return false, false, false, errOFFUnknownExecKeep
 		default:
 			removeExec = true
 		}
@@ -166,27 +203,27 @@ func (m fileMemory) cleanupExpiredEnd(prefix string, ended int, deadline time.Ti
 
 	if removeHash {
 		if deadlineExpired(mono, deadline) {
-			return false, os.ErrDeadlineExceeded
+			return false, false, false, os.ErrDeadlineExceeded
 		}
 		if err := removeSessionFile(prefix); err != nil {
-			return false, err
+			return false, false, false, err
 		}
 	}
 	if removeExec {
 		if deadlineExpired(mono, deadline) {
-			return false, os.ErrDeadlineExceeded
+			return removeHash, false, false, os.ErrDeadlineExceeded
 		}
 		if err := removeSessionFile(execPath); err != nil {
-			return false, err
+			return removeHash, false, false, err
 		}
 	}
 	if deadlineExpired(mono, deadline) {
-		return false, os.ErrDeadlineExceeded
+		return removeHash, removeExec, false, os.ErrDeadlineExceeded
 	}
 	if err := removeSessionFile(marker); err != nil {
-		return false, err
+		return removeHash, removeExec, false, err
 	}
-	return true, nil
+	return removeHash, removeExec, true, nil
 }
 
 func (m fileMemory) inspectEvidenceDeadline(client, session string, callerDeadline time.Time, successionEnabled, cleanExpired bool) (sessionproof.Snapshot, error) {
@@ -199,12 +236,8 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	}
 	prefix := m.name(client, session)
 	snap := sessionproof.Snapshot{BasePath: prefix}
-	// ADR 039 fullHold covers succession-evidence inspection only when session_succession is ON;
-	// when OFF, keep v0.1.15's acquisition-only budget (no hold deadline) and never open .execution.
-	mode := m.lockModeForSuccession(callerDeadline, successionEnabled)
-	holdDeadline := mode.holdDeadline
 	mono := m.monoClock()
-	if !holdDeadline.IsZero() && deadlineExpired(mono, holdDeadline) {
+	if deadlineExpired(mono, callerDeadline) {
 		return snap, os.ErrDeadlineExceeded
 	}
 	if _, err := lstatSessionFile(m.dir); sessionPathAbsent(m.dir, err) {
@@ -217,67 +250,100 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 		}
 		return snap, nil
 	}
-	var inspectErr error
-	if err := m.underLockMode(mode, func() {
-		ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
-		if errors.Is(markerErr, os.ErrDeadlineExceeded) {
-			inspectErr = markerErr
-			return
+	if deadlineExpired(mono, callerDeadline) {
+		return snap, os.ErrDeadlineExceeded
+	}
+	// Under OFF, keep the 50 ms wait budget and never open .execution, while enforcing
+	// callerDeadline across lock open/wait and reads so a late inspection cannot admit.
+	var mode lockHoldMode
+	if successionEnabled {
+		reserve := evidenceHubReserve(mono(), callerDeadline)
+		mode = m.evidenceWait(callerDeadline, reserve)
+	} else if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	} else {
+		mode = acquireOnly(hookLockBudget)
+	}
+	unlock, grantedAt, err := m.lockAcquireWithGrant(mode)
+	if err != nil {
+		if !successionEnabled && !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return snap, os.ErrDeadlineExceeded
 		}
-		if cleanExpired && markerErr == nil && ended > 0 && expired {
-			_, cleanErr := m.cleanupExpiredEnd(prefix, ended, holdDeadline, successionEnabled)
-			if errors.Is(cleanErr, os.ErrDeadlineExceeded) {
-				inspectErr = cleanErr
-				return
-			}
-			ended, _, markerErr = m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
-			if errors.Is(markerErr, os.ErrDeadlineExceeded) {
-				inspectErr = markerErr
-				return
-			}
-		}
-		switch {
-		case markerErr != nil:
-			snap.EndedState = sessionproof.FileDamaged
-		case ended > 0:
-			snap.Ended = ended
-			snap.EndedState = sessionproof.FileValid
-		default:
-			snap.EndedState = sessionproof.FileAbsent
-		}
+		return snap, err
+	}
+	defer unlock()
 
-		current, genErr := readGenerationDeadline(prefix, mono, holdDeadline)
-		switch {
-		case errors.Is(genErr, os.ErrDeadlineExceeded):
-			inspectErr = genErr
-			return
-		case genErr != nil:
-			snap.GenerationState = sessionproof.FileDamaged
-		case current > 0:
-			snap.Generation = current
-			snap.GenerationState = sessionproof.FileValid
-			if touchValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || current > snap.Ended) {
-				m.touchGeneration(prefix)
-			}
-		default:
-			snap.GenerationState = sessionproof.FileAbsent
-		}
+	holdDeadline := callerDeadline
+	if successionEnabled {
+		// Start the 50 ms hold budget at lock grant, counting .lock timestamp I/O inside it.
+		holdDeadline = lockBudgetDeadlineAt(grantedAt, callerDeadline)
+	}
 
-		if !successionEnabled {
-			snap.RecordState = sessionproof.FileSkipped
-			return
-		}
+	// Finish every mandatory evidence read before any cleanup or timestamp refresh.
+	ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
+	if errors.Is(markerErr, os.ErrDeadlineExceeded) {
+		return snap, markerErr
+	}
+	switch {
+	case markerErr != nil:
+		snap.EndedState = sessionproof.FileDamaged
+	case ended > 0:
+		snap.Ended = ended
+		snap.EndedState = sessionproof.FileValid
+	default:
+		snap.EndedState = sessionproof.FileAbsent
+	}
+
+	current, modTime, genErr := readGenerationModTimeDeadline(prefix, mono, holdDeadline)
+	switch {
+	case errors.Is(genErr, os.ErrDeadlineExceeded):
+		return snap, genErr
+	case genErr != nil:
+		snap.GenerationState = sessionproof.FileDamaged
+	case current > 0:
+		snap.Generation = current
+		snap.GenerationState = sessionproof.FileValid
+	default:
+		snap.GenerationState = sessionproof.FileAbsent
+	}
+
+	if !successionEnabled {
+		snap.RecordState = sessionproof.FileSkipped
+	} else {
 		rec, recState, recErr := readExactRecordDeadline(executionPath(prefix), mono, holdDeadline)
 		if errors.Is(recErr, os.ErrDeadlineExceeded) {
-			inspectErr = recErr
-			return
+			return snap, recErr
 		}
 		snap.Record = rec
 		snap.RecordState = recState
-	}); err != nil {
-		return snap, err
 	}
-	return snap, inspectErr
+
+	// Post-read maintenance runs only after all mandatory reads complete.
+	if cleanExpired && snap.EndedState == sessionproof.FileValid && expired {
+		removedHash, removedExec, cleaned, cleanErr := m.cleanupExpiredEndDetail(prefix, snap.Ended, holdDeadline, successionEnabled)
+		if removedHash {
+			snap.Generation = 0
+			snap.GenerationState = sessionproof.FileAbsent
+		}
+		if removedExec && successionEnabled {
+			snap.Record = sessionproof.Record{}
+			snap.RecordState = sessionproof.FileAbsent
+		}
+		if errors.Is(cleanErr, os.ErrDeadlineExceeded) {
+			return snap, cleanErr
+		}
+		if cleaned {
+			if deadlineExpired(mono, holdDeadline) {
+				return snap, os.ErrDeadlineExceeded
+			}
+			snap.Ended = 0
+			snap.EndedState = sessionproof.FileAbsent
+		}
+	}
+	if touchValid && snap.GenerationState == sessionproof.FileValid && snap.EndedState != sessionproof.FileDamaged && (snap.EndedState != sessionproof.FileValid || snap.Generation > snap.Ended) && !deadlineExpired(mono, holdDeadline) {
+		m.touchGeneration(prefix, modTime)
+	}
+	return snap, nil
 }
 
 // isExecutionFile reports whether path ends in the exact-record suffix.
