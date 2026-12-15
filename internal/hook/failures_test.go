@@ -15,10 +15,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 func failureEnv(t *testing.T) func(string) string {
@@ -184,29 +186,59 @@ func TestNormalAllowsDoNotLogFailures(t *testing.T) {
 }
 
 func TestSlowFailureLoggerDoesNotHoldHook(t *testing.T) {
-	token := filepath.Join(t.TempDir(), "hub.token")
-	unblock := make(chan struct{})
-	written := make(chan struct{})
-	// The budget expires as soon as it starts, so Run must answer while the writer is still
-	// blocked in its configuration. Order, not speed, is what is checked.
-	expired := func(time.Duration) <-chan time.Time {
-		c := make(chan time.Time)
-		close(c)
-		return c
-	}
-	out := (Runner{ClientName: "copilot", EventName: "preToolUse", Stdin: strings.NewReader("{"), Getenv: func(key string) string {
-		<-unblock
-		if key == "IRIS_TOKEN_FILE" {
-			return token
-		}
-		return ""
-	}, logAfter: expired, logged: func() { close(written) }}).Run()
-	assertAllow(t, ClientCopilot, out)
-	close(unblock)
-	<-written
-	entries, err := ReadRecentFailures(token, 1)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("failure was not recorded after logging resumed: %v %v", entries, err)
+	for _, tc := range []struct {
+		name         string
+		resumeOffset time.Duration
+		wantEntries  int
+	}{
+		{"resume before log deadline", -time.Millisecond, 1},
+		{"resume after log deadline", time.Millisecond, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := failureEnv(t)("IRIS_TOKEN_FILE")
+			synctest.Test(t, func(t *testing.T) {
+				started := make(chan struct{})
+				unblock := make(chan struct{})
+				defer close(unblock)
+				start := time.Now()
+				now := start
+				r := Runner{
+					ClientName: "copilot",
+					EventName:  "preToolUse",
+					Stdin:      strings.NewReader("{"),
+					Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+					Now:        func() time.Time { return now },
+					Getenv: func(key string) string {
+						if key != "IRIS_TOKEN_FILE" {
+							return ""
+						}
+						close(started)
+						<-unblock
+						return token
+					},
+				}
+				out := r.Run()
+				assertAllow(t, ClientCopilot, out)
+				select {
+				case <-started:
+				default:
+					t.Fatal("hook returned before the logger reached the stalled token lookup")
+				}
+				if elapsed := time.Since(start); elapsed != failureLogBudget {
+					t.Errorf("hook returned after %v, want the logging budget %v", elapsed, failureLogBudget)
+				}
+				// The watchdog ran on virtual time. Move the recorder clock to the
+				// chosen side of the absolute deadline before releasing the lookup.
+				now = start.Add(DefaultDeadline + failureLogBudget + tc.resumeOffset)
+			})
+			entries, err := ReadRecentFailures(token, 1)
+			if err != nil || len(entries) != tc.wantEntries {
+				t.Fatalf("after logging resumed: entries = %v, err = %v, want %d entries", entries, err, tc.wantEntries)
+			}
+			if tc.wantEntries == 1 && entries[0].Stage != "decode" {
+				t.Fatalf("entry stage = %q, want decode", entries[0].Stage)
+			}
+		})
 	}
 }
 
