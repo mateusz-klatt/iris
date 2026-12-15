@@ -1,6 +1,6 @@
 # ADR 041: Criteria for Iris 1.0
 
-Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendment-of-2026-12-12-criterion-3) on 2026-12-12. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
+Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendment-of-2026-12-12-criterion-3) on 2026-12-12. [Criteria 1 and 5 were waived](#amendment-of-2026-12-15-criteria-1-and-5) on 2026-12-15, and 1.0.0 was released that day. The original was accepted together with live, billable client measurements in batches. The owner confirmed criterion 6's scope the same day: client integrations only, with distribution and service checks tracked separately.
 
 **In short.** Iris stays at 0.x until all six criteria below hold. 1.0.0 is a promise that clients and operators can rely on the hub's contract and its rollback path. These criteria are the minimum evidence for that promise.
 
@@ -73,3 +73,21 @@ Iris 1.0.0 is tagged only when all of the following hold:
 
 - If a client starts to reuse IDs, a second, different edit can pass without a claim. The release routine therefore [repeats the captures](../release.md#client-call-ids) for new client versions.
 - [#464](https://github.com/mateusz-klatt/iris/issues/464) sketches a digest that could show that two requests with one key differ in tool, paths or rename ends. It could not see a change of content alone. Adding a denial later needs a review against the [compatibility policy](../compatibility.md).
+
+## Amendment of 2026-12-15: criteria 1 and 5
+
+**Decided by the owner on 2026-12-15.** In the owner's words: "zrobmy odrazu 1.0.0... pozniej nawyzej sie zrobi latket 1.0.1" (release 1.0.0 now; if needed, a 1.0.1 patch follows). The owner confirmed it the same day.
+
+**What changes:**
+- **Criterion 1:** the days in production without a regression from session succession are no longer required before 1.0.0.
+- **Criterion 5:** 1.0.0 is tagged directly on the commit that passed the full post-merge gate, without a `1.0.0-rc` tag and without its days in production.
+- **Unchanged:** criteria 2, 3, 4 and 6 stand as written, and #697 records them as met, together with every fix tracked for 1.0.
+
+**What this means for 1.0.x:**
+- The production evidence that criteria 1 and 5 were meant to collect now comes after the release.
+- A regression found in production ships as a 1.0.x patch release.
+- Its rollback path is the one 1.0.0 promises: the previous image with the live database.
+
+**Not measured at release:**
+- The Windows repeats in #728 of rows that the merges after #691 and #700 touched, because the Windows seat was offline. The macOS repeats were done on v0.16.0.
+- `iris doctor --live` for Antigravity, because the fleet's model policy excludes the fixed model it uses (#755).
