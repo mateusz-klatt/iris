@@ -136,7 +136,9 @@ jobs:
       - run: go vet ./...
       # Includes the package-discovery regression with a Go package under
       # node_modules; it runs on every OS without needing npm or Node.
-      - run: go test -coverprofile=coverage-${{ matrix.os }}.out ./...
+      # internal/store takes 5 to 7 minutes on windows-latest, so Go's default
+      # 10-minute package timeout fails a PR whenever one runner is slow.
+      - run: go test -timeout=20m -coverprofile=coverage-${{ matrix.os }}.out ./...
         # PowerShell would split the flag at the dot in its value.
         shell: bash
         env:
