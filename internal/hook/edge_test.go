@@ -200,11 +200,11 @@ func TestClaimPathsKeepsARenameOnlyWhenBothEndsAreInside(t *testing.T) {
 		t.Fatal(from, to, skipped)
 	}
 	_, from, to, skipped = r.claimPaths(repo, Event{RenameFrom: "/r/a", RenameTo: "/elsewhere/b"})
-	if from != "" || to != "" || len(skipped) != 1 || skipped[0].reason != skipReasonEscape {
+	if from != "" || to != "" || len(skipped) != 1 || skipped["/elsewhere/b"] != EscapedEditPath {
 		t.Fatal(from, to, skipped)
 	}
 	_, from, to, skipped = r.claimPaths(repo, Event{RenameFrom: "/elsewhere/a", RenameTo: "/r/b"})
-	if from != "" || to != "" || len(skipped) != 1 || skipped[0].reason != skipReasonEscape {
+	if from != "" || to != "" || len(skipped) != 1 || skipped["/elsewhere/a"] != EscapedEditPath {
 		t.Fatal(from, to, skipped)
 	}
 }

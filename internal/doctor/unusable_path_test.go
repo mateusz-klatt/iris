@@ -19,11 +19,12 @@ func TestUnusableEditPathObservationInDoctorAndBundle(t *testing.T) {
 	if err := os.WriteFile(token, []byte("tok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	obs := fmt.Sprintf(`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n"+
-		`{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n",
-		now.Add(-2*time.Minute).Format(time.RFC3339), hook.UnusableEditPath,
-		now.Add(-time.Minute).Format(time.RFC3339), hook.EscapedEditPath)
-	if err := os.WriteFile(filepath.Join(dir, "hook-observed.log"), []byte(obs), 0o600); err != nil {
+	var obs strings.Builder
+	for i, reason := range []string{hook.UnusableEditPath, hook.EscapedEditPath, hook.EscapedEditPath} {
+		fmt.Fprintf(&obs, `{"time":%q,"client":"claude","event":"PreToolUse","stage":"observed","error":%q}`+"\n",
+			now.Add(time.Duration(i-3)*time.Minute).Format(time.RFC3339), reason)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hook-observed.log"), []byte(obs.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	res := Result{
@@ -36,11 +37,11 @@ func TestUnusableEditPathObservationInDoctorAndBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := res.Report.Clients[0].Detail
-	if !strings.Contains(detail, hook.UnusableEditPath+" (1)") || !strings.Contains(detail, hook.EscapedEditPath+" (1)") {
+	if !strings.Contains(detail, hook.UnusableEditPath+" (1)") || !strings.Contains(detail, hook.EscapedEditPath+" (2)") {
 		t.Fatalf("doctor detail = %q, want %s and %s", detail, hook.UnusableEditPath, hook.EscapedEditPath)
 	}
 	bundle := NewBundle(res, "v1.0.0", now)
-	if len(bundle.Observations) != 2 || bundle.Observations[0].Category != hook.EscapedEditPath || bundle.Observations[1].Category != hook.UnusableEditPath {
-		t.Fatalf("bundle observations = %+v, want [%s, %s]", bundle.Observations, hook.EscapedEditPath, hook.UnusableEditPath)
+	if len(bundle.Observations) != 2 || bundle.Observations[0].Category != hook.EscapedEditPath || bundle.Observations[0].Count != 2 || bundle.Observations[1].Category != hook.UnusableEditPath || bundle.Observations[1].Count != 1 {
+		t.Fatalf("bundle observations = %+v, want two %q and one %q", bundle.Observations, hook.EscapedEditPath, hook.UnusableEditPath)
 	}
 }

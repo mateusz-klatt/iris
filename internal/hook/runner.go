@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,9 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/claimpath"
-	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
@@ -481,18 +478,14 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 		// Other checkouts are looked for before registering only when the event's own holds none
 		// of the paths: then they alone decide whether the edit needs the hub at all.
 		var groups []hubclient.ClaimGroup
-		var groupSkipped []skippedPath
+		var groupSkipped map[string]string
 		var groupsResolved bool
 		if len(paths) == 0 {
 			groups, groupSkipped = r.fileGroups(repo, ev)
 			groupsResolved = true
 			if len(groups) == 0 {
 				observeSkippedPaths(state, groupSkipped)
-				out := allowWithNotice(ev, groupSkipped)
-				if hasUnusable(groupSkipped) {
-					return state.fail(failNoPaths, out)
-				}
-				return r.finish(state, ev, out)
+				return r.allowWithoutClaimPaths(state, ev, allow, groupSkipped)
 			}
 		}
 		// Touch needs an execution id. The hook only has the client session id,
@@ -529,6 +522,11 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			// Intervening fileGroups work runs before the final admission check & publication.
 			groups, groupSkipped = r.fileGroups(repo, ev)
 		}
+		skipped := ownSkipped
+		if useFileClaims {
+			skipped = groupSkipped
+		}
+		observeSkippedPaths(state, skipped)
 		if ok, admitErr := r.finalAdmitAndPublish(ctx, attempt); !ok {
 			if admitErr == errEndedGeneration {
 				return r.finish(state, ev, Encode(ev, Decision{Action: ActionDeny, Reason: endedSessionRefused}))
@@ -536,27 +534,15 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			return state.fail(admitErr, r.failOpen(state, ev, admitErr, allow))
 		}
 		r.learnScope(sess.Capabilities)
-		skipped := ownSkipped
-		if useFileClaims {
-			skipped = groupSkipped
+		if (useFileClaims && len(groups) == 0) || (!useFileClaims && len(paths) == 0) {
+			state.at("paths")
+			return r.allowWithoutClaimPaths(state, ev, allow, skipped)
 		}
 		state.at("touch")
 		var touch hubclient.TouchResponse
 		if useFileClaims {
-			observeSkippedPaths(state, skipped)
 			touch, err = files.TouchFiles(ctx, hubclient.TouchFilesRequest{ExecutionID: sess.ExecutionID, Generation: sess.Generation, ToolCallID: ev.ToolCallID, Groups: groups})
-		} else if len(paths) == 0 {
-			// An older hub takes paths of the event's checkout only, and none of these is.
-			// Paths placed in another checkout by fileGroups are not refusals; only paths
-			// fileGroups itself could not claim are observed and reported.
-			observeSkippedPaths(state, groupSkipped)
-			out := allowWithNotice(ev, groupSkipped)
-			if hasUnusable(groupSkipped) {
-				return state.fail(failNoPaths, out)
-			}
-			return r.finish(state, ev, out)
 		} else {
-			observeSkippedPaths(state, skipped)
 			touch, err = r.Hub.Touch(ctx, hubclient.TouchRequest{
 				ExecutionID: sess.ExecutionID,
 				Generation:  sess.Generation,
@@ -582,11 +568,6 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 			// The touch already brought the counts, so this costs no request.
 			if note := r.attentionNote(ctx, ev, touch.Attention, false, fromReplay); note != "" {
 				d.Context = strings.TrimSpace(d.Context + "\n" + note)
-			}
-		}
-		if d.Action == ActionAllow && carriesPreToolNotice(ev.Client) {
-			if notice := unclaimedPathsNotice(skipped); notice != "" {
-				d.Context = strings.TrimSpace(d.Context + "\n" + notice)
 			}
 		}
 		return r.finish(state, ev, Encode(ev, d))
@@ -1064,126 +1045,38 @@ const (
 	// EscapedEditPath is the observation recorded when an edit hook cannot claim
 	// a path because it escapes the checkout(s) Iris tracks.
 	EscapedEditPath = "edit path outside worktree"
-
-	skipReasonUnusable = "unusable"
-	skipReasonEscape   = "escape"
-
-	maxNoticePaths     = 3
-	maxNoticeNameBytes = 120
 )
-
-type skippedPath struct {
-	raw    string
-	reason string
-}
-
-// carriesPreToolNotice reports whether a client's PreToolUse allow output has an
-// advisory text field in encode.go:
-//   - claude, codex: hookSpecificOutput.additionalContext
-//   - copilot, grok: additionalContext
-//   - cursor:        agent_message (alongside permission="allow")
-//
-// Antigravity (PreToolUse only encodes decision/reason; injectSteps/systemMessage is
-// for SessionStart/PreInvocation/Warn) and Kimi (stdout ignored on allow) have no
-// PreToolUse allow context field, so their valid allow output stays unchanged (D3).
-func carriesPreToolNotice(c Client) bool {
-	switch c {
-	case ClientClaude, ClientCodex, ClientCopilot, ClientCursor, ClientGrok:
-		return true
-	default:
-		return false
-	}
-}
 
 func skipReasonFor(err error) string {
 	if errors.Is(err, gitinfo.ErrEscape) {
-		return skipReasonEscape
+		return EscapedEditPath
 	}
-	return skipReasonUnusable
+	return UnusableEditPath
 }
 
-func addSkipped(list []skippedPath, seen map[string]bool, raw, reason string) ([]skippedPath, map[string]bool) {
-	if seen == nil {
-		seen = map[string]bool{}
-	}
-	if seen[raw] {
-		return list, seen
-	}
-	seen[raw] = true
-	return append(list, skippedPath{raw: raw, reason: reason}), seen
-}
-
-func hasUnusable(skipped []skippedPath) bool {
+func observeSkippedPaths(state *runState, skipped map[string]string) {
+	// Raw paths only deduplicate refusals within one edit. The log gets the fixed reasons.
 	for _, s := range skipped {
-		if s.reason == skipReasonUnusable {
-			return true
+		state.observe(s)
+	}
+}
+
+func (r Runner) allowWithoutClaimPaths(state *runState, ev Event, allow Output, skipped map[string]string) Output {
+	for _, reason := range skipped {
+		if reason == UnusableEditPath {
+			return state.fail(failNoPaths, allow)
 		}
 	}
-	return false
+	return r.finish(state, ev, allow)
 }
 
-func observeSkippedPaths(state *runState, skipped []skippedPath) {
-	var sawUnusable, sawEscape bool
-	for _, s := range skipped {
-		if s.reason == skipReasonEscape {
-			sawEscape = true
-		} else {
-			sawUnusable = true
-		}
-	}
-	if sawUnusable {
-		state.observe(UnusableEditPath)
-	}
-	if sawEscape {
-		state.observe(EscapedEditPath)
-	}
-}
-
-func allowWithNotice(ev Event, skipped []skippedPath) Output {
-	d := Decision{Action: ActionAllow}
-	if carriesPreToolNotice(ev.Client) {
-		d.Context = unclaimedPathsNotice(skipped)
-	}
-	return Encode(ev, d)
-}
-
-func unclaimedPathsNotice(skipped []skippedPath) string {
-	if len(skipped) == 0 {
-		return ""
-	}
-	noun := "paths"
-	if len(skipped) == 1 {
-		noun = "path"
-	}
-	limit := min(len(skipped), maxNoticePaths)
-	shown := make([]string, limit)
-	for i := range limit {
-		shown[i] = boundNoticeName(skipped[i].raw) + " (" + skipped[i].reason + ")"
-	}
-	names := strings.Join(shown, ", ")
-	if rest := len(skipped) - limit; rest > 0 {
-		names += fmt.Sprintf(", and %d more", rest)
-	}
-	return fmt.Sprintf("Iris could not claim %d %s: %s.", len(skipped), noun, names)
-}
-
-func boundNoticeName(raw string) string {
-	s := display.Inline(raw)
-	if budget.Encoded(s) <= maxNoticeNameBytes {
-		return s
-	}
-	const mark = "…"
-	return budget.Cut(s, maxNoticeNameBytes-budget.Encoded(mark)) + mark
-}
-
-func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string, skipped []skippedPath) {
-	var seenSkip map[string]bool
-	paths, skipped, seenSkip = repoPathsSeen(repo.Worktree, ev.CWD, ev.Paths)
+func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, to string, skipped map[string]string) {
+	paths, skipped = repoPaths(repo.Worktree, ev.CWD, ev.Paths)
 	if ev.RenameFrom != "" {
-		from = resolveOne(repo.Worktree, ev.CWD, ev.RenameFrom, &skipped, &seenSkip)
+		from = resolveOne(repo.Worktree, ev.CWD, ev.RenameFrom, skipped)
 	}
 	if ev.RenameTo != "" {
-		to = resolveOne(repo.Worktree, ev.CWD, ev.RenameTo, &skipped, &seenSkip)
+		to = resolveOne(repo.Worktree, ev.CWD, ev.RenameTo, skipped)
 	}
 	if from == "" || to == "" {
 		from, to = "", ""
@@ -1191,35 +1084,29 @@ func (r Runner) claimPaths(repo gitinfo.Repo, ev Event) (paths []string, from, t
 	return paths, from, to, skipped
 }
 
-func repoPaths(root, cwd string, paths []string) ([]string, []skippedPath) {
-	usable, skipped, _ := repoPathsSeen(root, cwd, paths)
-	return usable, skipped
-}
-
-func repoPathsSeen(root, cwd string, paths []string) ([]string, []skippedPath, map[string]bool) {
+func repoPaths(root, cwd string, paths []string) ([]string, map[string]string) {
 	var out []string
 	seen := map[string]bool{}
-	var skipped []skippedPath
-	var seenSkip map[string]bool
+	skipped := map[string]string{}
 	for _, p := range paths {
-		rel := resolveOne(root, cwd, p, &skipped, &seenSkip)
+		rel := resolveOne(root, cwd, p, skipped)
 		if rel == "" || seen[rel] {
 			continue
 		}
 		seen[rel] = true
 		out = append(out, rel)
 	}
-	return out, skipped, seenSkip
+	return out, skipped
 }
 
-func resolveOne(root, cwd, p string, skipped *[]skippedPath, seenSkip *map[string]bool) string {
+func resolveOne(root, cwd, p string, skipped map[string]string) string {
 	rel, err := gitinfo.Resolve(root, cwd, p)
 	if err != nil {
-		*skipped, *seenSkip = addSkipped(*skipped, *seenSkip, p, skipReasonFor(err))
+		skipped[p] = skipReasonFor(err)
 		return ""
 	}
 	if _, err := claimpath.CleanTouch(rel); err != nil {
-		*skipped, *seenSkip = addSkipped(*skipped, *seenSkip, p, skipReasonUnusable)
+		skipped[p] = UnusableEditPath
 		return ""
 	}
 	return rel

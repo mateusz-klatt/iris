@@ -48,7 +48,7 @@ func TestFileGroupsPlaceEachPathInItsOwnCheckout(t *testing.T) {
 	}
 	ev := Event{CWD: root, Paths: []string{filepath.Join(root, "README.md"), "frontend/src/x.ts", filepath.Join(other, "src", "main.go"), filepath.Join(t.TempDir(), "loose.txt"), "README.md"}, RenameFrom: "frontend/src/old.ts", RenameTo: "frontend/src/new.ts"}
 	groups, skipped := Runner{}.fileGroups(repo, ev)
-	if len(groups) != 3 || len(skipped) != 1 || skipped[0].reason != skipReasonEscape {
+	if len(groups) != 3 || len(skipped) != 1 || skipped[ev.Paths[3]] != EscapedEditPath {
 		t.Fatalf("groups %+v skipped %+v", groups, skipped)
 	}
 	if groups[0].Worktree != root || groups[0].Branch != "main" || !reflect.DeepEqual(groups[0].Paths, []string{"README.md"}) {
@@ -86,7 +86,7 @@ func TestAnUnreadableNestedCheckoutLeavesItsPathsWithTheEvent(t *testing.T) {
 		t.Fatalf("groups %+v skipped=%+v", groups, skipped)
 	}
 	// A directory that is in no checkout at all, and outside the event's, takes nothing and records escape.
-	if got, skipped := (Runner{}).fileGroups(repo, Event{CWD: root, Paths: []string{"/"}}); len(got) != 0 || len(skipped) != 1 || skipped[0].reason != skipReasonEscape {
+	if got, skipped := (Runner{}).fileGroups(repo, Event{CWD: root, Paths: []string{"/"}}); len(got) != 0 || len(skipped) != 1 || skipped["/"] != EscapedEditPath {
 		t.Fatalf("the filesystem root: %+v skipped=%+v", got, skipped)
 	}
 }
@@ -123,8 +123,7 @@ func (h fileHub) TouchFiles(_ context.Context, req hubclient.TouchFilesRequest) 
 func (fileHub) EndExecution(context.Context, string, int) error { return nil }
 
 // A hub that names file_claims gets the edit's paths grouped by checkout and decides the edit. An
-// older hub gets the paths of the event's checkout as before, and an edit with none of those
-// needs no call.
+// older hub gets the paths of the event's checkout and records any paths it could not touch.
 func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
 	root, modules := withSubmodule(t)
 	remote := "https://" + "fake-user:fake-pass" + "@example.com/frontend.git"
@@ -135,8 +134,9 @@ func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
 	edit := func(path string) string {
 		return fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Edit","tool_use_id":"call-1","tool_input":{"file_path":%q,"old_string":"a","new_string":"b"}}`, root, path)
 	}
+	getenv := failureEnv(t)
 	run := func(hub fileHub, path string) Output {
-		return Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(edit(path)), Hub: hub, after: never}.Run()
+		return Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(edit(path)), Hub: hub, Getenv: getenv, after: never, logAfter: never}.Run()
 	}
 	var files []hubclient.TouchFilesRequest
 	var plain []hubclient.TouchRequest
@@ -158,7 +158,53 @@ func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
 		t.Fatal("the older hub did not get a plain claim for the submodule path")
 	}
 	out = run(older, filepath.Join(other, "src", "main.go"))
-	if len(plain) != 1 || string(out.Stdout) != "{}\n" {
-		t.Fatalf("another project's file on an older hub: plain %+v, %q", plain, out.Stdout)
+	assertAllow(t, ClientClaude, out)
+	if len(files) != 1 || len(plain) != 1 {
+		t.Fatalf("another project's file on an older hub: grouped %+v, plain %+v", files, plain)
+	}
+	obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10)
+	if err != nil || len(obs) != 1 || obs[0].Error != EscapedEditPath {
+		t.Fatalf("observations = %+v, %v; want one %q", obs, err, EscapedEditPath)
+	}
+}
+
+func TestGroupedEditWithNoUsablePathsDoesNotTouch(t *testing.T) {
+	root, modules := withSubmodule(t)
+	// Exercise POSIX name rules even when the checkout backing discovery is on Windows.
+	t.Chdir(root)
+	worktree := filepath.ToSlash(root[len(filepath.VolumeName(root)):])
+	parent := gitinfo.Repo{Worktree: worktree, GitDir: filepath.Join(root, ".git")}
+	child := gitinfo.Repo{Worktree: worktree + "/frontend", GitDir: modules}
+	var files []hubclient.TouchFilesRequest
+	var plain []hubclient.TouchRequest
+	getenv := failureEnv(t)
+	body := fmt.Sprintf(`{"session_id":"s1","cwd":%q,"tool_name":"Write","tool_input":{"file_path":"frontend/c:/x"}}`, worktree)
+	out := Runner{
+		ClientName: "claude",
+		EventName:  "PreToolUse",
+		Stdin:      strings.NewReader(body),
+		Hub:        fileHub{capabilities: []string{"file_claims"}, files: &files, plain: &plain},
+		Getenv:     getenv,
+		Find: func(dir string) (gitinfo.Repo, error) {
+			dir = filepath.ToSlash(dir)
+			if dir == worktree {
+				return parent, nil
+			}
+			if dir == child.Worktree {
+				return child, nil
+			}
+			t.Errorf("unexpected checkout discovery in %q", dir)
+			return gitinfo.Repo{}, gitinfo.ErrNotRepo
+		},
+		after:    never,
+		logAfter: never,
+	}.Run()
+	assertAllow(t, ClientClaude, out)
+	if len(files) != 0 || len(plain) != 0 {
+		t.Fatalf("unexpected touch: grouped %+v, plain %+v", files, plain)
+	}
+	obs, err := ReadRecentObservations(getenv("IRIS_TOKEN_FILE"), 10)
+	if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+		t.Fatalf("observations = %+v, %v; want one %q", obs, err, UnusableEditPath)
 	}
 }

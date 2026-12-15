@@ -221,7 +221,7 @@ func TestEditPathsAllowColonAfterNonDriveCharacter(t *testing.T) {
 	}
 	// On Windows, C:/outside is on drive C: and escapes a worktree on drive D:.
 	winPaths, winSkipped := repoPaths(`D:\worktree`, `D:\worktree\nested`, []string{"C:/outside", `sub\edit.go`})
-	if len(winPaths) != 1 || winPaths[0] != "nested/sub/edit.go" || len(winSkipped) != 1 || winSkipped[0].reason != skipReasonEscape {
+	if len(winPaths) != 1 || winPaths[0] != "nested/sub/edit.go" || len(winSkipped) != 1 || winSkipped["C:/outside"] != EscapedEditPath {
 		t.Fatalf("Windows edit paths: %q skipped=%+v", winPaths, winSkipped)
 	}
 }

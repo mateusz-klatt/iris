@@ -18,8 +18,8 @@ type fileTouchHub interface {
 // or above the file that has a .git entry, so a submodule's file is its own repository's, wherever
 // the session was started (ADR 033). repo is the event's checkout, which is not read again. A path
 // that cannot be placed belongs to repo, as it did before, when it lies inside it; otherwise it is
-// returned in skipped with its reason ("unusable" or "escape") so no refusal is silent.
-func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup, []skippedPath) {
+// returned in skipped with its observation text.
+func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup, map[string]string) {
 	raw := append([]string{}, ev.Paths...)
 	for _, p := range []string{ev.RenameFrom, ev.RenameTo} {
 		if p != "" {
@@ -29,23 +29,22 @@ func (r Runner) fileGroups(repo gitinfo.Repo, ev Event) ([]hubclient.ClaimGroup,
 	var groups []hubclient.ClaimGroup
 	index := map[string]int{}
 	seen := map[string]bool{}
-	var skipped []skippedPath
-	var seenSkip map[string]bool
+	skipped := map[string]string{}
 	places := map[string]gitinfo.Repo{}
 	for _, p := range raw {
 		rp, err := gitinfo.ResolvePath(repo.Worktree, ev.CWD, p)
 		if err != nil {
-			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonFor(err))
+			skipped[p] = skipReasonFor(err)
 			continue
 		}
 		place := r.placeOf(rp.Dir(), repo, places)
 		rel, err := rp.RelativeTo(place.Worktree)
 		if err != nil {
-			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonFor(err))
+			skipped[p] = skipReasonFor(err)
 			continue
 		}
 		if _, err := claimpath.CleanTouch(rel); err != nil {
-			skipped, seenSkip = addSkipped(skipped, seenSkip, p, skipReasonUnusable)
+			skipped[p] = UnusableEditPath
 			continue
 		}
 		i, found := index[place.GitDir]

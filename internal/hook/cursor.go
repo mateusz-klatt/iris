@@ -1,6 +1,9 @@
 package hook
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 type cursorAdapter struct{}
 
@@ -67,6 +70,23 @@ func (cursorAdapter) Decode(eventName string, payload []byte) (Event, error) {
 	}
 	if ev.SessionID == "" {
 		return Event{}, errNoSession
+	}
+	if strings.HasPrefix(ev.CWD, "/") && !strings.HasPrefix(ev.CWD, "//") {
+		// Windows captures rebased onto a POSIX workspace can keep the Windows
+		// separator immediately after the workspace path. Preserve the legacy
+		// claim for that form and keep backslashes inside POSIX names literal.
+		prefix := ev.CWD + `\`
+		fixPath := func(path string) string {
+			if suffix, ok := strings.CutPrefix(path, prefix); ok {
+				return ev.CWD + "/" + suffix
+			}
+			return path
+		}
+		for i, path := range ev.Paths {
+			ev.Paths[i] = fixPath(path)
+		}
+		ev.RenameFrom = fixPath(ev.RenameFrom)
+		ev.RenameTo = fixPath(ev.RenameTo)
 	}
 	return ev, nil
 }

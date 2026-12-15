@@ -189,9 +189,10 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    `hub request failed: too_large (request_body_limit)`, or `hub request failed: too_large (unknown)`
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
-   Unknown tools,
-   cross-loads, unusable or escaped edit paths (`unusable edit path`, `edit path outside worktree`),
-   and shell reconcile skips (`shell
+   The hook records each distinct edit path it cannot claim on the route it uses as `unusable
+   edit path` or `edit path outside worktree`. It gives the model no notice about those paths
+   (#752). `iris doctor` reports the refusal counts from `hook-observed.log`.
+   Unknown tools, cross-loads, and shell reconcile skips (`shell
    reconcile skipped (claim_reserve): <count> path(s)` at the headroom ceiling, `shell reconcile
    skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
    or unrecognized) are not
@@ -1346,6 +1347,9 @@ Windows drive prefix. It refuses empty and absolute paths, drive prefixes, `..` 
 backslashes and NUL. Edit touches also refuse other control characters.
 Older hubs can still return `bad_request` for these literal names. A rejected touch has no
 stored retry result, so the same request can be checked after upgrading the hub.
+For compatibility with rebased Cursor Windows payloads, the Cursor adapter treats a backslash
+immediately after the exact POSIX workspace path as a separator. Backslashes within a POSIX
+filename remain literal and the hook cannot claim those names.
 Antigravity runs hooks in `.agents/`, so its adapter takes the root from `workspacePaths`.
 A `.git` that discovery finds but cannot stat, read or parse is a failure of its own, never the
 absence of a checkout, so its session is not taken for one outside git (ADR 034).
