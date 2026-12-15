@@ -132,7 +132,12 @@ func readExactRecordDeadline(path string, now func() time.Time, deadline time.Ti
 		if deadlineExpired(now, deadline) {
 			return sessionproof.Record{}, "", os.ErrDeadlineExceeded
 		}
-		if _, serrr := lstatSessionFile(path); sessionPathAbsent(path, serrr) {
+		_, serrr := lstatSessionFile(path)
+		absent, absErr := sessionPathAbsentDeadline(path, serrr, now, deadline)
+		if absErr != nil {
+			return sessionproof.Record{}, "", absErr
+		}
+		if absent {
 			return sessionproof.Record{}, sessionproof.FileAbsent, nil
 		}
 		return sessionproof.Record{}, sessionproof.FileDamaged, sessionproof.ErrInvalidRecord
@@ -248,20 +253,27 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	if deadlineExpired(mono, callerDeadline) {
 		return snap, os.ErrDeadlineExceeded
 	}
-	// When session_succession is OFF, keep the 50 ms acquisition-only budget
-	// (no hold deadline) and never open .execution.
-	mode := m.acquireOnlyWithCaller(callerDeadline)
+	// Under OFF, keep the 50 ms wait budget and never open .execution, while enforcing
+	// callerDeadline across lock open/wait and reads so a late inspection cannot admit.
+	var mode lockHoldMode
 	if successionEnabled {
 		reserve := evidenceHubReserve(mono(), callerDeadline)
 		mode = m.evidenceWait(callerDeadline, reserve)
+	} else if !callerDeadline.IsZero() {
+		mode = m.fullHold(callerDeadline)
+	} else {
+		mode = acquireOnly(hookLockBudget)
 	}
 	unlock, grantedAt, err := m.lockAcquireWithGrant(mode)
 	if err != nil {
+		if !successionEnabled && !callerDeadline.IsZero() && deadlineExpired(mono, callerDeadline) {
+			return snap, os.ErrDeadlineExceeded
+		}
 		return snap, err
 	}
 	defer unlock()
 
-	var holdDeadline time.Time
+	holdDeadline := callerDeadline
 	if successionEnabled {
 		// Start the 50 ms hold budget at lock grant, counting .lock timestamp I/O inside it.
 		holdDeadline = lockBudgetDeadlineAt(grantedAt, callerDeadline)

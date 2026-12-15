@@ -1553,7 +1553,7 @@ func TestNonClaimCallersAndSuccessionOffKeep50msBudget(t *testing.T) {
 			t.Fatalf("OFF finalAdmitAndPublish waited past 50 ms and wrote G%d (%v)", gen, err)
 		}
 
-		// OFF inspect has no post-lock hold deadline and never triggers a second try.
+		// OFF inspect has no 50 ms post-lock hold cap before callerDeadline and never triggers a second try.
 		m2 := newFileMemory(t)
 		clock := time.Unix(1_750_000_000, 0)
 		m2.now = func() time.Time { return clock }
@@ -1575,7 +1575,7 @@ func TestNonClaimCallersAndSuccessionOffKeep50msBudget(t *testing.T) {
 		prefix := m2.name("claude", "off-hold")
 		generationFileOpen = func(path string) (*os.File, error) {
 			if path == prefix {
-				clock = clock.Add(time.Hour)
+				clock = clock.Add(2 * hookLockBudget)
 			}
 			return origGenOpen(path)
 		}
@@ -3840,6 +3840,220 @@ func TestExpiredContextKeepsSuccessionAndStopsOffInspectBeforeIO(t *testing.T) {
 			}
 			if lockOpens != 0 {
 				t.Fatalf("inspectEvidenceWithTouch %s opened lock past deadline after dir lstat: %d", label, lockOpens)
+			}
+		})
+	}
+}
+
+func TestReadExactRecordOpenRaceLstatDeadlineAndDamage(t *testing.T) {
+	t.Run("late open-race lstat returns deadline exceeded instead of absence", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "open-race.execution")
+		if err := os.WriteFile(path, []byte("placeholder"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origOpen, origLstat := exactRecordOpen, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordOpen = origOpen
+			lstatSessionFile = origLstat
+		})
+		openCalled := false
+		exactRecordOpen = func(string, exactRecordID) (*os.File, error) {
+			openCalled = true
+			return nil, os.ErrNotExist
+		}
+		lstatSessionFile = func(p string) (os.FileInfo, error) {
+			if openCalled && p == path {
+				clock = deadline
+				return nil, os.ErrNotExist
+			}
+			return origLstat(p)
+		}
+		if _, st, err := readExactRecordDeadline(path, func() time.Time { return clock }, deadline); !errors.Is(err, os.ErrDeadlineExceeded) || st != "" {
+			t.Fatalf("late open-race lstat = (%v, %v), want (\"\", ErrDeadlineExceeded)", st, err)
+		}
+	})
+
+	t.Run("late open-race non-absent lstat keeps damage", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "open-race-dir.execution")
+		if err := os.WriteFile(path, []byte("placeholder"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Unix(1_750_000_000, 0)
+		clock := start
+		deadline := start.Add(hookLockBudget)
+		origOpen, origLstat := exactRecordOpen, lstatSessionFile
+		t.Cleanup(func() {
+			exactRecordOpen = origOpen
+			lstatSessionFile = origLstat
+		})
+		openCalled := false
+		exactRecordOpen = func(p string, _ exactRecordID) (*os.File, error) {
+			openCalled = true
+			_ = os.Remove(p)
+			if mkErr := os.Mkdir(p, 0o700); mkErr != nil {
+				t.Fatal(mkErr)
+			}
+			return nil, os.ErrNotExist
+		}
+		lstatSessionFile = func(p string) (os.FileInfo, error) {
+			info, err := origLstat(p)
+			if openCalled && p == path {
+				clock = deadline
+			}
+			return info, err
+		}
+		if _, st, err := readExactRecordDeadline(path, func() time.Time { return clock }, deadline); st != sessionproof.FileDamaged || !errors.Is(err, sessionproof.ErrInvalidRecord) {
+			t.Fatalf("late open-race dir = (%v, %v), want (FileDamaged, ErrInvalidRecord)", st, err)
+		}
+	})
+}
+
+func TestOFFInspectionAndFinalInspectReturnMandatoryTimeoutPastDeadline(t *testing.T) {
+	newEditEnv := func(t *testing.T, session string) (string, func(string) string, fileMemory, *time.Time, time.Time, *m2cHub, Runner) {
+		t.Helper()
+		root := gitRepo(t)
+		getenv := successionProfile(t, failureEnv(t), false)
+		m := sessionsFor(getenv)
+		start := time.Now().Add(time.Hour)
+		now := start
+		deadline := start.Add(DefaultDeadline)
+		m.now = func() time.Time { return start }
+		m.mono = func() time.Time { return now }
+		m.Remember("claude", session, 2)
+		h := &m2cHub{
+			regFunc: func(context.Context, hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				return hubclient.SessionResponse{ExecutionID: m2cExecID(80), Generation: 3}, nil
+			},
+		}
+		target := filepath.Join(root, "a.go")
+		r := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":%q}}`, session, root, target)),
+			Hub:        h,
+			Memory:     m,
+			Getenv:     getenv,
+			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+			Now:        m.mono,
+			logAfter:   never,
+		}.withHubProfile()
+		return root, getenv, m, &now, deadline, h, r
+	}
+
+	t.Run("OFF inspect late lock open returns mandatory timeout and blocks registration and TouchFiles", func(t *testing.T) {
+		_, _, m, now, deadline, h, r := newEditEnv(t, "off-late-lock")
+		lockPath := filepath.Join(m.dir, sessionsLock)
+		origLockOpen := openSessionsLock
+		t.Cleanup(func() { openSessionsLock = origLockOpen })
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			f, err := origLockOpen(path, flags, perm)
+			if path == lockPath && err == nil {
+				*now = deadline
+			}
+			return f, err
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		state := &runState{stage: "read"}
+		out := r.execute(ctx, state)
+		assertAllow(t, ClientClaude, out)
+		if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("state failure = %v, want ErrDeadlineExceeded", err)
+		}
+		if _, merr := state.mandatoryStatus(nil); !errors.Is(merr, os.ErrDeadlineExceeded) {
+			t.Fatalf("mandatoryStatus = %v, want ErrDeadlineExceeded", merr)
+		}
+		if len(h.trace) != 0 {
+			t.Fatalf("OFF late lock open still called hub: %v", h.trace)
+		}
+		if gen, err := ReadGeneration(m.name("claude", "off-late-lock")); err != nil || gen != 2 {
+			t.Fatalf("generation file changed after OFF late lock open: G%d (%v)", gen, err)
+		}
+	})
+
+	t.Run("OFF inspect late read returns mandatory timeout and blocks registration and TouchFiles", func(t *testing.T) {
+		_, _, m, now, deadline, h, r := newEditEnv(t, "off-late-read")
+		prefix := m.name("claude", "off-late-read")
+		origGenOpen := generationFileOpen
+		t.Cleanup(func() { generationFileOpen = origGenOpen })
+		generationFileOpen = func(path string) (*os.File, error) {
+			f, err := origGenOpen(path)
+			if path == prefix && err == nil {
+				*now = deadline
+			}
+			return f, err
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		state := &runState{stage: "read"}
+		out := r.execute(ctx, state)
+		assertAllow(t, ClientClaude, out)
+		if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("state failure = %v, want ErrDeadlineExceeded", err)
+		}
+		if _, merr := state.mandatoryStatus(nil); !errors.Is(merr, os.ErrDeadlineExceeded) {
+			t.Fatalf("mandatoryStatus = %v, want ErrDeadlineExceeded", merr)
+		}
+		if len(h.trace) != 0 {
+			t.Fatalf("OFF late read still called hub: %v", h.trace)
+		}
+		if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
+			t.Fatalf("generation file changed after OFF late read: G%d (%v)", gen, err)
+		}
+	})
+
+	for _, lateTarget := range []string{"ended", "generation"} {
+		t.Run("OFF finalInspectOFF late "+lateTarget+" read blocks publication and TouchFiles", func(t *testing.T) {
+			session := "off-final-" + lateTarget
+			_, _, m, now, deadline, h, r := newEditEnv(t, session)
+			prefix := m.name("claude", session)
+			wantPath := prefix
+			if lateTarget == "ended" {
+				wantPath = prefix + ".ended"
+				if err := os.WriteFile(wantPath, []byte("1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Let preInspect complete before deadline, then expire during finalInspectOFF.
+			var regDone bool
+			prevReg := h.regFunc
+			h.regFunc = func(ctx context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				resp, err := prevReg(ctx, req)
+				regDone = true
+				return resp, err
+			}
+			origGenOpen := generationFileOpen
+			t.Cleanup(func() { generationFileOpen = origGenOpen })
+			generationFileOpen = func(path string) (*os.File, error) {
+				f, err := origGenOpen(path)
+				if regDone && path == wantPath && err == nil {
+					*now = deadline
+				}
+				return f, err
+			}
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			state := &runState{stage: "read"}
+			out := r.execute(ctx, state)
+			assertAllow(t, ClientClaude, out)
+			if _, err := state.snapshot(); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("state failure = %v, want ErrDeadlineExceeded", err)
+			}
+			if _, merr := state.mandatoryStatus(nil); !errors.Is(merr, os.ErrDeadlineExceeded) {
+				t.Fatalf("mandatoryStatus = %v, want ErrDeadlineExceeded", merr)
+			}
+			for _, call := range h.trace {
+				if strings.HasPrefix(call, "touch") {
+					t.Fatalf("OFF late finalInspectOFF still sent dependent touch: %v", h.trace)
+				}
+			}
+			if gen, err := ReadGeneration(prefix); err != nil || gen != 2 {
+				t.Fatalf("OFF late finalInspectOFF published generation G%d (%v), want G2 unchanged", gen, err)
 			}
 		})
 	}

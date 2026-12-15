@@ -399,7 +399,13 @@ func (r Runner) finalAdmitAndPublish(ctx context.Context, a *registrationAttempt
 func (a *registrationAttempt) finalInspectOFF(callerDeadline time.Time) error {
 	prefix := a.files.name(a.client, a.session)
 	endedPath := endedMarkerPath(prefix)
-	ended, expired, endErr := a.files.readEndMarker(endedPath)
+	mono := a.files.monoClock()
+	ended, expired, endErr := a.files.readEndMarkerDeadline(endedPath, callerDeadline)
+	if errors.Is(endErr, os.ErrDeadlineExceeded) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(endErr, 0, time.Time{})
+		return endErr
+	}
 	if endErr != nil {
 		a.state.observe(damagedGenerationObservation(endedPath))
 		a.damaged = true
@@ -411,7 +417,12 @@ func (a *registrationAttempt) finalInspectOFF(callerDeadline time.Time) error {
 		a.confirmedEnd = true
 	}
 
-	gen, genErr := readGenerationDeadline(prefix, a.files.monoClock(), callerDeadline)
+	gen, genErr := readGenerationDeadline(prefix, mono, callerDeadline)
+	if errors.Is(genErr, os.ErrDeadlineExceeded) {
+		a.state.enterMandatory(a.stage)
+		a.failMandatoryInspect(genErr, 0, time.Time{})
+		return genErr
+	}
 	if errors.Is(genErr, ErrInvalidGeneration) {
 		if a.confirmedEnd {
 			a.state.observe(damagedGenerationObservation(prefix))

@@ -647,36 +647,49 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			t.Fatal(err)
 		}
 		releaseLock := sync.OnceFunc(release)
-		// Release the file lock only after the goroutine has finished toldRevision's
-		// contention log and stopped before any second lock wait on the canceled ctx.
+		// Release the file lock only after the worker goroutine has exited.
 		t.Cleanup(releaseLock)
 
 		// The first pause is toldRevision's acquireOnly, which is not inside the mandatory
 		// section. Hold that pause, then fire the 25ms deadline. The deadline is one
 		// lockRetry into the 50ms budget, so directory protection and a slow Sleep cannot
 		// decide which one wins. Once unblocked after cancellation, preInspect must stop
-		// immediately instead of starting a second 50ms lock wait.
+		// immediately without making a second lock attempt.
 		start := time.Now()
 		var ticks atomic.Int64
 		ticks.Store(start.UnixNano())
 		var pauses atomic.Int64
 		var firstPause atomic.Int64
+		var lockOpens atomic.Int64
 		var overflow atomic.Bool
-		var loggedCalls atomic.Int64
 		entered := make(chan struct{})
 		releasePause := make(chan struct{})
-		drained := make(chan struct{})
+		workerDone := make(chan struct{})
 		var stopPause sync.Once
-		var drainOnce sync.Once
 		unblock := func() { stopPause.Do(func() { close(releasePause) }) }
-		markDrained := func() { drainOnce.Do(func() { close(drained) }) }
+
+		lockPath := filepath.Join(m.dir, sessionsLock)
+		origLockOpen := openSessionsLock
+		t.Cleanup(func() { openSessionsLock = origLockOpen })
+		openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+			if path == lockPath {
+				lockOpens.Add(1)
+			}
+			return origLockOpen(path, flags, perm)
+		}
+
+		waitWorker := func(where string) {
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-workerDone:
+			case <-timer.C:
+				t.Errorf("worker goroutine did not exit (%s): lockOpens=%d pauses=%d", where, lockOpens.Load(), pauses.Load())
+			}
+		}
 		t.Cleanup(func() {
 			unblock()
-			select {
-			case <-entered:
-				<-drained
-			default:
-			}
+			waitWorker("cleanup")
 		})
 		m.mono = func() time.Time { return time.Unix(0, ticks.Load()) }
 		m.pause = func(d time.Duration) {
@@ -689,7 +702,7 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 				return
 			}
 			overflow.Store(true)
-			panic("lock retry continued past canceled context")
+			ticks.Add(int64(time.Hour))
 		}
 		var deadline atomic.Int64
 		h := &m2cHub{}
@@ -697,13 +710,9 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			ClientName: "claude", EventName: "SessionStart",
 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
 			Hub:   h, Memory: m, Getenv: successionProfile(t, getenv, true),
-			Deadline: 25 * time.Millisecond,
-			logAfter: never,
-			logged: func() {
-				if loggedCalls.Add(1) == 2 {
-					markDrained()
-				}
-			},
+			Deadline:    25 * time.Millisecond,
+			logAfter:    never,
+			runFinished: workerDone,
 			after: func(d time.Duration) <-chan time.Time {
 				deadline.Store(int64(d))
 				fired := make(chan time.Time, 1)
@@ -729,9 +738,9 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 			t.Fatalf("expected one non-degraded silent deadline failure, got %+v err=%v", fails, err)
 		}
 		unblock()
-		<-drained
-		if overflow.Load() || pauses.Load() != 1 {
-			t.Fatalf("canceled context started another lock retry: pauses=%d overflow=%t", pauses.Load(), overflow.Load())
+		waitWorker("after unblock")
+		if lockOpens.Load() != 1 || overflow.Load() || pauses.Load() != 1 {
+			t.Fatalf("canceled context attempted another lock: lockOpens=%d pauses=%d overflow=%t", lockOpens.Load(), pauses.Load(), overflow.Load())
 		}
 		releaseLock()
 	})

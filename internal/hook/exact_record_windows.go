@@ -32,17 +32,23 @@ func sessionPathAbsentDeadline(path string, err error, now func() time.Time, dea
 	for cur := filepath.Dir(filepath.Clean(path)); ; {
 		info, lerr := lstatSessionFile(cur)
 		if lerr == nil {
-			return info.IsDir(), nil
+			if !info.IsDir() {
+				return false, nil
+			}
+			if deadlineExpired(now, deadline) {
+				return false, os.ErrDeadlineExceeded
+			}
+			return true, nil
 		}
 		if !errors.Is(lerr, os.ErrNotExist) {
 			return false, nil
 		}
+		if deadlineExpired(now, deadline) {
+			return false, os.ErrDeadlineExceeded
+		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return true, nil
-		}
-		if deadlineExpired(now, deadline) {
-			return false, os.ErrDeadlineExceeded
 		}
 		cur = parent
 	}

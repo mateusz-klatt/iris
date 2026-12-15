@@ -113,6 +113,9 @@ type Runner struct {
 	// reconcile closes a private channel. A test sets it and waits so cleanup cannot race a
 	// generation publish that follows a stalled breaker write.
 	shellFinished chan struct{}
+	// runFinished is closed when Run's worker goroutine exits. Nil in production; tests set it
+	// to wait for worker exit independently of lock or logging callbacks.
+	runFinished chan struct{}
 }
 
 // WithTestWaits returns a copy of r with its deadline, failure-log, and failure-config waits
@@ -265,6 +268,9 @@ func (r Runner) Run() Output {
 	defer cancel()
 	ch := make(chan Output, 1)
 	go func() {
+		if r.runFinished != nil {
+			defer close(r.runFinished)
+		}
 		defer func() {
 			if recover() != nil {
 				state.fail(failPanic, allow)

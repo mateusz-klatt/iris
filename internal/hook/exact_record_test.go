@@ -341,7 +341,7 @@ func TestAcquireOnlyNonSuccessionAndOFFWritersCompletePast50ms(t *testing.T) {
 		if m.Recall("claude", "off-rec") != 5 {
 			t.Fatalf("OFF Remember past 50ms = G%d, want G5", m.Recall("claude", "off-rec"))
 		}
-		if snap, err := mSlowEv.inspectEvidenceDeadline("claude", "off-rec", clock.Add(hookLockBudget), false, true); err != nil || snap.Generation != 5 {
+		if snap, err := mSlowEv.inspectEvidenceDeadline("claude", "off-rec", clock.Add(DefaultDeadline), false, true); err != nil || snap.Generation != 5 {
 			t.Fatalf("OFF inspectEvidenceDeadline past 50ms = (%+v, %v), want G5/nil", snap, err)
 		}
 		if damaged := mSlowEv.forget("claude", "off-rec", 5); damaged != "" {
