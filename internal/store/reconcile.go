@@ -140,7 +140,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	changed, left := shellChanges(previous, status, r.Scope)
 	changed = cleanStatusPaths(changed)
 	left = cleanStatusPaths(left)
-	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, changed)
+	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, "", changed)
 	if err != nil {
 		return nil, err
 	}

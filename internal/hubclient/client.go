@@ -608,6 +608,7 @@ type CheckRequest struct {
 	WorktreeID string   `json:"worktree_id"`
 	RemoteURL  string   `json:"remote_url"`
 	RootCommit string   `json:"root_commit"`
+	Branch     string   `json:"branch,omitempty"` // the guard's local observation, used only as a hint
 	Paths      []string `json:"paths"`
 }
 

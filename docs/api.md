@@ -1480,8 +1480,8 @@ A heartbeat or a watch monitor does not count. It is advice, not a health check.
 
 ## Cooperative Git and shell checks
 
-`POST /v1/guard/check` accepts `host`, `worktree`, `common_dir`, `remote_url`,
-`root_commit` and literal, repository-relative `paths`. It creates no Execution, takes no
+`POST /v1/guard/check` accepts `host`, `worktree`, `worktree_id`, `common_dir`, `remote_url`,
+`root_commit`, literal repository-relative `paths`, and an optional `branch` hint. It creates no Execution, takes no
 claims and allocates no repository: a checkout it cannot place returns `ambiguous` when several
 repositories could be it and `not_found` when none is known, and the CLI then warns and allows
 the commit (ADR 032). The response contains `message`, `conflicts`, `case_policy` and `claim_auto_scope`
@@ -1512,22 +1512,25 @@ older hub refuses the whole list with `bad_request`. Shell reconciliation is not
 it has no `conflict_count` and does not apply the conflict cap. Git's staged rename
 source and destination are both checked by the CLI.
 
-Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
-worktree keys leaves `message` empty and returns `advisories`. Each advisory has `path`, `holder`,
-`worktree`, `branch`, `repository_id` and `fence`. `advisories` is omitted when there are none.
-An advisory allows the commit: the overlap can meet in one filesystem or at rebase or merge, and
-it does not make concurrent edits safe or prove the edits are disjoint. A real conflict still
-fills `message` and `conflicts`; advisories do not weaken that refusal. `iris guard` prints
-advisories to standard error and exits successfully. An older guard that reads only `message`
-allows the same commit without printing them. Shell reconciliation uses the same classification
-and includes advisories in `message` alongside any conflict or claim-limit warning.
+Under `repository`, an overlap is advisory when the claim is automatic, both worktree keys are
+known and different, and the `branch` hint and claim's recorded branch are nonempty and different.
+The guard omits the hint for detached or unknown HEAD and during an observed merge or cherry-pick.
+An absent or empty hint keeps the previous refusal. Under `worktree`, an automatic overlap between
+different known worktree keys stays advisory regardless of branch. That rule also applies to shell
+reconciliation, which includes its advisories in `message` alongside any conflict or claim-limit warning.
+
+Each advisory has `path`, `holder`, `worktree`, `branch`, `repository_id` and `fence`. `advisories`
+is omitted when there are none. If every overlap is advisory, `message` is empty and `iris guard`
+prints a warning to standard error and exits successfully. The branches can still conflict at rebase
+or merge. A real conflict fills `message` and `conflicts` and refuses the commit. Under `worktree`,
+an older guard that reads only `message` allows the same commit without printing the advisory.
 
 This endpoint identifies a checkout, not the committing session. Session or Execution fields
 do not exempt claims in another worktree. Each conflict includes the holder's `branch`,
 `worktree` and `host`, as well as the claim's `fence`. The message conditionally explains
 an own-session claim from another worktree and tells the holder to use the `release` MCP tool
-with that fence from the holding session before retrying. It does not assert that the committer
-is the holder. Release still checks generation and ownership; no new exemption is granted.
+with that fence from the holding session before retrying. The guard cannot establish who started
+Git. Release still checks generation and ownership.
 
 `POST /v1/shell/reconcile` accepts `execution_id`, `generation`, `kind` (`before` or
 `after`), and `status`, a map of literal path to porcelain XY status. The hub skips unusable

@@ -55,7 +55,7 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if len(r.Paths) > 0 && len(usable) == 0 {
 		return nil, fail("bad_request", "guard check has no usable paths")
 	}
-	out, err := t.checkPaths(repo, r.Host, r.Worktree, incoming, "", usable)
+	out, err := t.checkPaths(repo, r.Host, r.Worktree, incoming, "", r.Branch, usable)
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +74,8 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 // checkout still warns. Under worktree the shell knows its Execution and uses
 // that grant's classification: a same-checkout claim held by someone else is a
 // real conflict, a relative Execution is not, and the shell's own reusable
-// claim is not.
-func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string, paths []string) (map[string]any, error) {
+// claim is not. Only the guard supplies a branch hint.
+func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell, branch string, paths []string) (map[string]any, error) {
 	policy, _, err := t.policy(repo)
 	if err != nil {
 		return nil, err
@@ -101,17 +101,16 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell string
 				return nil, err
 			}
 			if shell == "" || scope != "worktree" {
-				// Same checkout is not a conflict and not an advisory. Under repository
-				// that is the holder Execution's host and worktree, for the guard and
-				// the shell: a parent or child in another checkout still warns, as it
-				// did before worktree scope. Under worktree the guard uses the claim
-				// key, then the explicit display path, then a legacy row's Execution
-				// path (ADR 037). An empty incoming key never takes the cross-worktree
-				// exemption. The worktree-scope shell does not use this skip.
+				// Both guard policies skip the claim's own checkout before considering
+				// advisories. The repository-scope shell uses the holder Execution's
+				// checkout, so a parent or child in another checkout can still warn.
 				if sameGuardWorktree(scope, shell == "", c, incomingKey, host, worktree, ch, cw) {
 					continue
 				}
-				if exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", incomingKey) {
+				// The same-checkout skip above leaves any two known keys distinct.
+				branchOverlap := scope == "repository" && shell == "" && c.Origin == "auto" &&
+					c.WorktreeKey != "" && incomingKey != "" && branch != "" && c.Branch != "" && branch != c.Branch
+				if branchOverlap || exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", incomingKey) {
 					advisories = append(advisories, advisoryOf(c, p, repo))
 					continue
 				}

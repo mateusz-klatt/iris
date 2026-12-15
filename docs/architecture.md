@@ -1467,27 +1467,38 @@ inode, size, modification and change times, and checksum at its end. It never re
 scoped call on the plain route. `iris doctor` shows what each breaker suggests. Windows takes no
 reduced snapshot and keeps no breaker.
 
-`iris guard` is a pre-commit check, installed per repository on request. Under the default
-`repository` policy it refuses a commit of paths claimed from another host/worktree, even by the
-same session, exactly as before: the checkout does not prove who started Git. Same-host/worktree
-claims are skipped. Under ADR 037's `worktree` opt-in, a staged path whose only overlaps are
-automatic claims with different, non-null worktree keys receives an advisory instead of a refusal;
-explicit claims, null-key claims and a committing checkout without a key still refuse outside the
-same-worktree exemption. That exemption then uses the claim's checkout identity, so ADR 033's
-own-session submodule refusal is lifted when the claim and commit are in the same submodule
-checkout. A new guard prints an advisory and allows; an older guard ignores it and allows silently.
+`iris guard` is a cooperative pre-commit check, installed per repository on request. It first
+skips the checkout where each claim was made, including a claim made in the same submodule
+checkout (ADR 033 and the #570 amendment to ADR 037). The guard cannot identify who started Git.
+Under `repository`, it warns and allows an ordinary commit when every remaining overlap is an
+automatic claim with a known worktree key distinct from the committing checkout's key and a
+known branch different from the committing branch. The hub's keys distinguish hosts. The guard
+reads the branch from the committing worktree's own HEAD. It omits the hint for detached or
+unknown HEAD and for an observed merge or cherry-pick, where the staged-content rule still
+applies. Explicit claims, missing worktree keys and missing or equal branch names still lead to
+refusal outside the same-checkout exemption. The guard uses the last branch observed for the
+claim. A renewal from the same checkout records that observation, including an empty branch.
+
+This changes only the commit checkpoint. Automatic claims still coordinate mediated edits
+repository-wide under D10. Two branches can still diverge on the same file and conflict at
+rebase or merge. The guard cannot predict that, and an unobserved branch change can make the
+decision stale. An older guard omits the hint, and an older hub ignores it. Either combination
+keeps the previous `repository` decision.
+
+Under ADR 037's `worktree` opt-in, automatic overlaps between distinct, known worktree keys stay
+advisory regardless of branch. Explicit and null-key claims, and checks from a checkout without a
+key, still lead to refusal outside the same-checkout exemption. A guard that understands advisories
+prints them and allows the commit when no real conflict remains.
 A refusal names a worktree for the claim, and its branch when known (a detached HEAD has none),
 explains the possible own-session case and gives the fence to release from the holding session
-before retrying. When the claim records no
-single checkout, the worktree named is the holding session's, which may not be where the path was
-claimed. It is the strongest
-check Iris has, and it is cooperative. The check response always includes `claim_auto_scope`
-(`repository` or `worktree`). When the only overlaps
-are exempt, `message` stays empty and `advisories` names each one by path, holder, worktree,
+before retrying. When the claim records no single checkout, the worktree named is the holding
+session's, which may not be where the path was claimed. The check response always includes
+`claim_auto_scope` (`repository` or `worktree`). When the only overlaps are exempt,
+`message` stays empty and `advisories` names each one by path, holder, worktree,
 branch, repository and fence. `advisories` is omitted when there are none. A nonempty `message`
-remains a refusal; advisories do not weaken it. An older guard that reads only `message` allows
-an exempt overlap without printing it. A hub from before the field omits `claim_auto_scope`, and
-doctor reports that as unknown.
+remains a refusal. Under `worktree`, a guard that reads only `message` allows an exempt overlap
+without printing it. A hub from before the field omits `claim_auto_scope`, and doctor reports
+that as unknown.
 
 ### D13. Security
 

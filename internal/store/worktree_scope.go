@@ -213,11 +213,16 @@ func (t *transaction) renewAuto(fence, expiry int64, observed claimLocation, sco
 	if scope == "worktree" && observed.key != "" && (legacy || recorded) {
 		key = observed.key
 	}
-	path, branch := "", ""
-	if observed.path != "" && (storedKey.String != "" || (storedPath.String == "" && own && scope == "worktree")) {
-		path, branch = observed.path, observed.branch
+	path := ""
+	if storedKey.String != "" || (legacy && scope == "worktree") {
+		path = observed.path
 	}
-	_, err = t.exec("UPDATE Claim SET expires_ms=?,worktree_path=COALESCE(NULLIF(?,''),worktree_path),branch=COALESCE(NULLIF(?,''),branch),worktree_key=COALESCE(worktree_key, NULLIF(?,'')) WHERE fence=?", expiry, path, branch, key, fence)
+	// An observation of this checkout supersedes its previous branch, including
+	// when HEAD is now detached or the client supplies no branch.
+	updateBranch := storedKey.String != "" || recorded || path != ""
+	_, err = t.exec(`UPDATE Claim SET expires_ms=?,worktree_path=COALESCE(NULLIF(?,''),worktree_path),
+		branch=CASE WHEN ? THEN NULLIF(?,'') ELSE branch END,
+		worktree_key=COALESCE(worktree_key,NULLIF(?,'')) WHERE fence=?`, expiry, path, updateBranch, observed.branch, key, fence)
 	return err
 }
 

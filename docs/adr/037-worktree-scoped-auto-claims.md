@@ -595,3 +595,31 @@ sealed, so acceptance refuses it, and the parent issues a new one.
 
 The sealed token protects the invitation's content, not its secrecy: anyone holding it can
 present it, and only the named live delegate can accept it.
+
+## Amendment: the repository guard considers branches (#754)
+
+Under `claim.auto_scope = repository`, the guard first applies the same-checkout exemption
+from #570. For each remaining overlap during an ordinary commit, it returns an advisory when
+the claim is automatic, both worktree keys are known and distinct, and both branch names are
+known, nonempty and different. The hub uses the existing `(host_id, WorktreeID)` mapping,
+which gives different hosts distinct keys even when they report the same filesystem ID.
+Explicit claims, missing identities, and equal or missing branch names still lead to refusal
+outside the same-checkout exemption. A claim from an older client can have no recorded branch.
+The guard uses the claim's own branch observation, which can differ from its holder's session root.
+
+The guard reads the committing worktree's own HEAD at commit time and sends the branch as an
+optional `branch` hint. It leaves out the hint for a detached or unknown HEAD and for an observed
+merge or cherry-pick. The existing staged-content rule still applies during those operations.
+An old guard sends no branch, and an old hub ignores it, so both mixed-version combinations
+preserve the previous decision. The `worktree` policy keeps decision 6 and needs no branch hint.
+
+Advisories use the existing bounded response. The guard names the holder and branch, escapes
+control characters, and prints “This commit is allowed. These edits can still conflict at
+rebase or merge.” when there is no refusal. Auto claims stay repository-wide under this policy.
+Mediated edits still use D10's atomic check and claim, and the single-winner invariant in §5
+still applies. Shell reconciliation keeps its existing classification. There is no migration.
+
+A same-checkout renewal records the latest observed branch. An empty observation clears a
+previous branch. A branch switch or rename that Iris has yet to observe can make a guard
+decision stale in either direction. Two branches can still diverge on the same file, and the
+guard cannot predict a future rebase or merge.
