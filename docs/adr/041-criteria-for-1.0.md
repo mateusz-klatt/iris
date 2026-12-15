@@ -6,7 +6,7 @@ Status: accepted by the owner on 2026-11-27. [Criterion 3 was changed](#amendmen
 
 ## Context
 
-- **v0.1.17** is the current release, deployed on 2026-11-27.
+- **v0.1.17** was the current release when this ADR was written, deployed on 2026-11-27.
 - **No 1.0 bar was written down before this ADR.** Neither `docs/` nor the ADRs, nor the ADR 039 plan, said what would make a release final.
 - **What remains open:**
   - Session succession ([ADR 039](039-session-succession-client-admission.md) stage 1b) is still being implemented, and it defaults off.
@@ -80,13 +80,14 @@ Iris 1.0.0 is tagged only when all of the following hold. (The [amendment of 202
 
 **What changes:**
 - **Criterion 1:** stage 1b and succession on every fleet host are still required. Only the several days without a regression before the tag are waived.
-- **Criterion 5 now reads:** 1.0.0 is tagged directly on a `main` commit that passed main CI and the full local post-merge gate. There is no `1.0.0-rc` tag, no candidate period in production and no promotion of a candidate.
+- **Criterion 5 now reads:** 1.0.0 is tagged directly on a `main` commit that passed main CI and the full local post-merge gate ([gate record for 1.0.0](https://github.com/mateusz-klatt/iris/pull/756#issuecomment-7743478848)). There is no `1.0.0-rc` tag, no candidate period in production and no promotion of a candidate.
 - **Unchanged:** criteria 2, 3, 4 and 6 stand as written. #697 records them as met, with every fix tracked for 1.0.
 
 **What this means for 1.0.x:**
-- No soak evidence exists for 1.0.0. A regression found in production ships as a 1.0.x patch release.
+- 1.0.0 shipped without a production soak before release. A regression found in production ships as a 1.0.x patch release.
 - Each 1.x release's notes name its rollback target and procedure ([compatibility](../compatibility.md#rollback-in-release-notes)). For 1.0.0 that is an image-only rollback to v0.16.0, because 1.0.0 has no migration.
 
 **Measurements at release:**
 - `iris doctor --live` for Antigravity was not run, because the fleet's model policy excludes the fixed model it uses (#755).
+- Live Windows repeats of the client rows that changed after #691 and #700 were not run before release.
 - #728 records the macOS repeats on v0.16.0: native tests, and the Claude Code and Codex session and claims after a hub restart.
