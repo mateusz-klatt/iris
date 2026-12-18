@@ -74,7 +74,11 @@ func prepareSessionFileDeadline(dir, body string, restrict func(string) error, n
 			err = restrict(tmp)
 		}
 	}
+	if err == nil && deadlineExpired(now, deadline) {
+		err = os.ErrDeadlineExceeded
+	}
 	if err != nil {
+		// Preparation still owns this unpublished file. Clean it up even on expiry.
 		_ = os.Remove(tmp)
 		return "", err
 	}
@@ -240,6 +244,11 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	if deadlineExpired(mono, callerDeadline) {
 		return snap, os.ErrDeadlineExceeded
 	}
+	var mode lockHoldMode
+	if successionEnabled {
+		// Count the directory lookup against the wait, keeping the reserve from entry.
+		mode = evidenceWait(mono(), callerDeadline)
+	}
 	if _, err := lstatSessionFile(m.dir); sessionPathAbsent(m.dir, err) {
 		snap.GenerationState = sessionproof.FileAbsent
 		snap.EndedState = sessionproof.FileAbsent
@@ -255,14 +264,12 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
 	}
 	// Under OFF, keep the 50 ms wait budget and never open .execution, while enforcing
 	// callerDeadline across lock open/wait and reads so a late inspection cannot admit.
-	var mode lockHoldMode
-	if successionEnabled {
-		reserve := evidenceHubReserve(mono(), callerDeadline)
-		mode = m.evidenceWait(callerDeadline, reserve)
-	} else if !callerDeadline.IsZero() {
-		mode = m.fullHold(callerDeadline)
-	} else {
-		mode = acquireOnly(hookLockBudget)
+	if !successionEnabled {
+		if !callerDeadline.IsZero() {
+			mode = m.fullHold(callerDeadline)
+		} else {
+			mode = acquireOnly(hookLockBudget)
+		}
 	}
 	unlock, grantedAt, err := m.lockAcquireWithGrant(mode)
 	if err != nil {

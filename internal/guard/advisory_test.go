@@ -11,8 +11,8 @@ func TestAdvisoryTextNamesTheOverlapAndUnknownLocation(t *testing.T) {
 	if AdvisoryText(nil) != "" {
 		t.Fatal(AdvisoryText(nil))
 	}
-	one := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "codex-host-wt", Worktree: "/repo/wt", Branch: "feature"}})
-	if !strings.Contains(one, "Iris: a.go is also auto-claimed by codex-host-wt in worktree /repo/wt on branch feature.") || !strings.Contains(one, "This commit is allowed") {
+	one := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "codex\nwt", Worktree: "/repo/wt", Branch: "feature\x1b\u202e"}})
+	if one != `Iris: a.go is also auto-claimed by codex\u000awt in worktree /repo/wt on branch feature\u001b\u202e. This commit is allowed. These edits can still conflict at rebase or merge.` {
 		t.Fatal(one)
 	}
 	two := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "one"}, {Path: "b.go", Holder: "two", Worktree: "/wt", Branch: "main"}})

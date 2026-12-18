@@ -12,7 +12,7 @@ func TestClaimListsNameTheCheckoutAndTheEffectiveScope(t *testing.T) {
 	held, registered := scopeSession(t, s, "host-a", "held", "/repo/wt1", "dev:1", "held-branch")
 	other, _ := scopeSession(t, s, "host-b", "other", "/repo/wt1", "dev:2", "other-branch")
 	repo := registered["repository_id"].(string)
-	call(t, s, "touch", touchRequest(held, "auto-held", "src/api.go"))
+	call(t, s, "touch_files", filesTouch(held, "auto-held", wtGroup("/repo/wt1", "dev:1", "held-branch", "src/api.go")))
 	call(t, s, "claim", claimRequest(held, "explicit-held", "docs/keep.md", "exact"))
 
 	before := listedClaim(t, call(t, s, "claims", Request{RepositoryID: repo})["claims"].([]map[string]any), "src/api.go", "host-a")

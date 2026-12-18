@@ -500,8 +500,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
 		}
 	}()
 
-	reserve := evidenceHubReserve(mono(), callerDeadline)
-	mode := a.files.evidenceWait(callerDeadline, reserve)
+	mode := evidenceWait(mono(), callerDeadline)
 	a.state.enterMandatory(a.stage)
 	unlock, grantedAt, lockErr := a.files.lockAcquireWithGrant(mode)
 	if lockErr != nil {

@@ -32,6 +32,7 @@ var (
 )
 
 var HistoricalRefs = map[string]Ref{
+	"v1.0.0":  {Name: "v1.0.0", Commit: "4e9e00e868496f6c47cb5f2eb893a0c0c0997f1e"},
 	"v0.1.15": {Name: "v0.1.15", Commit: "6deecd0c26d9bfdd9bf01dfd376acc23739cd26f"},
 	"stage1a": {Name: "stage1a", Commit: "02ed40ec73102fb178298dbc5057b9729d2da592"},
 	"m1":      {Name: "m1", Commit: "90546a36ce0ea340d5b47776be1574851f6f45cd"},

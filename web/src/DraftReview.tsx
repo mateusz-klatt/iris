@@ -8,13 +8,8 @@ import type { Review } from "./review";
 const wideEditorQuery = "(min-width: 900px)";
 
 function useWideEditor(): boolean {
-  const [wide, setWide] = useState(
-    () => typeof window.matchMedia === "function" && window.matchMedia(wideEditorQuery).matches,
-  );
+  const [wide, setWide] = useState(() => window.matchMedia(wideEditorQuery).matches);
   useEffect(() => {
-    if (typeof window.matchMedia !== "function") {
-      return;
-    }
     const media = window.matchMedia(wideEditorQuery);
     const sync = () => setWide(media.matches);
     sync();
