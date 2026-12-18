@@ -374,13 +374,20 @@ func TestConnectorReadUsesCleanedLegacyRepositoryName(t *testing.T) {
 }
 
 func TestStartupCleansRepositoryNamesInCachedRefusals(t *testing.T) {
+	t.Run("short path", func(t *testing.T) { cleansCachedRefusal(t, "a.go") })
+	// Releases before the limit on quoted names wrote the whole path into the message.
+	t.Run("path longer than a message quotes", func(t *testing.T) { cleansCachedRefusal(t, strings.Repeat("p", 300)+".go") })
+}
+
+func cleansCachedRefusal(t *testing.T, path string) {
+	t.Helper()
 	s, clock, file := testStore(t)
 	editor, _ := session(t, s, 1)
 	holder, repo := register(t, s, "holder", "/repo/child", cleanPrivateRemote, "")
-	call(t, s, "claim", claimRequest(holder, "hold", "a.go", "exact"))
-	r := filesTouch(editor, "nested-refusal", ClaimGroup{Worktree: "/repo/child", RemoteURL: cleanPrivateRemote, Paths: []string{"a.go"}})
+	call(t, s, "claim", claimRequest(holder, "hold", path, "exact"))
+	r := filesTouch(editor, "nested-refusal", ClaimGroup{Worktree: "/repo/child", RemoteURL: cleanPrivateRemote, Paths: []string{path}})
 	denied := call(t, s, "touch_files", r)
-	message := denied["message"].(string)
+	message := strings.Replace(denied["message"].(string), inlineShort(path), path, 1)
 	if denied["action"] != "deny" || !strings.Contains(message, " in repository forge ") {
 		t.Fatal("could not cache a refusal that names another repository")
 	}

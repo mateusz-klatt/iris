@@ -147,6 +147,45 @@ func TestShellAnswerCountsTheClaimedPathsItDoesNotList(t *testing.T) {
 	}
 }
 
+// The limits apply to what the route answers, never to what it claims.
+func TestShellRouteBoundsALongListOfExemptPaths(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, ho := scopeSession(t, s, "", "holder", "/repo/wt1", "dev:1", "main")
+	repo := ho["repository_id"].(string)
+	setScope(t, s, repo, "worktree")
+	shell, _ := scopeSession(t, s, "", "shell", "/repo/wt2", "dev:2", "side")
+	n := guardAdvisoryLimit + 30
+	paths, status := make([]string, n), map[string]string{}
+	for i := range paths {
+		paths[i] = fmt.Sprintf("%03d/%s.go", i, strings.Repeat("p", 600))
+		status[paths[i]] = " M"
+	}
+	call(t, s, "touch", touchRequest(holder, "held", paths...))
+	shell.Kind, shell.Status = "before", map[string]string{}
+	call(t, s, "reconcile", shell)
+	shell.Kind, shell.Status = "after", status
+	out := call(t, s, "reconcile", shell)
+	if len(out["advisories"].([]map[string]any)) != guardAdvisoryLimit || out["advisories_truncated"] != true {
+		t.Fatalf("%d advisories, truncated %v", len(out["advisories"].([]map[string]any)), out["advisories_truncated"])
+	}
+	if want := fmt.Sprintf("%d more overlaps are not listed here", n-maxNamedOverlaps); !strings.Contains(out["message"].(string), want) {
+		t.Fatalf("message does not say %q: %s", want, out["message"])
+	}
+	omitted, _ := out["claimed_omitted"].(int)
+	if omitted == 0 || len(out["claimed"].([]string))+omitted != n {
+		t.Fatalf("listed %d claimed paths and counted %d more", len(out["claimed"].([]string)), omitted)
+	}
+	taken := 0
+	for _, c := range liveClaims(t, s, repo) {
+		if c.exec == shell.ExecutionID && status[c.path] != "" {
+			taken++
+		}
+	}
+	if taken != n {
+		t.Fatalf("claimed %d of %d paths in full", taken, n)
+	}
+}
+
 func TestTheGuardAndShellRoutesCapConflicts(t *testing.T) {
 	s, _, _ := testStore(t)
 	holder, _ := session(t, s, 1)

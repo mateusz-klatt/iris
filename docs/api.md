@@ -1514,7 +1514,8 @@ conflict-free commit; if `paths` is nonempty and holds no usable path, the hub s
 about `unchecked_paths` on standard error and falls back to retrying the usable subset when an
 older hub refuses the whole list with `bad_request`. Shell reconciliation bounds `conflicts` and
 `advisories` in the same way and with the same fields. It also lists `claimed` paths within
-64 KiB, and `claimed_omitted` counts the others, whose claims stand all the same. Git's staged rename
+64 KiB, and `claimed_omitted` counts the others, whose claims stand all the same. An answer that
+compared nothing, as for `before`, carries none of these counts. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `worktree`, a staged path whose only overlaps are automatic claims with different non-null
