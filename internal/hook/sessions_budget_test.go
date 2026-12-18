@@ -688,8 +688,6 @@ func TestScanAntigravityWakeSessionPreparesTempOutsideLockAndCleansUp(t *testing
 
 func TestEvidenceHubReserveAndWaitBudget(t *testing.T) {
 	now := time.Unix(1_750_000_000, 0)
-	m := newFileMemory(t)
-	m.mono = func() time.Time { return now }
 
 	for _, tc := range []struct {
 		name        string
@@ -757,7 +755,7 @@ func TestEvidenceHubReserveAndWaitBudget(t *testing.T) {
 			if gotReserve != tc.wantReserve {
 				t.Fatalf("evidenceHubReserve = %v, want %v", gotReserve, tc.wantReserve)
 			}
-			mode := m.evidenceWait(tc.deadline, gotReserve)
+			mode := evidenceWait(now, tc.deadline)
 			gotWait := mode.holdDeadline.Sub(now)
 			if gotWait != tc.wantWait {
 				t.Fatalf("evidenceWait duration = %v, want %v", gotWait, tc.wantWait)
@@ -767,6 +765,45 @@ func TestEvidenceHubReserveAndWaitBudget(t *testing.T) {
 			}
 			if !tc.deadline.IsZero() && tc.deadline.Sub(mode.holdDeadline) < gotReserve {
 				t.Fatalf("evidenceWait left %v, less than reserve %v", tc.deadline.Sub(mode.holdDeadline), gotReserve)
+			}
+		})
+	}
+}
+
+func TestEvidenceWaitLimitIncludesDirectoryLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		callerLimit time.Duration
+		lookupTime  time.Duration
+	}{
+		{"hub reserve", ReconcileDeadline, 200 * time.Millisecond},
+		{"wait cap", RemoteReconcileDeadline, evidenceLockWait},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newFileMemory(t)
+			if err := m.directory(); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			now := start
+			m.mono = func() time.Time { return now }
+			lstat, open := lstatSessionFile, openSessionsLock
+			t.Cleanup(func() { lstatSessionFile, openSessionsLock = lstat, open })
+			lstatSessionFile = func(path string) (os.FileInfo, error) {
+				info, err := lstat(path)
+				if path == m.dir {
+					now = start.Add(tc.lookupTime)
+				}
+				return info, err
+			}
+			lockOpened := false
+			openSessionsLock = func(path string, flags int, perm os.FileMode) (*os.File, error) {
+				lockOpened = true
+				return open(path, flags, perm)
+			}
+			_, err := m.inspectEvidenceDeadline("claude", "slow-lookup", start.Add(tc.callerLimit), true, false)
+			if !errors.Is(err, failSessionsLock) || lockOpened {
+				t.Fatalf("inspection = %v, lock opened = %t after %s lookup", err, lockOpened, tc.lookupTime)
 			}
 		})
 	}
@@ -3174,7 +3211,7 @@ func TestUpdateAttentionDeadlineStopsBeforeEachStep(t *testing.T) {
 		}
 	})
 
-	t.Run("expired after temp ACL skips lock acquisition", func(t *testing.T) {
+	t.Run("expired after temp ACL removes unpublished temp and skips lock acquisition", func(t *testing.T) {
 		m, now, deadline, c := newTracker(t)
 		prevRestrict := m.restrict
 		m.restrict = func(p string) error {
@@ -3190,6 +3227,9 @@ func TestUpdateAttentionDeadlineStopsBeforeEachStep(t *testing.T) {
 		}
 		if c.tmpRestricts != 1 || c.lockOpens != 0 || c.removes != 0 {
 			t.Fatalf("counts after temp ACL expiry = %+v, want tmpRestricts=1, lockOpens=0, removes=0", *c)
+		}
+		if temps, err := filepath.Glob(filepath.Join(m.dir, ".tmp-*")); err != nil || len(temps) != 0 {
+			t.Fatalf("leftover temp files: %v (%v)", temps, err)
 		}
 	})
 
@@ -3382,6 +3422,56 @@ func TestUpdateAttentionDeadlineStopsBeforeEachStep(t *testing.T) {
 		}
 		if c.removes != 0 {
 			t.Fatalf("deferred temp remove ran past deadline: removes=%d", c.removes)
+		}
+	})
+
+	t.Run("temp write consumes the 50 ms replacement budget", func(t *testing.T) {
+		m, now, deadline, c := newTracker(t)
+		prevClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = prevClose })
+		closeSessionTempFile = func(f *os.File) error {
+			err := prevClose(f)
+			if c.opensPrepared != 0 {
+				*now = now.Add(hookLockBudget)
+			}
+			return err
+		}
+		// The caller still has time after the write, but the replacement does not.
+		deadline = deadline.Add(time.Second)
+		err := m.updateAttentionDeadline("claude", "att-replace-budget", deadline, func(s *toldState) bool {
+			s.Latest = Counts{2, 0}
+			return true
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) || c.opensPrepared != 1 || c.removes != 1 {
+			t.Fatalf("expired replacement = %v, counts = %+v", err, *c)
+		}
+		if _, err := os.Stat(m.counts("claude", "att-replace-budget")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attention file was published after the replacement deadline: %v", err)
+		}
+	})
+
+	t.Run("deadline-free temp write keeps a fresh rename budget", func(t *testing.T) {
+		m, now, _, c := newTracker(t)
+		prevClose := closeSessionTempFile
+		t.Cleanup(func() { closeSessionTempFile = prevClose })
+		closeSessionTempFile = func(f *os.File) error {
+			err := prevClose(f)
+			if c.opensPrepared != 0 {
+				*now = now.Add(hookLockBudget)
+			}
+			return err
+		}
+		want := toldState{Latest: Counts{2, 0}}
+		err := m.updateAttention("claude", "att-no-deadline", func(s *toldState) bool {
+			*s = want
+			return true
+		})
+		if err != nil {
+			t.Fatalf("deadline-free replacement = %v", err)
+		}
+		got, err := os.ReadFile(m.counts("claude", "att-no-deadline"))
+		if err != nil || string(got) != want.line()+"\n" {
+			t.Fatalf("published attention = %q, err = %v, want %q", got, err, want.line()+"\n")
 		}
 	})
 
