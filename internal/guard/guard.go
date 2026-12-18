@@ -225,7 +225,15 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 	if err != nil {
 		return Report{}, err
 	}
-	result, err := checkPaths(ctx, hub, hubclient.CheckRequest{CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Paths: paths})
+	branch := repo.Branch
+	if len(heads) != 0 {
+		// Keep the refusal for local staged changes during a merge or cherry-pick.
+		branch = ""
+	}
+	result, err := checkPaths(ctx, hub, hubclient.CheckRequest{
+		CommonDir: repo.CommonDir, Host: host, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID,
+		RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Branch: branch, Paths: paths,
+	})
 	if err != nil {
 		return Report{}, err
 	}
@@ -331,8 +339,8 @@ func UncheckedText(paths []string, total *int) string {
 	return header + ": " + strings.Join(shown, ", ") + "."
 }
 
-// AdvisoryText is the sentence a new guard prints. It is not part of Message:
-// an empty result refuses nothing. Empty display values are unknown.
+// AdvisoryText prints the hub's bounded advisory list after the guard permits the
+// commit. It escapes display values and shows missing locations as unknown.
 func AdvisoryText(items []hubclient.Advisory) string {
 	if len(items) == 0 {
 		return ""
@@ -351,7 +359,7 @@ func AdvisoryText(items []hubclient.Advisory) string {
 		}
 		fmt.Fprintf(&b, "Iris: %s is also auto-claimed by %s in worktree %s on branch %s.", display.Inline(a.Path), display.Inline(a.Holder), display.Inline(worktree), display.Inline(branch))
 	}
-	b.WriteString(" This repository allows overlapping automatic claims across worktrees. This commit is allowed. The overlap can meet immediately in a shared filesystem tree or surface at rebase or merge.")
+	b.WriteString(" This commit is allowed. These edits can still conflict at rebase or merge.")
 	return b.String()
 }
 

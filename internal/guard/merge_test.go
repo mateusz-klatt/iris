@@ -53,14 +53,21 @@ func TestAMergeChecksOnlyWhatThisSideChanged(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	ctx := context.Background()
-	holder, err := s.Call(ctx, "sessions", store.Request{Client: "codex", Host: "holder", SessionID: "holder", Cwd: "/other", Worktree: "/other", RemoteURL: "https://example.com/shop.git"})
+	holder, err := s.Call(ctx, "sessions", store.Request{
+		Client: "codex", Host: "holder", SessionID: "holder", Cwd: "/other", Worktree: "/other",
+		WorktreeID: "holder-checkout", Branch: "holder-topic", RemoteURL: "https://example.com/shop.git",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"theirs.txt", "both.txt", "picked.txt"} {
-		if _, err = s.Call(ctx, "claim", store.Request{ExecutionID: holder["execution_id"].(string), Generation: holder["generation"].(int64), Key: path, Path: path, Kind: "exact"}); err != nil {
-			t.Fatal(err)
-		}
+	if out, err := s.Call(ctx, "touch_files", store.Request{
+		ExecutionID: holder["execution_id"].(string), Generation: holder["generation"].(int64),
+		ToolCallID: "edit", Groups: []store.ClaimGroup{{
+			Worktree: "/other", WorktreeID: "holder-checkout", Branch: "holder-topic", RemoteURL: "https://example.com/shop.git",
+			Paths: []string{"theirs.txt", "both.txt", "picked.txt"},
+		}},
+	}); err != nil || out["action"] != "allow" {
+		t.Fatal(out, err)
 	}
 	server := httptest.NewUnstartedServer(nil)
 	u, _ := url.Parse("http://" + server.Listener.Addr().String())
@@ -97,6 +104,11 @@ func TestAMergeChecksOnlyWhatThisSideChanged(t *testing.T) {
 	pick := exec.Command("git", "-c", "user.name=T", "-c", "user.email=t@example.com", "cherry-pick", "other")
 	pick.Dir = dir
 	_ = pick.Run()
+	write("both.txt", "resolved pick\n")
+	git(t, dir, "add", "both.txt")
+	if message, err = Check(ctx, dir, client); err != nil || !strings.Contains(message, "both.txt") {
+		t.Fatalf("a resolved cherry-pick path was not checked: %q %v", message, err)
+	}
 	write("both.txt", "other again\n")
 	git(t, dir, "add", "both.txt")
 	if message, err = Check(ctx, dir, client); err != nil || message != "" {
@@ -104,11 +116,12 @@ func TestAMergeChecksOnlyWhatThisSideChanged(t *testing.T) {
 	}
 	git(t, dir, "cherry-pick", "--abort")
 
-	// Outside a merge, the same staged change is checked as before.
+	// An ordinary commit on this branch receives an advisory for the overlap.
 	write("theirs.txt", "edited here\n")
 	git(t, dir, "add", "theirs.txt")
-	if message, err = Check(ctx, dir, client); err != nil || !strings.Contains(message, "theirs.txt") {
-		t.Fatalf("an ordinary commit was not checked: %q %v", message, err)
+	report, err := Classify(ctx, dir, client)
+	if err != nil || report.Message != "" || len(report.Advisories) != 1 || report.Advisories[0].Path != "theirs.txt" {
+		t.Fatalf("an ordinary commit did not receive an advisory: %+v %v", report, err)
 	}
 }
 
