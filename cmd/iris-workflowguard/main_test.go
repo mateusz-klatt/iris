@@ -13,13 +13,14 @@ import (
 // repoRoot is the repository, two directories above this package.
 const repoRoot = "../.."
 
-// Each check passes the repository's real files and rejects every mutation of them, with the
-// counts the inline Python reported: 82 for the release, 9 for the signing proof, 66 for macOS.
+// Each check passes the repository's real files and rejects every mutation of them. The counts for
+// the release and macOS are those the inline Python reported; the signing proof has two more.
 func TestTheRealWorkflowsPassAndEveryMutationIsRejected(t *testing.T) {
 	t.Chdir(repoRoot)
 	for _, c := range []struct{ check, want string }{
+		{"ci", "ci.yml: real workflow passed; all 16 mutations rejected\n"},
 		{"release", "release.yml: real workflow and config passed; all 82 mutations rejected\n"},
-		{"signing-proof", "signing-proof.yml: real workflow passed; all 9 mutations rejected\n"},
+		{"signing-proof", "signing-proof.yml: real workflow passed; all 11 mutations rejected\n"},
 		{"macos-proof", "macos-signing-proof.yml: real workflow passed; all 66 mutations rejected\n"},
 	} {
 		var out bytes.Buffer
@@ -32,7 +33,7 @@ func TestTheRealWorkflowsPassAndEveryMutationIsRejected(t *testing.T) {
 // Without its files a check fails and says which; a wrong or missing argument is a usage error.
 func TestRunReportsFailuresAndUsage(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, check := range []string{"release", "signing-proof", "macos-proof"} {
+	for _, check := range []string{"ci", "release", "signing-proof", "macos-proof"} {
 		var out bytes.Buffer
 		if code := run([]string{check}, &out, nil); code != 1 || !strings.Contains(out.String(), "iris-workflowguard "+check+":") {
 			t.Errorf("%s: exit %d: %s", check, code, out.String())
@@ -95,7 +96,7 @@ func TestVerifyFailsOnAcceptedOrImpossibleMutations(t *testing.T) {
 func copyTree(t *testing.T, change func(name string, text string) string) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, name := range []string{".goreleaser.yaml", ".github/workflows/release.yml", ".github/workflows/signing-proof.yml", ".github/workflows/macos-signing-proof.yml"} {
+	for _, name := range []string{".goreleaser.yaml", ".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/signing-proof.yml", ".github/workflows/macos-signing-proof.yml"} {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, name))
 		if err != nil {
 			t.Fatal(err)
@@ -129,6 +130,16 @@ func TestGuardsNameTheFailingFile(t *testing.T) {
 	unsigned := copyTree(t, func(name, text string) string { return strings.ReplaceAll(text, "Sign each binary once", "Sign") })
 	if _, err := guardSigningProof(unsigned); err == nil || !strings.Contains(err.Error(), `no step named "Sign each binary once"`) {
 		t.Errorf("signing proof without its signing step: %v", err)
+	}
+	shared := copyTree(t, func(name, text string) string { return strings.ReplaceAll(text, "|| github.run_id", "|| github.ref") })
+	if _, err := guardCI(shared); err == nil || !strings.HasPrefix(err.Error(), "ci.yml: only a pull request's runs") {
+		t.Errorf("ci with one group for main: %v", err)
+	}
+	cancelling := copyTree(t, func(name, text string) string {
+		return strings.ReplaceAll(text, "cancel-in-progress: false", "cancel-in-progress: true")
+	})
+	if _, err := guardSigningProof(cancelling); err == nil || !strings.HasPrefix(err.Error(), "signing-proof.yml: the signing proof must queue") {
+		t.Errorf("signing proof that cancels: %v", err)
 	}
 	direct := copyTree(t, func(name, text string) string {
 		return strings.ReplaceAll(text, `sign-windows --arch=arm64`, `sign-windows --arch=amd64`)
