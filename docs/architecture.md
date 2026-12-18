@@ -145,12 +145,18 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    ended generation keeps D9's deliberate pre-tool refusal, and rule 8 denies one refusal of a claim.
 2. The exit code is non-zero only for a deliberate deny on a client whose contract requires it.
 3. A 1.5 s internal deadline ends the hook's work, followed by up to 50 ms for best-effort failure
-   logging before the allow output is written (about 1.55 s total); the client-side timeout is set
-   to 3 s explicitly, because defaults reach 600 s. Antigravity's is 10 s, because there a
-   timeout kills the hook and fails the tool call, MCP tools included (measured on 1.5.3), and no
-   guard can turn that into an allow. With 10 s the internal deadline fails open long before. What
-   remains is a hook that stalls before its own deadline can act, or a hung process: on Antigravity
-   that still denies every tool for as long as it lasts.
+   logging. The hook then writes any non-empty stdout and stderr synchronously. A pipe with
+   enough free space can accept the response before the client reads it. If either pipe fills
+   and the client stops reading it or never reads it at all, the internal budget cannot bound
+   output delivery or process exit. Exiting during a write could leave a client that resumes
+   reading with partial JSON. Kimi also uses stderr to carry denial text.
+
+   The client-side timeout is set to 3 s explicitly, because defaults reach 600 s. Antigravity's
+   is 10 s, because there a timeout kills the hook and fails the tool call, MCP tools included
+   (measured on 1.5.3). The longer timeout gives the internal deadline time to fail open when the
+   client drains the output. If the hook is still hung or blocked on output when Antigravity
+   times out, the tool call still fails. The guard in D4 cannot turn a client-side timeout into
+   an allow.
 4. Non-mutating tools return without touching the network.
    SessionStart and SubagentStart use registration's peers and claims for context. Other hook
    registrations, as well as the MCP and watch registrations, ask the hub to omit the lists
@@ -166,9 +172,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    path in a checkout when `IRIS_EPHEMERAL=1` is set (D14). A hub without that route gets nothing,
    as before. `iris doctor`'s canary, which runs in an empty directory, reaches no hub.
 6. A fallback to allow caused by a failure is recorded in `hook-failures.log`, without payload
-   content, and `iris doctor` reports it. Recording is best effort: it runs under a 50 ms post-deadline budget (with
-   any `client.json` lookup bounded to 15 ms inside it), so on a timeout the allow output arrives
-   up to 50 ms after the 1.5 s deadline. The recorder writes only beside an existing configuration
+   content, and `iris doctor` reports it. Recording is best effort. The recorder gets up to 50 ms
+   after the 1.5 s work deadline, including up to 15 ms for any `client.json` lookup, before the
+   hook proceeds to output delivery. The recorder writes only beside an existing configuration
    directory and never creates it; `iris integrate`, `iris setup`, `iris serve` and token placement
    create that directory in the foreground, so a hook failure goes unlogged when that
    directory does not exist (for example, if it was removed or hooks were configured

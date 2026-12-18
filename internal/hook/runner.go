@@ -839,10 +839,11 @@ func decisionFromTouch(t hubclient.TouchResponse) Decision {
 
 func (r Runner) finish(state *runState, ev Event, out Output) Output {
 	if ev.UnknownTool && ev.ToolName != "" {
-		name := hubclient.Sanitize(strings.ReplaceAll(strings.ReplaceAll(ev.ToolName, "\n", " "), "\r", " "))
+		// Redact before truncating so a long credential cannot lose its terminating @.
+		name := toolLabel(hubclient.Sanitize(ev.ToolName))
 		out.Stderr = append(out.Stderr, []byte("iris: unknown tool "+name+"\n")...)
 		// stderr reaches nobody who keeps it, so doctor gets it from the log too (C4).
-		state.observe("unknown tool " + toolLabel(ev.ToolName))
+		state.observe("unknown tool " + name)
 	}
 	return out
 }
@@ -1176,13 +1177,9 @@ func crossLoadText(runner Client) string {
 	return "cross-load: ran in a session of " + string(runner)
 }
 
-// toolLabel keeps a tool name to what is safe in a log line doctor shows: a client's tool
-// name is payload data, so anything outside a plain identifier becomes ?, within 64 bytes.
+// toolLabel bounds a tool name to 64 bytes and replaces bytes outside a plain identifier with ?.
 func toolLabel(name string) string {
-	b := []byte(name)
-	if len(b) > 64 {
-		b = b[:64]
-	}
+	b := []byte(name[:min(len(name), 64)])
 	for i, c := range b {
 		if !labelByte(c) {
 			b[i] = '?'

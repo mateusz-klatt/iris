@@ -11,18 +11,26 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/hook"
 )
 
-func TestHookFailOpenOnBadJSON(t *testing.T) {
-	var out, err bytes.Buffer
+type hookWriteCounter int
+
+func (w *hookWriteCounter) Write(p []byte) (int, error) {
+	(*w)++
+	return len(p), nil
+}
+
+func TestHookFailOpenOnBadJSONWithoutWriting(t *testing.T) {
+	var stdout, stderr hookWriteCounter
 	token := filepath.Join(t.TempDir(), "token")
 	code := runHookIO(
 		[]string{"--client", "kimi", "--event", "PreToolUse"},
 		strings.NewReader("{"),
-		&out, &err,
+		&stdout, &stderr,
 		func(key string) string {
 			if key == "IRIS_TOKEN_FILE" {
 				return token
@@ -34,8 +42,74 @@ func TestHookFailOpenOnBadJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if out.Len() != 0 || err.Len() != 0 {
-		t.Fatalf("stdout %q stderr %q", out.String(), err.String())
+	if stdout != 0 || stderr != 0 {
+		t.Fatalf("empty Kimi allow called Write %d times on stdout and %d times on stderr", stdout, stderr)
+	}
+}
+
+func TestHookDeliversWholeAllowWhenClientResumesReading(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "missing", "token")
+	synctest.Test(t, func(t *testing.T) {
+		// Keep stdin open and idle so the watchdog supplies the allow.
+		stdin, input := io.Pipe()
+		defer func() { _ = input.CloseWithError(io.ErrUnexpectedEOF) }()
+		checkHookPipeDelivery(t, "{\"decision\":\"allow\"}\n", func(stdout io.Writer) int {
+			return runHookIO([]string{"--client", "antigravity", "--event", "pre_tool_use"},
+				stdin, stdout, io.Discard, func(key string) string {
+					if key == "IRIS_TOKEN_FILE" {
+						return token
+					}
+					return ""
+				}, hook.DefaultDeadline)
+		})
+	})
+}
+
+func TestHookDeliversWholeCanaryReceiptWhenClientResumesReading(t *testing.T) {
+	const nonce = "0123456789abcdef"
+	synctest.Test(t, func(t *testing.T) {
+		checkHookPipeDelivery(t, "iris: canary "+nonce+"\n", func(stderr io.Writer) int {
+			return runHookIO([]string{"--client", "kimi", "--event", "PreToolUse"},
+				strings.NewReader(`{"session_id":"iris-canary","tool_name":"Read"}`), io.Discard, stderr,
+				func(key string) string {
+					if key == hook.CanaryNonce {
+						return nonce
+					}
+					return ""
+				}, hook.DefaultDeadline)
+		})
+	})
+}
+
+func checkHookPipeDelivery(t *testing.T, want string, run func(io.Writer) int) {
+	t.Helper()
+	output, writer := io.Pipe()
+	defer func() { _ = output.Close() }()
+	exited := make(chan int, 1)
+	go func() {
+		defer func() { _ = writer.Close() }()
+		exited <- run(writer)
+	}()
+
+	// Consume a prefix, then stop reading for longer than both D3 budgets on the fake clock.
+	var first [1]byte
+	if _, err := io.ReadFull(output, first[:]); err != nil {
+		t.Fatal(err)
+	}
+	<-time.After(2 * hook.DefaultDeadline)
+	synctest.Wait()
+	select {
+	case code := <-exited:
+		t.Fatalf("hook exited with code %d while its response was only partly read", code)
+	default:
+	}
+
+	rest, err := io.ReadAll(output)
+	if got := string(first[:]) + string(rest); err != nil || got != want {
+		t.Fatalf("output %q, want %q, read error %v", got, want, err)
+	}
+	if code := <-exited; code != 0 {
+		t.Fatalf("exit %d, want 0 after writing the response", code)
 	}
 }
 
