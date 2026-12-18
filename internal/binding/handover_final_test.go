@@ -1,0 +1,265 @@
+package binding
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
+	"github.com/mateusz-klatt/iris/internal/store"
+)
+
+// A refusal that no retry can change ends the handover, so the stray fallback is not renewed
+// for as long as the process lives. One refusal is no proof: the destination may only just have
+// resumed.
+func TestARepeatedRefusalSettlesThePendingFallback(t *testing.T) {
+	h := &tickHub{reply: func(req *http.Request, _ map[string]any) (int, any) {
+		if strings.HasSuffix(req.URL.Path, "/end") {
+			return refused("bad_request")
+		}
+		return found("ex_hook", 1, "S")
+	}}
+	r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+	r.bound, r.own = Bound{ExecutionID: "ex_f", Generation: 1, Rung: 3, SessionID: "fallback"}, true
+	r.adopt(t.Context())
+	if r.pending == nil {
+		t.Fatal("one refusal dropped the fallback and its mail")
+	}
+	r.adopt(t.Context())
+	if r.pending != nil || r.own || r.bound.ExecutionID != "ex_hook" {
+		t.Fatalf("after a repeated refusal: pending=%+v own=%t bound=%+v", r.pending, r.own, r.bound)
+	}
+	h.expect(t, "bind session_id=S exclude=ex_f", "/v1/executions/ex_f/end", "bind session_id=S exclude=ex_f",
+		"/v1/executions/ex_f/end", "bind session_id=S exclude=ex_f")
+}
+
+// Only two refusals in a row of the same destination, named by the lookup both times, settle it.
+func TestAnInterruptedRefusalDoesNotSettleTheFallback(t *testing.T) {
+	type answer struct{ end, named string }
+	for _, tc := range []struct {
+		name string
+		then []answer
+	}{
+		{"the lookup stops naming it", []answer{{"bad_request", ""}, {"bad_request", "ex_a"}}},
+		{"another answer comes between", []answer{{"lost", "ex_a"}, {"bad_request", "ex_a"}}},
+		{"a new destination replaces it", []answer{{"bad_request", "ex_b"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := answer{"bad_request", "ex_a"}
+			h := &tickHub{reply: func(req *http.Request, _ map[string]any) (int, any) {
+				if strings.HasSuffix(req.URL.Path, "/end") {
+					return refused(now.end)
+				}
+				if now.named == "" {
+					return refused("unbound")
+				}
+				return found(now.named, 1, "S")
+			}}
+			r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+			r.pending = &handover{from: Bound{ExecutionID: "ex_f", Generation: 1}, to: Bound{ExecutionID: "ex_a", Generation: 1}}
+			r.adopt(t.Context())
+			for _, now = range tc.then {
+				if now.named == "ex_b" {
+					r.markLostHeld(Bound{ExecutionID: "ex_a", Generation: 1}, false)
+				}
+				r.adopt(t.Context())
+				if r.pending == nil {
+					t.Fatalf("settled after %+v", now)
+				}
+			}
+			r.adopt(t.Context())
+			if r.pending != nil {
+				t.Fatalf("a second refusal in a row did not settle it: %+v", r.pending)
+			}
+		})
+	}
+}
+
+// After a hub restart the end route answers lost for a fallback that is only recovering. The
+// tick's heartbeat resumes it, and the next tick delivers its mail.
+func TestAHandoverSurvivesAHubRestart(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending before the restart %t", before), func(t *testing.T) {
+			hub := newLiveHub(t)
+			r := tickResolver(hub.client(), "claude", sessionS, proc.Ancestor{PID: 42, StartMS: 77})
+			r.CWD = t.TempDir()
+			mine, err := r.Resolve(t.Context(), "")
+			if err != nil || !r.own {
+				t.Fatalf("no fallback: %+v, own=%t, %v", mine, r.own, err)
+			}
+			call := func(op string, req store.Request) map[string]any {
+				t.Helper()
+				out, err := hub.s.Call(t.Context(), op, req)
+				if err != nil {
+					t.Fatalf("%s: %v", op, err)
+				}
+				return out
+			}
+			sender := call("sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender", Cwd: r.CWD})
+			call("messages", store.Request{ExecutionID: sender["execution_id"].(string), Generation: 1, Key: "m", To: []string{mine.Agent.Name}, Subject: "s", Body: "b"})
+			hook := store.Request{Client: "claude", Host: r.Host, Cwd: r.CWD, SessionID: "real", Source: "hook", ClientPID: 42, ClientPIDStartMS: 77}
+			if before {
+				call("sessions", hook)
+				hook.Generation = 1
+				base, down := r.Hub.HTTP.Transport, true
+				r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+					if down && strings.HasSuffix(req.URL.Path, "/end") {
+						down = false
+						return nil, errors.New("handover interrupted before reaching hub")
+					}
+					return base.RoundTrip(req)
+				})
+				r.adopt(t.Context())
+				if r.pending == nil {
+					t.Fatal("the interrupted handover did not stay pending")
+				}
+			}
+			hub.restart(t)
+			session := call("sessions", hook)
+			ticks := 0
+			r.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= 3 }, func() {})
+			got := call("inbox", store.Request{ExecutionID: session["execution_id"].(string)})["deliveries"].([]map[string]any)
+			if len(got) != 1 || r.pending != nil || r.Lost() {
+				t.Fatalf("%d deliveries reached the session, pending=%+v lost=%t", len(got), r.pending, r.Lost())
+			}
+		})
+	}
+}
+
+// The hub refuses a destination that has just gone in the same words. That is not final: the
+// fallback keeps its mail until the session's next Execution can take it.
+func TestAHandoverFollowsTheSessionToItsNextExecution(t *testing.T) {
+	current, gone := "ex_old", false
+	var took []string
+	h := &tickHub{}
+	h.reply = func(req *http.Request, body map[string]any) (int, any) {
+		if strings.HasSuffix(req.URL.Path, "/end") {
+			to := body["hand_over"].(string)
+			if to != current || gone {
+				return refused("bad_request")
+			}
+			took = append(took, to)
+			return leaseGranted()
+		}
+		if gone {
+			return refused("unbound")
+		}
+		return found(current, 1, "S")
+	}
+	r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+	from := Bound{ExecutionID: "ex_f", Generation: 1}
+	r.bound = Bound{ExecutionID: "ex_old", Generation: 1, Rung: 2, SessionID: "S"}
+	r.pending = &handover{from: from, to: r.bound}
+	gone = true
+
+	r.adopt(t.Context())
+	if r.pending == nil {
+		t.Fatal("a destination that has just gone dropped the fallback and its mail")
+	}
+	r.markLostHeld(r.bound, false)
+	r.adopt(t.Context())
+	if r.pending == nil || r.pending.from != from {
+		t.Fatalf("no session to hand over to, yet pending=%+v", r.pending)
+	}
+	current, gone = "ex_new", false
+	r.adopt(t.Context())
+	if r.pending != nil || r.bound.ExecutionID != "ex_new" || r.Lost() || len(took) != 1 || took[0] != "ex_new" {
+		t.Fatalf("pending=%+v bound=%+v lost=%t handed to %v", r.pending, r.bound, r.Lost(), took)
+	}
+}
+
+// Only without a pending handover does the tick look up a lost session again, so one whose
+// fallback a heartbeat confirmed gone must end, with or without a destination.
+func TestAHandoverWhoseFallbackIsLostIsDropped(t *testing.T) {
+	for _, destinationLost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("destination lost %t", destinationLost), func(t *testing.T) {
+			h := &tickHub{reply: func(req *http.Request, _ map[string]any) (int, any) {
+				if strings.HasSuffix(req.URL.Path, "/end") {
+					return refused("lost")
+				}
+				return refused("unbound")
+			}}
+			r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+			r.pending = &handover{from: Bound{ExecutionID: "ex_f", Generation: 1}, to: Bound{ExecutionID: "ex_hook", Generation: 1}}
+			want := "/v1/executions/ex_f/end"
+			if destinationLost {
+				r.markLostHeld(r.pending.to, false)
+				want = "bind session_id=S exclude=ex_f"
+			}
+			r.adopt(t.Context())
+			if r.pending == nil {
+				t.Fatal("the fallback and its mail were dropped before a heartbeat confirmed the loss")
+			}
+			r.markLostHeld(r.pending.from, false)
+			r.adopt(t.Context())
+			if r.pending != nil {
+				t.Fatalf("pending=%+v", r.pending)
+			}
+			h.expect(t, want, want)
+		})
+	}
+}
+
+// The hub can still name a destination that a heartbeat has already found lost.
+func TestAHandoverDoesNotReturnToALostDestination(t *testing.T) {
+	h := &tickHub{reply: func(*http.Request, map[string]any) (int, any) { return found("ex_old", 1, "S") }}
+	r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+	r.pending = &handover{from: Bound{ExecutionID: "ex_f", Generation: 1}, to: Bound{ExecutionID: "ex_old", Generation: 1}}
+	r.markLostHeld(r.pending.to, false)
+	r.adopt(t.Context())
+	if r.pending == nil || r.bound.ExecutionID != "" {
+		t.Fatalf("pending=%+v bound=%+v", r.pending, r.bound)
+	}
+	h.expect(t, "bind session_id=S exclude=ex_f")
+}
+
+func TestOptedHandoverFollowsAYoungerGeneration(t *testing.T) {
+	hub := newLiveHub(t)
+	r, mine, _, prefix := optedAdoptionFallback(t, hub)
+	first := adoptionHook(t, hub, r)
+	base := r.Hub.HTTP.Transport
+	interrupt := true
+	r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+		if interrupt && strings.HasSuffix(req.URL.Path, "/end") {
+			interrupt = false
+			return nil, errors.New("handover interrupted before reaching hub")
+		}
+		return base.RoundTrip(req)
+	})
+	r.adopt(t.Context())
+	if r.pending == nil || r.pending.to.ExecutionID != first {
+		t.Fatalf("the first handover did not stay pending: %+v", r.pending)
+	}
+
+	// The session ends and starts again before the handover is retried.
+	if _, err := hub.s.Call(t.Context(), "end", store.Request{ExecutionID: first, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := hub.s.Call(t.Context(), "sessions", store.Request{
+		Client: r.Client, Host: r.Host, Cwd: r.CWD, SessionID: adoptionSession, Source: "hook",
+		ClientPID: 42, ClientPIDStartMS: 77, EndedThrough: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := next["execution_id"].(string)
+	exact, err := sessionproof.EncodeRecord(sessionproof.Record{Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 2, ExecutionID: second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBindingEvidence(t, prefix, "2\n")
+	writeBindingEvidence(t, prefix+".ended", "1\n")
+	writeBindingEvidence(t, prefix+".execution", string(exact))
+
+	r.adopt(t.Context())
+	if r.pending != nil || r.bound.ExecutionID != second || r.bound.Generation != 2 || r.own {
+		t.Fatalf("pending=%+v bound=%+v own=%t", r.pending, r.bound, r.own)
+	}
+	if _, err := hub.s.Call(t.Context(), "validate", store.Request{ExecutionID: mine.ExecutionID, Generation: 1}); err == nil {
+		t.Fatal("the fallback is still live after its handover")
+	}
+}

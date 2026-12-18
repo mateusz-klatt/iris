@@ -53,12 +53,15 @@ func (t *transaction) checkSuccessionProcess(target execution, r Request) error 
 	return nil
 }
 
+// checkProcessSuperseded refuses a session whose client process has since run another one: a newer
+// row with a hook at least as recent. The row alone is not enough, because a session resumed within
+// its lease keeps its old one. Nor is the hook, which can arrive late or after a clock step.
 func (t *transaction) checkProcessSuperseded(prev execution) error {
 	if (prev.Single || (!prev.Parent.Valid && prev.Client == "claude")) && prev.PID > 0 && prev.PIDStart > 0 {
 		var superseded int
 		if err := t.row(`SELECT COUNT(*) FROM Execution WHERE host_id=? AND client=? AND client_pid=? AND client_pid_start_ms=?
-			AND hook_seen_ms>0 AND session_id<>? AND rowid>(SELECT rowid FROM Execution WHERE id=?)`,
-			prev.Host, prev.Client, prev.PID, prev.PIDStart, prev.Session, prev.ID).Scan(&superseded); err != nil {
+			AND hook_seen_ms>0 AND hook_seen_ms>=? AND session_id<>? AND rowid>(SELECT rowid FROM Execution WHERE id=?)`,
+			prev.Host, prev.Client, prev.PID, prev.PIDStart, prev.HookSeenMS, prev.Session, prev.ID).Scan(&superseded); err != nil {
 			return err
 		}
 		if superseded > 0 {
