@@ -619,13 +619,15 @@ rebase or merge.” when there is no refusal. Auto claims stay repository-wide u
 Mediated edits still use D10's atomic check and claim, and the single-winner invariant in §5
 still applies. Shell reconciliation keeps its existing classification. There is no migration.
 
-A same-checkout renewal records the latest observed branch. An empty observation clears a
-previous branch. A shell hook sends the branch it read with the status, and the hub records it on
-all of the session's automatic claims in that checkout, because their uncommitted changes move
-with a switch. The branch a session started on is never taken for an observation: a plain touch,
-which names no checkout, and a client that sends no branch leave it unknown. So does a reftable
-repository, whose `HEAD` file holds only a placeholder. When several live sessions share one
-checkout, shell reconciliation attributes nothing and records no branch. A branch switch or rename
-that Iris has yet to observe can make a guard
-decision stale in either direction. Two branches can still diverge on the same file, and the
+The branch belongs to the checkout. Whenever a hook or an explicit claim reports the branch a
+checkout has now, the hub records it on every live automatic claim made there, whichever session
+holds it, because the uncommitted changes move with a switch. That covers a hook's registration, an
+edit, an explicit claim and a shell status, also where the shell reconciliation attributes nothing:
+in a checkout that several sessions share, or one that is not the session's own. An empty branch
+makes it unknown. The branch a session started on is never taken for an observation: a plain touch,
+which names no checkout, leaves it unknown, and so does a shell status without a worktree or a
+branch. The fixed placeholder in a reftable repository's `HEAD` file counts as unknown too. A branch
+switch or rename that Iris has yet to observe, such as one made in the user's own terminal or during
+a command whose hook did not reach the hub, can make a guard decision stale in either direction.
+Two branches can still diverge on the same file, and the
 guard cannot predict a future rebase or merge.

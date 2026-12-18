@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,31 +99,48 @@ func TestAutoRenewalRecordsTheLatestBranchFromItsCheckout(t *testing.T) {
 	}
 }
 
+// guardRefuses is whether another host's commit of path on branch is refused.
+func guardRefuses(t *testing.T, s *Store, branch, path string) bool {
+	t.Helper()
+	ask := scopeCheck("b", "/repo/other", "dev:9", path)
+	ask.Branch = branch
+	out := call(t, s, "check", ask)
+	notes, _ := out["advisories"].([]map[string]any)
+	refused := messageOf(out) != ""
+	if refused == (len(notes) == 1) {
+		t.Fatalf("commit of %s on %q got neither a refusal nor one advisory: %v", path, branch, out)
+	}
+	return refused
+}
+
+func shellStatus(held Request, kind, worktree, id, branch string, status map[string]string) Request {
+	return Request{ExecutionID: held.ExecutionID, Generation: held.Generation, Kind: kind, Status: status,
+		Worktree: worktree, WorktreeID: id, RemoteURL: scopeRemote, RootCommit: "root", Branch: branch}
+}
+
 // A session starts on main and switches to feat. What its shell commands report must never put
 // main back on its claims, or a commit of the same file on feat elsewhere would pass (#754).
 func TestShellReconcileRecordsTheBranchOfItsStatus(t *testing.T) {
-	for _, form := range []string{"execution", "session"} {
+	for _, form := range []string{"execution", "session", "scoped execution", "scoped session"} {
 		t.Run(form, func(t *testing.T) {
 			s, _, _ := testStore(t)
 			held, registered := scopeSession(t, s, "a", "holder", "/repo/main", "dev:1", "main")
 			repo := registered["repository_id"].(string)
 			shell := func(kind, branch string, status map[string]string) {
 				t.Helper()
-				r := Request{ExecutionID: held.ExecutionID, Generation: held.Generation, Kind: kind, Status: status,
-					Worktree: "/repo/main", WorktreeID: "dev:1", RemoteURL: scopeRemote, RootCommit: "root", Branch: branch}
-				if form == "session" {
+				r, route := shellStatus(held, kind, "/repo/main", "dev:1", branch, status), "reconcile"
+				if strings.HasSuffix(form, "session") {
 					r.ExecutionID, r.Client, r.Host, r.SessionID, r.Cwd, r.Source = "", "codex", "a", "holder", "/repo/main", "hook"
 				}
-				call(t, s, "reconcile", r)
+				if strings.HasPrefix(form, "scoped") {
+					r.Scope, route = &ShellScope{Mode: "dirty"}, "reconcile_scoped"
+				}
+				call(t, s, route, r)
 			}
 			commit := func(when, branch, path string, refused bool) {
 				t.Helper()
-				ask := scopeCheck("b", "/repo/other", "dev:2", path)
-				ask.Branch = branch
-				out := call(t, s, "check", ask)
-				notes, _ := out["advisories"].([]map[string]any)
-				if (messageOf(out) != "") != refused || (len(notes) == 1) == refused {
-					t.Fatalf("%s: commit of %s on %q, want refused %v: %v", when, path, branch, refused, out)
+				if guardRefuses(t, s, branch, path) != refused {
+					t.Fatalf("%s: commit of %s on %q, want refused %v", when, path, branch, refused)
 				}
 			}
 
@@ -147,6 +165,95 @@ func TestShellReconcileRecordsTheBranchOfItsStatus(t *testing.T) {
 				if c.origin == "explicit" && c.branch.String != "main" {
 					t.Fatalf("a shell command changed an explicit claim: %+v", c)
 				}
+			}
+		})
+	}
+}
+
+// The holder edited a.go on feat in the checkout dev:1, and then something reports that this
+// checkout is on next. Whoever reports it, a commit of a.go on next elsewhere must be refused, and
+// the claim in another checkout must keep its own branch.
+func TestAnObservedBranchReachesEveryClaimInItsCheckout(t *testing.T) {
+	const worktree, id = "/repo/main", "dev:1"
+	status := map[string]string{"a.go": " M"}
+	for _, tc := range []struct {
+		name, start, startID string
+		report               func(t *testing.T, s *Store, held, second Request)
+	}{
+		{"a shell in a checkout two sessions share", worktree, id, func(t *testing.T, s *Store, held, _ Request) {
+			scopeSession(t, s, "a", "sharing", worktree, id, "feat")
+			call(t, s, "reconcile", shellStatus(held, "after", worktree, id, "next", status))
+		}},
+		{"another session's shell", worktree, id, func(t *testing.T, s *Store, _, second Request) {
+			call(t, s, "reconcile", shellStatus(second, "after", worktree, id, "next", status))
+		}},
+		{"a shell outside the session's own checkout", "/repo/start", "dev:3", func(t *testing.T, s *Store, held, _ Request) {
+			call(t, s, "reconcile", shellStatus(held, "after", worktree, id, "next", status))
+		}},
+		{"a shell whose worktree ID could not be read", worktree, id, func(t *testing.T, s *Store, held, _ Request) {
+			call(t, s, "reconcile", shellStatus(held, "after", worktree, "", "next", status))
+		}},
+		{"an edit of another file", worktree, id, func(t *testing.T, s *Store, held, _ Request) {
+			call(t, s, "touch_files", filesTouch(held, "other", wtGroup(worktree, id, "next", "b.go")))
+		}},
+		{"an explicit claim", worktree, id, func(t *testing.T, s *Store, _, second Request) {
+			r := claimRequest(second, "explicit", "lib/b.go", "exact")
+			r.Checkout = &ClaimGroup{Prefix: "lib", Worktree: worktree, WorktreeID: id, RemoteURL: scopeRemote, RootCommit: "root", Branch: "next"}
+			call(t, s, "claim_files", r)
+		}},
+		{"a batch of explicit claims", worktree, id, func(t *testing.T, s *Store, _, second Request) {
+			r := second
+			r.Key = "batch"
+			r.Groups = []ClaimGroup{{Worktree: worktree, WorktreeID: id, RemoteURL: scopeRemote, RootCommit: "root", Branch: "next", Claims: []ClaimSpec{{Path: "b.go", Kind: "exact"}}}}
+			call(t, s, "claim_batch", r)
+		}},
+		{"a prompt's registration", worktree, id, func(t *testing.T, s *Store, _, _ Request) {
+			scopeSession(t, s, "a", "holder", worktree, id, "next")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			held, _ := scopeSession(t, s, "a", "holder", tc.start, tc.startID, "main")
+			second, _ := scopeSession(t, s, "a", "second", "/repo/second", "dev:2", "side")
+			call(t, s, "touch_files", filesTouch(held, "edit", wtGroup(worktree, id, "feat", "a.go")))
+			call(t, s, "touch_files", filesTouch(second, "edit", wtGroup("/repo/second", "dev:2", "side", "second.go")))
+			if guardRefuses(t, s, "next", "a.go") {
+				t.Fatal("the branches differ before the switch")
+			}
+			tc.report(t, s, held, second)
+			if !guardRefuses(t, s, "next", "a.go") {
+				t.Fatal("a commit on the branch the checkout was reported on was allowed")
+			}
+			if !guardRefuses(t, s, "side", "second.go") || guardRefuses(t, s, "next", "second.go") {
+				t.Fatal("the report changed a claim in another checkout")
+			}
+		})
+	}
+}
+
+// Iris cannot tell the branch, so it must not let the commit pass.
+func TestAnUnknownHolderBranchIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, branch string
+		later        func(held Request) Request
+	}{
+		{"a v1.0.0 client in a reftable repository", ".invalid", nil},
+		{"a shell status that names no checkout", "feat", func(held Request) Request {
+			return Request{ExecutionID: held.ExecutionID, Generation: held.Generation, Kind: "after", Status: map[string]string{"a.go": " M"}}
+		}},
+		{"a shell status without a branch", "feat", func(held Request) Request {
+			return shellStatus(held, "after", "/repo/main", "dev:1", "", map[string]string{"a.go": " M"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			held, _ := scopeSession(t, s, "a", "holder", "/repo/main", "dev:1", "main")
+			call(t, s, "touch_files", filesTouch(held, "edit", wtGroup("/repo/main", "dev:1", tc.branch, "a.go")))
+			if tc.later != nil {
+				call(t, s, "reconcile", tc.later(held))
+			}
+			if !guardRefuses(t, s, "other", "a.go") {
+				t.Fatal("a commit passed a claim whose branch is unknown")
 			}
 		})
 	}

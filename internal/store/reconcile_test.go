@@ -194,7 +194,7 @@ func TestReconciliationKeepsTheAdvisoryAtTheClaimLimit(t *testing.T) {
 	repo := ho["repository_id"].(string)
 	setScope(t, s, repo, "worktree")
 	shell, _ := scopeSession(t, s, "", "shell", "/repo/wt2", "dev:2", "side")
-	call(t, s, "touch", touchRequest(holder, "held", "overlap.go"))
+	call(t, s, "touch_files", filesTouch(holder, "held", wtGroup("/repo/wt1", "dev:1", "held-branch", "overlap.go")))
 	expiry := int64(1800000000000 + 3600000)
 	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?)
 INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch,expires_ms)

@@ -68,8 +68,22 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		return nil, fail("bad_request", "reconciliation kind must be before or after")
 	}
 	empty := map[string]any{"message": "", "conflicts": []map[string]any{}}
+	// The branch is a fact about the checkout the status was taken in. It is recorded even where
+	// nothing below may be attributed: in a checkout that several sessions share, or one that is
+	// not this Execution's.
+	branch, key := r.Branch, ""
+	switch {
+	case r.Worktree == "":
+		// An older client names no checkout, so what it says about a branch is not known to be ours.
+		branch, key = "", e.WorktreeKey
+	case r.WorktreeID == "" && sameWorktree(r.Worktree, e.Worktree):
+		key = e.WorktreeKey
+	}
+	err := t.observeBranch(e.Host, key, r.WorktreeID, branch)
+	if err != nil {
+		return nil, err
+	}
 	var count int
-	var err error
 	if err = t.row("SELECT COUNT(*) FROM Execution WHERE repository_id=? AND host_id=? AND worktree=? AND state='active'", e.Repo, e.Host, e.Worktree).Scan(&count); err != nil {
 		return nil, err
 	}
@@ -104,13 +118,6 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 			// Keep the durable registration key. The claims observed by this
 			// path-wide reconciliation still belong to the replacement checkout.
 			e.WorktreeKey = key
-		}
-		// The uncommitted changes that this session's automatic claims stand for are on whatever
-		// branch the checkout has now, whether or not this command changed their paths. The commit
-		// guard compares that branch, so a switch made in the shell must reach every such claim. A
-		// detached HEAD, or a client that sends no branch, records it as unknown.
-		if _, err = t.exec("UPDATE Claim SET branch=NULLIF(?,'') WHERE execution_id=? AND worktree_key=? AND origin='auto' AND revoked_ms IS NULL AND COALESCE(branch,'')<>?", r.Branch, e.ID, e.WorktreeKey, r.Branch); err != nil {
-			return nil, err
 		}
 	}
 	// Skip unusable status paths, such as a Unix filename with a backslash, so
@@ -162,7 +169,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// A write a shell or Codex's js tool made is claimed for this session afterwards, as an edit
 	// tool's would have been before (gap review C7). A path someone else holds stays theirs, and
 	// the message above reports it.
-	claimed, skipped, err := t.autoClaim(e, r.Branch, changed)
+	claimed, skipped, err := t.autoClaim(e, branch, changed)
 	if err != nil {
 		return nil, err
 	}

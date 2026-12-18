@@ -1476,8 +1476,10 @@ known branch different from the committing branch. The hub's keys distinguish ho
 reads the branch from the committing worktree's own HEAD. It omits the hint for detached or
 unknown HEAD and for an observed merge or cherry-pick, where the staged-content rule still
 applies. Explicit claims, missing worktree keys and missing or equal branch names still lead to
-refusal outside the same-checkout exemption. The guard uses the last branch observed for the
-claim. A renewal from the same checkout records that observation, including an empty branch.
+refusal outside the same-checkout exemption. The guard uses the last branch observed in the
+claim's checkout. Each hook registration, edit, explicit claim and shell status there records it on
+every live automatic claim made in that checkout, whichever session holds it. An empty branch, and a
+plain touch, which names no checkout, leave it unknown.
 
 This changes only the commit checkpoint. Automatic claims still coordinate mediated edits
 repository-wide under D10. Two branches can still diverge on the same file and conflict at

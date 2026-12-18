@@ -178,7 +178,7 @@ func TestWorktreeExemptsOnlyDifferentKeyedAutomaticClaims(t *testing.T) {
 			if tc.heldOrigin == "explicit" {
 				call(t, s, "claim", claimRequest(held, "held", "a.go", "exact"))
 			} else {
-				call(t, s, "touch", touchRequest(held, "held", "a.go"))
+				call(t, s, "touch_files", filesTouch(held, "held", wtGroup(heldPath, heldTree, "held-branch", "a.go")))
 			}
 			got := call(t, s, "touch", touchRequest(incoming, "incoming", "a.go"))
 			if tc.allow {
