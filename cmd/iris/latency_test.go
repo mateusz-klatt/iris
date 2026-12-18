@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -10,11 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hub"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -29,7 +29,8 @@ func TestHookLatency(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-trimpath", "-o", binary, ".")
+	// The module cache is in the temporary home, and TestMain cannot remove a read-only one.
+	build := exec.Command("go", "build", "-trimpath", "-modcacherw", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
@@ -62,6 +63,7 @@ func TestHookLatency(t *testing.T) {
 	}
 	env = append(env, "IRIS_HUB_URL="+server.URL, "IRIS_TOKEN_FILE="+token)
 	samples := make([]time.Duration, 0, 100)
+	starts := make([]time.Time, 0, 100)
 	for i := range 100 {
 		payload, err := json.Marshal(map[string]any{"session_id": "latency", "cwd": repo, "tool_name": "Edit", "tool_use_id": fmt.Sprintf("latency-%d", i), "tool_input": map[string]string{"file_path": filepath.Join(repo, "src", fmt.Sprintf("file%d.go", i))}})
 		if err != nil {
@@ -78,15 +80,48 @@ func TestHookLatency(t *testing.T) {
 			t.Fatalf("hook %d: %v: %s", i, err, out)
 		}
 		samples = append(samples, elapsed)
+		starts = append(starts, start)
 	}
+	sorted := slices.Sorted(slices.Values(samples))
+	t.Logf("hook latency os=%s arch=%s n=100 p50=%s p95=%s max=%s", runtime.GOOS, runtime.GOARCH, sorted[49], sorted[94], sorted[99])
 	// Fail-open output alone would give misleading numbers: prove every edit reached SQLite.
-	status, err := s.Call(context.Background(), "status", store.Request{})
+	claimed := claimedPaths(t, s)
+	missing := 0
+	for i := range samples {
+		if path := fmt.Sprintf("src/file%d.go", i); !claimed[path] {
+			missing++
+			t.Errorf("hook %d, started %s, took %s: no claim on %s", i, starts[i].UTC().Format(time.RFC3339Nano), samples[i], path)
+		}
+	}
+	if missing == 0 {
+		return
+	}
+	// The hook's own log tells a passed deadline from an error. An entry has the time it was
+	// written, not the hook's number, so compare it with the start times above.
+	failures, err := hook.ReadRecentFailures(token, 100)
+	t.Errorf("measured fallback instead of real grants: %d of 100 hooks have no claim; %d logged failures (read error: %v)", missing, len(failures), err)
+	for _, f := range failures {
+		t.Logf("logged %s at stage %q: %s", f.Time.Format(time.RFC3339Nano), f.Stage, f.Error)
+	}
+}
+
+// claimedPaths is every path with a live claim in the one repository that the hooks registered.
+// It is empty if none did.
+func claimedPaths(t *testing.T, s *store.Store) map[string]bool {
+	t.Helper()
+	agents, err := s.Call(t.Context(), "agents", store.Request{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := status["counts"].(map[string]int)["Claim"]; count != 100 {
-		t.Fatalf("measured fallback instead of real grants: %d claims", count)
+	paths := map[string]bool{}
+	for _, agent := range agents["agents"].([]map[string]any) {
+		claims, err := s.Call(t.Context(), "claims", store.Request{RepositoryID: agent["repository_id"].(string)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range claims["claims"].([]map[string]any) {
+			paths[claim["path"].(string)] = true
+		}
 	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-	t.Logf("hook latency os=%s arch=%s n=100 p50=%s p95=%s max=%s", runtime.GOOS, runtime.GOARCH, samples[49], samples[94], samples[99])
+	return paths
 }
