@@ -17,8 +17,9 @@ import (
 )
 
 // runSingleEdit sends one Claude edit of file from cwd through the hook and returns the token path
-// whose log files the hook wrote.
-func runSingleEdit(t *testing.T, hub Hub, find func(string) (gitinfo.Repo, error), cwd, file string) string {
+// whose log files the hook wrote. The hook must allow the edit, and tell the model about exactly the
+// paths in unclaimed.
+func runSingleEdit(t *testing.T, hub Hub, find func(string) (gitinfo.Repo, error), cwd, file string, unclaimed ...string) string {
 	t.Helper()
 	getenv := failureEnv(t)
 	body, err := json.Marshal(map[string]any{
@@ -28,12 +29,17 @@ func runSingleEdit(t *testing.T, hub Hub, find func(string) (gitinfo.Repo, error
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertAllow(t, ClientClaude, Runner{
+	out := Runner{
 		ClientName: "claude", EventName: "PreToolUse", Stdin: bytes.NewReader(body), Getenv: getenv,
 		Hub: hub, Find: find, Host: func() string { return "testhost" },
 		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		after:    never, logAfter: never,
-	}.Run())
+	}.Run()
+	if len(unclaimed) == 0 {
+		assertAllow(t, ClientClaude, out)
+	} else {
+		assertAllowNaming(t, out, unclaimed...)
+	}
 	return getenv("IRIS_TOKEN_FILE")
 }
 
@@ -52,10 +58,11 @@ func TestAnEditThatItsOwnCheckoutRefusesIsObservedAndNotSent(t *testing.T) {
 	type refusal struct {
 		name, worktree, want string
 		failures             int
+		unclaimed            []string
 	}
-	cases := []refusal{{"outside it", gitRepo(t), EscapedEditPath, 0}}
+	cases := []refusal{{"outside it", gitRepo(t), EscapedEditPath, 0, nil}}
 	if runtime.GOOS == "windows" {
-		cases = append(cases, refusal{"a root Iris cannot read", `\\?\Volume{1}\sub`, UnusableEditPath, 1})
+		cases = append(cases, refusal{"a root Iris cannot read", `\\?\Volume{1}\sub`, UnusableEditPath, 1, []string{"sub/x.go"}})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,7 +78,7 @@ func TestAnEditThatItsOwnCheckoutRefusesIsObservedAndNotSent(t *testing.T) {
 				return gitinfo.Find(dir)
 			}
 			var files []hubclient.TouchFilesRequest
-			token := runSingleEdit(t, allowFileHub{files: &files}, find, root, "sub/x.go")
+			token := runSingleEdit(t, allowFileHub{files: &files}, find, root, "sub/x.go", tc.unclaimed...)
 			if len(files) != 0 {
 				t.Errorf("touches = %+v; want none", files)
 			}
