@@ -97,7 +97,7 @@ func compatAntigravityChild(t *testing.T, ctx context.Context, pinned hubclient.
 		ClientName: "antigravity", EventName: "SessionStart",
 		Stdin:  strings.NewReader(fmt.Sprintf(`{"conversationId":%q}`, session)),
 		Getenv: func(k string) string { return env[k] }, Ancestor: ancestor,
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	self, ok := proc.Lookup(os.Getpid())
 	if !ok || self.StartMS == 0 {
 		t.Fatal("could not identify the wake helper")

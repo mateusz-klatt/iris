@@ -129,6 +129,14 @@ func (r Runner) WithTestLockClock(clock func() time.Time) Runner {
 	return r
 }
 
+// WithTestTimeStopped returns a copy of r that no time limit ends, for tests in other packages that
+// read what a real hook leaves behind. On a slow machine the real limits could end it first.
+func (r Runner) WithTestTimeStopped() Runner {
+	never := func(time.Duration) <-chan time.Time { return nil }
+	now := time.Now()
+	return r.WithTestWaits(never, never, never).WithTestLockClock(func() time.Time { return now })
+}
+
 // WithTestWaits returns a copy of r with its deadline, failure-log, and failure-config waits
 // replaced for tests in other packages. Nil leaves each wait at its default (time.After).
 func (r Runner) WithTestWaits(deadline, log, config func(time.Duration) <-chan time.Time) Runner {

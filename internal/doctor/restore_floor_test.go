@@ -22,15 +22,6 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
-// runHookUntimed runs a real hook with its deadlines and log waits held open and its sessions lock
-// clock stopped. These tests read what the hook leaves behind, and a slow runner could otherwise
-// use up the real 50 ms lock hold and leave a lock timeout instead.
-func runHookUntimed(r hook.Runner) hook.Output {
-	never := func(time.Duration) <-chan time.Time { return nil }
-	now := time.Now()
-	return r.WithTestWaits(never, never, never).WithTestLockClock(func() time.Time { return now }).Run()
-}
-
 func TestDoctorExplainsWhyAHookDidNotRetryRegistration(t *testing.T) {
 	for _, tc := range []struct {
 		name, details string
@@ -99,7 +90,7 @@ func TestDoctorExplainsWhyAHookDidNotRetryRegistration(t *testing.T) {
 				Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
 			}
-			out := runHookUntimed(runner)
+			out := runner.WithTestTimeStopped().Run()
 			if out.Exit != 0 || !json.Valid(out.Stdout) || strings.Contains(string(out.Stdout), "deny") || registrations.Load() != wantRegistrations {
 				t.Fatalf("output = %+v, registrations = %d", out, registrations.Load())
 			}
@@ -287,7 +278,7 @@ func TestDoctorReportsDamagedEndMarkerLocallyWithoutLeakingPath(t *testing.T) {
 				Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
 			}
-			out := runHookUntimed(runner)
+			out := runner.WithTestTimeStopped().Run()
 			if out.Exit != 0 || !json.Valid(out.Stdout) || strings.Contains(string(out.Stdout), "deny") {
 				t.Fatalf("hook output = %+v", out)
 			}
@@ -412,12 +403,12 @@ func TestDoctorNamesAContributingEndMarkerWithoutUploadingThePath(t *testing.T) 
 		return map[string]string{"IRIS_TOKEN_FILE": token, "IRIS_HUB_URL": srv.URL}[key]
 	}
 	payload := fmt.Sprintf(`{"session_id":"repeat-marker","cwd":%q,"tool_name":"Edit","tool_input":{"file_path":"a.go"}}`, filepath.ToSlash(layout.Home))
-	out := runHookUntimed(hook.Runner{
+	out := hook.Runner{
 		ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(payload), Getenv: getenv,
 		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: layout.Home}, nil },
 		Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
-	})
+	}.WithTestTimeStopped().Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "deny") {
 		t.Fatalf("hook output = %+v", out)
 	}
@@ -490,12 +481,12 @@ func TestDoctorNamesADanglingEndMarkerLocally(t *testing.T) {
 		return map[string]string{"IRIS_TOKEN_FILE": token, "IRIS_HUB_URL": srv.URL}[key]
 	}
 	payload := fmt.Sprintf(`{"session_id":"dangling-ended","cwd":%q}`, filepath.ToSlash(layout.Home))
-	out := runHookUntimed(hook.Runner{
+	out := hook.Runner{
 		ClientName: "claude", EventName: "SessionEnd", Stdin: strings.NewReader(payload), Getenv: getenv,
 		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: layout.Home}, nil },
 		Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
-	})
+	}.WithTestTimeStopped().Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "deny") {
 		t.Fatalf("hook output = %+v", out)
 	}

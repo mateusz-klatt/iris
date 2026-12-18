@@ -58,15 +58,19 @@ func TestLockClockDecidesAnUncontendedSessionEnd(t *testing.T) {
 			}
 			var reads atomic.Int64
 			hub := &endingHub{}
-			out := Runner{
+			runner := Runner{
 				ClientName: "claude", EventName: "SessionEnd", Getenv: getenv, Hub: hub,
 				Stdin:    strings.NewReader(`{"session_id":"s1","cwd":"/workspace/project"}`),
 				Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
 				Host:     func() string { return "host" },
 				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-			}.WithTestWaits(never, never, never).WithTestLockClock(func() time.Time {
-				return start.Add(time.Duration(reads.Add(1)) * tc.step)
-			}).Run()
+			}.WithTestTimeStopped()
+			if tc.step > 0 {
+				runner = runner.WithTestLockClock(func() time.Time {
+					return start.Add(time.Duration(reads.Add(1)) * tc.step)
+				})
+			}
+			out := runner.Run()
 			assertAllow(t, ClientClaude, out)
 			if got, err := ReadGeneration(endedMarkerPath(proof)); got != tc.wantMarker || err != nil {
 				t.Errorf("end marker = G%d, %v; want G%d", got, err, tc.wantMarker)
