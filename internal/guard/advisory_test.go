@@ -8,16 +8,38 @@ import (
 )
 
 func TestAdvisoryTextNamesTheOverlapAndUnknownLocation(t *testing.T) {
-	if AdvisoryText(nil) != "" {
-		t.Fatal(AdvisoryText(nil))
+	if AdvisoryText(nil, nil, false) != "" {
+		t.Fatal(AdvisoryText(nil, nil, false))
 	}
-	one := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "codex\nwt", Worktree: "/repo/wt", Branch: "feature\x1b\u202e"}})
+	one := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "codex\nwt", Worktree: "/repo/wt", Branch: "feature\x1b\u202e"}}, nil, false)
 	if one != `Iris: a.go is also auto-claimed by codex\u000awt in worktree /repo/wt on branch feature\u001b\u202e. This commit is allowed. These edits can still conflict at rebase or merge.` {
 		t.Fatal(one)
 	}
-	two := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "one"}, {Path: "b.go", Holder: "two", Worktree: "/wt", Branch: "main"}})
+	two := AdvisoryText([]hubclient.Advisory{{Path: "a.go", Holder: "one"}, {Path: "b.go", Holder: "two", Worktree: "/wt", Branch: "main"}}, nil, false)
 	if !strings.Contains(two, "worktree unknown") || !strings.Contains(two, "branch unknown") || !strings.Contains(two, "Iris: b.go") || strings.Count(two, "This commit is allowed") != 1 {
 		t.Fatal(two)
+	}
+}
+
+// The list is cut at the hub's limit. The text gives the number left out, or says only that there
+// are more when an older hub doesn't send the count.
+func TestAdvisoryTextSaysHowManyWereLeftOut(t *testing.T) {
+	items := []hubclient.Advisory{{Path: "a.go", Holder: "one"}, {Path: "b.go", Holder: "two"}}
+	count := func(n int) *int { return &n }
+	for _, c := range []struct {
+		total     *int
+		truncated bool
+		want      string
+	}{
+		{nil, false, "branch unknown. This commit is allowed."},
+		{count(2), false, "branch unknown. This commit is allowed."},
+		{count(3), true, "branch unknown. 1 more overlap is not listed. This commit is allowed."},
+		{count(32), true, "branch unknown. 30 more overlaps are not listed. This commit is allowed."},
+		{nil, true, "branch unknown. There are more overlaps that are not listed. This commit is allowed."},
+	} {
+		if text := AdvisoryText(items, c.total, c.truncated); !strings.Contains(text, c.want) {
+			t.Errorf("count %v, truncated %v: %s", c.total, c.truncated, text)
+		}
 	}
 }
 

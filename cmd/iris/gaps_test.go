@@ -178,6 +178,10 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 		switch mode {
 		case "advisory":
 			_, _ = w.Write([]byte(`{"message":"","advisories":[{"path":"held.go","holder":"codex","worktree":"/repo/wt","branch":""}]}`))
+		case "advisories-cut":
+			_, _ = w.Write([]byte(`{"message":"","advisories":[{"path":"held.go","holder":"codex"}],"advisory_count":131,"advisories_truncated":true}`))
+		case "advisories-cut-uncounted":
+			_, _ = w.Write([]byte(`{"message":"","advisories":[{"path":"held.go","holder":"codex"}],"advisories_truncated":true}`))
 		case "mixed":
 			_, _ = w.Write([]byte(`{"message":"held by someone","advisories":[{"path":"other.go","holder":"codex","worktree":"/wt","branch":"main"}]}`))
 		case "truncated":
@@ -235,6 +239,20 @@ func TestGuardWarnsWhenTheHubFailsAndBlocksOnAConflict(t *testing.T) {
 	})
 	if !strings.Contains(errText, "also auto-claimed by codex in worktree /repo/wt on branch unknown") || !strings.Contains(errText, "This commit is allowed") {
 		t.Fatal(errText)
+	}
+	for cut, want := range map[string]string{
+		"advisories-cut":           "130 more overlaps are not listed. This commit is allowed.",
+		"advisories-cut-uncounted": "There are more overlaps that are not listed. This commit is allowed.",
+	} {
+		mode = cut
+		_, errText = capture(t, func() {
+			if err := runGuard([]string{"check"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if !strings.Contains(errText, want) {
+			t.Fatalf("%s: %s", cut, errText)
+		}
 	}
 	mode = "truncated"
 	if err := runGuard([]string{"check"}); err == nil || !strings.Contains(err.Error(), "held by someone") || !strings.Contains(err.Error(), "149 more conflicts were not listed.") {

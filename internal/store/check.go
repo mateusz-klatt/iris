@@ -274,6 +274,7 @@ func boundOverlaps(out map[string]any) {
 		boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
 	}
 	if advisories, ok := out["advisories"].([]map[string]any); ok {
+		out["advisory_count"] = len(advisories)
 		truncated := len(advisories) > guardAdvisoryLimit
 		if truncated {
 			advisories = advisories[:guardAdvisoryLimit]
