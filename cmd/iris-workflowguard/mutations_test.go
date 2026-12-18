@@ -30,8 +30,9 @@ func TestEveryMutationIsADistinctChange(t *testing.T) {
 		mutations []mutation
 		want      int
 	}{
+		{"ci", load(".github/workflows/ci.yml"), ciMutations(), 16},
 		{"release", map[string]any{"release": release, "config": config}, append(prefixed("release", releaseMutations(release)), prefixed("config", configMutations())...), 82},
-		{"signing-proof", proof, signing, 9},
+		{"signing-proof", proof, signing, 11},
 		{"macos-proof", macOS, macOSMutations(macOS), 66},
 	} {
 		if len(guard.mutations) != guard.want {

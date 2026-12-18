@@ -419,3 +419,35 @@ func TestReconcileWakesWaitersOnlyAfterNewClaims(t *testing.T) {
 		}
 	})
 }
+
+// On a case-sensitive file system both spellings can be changed. Changed by two commands they share
+// one folded claim, changed by one they have a claim each.
+func TestRestoringOneSpellingKeepsTheClaimOnTheOther(t *testing.T) {
+	for name, first := range map[string]map[string]string{
+		"two commands": {"File.go": " M"},
+		"one command":  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			shell, _ := session(t, s, 1)
+			other, _ := session(t, s, 2)
+			step := func(kind string, status map[string]string) {
+				t.Helper()
+				r := shell
+				r.Kind, r.Status = kind, status
+				call(t, s, "reconcile", r)
+			}
+			step("before", map[string]string{})
+			step("after", first)
+			step("after", map[string]string{"File.go": " M", "file.go": " M"})
+			step("after", map[string]string{"file.go": " M"})
+			if got := call(t, s, "touch", touchRequest(other, "still-changed", "file.go")); got["action"] != "deny" {
+				t.Fatalf("the changed spelling lost its claim: %v", got)
+			}
+			step("after", map[string]string{})
+			if got := call(t, s, "touch", touchRequest(other, "restored", "file.go")); got["action"] != "allow" {
+				t.Fatalf("the claim outlived both changes: %v", got)
+			}
+		})
+	}
+}

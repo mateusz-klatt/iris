@@ -798,14 +798,14 @@ func FormatLive(results []LiveResult) string {
 		if !r.OK() {
 			state = "failed"
 		}
-		fmt.Fprintf(&b, "%s (%s, model %s): %s\n", r.Client, r.Binary, r.Model, state)
+		writef(&b, "%s (%s, model %s): %s\n", r.Client, r.Binary, r.Model, state)
 		if r.cursorShellIsolated {
 			b.WriteString("  Cursor Agent launch omits SHELL, MSYSTEM and EXEPATH so Cursor can select PowerShell on Windows.\n")
 		}
-		fmt.Fprintf(&b, "  hook fired: %s\n  claim reached the hub: %s\n  MCP tools answered: %s\n  scratch file edited: %s\n",
+		writef(&b, "  hook fired: %s\n  claim reached the hub: %s\n  MCP tools answered: %s\n  scratch file edited: %s\n",
 			mark(r.HookFired), mark(r.ClaimReached), mark(r.ToolsAnswered), mark(r.FileEdited))
 		if r.Detail != "" {
-			fmt.Fprintf(&b, "  %s\n", r.Detail)
+			writef(&b, "  %s\n", r.Detail)
 		}
 	}
 	return b.String()

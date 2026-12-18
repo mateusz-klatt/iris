@@ -1,7 +1,8 @@
 // Command iris-workflowguard checks the release and proof workflows: that each runs only where and
 // when it should, uses only reviewed actions, and keeps every signing secret inside the one step
-// that needs it. Each check first passes the real files, then rejects every mutation in its list,
-// so a check that stopped noticing a weakened workflow fails too.
+// that needs it. For ci.yml it checks that its concurrency cannot cancel a run on main. Each check
+// first passes the real files, then rejects every mutation in its list, so a check that stopped
+// noticing a weakened workflow fails too.
 //
 // These checks were inline Python in ci.yml. Their text named secrets the way a workflow that
 // leaks them would, and from 09:24 UTC on 13 November 2026 GitHub held ci.yml's runs, on main and
@@ -13,7 +14,7 @@
 // windows-hook runs the real goreleaser hook with a synthetic signer, which was the fourth inline
 // script.
 //
-// Usage, from the repository root: go run ./cmd/iris-workflowguard release|signing-proof|macos-proof|windows-hook
+// Usage, from the repository root: go run ./cmd/iris-workflowguard ci|release|signing-proof|macos-proof|windows-hook
 package main
 
 import (
@@ -31,7 +32,7 @@ var exercise = defaultExercise
 
 func main() { exitProcess(run(os.Args[1:], os.Stdout, exercise)) }
 
-const usage = "usage: iris-workflowguard release|signing-proof|macos-proof|windows-hook"
+const usage = "usage: iris-workflowguard ci|release|signing-proof|macos-proof|windows-hook"
 
 // run checks what args names in the repository at the working directory and reports on out.
 // exercise runs the Windows hook; tests pass a stand-in.
@@ -43,6 +44,8 @@ func run(args []string, out io.Writer, exercise func(io.Writer) error) int {
 	var summary []string
 	var err error
 	switch args[0] {
+	case "ci":
+		summary, err = guardCI(".")
 	case "release":
 		summary, err = guardRelease(".")
 	case "signing-proof":

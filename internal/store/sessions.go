@@ -538,9 +538,10 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if err := t.canonicalWorktree(&r); err != nil {
 		return nil, err
 	}
-	// A hook reads the checkout for each event. The other sources can repeat what they read once.
-	if r.Source == "hook" {
-		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Branch); err != nil {
+	// A hook reads the checkout for each event. The other sources can repeat what they read once, and
+	// a session outside git has read no checkout, even where its directory is one.
+	if r.Source == "hook" && !outside {
+		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
 			return nil, err
 		}
 	}
@@ -901,7 +902,8 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 
 // handOver moves from's agent's unacknowledged mail to the agent of the live Execution to, and
 // wakes it. Only an Execution an MCP registered may hand over, and only to the one the client
-// process rung finds for it: top-level, of the same host, client, process id and start time.
+// process rung finds for it: top-level, of the same host, client, process id and start time, and
+// another agent's, since mail handed to its own mailbox would be settled as a copy and lost.
 // An MCP that had to register its own does this when it moves to the session's hook's, so mail
 // sent to the stray mailbox in the meantime is not stranded (D6).
 func (t *transaction) handOver(from execution, to string) error {
@@ -921,7 +923,7 @@ func (t *transaction) handOver(from execution, to string) error {
 		machineUseFrom(t.ctx).observeHost(dst.Host)
 	}
 	if err != nil || !from.Heartbeat || from.PID <= 0 || dst.Host != from.Host || dst.Client != from.Client ||
-		dst.PID != from.PID || dst.PIDStart != from.PIDStart || dst.Parent.Valid {
+		dst.PID != from.PID || dst.PIDStart != from.PIDStart || dst.Parent.Valid || dst.AgentID == from.AgentID {
 		return fail("bad_request", "mail can be handed only from an MCP's own Execution to its client process's session")
 	}
 	// A message sent to both mailboxes is already the destination's: the stray copy is settled

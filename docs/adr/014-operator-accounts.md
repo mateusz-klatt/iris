@@ -93,7 +93,8 @@ leading/trailing whitespace and names over 64 Unicode code points. Apply the sam
 rules at import, creation and login. Login-key collisions require explicit reviewed
 renames; never select the first matching account. Username changes are outside the
 first console release. Display names are bounded to 128 code points and rendered
-as text. Role/permission data never comes from profile updates.
+as text. A new one may not contain control characters, line or paragraph separators, or direction
+embeddings, overrides and isolates; a name stored earlier stays until it is changed. Role/permission data never comes from profile updates.
 
 ### 2. Two useful roles, with per-repository ro/rw and default denial
 

@@ -416,6 +416,23 @@ func assertAllow(t *testing.T, c Client, out Output) {
 	}
 }
 
+// assertAllowNaming is assertAllow for an edit with paths Iris could not claim: still no permission
+// decision, and a context that is exactly the notice about them. Only Claude Code and Codex answer like this.
+func assertAllowNaming(t *testing.T, out Output, paths ...string) {
+	t.Helper()
+	body := noticeBody(t, out)
+	if len(out.Stderr) != 0 || body.HookEventName != "PreToolUse" || body.PermissionDecision != "" || body.PermissionDecisionReason != "" {
+		t.Fatalf("not a plain allow: stdout %q stderr %q", out.Stdout, out.Stderr)
+	}
+	skipped := map[string]string{}
+	for _, p := range paths {
+		skipped[p] = UnusableEditPath
+	}
+	if want := unclaimedNotice(ClientClaude, skipped); body.AdditionalContext != want {
+		t.Fatalf("context %q, want exactly %q", body.AdditionalContext, want)
+	}
+}
+
 func denied(c Client, out Output) bool {
 	switch c {
 	case ClientKimi:

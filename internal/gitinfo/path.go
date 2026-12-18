@@ -510,6 +510,21 @@ func formatWindowsDir(wp winPath, parts []string) string {
 	return prefix + strings.Join(parts, `\`)
 }
 
+// verbatimRoot gives a checkout root whose own name ends in a dot or space the \\?\ prefix. Win32
+// keeps such an ending in the middle of a path, so .git is found below the plain spelling, but
+// strips it at the end, where the root would name its sibling. Any other root stays as it is.
+func verbatimRoot(dir string) string {
+	if strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, `\\?\`) || strings.TrimRight(dir, ". ") == dir {
+		return dir
+	}
+	// The separator keeps the ending, which a final component would lose.
+	wp, err := parseWindowsPath(dir + `\`)
+	if err != nil {
+		return dir
+	}
+	return formatWindowsDir(wp, wp.parts)
+}
+
 func hasTrailingDotOrSpace(parts []string) bool {
 	for _, seg := range parts {
 		if strings.TrimRight(seg, ". ") != seg {

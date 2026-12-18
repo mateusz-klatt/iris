@@ -26,12 +26,12 @@ func TestLoginKeyUnicodeAndBounds(t *testing.T) {
 }
 
 func TestDisplayNameBounds(t *testing.T) {
-	for _, name := range []string{"", "Account display name", strings.Repeat("\U0001f600", 128)} {
+	for _, name := range []string{"", "Account display name", strings.Repeat("\U0001f600", 128), "\u0645\u06cc\u200c\u0631", "\u05d0\u200f!"} {
 		if ValidateDisplayName(name) != nil {
 			t.Fatal("bounded display text refused")
 		}
 	}
-	for _, name := range []string{"\xff", strings.Repeat("a", 129), strings.Repeat("\U0001f600", 129)} {
+	for _, name := range []string{"\xff", strings.Repeat("a", 129), strings.Repeat("\U0001f600", 129), "a\nb", "a\x1b[31m", "a\u2028b", "a\u202eb", "a\u202ab", "a\u2066b", "a\u2069b"} {
 		if !errors.Is(ValidateDisplayName(name), ErrInvalidDisplayName) {
 			t.Fatal("invalid display text accepted")
 		}

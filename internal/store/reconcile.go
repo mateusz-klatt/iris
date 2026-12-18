@@ -81,7 +81,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	case r.WorktreeID == "" && sameWorktree(r.Worktree, e.Worktree):
 		key = e.WorktreeKey
 	}
-	err := t.observeBranch(e.Host, key, r.WorktreeID, branch)
+	err := t.observeBranch(e.Host, key, r.WorktreeID, r.Worktree, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// left the status was committed, stashed or restored, so it is revoked before counting live
 	// claims below, while waiter wake-up waits until after autoClaim inserts any replacement
 	// claims in the same transaction. Explicit claims, and every other session's, stay.
-	released, err := t.revokeLeft(e, left)
+	released, err := t.revokeLeft(e, left, unchangedPaths(status, changed))
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +238,21 @@ func cleanStatusPaths(paths []string) []string {
 	return out
 }
 
+// unchangedPaths are the cleaned paths of status that are not among changed.
+func unchangedPaths(status map[string]string, changed []string) []string {
+	skip := make(map[string]bool, len(changed))
+	for _, p := range changed {
+		skip[p] = true
+	}
+	out := []string{}
+	for raw := range status {
+		if p := path.Clean(raw); !skip[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // shellBaseline is what an Execution's next snapshot is compared with: a full one from
 // ShellSnapshot, whose scope key is empty, or a reduced one with its scope key. Writing one kind
 // deletes the other, and a start clears the reduced kind, so an Execution has at most one.
@@ -290,8 +305,11 @@ const (
 
 // revokeLeft revokes e's own auto claims on paths that left its status without waking waiters
 // yet; callers call t.released after autoClaim inserts any replacement claims. Both ends of a
-// staged rename stay in the status, so neither is revoked before the rename is committed.
-func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
+// staged rename stay in the status, so neither is revoked before the rename is committed. Under the
+// folded policy a claim covers every spelling of a name, so it stays while another spelling is among
+// unchanged, which autoClaim does not claim again. Two spellings that one command changed have a
+// claim each, and both stay until neither spelling is in the status.
+func (t *transaction) revokeLeft(e execution, paths, unchanged []string) (bool, error) {
 	if len(paths) == 0 {
 		return false, nil
 	}
@@ -307,10 +325,17 @@ func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	covered := make(map[string]bool, len(unchanged))
+	for _, p := range unchanged {
+		covered[pathKey(p, policy)] = true
+	}
 	now := t.s.clock.Now().UnixMilli()
 	released := false
 	for _, p := range paths {
 		key := pathKey(p, policy)
+		if covered[key] {
+			continue
+		}
 		for _, c := range cs {
 			if c.Execution != e.ID || c.Origin != "auto" || c.Kind != "exact" || c.Key != key {
 				continue

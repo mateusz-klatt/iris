@@ -196,8 +196,13 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    The hook records each distinct edit path it cannot claim on the route it uses as `unusable
-   edit path` or `edit path outside worktree`. It gives the model no notice about those paths
-   (#752). `iris doctor` reports the refusal counts from `hook-observed.log`.
+   edit path` or `edit path outside worktree`. For the first kind, Claude Code and Codex also get a
+   short notice in the allowed edit's context, naming at most three paths, on every such edit
+   (#752). It is information, not enforcement: the decision is the same without it. A deny or ask
+   leaves it out, and so does a hook that fails open for another reason, such as an unreachable hub.
+   The other clients have no context field for an allowed edit that is measured to reach the model,
+   so their output is unchanged and the model is not told. Neither is it told about a path outside
+   the worktree. `iris doctor` reports the refusal counts from `hook-observed.log`.
    Unknown tools, cross-loads, and shell reconcile skips (`shell
    reconcile skipped (claim_reserve): <count> path(s)` at the headroom ceiling, `shell reconcile
    skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
@@ -1270,16 +1275,17 @@ or none. Under `repository`, paths the caller already holds are reused. Under th
 opt-in, automatic reuse also requires the same worktree key. An `explicit` claim is never
 downgraded. An `auto` claim lasts 10 minutes from the last touch. A retry does not extend it.
 
-An `auto` claim means "this session has uncommitted changes here". When a shell command takes a
-path out of the session's git status, by commit, stash or restore, the reconcile releases the
-session's own `auto` claim on that path in the same transaction, and wakes whoever waited for it.
-Under the default `repository` policy this release stays path-wide across that session's matching
-claims, exactly as before. Under ADR 037's `worktree` opt-in it releases only the claim with the
-status checkout's worktree key; the session's automatic claim on the same path in another worktree
-stays. An `explicit` claim, and every other session's claim, stays. Committed but unmerged work is
-git's business, not a claim's. This happens only at the session's next shell reconcile: a commit
-made outside the session, or an edit-tool claim on a path no shell command ever saw dirty,
-keeps its claim until it expires.
+An `auto` claim means "this session has uncommitted changes here". When a shell command takes a path
+out of the session's git status, by commit, stash or restore, the reconcile releases the session's
+own `auto` claim on that path in the same transaction, and wakes whoever waited for it. Where the
+repository folds case, the claim covers every spelling of the name, so it stays while another
+spelling is still in the status. Under the default `repository` policy this release stays path-wide
+across that session's matching claims, exactly as before. Under ADR 037's `worktree` opt-in it
+releases only the claim with the status checkout's worktree key; the session's automatic claim on
+the same path in another worktree stays. An `explicit` claim, and every other session's claim,
+stays. Committed but unmerged work is git's business, not a claim's. This happens only at the
+session's next shell reconcile: a commit made outside the session, or an edit-tool claim on a path
+no shell command ever saw dirty, keeps its claim until it expires.
 
 An exact SessionEnd atomically revokes the ended Execution's claims and incoming parent-release
 credentials and wakes eligible waiters.
@@ -1427,12 +1433,15 @@ will not interrupt, can still run past the limit, and the hook sends the kill wi
 see it land. On Windows only the process Iris started is killed, so what it started can outlive
 the limit; that has not been measured there.
 
-The hub skips unusable status paths, such as a Unix filename with a backslash or a leading
-drive prefix, and still records the usable subset (empty when none are usable) as the baseline
-so later changes to usable files are compared and claimed. Skipped paths get no comparison or
-claim; the response names them in `unchecked_paths`, and the hook records the count in
-`hook-observed.log`, where `iris doctor` reads it. The `message` the model sees does not name them,
-so one odd file does not repeat the same text after every command.
+The hub skips unusable status paths, such as a Unix filename with a backslash or a leading drive
+prefix, and still records the usable subset (empty when none are usable) as the baseline so later
+changes to usable files are compared and claimed. Skipped paths get no comparison or claim; the
+response names them in `unchecked_paths`, and the hook records the count in `hook-observed.log`,
+where `iris doctor` reads it. The hook does not repeat an entry that its log has from the last hour
+with the same client, names, worktree and count. Doctor, which looks back 24 hours, counts such
+entries once, so a file that stays there is one observation however many commands run. Another set
+of names is another observation. The `message` the model sees does not name them, so one odd file
+does not repeat the same text after every command.
 
 Status compares each path's two-letter code, not its content. A second change to a path that
 was already dirty therefore goes unseen. A submodule is a single path in its superproject: it

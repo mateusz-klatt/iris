@@ -107,7 +107,7 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell, branc
 				}
 				// The same-checkout skip above leaves any two known keys distinct.
 				branchOverlap := scope == "repository" && shell == "" && c.Origin == "auto" &&
-					c.WorktreeKey != "" && incomingKey != "" && knownBranch(branch) && knownBranch(c.Branch) && branch != c.Branch
+					c.WorktreeKey != "" && incomingKey != "" && knownBranch(branch) && knownBranch(c.Branch) && !strings.EqualFold(branch, c.Branch)
 				if branchOverlap || exemptAutoOverlap(scope, c.Origin, c.WorktreeKey, "auto", incomingKey) {
 					advisories = append(advisories, advisoryOf(c, p, repo))
 					continue

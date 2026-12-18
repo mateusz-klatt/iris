@@ -199,7 +199,7 @@ func TestGroupedEditWithNoUsablePathsDoesNotTouch(t *testing.T) {
 		after:    never,
 		logAfter: never,
 	}.Run()
-	assertAllow(t, ClientClaude, out)
+	assertAllowNaming(t, out, "frontend/c:/x")
 	if len(files) != 0 || len(plain) != 0 {
 		t.Fatalf("unexpected touch: grouped %+v, plain %+v", files, plain)
 	}

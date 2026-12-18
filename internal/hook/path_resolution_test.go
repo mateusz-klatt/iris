@@ -81,7 +81,7 @@ func TestHookUnusablePathIsObservedNotSilent(t *testing.T) {
 				after:      never,
 				logAfter:   never,
 			}.Run()
-			assertAllow(t, ClientClaude, out)
+			assertAllowNaming(t, out, tc.path)
 			if hubCalls != 0 {
 				t.Fatalf("unusable edit contacted hub %d times", hubCalls)
 			}
@@ -161,7 +161,7 @@ func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
 				if len(plain) != 1 || !slices.Equal(plain[0].Paths, []string{"held.go"}) {
 					t.Fatalf("Touch = %+v, want held.go", plain)
 				}
-				assertAllow(t, ClientCodex, out)
+				assertAllowNaming(t, out, badPath)
 			}
 			obs, err := ReadRecentObservations(token, 10)
 			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
@@ -211,7 +211,7 @@ func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
 		after:    never,
 		logAfter: never,
 	}.Run()
-	assertAllow(t, ClientCodex, out)
+	assertAllowNaming(t, out, "rel.go")
 	if len(plain) != 0 || len(files) != 0 {
 		t.Fatalf("unexpected hub touch: plain=%+v files=%+v", plain, files)
 	}
@@ -282,7 +282,7 @@ func TestHookPOSIXBackslashAndDriveLikePathsFailOpenVisiblyAgainstRealHub(t *tes
 				after:      never,
 				logAfter:   never,
 			}.Run()
-			assertAllow(t, ClientClaude, out)
+			assertAllowNaming(t, out, tc.path)
 			obs, err := ReadRecentObservations(token, 10)
 			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
 				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
@@ -353,7 +353,7 @@ func TestHookPOSIXMultiFileEditClaimsSiblingsAndObservesOddNameAgainstRealHub(t 
 			}
 
 			firstOut := runPatch("posix-editor", "call-1")
-			assertAllow(t, ClientCodex, firstOut)
+			assertAllowNaming(t, firstOut, tc.odd)
 			var bound hubclient.SessionResponse
 			if err := client.Do(t.Context(), "POST", "/v1/bind", map[string]any{
 				"client": "codex", "host": "testhost", "session_id": "posix-editor",

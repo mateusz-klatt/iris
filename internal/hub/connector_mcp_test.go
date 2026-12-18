@@ -1841,7 +1841,9 @@ func TestConnectorSecuritySchemesLeaveOtherShapesAlone(t *testing.T) {
 }
 
 // Recipients, notices and escaping are not in the store's page budget, so at the worst case a
-// full page passes the response cap. Every message must still be reachable.
+// full page passes the response cap. Every message must still be reachable. Names stored before
+// control characters were refused can still hold them. "<" stands in for those, because JSON
+// writes it with six bytes too.
 func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
 	h, _ := connectorSetup(t, (*Hub).EnableConnectorSend, (*Hub).EnableConnectorPeople)
 	consoleAccount(t, h, "Person", "operator")
@@ -1856,7 +1858,7 @@ func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
 		repo = out["repository_id"].(string)
 		agents = append(agents, out["agent"].(map[string]any)["id"].(string))
 		account, err := h.store.CreateConsoleAccount(t.Context(), store.ConsoleAccountInput{Username: fmt.Sprint(strings.Repeat("u", 60), i),
-			DisplayName: strings.Repeat("\x00", 128), PasswordHash: dummyConsoleHash, Role: "operator"})
+			DisplayName: strings.Repeat("<", 128), PasswordHash: dummyConsoleHash, Role: "operator"})
 		if err != nil {
 			t.Fatal(err)
 		}

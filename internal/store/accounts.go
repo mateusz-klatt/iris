@@ -183,9 +183,6 @@ func (s *Store) LookupConsoleAccount(ctx context.Context, username string) (Cons
 // UpdateConsoleProfile is a trusted storage primitive. Account requests use
 // EditConsoleProfile, which selects the actor from the validated session.
 func (s *Store) UpdateConsoleProfile(ctx context.Context, accountID string, expectedRevision int64, display, ui, correspondence string) (ConsoleAccount, error) {
-	if err := consoleProfile(display, ui, correspondence); err != nil {
-		return ConsoleAccount{}, err
-	}
 	var account ConsoleAccount
 	err := s.transact(ctx, func(t *transaction) error {
 		var err error
@@ -198,6 +195,15 @@ func (s *Store) UpdateConsoleProfile(ctx context.Context, accountID string, expe
 func (t *transaction) updateConsoleProfile(accountID string, expectedRevision int64, display, ui, correspondence string) (ConsoleAccount, error) {
 	before, err := t.consoleAccount("id", accountID)
 	if err != nil {
+		return ConsoleAccount{}, err
+	}
+	// The console sends the whole profile back to change a language. A name stored before a rule
+	// was added must not block that, so only a new name is checked.
+	added := display
+	if display == before.DisplayName {
+		added = ""
+	}
+	if err = consoleProfile(added, ui, correspondence); err != nil {
 		return ConsoleAccount{}, err
 	}
 	if before.EditRevision != expectedRevision {

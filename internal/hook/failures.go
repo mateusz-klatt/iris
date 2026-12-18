@@ -39,7 +39,16 @@ type Failure struct {
 	// tool and fields the client sent. It holds names, never values, and stays in this local
 	// log: a doctor bundle, which is built field by field, carries none of it.
 	Shape *PayloadShape `json:"shape,omitempty"`
+	// Key names the cause of an observation that repeats while nothing changes, as a digest. An
+	// entry whose client, text and key the log has from the last repeatWindow is not written
+	// again (#747). It stays in this local log too.
+	Key string `json:"key,omitempty"`
 }
+
+// repeatWindow is much shorter than the 24 hours doctor looks back, so doctor still shows a cause
+// for at least 23 hours after it was last seen, unless newer entries have pushed it out of the log
+// or of the number doctor reads. Doctor counts entries that say the same for one cause once.
+const repeatWindow = time.Hour
 
 // PayloadShape is the tool a payload named and its top-level field names, each bounded.
 type PayloadShape struct {
@@ -221,6 +230,8 @@ type runState struct {
 	receipt []byte
 	// observed holds what this run saw for doctor without failing; see Failure.Observed.
 	observed []string
+	// causes holds the Failure.Key of each observed text that has one.
+	causes map[string]string
 	// shape is the payload's shape when it could not be decoded; see Failure.Shape.
 	shape          *PayloadShape
 	mandatory      bool
@@ -240,6 +251,23 @@ func (s *runState) observe(text string) {
 	s.mu.Lock()
 	s.observed = append(s.observed, text)
 	s.mu.Unlock()
+}
+
+// observeCause is observe for something every run sees again until its cause changes.
+func (s *runState) observeCause(text, key string) {
+	s.mu.Lock()
+	if s.causes == nil {
+		s.causes = map[string]string{}
+	}
+	s.causes[text] = key
+	s.mu.Unlock()
+	// Last, so that a run that answers at its deadline never finds the text without its key.
+	s.observe(text)
+}
+func (s *runState) cause(text string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.causes[text]
 }
 func (s *runState) observations() []string {
 	s.mu.Lock()
@@ -602,6 +630,14 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 	if !info.Mode().IsRegular() {
 		return errors.New("failure log is not regular")
 	}
+	if entry.Key != "" {
+		if deadlineExpired(now, deadline) {
+			return os.ErrDeadlineExceeded
+		}
+		if repeated, err := loggedRecently(f, info.Size(), entry); err != nil || repeated {
+			return err
+		}
+	}
 	line, err := json.Marshal(entry)
 	if err != nil {
 		return err
@@ -647,6 +683,27 @@ func appendFailureOpen(open func(string, int, os.FileMode) (logFile, error), tok
 	}
 	_, err = f.Write(line)
 	return err
+}
+
+// loggedRecently is whether the log of the given size already says what entry says, for the same
+// cause and within repeatWindow. An entry from the future, left by a clock since set back, does not
+// count: it would silence the cause until the clock passed it. The caller holds the log's lock.
+func loggedRecently(f io.ReaderAt, size int64, entry Failure) (bool, error) {
+	raw := make([]byte, min(size, failureLogLimit))
+	if _, err := f.ReadAt(raw, size-int64(len(raw))); err != nil {
+		return false, err
+	}
+	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		var old Failure
+		if !bytes.Contains(line, []byte(entry.Key)) || json.Unmarshal(line, &old) != nil {
+			continue
+		}
+		age := entry.Time.Sub(old.Time)
+		if old.Client == entry.Client && old.Error == entry.Error && old.Key == entry.Key && age >= 0 && age < repeatWindow {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ReadRecentFailures reads up to limit newest entries beside tokenFile, oldest

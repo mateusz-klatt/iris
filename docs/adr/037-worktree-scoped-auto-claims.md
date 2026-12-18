@@ -598,14 +598,14 @@ present it, and only the named live delegate can accept it.
 
 ## Amendment: the repository guard considers branches (#754)
 
-Under `claim.auto_scope = repository`, the guard first applies the same-checkout exemption
-from #570. For each remaining overlap during an ordinary commit, it returns an advisory when
-the claim is automatic, both worktree keys are known and distinct, and both branch names are
-known, nonempty and different. The hub uses the existing `(host_id, WorktreeID)` mapping,
-which gives different hosts distinct keys even when they report the same filesystem ID.
-Explicit claims, missing identities, and equal or missing branch names still lead to refusal
-outside the same-checkout exemption. A claim from an older client can have no recorded branch.
-The guard uses the claim's own branch observation, which can differ from its holder's session root.
+Under `claim.auto_scope = repository`, the guard first applies the same-checkout exemption from
+#570. For each remaining overlap during an ordinary commit, it returns an advisory when the claim is
+automatic, both worktree keys are known and distinct, and both branch names are known, nonempty and
+different in more than case. The hub uses the existing `(host_id, WorktreeID)` mapping, which gives
+different hosts distinct keys even when they report the same filesystem ID. Explicit claims, missing
+identities, and equal or missing branch names still lead to refusal outside the same-checkout
+exemption. A claim from an older client can have no recorded branch. The guard uses the claim's own
+branch observation, which can differ from its holder's session root.
 
 The guard reads the committing worktree's own HEAD at commit time and sends the branch as an
 optional `branch` hint. It leaves out the hint for a detached or unknown HEAD and for an observed
@@ -626,9 +626,14 @@ edit, an explicit claim and a shell status, also where the shell reconciliation 
 in a checkout that several sessions share, or one that is not the session's own. An empty branch
 makes it unknown. The branch a session started on is never taken for an observation: a plain touch,
 which names no checkout, leaves it unknown until the next observation of the session's checkout, and
-so does a shell status without a worktree or a branch. A status from another checkout than the
-session's records nothing when its worktree ID could not be read. The fixed placeholder in a reftable repository's `HEAD` file counts as unknown too. A branch
-switch or rename that Iris has yet to observe, such as one made in the user's own terminal or during
-a command whose hook did not reach the hub, can make a guard decision stale in either direction.
-Two branches can still diverge on the same file, and the
-guard cannot predict a future rebase or merge.
+so does a shell status without a worktree or a branch. A report that names a checkout without its
+worktree ID, other than a shell status from the session's own, makes the branch unknown on the
+claims with a worktree key made at that path. A claim without a key keeps its last recorded branch,
+which the guard only displays. The hook reads the branch again after its `git status` and reports
+none if it changed, which narrows the time in which a late report can put an old branch back but
+does not close it. All other reports read it once, shortly before they are sent. Branch names are
+compared without regard to case, because on some file systems two cases are one branch. The fixed
+placeholder in a reftable repository's `HEAD` file counts as unknown too. A branch switch or rename
+that Iris has yet to observe, such as one made in the user's own terminal or during a command whose
+hook did not reach the hub, can make a guard decision stale in either direction. Two branches can
+still diverge on the same file, and the guard cannot predict a future rebase or merge.

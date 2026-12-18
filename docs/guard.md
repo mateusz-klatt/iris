@@ -35,16 +35,21 @@ version is that side's content, staged only because the merge brought it in. A p
 new content, or changed on both sides and kept as this side has it, is checked. A revert is
 checked as an ordinary commit: reverting someone's commit changes their files.
 
-The guard skips claims made in the committing checkout. Under the default `repository`
-policy, it warns and allows an ordinary commit when every remaining overlap is an automatic
-claim in a different, known worktree on a different, known branch. It reads the committing
-worktree's own HEAD at commit time and compares it with the branch last observed in the checkout
-where the claim was made. Iris observes it at each prompt, edit and shell command of a session there,
-and when a session claims a file there from another checkout. A switch it has not seen yet, such as one in your own terminal or one whose hook did
-not reach the hub, can make the guard allow or refuse by the previous branch.
-Explicit claims, unknown worktree identities, and equal or missing branch names still lead to
-refusal outside the same-checkout exemption. A detached HEAD has no branch. The guard applies
-the existing refusal to checked paths during an observed merge or cherry-pick.
+The guard skips claims made in the committing checkout. Under the default `repository` policy, it
+warns and allows an ordinary commit when every remaining overlap is an automatic claim in a
+different, known worktree on a different, known branch. It reads the committing worktree's own HEAD
+at commit time and compares it with the branch last observed in the checkout where the claim was
+made. Iris observes it at each prompt, edit and shell command of a session there, and when a session
+claims a file there from another checkout. A switch it has not seen yet, such as one in your own
+terminal or one whose hook did not reach the hub, can make the guard allow or refuse by the previous
+branch. Explicit claims, unknown worktree identities, and equal or missing branch names still lead
+to refusal outside the same-checkout exemption. Names that differ only in case count as equal. When
+a hook or an explicit claim names a checkout whose identity could not be read, the branch there
+becomes unknown, except for a shell command in the session's own checkout. Without that identity,
+Iris knows the checkout only by its path, so it misses claims recorded under another path to it,
+such as a symlink. A claim that has no checkout identity itself still leads to refusal outside that
+exemption, and keeps its last known branch only for the message. A detached HEAD has no branch. The
+guard applies the existing refusal to checked paths during an observed merge or cherry-pick.
 
 Under the `worktree` opt-in, an automatic claim in a different, known worktree is advisory
 regardless of branch. The warning names the holder and branch and says “This commit is allowed.

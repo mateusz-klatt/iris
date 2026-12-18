@@ -444,8 +444,15 @@ func TestShellReconcileFirstSnapshotOnlyUnusableStillClaimsLaterChange(t *testin
 	})
 	assertAllow(t, ClientClaude, afterOut)
 	obs, err := ReadRecentObservations(token, 10)
-	if err != nil || len(obs) != 2 || obs[0].Error != "shell reconcile skipped (unusable_path): 1 path(s)" || obs[1].Error != "shell reconcile skipped (unusable_path): 1 path(s)" {
-		t.Fatalf("observations = %+v, err = %v", obs, err)
+	if err != nil || len(obs) != 1 || obs[0].Error != "shell reconcile skipped (unusable_path): 1 path(s)" {
+		t.Fatalf("one lasting cause: observations = %+v, err = %v", obs, err)
+	}
+	// The count is the same, but it is another file.
+	assertAllow(t, ClientClaude, runHook("PreToolUse", shellPayload, func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+		return map[string]string{`other\slash`: "??", "mine.go": "??"}, nil
+	}))
+	if obs, err = ReadRecentObservations(token, 10); err != nil || len(obs) != 2 || obs[0].Error != obs[1].Error || obs[0].Key == obs[1].Key {
+		t.Fatalf("a new cause: observations = %+v, err = %v", obs, err)
 	}
 
 	var bound hubclient.SessionResponse

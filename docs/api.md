@@ -311,8 +311,8 @@ and preserves the legacy heartbeat request and recovery path.
 of that live Execution and wakes it, each moved delivery asking for attention again. A message the
 destination already has, sent to both mailboxes, is settled in the stray mailbox instead, so it
 arrives once. Only an Execution an MCP registered may hand over, and only to the one the client
-process rung finds for it: top-level, of the same host, client, process id and start time; anything
-else is refused as `bad_request`. An MCP server uses it when it gives up an Execution it had to
+process rung finds for it: top-level, of another agent, and of the same host, client, process id and
+start time; anything else is refused as `bad_request`. An MCP server uses it when it gives up an Execution it had to
 register for the session's hook's (D6), so mail sent to the stray mailbox is not stranded. Ending
 again moves nothing. A client that loses the response retries the same source, generation and
 destination until the end is confirmed, renewing live Executions while the handover is pending.

@@ -121,9 +121,6 @@ func (s *Store) EditConsoleProfile(ctx context.Context, p Principal, revision in
 		if err := t.authorize(p, "ui_profile", Request{}); err != nil {
 			return err
 		}
-		if err := consoleProfile(display, ui, correspondence); err != nil {
-			return err
-		}
 		var err error
 		account, err = t.updateConsoleProfile(t.console.ID, revision, display, ui, correspondence)
 		if err != nil {

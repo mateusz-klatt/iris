@@ -492,3 +492,24 @@ func TestResolvePathAndSameDir(t *testing.T) {
 		}
 	}
 }
+
+func TestVerbatimRootPrefixesOnlyANameThatWin32WouldStrip(t *testing.T) {
+	for _, tc := range []struct{ dir, want string }{
+		{`C:\outer\child `, `\\?\C:\outer\child `},
+		{`c:\outer\child..`, `\\?\C:\outer\child..`},
+		{`C:\my \child `, `\\?\C:\my \child `},
+		{`\\server\share\child `, `\\?\UNC\server\share\child `},
+		{`\\.\C:\outer\child `, `\\?\C:\outer\child `},
+		{`C:\my \repo`, `C:\my \repo`},
+		{`c:\outer\child`, `c:\outer\child`},
+		{`C:\`, `C:\`},
+		{`\\?\C:\outer\child `, `\\?\C:\outer\child `},
+		{`\\.\pipe\child `, `\\.\pipe\child `},
+		{"/outer/child ", "/outer/child "},
+		{`/\server\share/child `, `/\server\share/child `},
+	} {
+		if got := verbatimRoot(tc.dir); got != tc.want {
+			t.Errorf("verbatimRoot(%q) = %q, want %q", tc.dir, got, tc.want)
+		}
+	}
+}

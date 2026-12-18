@@ -658,3 +658,18 @@ func olderGuardHub(next http.Handler, legacy bool) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// Git commits a staged submodule even where the configuration hides it from a diff.
+func TestAStagedSubmoduleIsCheckedWhenConfigurationIgnoresIt(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init")
+	seed(t, filepath.Join(dir, ".gitmodules"), "[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.com/lib.git\n")
+	git(t, dir, "config", "submodule.lib.ignore", "all")
+	git(t, dir, "add", ".gitmodules")
+	git(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init")
+	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))+",lib")
+	paths, err := staged(t.Context(), dir)
+	if err != nil || len(paths) != 1 || paths[0] != "lib" {
+		t.Fatalf("staged paths = %q, %v; want lib", paths, err)
+	}
+}

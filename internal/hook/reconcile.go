@@ -2,10 +2,13 @@ package hook
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	neturl "net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -181,7 +184,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			state.observe(reconcileSkippedObservation(out.AllowlistedSkipReason(), out.Skipped))
 		}
 		if n := out.TotalUnchecked(); n > 0 {
-			state.observe(reconcileSkippedObservation(hubclient.SkipReasonUnusablePath, n))
+			state.observeCause(reconcileSkippedObservation(hubclient.SkipReasonUnusablePath, n), uncheckedCause(repo.Worktree, out.UncheckedPaths))
 		}
 		// After a command, the answer's attention is said as an edit's is (ADR 017, decision 6).
 		note := ""
@@ -232,6 +235,26 @@ func (r Runner) status(ctx context.Context, root string, scope gitinfo.Scope, a 
 	return gitinfo.StatusScope(ctx, root, scope, a)
 }
 
+// snapshot runs the status that a reconcile request reports, and makes repo's branch unknown when the
+// worktree switched meanwhile. The branch was read before a status that can take seconds, and the
+// hub records it for every claim in the checkout. A switch after this read can still be missed.
+func (r Runner) snapshot(ctx context.Context, state *runState, repo *gitinfo.Repo, scope gitinfo.Scope, a *gitinfo.Attempt) (map[string]string, error) {
+	taken, err := r.status(ctx, repo.Worktree, scope, a)
+	if err != nil {
+		return nil, err
+	}
+	// Git is done, so a deadline that passes from here on is not git's and trips no breaker.
+	state.at("shell repository")
+	find := r.Find
+	if find == nil {
+		find = gitinfo.Find
+	}
+	if now, err := find(repo.Worktree); err != nil || now.Branch != repo.Branch {
+		repo.Branch = ""
+	}
+	return taken, nil
+}
+
 // shellPhase is a snapshot's kind: a baseline before the command, a comparison after it.
 func shellPhase(ev Event) string {
 	if ev.Kind == KindPreTool {
@@ -251,7 +274,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 	attempt := r.newRegistrationAttempt(ctx, state, ev, "shell session")
 	if combined, ok := hub.(sessionShellHub); ok {
 		state.at("shell status")
-		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
+		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
 		if err = r.fullSucceeded(ctx, state, repo); err != nil {
@@ -272,7 +295,7 @@ func (r Runner) shellFull(ctx context.Context, hub shellHub, ev Event, repo giti
 	}
 	if taken == nil {
 		state.at("shell status")
-		if taken, err = r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt); err != nil {
+		if taken, err = r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt); err != nil {
 			return out, true, err
 		}
 		if err = r.fullSucceeded(ctx, state, repo); err != nil {
@@ -361,6 +384,19 @@ const (
 	// paths without a recognized allowlisted reason.
 	ReconcileSkippedUnknown = "shell reconcile skipped (unknown)"
 )
+
+// uncheckedCause is the Failure.Key of the paths a status could not be checked for: the same names
+// in the same worktree are one cause, however many commands run. The hub names at most 100 paths,
+// so a change beyond those shows only in the observation's count. It is empty, and the observation
+// written every time, for a hub that names none.
+func uncheckedCause(worktree string, paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	sorted := slices.Sorted(slices.Values(paths))
+	sum := sha256.Sum256([]byte(worktree + "\x00" + strings.Join(sorted, "\x00")))
+	return hex.EncodeToString(sum[:16])
+}
 
 func reconcileSkippedObservation(reason string, skipped int) string {
 	kind := ReconcileSkippedUnknown

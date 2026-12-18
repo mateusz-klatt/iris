@@ -5,6 +5,12 @@ on:
   pull_request:
 permissions:
   contents: read
+# A new commit in a pull request cancels the run of the one before it. Every other run has a group
+# of its own: in a shared one GitHub drops a run that is still waiting, even without
+# cancel-in-progress, and a release needs the finished run of its exact commit on main.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   sonar:
     # The gate reads the profile each OS job uploaded, so it waits for them, and
@@ -267,6 +273,8 @@ jobs:
           echo "archives=$archives sboms=$sboms"
           test "$archives" -gt 0
           test "$archives" = "$sboms"
+      - name: CI's concurrency cannot cancel a run on main
+        run: go run ./cmd/iris-workflowguard ci
       - name: The release workflow confines signing and container publication
         run: go run ./cmd/iris-workflowguard release
       - name: The signing proof is manual and confines Certum secrets to sign

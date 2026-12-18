@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/doctor"
 	"github.com/mateusz-klatt/iris/internal/integrate"
 )
@@ -45,7 +46,7 @@ func runDoctorIO(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	res, err := doctor.Run(offline, doctor.Options{HubURL: *hub})
 	cancel()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, display.Inline(err.Error()))
 		return 1
 	}
 	if *bundle {
@@ -70,7 +71,7 @@ func runDoctorIO(ctx context.Context, args []string, stdin io.Reader, stdout, st
 // client in turn. It returns 1 when nothing ran or any client failed.
 func liveStage(ctx context.Context, plans []doctor.LivePlan, skipped []string, yes bool, timeout time.Duration, stdin io.Reader, stdout, stderr io.Writer, live liveRunner) int {
 	for _, why := range skipped {
-		_, _ = fmt.Fprintln(stderr, "iris doctor --live skips "+why)
+		_, _ = fmt.Fprintln(stderr, "iris doctor --live skips "+display.Inline(why))
 	}
 	if len(plans) == 0 {
 		_, _ = fmt.Fprintln(stderr, "iris doctor --live: no client is ready for a live run")
@@ -78,9 +79,9 @@ func liveStage(ctx context.Context, plans []doctor.LivePlan, skipped []string, y
 	}
 	_, _ = fmt.Fprintln(stderr, "iris doctor --live runs these clients in a scratch repository, and each call may incur a charge:")
 	for _, p := range plans {
-		_, _ = fmt.Fprintf(stderr, "  %s (%s), model %s\n", p.Client, p.Binary, p.Model)
+		_, _ = fmt.Fprintf(stderr, "  %s (%s), model %s\n", p.Client, display.Inline(p.Binary), display.Inline(p.Model))
 		if p.Requires != "" {
-			_, _ = fmt.Fprintf(stderr, "    %s: doctor could not confirm this step; the live run depends on it: %s\n", p.Client, p.Requires)
+			_, _ = fmt.Fprintf(stderr, "    %s: doctor could not confirm this step; the live run depends on it: %s\n", p.Client, display.Inline(p.Requires))
 		}
 	}
 	if !yes {

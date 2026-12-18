@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { visibleAgentLabel } from "./agentLabel";
@@ -26,7 +27,9 @@ export function AgentName({ name, label }: { name: string; label?: string }) {
   );
 }
 
-export function MailArrival({ sender, label, count }: { sender: string; label?: string; count: number }) {
+// MailArrival is "name wrote". A person's name is their own text, so author carries it already
+// isolated, and it takes the place of an agent's hub name.
+export function MailArrival({ sender, label, count, author }: { sender: string; label?: string; count: number; author?: ReactNode }) {
   const { t } = useTranslation();
   const parts = mailArrivalParts(sender, count, t);
   if (typeof parts === "string") {
@@ -35,7 +38,7 @@ export function MailArrival({ sender, label, count }: { sender: string; label?: 
   return (
     <>
       {parts.before}
-      <AgentName name={sender} label={label} />
+      {author ?? <AgentName name={sender} label={label} />}
       {parts.after}
     </>
   );

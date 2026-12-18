@@ -33,6 +33,8 @@ func guardSigningProof(root string) ([]string, error) {
 func checkSigningProof(proof any) error {
 	g := &guard{}
 	g.need(equal(keys(at(proof, "on")), []string{"workflow_dispatch"}), "the signing proof must run only by hand")
+	g.need(equal(at(proof, "concurrency"), map[string]any{"group": "certum-signing", "cancel-in-progress": false}), "the signing proof must queue on certum-signing, never cancel a running release")
+	g.need(!anyKey(at(proof, "jobs"), func(k string) bool { return k == "concurrency" }), "no signing proof job may have a concurrency group of its own")
 	outside := clone(proof)
 	sign := at(outside, "jobs", "sign")
 	delete(fields(at(outside, "jobs")), "sign")
@@ -84,6 +86,9 @@ func signingMutations(proof any) ([]mutation, error) {
 		return nil, fmt.Errorf("no step named %q", proofHelperStep)
 	}
 	return append(m,
+		// A proof that cancels a running release, which shares its group.
+		mutation{[]any{"concurrency", "cancel-in-progress"}, true},
+		mutation{[]any{"jobs", "verify", "concurrency"}, map[string]any{"group": "certum-signing", "cancel-in-progress": true}},
 		// Direct signing in one process.
 		mutation{[]any{"jobs", "sign", "steps", signing, "run"}, `"$RUNNER_TEMP/signer/ssign" "$RUNNER_TEMP/windows/amd64/iris.exe" "$RUNNER_TEMP/windows/arm64/iris.exe"`},
 		// A missing helper build.

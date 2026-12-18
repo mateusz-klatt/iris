@@ -520,7 +520,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const overview = shown?.overview ?? null;
   const [mailAlerts, setMailAlerts] = useState<{
     shared: { id?: string; sender: string; label?: string; count: number; threadId?: string } | null;
-    personal: { id: string; sender: string; threadId: string; repositoryId: string } | null;
+    personal: { id: string; person: string; connector: string | undefined; threadId: string; repositoryId: string } | null;
   }>({ shared: null, personal: null });
   const previousMailAlerts = useRef(mailAlerts);
   const { shared: arrival, personal: toYouArrival } = mailAlerts;
@@ -751,10 +751,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     let personal = previous.personal;
     let shared = previous.shared;
     if (newestToYou !== undefined) {
-      const person = newestToYou.sender_display_name || newestToYou.sender_username;
       personal = {
         id: newestToYou.id,
-        sender: newestToYou.sender_connector ? translationRef.current("accountUi.sharedAuthor", { person, sender: newestToYou.sender_connector }) : person,
+        person: newestToYou.sender_display_name || newestToYou.sender_username,
+        connector: newestToYou.sender_connector,
         threadId: newestToYou.thread_id,
         repositoryId: newestToYou.repository_id,
       };
@@ -1884,7 +1884,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         {arrival === null && toYouArrival === null ? null : (
           <div role="status" aria-live="polite">
             {toYouArrival === null ? null : <>
-              <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.sender} count={1} /></p>
+              <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.person} count={1} author={toYouArrival.connector
+                ? <SharedAuthor person={toYouArrival.person} sender={toYouArrival.connector} locale={undefined} />
+                : <bdi>{toYouArrival.person}</bdi>} /></p>
               <button type="button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
             </>}
             {arrival === null ? null : <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>}

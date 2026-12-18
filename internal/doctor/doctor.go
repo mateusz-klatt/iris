@@ -23,6 +23,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -307,22 +308,35 @@ func (r Result) ExitCode() int {
 	return 0
 }
 
+// writef formats a line for a terminal. Paths, versions, probe output and what the hub answered are
+// not doctor's own text, so a string among args is redacted and its control characters escaped: it
+// can then neither start a line of its own nor send the terminal an escape sequence. Only format
+// supplies the line breaks and tabs.
+func writef(b *strings.Builder, format string, args ...any) {
+	for i, arg := range args {
+		if s, ok := arg.(string); ok {
+			args[i] = display.Inline(hubclient.Sanitize(s))
+		}
+	}
+	fmt.Fprintf(b, format, args...)
+}
+
 // Format is the text a person reads.
 func (r Result) Format() string {
 	var b strings.Builder
 	if r.HubURL != "" {
-		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
+		writef(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
 	}
 	state := "unreachable"
 	if r.HubUp {
 		state = "ok"
 	}
-	fmt.Fprintf(&b, "hub: %s", state)
+	writef(&b, "hub: %s", state)
 	if r.DatabaseBytes > 0 {
-		fmt.Fprintf(&b, " (database %.1f MiB)", float64(r.DatabaseBytes)/(1<<20))
+		writef(&b, " (database %.1f MiB)", float64(r.DatabaseBytes)/(1<<20))
 	}
 	if r.HubDetail != "" {
-		fmt.Fprintf(&b, " (%s)", r.HubDetail)
+		writef(&b, " (%s)", r.HubDetail)
 	}
 	b.WriteByte('\n')
 	state = "not valid"
@@ -334,15 +348,15 @@ func (r Result) Format() string {
 	case r.TokenUnavailable:
 		state = "not available"
 	}
-	fmt.Fprintf(&b, "token: %s", state)
+	writef(&b, "token: %s", state)
 	if r.TokenDetail != "" {
-		fmt.Fprintf(&b, " (%s)", r.TokenDetail)
+		writef(&b, " (%s)", r.TokenDetail)
 	}
 	b.WriteByte('\n')
 	if r.TokenScope != "" {
-		fmt.Fprintf(&b, "token scope: %s", r.TokenScope)
+		writef(&b, "token scope: %s", r.TokenScope)
 		if r.Report.Host != "" {
-			fmt.Fprintf(&b, " (local host %q)", r.Report.Host)
+			writef(&b, " (local host %q)", r.Report.Host)
 		}
 		b.WriteByte('\n')
 		switch r.TokenScope {
@@ -356,58 +370,58 @@ func (r Result) Format() string {
 			if r.TokenScope == TokenScopeBound {
 				kind = "denied"
 			}
-			fmt.Fprintf(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
+			writef(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
 		}
 	}
 	if r.hostRepair != "" {
-		fmt.Fprintln(&b, r.hostRepair)
+		writef(&b, "%s\n", r.hostRepair)
 	}
 	for _, c := range r.Report.Clients {
-		fmt.Fprintf(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
+		writef(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
 		if c.Detail != "" {
-			fmt.Fprintf(&b, "\t%s", c.Detail)
+			writef(&b, "\t%s", c.Detail)
 		}
 		if c.localProofDamage != "" {
-			fmt.Fprintf(&b, "\t%s", c.localProofDamage)
+			writef(&b, "\t%s", c.localProofDamage)
 		}
 		if c.LastHookAt != "" {
-			fmt.Fprintf(&b, "\tlast hook %s", c.LastHookAt)
+			writef(&b, "\tlast hook %s", c.LastHookAt)
 		}
 		b.WriteByte('\n')
 	}
 	if r.localMarkerDamage != "" {
-		fmt.Fprintf(&b, "local sessions without a client observation\t%s\t%s\n", r.localMarkerDamage, currentEndMarkerDiagnostic)
+		writef(&b, "local sessions without a client observation\t%s\t%s\n", r.localMarkerDamage, currentEndMarkerDiagnostic)
 	}
 	if r.markerScanNote != "" {
-		fmt.Fprintf(&b, "local sessions: %s\n", r.markerScanNote)
+		writef(&b, "local sessions: %s\n", r.markerScanNote)
 	}
 	if r.Case != "" {
-		fmt.Fprintf(&b, "case policy: %s\n", r.Case)
+		writef(&b, "case policy: %s\n", r.Case)
 	}
 	if r.ClaimScope != "" {
-		fmt.Fprintf(&b, "claim auto scope: %s\n", r.ClaimScope)
+		writef(&b, "claim auto scope: %s\n", r.ClaimScope)
 	}
 	if r.Guard != "" {
-		fmt.Fprintf(&b, "pre-commit guard: %s\n", r.Guard)
+		writef(&b, "pre-commit guard: %s\n", r.Guard)
 	}
 	if r.LineEndings != "" {
-		fmt.Fprintf(&b, "line endings: %s\n", r.LineEndings)
+		writef(&b, "line endings: %s\n", r.LineEndings)
 	}
 	for _, line := range r.Scope {
-		fmt.Fprintf(&b, "shell scope: %s\n", line)
+		writef(&b, "shell scope: %s\n", line)
 	}
 	for _, line := range r.Wake {
-		fmt.Fprintf(&b, "%s\n", line)
+		writef(&b, "%s\n", line)
 	}
 	for _, line := range r.KimiWake {
-		fmt.Fprintf(&b, "kimi wake: %s\n", line)
+		writef(&b, "kimi wake: %s\n", line)
 	}
 	if r.Stored {
 		b.WriteString("stored: yes\n")
 	} else if r.StoreError != "" {
-		fmt.Fprintf(&b, "stored: no (%s)\n", r.StoreError)
+		writef(&b, "stored: no (%s)\n", r.StoreError)
 	}
-	return hubclient.Sanitize(b.String())
+	return b.String()
 }
 
 func checkClient(ctx context.Context, opt Options, c integrate.Client) (row ClientReport) {
@@ -833,19 +847,41 @@ func sameDir(a, b string) bool {
 // directory (as when client.json relocates token_file), beside fallback as well, merging both
 // logs in chronological order and retaining the newest failureRead entries. Entries from any
 // readable log are returned alongside any read error from the other log so partial diagnostics
-// are never discarded.
+// are never discarded. Of entries that say the same for one cause only the newest is kept.
 func readMergedLog(primary, fallback string, read func(string, int) ([]hook.Failure, error)) ([]hook.Failure, error) {
 	entries, primaryErr := read(primary, failureRead)
 	if strings.TrimSpace(fallback) == "" || sameDir(primary, fallback) {
-		return entries, primaryErr
+		return newestPerCause(entries), primaryErr
 	}
 	extra, fallbackErr := read(fallback, failureRead)
 	entries = append(entries, extra...)
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time.Before(entries[j].Time) })
+	entries = newestPerCause(entries)
 	if len(entries) > failureRead {
 		entries = entries[len(entries)-failureRead:]
 	}
 	return entries, errors.Join(primaryErr, fallbackErr)
+}
+
+// newestPerCause keeps only the latest of the entries that have the same client, text and key. The
+// hook repeats those while a cause lasts, and they are one observation (#747). It goes by their
+// time, because a log is out of order after a clock was set back. Entries without a key all stay.
+func newestPerCause(entries []hook.Failure) []hook.Failure {
+	type cause struct{ client, text, key string }
+	newest := map[cause]int{}
+	for i, e := range entries {
+		c := cause{e.Client, e.Error, e.Key}
+		if last, seen := newest[c]; !seen || !e.Time.Before(entries[last].Time) {
+			newest[c] = i
+		}
+	}
+	kept := make([]hook.Failure, 0, len(entries))
+	for i, e := range entries {
+		if e.Key == "" || newest[cause{e.Client, e.Error, e.Key}] == i {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 func joinDetail(detail, note string) string {
