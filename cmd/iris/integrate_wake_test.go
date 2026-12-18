@@ -68,7 +68,7 @@ func startCmdTestAgyHelper(t *testing.T, cfg string) (*exec.Cmd, hook.Antigravit
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: selfSnap.PID, StartMS: selfSnap.StartMS, Name: "agy"}, nil
 		},
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	owner := hook.AntigravityHelperOwner{
 		AgyPID:        selfSnap.PID,
 		AgyStartMS:    selfSnap.StartMS,

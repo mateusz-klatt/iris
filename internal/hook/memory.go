@@ -1198,5 +1198,5 @@ func (r Runner) memory() Memory {
 	if err != nil || token == "" {
 		return nil
 	}
-	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, restrict: config.OwnerOnly}
+	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, mono: r.lockClock, restrict: config.OwnerOnly}
 }

@@ -261,7 +261,7 @@ func TestAntigravityWakeDeletedDescriptorStartFailureClosesFD(t *testing.T) {
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: noExecSnap.PID, StartMS: noExecSnap.StartMS, Name: "agy"}, nil
 		},
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	if conv, ok := hook.ReadAntigravityConvState(configDir, convID); !ok || !conv.Idle {
 		t.Fatalf("antigravity Stop hook did not mark conv idle: conv=%+v ok=%v", conv, ok)
 	}

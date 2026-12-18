@@ -90,7 +90,7 @@ func TestDoctorExplainsWhyAHookDidNotRetryRegistration(t *testing.T) {
 				Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
 			}
-			out := runner.Run()
+			out := runner.WithTestTimeStopped().Run()
 			if out.Exit != 0 || !json.Valid(out.Stdout) || strings.Contains(string(out.Stdout), "deny") || registrations.Load() != wantRegistrations {
 				t.Fatalf("output = %+v, registrations = %d", out, registrations.Load())
 			}
@@ -278,7 +278,7 @@ func TestDoctorReportsDamagedEndMarkerLocallyWithoutLeakingPath(t *testing.T) {
 				Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
 			}
-			out := runner.Run()
+			out := runner.WithTestTimeStopped().Run()
 			if out.Exit != 0 || !json.Valid(out.Stdout) || strings.Contains(string(out.Stdout), "deny") {
 				t.Fatalf("hook output = %+v", out)
 			}
@@ -408,7 +408,7 @@ func TestDoctorNamesAContributingEndMarkerWithoutUploadingThePath(t *testing.T) 
 		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: layout.Home}, nil },
 		Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
-	}.Run()
+	}.WithTestTimeStopped().Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "deny") {
 		t.Fatalf("hook output = %+v", out)
 	}
@@ -486,7 +486,7 @@ func TestDoctorNamesADanglingEndMarkerLocally(t *testing.T) {
 		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: layout.Home}, nil },
 		Host: func() string { return "local" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		Hub: &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}, HTTP: srv.Client()},
-	}.Run()
+	}.WithTestTimeStopped().Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "deny") {
 		t.Fatalf("hook output = %+v", out)
 	}

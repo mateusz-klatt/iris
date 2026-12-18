@@ -266,7 +266,7 @@ func TestChoiceAFreshClaudeRung2AfterEndedAndContinueAliasEndToEnd(t *testing.T)
 				Hub: client, Getenv: getenvS1, Host: func() string { return "host" },
 				Ancestor: func() (proc.Ancestor, error) { return anc, nil },
 				Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
-			}).Run()
+			}).WithTestTimeStopped().Run()
 			if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 				t.Fatalf("%s failures: %v %v\nstdout %s\nstderr %s", event, fails, err, out.Stdout, out.Stderr)
 			}
@@ -320,7 +320,7 @@ func TestChoiceAFreshClaudeRung2AfterEndedAndContinueAliasEndToEnd(t *testing.T)
 				Hub: client, Getenv: getenvHook, Host: func() string { return "host" },
 				Ancestor: func() (proc.Ancestor, error) { return anc, nil },
 				Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
-			}).Run()
+			}).WithTestTimeStopped().Run()
 			if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 				t.Fatalf("SessionStart failures: %v %v\nstdout %s\nstderr %s", fails, err, out.Stdout, out.Stderr)
 			}
@@ -495,7 +495,7 @@ func TestFloorBypassRetainedProofBlocksALostSession(t *testing.T) {
 		Hub: client, Getenv: getenv, Host: func() string { return "floor-host" },
 		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
-	}).Run()
+	}).WithTestTimeStopped().Run()
 	if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 		t.Fatalf("SessionStart failures: %v %v\nstdout %s\nstderr %s", fails, err, out.Stdout, out.Stderr)
 	}
@@ -572,7 +572,7 @@ func endedOrLiveCursor(t *testing.T, end bool) (*restartableBindingHub, string, 
 			Hub: client, Getenv: getenv, Host: func() string { return "floor-host" },
 			Ancestor: func() (proc.Ancestor, error) { return anc, nil },
 			Find:     func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
-		}).Run()
+		}).WithTestTimeStopped().Run()
 		if fails, err := hook.ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
 			t.Fatalf("%s failures: %v %v\nstdout %s\nstderr %s", event, fails, err, out.Stdout, out.Stderr)
 		}

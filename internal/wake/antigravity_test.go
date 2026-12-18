@@ -283,7 +283,7 @@ func (h *agyTestHarness) emitHook(convID, event string, payload map[string]any) 
 			return proc.Ancestor{PID: h.agyPID, StartMS: h.agyStartMS, Name: "agy"}, nil
 		},
 		IrisPath: func() string { return "/usr/local/bin/iris" },
-	}).Run()
+	}).WithTestTimeStopped().Run()
 }
 
 func (h *agyTestHarness) baseOptions(convID, csrf string) antigravityOptions {
