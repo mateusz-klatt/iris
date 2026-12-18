@@ -68,8 +68,12 @@ func TestGuardAllowsADifferentBranchAcrossHostsButTheEditHookRefuses(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply, err := client.Touch(t.Context(), hubclient.TouchRequest{
-		ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "hold", Paths: []string{path},
+	if reply, err := client.TouchFiles(t.Context(), hubclient.TouchFilesRequest{
+		ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "hold",
+		Groups: []hubclient.ClaimGroup{{
+			Worktree: holderRepo.Worktree, WorktreeID: holderRepo.WorktreeID, CommonDir: holderRepo.CommonDir,
+			RemoteURL: holderRepo.RemoteURL, RootCommit: holderRepo.RootCommit, Branch: holderRepo.Branch, Paths: []string{path},
+		}},
 	}); err != nil || reply.Action != "allow" {
 		t.Fatalf("holder could not claim the path: %+v %v", reply, err)
 	}

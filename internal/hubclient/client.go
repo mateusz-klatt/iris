@@ -693,6 +693,9 @@ type ReconcileRequest struct {
 	WorktreeID string `json:"worktree_id,omitempty"`
 	RemoteURL  string `json:"remote_url,omitempty"`
 	RootCommit string `json:"root_commit,omitempty"`
+	// Branch is the one that checkout had when the status was taken. Without it the hub records
+	// the branch of the session's automatic claims there as unknown (#754).
+	Branch string `json:"branch,omitempty"`
 }
 
 // The two reconcile routes. A request to either is sent once; see sentOnce.

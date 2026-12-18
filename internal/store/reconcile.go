@@ -105,6 +105,13 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 			// path-wide reconciliation still belong to the replacement checkout.
 			e.WorktreeKey = key
 		}
+		// The uncommitted changes that this session's automatic claims stand for are on whatever
+		// branch the checkout has now, whether or not this command changed their paths. The commit
+		// guard compares that branch, so a switch made in the shell must reach every such claim. A
+		// detached HEAD, or a client that sends no branch, records it as unknown.
+		if _, err = t.exec("UPDATE Claim SET branch=NULLIF(?,'') WHERE execution_id=? AND worktree_key=? AND origin='auto' AND revoked_ms IS NULL AND COALESCE(branch,'')<>?", r.Branch, e.ID, e.WorktreeKey, r.Branch); err != nil {
+			return nil, err
+		}
 	}
 	// Skip unusable status paths, such as a Unix filename with a backslash, so
 	// the remaining paths can still be reconciled. Keep raw status keys in the
@@ -155,7 +162,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// A write a shell or Codex's js tool made is claimed for this session afterwards, as an edit
 	// tool's would have been before (gap review C7). A path someone else holds stays theirs, and
 	// the message above reports it.
-	claimed, skipped, err := t.autoClaim(e, changed)
+	claimed, skipped, err := t.autoClaim(e, r.Branch, changed)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +296,9 @@ func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
 
 // autoClaim gives e an automatic claim on each path no other Execution holds, as touch does,
 // and renews e's own automatic claims, up to the claim limit. It returns the paths e now holds
-// and how many it could not claim.
-func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, error) {
+// and how many it could not claim. branch is the one read with the status: the Execution's own is
+// where its session started, which says nothing about the checkout now (#754).
+func (t *transaction) autoClaim(e execution, branch string, paths []string) ([]string, int, error) {
 	policy, _, err := t.policy(e.Repo)
 	if err != nil {
 		return nil, 0, err
@@ -300,6 +308,7 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 		return nil, 0, err
 	}
 	loc := e.location()
+	loc.branch = branch
 	cs, err := t.claimRows(e.Repo)
 	if err != nil {
 		return nil, 0, err

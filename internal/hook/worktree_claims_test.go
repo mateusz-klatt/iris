@@ -160,8 +160,16 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 	assertRealDeny(t, ClientClaude, run(linked, "editor", "exempt-edit"), target, holder.Agent.Name)
 
 	const shellTarget = "shell-edit.txt"
-	if reply, err := client.Touch(ctx, hubclient.TouchRequest{
-		ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held-shell-path", Paths: []string{shellTarget},
+	holderRepo, err := gitinfo.Find(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := client.TouchFiles(ctx, hubclient.TouchFilesRequest{
+		ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "held-shell-path",
+		Groups: []hubclient.ClaimGroup{{
+			Worktree: holderRepo.Worktree, WorktreeID: holderRepo.WorktreeID, CommonDir: holderRepo.CommonDir,
+			RemoteURL: holderRepo.RemoteURL, RootCommit: holderRepo.RootCommit, Branch: holderRepo.Branch, Paths: []string{shellTarget},
+		}},
 	}); err != nil || reply.Action != "allow" {
 		t.Fatalf("holder could not take shell path: %+v %v", reply, err)
 	}

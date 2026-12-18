@@ -1542,7 +1542,9 @@ file does not repeat in model context after every command; the hook records the 
 `hook-observed.log` for `iris doctor`. The hub stores a
 snapshot per Execution. `before` establishes the baseline; `after` compares and
 replaces it, returning the same response shape. The first post without a baseline
-only records it. Multiple live Executions in the same host/worktree suppress
+only records it. With `worktree`, an optional `branch` is the one that checkout had when the status
+was taken. The hub records it on the session's live automatic claims there, and an absent or empty
+`branch` makes theirs unknown, which the guard refuses. Multiple live Executions in the same host/worktree suppress
 warnings and clear their baselines. Status strings are observations, never commands. Every
 successful answer on this route and on `POST /v1/shell/scoped` carries the `attention` block
 described under `POST /v1/sessions`. The planned shell hook change will use it to announce new

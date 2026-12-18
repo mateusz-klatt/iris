@@ -43,8 +43,12 @@ func TestCompatBranchAwareGuardKeepsTheV100RefusalInBothDirections(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if out, err := client.Touch(t.Context(), hubclient.TouchRequest{
-				ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "hold", Paths: []string{path},
+			if out, err := client.TouchFiles(t.Context(), hubclient.TouchFilesRequest{
+				ExecutionID: holder.ExecutionID, Generation: holder.Generation, ToolCallID: "hold",
+				Groups: []hubclient.ClaimGroup{{
+					Worktree: "/holder/checkout", WorktreeID: "holder-checkout", CommonDir: "/holder/checkout/.git",
+					RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Branch: "main", Paths: []string{path},
+				}},
 			}); err != nil || out.Action != "allow" {
 				t.Fatalf("could not take automatic claim: %+v %v", out, err)
 			}

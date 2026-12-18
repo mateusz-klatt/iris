@@ -620,6 +620,12 @@ Mediated edits still use D10's atomic check and claim, and the single-winner inv
 still applies. Shell reconciliation keeps its existing classification. There is no migration.
 
 A same-checkout renewal records the latest observed branch. An empty observation clears a
-previous branch. A branch switch or rename that Iris has yet to observe can make a guard
+previous branch. A shell hook sends the branch it read with the status, and the hub records it on
+all of the session's automatic claims in that checkout, because their uncommitted changes move
+with a switch. The branch a session started on is never taken for an observation: a plain touch,
+which names no checkout, and a client that sends no branch leave it unknown. So does a reftable
+repository, whose `HEAD` file holds only a placeholder. When several live sessions share one
+checkout, shell reconciliation attributes nothing and records no branch. A branch switch or rename
+that Iris has yet to observe can make a guard
 decision stale in either direction. Two branches can still diverge on the same file, and the
 guard cannot predict a future rebase or merge.

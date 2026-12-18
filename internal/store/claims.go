@@ -306,6 +306,9 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	loc := e.location()
+	// This route names no checkout, so nothing says which branch it has now. The branch the
+	// session started on is not an observation, and the commit guard must not compare it (#754).
+	loc.branch = ""
 	if len(paths) == 0 {
 		return nil, fail("bad_request", "at least one path is required")
 	}

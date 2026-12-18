@@ -60,9 +60,12 @@ func TestAMergeChecksOnlyWhatThisSideChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := s.Call(ctx, "touch", store.Request{
+	if out, err := s.Call(ctx, "touch_files", store.Request{
 		ExecutionID: holder["execution_id"].(string), Generation: holder["generation"].(int64),
-		ToolCallID: "edit", Paths: []string{"theirs.txt", "both.txt", "picked.txt"},
+		ToolCallID: "edit", Groups: []store.ClaimGroup{{
+			Worktree: "/other", WorktreeID: "holder-checkout", Branch: "holder-topic", RemoteURL: "https://example.com/shop.git",
+			Paths: []string{"theirs.txt", "both.txt", "picked.txt"},
+		}},
 	}); err != nil || out["action"] != "allow" {
 		t.Fatal(out, err)
 	}
