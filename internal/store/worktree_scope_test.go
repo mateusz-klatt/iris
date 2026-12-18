@@ -899,6 +899,39 @@ func TestAdvisoryNamesAnUnknownBranchAndKeepsTheIgnoredNote(t *testing.T) {
 	}
 }
 
+// Two sessions can hold one path after a switch from worktree to repository scope. The shell
+// reconcile reports that and must not extend the caller's claim, as a refused touch does not.
+func TestShellDoesNotRenewAClaimOnAPathAnotherSessionHolds(t *testing.T) {
+	s, clock, _ := testStore(t)
+	a, ao := scopeSession(t, s, "", "a", "/repo/wt1", "dev:1", "main")
+	repo := ao["repository_id"].(string)
+	setScope(t, s, repo, "worktree")
+	b, _ := scopeSession(t, s, "", "b", "/repo/wt2", "dev:2", "other")
+	call(t, s, "touch", touchRequest(a, "a", "both.go", "mine.go"))
+	call(t, s, "touch", touchRequest(b, "b", "both.go"))
+	setScope(t, s, repo, "repository")
+	expiry := func() map[string]int64 {
+		out := map[string]int64{}
+		for _, c := range liveClaims(t, s, repo) {
+			if c.exec == a.ExecutionID {
+				out[c.path] = c.expires
+			}
+		}
+		return out
+	}
+	before := expiry()
+
+	clock.advance(time.Minute)
+	a.Kind, a.Status = "before", map[string]string{}
+	call(t, s, "reconcile", a)
+	a.Kind, a.Status = "after", map[string]string{"both.go": " M", "mine.go": " M"}
+	out := call(t, s, "reconcile", a)
+	after := expiry()
+	if len(out["conflicts"].([]map[string]any)) != 1 || after["both.go"] != before["both.go"] || after["mine.go"] != before["mine.go"]+time.Minute.Milliseconds() {
+		t.Fatalf("conflicts %v, expiries %v then %v", out["conflicts"], before, after)
+	}
+}
+
 func TestShellAutoClaimAdoptsANullKeyAndTakesAnExemptPath(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, ao := scopeSession(t, s, "", "a", "/repo/wt1", "dev:1", "main")

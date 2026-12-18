@@ -923,20 +923,35 @@ func (r *Resolver) adopt(ctx context.Context) {
 	defer cancel()
 	opted := r.successionEnabled(ctx)
 	p := r.pending
-	if p == nil {
-		mine := r.bound
-		b, err := r.resolve(ctx, "", mine.ExecutionID)
-		if err != nil || r.wasLostHeld(b.ExecutionID) || (opted || b.Classified) && !b.HookSeen {
+	if p == nil || r.wasLostHeld(p.to.ExecutionID) {
+		// A destination lost before the hub confirmed the handover is replaced by the session's
+		// current Execution, so the fallback's mail still has somewhere to go.
+		from := r.bound
+		if p != nil {
+			from = p.from
+		}
+		to, ok := r.destinationHeld(ctx, from, opted)
+		if !ok {
+			if r.wasLostHeld(from.ExecutionID) {
+				r.pending = nil // nothing is left to hand over, so the tick may look up a binding
+			}
 			return
 		}
-		p = &handover{from: mine, to: b}
+		p = &handover{from: from, to: to}
 	}
 	// Recheck before selecting a new destination or retrying an unconfirmed end.
 	err := r.admitHeld(ctx, p.to, false, opted, sessionproof.Snapshot{})
+	if opted && err == errGenerationFloor && p == r.pending {
+		// The session has a younger generation than the pending destination.
+		if to, ok := r.destinationHeld(ctx, p.from, opted); ok && to.ExecutionID != p.to.ExecutionID {
+			p = &handover{from: p.from, to: to}
+			err = r.admitHeld(ctx, p.to, false, opted, sessionproof.Snapshot{})
+		}
+	}
 	if opted && err != nil {
 		return
 	}
-	if r.pending == nil {
+	if r.pending != p {
 		r.keepHeld(p.to)
 		r.own = false
 		r.pending = p
@@ -948,9 +963,24 @@ func (r *Resolver) adopt(ctx context.Context) {
 		}
 		return
 	}
-	if err := r.Hub.HandOverExecution(ctx, p.from.ExecutionID, p.from.Generation, p.to.ExecutionID); err == nil {
+	err = r.Hub.HandOverExecution(ctx, p.from.ExecutionID, p.from.Generation, p.to.ExecutionID)
+	if IsCode(err, "bad_request") {
+		// The hub never takes this pair, or the destination has just gone. Only the first is
+		// final: then the lookup still names the same one, and the fallback is left to expire.
+		if to, ok := r.destinationHeld(ctx, p.from, opted); ok && to.ExecutionID == p.to.ExecutionID {
+			err = nil
+		}
+	}
+	// Lost means the fallback itself is gone, as after an end whose answer never arrived.
+	if err == nil || IsCode(err, "lost") {
 		r.pending = nil
 	}
+}
+
+// destinationHeld looks up the session's hook-registered Execution, other than from.
+func (r *Resolver) destinationHeld(ctx context.Context, from Bound, opted bool) (Bound, bool) {
+	to, err := r.resolve(ctx, "", from.ExecutionID)
+	return to, err == nil && !r.wasLostHeld(to.ExecutionID) && (to.HookSeen || !opted && !to.Classified)
 }
 
 // ancestor is the nearest client process, or none when there is no way to look.

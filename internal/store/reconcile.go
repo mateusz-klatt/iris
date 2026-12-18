@@ -313,6 +313,7 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 			continue
 		}
 		held, mine := false, false
+		var renew []int64
 		for _, c := range cs {
 			if !overlaps(key, "exact", c.Key, c.Kind) {
 				continue
@@ -321,9 +322,7 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 				if reusesOwn(scope, c.Origin, c.WorktreeKey, loc.key) {
 					mine = true
 					if c.Origin == "auto" {
-						if err = t.renewAuto(c.Fence, expiry, loc, scope, true); err != nil {
-							return nil, 0, err
-						}
+						renew = append(renew, c.Fence)
 					}
 					continue
 				}
@@ -344,7 +343,14 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 		}
 		switch {
 		case held:
+			// Another session holds the path too, as after a switch from worktree to repository
+			// scope. Neither claim is extended, as a refused touch extends neither.
 		case mine:
+			for _, fence := range renew {
+				if err = t.renewAuto(fence, expiry, loc, scope, true); err != nil {
+					return nil, 0, err
+				}
+			}
 			claimed = append(claimed, p)
 		default:
 			fresh = append(fresh, p)

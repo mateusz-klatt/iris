@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestProcessBoundHeartbeatRecoveryOptIn(t *testing.T) {
@@ -106,6 +107,33 @@ func TestProcessBoundRegistrationRefusesSupersededProcessSession(t *testing.T) {
 	req.ProcessBound = false
 	if recovered := call(t, s, "sessions", req); recovered["execution_id"] != original["execution_id"] {
 		t.Fatalf("legacy recovery changed identity: %+v", recovered)
+	}
+}
+
+// A session resumed within its lease keeps its old row. The process runs the session whose hook
+// spoke last, whichever of the two rows is newer.
+func TestProcessBoundRegistrationFollowsTheSessionWhoseHookSpokeLast(t *testing.T) {
+	s, clock, file := testStore(t)
+	older := Request{Client: "claude", Host: "host", Cwd: "/repo/w", Worktree: "/repo/w", SessionID: "older",
+		Source: "hook", ClientPID: 201, ClientPIDStartMS: 2001}
+	newer := older
+	newer.SessionID = "newer"
+	original := call(t, s, "sessions", older)
+	clock.advance(time.Second)
+	call(t, s, "sessions", newer)
+	clock.advance(time.Second)
+	resumed := older
+	resumed.Generation = 1
+	if again := call(t, s, "sessions", resumed); again["execution_id"] != original["execution_id"] {
+		t.Fatalf("the resumed session did not keep its Execution: %v", again)
+	}
+
+	s = restart(t, s, file, clock)
+	older.Source, older.Generation, older.ProcessBound = "shim", 1, true
+	newer.Source, newer.Generation, newer.ProcessBound = "shim", 1, true
+	expectError(t, s, "sessions", newer, "lost")
+	if recovered := call(t, s, "sessions", older); recovered["execution_id"] != original["execution_id"] {
+		t.Fatalf("the running session was refused as superseded: %v", recovered)
 	}
 }
 
