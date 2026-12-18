@@ -770,6 +770,10 @@ func (s *Store) SetLeaseExpiryObserver(observe func(LeaseExpiry)) {
 }
 
 func (s *Store) transact(ctx context.Context, f func(*transaction) error) error {
+	return s.transactWithCommitContext(ctx, ctx, f)
+}
+
+func (s *Store) transactWithCommitContext(ctx, commitCtx context.Context, f func(*transaction) error) error {
 	observer, hasObserver := ctx.Value(lockObserverKey{}).(lockObserver)
 	var requested, acquired time.Time
 	if hasObserver {
@@ -818,7 +822,7 @@ func (s *Store) transact(ctx context.Context, f func(*transaction) error) error 
 	if err = f(tx); err != nil {
 		return err
 	}
-	if _, err = c.ExecContext(ctx, "COMMIT"); err != nil {
+	if _, err = c.ExecContext(commitCtx, "COMMIT"); err != nil {
 		return err
 	}
 	s.applyConnectorAccess(tx.connectorAccessChanges)

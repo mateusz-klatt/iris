@@ -10,10 +10,13 @@ import (
 	"github.com/mateusz-klatt/iris/internal/buildinfo"
 )
 
-// Call dispatches a domain operation. Writer operations share a single BEGIN IMMEDIATE
-// snapshot under Store.mu; pure console reads run on a query_only BEGIN DEFERRED snapshot
-// without acquiring Store.mu.
+// Call dispatches a domain operation. Writers use BEGIN IMMEDIATE under Store.mu
+// (one transaction per batch for ui_read). Pure console reads use a query_only
+// BEGIN DEFERRED snapshot without acquiring Store.mu.
 func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[string]any, error) {
+	if operation == "ui_read" {
+		return s.readThread(ctx, raw)
+	}
 	if isConsoleReadOperation(operation) {
 		return s.callRead(ctx, operation, raw)
 	}
@@ -77,13 +80,13 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 			// calls. Authorization independently rejects sessions at their deadline.
 			_, err = t.exec(expireConsoleSessionsSQL, t.s.clock.Now().UnixMilli())
 			out = map[string]any{}
-		case "ui_read", "ui_messages", "ui_revoke", "ui_doctor_put":
+		case "ui_messages", "ui_revoke", "ui_doctor_put":
 			if t.console != nil && operation == "ui_messages" {
 				out, err = t.consoleSend(r)
 			} else {
 				out, err = t.operator(operation, r)
 			}
-			if err == nil && t.console != nil && (operation == "ui_read" || operation == "ui_revoke") {
+			if err == nil && t.console != nil && operation == "ui_revoke" {
 				err = t.consoleAction(t.console.ID, "", operation)
 			}
 		case "ui_mail", "ui_read_to_you":

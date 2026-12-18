@@ -900,7 +900,8 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
   different request returns 409.
 
-Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. An OS file lock
+Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. Marking a thread
+read is an exception: it takes one transaction for each batch of messages. An OS file lock
 stops a second hub on the same database. Read-only console snapshots run outside `Store.mu` (item 5 below).
 The hub, backup and restore commands escape database paths in SQLite file URIs so filename
 characters such as `?` and `#` stay part of the path.

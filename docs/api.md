@@ -1278,13 +1278,21 @@ this response. After a wall-clock step back, the last displayed message can have
 `rowid` than one shown above it.
 
 `POST /v1/ui/threads/{id}/read/{message_id}` acknowledges through the message id in the path.
-The body is `{"repository_id":"..."}`. The path id is the watermark; a `last_message_id` in the
-body does not replace it. An unknown thread, or an unknown, foreign or hidden id, returns
-`not_found` and acknowledges nothing. The hub then acknowledges human deliveries whose Message
-`rowid` is no greater than that message's `rowid`: the selected repository's deliveries, or every
-repository's when `repository_id` is empty. This insertion-order bound keeps later commits unread
-even when their wall-clock timestamps or random ids sort before the watermark. It returns
+The body is `{"repository_id":"..."}`. The path id is the watermark; a `last_message_id` in the body
+does not replace it. An unknown thread, or an unknown, foreign or hidden id, returns `not_found` and
+acknowledges nothing, when it is so from the start. The hub then acknowledges human deliveries whose
+Message `rowid` is no greater than that message's `rowid`: the selected repository's deliveries, or
+every repository's when `repository_id` is empty. This insertion-order bound keeps later commits
+unread even when their wall-clock timestamps or random ids sort before the watermark. It returns
 `{"read": n}`.
+
+The hub works through a long thread in batches, each in its own transaction, so that other writers
+get their turn. A call that fails after the first batch, also with `not_found` because the message or
+the repository has gone meanwhile, leaves the mail of the finished batches read and announced to
+other consoles, and its action recorded once. Repeating the call marks the rest, and `n` then counts
+only that rest. After `not_found`, load the thread again first and use its current repository and
+message id. A very long thread can outlast the client's or the hub's time limit and need more than
+one call.
 
 The console sends this request only for an explicit, visible open whose detail response included
 a non-empty `high_water_message_id`, and that id is the path segment. A snapshot that omits the
