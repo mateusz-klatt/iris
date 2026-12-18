@@ -37,6 +37,48 @@ func TestARepeatedRefusalSettlesThePendingFallback(t *testing.T) {
 		"/v1/executions/ex_f/end", "bind session_id=S exclude=ex_f")
 }
 
+// Only two refusals in a row of the same destination, named by the lookup both times, settle it.
+func TestAnInterruptedRefusalDoesNotSettleTheFallback(t *testing.T) {
+	type answer struct{ end, named string }
+	for _, tc := range []struct {
+		name string
+		then []answer
+	}{
+		{"the lookup stops naming it", []answer{{"bad_request", ""}, {"bad_request", "ex_a"}}},
+		{"another answer comes between", []answer{{"lost", "ex_a"}, {"bad_request", "ex_a"}}},
+		{"a new destination replaces it", []answer{{"bad_request", "ex_b"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := answer{"bad_request", "ex_a"}
+			h := &tickHub{reply: func(req *http.Request, _ map[string]any) (int, any) {
+				if strings.HasSuffix(req.URL.Path, "/end") {
+					return refused(now.end)
+				}
+				if now.named == "" {
+					return refused("unbound")
+				}
+				return found(now.named, 1, "S")
+			}}
+			r := tickResolver(h.client(), "claude", sessionS, proc.Ancestor{})
+			r.pending = &handover{from: Bound{ExecutionID: "ex_f", Generation: 1}, to: Bound{ExecutionID: "ex_a", Generation: 1}}
+			r.adopt(t.Context())
+			for _, now = range tc.then {
+				if now.named == "ex_b" {
+					r.markLostHeld(Bound{ExecutionID: "ex_a", Generation: 1}, false)
+				}
+				r.adopt(t.Context())
+				if r.pending == nil {
+					t.Fatalf("settled after %+v", now)
+				}
+			}
+			r.adopt(t.Context())
+			if r.pending != nil {
+				t.Fatalf("a second refusal in a row did not settle it: %+v", r.pending)
+			}
+		})
+	}
+}
+
 // After a hub restart the end route answers lost for a fallback that is only recovering. The
 // tick's heartbeat resumes it, and the next tick delivers its mail.
 func TestAHandoverSurvivesAHubRestart(t *testing.T) {
