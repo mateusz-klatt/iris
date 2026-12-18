@@ -443,7 +443,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request, operation string) {
 		return
 	}
 	if operation == "touch" || operation == "touch_files" {
-		boundTouchRefusal(out)
+		boundTouch(out)
 	}
 	writeJSON(w, out)
 }

@@ -50,8 +50,9 @@ valid as a legacy non-hook source; any other value gets `bad_request`. `retry_ge
 
 A caller that needs only the registration metadata can send the optional HTTP header
 `Iris-Omit-Session-Lists: true`. The hub skips both lists and omits the `peers` and `claims`
-fields. This also applies to outside-git registration, exact succession and the registration
-inside a combined shell reconcile. Older hubs ignore the header and keep sending the lists.
+fields. This also applies to outside-git registration, exact succession, a heartbeat that resumes
+an Execution and the registration inside a combined shell reconcile. Older hubs ignore the
+header and keep sending the lists.
 
 Response (without `"succession_proof":true`):
 
@@ -392,9 +393,14 @@ In a session response or claim list, `expires_at` already gives the claim's own 
 
 For both touch routes, the hub keeps the decision and the first conflicts within a 512 KiB
 budget for the encoded conflict array. `conflicts_omitted` counts any additional conflicts.
-The hub may shorten an unusually long first conflict or message and omit oversized `ignored`
-and `unclaimed` diagnostics to keep the decision readable. The same conflict budget applies to
-explicit claim refusals, where the count appears inside `error.details`.
+The hub may shorten an unusually long first conflict or message to keep the decision readable.
+`granted`, `ignored`, `unclaimed` and `advisories` each keep their first rows within 64 KiB,
+for an allowed edit too. `granted_omitted`, `ignored_omitted`, `unclaimed_omitted` and
+`advisories_omitted` count the rest and appear only when something was left out. Every grant
+stands whether or not it is listed. A message shortens a conflict's path and holder to 256 bytes
+each, counted before control characters are escaped, and describes at most 20 advisories. The
+same conflict budget applies to explicit claim refusals, where the count appears inside
+`error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
@@ -1508,8 +1514,10 @@ were skipped). `message` stays empty when no usable path conflicts, so older gua
 conflict-free commit; if `paths` is nonempty and holds no usable path, the hub still returns
 `bad_request` so older guards warn rather than allowing silently. A current `iris guard check` warns
 about `unchecked_paths` on standard error and falls back to retrying the usable subset when an
-older hub refuses the whole list with `bad_request`. Shell reconciliation is not this page:
-it has no `conflict_count` and does not apply the conflict cap. Git's staged rename
+older hub refuses the whole list with `bad_request`. Shell reconciliation bounds `conflicts` and
+`advisories` in the same way and with the same fields. It also lists `claimed` paths within
+64 KiB, and `claimed_omitted` counts the others, whose claims stand all the same. An answer that
+compared nothing, as for `before`, carries none of these counts. Git's staged rename
 source and destination are both checked by the CLI.
 
 Under `repository`, an overlap is advisory when the claim is automatic, both worktree keys are

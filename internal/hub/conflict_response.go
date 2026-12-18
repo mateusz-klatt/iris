@@ -9,19 +9,34 @@ import (
 // Leave space under the 1 MiB client limit for the decision, attention, and other details.
 const conflictListBudget = 512 << 10
 
-func boundTouchRefusal(out map[string]any) {
-	switch out["action"] {
-	case "deny", "ask", "warn":
-	default:
-		return
-	}
+// touchListBudget is the most each list that does not decide a touch encodes to.
+const touchListBudget = 64 << 10
+
+// boundTouch bounds the answer to a touch, allowed or refused. The stored retry record keeps
+// every row, so a retry still checks every grant.
+func boundTouch(out map[string]any) {
 	boundConflictList(out)
 	out["message"] = boundConflictMessage(out["message"].(string))
-	// Grouped touches can repeat checkout names in these diagnostics. They do not decide
-	// the action. Keep them when they fit alongside the conflict list and message.
-	if encodedSize(out["ignored"])+encodedSize(out["unclaimed"]) > 256<<10 {
-		delete(out, "ignored")
-		delete(out, "unclaimed")
+	for _, key := range []string{"granted", "ignored", "unclaimed", "advisories"} {
+		switch rows := out[key].(type) {
+		case []string:
+			keepListPrefix(out, key, rows)
+		case []map[string]any:
+			keepListPrefix(out, key, rows)
+		case []any: // an answer replayed from the JSON retry record
+			keepListPrefix(out, key, rows)
+		}
+	}
+}
+
+// keepListPrefix keeps the first rows that fit and counts the rest in <key>_omitted.
+func keepListPrefix[T any](out map[string]any, key string, rows []T) {
+	remaining := touchListBudget - len("[]")
+	for i, row := range rows {
+		if remaining -= encodedSize(row) + 1; remaining < 0 {
+			out[key], out[key+"_omitted"] = rows[:i], len(rows)-i
+			return
+		}
 	}
 }
 

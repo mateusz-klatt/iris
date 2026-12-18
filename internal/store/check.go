@@ -62,8 +62,6 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if len(unchecked) > 0 {
 		out["unchecked_paths"] = unchecked
 	}
-	// Shell reconcile calls checkPaths and keeps every overlap. Only this route
-	// is read by a client that stops at 1 MiB, so only this route is bounded.
 	return finishGuard(out), nil
 }
 
@@ -141,18 +139,13 @@ func (t *transaction) checkPaths(repo, host, worktree, incomingKey, shell, branc
 			conflicts = append(conflicts, conflict)
 		}
 	}
-	message := ""
-	if len(conflicts) > 0 {
-		c := conflicts[0]
-		message = claimConflictText(c, " "+where(c)) + " Message them with the send tool, or work on something else. Ask the human if you need help resolving this conflict."
-	}
 	// case_policy lets iris doctor warn when this repository is case-sensitive while a host
 	// that folds case works in it (ADR 003). advisories is omitted when empty so a check
-	// with no exemption keeps today's keys. The shell renders them into message later;
-	// the guard keeps message empty for an advisory-only result.
+	// with no exemption keeps today's keys. The guard and the shell each write message from
+	// the bounded lists; the guard keeps it empty for an advisory-only result.
 	// claim_auto_scope is what iris doctor reports. It is always present, so a missing
 	// field means a hub from before ADR 037, which doctor calls unknown.
-	out := map[string]any{"message": message, "conflicts": conflicts, "case_policy": policy, "claim_auto_scope": scope}
+	out := map[string]any{"message": "", "conflicts": conflicts, "case_policy": policy, "claim_auto_scope": scope}
 	if len(advisories) > 0 {
 		out["advisories"] = advisories
 	}
@@ -199,8 +192,8 @@ func where(c map[string]any) string {
 // maxNamedFences bounds a refusal: the rest are counted, not listed.
 const maxNamedFences = 20
 
-// guardConflictLimit is how many conflict entries POST /v1/guard/check returns.
-// guardAdvisoryLimit applies the same cap to advisories, which share that body.
+// guardConflictLimit is how many conflict entries POST /v1/guard/check and a shell
+// reconcile return. guardAdvisoryLimit applies the same cap to advisories, which share that body.
 // guardUncheckedLimit applies the same cap to unchecked_paths.
 // guardStringBudget is the most bytes one of those entries' path, holder,
 // branch, worktree, host or repository id may take inside a JSON string.
@@ -239,24 +232,16 @@ func holderFences(conflicts []map[string]any, holder any, listed bool) []string 
 	return out
 }
 
-// finishGuard caps the guard's conflicts and advisories and the strings inside
-// the rows it returns, then rebuilds the refusal from the bounded first
-// conflict. Fence counts still come from the full list. Rows past the cap are
-// dropped before their strings are bounded. Shell reconcile does not use this.
+// finishGuard bounds the guard's answer, then writes the refusal from the bounded
+// first conflict. Fence counts still come from the full list.
 func finishGuard(out map[string]any) map[string]any {
 	conflicts := out["conflicts"].([]map[string]any)
-	total := len(conflicts)
-	listed := total <= guardConflictLimit
-	if total > 0 {
-		holder := conflicts[0]["holder"]
-		fences := holderFences(conflicts, holder, listed)
-		if !listed {
-			conflicts = conflicts[:guardConflictLimit]
-			out["conflicts"] = conflicts
-		}
-		for _, c := range conflicts {
-			boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
-		}
+	var fences []string
+	if len(conflicts) > 0 {
+		fences = holderFences(conflicts, conflicts[0]["holder"], len(conflicts) <= guardConflictLimit)
+	}
+	boundOverlaps(out)
+	if len(conflicts) > 0 {
 		c := conflicts[0]
 		// Checkout identity cannot establish who started git commit. Keep the refusal even
 		// when the holder might be the same session working from another checkout. Every
@@ -267,8 +252,27 @@ func finishGuard(out map[string]any) map[string]any {
 		}
 		out["message"] = claimConflictText(c, " "+where(c)) + " The guard cannot identify the committing session. If this is your session in another worktree, " + release + ", then retry the commit. Otherwise message the holder with the send tool, or ask the human to help resolve the claim."
 	}
-	out["conflict_count"] = total
-	out["conflicts_truncated"] = !listed
+	if unchecked, ok := out["unchecked_paths"].([]string); ok {
+		boundUncheckedPaths(out, unchecked)
+	}
+	return out
+}
+
+// boundOverlaps caps the conflicts and advisories of a guard or shell answer and the
+// strings inside the rows it keeps. A client reads 1 MiB and drops a larger answer whole,
+// and with it the warning. Rows past the cap are dropped before strings are bounded.
+func boundOverlaps(out map[string]any) {
+	conflicts := out["conflicts"].([]map[string]any)
+	out["conflict_count"] = len(conflicts)
+	truncated := len(conflicts) > guardConflictLimit
+	out["conflicts_truncated"] = truncated
+	if truncated {
+		conflicts = conflicts[:guardConflictLimit]
+		out["conflicts"] = conflicts
+	}
+	for _, c := range conflicts {
+		boundGuardFields(c, []string{"path", "claimed_path", "holder", "branch", "worktree", "host"})
+	}
 	if advisories, ok := out["advisories"].([]map[string]any); ok {
 		truncated := len(advisories) > guardAdvisoryLimit
 		if truncated {
@@ -280,10 +284,6 @@ func finishGuard(out map[string]any) map[string]any {
 		}
 		out["advisories_truncated"] = truncated
 	}
-	if unchecked, ok := out["unchecked_paths"].([]string); ok {
-		boundUncheckedPaths(out, unchecked)
-	}
-	return out
 }
 
 // boundUncheckedPaths caps unusable paths reported by guard check and shell reconcile

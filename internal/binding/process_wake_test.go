@@ -53,7 +53,11 @@ func TestProcessWakeRequiresHookBindingAndPositiveGenerationRecovery(t *testing.
 		t.Fatalf("registration by a different process: %v", err)
 	}
 	recovery.ClientPIDStartMS = 100
+	short := requireShortAnswers(t, h.HTTP)
 	fresh, err := RegisterProcessWake(ctx, h, recovery)
+	if *short != 1 {
+		t.Fatalf("checked %d registrations", *short)
+	}
 	if err != nil || fresh.ExecutionID != b.ExecutionID || fresh.Generation != b.Generation || !fresh.HookSeen {
 		t.Fatalf("reattached binding: %+v, %v", fresh, err)
 	}

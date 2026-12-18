@@ -68,11 +68,16 @@ func (t *transaction) rekey(where string, args ...any) error {
 
 // heldBy names both spellings when they differ, so that a refused agent can see why a path
 // it did not write the same way is taken. The refused model reads it, and a path from git
-// can hold a newline, so each value is escaped onto one line.
+// can hold a newline, so each value is escaped onto one line. Each is also cut short, so a very
+// long path cannot push the holder's name out of a message that has a limit.
 func heldBy(c map[string]any) string {
-	path, holder, claimed := display.Inline(fmt.Sprint(c["path"])), display.Inline(fmt.Sprint(c["holder"])), display.Inline(fmt.Sprint(c["claimed_path"]))
+	path, holder, claimed := inlineShort(c["path"]), inlineShort(c["holder"]), inlineShort(c["claimed_path"])
 	if c["path"] == c["claimed_path"] {
 		return fmt.Sprintf("%s is held by %s", path, holder)
 	}
 	return fmt.Sprintf("%s is held by %s as %s", path, holder, claimed)
 }
+
+// inlineShort is a value as a message names it: on one line and at most guardStringBudget
+// bytes before escaping.
+func inlineShort(v any) string { return display.Inline(boundGuardText(fmt.Sprint(v))) }

@@ -27,18 +27,15 @@ func cleanCachedGroupedRefusal(raw string, renamed map[string]repositoryRename) 
 	if !exists {
 		return raw
 	}
-	if _, ok := conflict["path"].(string); !ok {
+	// Only the words after the name are compared. Those before it name the path, which earlier
+	// releases wrote in full and this one shortens.
+	const marker, named = "\x00", " in repository "
+	_, suffix, _ := strings.Cut(groupedConflictText(conflict, marker), marker)
+	held, notes, ok := strings.Cut(message, named+display.Inline(rename.from)+suffix)
+	if !ok {
 		return raw
 	}
-	const marker = "\x00"
-	prefix, suffix, _ := strings.Cut(groupedConflictText(conflict, marker), marker)
-	prefix += " in repository "
-	tail, hasPrefix := strings.CutPrefix(message, prefix)
-	name, notes, ok := strings.Cut(tail, suffix)
-	if !hasPrefix || !ok || name != display.Inline(rename.from) {
-		return raw
-	}
-	result["message"], _ = json.Marshal(prefix + display.Inline(rename.to) + suffix + notes)
+	result["message"], _ = json.Marshal(held + named + display.Inline(rename.to) + suffix + notes)
 	encoded, _ := json.Marshal(result)
 	return string(encoded)
 }
