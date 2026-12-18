@@ -267,7 +267,8 @@ describes the current configuration; compare each tag's handoff and verification
 before publication. A successful standalone stock proof does not substitute for that tag run.
 
 `release.yml` shares the `certum-signing` concurrency group with the proof and
-does not cancel an active signing run. `web` and `signer` build without secrets
+does not cancel an active signing run. With `queue: max`, up to 100 runs wait in the
+group, so a later proof or tag does not drop a waiting release. `web` and `signer` build without secrets
 and transfer attempt-specific artifacts by id. `signer` uses stock ssign at
 `f7ba7b2360a3e40bb8aa062d244d95c62a743b90`, Rust 1.99.1 and `--locked`, with its
 executable hash recorded in the summary. No ssign source enters Iris.
