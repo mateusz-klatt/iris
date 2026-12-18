@@ -150,6 +150,8 @@ type Resolver struct {
 
 type handover struct {
 	from, to Bound
+	// refused says the hub answered bad_request while the lookup still named the destination.
+	refused bool
 }
 
 func New(h *hubclient.Client, client string) *Resolver {
@@ -965,14 +967,19 @@ func (r *Resolver) adopt(ctx context.Context) {
 	}
 	err = r.Hub.HandOverExecution(ctx, p.from.ExecutionID, p.from.Generation, p.to.ExecutionID)
 	if IsCode(err, "bad_request") {
-		// The hub never takes this pair, or the destination has just gone. Only the first is
-		// final: then the lookup still names the same one, and the fallback is left to expire.
-		if to, ok := r.destinationHeld(ctx, p.from, opted); ok && to.ExecutionID == p.to.ExecutionID {
+		// The hub never takes this pair, or the destination is gone or still recovering. Only the
+		// first is final. The destination can resume between the two answers, so a second refusal
+		// with the lookup still naming it settles the handover, and the fallback is left to expire.
+		to, ok := r.destinationHeld(ctx, p.from, opted)
+		named := ok && to.ExecutionID == p.to.ExecutionID
+		if named && p.refused {
 			err = nil
 		}
+		p.refused = named
 	}
-	// Lost means the fallback itself is gone, as after an end whose answer never arrived.
-	if err == nil || IsCode(err, "lost") {
+	// Lost alone is no proof that the fallback is gone: after a hub restart it may only be
+	// recovering. The tick's heartbeat resumes it or confirms the loss.
+	if err == nil || IsCode(err, "lost") && r.wasLostHeld(p.from.ExecutionID) {
 		r.pending = nil
 	}
 }

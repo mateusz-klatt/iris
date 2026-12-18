@@ -110,30 +110,43 @@ func TestProcessBoundRegistrationRefusesSupersededProcessSession(t *testing.T) {
 	}
 }
 
-// A session resumed within its lease keeps its old row. The process runs the session whose hook
-// spoke last, whichever of the two rows is newer.
-func TestProcessBoundRegistrationFollowsTheSessionWhoseHookSpokeLast(t *testing.T) {
-	s, clock, file := testStore(t)
-	older := Request{Client: "claude", Host: "host", Cwd: "/repo/w", Worktree: "/repo/w", SessionID: "older",
-		Source: "hook", ClientPID: 201, ClientPIDStartMS: 2001}
-	newer := older
-	newer.SessionID = "newer"
-	original := call(t, s, "sessions", older)
-	clock.advance(time.Second)
-	call(t, s, "sessions", newer)
-	clock.advance(time.Second)
-	resumed := older
-	resumed.Generation = 1
-	if again := call(t, s, "sessions", resumed); again["execution_id"] != original["execution_id"] {
-		t.Fatalf("the resumed session did not keep its Execution: %v", again)
-	}
-
-	s = restart(t, s, file, clock)
-	older.Source, older.Generation, older.ProcessBound = "shim", 1, true
-	newer.Source, newer.Generation, newer.ProcessBound = "shim", 1, true
-	expectError(t, s, "sessions", newer, "lost")
-	if recovered := call(t, s, "sessions", older); recovered["execution_id"] != original["execution_id"] {
-		t.Fatalf("the running session was refused as superseded: %v", recovered)
+// The process has moved on from a session only if another one has both a newer row and a hook at
+// least as recent.
+func TestProcessBoundRegistrationRefusesOnlyASessionTheProcessLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		later   string // the session that speaks again, if any
+		checked string
+		want    string
+	}{
+		{"left for a newer session", "", "older", "lost"},
+		{"running, after its old row was resumed", "older", "older", ""},
+		{"running, after a late hook of the session it replaced", "older", "newer", ""},
+		{"left, and the newer session spoke last", "newer", "older", "lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, clock, file := testStore(t)
+			register := func(session string, generation int64) Request {
+				return Request{Client: "claude", Host: "host", Cwd: "/repo/w", Worktree: "/repo/w", SessionID: session,
+					Source: "hook", ClientPID: 201, ClientPIDStartMS: 2001, Generation: generation}
+			}
+			ids := map[string]any{}
+			for _, session := range []string{"older", "newer"} { // within one millisecond
+				ids[session] = call(t, s, "sessions", register(session, 0))["execution_id"]
+			}
+			if tc.later != "" {
+				clock.advance(time.Second)
+				call(t, s, "sessions", register(tc.later, 1))
+			}
+			s = restart(t, s, file, clock)
+			shim := register(tc.checked, 1)
+			shim.Source, shim.ProcessBound = "shim", true
+			if tc.want != "" {
+				expectError(t, s, "sessions", shim, tc.want)
+			} else if out := call(t, s, "sessions", shim); out["execution_id"] != ids[tc.checked] {
+				t.Fatalf("the running session did not resume its Execution: %v", out)
+			}
+		})
 	}
 }
 
