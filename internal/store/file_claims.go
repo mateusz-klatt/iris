@@ -112,6 +112,10 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 			if err != nil {
 				return nil, err
 			}
+			// This edit shows the branch of every other claim in the checkout too.
+			if err = t.observeBranch(e.Host, loc.key, "", g.Branch); err != nil {
+				return nil, err
+			}
 		}
 		// Under repository, equal paths across groups stay one claim. Under worktree,
 		// /wt1, /wt2 and a submodule of the same path are different claims.

@@ -87,6 +87,23 @@ func (t *transaction) adoptExecutionKey(e *execution, worktree, worktreeID strin
 	return key, nil
 }
 
+// observeBranch records the branch a checkout has now on every live automatic claim made in it,
+// whichever session holds the claim: the uncommitted changes they stand for are in that checkout
+// and move with a switch, and the commit guard compares the branch (#754). An empty branch is a
+// detached HEAD or a client that sent none, and makes it unknown. The checkout is named by its key
+// or, with an empty key, by the host's worktree ID. One with neither, or not seen before, has no
+// claim that the guard could let a commit pass.
+func (t *transaction) observeBranch(host, key, worktreeID, branch string) error {
+	_, err := t.exec(`UPDATE Claim SET branch=NULLIF(?1,'') WHERE revoked_ms IS NULL AND origin='auto' AND COALESCE(branch,'')<>?1
+		AND worktree_key=COALESCE(NULLIF(?2,''),(SELECT worktree_key FROM WorktreeIdentity WHERE host_id=?3 AND worktree_id=?4))
+		AND execution_id IN (SELECT id FROM Execution WHERE host_id=?3 AND state='active')`, branch, key, host, worktreeID)
+	return err
+}
+
+// knownBranch is whether a recorded or reported branch is a name the guard may compare. Clients up
+// to v1.0.0 report a reftable repository's fixed placeholder, whatever branch is checked out.
+func knownBranch(branch string) bool { return branch != "" && branch != ".invalid" }
+
 func advisoryOf(c claim, path, repo string) map[string]any {
 	return map[string]any{"path": path, "holder": c.Holder, "worktree": c.WorktreePath, "branch": c.Branch, "repository_id": repo, "fence": c.Fence}
 }
@@ -213,11 +230,16 @@ func (t *transaction) renewAuto(fence, expiry int64, observed claimLocation, sco
 	if scope == "worktree" && observed.key != "" && (legacy || recorded) {
 		key = observed.key
 	}
-	path, branch := "", ""
-	if observed.path != "" && (storedKey.String != "" || (storedPath.String == "" && own && scope == "worktree")) {
-		path, branch = observed.path, observed.branch
+	path := ""
+	if storedKey.String != "" || (legacy && scope == "worktree") {
+		path = observed.path
 	}
-	_, err = t.exec("UPDATE Claim SET expires_ms=?,worktree_path=COALESCE(NULLIF(?,''),worktree_path),branch=COALESCE(NULLIF(?,''),branch),worktree_key=COALESCE(worktree_key, NULLIF(?,'')) WHERE fence=?", expiry, path, branch, key, fence)
+	// An observation of this checkout supersedes its previous branch, including
+	// when HEAD is now detached or the client supplies no branch.
+	updateBranch := storedKey.String != "" || recorded || path != ""
+	_, err = t.exec(`UPDATE Claim SET expires_ms=?,worktree_path=COALESCE(NULLIF(?,''),worktree_path),
+		branch=CASE WHEN ? THEN NULLIF(?,'') ELSE branch END,
+		worktree_key=COALESCE(worktree_key,NULLIF(?,'')) WHERE fence=?`, expiry, path, updateBranch, observed.branch, key, fence)
 	return err
 }
 
