@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Neplatné uživatelské jméno nebo heslo",
     loginError: "Přihlášení se nezdařilo. Zkuste to znovu.",
     displayNameInvalid: "Zobrazované jméno smí obsahovat nejvýše 128 znaků Unicode.",
+    displayNameRefused: "Toto zobrazované jméno nelze použít. Obsahuje skryté řídicí znaky nebo neobsahuje nic viditelného.",
     passInvalid: "Použijte alespoň 15 znaků Unicode a nejvýše 1024 bajtů UTF-8.",
     operator: "Operátor",
     member: "Člen",

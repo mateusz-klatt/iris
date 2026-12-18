@@ -61,7 +61,8 @@ func consoleLocale(locale string) bool {
 
 func consoleProfile(display, ui, correspondence string) error {
 	if err := consoleauth.ValidateDisplayName(display); err != nil {
-		return fail("bad_request", "invalid display name")
+		// The field tells the console what to correct: other failures are a bad_request too.
+		return &Error{Code: "bad_request", Message: "invalid display name", Details: map[string]any{"field": "display_name"}}
 	}
 	if !consoleLocale(ui) || !consoleLocale(correspondence) {
 		return fail("bad_request", "unsupported console locale")
@@ -197,6 +198,10 @@ func (t *transaction) updateConsoleProfile(accountID string, expectedRevision in
 	if err != nil {
 		return ConsoleAccount{}, err
 	}
+	// A stale form is a conflict, whatever it holds: the console reloads the profile only then.
+	if before.EditRevision != expectedRevision {
+		return ConsoleAccount{}, fail("conflict", "console account changed; refresh before editing")
+	}
 	// The console sends the whole profile back to change a language. A name stored before a rule
 	// was added must not block that, so only a new name is checked.
 	added := display
@@ -205,9 +210,6 @@ func (t *transaction) updateConsoleProfile(accountID string, expectedRevision in
 	}
 	if err = consoleProfile(added, ui, correspondence); err != nil {
 		return ConsoleAccount{}, err
-	}
-	if before.EditRevision != expectedRevision {
-		return ConsoleAccount{}, fail("conflict", "console account changed; refresh before editing")
 	}
 	if _, err = t.exec(`UPDATE ConsoleAccount SET display_name=?,ui_locale=?,correspondence_locale=?,edit_revision=edit_revision+1 WHERE id=?`, display, ui, correspondence, accountID); err != nil {
 		return ConsoleAccount{}, err

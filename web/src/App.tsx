@@ -667,7 +667,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
-  const peopleLabels = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id)).map((person) => `${personName(person)} (${person.username})`);
+  const peopleNamed = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id));
   const composeFrom = sendingFrom(compose, composeRepository);
   const replyFrom = sendingFrom(reply, reply.people.length > 0 ? replyRepository : repositoryId);
   const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
@@ -1528,7 +1528,14 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
 
   const chooseLocale = (next: SupportedLocale) => {
     setLocaleSaving(true);
-    void updateProfile(session.account, session.account.display_name, next, session.account.correspondence_locale).then((account) => onSession({ ...session, account })).catch((error: unknown) => {
+    setFormError("");
+    void updateProfile(session.account, session.account.display_name, next, session.account.correspondence_locale).catch(async (error: unknown) => {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+      // Without the current profile every other try would meet the same conflict.
+      const latest = await getSession(undefined, session);
+      setFormError(t("account.displayNameConflict"));
+      return latest.account;
+    }).then((account) => onSession({ ...session, account })).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 401) onSignedOut();
       else setFormError(t("localeStatus.saveError"));
     }).finally(() => setLocaleSaving(false));
@@ -2115,7 +2122,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <DraftReview
                       review={replyReview}
                       recipients={replyRecipients}
-                      people={peopleLabels(reply.people)}
+                      people={peopleNamed(reply.people)}
                       from={replyFrom === "" ? undefined : repositoryName(overview, replyFrom, t)}
                       subject={reply.subject}
                       body={reply.body}
@@ -2292,7 +2299,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     const agent = sessions.find((entry) => entry.id === id);
                     return agent ? `${agent.name} (${id})` : id;
                   })}
-                  people={peopleLabels(compose.people)}
+                  people={peopleNamed(compose.people)}
                   from={composeFrom === "" ? t("console.automaticRepository") : repositoryName(overview, composeFrom, t)}
                   subject={compose.subject}
                   body={compose.body}

@@ -1,5 +1,6 @@
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  /** `field` is the part of the request the hub refused, when it names one. */
+  constructor(readonly status: number, readonly field?: string) {
     super(`Iris request failed with HTTP ${status}.`);
     this.name = "ApiError";
   }

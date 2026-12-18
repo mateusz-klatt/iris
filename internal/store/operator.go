@@ -3,11 +3,13 @@ package store
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 )
@@ -139,8 +141,6 @@ func (t *transaction) operator(op string, r Request) (map[string]any, error) {
 		return t.deliveries(r)
 	case "ui_threads":
 		return t.threads(r)
-	case "ui_read":
-		return t.readThread(r)
 	case "ui_thread":
 		return t.thread(r)
 	case "ui_revoke":
@@ -926,69 +926,144 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	return out, t.markPeople(byID)
 }
 
-// readThread acknowledges the operator's unread mail through the requested high-water
-// message. Opening a thread lowers the human inbox's unread count (gap review A13).
-// With a repository, only that repository's human deliveries are read; from the
-// whole-hub view, every repository's. The watermark is required, so a console opened
-// before it existed cannot acknowledge the thread. There is no way back to unread.
-func (t *transaction) readThread(r Request) (map[string]any, error) {
-	var n int
-	if err := t.row("SELECT COUNT(*) FROM Message WHERE thread_id=?", r.Key).Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, fail("not_found", "unknown thread")
-	}
-	if r.LastMessageID == "" {
-		return nil, fail("bad_request", "reload the console to acknowledge this thread")
-	}
-	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
-	var highWaterRowID int64
-	highWaterArgs := append([]any{r.LastMessageID, r.Key}, visibleArgs...)
-	if err := t.row("SELECT m.rowid FROM Message m WHERE m.id=? AND m.thread_id=? AND "+visible, highWaterArgs...).Scan(&highWaterRowID); err != nil {
-		return nil, missing(err, "unknown message in thread")
-	}
-	args := []any{r.Key, highWaterRowID, r.RepositoryID, r.RepositoryID}
-	rows, err := t.rows(`SELECT d.id,d.attempt,a.repository_id FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Agent a ON a.id=d.recipient_agent_id
- WHERE m.thread_id=? AND m.rowid<=? AND a.client='human' AND (?='' OR a.repository_id=?) AND d.id NOT IN (SELECT delivery_id FROM Ack) ORDER BY d.id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	type unread struct {
-		id, repo string
-		attempt  int64
-	}
-	var all []unread
-	for rows.Next() {
-		var u unread
-		rows.Scan(&u.id, &u.attempt, &u.repo)
-		all = append(all, u)
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	now := t.s.clock.Now().UnixMilli()
-	for _, u := range all {
-		operator, err := t.operatorSender(u.repo)
+const readBatchSize = 200
+
+// readThread releases the writer between batches, and a writer that already waits goes
+// before the next one. A console action records acceptance once, with the first commit
+// (even for an already read thread), so it can stand for a call that stops later. Each
+// batch publishes its own changes, so no final transaction is needed.
+func (s *Store) readThread(ctx context.Context, r Request) (map[string]any, error) {
+	principal, authorized := ctx.Value(authorizationKey{}).(Principal)
+	var total int
+	cursor := readCursor{created: math.MinInt64}
+	var lastCreated sql.NullInt64
+	// The driver can report cancellation after executing COMMIT. Once ready
+	// to commit, get a definite result so transact can wake waiting consoles.
+	commitCtx := context.WithoutCancel(ctx)
+	for {
+		err := s.transactWithCommitContext(ctx, commitCtx, func(t *transaction) error {
+			if authorized {
+				if err := t.authorize(principal, "ui_read", r); err != nil {
+					return err
+				}
+			}
+			first := cursor.row == 0
+			if first {
+				if err := t.expire(); err != nil {
+					return err
+				}
+				// Pin the end of the index walk too. MAX seeks the last
+				// thread entry, without counting or loading the thread.
+				if err := t.row("SELECT MAX(created_ms) FROM Message WHERE thread_id=?", r.Key).Scan(&lastCreated); err != nil {
+					return err
+				}
+				if !lastCreated.Valid {
+					return fail("not_found", "unknown thread")
+				}
+				if r.LastMessageID == "" {
+					return fail("bad_request", "reload the console to acknowledge this thread")
+				}
+			}
+			n, err := t.readBatch(r, &cursor, lastCreated.Int64)
+			if err != nil {
+				return err
+			}
+			total += n
+			if first && t.console != nil {
+				return t.consoleAction(t.console.ID, "", "ui_read")
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		// An acknowledgement names an attempt above zero, and the operator never fetched
-		// this mail through an inbox, so reading it counts as its first attempt.
-		attempt := max(u.attempt, 1)
-		if _, err = t.exec("UPDATE Delivery SET execution_id=?,attempt=?,attention=0 WHERE id=?", operator.ID, attempt, u.id); err != nil {
-			return nil, err
-		}
-		if _, err = t.exec("INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES(?,?,?,?)", u.id, operator.ID, attempt, now); err != nil {
-			return nil, err
+		if cursor.row == 0 {
+			return map[string]any{"read": total}, nil
 		}
 	}
-	if len(all) > 0 {
-		if err = t.event("", "", "changed", ""); err != nil {
-			return nil, err
+}
+
+// The next message in message_thread order, independent of the insertion
+// order watermark. A message may straddle batches: seek inclusively and the
+// committed Acks exclude the recipients already handled.
+type readCursor struct {
+	created, row int64
+}
+
+// Keep even messages with no unread human delivery in the walk, so a sparse
+// thread, stale watermark or retry yields the writer too. The watermark
+// therefore filters the join. Separate seeks avoid scanning an
+// entire tied millisecond again on each page. The extra row is the next seek.
+const readCandidates = `SELECT m.created_ms,m.rowid,d.rowid FROM Message m INDEXED BY message_thread
+ LEFT JOIN Delivery d ON m.rowid<=?3 AND d.message_id=m.id
+ AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id)
+ AND EXISTS (SELECT 1 FROM Agent a WHERE a.id=d.recipient_agent_id AND a.client='human' AND (?1='' OR a.repository_id=?1))
+ WHERE m.thread_id=?2 AND `
+
+const readBatchSQL = readCandidates + `m.created_ms=?4 AND m.rowid>=?5
+ UNION ALL ` + readCandidates + `m.created_ms>?4 AND m.created_ms<=?6 ORDER BY 1,2 LIMIT ?7`
+
+func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64) (int, error) {
+	// The same visible message must still exist in every batch. In particular
+	// an intervening forget cannot let a new message reuse a deleted rowid.
+	visible, args := t.visibleIn("m", r.RepositoryID)
+	var highWater int64
+	if err := t.row("SELECT m.rowid FROM Message m WHERE m.id=? AND m.thread_id=? AND "+visible,
+		append([]any{r.LastMessageID, r.Key}, args...)...).Scan(&highWater); err != nil {
+		return 0, missing(err, "unknown message in thread")
+	}
+	rows, err := t.rows(readBatchSQL, r.RepositoryID, r.Key, highWater, cursor.created, cursor.row, lastCreated, readBatchSize+1)
+	if err != nil {
+		return 0, err
+	}
+	*cursor = readCursor{}
+	var deliveries []int64
+	for i := 0; rows.Next(); i++ {
+		var message readCursor
+		var delivery sql.NullInt64
+		rows.Scan(&message.created, &message.row, &delivery)
+		if i == readBatchSize {
+			*cursor = message
+		} else if delivery.Valid {
+			deliveries = append(deliveries, delivery.Int64)
 		}
 	}
-	return map[string]any{"read": len(all)}, nil
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil || len(deliveries) == 0 {
+		return 0, err
+	}
+	return len(deliveries), t.ackHumanDeliveries(deliveries)
+}
+
+// Resolve the same operator as operatorSender for each destination, including
+// the first surviving mailbox after a merge. Even a whole-hub read with a
+// different repository per delivery takes a fixed number of statements.
+const readRepositories = `WITH repos(repo) AS (
+ SELECT DISTINCT a.repository_id FROM Delivery d JOIN Agent a ON a.id=d.recipient_agent_id
+ WHERE d.rowid IN (SELECT value FROM json_each(?1))) `
+
+func (t *transaction) ackHumanDeliveries(deliveries []int64) error {
+	raw, _ := json.Marshal(deliveries) // integer rowids always encode
+	ids := string(raw)
+	if _, err := t.exec(readRepositories+`INSERT OR IGNORE INTO Agent(id,name,repository_id,host,client,worktree,slot)
+ SELECT 'human_'||repo,'human_'||repo,repo,'operator','human','',1 FROM repos
+ WHERE NOT EXISTS (SELECT 1 FROM Agent WHERE repository_id=repo AND host='operator' AND client='human' AND worktree='')`, ids); err != nil {
+		return err
+	}
+	if _, err := t.exec(readRepositories+`INSERT OR IGNORE INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,boot_epoch,deadline_tick_ms,state,client_pid,client_pid_start_ms,single_session)
+ SELECT 'operator_'||repo,(SELECT id FROM Agent WHERE repository_id=repo AND host='operator' AND client='human' AND worktree='' ORDER BY slot,id LIMIT 1),
+ repo,'operator','human','operator_'||repo,1,'','',?2,0,'ended',0,0,0 FROM repos`, ids, t.s.epoch); err != nil {
+		return err
+	}
+	// Reading counts as the first attempt unless the delivery already has one.
+	if _, err := t.exec(`UPDATE Delivery SET execution_id=(SELECT 'operator_'||repository_id FROM Agent WHERE id=Delivery.recipient_agent_id),
+ attempt=max(attempt,1),attention=0 WHERE rowid IN (SELECT value FROM json_each(?))`, ids); err != nil {
+		return err
+	}
+	if _, err := t.exec(`INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms)
+ SELECT id,execution_id,attempt,? FROM Delivery WHERE rowid IN (SELECT value FROM json_each(?))`, t.s.clock.Now().UnixMilli(), ids); err != nil {
+		return err
+	}
+	return t.event("", "", "changed", "")
 }

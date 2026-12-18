@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Emër përdoruesi ose fjalëkalim i pavlefshëm",
     loginError: "Hyrja nuk u krye. Provoni përsëri.",
     displayNameInvalid: "Emri i shfaqur mund të përmbajë më së shumti 128 karaktere Unicode.",
+    displayNameRefused: "Ky emër i shfaqur nuk mund të përdoret. Ai përmban karaktere kontrolli të fshehura ose nuk përmban asgjë të dukshme.",
     passInvalid: "Përdorni të paktën 15 karaktere Unicode dhe jo më shumë se 1024 bajte UTF-8.",
     operator: "Operator",
     member: "Anëtar",

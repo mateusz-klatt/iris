@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nieprawidłowa nazwa użytkownika lub hasło",
     loginError: "Nie udało się zalogować. Spróbuj ponownie.",
     displayNameInvalid: "Nazwa wyświetlana może zawierać maksymalnie 128 znaków Unicode.",
+    displayNameRefused: "Tej nazwy wyświetlanej nie można użyć. Zawiera ukryte znaki sterujące albo nie zawiera nic widocznego.",
     passInvalid: "Użyj co najmniej 15 znaków Unicode i maksymalnie 1024 bajtów UTF-8.",
     operator: "Operator",
     member: "Użytkownik",

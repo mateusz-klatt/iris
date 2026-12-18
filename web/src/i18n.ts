@@ -154,6 +154,7 @@ const resources = {
         invalidLogin: "Invalid username or password",
         loginError: "Could not sign in. Try again.",
         displayNameInvalid: "Display name must contain at most 128 Unicode characters.",
+        displayNameRefused: "This display name can't be used. It has hidden control characters or nothing visible.",
         passInvalid: "Use at least 15 Unicode characters and at most 1024 UTF-8 bytes.",
         operator: "Operator",
         member: "Member",

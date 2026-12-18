@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Virheellinen käyttäjätunnus tai salasana",
     loginError: "Sisäänkirjautuminen epäonnistui. Yritä uudelleen.",
     displayNameInvalid: "Näyttönimessä saa olla enintään 128 Unicode-merkkiä.",
+    displayNameRefused: "Tätä näyttönimeä ei voi käyttää. Siinä on piilotettuja ohjausmerkkejä tai ei mitään näkyvää.",
     passInvalid: "Käytä vähintään 15 Unicode-merkkiä ja enintään 1024 UTF-8-tavua.",
     operator: "Operaattori",
     member: "Jäsen",

@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ogiltigt användarnamn eller lösenord",
     loginError: "Det gick inte att logga in. Försök igen.",
     displayNameInvalid: "Visningsnamnet får innehålla högst 128 Unicode-tecken.",
+    displayNameRefused: "Det här visningsnamnet kan inte användas. Det innehåller dolda styrtecken eller inget synligt.",
     passInvalid: "Använd minst 15 Unicode-tecken och högst 1024 UTF-8-byte.",
     operator: "Operatör",
     member: "Medlem",

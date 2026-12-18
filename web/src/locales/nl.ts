@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ongeldige gebruikersnaam of ongeldig wachtwoord",
     loginError: "Inloggen is mislukt. Probeer het opnieuw.",
     displayNameInvalid: "De weergavenaam mag maximaal 128 Unicode-tekens bevatten.",
+    displayNameRefused: "Deze weergavenaam kan niet worden gebruikt. De naam bevat verborgen besturingstekens of niets zichtbaars.",
     passInvalid: "Gebruik minimaal 15 Unicode-tekens en maximaal 1024 UTF-8-bytes.",
     operator: "Operator",
     member: "Lid",

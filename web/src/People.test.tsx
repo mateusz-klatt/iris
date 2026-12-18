@@ -141,6 +141,7 @@ describe("naming people in a new message", () => {
     await user.click(form.getByRole("button", { name: "Review" }));
     const review = within(form.getByRole("region", { name: "Check before sending" }));
     expect(review.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["claude-host (ag_claude)", "Iris operator (operator)", "Anna (anna)"]);
+    expect(review.getAllByRole("listitem").map(isolated)).toEqual([[], ["Iris operator", "operator"], ["Anna", "anna"]]);
     // Only the agent is a session that may wake.
     expect(review.getByText(/^Sessions receiving this message: 1\./)).toBeVisible();
     await user.click(review.getByRole("button", { name: "Send" }));

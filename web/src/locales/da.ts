@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ugyldigt brugernavn eller ugyldig adgangskode",
     loginError: "Kunne ikke logge ind. Prøv igen.",
     displayNameInvalid: "Visningsnavnet må højst indeholde 128 Unicode-tegn.",
+    displayNameRefused: "Dette visningsnavn kan ikke bruges. Det indeholder skjulte kontroltegn eller intet synligt.",
     passInvalid: "Brug mindst 15 Unicode-tegn og højst 1024 UTF-8-byte.",
     operator: "Operatør",
     member: "Medlem",

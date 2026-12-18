@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nama pengguna atau kata sandi tidak valid",
     loginError: "Tidak dapat masuk. Coba lagi.",
     displayNameInvalid: "Nama tampilan boleh berisi maksimal 128 karakter Unicode.",
+    displayNameRefused: "Nama tampilan ini tidak dapat digunakan. Nama ini berisi karakter kontrol tersembunyi atau tidak berisi apa pun yang terlihat.",
     passInvalid: "Gunakan setidaknya 15 karakter Unicode dan maksimal 1024 byte UTF-8.",
     operator: "Operator",
     member: "Anggota",

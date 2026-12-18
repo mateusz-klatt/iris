@@ -25,6 +25,7 @@ type storageFault struct {
 	at, count int
 	discover  bool
 	trace     []string
+	onCommit  func() // runs with mu held, so it must not use the database
 }
 
 func (f *storageFault) step(label string) error {
@@ -35,6 +36,9 @@ func (f *storageFault) step(label string) error {
 	}
 	f.count++
 	f.trace = append(f.trace, label)
+	if label == "COMMIT" && f.onCommit != nil {
+		f.onCommit()
+	}
 	if f.count == f.at || (f.discover && label == "COMMIT") {
 		return errStorageFault
 	}

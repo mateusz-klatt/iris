@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Neplatné používateľské meno alebo heslo",
     loginError: "Prihlásenie sa nepodarilo. Skúste to znova.",
     displayNameInvalid: "Zobrazované meno môže obsahovať najviac 128 znakov Unicode.",
+    displayNameRefused: "Toto zobrazované meno nemožno použiť. Obsahuje skryté riadiace znaky alebo neobsahuje nič viditeľné.",
     passInvalid: "Použite aspoň 15 znakov Unicode a najviac 1024 bajtov UTF-8.",
     operator: "Operátor",
     member: "Člen",

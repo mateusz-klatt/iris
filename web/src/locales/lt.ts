@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Neteisingas naudotojo vardas arba slaptažodis",
     loginError: "Nepavyko prisijungti. Bandykite dar kartą.",
     displayNameInvalid: "Rodomame varde gali būti ne daugiau kaip 128 „Unicode“ simboliai.",
+    displayNameRefused: "Šio rodomo vardo naudoti negalima. Jame yra paslėptų valdymo simbolių arba nėra nieko matomo.",
     passInvalid: "Naudokite bent 15 „Unicode“ simbolių ir ne daugiau kaip 1024 UTF-8 baitus.",
     operator: "Operatorius",
     member: "Narys",

@@ -51,3 +51,11 @@ func TestDoctorTextRedactsEachValueBeforeEscapingIt(t *testing.T) {
 		t.Errorf("harmless text removed: %q", text)
 	}
 }
+
+func TestDoctorQuotesTheLocalHostOnce(t *testing.T) {
+	res := Result{TokenScope: "bound"}
+	res.Report.Host = "home\x1b"
+	if text := res.Format(); !strings.Contains(text, `token scope: bound (local host "home\u001b")`) {
+		t.Fatalf("%q", text)
+	}
+}

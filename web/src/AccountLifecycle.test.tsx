@@ -152,6 +152,65 @@ describe("named account lifecycle in the console", () => {
     expect(screen.getByRole("button", { name: /Choose language.*English/ })).toBeEnabled();
   });
 
+  it("refreshes a stale profile after a topbar conflict, so that the next choice is saved", async () => {
+    const current = structuredClone(accountSession);
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json(current)),
+      http.patch("*/v1/ui/profile", async ({ request }) => {
+        const edit = await request.json() as { edit_revision: number; ui_locale: string };
+        if (edit.edit_revision !== current.account.edit_revision) return new HttpResponse(null, { status: 409 });
+        current.account.ui_locale = edit.ui_locale;
+        current.account.edit_revision++;
+        return HttpResponse.json({ account: current.account });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: accountSession.account.display_name }));
+    expect(await screen.findByLabelText("Display name")).toHaveValue(accountSession.account.display_name);
+    current.account.display_name = "Changed elsewhere";
+    current.account.edit_revision++;
+    await user.click(screen.getByRole("button", { name: /Choose language.*English/ }));
+    await user.click(screen.getByRole("option", { name: /Use Polski/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your profile changed elsewhere. We refreshed it; review and try again.");
+    expect(screen.getByRole("button", { name: "Changed elsewhere" })).toBeVisible();
+    expect(screen.getByLabelText("Display name")).toHaveValue("Changed elsewhere");
+    expect(document.documentElement.lang).toBe("en");
+    await user.click(screen.getByRole("button", { name: /Choose language.*English/ }));
+    await user.click(screen.getByRole("option", { name: /Use Polski/ }));
+    await waitFor(() => expect(document.documentElement.lang).toBe("pl"), { timeout: 15_000 });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("signs out when the profile cannot be refreshed after a topbar conflict because the session ended", async () => {
+    installSession();
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Messages" });
+    server.use(
+      http.patch("*/v1/ui/profile", () => new HttpResponse(null, { status: 409 })),
+      http.get("*/v1/ui/session", () => new HttpResponse(null, { status: 401 })),
+    );
+    await user.click(screen.getByRole("button", { name: /Choose language.*English/ }));
+    await user.click(screen.getByRole("option", { name: /Use Polski/ }));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+  });
+
+  it("says that the language was not saved when the profile cannot be refreshed after a topbar conflict", async () => {
+    installSession();
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    await screen.findByRole("heading", { name: "Messages" });
+    server.use(
+      http.patch("*/v1/ui/profile", () => new HttpResponse(null, { status: 409 })),
+      http.get("*/v1/ui/session", () => new HttpResponse(null, { status: 503 })),
+    );
+    await user.click(screen.getByRole("button", { name: /Choose language.*English/ }));
+    await user.click(screen.getByRole("option", { name: /Use Polski/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not save your language/i);
+    expect(screen.getByRole("heading", { name: "Messages" })).toBeVisible();
+  });
+
   it("clears prior-account data when a topbar profile mutation is refused", async () => {
     installSession();
     server.use(http.patch("*/v1/ui/profile", () => new HttpResponse(null, { status: 401 })));

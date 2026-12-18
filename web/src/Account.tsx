@@ -18,6 +18,13 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
   const { t } = useTranslation();
   const account = session.account;
   const [displayName, setDisplayName] = useState(account.display_name);
+  const [storedName, setStoredName] = useState(account.display_name);
+  // The header can refresh the session while this page is open. Saving the old name against
+  // the new revision would then undo a rename made elsewhere.
+  if (storedName !== account.display_name) {
+    setStoredName(account.display_name);
+    setDisplayName(account.display_name);
+  }
   const [profileStatus, setProfileStatus] = useState("");
   const [profileEdit, setProfileEdit] = useState<"display" | "interface" | "correspondence">("display");
   const [profileSaving, setProfileSaving] = useState(false);
@@ -62,6 +69,8 @@ export default function Account({ session, onSession, onSignedOut }: AccountProp
             setProfileStatus(profileError);
           }
         }
+      } else if (failure instanceof ApiError && failure.field === "display_name") {
+        setProfileStatus("accountUi.displayNameRefused");
       } else {
         setProfileStatus(profileError);
       }

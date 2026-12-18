@@ -65,6 +65,15 @@ export function clearAccountSession(): void {
   setConsoleCsrf("");
 }
 
+async function refusedField(response: Response): Promise<string | undefined> {
+  try {
+    const refusal = await response.json() as { error?: { details?: { field?: string } } };
+    return refusal.error?.details?.field;
+  } catch {
+    return undefined;
+  }
+}
+
 async function request(path: string, method: string, body?: unknown, token = csrf, signal?: AbortSignal): Promise<Response> {
   const response = await fetch(new URL(path, window.location.origin), {
     method,
@@ -80,7 +89,7 @@ async function request(path: string, method: string, body?: unknown, token = csr
     throw new ConsoleClosedError();
   }
   if (!response.ok) {
-    throw new ApiError(response.status);
+    throw new ApiError(response.status, response.status === 400 ? await refusedField(response) : undefined);
   }
   return response;
 }

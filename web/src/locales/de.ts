@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ungültiger Benutzername oder ungültiges Passwort",
     loginError: "Anmeldung fehlgeschlagen. Versuchen Sie es erneut.",
     displayNameInvalid: "Der Anzeigename darf höchstens 128 Unicode-Zeichen enthalten.",
+    displayNameRefused: "Dieser Anzeigename kann nicht verwendet werden. Er enthält verborgene Steuerzeichen oder nichts Sichtbares.",
     passInvalid: "Verwenden Sie mindestens 15 Unicode-Zeichen und höchstens 1024 UTF-8-Bytes.",
     operator: "Operator",
     member: "Mitglied",

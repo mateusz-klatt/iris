@@ -40,12 +40,21 @@ func LoginKey(username string) (string, error) {
 // ValidateDisplayName bounds text saved for display. An empty display name uses
 // the username in views; profile text never supplies authority. Control characters and the
 // direction embeddings, overrides and isolates are refused, because they reorder or break the
-// text around the name. Joiners and direction marks stay, since ordinary names need them.
+// text around the name. Joiners and direction marks stay, since ordinary names need them, but a
+// name that shows nothing at all is refused.
 func ValidateDisplayName(name string) error {
-	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 128 || strings.ContainsFunc(name, breaksLine) {
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 128 || strings.ContainsFunc(name, breaksLine) ||
+		(name != "" && !strings.ContainsFunc(name, shows)) {
 		return ErrInvalidDisplayName
 	}
 	return nil
+}
+
+// shows reports whether a character leaves a mark of its own. Marks that only combine with or select
+// a form of another character don't, nor do spaces, format characters, the Hangul fillers and the
+// blank Braille pattern.
+func shows(r rune) bool {
+	return r != '\u2800' && !unicode.In(r, unicode.Cf, unicode.M, unicode.Z, unicode.Other_Default_Ignorable_Code_Point)
 }
 
 func breaksLine(r rune) bool {
