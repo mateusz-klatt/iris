@@ -156,7 +156,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = t.observeBranch(e.Host, loc.key, "", loc.branch); err != nil {
+		if err = t.observeBranch(e.Host, loc.key, "", loc.path, loc.branch); err != nil {
 			return nil, err
 		}
 		for _, spec := range g.Claims {

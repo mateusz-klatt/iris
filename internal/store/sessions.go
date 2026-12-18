@@ -538,9 +538,10 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if err := t.canonicalWorktree(&r); err != nil {
 		return nil, err
 	}
-	// A hook reads the checkout for each event. The other sources can repeat what they read once.
-	if r.Source == "hook" {
-		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Branch); err != nil {
+	// A hook reads the checkout for each event. The other sources can repeat what they read once, and
+	// a session outside git has read no checkout, even where its directory is one.
+	if r.Source == "hook" && !outside {
+		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
 			return nil, err
 		}
 	}

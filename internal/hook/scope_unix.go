@@ -294,7 +294,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 		if !hubclient.ShellScopeCapable(s.Capabilities) {
 			run.setFull()
 			state.at("shell status")
-			taken, err := r.status(ctx, repo.Worktree, gitinfo.FullScope, &run.attempt)
+			taken, err := r.snapshot(ctx, state, &repo, gitinfo.FullScope, &run.attempt)
 			if err != nil {
 				return out, true, err
 			}
@@ -327,7 +327,7 @@ func (r Runner) shellReduced(ctx context.Context, hub scopedShellHub, plain shel
 		return out, true, hookFailure(shellScopeUnknown)
 	}
 	state.at("shell status")
-	taken, err := r.status(ctx, repo.Worktree, gitinfo.ReducedScope, &run.attempt)
+	taken, err := r.snapshot(ctx, state, &repo, gitinfo.ReducedScope, &run.attempt)
 	if err != nil {
 		return out, true, err
 	}

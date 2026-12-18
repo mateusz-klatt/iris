@@ -232,7 +232,7 @@ func TestAnObservedBranchReachesEveryClaimInItsCheckout(t *testing.T) {
 }
 
 // Iris cannot tell the branch, so it must not let the commit pass.
-func TestAnUnknownHolderBranchIsRefused(t *testing.T) {
+func TestAnUnknownOrEqualHolderBranchIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name, branch string
 		later        func(held Request) Request
@@ -244,6 +244,7 @@ func TestAnUnknownHolderBranchIsRefused(t *testing.T) {
 		{"a shell status without a branch", "feat", func(held Request) Request {
 			return shellStatus(held, "after", "/repo/main", "dev:1", "", map[string]string{"a.go": " M"})
 		}},
+		{"the same branch in another case", "OTHER", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _ := testStore(t)
@@ -259,6 +260,60 @@ func TestAnUnknownHolderBranchIsRefused(t *testing.T) {
 	}
 }
 
+// Something reports a second worktree whose ID could not be read. The branch there is then unknown,
+// while claims elsewhere, on another path or host, keep theirs.
+func TestAReportWithoutAWorktreeIDForgetsTheBranchAtItsPath(t *testing.T) {
+	status := func(path string) func(*testing.T, *Store, Request) {
+		return func(t *testing.T, s *Store, held Request) {
+			call(t, s, "reconcile", shellStatus(held, "after", path, "", "next", map[string]string{"a.go": " M"}))
+		}
+	}
+	for _, tc := range []struct {
+		name, recorded string
+		report         func(*testing.T, *Store, Request)
+	}{
+		{"a shell status", "/repo/wt2", status("/repo/wt2")},
+		{"a trailing slash", "/repo/wt2", status("/repo/wt2/")},
+		{"Windows spellings", `C:\repo\wt2`, status("c:/Repo/wt2")},
+		{"an edit", "/repo/wt2", func(t *testing.T, s *Store, held Request) {
+			call(t, s, "touch_files", filesTouch(held, "other", wtGroup("/repo/wt2", "", "next", "other.go")))
+		}},
+		{"an explicit claim", "/repo/wt2", func(t *testing.T, s *Store, held Request) {
+			r := claimRequest(held, "explicit", "lib/other.go", "exact")
+			r.Checkout = &ClaimGroup{Prefix: "lib", Worktree: "/repo/wt2", RemoteURL: scopeRemote, RootCommit: "root", Branch: "next"}
+			call(t, s, "claim_files", r)
+		}},
+		{"a batch of explicit claims", "/repo/wt2", func(t *testing.T, s *Store, held Request) {
+			held.Key = "batch"
+			held.Groups = []ClaimGroup{{Worktree: "/repo/wt2", RemoteURL: scopeRemote, RootCommit: "root", Branch: "next", Claims: []ClaimSpec{{Path: "other.go", Kind: "exact"}}}}
+			call(t, s, "claim_batch", held)
+		}},
+		{"a registration", "/repo/wt2", func(t *testing.T, s *Store, _ Request) {
+			scopeSession(t, s, "a", "other", "/repo/wt2", "", "next")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := testStore(t)
+			held, _ := scopeSession(t, s, "a", "holder", "/repo/main", "dev:1", "main")
+			call(t, s, "touch_files", filesTouch(held, "edit", wtGroup(tc.recorded, "dev:2", "feat", "a.go"), wtGroup("/repo/wt3", "dev:3", "feat", "b.go")))
+			far, _ := scopeSession(t, s, "c", "far", tc.recorded, "dev:2", "feat")
+			call(t, s, "touch_files", filesTouch(far, "edit", wtGroup(tc.recorded, "dev:2", "feat", "c.go")))
+			if guardRefuses(t, s, "next", "a.go") {
+				t.Fatal("setup: the claim's branch is not recorded")
+			}
+			tc.report(t, s, held)
+			if !guardRefuses(t, s, "next", "a.go") {
+				t.Fatal("the old branch still lets a commit on the new one pass")
+			}
+			for _, path := range []string{"b.go", "c.go"} {
+				if guardRefuses(t, s, "next", path) {
+					t.Fatalf("the claim on %s lost its branch", path)
+				}
+			}
+		})
+	}
+}
+
 func TestPlainTouchClearsTheRecordedBranch(t *testing.T) {
 	s, _, _ := testStore(t)
 	held, registered := scopeSession(t, s, "a", "holder", "/repo/main", "dev:1", "main")
@@ -267,5 +322,34 @@ func TestPlainTouchClearsTheRecordedBranch(t *testing.T) {
 	claims := liveClaims(t, s, registered["repository_id"].(string))
 	if len(claims) != 1 || claims[0].branch.Valid {
 		t.Fatalf("a touch that names no checkout kept or invented a branch: %+v", claims)
+	}
+}
+
+// A throwaway session (IRIS_EPHEMERAL=1) can run in the directory of a checkout that others use. It
+// says nothing about the branch there.
+func TestASessionOutsideGitLeavesTheBranchAtItsDirectory(t *testing.T) {
+	s, _, _ := testStore(t)
+	held, _ := scopeSession(t, s, "a", "holder", "/repo/main", "dev:1", "main")
+	call(t, s, "touch_files", filesTouch(held, "edit", wtGroup("/repo/main", "dev:1", "feat", "a.go")))
+	outsideSession(t, s, "a", "throwaway", "/repo/main")
+	if guardRefuses(t, s, "next", "a.go") || !guardRefuses(t, s, "feat", "a.go") {
+		t.Fatal("a session outside git changed the branch of a claim")
+	}
+}
+
+// A client that never sends a worktree ID has claims without a key. The guard refuses those whatever
+// their branch, so the next edit leaves it for the refusal to name.
+func TestAClaimWithoutAWorktreeKeyKeepsItsBranch(t *testing.T) {
+	s, _, _ := testStore(t)
+	held, registered := scopeSession(t, s, "a", "old-client", "/repo/main", "", "feat")
+	for _, path := range []string{"a.go", "b.go"} {
+		call(t, s, "touch_files", filesTouch(held, path, wtGroup("/repo/main", "", "feat", path)))
+	}
+	claims := liveClaims(t, s, registered["repository_id"].(string))
+	if len(claims) != 2 || claims[0].branch.String != "feat" || claims[1].branch.String != "feat" {
+		t.Fatalf("claims %+v", claims)
+	}
+	if !guardRefuses(t, s, "next", "a.go") {
+		t.Fatal("a claim without a worktree key let a commit pass")
 	}
 }

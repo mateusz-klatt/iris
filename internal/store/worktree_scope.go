@@ -89,9 +89,21 @@ func (t *transaction) adoptExecutionKey(e *execution, worktree, worktreeID strin
 // whichever session holds the claim: the uncommitted changes they stand for are in that checkout
 // and move with a switch, and the commit guard compares the branch (#754). An empty branch is a
 // detached HEAD or a client that sent none, and makes it unknown. The checkout is named by its key
-// or, with an empty key, by the host's worktree ID. One with neither, or not seen before, has no
-// claim that the guard could let a commit pass.
-func (t *transaction) observeBranch(host, key, worktreeID, branch string) error {
+// or, with an empty key, by the host's worktree ID. One not seen before has no claim that the guard
+// could let a commit pass.
+//
+// With neither, only path is left. It says that something ran there but not in which checkout, since
+// another one may have taken the path, so it makes the branch of the claims made there unknown (#775).
+// Paths are compared with either slash and without regard to ASCII case. One match too many only
+// refuses. Two spellings that differ in more than that keep the recorded branch. A claim without a
+// key keeps it too: the guard refuses that claim anyway, and names the branch.
+func (t *transaction) observeBranch(host, key, worktreeID, path, branch string) error {
+	if key == "" && worktreeID == "" {
+		_, err := t.exec(`UPDATE Claim SET branch=NULL WHERE revoked_ms IS NULL AND origin='auto' AND branch IS NOT NULL AND worktree_key IS NOT NULL
+			AND rtrim(replace(worktree_path,'\','/'),'/')=rtrim(replace(?,'\','/'),'/') COLLATE NOCASE
+			AND execution_id IN (SELECT id FROM Execution WHERE host_id=? AND state='active')`, path, host)
+		return err
+	}
 	_, err := t.exec(`UPDATE Claim SET branch=NULLIF(?1,'') WHERE revoked_ms IS NULL AND origin='auto' AND COALESCE(branch,'')<>?1
 		AND worktree_key=COALESCE(NULLIF(?2,''),(SELECT worktree_key FROM WorktreeIdentity WHERE host_id=?3 AND worktree_id=?4))
 		AND execution_id IN (SELECT id FROM Execution WHERE host_id=?3 AND state='active')`, branch, key, host, worktreeID)

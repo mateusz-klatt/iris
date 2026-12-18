@@ -545,7 +545,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		}
 		// shown is the alias-folded display path. The raw checkout spelling is not stored.
 		loc.path, loc.branch = shown, r.Checkout.Branch
-		if err = t.observeBranch(e.Host, loc.key, "", loc.branch); err != nil {
+		if err = t.observeBranch(e.Host, loc.key, "", loc.path, loc.branch); err != nil {
 			return nil, err
 		}
 	}

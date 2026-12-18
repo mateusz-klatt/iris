@@ -81,7 +81,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	case r.WorktreeID == "" && sameWorktree(r.Worktree, e.Worktree):
 		key = e.WorktreeKey
 	}
-	err := t.observeBranch(e.Host, key, r.WorktreeID, branch)
+	err := t.observeBranch(e.Host, key, r.WorktreeID, r.Worktree, branch)
 	if err != nil {
 		return nil, err
 	}
