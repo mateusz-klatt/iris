@@ -597,6 +597,7 @@ func (r Runner) execute(ctx context.Context, state *runState) Output {
 				d.Context = strings.TrimSpace(d.Context + "\n" + note)
 			}
 		}
+		d = withNotice(d, unclaimedNotice(ev.Client, skipped))
 		return r.finish(state, ev, Encode(ev, d))
 	}
 }
@@ -1090,6 +1091,9 @@ func observeSkippedPaths(state *runState, skipped map[string]string) {
 }
 
 func (r Runner) allowWithoutClaimPaths(state *runState, ev Event, allow Output, skipped map[string]string) Output {
+	if notice := unclaimedNotice(ev.Client, skipped); notice != "" {
+		allow = Encode(ev, Decision{Action: ActionAllow, Context: notice})
+	}
 	for _, reason := range skipped {
 		if reason == UnusableEditPath {
 			return state.fail(failNoPaths, allow)

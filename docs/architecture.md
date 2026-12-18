@@ -196,8 +196,13 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    The hook records each distinct edit path it cannot claim on the route it uses as `unusable
-   edit path` or `edit path outside worktree`. It gives the model no notice about those paths
-   (#752). `iris doctor` reports the refusal counts from `hook-observed.log`.
+   edit path` or `edit path outside worktree`. For the first kind, Claude Code and Codex also get a
+   short notice in the allowed edit's context, naming at most three paths, on every such edit
+   (#752). It is information, not enforcement: the decision is the same without it. A deny or ask
+   leaves it out, and so does a hook that fails open for another reason, such as an unreachable hub.
+   The other clients have no context field for an allowed edit that is measured to reach the model,
+   so their output is unchanged and the model is not told. Neither is it told about a path outside
+   the worktree. `iris doctor` reports the refusal counts from `hook-observed.log`.
    Unknown tools, cross-loads, and shell reconcile skips (`shell
    reconcile skipped (claim_reserve): <count> path(s)` at the headroom ceiling, `shell reconcile
    skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
