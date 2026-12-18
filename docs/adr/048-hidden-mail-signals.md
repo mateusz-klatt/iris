@@ -1,0 +1,214 @@
+# ADR 048: Search and event numbers that don't reveal hidden mail
+
+Status: Accepted, not built (issue #676). The open questions at the end are settled before the slice that
+needs them. Once built, it amends [ADR 006](006-retention-and-restore.md) on the retention of events,
+[ADR 011](011-agent-history.md) on pages of history, and [ADR 017](017-wake-codex-by-queue.md) on the
+event cursor's high-water mark.
+
+## Problem
+
+Nobody gets the text of mail that is hidden from them. Some side effects still tell them something.
+
+- **Search time.** All mail shares one full-text index (`MessageSearch`). A search asks it for the
+  word first and drops hidden messages afterwards, so a word that occurs only in hidden mail takes
+  longer than a word that occurs nowhere. In SQLite alone, with 120,000 messages, that was about 33 ms
+  against 0.04 ms. It concerns agents (`history`), members of the console and the remote connector.
+- **Event numbers.** Events of all agents share one sequence. `/v1/events` and the attention block
+  return its high-water mark, so an agent sees it rise when others get mail. The gaps between its own
+  events show the same.
+- **`recent_mail[].seq` in the console's overview** is the message's row number in the database. The gap
+  between two visible messages shows about how many hidden ones lie between them. The connector leaves
+  the field out.
+
+An agent's search also holds the hub's only writer lock while it runs. Console and connector searches
+read a snapshot and don't.
+
+A trial (commit 92b9bde, kept in the closed PR #785) matched visible mail in Go, with a copy of SQLite's tokenizer. It wasn't
+enough: hidden replies in a matching thread still changed the work, a word that occurs nowhere read all
+visible mail under the writer lock, and invalid UTF-8 and NUL bytes gave other results than SQLite.
+
+## Decision
+
+**A search reads only an index or messages that the caller may see in full, and the numbers that a
+caller gets count only what the caller may see.**
+
+### 1. The overview's number
+
+The overview gets a number for the account under a new field name: the account's count of visible mail for
+the newest message, and one less for each older one. The web client compares only this field. `seq`
+leaves the answer for members. A tab that is open during the upgrade keeps its old script, which knows
+only `seq`, so its sound for every message stays silent until a reload. The new name keeps the two kinds
+of number apart after a rollback. The new script has to accept an answer without the field, and start a
+new baseline when the field returns.
+
+### 2. Event numbers for each agent
+
+`Agent` gets a counter, and `Event` a nullable `agent_seq`, unique for each agent. An event for an agent
+raises that agent's counter and takes its value. The global sequence stays inside the hub.
+
+- **What uses the new numbers:** event cursors, `high_water`, the attention identity,
+  `Delivery.attention_seq`, the saved cursors of monitors, and the queries for replay and freed paths.
+- **`attention_seq`:** the trigger of migration 023 writes the global number. It stays for older hubs. The
+  new hub sets the agent's number itself, in the same transaction.
+- **Reset:** each agent also gets a `pruned_through` number. A client is reset when its cursor is below
+  it, above the agent's high-water mark, or from another stream. Today's rule works with the lowest event
+  left, which for one agent is often none, and would announce old mail again.
+- **Retention** compares an event with the cursors of the same agent. Otherwise one new agent with a low
+  cursor would stop the early pruning for everybody. Events without an agent go after one hour, because
+  no cursor waits for them and there are many. Events of an agent without a cursor stay for the full
+  seven days, or freed paths would leave its attention block after an hour.
+- **A new agent** starts at 0.
+
+### 3. Agents search their own mail, in bounded steps
+
+An agent may search only mail that it sent or received. So the hub:
+
+1. checks the caller in a short write transaction, as today, because that check also credits a stalled
+   hub and records the use of old tokens;
+2. reads a batch of the agent's own messages from a read snapshot, newest first, without the writer
+   lock;
+3. puts the batch into an FTS5 table of a private in-memory database and matches there, which gives
+   SQLite's own rules for words, phrases and broken text;
+4. stops when the page is full, or after a fixed amount of mail.
+
+When it stops at the limit, it returns what it found, possibly nothing, with a `next` that names the
+last message it read. Proposed limit: 1,000 messages or 4 MiB of text, whichever comes first, to be set
+by measurement. The hub runs at most two such searches at once and one for each agent. Others wait
+until their request's deadline.
+
+### 4. One table says which repository sees which message
+
+`MessageScope` has a row for the repository that a message comes from and for each repository of its
+recipients. This is today's visibility rule, written down instead of worked out for each message. It has
+an index on `(repository_id, created_ms, message_id)` and one on `(repository_id, thread_id, created_ms)`.
+
+- **Triggers keep it current,** so an older hub does too. They cover new messages and deliveries, a
+  delivery handed to an agent of another repository, a repository merge and `forget`. Its references
+  cascade on deletion.
+- **A repository's row goes** only when the message doesn't come from there and no other recipient is
+  there.
+
+Every read that a member's or connector's thread search does today over a whole thread or mailbox uses
+it: the thread's count, date, unread number, subject, participants, authors and matching message, the page
+cursor, the filter by participant, and opening a thread.
+
+### 5. Members and connectors: one search index for each repository
+
+- Each repository gets its own FTS5 table over the messages in its scope, at its first message and named
+  by a number. All of them use `Message` as their content, so only the index is stored again, not the
+  text.
+- A search runs on the index of each repository that the account may read. It merges the results by time
+  and message ID, and takes a message that two repositories see only once. It never opens the index of
+  another repository.
+- Members still get results by time, not by relevance. Scores from different indexes don't compare.
+- **Whatever removes a scope row removes its index entry first,** while the message's text still exists,
+  because FTS5 needs that text. This covers `forget` of a message, `forget` of an agent that received
+  mail, and a handover to another repository. Each scope row says whether it is indexed, because removing
+  an entry that isn't there can damage an FTS5 index.
+- **A search checks each hit against `MessageScope`,** so an entry that was left behind never
+  shows a message from outside the repository.
+- **A merge** drops the source's index and adds its messages to the destination's.
+
+Operators see all mail, so they keep the shared index and relevance.
+
+### Upgrade, rollback and return
+
+- **No event number goes back at the upgrade.** Each counter starts at the global high-water mark of that
+  moment, existing events keep their number, and `pruned_through` starts just below the lowest event
+  left in the whole table, or at the global mark if none is left. This matters because ADR 017 takes a
+  mark below a remembered cursor as proof of a restore.
+- **An older hub** uses `MessageSearch` and the global sequence, which both stay. `Meta` and `Cursor` gain
+  no column, because older hubs insert into them by position. Otherwise they couldn't start, or couldn't
+  save a monitor's cursor.
+- **The return.** Every start raises the hub's `boot_epoch`. The new hub saves the epoch of its own last
+  start in a table of its own, so it can tell that another binary has run since. Event numbers and search
+  indexes each save their own epoch, and a hub writes only those of the features that it maintains.
+  Otherwise a hub with the first feature alone would hide from a later one that it has run. Then:
+  - events without an `agent_seq` take their global number, and `attention_seq` stays as it is;
+  - every agent's counter rises to the global mark, not only that of agents with new events, because
+    the older hub gave its mark to all of them;
+  - every agent's `pruned_through` rises as at the upgrade. A client that slept through both changes is
+    then reset, and doesn't miss mail whose event the older hub wrote and pruned;
+  - the repositories' search indexes are dropped and marked as not ready. An older hub's `forget` doesn't
+    clean them, and SQLite can give a forgotten message's row number to the next one.
+- **One transaction** at the start holds the comparison, these repairs and the saved epochs, so a crash
+  during the start undoes them together. The migration saves the current epoch, because preparing a
+  restore migrates without raising it.
+- **Building an index** runs in small batches, so the hub starts quickly. Until a repository's index is
+  ready, a search that needs it answers `unavailable`, and never falls back to the shared index. The same
+  holds after a merge and after a restore.
+
+## What changes for people and agents
+
+- **Agents:** a search can return few or no results and still have `next`. The tool description has to
+  say that an empty page with `next` isn't the end. Old mail takes more calls to find.
+- **Members and connectors:** the same results as today, except while an index is being built.
+- **Monitors and wake:** no change in the protocol. Numbers still rise within a stream.
+
+## What this cannot do
+
+- **Equal time.** All callers share one process, disk and cache. A patient caller may still learn that the
+  hub is busy. The promise is that the work of a search doesn't depend on what hidden mail says.
+- **The size of the hub.** The message table and the database grow with everybody's mail.
+- **Mail that a caller may see.** A member can search everything in a repository that they may read.
+- **Operators and the owner** see all mail, so nothing is hidden from them.
+- **One session as two agents.** A client remembers what it was told for each session, not for each agent.
+  If a session continues in another worktree as another agent, mail counts as told when its number is at
+  or below the one told to the first agent, while the second agent's mark has already reached that number.
+  A stream ID for each agent would prevent it, for one repeated announcement to everybody at the upgrade
+  and at each change between an older and a newer hub. The second slice has to settle this.
+
+## Other ways considered
+
+- **Hiding the time with a delay.** It makes every search as slow as the slowest, and the load still
+  shows.
+- **Asking the shared index for the word and the repository together.** SQLite still reads the word's
+  full list.
+- **The repository's name in front of each indexed word.** It needs a copy of SQLite's tokenizer and
+  loses the snippets.
+- **The bounded search for members too.** No new indexes, but a member's repository can hold a hundred
+  thousand messages, so old mail would take a hundred calls.
+- **Encrypted cursors.** Clients compare cursors as numbers, so their order has to stay visible, and
+  with it the gaps.
+
+## Tests
+
+1. For an agent, a member and a connector: a word that occurs only in hidden mail reads the same
+   database pages as a word that occurs nowhere. The same for a thread with hidden replies, the filter by
+   participant, and opening a thread.
+2. Results and snippets match those of the shared index after its visibility filter, also for invalid
+   UTF-8 and NUL bytes.
+3. An agent's search doesn't hold the writer lock while it reads mail, and stops at its limit with a
+   `next` that loses and repeats nothing, also when the page is empty.
+4. A merge, a handover to another agent, also in another repository, a change of access and a `forget` are
+   visible in the next search. A word of a forgotten message finds nothing, also when its row number is
+   used again.
+5. Mail to others changes nothing that an agent gets from `/v1/events` or the attention block, and no
+   number in a member's overview.
+6. At the upgrade no client sees a number go back, and no monitor, Codex wake or Kimi wake announces mail
+   that it knew about.
+7. An older hub runs on the new schema (`make compat`), gives out cursors, writes and prunes events, and
+   forgets a message. After the return no wake is lost, pending mail is announced at most once more for
+   each change of hub, and search is right. The same with a hub that has only the second slice.
+
+## Order of work
+
+Each slice is its own pull request with two readers.
+
+1. The overview's number.
+2. Event numbers for each agent.
+3. The agents' search. It needs none of the tables below, and frees the writer lock.
+4. `MessageScope`, looked at together with the slow overview (#778), which asks the same question.
+5. The repositories' indexes, after the measurement below.
+
+## Open questions
+
+- **Size and write cost.** A message between two repositories is indexed three times, counting the
+  shared index. This has to be measured on a copy of real data before the fifth slice, as do the limits
+  of the agents' search and the start of a hub with many indexes.
+- **Whether agents in one repository need hiding from each other.** ADR 011 says that agents of one
+  operating system user trust each other. If that is enough, they could use their repository's index, and
+  the third slice would shrink to leaving the writer lock. This draft hides them, because `history`
+  promises an agent only its own mail. The seats vote on it before the third slice.
+- **Backups.** SQLite may renumber rows in `VACUUM INTO`. The shared index already relies on that not
+  happening, which has to be checked.
