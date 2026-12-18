@@ -756,6 +756,18 @@ describe("the alert for mail to you", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, toneGlobalGapMs + 100)));
   }
 
+  it("keeps a person's name apart from the banner's own words", async () => {
+    const name = "Anna \u202e";
+    open();
+    await arrive({ unread_to_you: 1, newest_to_you: { ...newest, sender_display_name: name } });
+    const banner = await screen.findByRole("status");
+    const isolated = () => [...banner.querySelectorAll("bdi")].map((node) => node.textContent);
+    expect(isolated()).toEqual([name]);
+    hub.overview = { ...hub.overview, unread_to_you: 2, newest_to_you: { ...newest, id: "ms_connector", sender_display_name: name, sender_connector: "Assistant" } };
+    act(() => onFrame({ cursor: 9, kind: "mail_to_you" }));
+    await waitFor(() => expect(isolated()).toEqual([name, "Assistant"]));
+  });
+
   it("names the sender, plays one tone, and opens the thread in its repository", async () => {
     const play = listen();
     const user = userEvent.setup();

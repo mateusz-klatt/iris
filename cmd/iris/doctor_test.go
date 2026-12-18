@@ -211,6 +211,19 @@ func TestLiveStageAsksBeforeSpending(t *testing.T) {
 	}
 }
 
+func TestLiveStageEscapesProbeTextBeforeConsent(t *testing.T) {
+	const odd = "v1\x1b]0;t\x07\nProceed? [y/N]"
+	const shown = `v1\u001b]0;t\u0007\u000aProceed? [y/N]`
+	var out, errOut bytes.Buffer
+	plans := []doctor.LivePlan{{Client: "codex", Binary: odd, Model: odd, Requires: odd}}
+	if code := liveStage(context.Background(), plans, []string{odd}, false, 0, strings.NewReader("n\n"), &out, &errOut, nil); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	if text := errOut.String(); strings.Count(text, shown) != 4 || strings.ContainsAny(text, "\x1b\x07") || strings.Contains(text, "\nProceed? [y/N]\n") {
+		t.Fatalf("stderr: %q", text)
+	}
+}
+
 func TestDoctorOutputOmitsHubURLCredentials(t *testing.T) {
 	var out, errOut bytes.Buffer
 	never := func(context.Context, doctor.LiveOptions, doctor.LivePlan) doctor.LiveResult {

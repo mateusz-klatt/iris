@@ -324,3 +324,28 @@ func TestNamedRetryChecksMovedRecipientsAndChangedDeliveryDestinations(t *testin
 	_, err = namedSend(s, a, r)
 	consoleError(t, err, "not_found")
 }
+
+// The console sends the whole profile to change a language, so a name that a later rule refuses
+// must not lock the account out of that.
+func TestAStoredDisplayNameDoesNotBlockALanguageChange(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := testStore(t)
+	a, err := s.CreateConsoleAccount(ctx, ConsoleAccountInput{Username: "anna", PasswordHash: consoleTestHash, DisplayName: "Anna"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stored = "Anna\u202e"
+	if _, err = s.db.Exec("UPDATE ConsoleAccount SET display_name=? WHERE id=?", stored, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.UpdateConsoleProfile(ctx, a.ID, a.EditRevision, stored, "de", "")
+	if err != nil || changed.UILocale != "de" || changed.DisplayName != stored {
+		t.Fatalf("language change: %+v, %v", changed, err)
+	}
+	if _, err = s.UpdateConsoleProfile(ctx, a.ID, changed.EditRevision, stored+"x", "de", ""); err == nil {
+		t.Fatal("a new name with an override was accepted")
+	}
+	if _, err = s.UpdateConsoleProfile(ctx, a.ID, changed.EditRevision, stored, "xx", ""); err == nil {
+		t.Fatal("an unknown language was accepted")
+	}
+}

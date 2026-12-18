@@ -23,6 +23,7 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/binding"
 	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/guard"
 	"github.com/mateusz-klatt/iris/internal/hook"
@@ -307,22 +308,35 @@ func (r Result) ExitCode() int {
 	return 0
 }
 
+// writef formats a line for a terminal. Paths, versions, probe output and what the hub answered are
+// not doctor's own text, so a string among args is redacted and its control characters escaped: it
+// can then neither start a line of its own nor send the terminal an escape sequence. Only format
+// supplies the line breaks and tabs.
+func writef(b *strings.Builder, format string, args ...any) {
+	for i, arg := range args {
+		if s, ok := arg.(string); ok {
+			args[i] = display.Inline(hubclient.Sanitize(s))
+		}
+	}
+	fmt.Fprintf(b, format, args...)
+}
+
 // Format is the text a person reads.
 func (r Result) Format() string {
 	var b strings.Builder
 	if r.HubURL != "" {
-		fmt.Fprintf(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
+		writef(&b, "hub URL: %s (source: %s)\n", hubclient.RedactURL(r.HubURL), r.HubSource)
 	}
 	state := "unreachable"
 	if r.HubUp {
 		state = "ok"
 	}
-	fmt.Fprintf(&b, "hub: %s", state)
+	writef(&b, "hub: %s", state)
 	if r.DatabaseBytes > 0 {
-		fmt.Fprintf(&b, " (database %.1f MiB)", float64(r.DatabaseBytes)/(1<<20))
+		writef(&b, " (database %.1f MiB)", float64(r.DatabaseBytes)/(1<<20))
 	}
 	if r.HubDetail != "" {
-		fmt.Fprintf(&b, " (%s)", r.HubDetail)
+		writef(&b, " (%s)", r.HubDetail)
 	}
 	b.WriteByte('\n')
 	state = "not valid"
@@ -334,15 +348,15 @@ func (r Result) Format() string {
 	case r.TokenUnavailable:
 		state = "not available"
 	}
-	fmt.Fprintf(&b, "token: %s", state)
+	writef(&b, "token: %s", state)
 	if r.TokenDetail != "" {
-		fmt.Fprintf(&b, " (%s)", r.TokenDetail)
+		writef(&b, " (%s)", r.TokenDetail)
 	}
 	b.WriteByte('\n')
 	if r.TokenScope != "" {
-		fmt.Fprintf(&b, "token scope: %s", r.TokenScope)
+		writef(&b, "token scope: %s", r.TokenScope)
 		if r.Report.Host != "" {
-			fmt.Fprintf(&b, " (local host %q)", r.Report.Host)
+			writef(&b, " (local host %q)", r.Report.Host)
 		}
 		b.WriteByte('\n')
 		switch r.TokenScope {
@@ -356,58 +370,58 @@ func (r Result) Format() string {
 			if r.TokenScope == TokenScopeBound {
 				kind = "denied"
 			}
-			fmt.Fprintf(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
+			writef(&b, "last %s host mismatch: %s\n", kind, time.UnixMilli(r.lastHostMismatchMS).UTC().Format(time.RFC3339))
 		}
 	}
 	if r.hostRepair != "" {
-		fmt.Fprintln(&b, r.hostRepair)
+		writef(&b, "%s\n", r.hostRepair)
 	}
 	for _, c := range r.Report.Clients {
-		fmt.Fprintf(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
+		writef(&b, "%s\t%s\t%s", c.Client, c.Status, c.Version)
 		if c.Detail != "" {
-			fmt.Fprintf(&b, "\t%s", c.Detail)
+			writef(&b, "\t%s", c.Detail)
 		}
 		if c.localProofDamage != "" {
-			fmt.Fprintf(&b, "\t%s", c.localProofDamage)
+			writef(&b, "\t%s", c.localProofDamage)
 		}
 		if c.LastHookAt != "" {
-			fmt.Fprintf(&b, "\tlast hook %s", c.LastHookAt)
+			writef(&b, "\tlast hook %s", c.LastHookAt)
 		}
 		b.WriteByte('\n')
 	}
 	if r.localMarkerDamage != "" {
-		fmt.Fprintf(&b, "local sessions without a client observation\t%s\t%s\n", r.localMarkerDamage, currentEndMarkerDiagnostic)
+		writef(&b, "local sessions without a client observation\t%s\t%s\n", r.localMarkerDamage, currentEndMarkerDiagnostic)
 	}
 	if r.markerScanNote != "" {
-		fmt.Fprintf(&b, "local sessions: %s\n", r.markerScanNote)
+		writef(&b, "local sessions: %s\n", r.markerScanNote)
 	}
 	if r.Case != "" {
-		fmt.Fprintf(&b, "case policy: %s\n", r.Case)
+		writef(&b, "case policy: %s\n", r.Case)
 	}
 	if r.ClaimScope != "" {
-		fmt.Fprintf(&b, "claim auto scope: %s\n", r.ClaimScope)
+		writef(&b, "claim auto scope: %s\n", r.ClaimScope)
 	}
 	if r.Guard != "" {
-		fmt.Fprintf(&b, "pre-commit guard: %s\n", r.Guard)
+		writef(&b, "pre-commit guard: %s\n", r.Guard)
 	}
 	if r.LineEndings != "" {
-		fmt.Fprintf(&b, "line endings: %s\n", r.LineEndings)
+		writef(&b, "line endings: %s\n", r.LineEndings)
 	}
 	for _, line := range r.Scope {
-		fmt.Fprintf(&b, "shell scope: %s\n", line)
+		writef(&b, "shell scope: %s\n", line)
 	}
 	for _, line := range r.Wake {
-		fmt.Fprintf(&b, "%s\n", line)
+		writef(&b, "%s\n", line)
 	}
 	for _, line := range r.KimiWake {
-		fmt.Fprintf(&b, "kimi wake: %s\n", line)
+		writef(&b, "kimi wake: %s\n", line)
 	}
 	if r.Stored {
 		b.WriteString("stored: yes\n")
 	} else if r.StoreError != "" {
-		fmt.Fprintf(&b, "stored: no (%s)\n", r.StoreError)
+		writef(&b, "stored: no (%s)\n", r.StoreError)
 	}
-	return hubclient.Sanitize(b.String())
+	return b.String()
 }
 
 func checkClient(ctx context.Context, opt Options, c integrate.Client) (row ClientReport) {
