@@ -56,6 +56,8 @@ func Find(start string) (Repo, error) {
 			present = err == nil
 		}
 		if present {
+			dir = verbatimRoot(dir)
+			gitPath = filepath.Join(dir, ".git")
 			gitDir := gitPath
 			if statErr != nil || !info.IsDir() {
 				var err error
