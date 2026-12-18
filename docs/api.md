@@ -1544,7 +1544,8 @@ snapshot per Execution. `before` establishes the baseline; `after` compares and
 replaces it, returning the same response shape. The first post without a baseline
 only records it. With `worktree`, an optional `branch` is the one that checkout had when the status
 was taken. The hub records it on every live automatic claim made in that checkout, and an absent or
-empty `branch` makes theirs unknown, which the guard refuses. Multiple live Executions in the same host/worktree suppress
+empty `branch` makes theirs unknown, which the guard refuses. A hook's registration and the groups
+and checkouts of `touch/files` and the explicit claim routes record their `branch` the same way. Multiple live Executions in the same host/worktree suppress
 warnings and clear their baselines. Status strings are observations, never commands. Every
 successful answer on this route and on `POST /v1/shell/scoped` carries the `attention` block
 described under `POST /v1/sessions`. The planned shell hook change will use it to announce new

@@ -625,8 +625,9 @@ holds it, because the uncommitted changes move with a switch. That covers a hook
 edit, an explicit claim and a shell status, also where the shell reconciliation attributes nothing:
 in a checkout that several sessions share, or one that is not the session's own. An empty branch
 makes it unknown. The branch a session started on is never taken for an observation: a plain touch,
-which names no checkout, leaves it unknown, and so does a shell status without a worktree or a
-branch. The fixed placeholder in a reftable repository's `HEAD` file counts as unknown too. A branch
+which names no checkout, leaves it unknown until the next observation of the session's checkout, and
+so does a shell status without a worktree or a branch. A status from another checkout than the
+session's records nothing when its worktree ID could not be read. The fixed placeholder in a reftable repository's `HEAD` file counts as unknown too. A branch
 switch or rename that Iris has yet to observe, such as one made in the user's own terminal or during
 a command whose hook did not reach the hub, can make a guard decision stale in either direction.
 Two branches can still diverge on the same file, and the

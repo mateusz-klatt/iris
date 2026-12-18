@@ -1478,8 +1478,8 @@ unknown HEAD and for an observed merge or cherry-pick, where the staged-content 
 applies. Explicit claims, missing worktree keys and missing or equal branch names still lead to
 refusal outside the same-checkout exemption. The guard uses the last branch observed in the
 claim's checkout. Each hook registration, edit, explicit claim and shell status there records it on
-every live automatic claim made in that checkout, whichever session holds it. An empty branch, and a
-plain touch, which names no checkout, leave it unknown.
+every live automatic claim made in that checkout, whichever session holds it. An empty branch makes
+it unknown. So does a plain touch, which names no checkout, until the next observation there.
 
 This changes only the commit checkpoint. Automatic claims still coordinate mediated edits
 repository-wide under D10. Two branches can still diverge on the same file and conflict at

@@ -39,8 +39,8 @@ The guard skips claims made in the committing checkout. Under the default `repos
 policy, it warns and allows an ordinary commit when every remaining overlap is an automatic
 claim in a different, known worktree on a different, known branch. It reads the committing
 worktree's own HEAD at commit time and compares it with the branch last observed in the checkout
-where the claim was made. Iris observes it at each prompt, edit, explicit claim and shell command of
-a session there. A switch it has not seen yet, such as one in your own terminal or one whose hook did
+where the claim was made. Iris observes it at each prompt, edit and shell command of a session there,
+and when a session claims a file there from another checkout. A switch it has not seen yet, such as one in your own terminal or one whose hook did
 not reach the hub, can make the guard allow or refuse by the previous branch.
 Explicit claims, unknown worktree identities, and equal or missing branch names still lead to
 refusal outside the same-checkout exemption. A detached HEAD has no branch. The guard applies
