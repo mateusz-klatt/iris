@@ -178,3 +178,18 @@ func itoa(n int) string {
 	}
 	return string(b[i:])
 }
+
+// A reftable repository's HEAD file always says refs/heads/.invalid. The commit guard compares
+// branches, so the placeholder must not pass for the name of one.
+func TestFindReportsNoBranchForAReftablePlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/.invalid\n")
+	writeFile(t, filepath.Join(dir, ".git", "config"), "[core]\n")
+	repo, err := Find(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.Branch != "" {
+		t.Fatalf("branch = %q, want unknown", repo.Branch)
+	}
+}

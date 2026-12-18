@@ -127,6 +127,11 @@ func readHEAD(gitDir, common string) (branch, sha string) {
 	const refPrefix = "ref:"
 	if strings.HasPrefix(text, refPrefix) {
 		ref := strings.TrimSpace(text[len(refPrefix):])
+		// A reftable repository keeps HEAD in its table and leaves this fixed placeholder in the
+		// file, whatever branch is checked out.
+		if ref == "refs/heads/.invalid" {
+			return "", ""
+		}
 		branch = strings.TrimPrefix(ref, "refs/heads/")
 		return branch, resolveRef(gitDir, common, ref)
 	}

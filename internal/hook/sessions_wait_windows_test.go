@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -377,6 +378,71 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 		return m, path
 	}
 
+	t.Run("deadline stops each filesystem step", func(t *testing.T) {
+		steps := []string{"open", "file info", "file type", "owner ACL", "read", "EOF read", "set time"}
+		for i, skipped := range steps {
+			t.Run(skipped, func(t *testing.T) {
+				now := time.Unix(1_750_000_000, 0)
+				m, path := newAttentionFile(t, "deadline", now)
+				old := now.Add(-48 * time.Hour)
+				if err := os.Chtimes(path, old, old); err != nil {
+					t.Fatal(err)
+				}
+				deadline := now.Add(time.Millisecond)
+				var calls []string
+				m.mono = func() time.Time {
+					if len(calls) >= i {
+						return deadline
+					}
+					return now
+				}
+				origOpen, origInfo, origType, origOwner, origRead, origSetTime := openAttentionFile, attentionFileInfo, attentionFileType, attentionOwnerOnly, readAttentionFile, setAttentionFileTime
+				t.Cleanup(func() {
+					openAttentionFile, attentionFileInfo, attentionFileType, attentionOwnerOnly, readAttentionFile, setAttentionFileTime = origOpen, origInfo, origType, origOwner, origRead, origSetTime
+				})
+				openAttentionFile = func(name *uint16, access, share uint32, sa *windows.SecurityAttributes, mode, attrs uint32, template windows.Handle) (windows.Handle, error) {
+					calls = append(calls, "open")
+					return origOpen(name, access, share, sa, mode, attrs, template)
+				}
+				attentionFileInfo = func(h windows.Handle, data *windows.ByHandleFileInformation) error {
+					calls = append(calls, "file info")
+					return origInfo(h, data)
+				}
+				attentionFileType = func(h windows.Handle) (uint32, error) {
+					calls = append(calls, "file type")
+					return origType(h)
+				}
+				attentionOwnerOnly = func(h windows.Handle) bool {
+					calls = append(calls, "owner ACL")
+					return origOwner(h)
+				}
+				reads := 0
+				readAttentionFile = func(h windows.Handle, buf []byte, n *uint32, op *windows.Overlapped) error {
+					calls = append(calls, steps[4+reads])
+					reads++
+					return origRead(h, buf, n, op)
+				}
+				setAttentionFileTime = func(h windows.Handle, created, accessed, modified *windows.Filetime) error {
+					calls = append(calls, "set time")
+					return origSetTime(h, created, accessed, modified)
+				}
+				if m.refreshAttention(path, (toldState{Rev: 3}).line()+"\n", deadline) {
+					t.Fatal("attention refresh succeeded at the deadline")
+				}
+				if !slices.Equal(calls, steps[:i]) {
+					t.Fatalf("filesystem calls = %v, want %v", calls, steps[:i])
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !info.ModTime().Equal(old) {
+					t.Fatalf("modification time = %v, want %v", info.ModTime(), old)
+				}
+			})
+		}
+	})
+
 	t.Run("keeps unchanged owner-only file through one handle and throttles time refresh", func(t *testing.T) {
 		now := time.Unix(1_750_000_000, 0)
 		m, path := newAttentionFile(t, "keep", now)
@@ -631,7 +697,7 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 				if afterID := readWindowsFileID(t, path); afterID == beforeID {
 					t.Fatalf("%s attention file was not replaced: id=%+v", tc.name, afterID)
 				}
-				if !m.refreshAttention(path, (toldState{Rev: 3}).line()+"\n") {
+				if !m.refreshAttention(path, (toldState{Rev: 3}).line()+"\n", time.Time{}) {
 					t.Fatalf("replaced %s file did not pass refreshAttention", tc.name)
 				}
 			})
@@ -675,13 +741,13 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 		m, path := newAttentionFile(t, "faults", now)
 		want := (toldState{Rev: 3}).line() + "\n"
 
-		if m.refreshAttention("bad\x00path", want) {
+		if m.refreshAttention("bad\x00path", want, time.Time{}) {
 			t.Fatal("NUL path was accepted")
 		}
-		if m.refreshAttention(filepath.Join(m.dir, "missing.attention"), want) {
+		if m.refreshAttention(filepath.Join(m.dir, "missing.attention"), want, time.Time{}) {
 			t.Fatal("missing file was accepted")
 		}
-		if m.refreshAttention(m.dir, want) {
+		if m.refreshAttention(m.dir, want, time.Time{}) {
 			t.Fatal("directory was accepted")
 		}
 
@@ -787,7 +853,7 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 					t.Fatal(err)
 				}
 				tc.fault(t)
-				if m.refreshAttention(path, want) {
+				if m.refreshAttention(path, want, time.Time{}) {
 					t.Fatalf("%s was accepted", tc.name)
 				}
 			})
