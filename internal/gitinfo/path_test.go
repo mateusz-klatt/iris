@@ -492,3 +492,157 @@ func TestResolvePathAndSameDir(t *testing.T) {
 		}
 	}
 }
+
+func TestFindKeepsVerbatimNestedCheckoutWithTrailingSpace(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("verbatim trailing-space checkout discovery runs on Windows")
+	}
+	initRepo := func(dir, remote string) {
+		t.Helper()
+		dotGit := filepath.Join(dir, ".git")
+		if err := os.MkdirAll(dotGit, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dotGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := "[remote \"origin\"]\n\turl = " + remote + "\n"
+		if err := os.WriteFile(filepath.Join(dotGit, "config"), []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outer := t.TempDir()
+	childPlain := filepath.Join(outer, "child")
+	childSpace := `\\?\` + filepath.Join(outer, "child ")
+	childSpaceSub := childSpace + `\sub`
+	childDot := `\\?\` + filepath.Join(outer, "child.")
+	childDotSub := childDot + `\sub`
+	onlySpace := `\\?\` + filepath.Join(outer, "onlyspace ")
+	t.Cleanup(func() {
+		_ = os.RemoveAll(childSpace)
+		_ = os.RemoveAll(childDot)
+		_ = os.RemoveAll(onlySpace)
+	})
+
+	initRepo(outer, "https://example.com/outer.git")
+	initRepo(childPlain, "https://example.com/child.git")
+	initRepo(childSpace, "https://example.com/child-space.git")
+	initRepo(childDot, "https://example.com/child-dot.git")
+	initRepo(onlySpace, "https://example.com/only-space.git")
+	if err := os.MkdirAll(childSpaceSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(childDotSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	outerRepo, err := Find(outer)
+	if err != nil || outerRepo.RemoteURL != "https://example.com/outer.git" {
+		t.Fatalf("Find(outer) = %+v, %v", outerRepo, err)
+	}
+	plainRepo, err := Find(childPlain)
+	if err != nil || plainRepo.RemoteURL != "https://example.com/child.git" {
+		t.Fatalf("Find(child) = %+v, %v", plainRepo, err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		start      string
+		wantWT     string
+		wantRemote string
+	}{
+		{"verbatim trailing space root", childSpace, childSpace, "https://example.com/child-space.git"},
+		{"verbatim trailing space subdir", childSpaceSub, childSpace, "https://example.com/child-space.git"},
+		{"plain intermediate trailing space subdir", filepath.Join(outer, "child ", "sub"), childSpace, "https://example.com/child-space.git"},
+		{"plain trailing space with trailing slash", filepath.Join(outer, "child ") + `\`, childSpace, "https://example.com/child-space.git"},
+		{"verbatim trailing dot root", childDot, childDot, "https://example.com/child-dot.git"},
+		{"verbatim trailing dot subdir", childDotSub, childDot, "https://example.com/child-dot.git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Find(tc.start)
+			if err != nil {
+				t.Fatalf("Find(%q) error = %v", tc.start, err)
+			}
+			if got.RemoteURL != tc.wantRemote || got.Worktree != tc.wantWT {
+				t.Fatalf("Find(%q) = Worktree:%q Remote:%q; want Worktree:%q Remote:%q", tc.start, got.Worktree, got.RemoteURL, tc.wantWT, tc.wantRemote)
+			}
+			if got.WorktreeID == "" || got.WorktreeID == plainRepo.WorktreeID || got.WorktreeID == outerRepo.WorktreeID {
+				t.Fatalf("Find(%q) WorktreeID = %q, must be distinct from child (%q) and outer (%q)", tc.start, got.WorktreeID, plainRepo.WorktreeID, outerRepo.WorktreeID)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name       string
+		input      string
+		wantWT     string
+		wantRemote string
+		wantRel    string
+	}{
+		{"relative trailing space file", "child /x.txt", childSpace, "https://example.com/child-space.git", "x.txt"},
+		{"relative trailing space subdir file", `child \sub\x.txt`, childSpace, "https://example.com/child-space.git", "sub/x.txt"},
+		{"verbatim trailing space file", childSpace + `\x.txt`, childSpace, "https://example.com/child-space.git", "x.txt"},
+		{"verbatim trailing dot file", childDot + `\x.txt`, childDot, "https://example.com/child-dot.git", "x.txt"},
+		{"nested trailing space without plain sibling", "onlyspace /x.txt", onlySpace, "https://example.com/only-space.git", "x.txt"},
+		{"plain child file", `child\x.txt`, childPlain, "https://example.com/child.git", "x.txt"},
+		{"outer file", "x.txt", outer, "https://example.com/outer.git", "x.txt"},
+	} {
+		t.Run("place/"+tc.name, func(t *testing.T) {
+			rp, err := ResolvePath(outer, outer, tc.input)
+			if err != nil {
+				t.Fatalf("ResolvePath(%q) error = %v", tc.input, err)
+			}
+			place := Place(rp.Dir(), outerRepo, Find, nil)
+			if place.RemoteURL != tc.wantRemote || place.Worktree != tc.wantWT {
+				t.Fatalf("Place(%q) = Worktree:%q Remote:%q; want Worktree:%q Remote:%q", tc.input, place.Worktree, place.RemoteURL, tc.wantWT, tc.wantRemote)
+			}
+			rel, err := rp.RelativeTo(place.Worktree)
+			if err != nil || rel != tc.wantRel {
+				t.Fatalf("RelativeTo(%q) = %q, %v; want %q", place.Worktree, rel, err, tc.wantRel)
+			}
+		})
+	}
+}
+
+func TestFindStartDirVerbatimRulesCrossPlatform(t *testing.T) {
+	for _, tc := range []struct {
+		start   string
+		want    string
+		wantErr error
+	}{
+		{`\\?\C:\outer\child `, `\\?\C:\outer\child `, nil},
+		{`\\?\C:\outer\child.`, `\\?\C:\outer\child.`, nil},
+		{`\\?\UNC\server\share\outer\child `, `\\?\UNC\server\share\outer\child `, nil},
+		{`\\?\Volume{1}\repo`, "", ErrNotRepo},
+		{"\\\\?\\C:\\outer\\bad\x00dir", "", ErrNotRepo},
+		{"", "", ErrNotRepo},
+	} {
+		got, err := findStartDirForOS(tc.start, true)
+		if !errors.Is(err, tc.wantErr) || got != tc.want {
+			t.Errorf("findStartDirForOS(%q, true) = %q, %v; want %q, %v", tc.start, got, err, tc.want, tc.wantErr)
+		}
+	}
+	// Non-\\?\ paths pass through filepath.Abs in both Windows and non-Windows modes.
+	tmp := t.TempDir()
+	for _, isWin := range []bool{false, true} {
+		if got, err := findStartDirForOS(tmp, isWin); err != nil || got == "" {
+			t.Errorf("findStartDirForOS(%q, %v) = %q, %v", tmp, isWin, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{`\\?\C:\a\child `, `\\?\C:\a\child `},
+		{`\\.\C:\a\child \sub`, `\\?\C:\a\child \sub`},
+		{`\\.\C:\a\child`, `\\.\C:\a\child`},
+		{`\\server\share\a\child \sub`, `\\?\UNC\server\share\a\child \sub`},
+		{`\\server\share\a\child`, `\\server\share\a\child`},
+		{`C:\a\child \sub`, `\\?\C:\a\child \sub`},
+		{`C:\a\child`, `C:\a\child`},
+	} {
+		if got := verbatimIfNeeded(tc.in); got != tc.want {
+			t.Errorf("verbatimIfNeeded(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

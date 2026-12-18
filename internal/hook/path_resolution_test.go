@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
@@ -82,9 +81,7 @@ func TestHookUnusablePathIsObservedNotSilent(t *testing.T) {
 				after:      never,
 				logAfter:   never,
 			}.Run()
-			if out.Exit != 0 || strings.Contains(string(out.Stdout), `"deny"`) || !strings.Contains(string(out.Stdout), "Iris could not claim 1 path:") {
-				t.Fatalf("unexpected unusable hook output: exit=%d stdout=%s", out.Exit, out.Stdout)
-			}
+			assertAllow(t, ClientClaude, out)
 			if hubCalls != 0 {
 				t.Fatalf("unusable edit contacted hub %d times", hubCalls)
 			}
@@ -211,19 +208,17 @@ func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
 		after:    never,
 		logAfter: never,
 	}.Run()
-	if out.Exit != 0 || strings.Contains(string(out.Stdout), `"deny"`) || !strings.Contains(string(out.Stdout), "Iris could not claim 1 path:") {
-		t.Fatalf("older hub mixed output: exit=%d stdout=%s", out.Exit, out.Stdout)
-	}
+	assertAllow(t, ClientCodex, out)
 	if len(plain) != 0 || len(files) != 0 {
 		t.Fatalf("unexpected hub touch: plain=%+v files=%+v", plain, files)
 	}
 	obs, err := ReadRecentObservations(token, 10)
-	if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
-		t.Fatalf("observations = %+v, err = %v", obs, err)
+	if err != nil || len(obs) != 2 || obs[0].Error != UnusableEditPath || obs[1].Error != EscapedEditPath {
+		t.Fatalf("observations = %+v, err = %v; want [%s, %s]", obs, err, UnusableEditPath, EscapedEditPath)
 	}
 	fails, err := ReadRecentFailures(token, 10)
-	if err != nil || len(fails) != 1 || fails[0].Error != string(failNoPaths) {
-		t.Fatalf("failures = %+v, err = %v", fails, err)
+	if err != nil || len(fails) != 1 || fails[0].Stage != "paths" || fails[0].Error != string(failNoPaths) {
+		t.Fatalf("failures = %+v, err = %v; want paths/%s", fails, err, failNoPaths)
 	}
 }
 
@@ -280,9 +275,7 @@ func TestHookPOSIXBackslashAndDriveLikePathsFailOpenVisiblyAgainstRealHub(t *tes
 				after:      never,
 				logAfter:   never,
 			}.Run()
-			if out.Exit != 0 || strings.Contains(string(out.Stdout), `"deny"`) || !strings.Contains(string(out.Stdout), "Iris could not claim 1 path:") {
-				t.Fatalf("unexpected POSIX odd output: exit=%d stdout=%s", out.Exit, out.Stdout)
-			}
+			assertAllow(t, ClientClaude, out)
 			obs, err := ReadRecentObservations(token, 10)
 			if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
 				t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
@@ -353,9 +346,7 @@ func TestHookPOSIXMultiFileEditClaimsSiblingsAndObservesOddNameAgainstRealHub(t 
 			}
 
 			firstOut := runPatch("posix-editor", "call-1")
-			if firstOut.Exit != 0 || strings.Contains(string(firstOut.Stdout), `"deny"`) || !strings.Contains(string(firstOut.Stdout), "Iris could not claim 1 path:") {
-				t.Fatalf("multi-file allow missing notice: exit=%d stdout=%s", firstOut.Exit, firstOut.Stdout)
-			}
+			assertAllow(t, ClientCodex, firstOut)
 			var bound hubclient.SessionResponse
 			if err := client.Do(t.Context(), "POST", "/v1/bind", map[string]any{
 				"client": "codex", "host": "testhost", "session_id": "posix-editor",
@@ -506,9 +497,9 @@ func TestPlainAndGroupedTouchProduceSameKey(t *testing.T) {
 	}
 }
 
-func TestHookRefusedPathsAreReportedInHookResponseAndLogs(t *testing.T) {
+func TestHookRefusedPathsAreObservedOnBothRoutes(t *testing.T) {
 	// Plain touch route (older hub without file_claims) with D:outside.txt alongside ok.go:
-	// ok.go is touched, D:outside.txt is NOT dropped silently (observed + notice in stdout).
+	// ok.go is touched, D:outside.txt is observed without telling the model on allow.
 	getenv := failureEnv(t)
 	token := getenv("IRIS_TOKEN_FILE")
 	repo := gitinfo.Repo{Worktree: `C:\repo`, GitDir: `C:\repo\.git`, CommonDir: `C:\repo\.git`}
@@ -541,16 +532,14 @@ func TestHookRefusedPathsAreReportedInHookResponseAndLogs(t *testing.T) {
 	if len(plain) != 1 || !slices.Equal(plain[0].Paths, []string{"sub/ok.go"}) {
 		t.Fatalf("plain touch = %+v, want [sub/ok.go]", plain)
 	}
-	if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Iris could not claim 1 path:") || !strings.Contains(string(out.Stdout), "D:outside.txt") {
-		t.Fatalf("hook stdout missing notice for D:outside.txt: %s", out.Stdout)
-	}
+	assertAllow(t, ClientCodex, out)
 	obs, err := ReadRecentObservations(token, 10)
 	if err != nil || len(obs) != 1 || obs[0].Error != EscapedEditPath {
 		t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, EscapedEditPath)
 	}
 
 	// Grouped touch route with an escaped path alongside a usable sibling:
-	// fileGroups' RelativeTo error is recorded as escape, not dropped silently.
+	// fileGroups' RelativeTo error is recorded as escape, without telling the model on allow.
 	getenv2 := failureEnv(t)
 	token2 := getenv2("IRIS_TOKEN_FILE")
 	var files2 []hubclient.TouchFilesRequest
@@ -581,9 +570,7 @@ func TestHookRefusedPathsAreReportedInHookResponseAndLogs(t *testing.T) {
 	if len(files2) != 1 || !slices.Equal(files2[0].Groups[0].Paths, []string{"ok.go"}) {
 		t.Fatalf("grouped touch = %+v, want [ok.go]", files2)
 	}
-	if out2.Exit != 0 || !strings.Contains(string(out2.Stdout), "Iris could not claim 1 path:") || !strings.Contains(string(out2.Stdout), "(escape)") {
-		t.Fatalf("grouped stdout missing escape notice: %s", out2.Stdout)
-	}
+	assertAllow(t, ClientCodex, out2)
 	obs2, err := ReadRecentObservations(token2, 10)
 	if err != nil || len(obs2) != 1 || obs2[0].Error != EscapedEditPath {
 		t.Fatalf("grouped observations = %+v, err = %v; want [%s]", obs2, err, EscapedEditPath)
@@ -609,55 +596,231 @@ func (h allowFileHub) TouchFiles(_ context.Context, req hubclient.TouchFilesRequ
 }
 func (allowFileHub) EndExecution(context.Context, string, int) error { return nil }
 
-func TestHookNoticeClientsAndBounds(t *testing.T) {
-	// Bounds and untrusted data escaping: >3 paths are capped to 3 + count,
-	// control characters are escaped, long names are truncated, and JSON stays valid.
-	longName := strings.Repeat("x", 200)
-	skipped := []skippedPath{
-		{raw: "bad\n\"quote\"", reason: skipReasonUnusable},
-		{raw: longName, reason: skipReasonEscape},
-		{raw: `a\b.go`, reason: skipReasonUnusable},
-		{raw: "fourth.go", reason: skipReasonEscape},
-		{raw: "fifth.go", reason: skipReasonUnusable},
-	}
-	notice := unclaimedPathsNotice(skipped)
-	if strings.Contains(notice, "\n") {
-		t.Fatalf("notice contained raw newline: %q", notice)
-	}
-	if !strings.HasPrefix(notice, "Iris could not claim 5 paths: ") || !strings.Contains(notice, `\u000a`) || !strings.Contains(notice, "…") || !strings.HasSuffix(notice, ", and 2 more.") || strings.Contains(notice, "fourth.go") {
-		t.Fatalf("unexpected bounded notice: %q", notice)
-	}
-	if got := unclaimedPathsNotice(nil); got != "" {
-		t.Fatalf("empty skipped produced notice %q", got)
-	}
-
-	// Verify advisory output per client: clients with a PreToolUse allow context field
-	// carry the notice in their existing field; Antigravity and Kimi stay valid plain allow.
-	for _, tc := range []struct {
-		client    Client
-		wantField string
-	}{
-		{ClientClaude, "additionalContext"},
-		{ClientCodex, "additionalContext"},
-		{ClientCopilot, "additionalContext"},
-		{ClientCursor, "agent_message"},
-		{ClientGrok, "additionalContext"},
-		{ClientAntigravity, ""},
-		{ClientKimi, ""},
-	} {
-		t.Run(string(tc.client), func(t *testing.T) {
-			out := allowWithNotice(Event{Client: tc.client, Kind: KindPreTool}, skipped[:1])
-			if tc.wantField == "" {
-				assertAllow(t, tc.client, out)
-				return
-			}
-			var decoded map[string]any
-			if err := json.Unmarshal(out.Stdout, &decoded); err != nil {
-				t.Fatalf("%s invalid JSON %q: %v", tc.client, out.Stdout, err)
-			}
-			if out.Exit != 0 || !strings.Contains(string(out.Stdout), tc.wantField) || !strings.Contains(string(out.Stdout), "Iris could not claim 1 path:") {
-				t.Fatalf("%s output = %s, want %s with notice", tc.client, out.Stdout, tc.wantField)
-			}
+func TestHookRecordsRefusalOnBothPlainOnlyAndZeroGroupRoutes(t *testing.T) {
+	// Route 1: Plain-only hub (no file_claims) with an edit only in another checkout
+	// must record ownSkipped (edit path outside worktree), not empty groupSkipped.
+	t.Run("plain-only hub other checkout", func(t *testing.T) {
+		root := gitRepo(t)
+		other := gitRepo(t)
+		getenv := failureEnv(t)
+		token := getenv("IRIS_TOKEN_FILE")
+		var files []hubclient.TouchFilesRequest
+		var plain []hubclient.TouchRequest
+		older := fileHub{capabilities: []string{"shell_scope"}, files: &files, plain: &plain}
+		body, err := json.Marshal(map[string]any{
+			"session_id":  "s-plain-other",
+			"cwd":         root,
+			"tool_name":   "Write",
+			"tool_use_id": "call-plain-other",
+			"tool_input":  map[string]string{"file_path": filepath.Join(other, "src", "main.go")},
 		})
-	}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      bytes.NewReader(body),
+			Getenv:     getenv,
+			Hub:        older,
+			Host:       func() string { return "testhost" },
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:      never,
+			logAfter:   never,
+		}.Run()
+		assertAllow(t, ClientClaude, out)
+		if len(plain) != 0 || len(files) != 0 {
+			t.Fatalf("unexpected touches: plain=%+v files=%+v", plain, files)
+		}
+		obs, err := ReadRecentObservations(token, 10)
+		if err != nil || len(obs) != 1 || obs[0].Error != EscapedEditPath {
+			t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, EscapedEditPath)
+		}
+		if fails, err := ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
+			t.Fatalf("unexpected failures: %+v %v", fails, err)
+		}
+	})
+
+	// Route 2: Grouped hub when claimPaths accepts a path relative to the superproject
+	// but fileGroups rejects every path after placement, leaving zero groups:
+	// must send zero TouchFiles calls and still record the observation (and failNoPaths if unusable).
+	t.Run("grouped hub zero groups after placement (escape)", func(t *testing.T) {
+		super := gitRepo(t)
+		other := gitRepo(t)
+		otherRepo, err := gitinfo.Find(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subDir := filepath.Join(super, "sub")
+		if err := os.MkdirAll(filepath.Join(subDir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(subDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		getenv := failureEnv(t)
+		token := getenv("IRIS_TOKEN_FILE")
+		var files []hubclient.TouchFilesRequest
+		modern := allowFileHub{files: &files}
+		body, err := json.Marshal(map[string]any{
+			"session_id":  "s-zero-groups-escape",
+			"cwd":         super,
+			"tool_name":   "Write",
+			"tool_use_id": "call-zero-groups-escape",
+			"tool_input":  map[string]string{"file_path": "sub/x.go"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      bytes.NewReader(body),
+			Getenv:     getenv,
+			Hub:        modern,
+			Find: func(dir string) (gitinfo.Repo, error) {
+				if filepath.Clean(dir) == filepath.Clean(subDir) {
+					return otherRepo, nil
+				}
+				return gitinfo.Find(dir)
+			},
+			Host:     func() string { return "testhost" },
+			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:    never,
+			logAfter: never,
+		}.Run()
+		assertAllow(t, ClientClaude, out)
+		if len(files) != 0 {
+			t.Fatalf("unexpected TouchFiles with zero groups: %+v", files)
+		}
+		obs, err := ReadRecentObservations(token, 10)
+		if err != nil || len(obs) != 1 || obs[0].Error != EscapedEditPath {
+			t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, EscapedEditPath)
+		}
+		if fails, err := ReadRecentFailures(token, 10); err != nil || len(fails) != 0 {
+			t.Fatalf("unexpected failures: %+v %v", fails, err)
+		}
+	})
+
+	t.Run("grouped hub zero groups after placement (unusable)", func(t *testing.T) {
+		super := gitRepo(t)
+		subDir := filepath.Join(super, "sub")
+		if err := os.MkdirAll(filepath.Join(subDir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(subDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		filePath := "sub/c:/x"
+		var findFn func(string) (gitinfo.Repo, error)
+		if runtime.GOOS == "windows" {
+			// On Windows sub/c:/x is already unusable in claimPaths; trigger the same
+			// post-placement zero-groups unusable exit via a volume-GUID submodule root.
+			filePath = "sub/x.go"
+			findFn = func(dir string) (gitinfo.Repo, error) {
+				if filepath.Clean(dir) == filepath.Clean(subDir) {
+					return gitinfo.Repo{Worktree: `\\?\Volume{1}\sub`, GitDir: `\\?\Volume{1}\sub\.git`, CommonDir: `\\?\Volume{1}\sub\.git`}, nil
+				}
+				return gitinfo.Find(dir)
+			}
+		}
+		getenv := failureEnv(t)
+		token := getenv("IRIS_TOKEN_FILE")
+		var files []hubclient.TouchFilesRequest
+		modern := allowFileHub{files: &files}
+		body, err := json.Marshal(map[string]any{
+			"session_id":  "s-zero-groups-unusable",
+			"cwd":         super,
+			"tool_name":   "Write",
+			"tool_use_id": "call-zero-groups-unusable",
+			"tool_input":  map[string]string{"file_path": filePath},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      bytes.NewReader(body),
+			Getenv:     getenv,
+			Hub:        modern,
+			Find:       findFn,
+			Host:       func() string { return "testhost" },
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:      never,
+			logAfter:   never,
+		}.Run()
+		assertAllow(t, ClientClaude, out)
+		if len(files) != 0 {
+			t.Fatalf("unexpected TouchFiles with zero groups: %+v", files)
+		}
+		obs, err := ReadRecentObservations(token, 10)
+		if err != nil || len(obs) != 1 || obs[0].Error != UnusableEditPath {
+			t.Fatalf("observations = %+v, err = %v; want [%s]", obs, err, UnusableEditPath)
+		}
+		fails, err := ReadRecentFailures(token, 10)
+		if err != nil || len(fails) != 1 || fails[0].Stage != "paths" || fails[0].Error != string(failNoPaths) {
+			t.Fatalf("failures = %+v, err = %v; want paths/%s", fails, err, failNoPaths)
+		}
+	})
+
+	t.Run("windows nested trailing-space checkout via hook", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("nested trailing-space checkout hook test runs on Windows")
+		}
+		initRepo := func(dir, remote string) {
+			t.Helper()
+			dotGit := filepath.Join(dir, ".git")
+			if err := os.MkdirAll(dotGit, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dotGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := "[remote \"origin\"]\n\turl = " + remote + "\n"
+			if err := os.WriteFile(filepath.Join(dotGit, "config"), []byte(cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		outer := t.TempDir()
+		childPlain := filepath.Join(outer, "child")
+		childSpace := `\\?\` + filepath.Join(outer, "child ")
+		t.Cleanup(func() { _ = os.RemoveAll(childSpace) })
+		initRepo(outer, "https://example.com/outer.git")
+		initRepo(childPlain, "https://example.com/child.git")
+		initRepo(childSpace, "https://example.com/child-space.git")
+
+		getenv := failureEnv(t)
+		var files []hubclient.TouchFilesRequest
+		modern := allowFileHub{files: &files}
+		body, err := json.Marshal(map[string]any{
+			"session_id":  "s-nested-space",
+			"cwd":         outer,
+			"tool_name":   "Write",
+			"tool_use_id": "call-nested-space",
+			"tool_input":  map[string]string{"file_path": "child /x.txt"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := Runner{
+			ClientName: "claude",
+			EventName:  "PreToolUse",
+			Stdin:      bytes.NewReader(body),
+			Getenv:     getenv,
+			Hub:        modern,
+			Host:       func() string { return "testhost" },
+			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+			after:      never,
+			logAfter:   never,
+		}.Run()
+		assertAllow(t, ClientClaude, out)
+		if len(files) != 1 || len(files[0].Groups) != 1 {
+			t.Fatalf("TouchFiles = %+v, want 1 group", files)
+		}
+		g := files[0].Groups[0]
+		if g.Worktree != childSpace || g.RemoteURL != "https://example.com/child-space.git" || !slices.Equal(g.Paths, []string{"x.txt"}) {
+			t.Fatalf("group = %+v; want Worktree=%q Remote=child-space.git Paths=[x.txt]", g, childSpace)
+		}
+	})
 }

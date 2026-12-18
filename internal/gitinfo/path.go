@@ -4,6 +4,8 @@ package gitinfo
 
 import (
 	"errors"
+	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -444,7 +446,7 @@ func splitVerbatim(tail string) ([]string, error) {
 	raw := strings.Split(tail, `\`)
 	parts := make([]string, 0, len(raw))
 	for _, seg := range raw {
-		if seg == "" || seg == "." || seg == ".." {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
 			return nil, ErrUnusable
 		}
 		parts = append(parts, seg)
@@ -489,7 +491,10 @@ func stripWindowsADS(parts []string, allDirs bool) ([]string, error) {
 // component ends in a dot or space, it uses the verbatim \\?\ prefix so Win32
 // does not strip it and inspect a different directory on disk.
 func formatWindowsDir(wp winPath, parts []string) string {
-	useVerbatim := hasTrailingDotOrSpace(parts)
+	return formatWindowsDirMode(wp, parts, hasTrailingDotOrSpace(parts))
+}
+
+func formatWindowsDirMode(wp winPath, parts []string, useVerbatim bool) string {
 	var prefix string
 	if wp.drive != "" {
 		if useVerbatim {
@@ -508,6 +513,61 @@ func formatWindowsDir(wp winPath, parts []string) string {
 		}
 	}
 	return prefix + strings.Join(parts, `\`)
+}
+
+// findStartDir resolves start into an absolute directory for Find without letting
+// Windows's filepath.Abs (GetFullPathName) normalize a verbatim \\?\ path or drop
+// a trailing dot or space that Win32 preserved in an intermediate component.
+func findStartDir(start string) (string, error) {
+	return findStartDirForOS(start, runtime.GOOS == "windows")
+}
+
+func findStartDirForOS(start string, isWindows bool) (string, error) {
+	if start == "" {
+		return "", ErrNotRepo
+	}
+	if isWindows && strings.HasPrefix(start, `\\?\`) {
+		wp, err := parseWindowsPath(start)
+		if err != nil {
+			return "", ErrNotRepo
+		}
+		return formatWindowsDirMode(wp, wp.parts, true), nil
+	}
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", ErrNotRepo
+	}
+	if isWindows {
+		dir = verbatimIfNeeded(dir)
+	}
+	return dir, nil
+}
+
+// verbatimIfNeeded prefixes a Windows absolute path with \\?\ when any component
+// ends in a dot or space, so later filepath.Dir steps, directoryID, and RelativeTo
+// do not let Win32 strip it once that component becomes the last one.
+func verbatimIfNeeded(dir string) string {
+	if strings.HasPrefix(dir, `\\?\`) {
+		return dir
+	}
+	if strings.HasPrefix(dir, `\\.\`) {
+		if hasTrailingDotOrSpace(strings.Split(dir[4:], `\`)) {
+			return `\\?\` + dir[4:]
+		}
+		return dir
+	}
+	if strings.HasPrefix(dir, `\\`) {
+		if hasTrailingDotOrSpace(strings.Split(dir[2:], `\`)) {
+			return `\\?\UNC\` + dir[2:]
+		}
+		return dir
+	}
+	if len(dir) >= 3 && isDriveLetter(dir[0]) && dir[1] == ':' && dir[2] == '\\' {
+		if hasTrailingDotOrSpace(strings.Split(dir[3:], `\`)) {
+			return `\\?\` + dir
+		}
+	}
+	return dir
 }
 
 func hasTrailingDotOrSpace(parts []string) bool {

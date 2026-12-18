@@ -196,7 +196,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    skipped (unusable_path): <count> path(s)` for unusable status names, or `unknown` when omitted
    or unrecognized) are not
    failures, but doctor reports them too, from `hook-observed.log` (gap review
-   C4), using the same relocated-plus-default merge. Neither is a session-file operation a hook
+   C4), using the same relocated-plus-default merge. For refused edit paths, the hook's allow output
+   does not tell the model; only `hook-observed.log` and `iris doctor` report them (a
+   client-compatible model notice is tracked in #752). Neither is a session-file operation a hook
    skipped, such as a told state its lock budget kept it from writing: the hook's allow or deny is
    unaffected, and doctor counts them beside the row's status (ADR 017).
 7. A client that provides no tool call id gets one derived from a hash of the raw payload, spelled

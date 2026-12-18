@@ -35,9 +35,9 @@ type Repo struct {
 // file is followed. RootCommit is set only when a short loose-object walk
 // reaches a parentless commit.
 func Find(start string) (Repo, error) {
-	dir, err := filepath.Abs(start)
-	if start == "" || err != nil {
-		return Repo{}, ErrNotRepo
+	dir, err := findStartDir(start)
+	if err != nil {
+		return Repo{}, err
 	}
 	for {
 		gitPath := filepath.Join(dir, ".git")
