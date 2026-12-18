@@ -1275,16 +1275,17 @@ or none. Under `repository`, paths the caller already holds are reused. Under th
 opt-in, automatic reuse also requires the same worktree key. An `explicit` claim is never
 downgraded. An `auto` claim lasts 10 minutes from the last touch. A retry does not extend it.
 
-An `auto` claim means "this session has uncommitted changes here". When a shell command takes a
-path out of the session's git status, by commit, stash or restore, the reconcile releases the
-session's own `auto` claim on that path in the same transaction, and wakes whoever waited for it.
-Under the default `repository` policy this release stays path-wide across that session's matching
-claims, exactly as before. Under ADR 037's `worktree` opt-in it releases only the claim with the
-status checkout's worktree key; the session's automatic claim on the same path in another worktree
-stays. An `explicit` claim, and every other session's claim, stays. Committed but unmerged work is
-git's business, not a claim's. This happens only at the session's next shell reconcile: a commit
-made outside the session, or an edit-tool claim on a path no shell command ever saw dirty,
-keeps its claim until it expires.
+An `auto` claim means "this session has uncommitted changes here". When a shell command takes a path
+out of the session's git status, by commit, stash or restore, the reconcile releases the session's
+own `auto` claim on that path in the same transaction, and wakes whoever waited for it. Where the
+repository folds case, the claim covers every spelling of the name, so it stays while another
+spelling is still in the status. Under the default `repository` policy this release stays path-wide
+across that session's matching claims, exactly as before. Under ADR 037's `worktree` opt-in it
+releases only the claim with the status checkout's worktree key; the session's automatic claim on
+the same path in another worktree stays. An `explicit` claim, and every other session's claim,
+stays. Committed but unmerged work is git's business, not a claim's. This happens only at the
+session's next shell reconcile: a commit made outside the session, or an edit-tool claim on a path
+no shell command ever saw dirty, keeps its claim until it expires.
 
 An exact SessionEnd atomically revokes the ended Execution's claims and incoming parent-release
 credentials and wakes eligible waiters.

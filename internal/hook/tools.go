@@ -237,11 +237,17 @@ func looksLikePatch(s string) bool {
 
 // parsePatch reads Codex and Copilot apply_patch text.
 // Both ends of a move are returned. RenameFrom and RenameTo are set for one move.
+// Codex accepts an indented file header, so one is read here too. After an update's header an
+// indented line is context from the file being edited, and only an unindented one is a header.
 func parsePatch(s string) (paths []string, from, to string) {
 	var last string
 	moves := 0
+	updating := false
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimRight(line, "\r")
+		if !updating {
+			line = strings.TrimSpace(line)
+		}
 		op, rest, ok := cutPatchOp(line)
 		if !ok {
 			continue
@@ -258,6 +264,7 @@ func parsePatch(s string) (paths []string, from, to string) {
 		default:
 			paths = append(paths, rest)
 			last = rest
+			updating = op == "update"
 		}
 	}
 	return dedupe(paths), from, to

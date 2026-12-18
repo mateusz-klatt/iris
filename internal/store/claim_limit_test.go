@@ -85,3 +85,21 @@ func TestTransactionNeverStartsOnACancelledContext(t *testing.T) {
 		t.Fatal(err, ran)
 	}
 }
+
+// A held path that Iris ignores takes no automatic claim, so it makes no room for another one.
+func TestAHeldIgnoredPathDoesNotRaiseTheClaimLimit(t *testing.T) {
+	s, _, _ := testStore(t)
+	r, out := session(t, s, 1)
+	const ignored = "node_modules/a.js"
+	call(t, s, "claim", claimRequest(r, "ignored", ignored, "exact"))
+	paths := make([]string, 499)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("file-%03d", i)
+	}
+	call(t, s, "touch", touchRequest(r, "fill", paths...))
+	expectTooLargeLimit(t, s, "touch", touchRequest(r, "over", ignored, "extra"), "claim_limit")
+	rows := call(t, s, "claims", Request{RepositoryID: out["repository_id"].(string)})["claims"].([]map[string]any)
+	if len(rows) != 500 {
+		t.Fatalf("%d live claims, want 500", len(rows))
+	}
+}

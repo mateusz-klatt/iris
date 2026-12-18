@@ -364,9 +364,10 @@ func AdvisoryText(items []hubclient.Advisory) string {
 }
 
 // staged lists the paths whose staged content differs from HEAD's, or from the commit given,
-// both ends of a rename included. Without a commit it also works before the first commit.
+// both ends of a rename included. Without a commit it also works before the first commit. A staged
+// submodule is listed even when the configuration ignores it, because Git commits it all the same.
 func staged(ctx context.Context, worktree string, commit ...string) ([]string, error) {
-	args := append(append([]string{"diff", "--cached", "--name-only", "--no-renames", "-z"}, commit...), "--")
+	args := append(append([]string{"diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"}, commit...), "--")
 	cmd := proc.OnPath(ctx, "git", args...)
 	cmd.Dir = worktree
 	out, err := cmd.Output()

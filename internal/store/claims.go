@@ -401,7 +401,14 @@ func (t *transaction) touch(r Request) (map[string]any, error) {
 		// No paths are granted on any conflict, even when policy permits proceeding.
 		// An advisory does not weaken that refusal, so it is left out of the response.
 	} else {
-		if err = t.claimLimit(e, len(normalized)-len(reuse)); err != nil {
+		// reuse also names ignored paths, which take no claim and so leave no room for one.
+		fresh := 0
+		for _, p := range normalized {
+			if _, held := reuse[p]; !held {
+				fresh++
+			}
+		}
+		if err = t.claimLimit(e, fresh); err != nil {
 			return nil, err
 		}
 		expiry := t.s.clock.Now().Add(10 * time.Minute).UnixMilli()
