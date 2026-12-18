@@ -825,7 +825,7 @@ func (r Runner) finish(state *runState, ev Event, out Output) Output {
 		name := toolLabel(hubclient.Sanitize(ev.ToolName))
 		out.Stderr = append(out.Stderr, []byte("iris: unknown tool "+name+"\n")...)
 		// stderr reaches nobody who keeps it, so doctor gets it from the log too (C4).
-		state.observe("unknown tool " + toolLabel(ev.ToolName))
+		state.observe("unknown tool " + name)
 	}
 	return out
 }

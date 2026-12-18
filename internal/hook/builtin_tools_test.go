@@ -597,11 +597,12 @@ func TestUnknownToolLineRedactsAndBoundsName(t *testing.T) {
 				t.Fatal(err)
 			}
 			payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":` + string(tool) + `,"tool_input":{},"tool_use_id":"t1"}`
+			env := failureEnv(t)
 			out := Runner{
 				ClientName: "claude",
 				EventName:  "PreToolUse",
 				Stdin:      strings.NewReader(payload),
-				Getenv:     failureEnv(t),
+				Getenv:     env,
 				Hub:        &countingHub{fn: func() {}},
 				after:      never,
 				logAfter:   never,
@@ -609,6 +610,10 @@ func TestUnknownToolLineRedactsAndBoundsName(t *testing.T) {
 			assertAllow(t, ClientClaude, out)
 			if want := "iris: unknown tool " + tc.want + "\n"; string(out.Stderr) != want {
 				t.Fatalf("stderr %q, want %q", out.Stderr, want)
+			}
+			// The log that doctor reads gets the same redacted, bounded name.
+			if got := observedOnly(t, env("IRIS_TOKEN_FILE")); got.Error != "unknown tool "+tc.want {
+				t.Fatalf("observed %q, want %q", got.Error, "unknown tool "+tc.want)
 			}
 		})
 	}
