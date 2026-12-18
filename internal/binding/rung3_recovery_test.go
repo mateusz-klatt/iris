@@ -223,6 +223,24 @@ func (f *rung3RecoveryFixture) requireReattach(t *testing.T, index int, status i
 	}
 }
 
+// requireShortAnswers fails the test when a registration or a heartbeat does not ask the hub to
+// leave out peers and claims. Recovery reads neither, and they can take half of the answer limit.
+// It returns how many such requests were checked.
+func requireShortAnswers(t *testing.T, client *http.Client) *int {
+	t.Helper()
+	checked := 0
+	observeResolverResponse(client, func(req *http.Request, _ *http.Response) {
+		if req.URL.Path != "/v1/sessions" && !strings.HasSuffix(req.URL.Path, "/heartbeat") {
+			return
+		}
+		checked++
+		if req.Header.Get(hubclient.OmitSessionListsHeader) != "true" {
+			t.Errorf("%s did not ask for the short answer", req.URL.Path)
+		}
+	})
+	return &checked
+}
+
 func TestRung3ResolverRestartRecoveryWire(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -237,7 +255,13 @@ func TestRung3ResolverRestartRecoveryWire(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRung3RecoveryFixture(t, tc.opted)
+			short := requireShortAnswers(t, f.resolver.Hub.HTTP)
 			f.hub.restart(t)
+			defer func() {
+				if *short == 0 {
+					t.Error("recovery sent no registration or heartbeat")
+				}
+			}()
 			if tc.refresh {
 				if _, err := f.resolver.Resolve(t.Context(), ""); err != nil {
 					t.Fatalf("refresh did not reattach: %v, requests=%+v", err, f.requests)

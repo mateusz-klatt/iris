@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-
-	"github.com/mateusz-klatt/iris/internal/display"
 )
 
 // ambiguousWorktree is a display path no checkout has. It records that the
@@ -160,15 +158,21 @@ func releasesInCheckout(c claim, e execution) bool {
 	return worktreePathsEqual(c.WorktreePath, e.Worktree)
 }
 
-// advisoryMessage is the sentence a touch shows. Each overlap is one sentence,
+// maxNamedOverlaps bounds an advisory message: the rest are counted, not described.
+const maxNamedOverlaps = 20
+
+// advisoryMessage is what a touch or a shell answer shows. Each overlap is one sentence,
 // then the shared explanation once. Values are display data, not instructions.
 func advisoryMessage(items []map[string]any) string {
 	var b strings.Builder
-	for i, a := range items {
+	for i, a := range items[:min(len(items), maxNamedOverlaps)] {
 		if i > 0 {
 			b.WriteByte(' ')
 		}
-		fmt.Fprintf(&b, "Iris: %s is also auto-claimed by %s in worktree %s on branch %s.", display.Inline(fmt.Sprint(a["path"])), display.Inline(fmt.Sprint(a["holder"])), display.Inline(shown(fmt.Sprint(a["worktree"]))), display.Inline(shown(fmt.Sprint(a["branch"]))))
+		fmt.Fprintf(&b, "Iris: %s is also auto-claimed by %s in worktree %s on branch %s.", inlineShort(a["path"]), inlineShort(a["holder"]), inlineShort(shown(fmt.Sprint(a["worktree"]))), inlineShort(shown(fmt.Sprint(a["branch"]))))
+	}
+	if more := len(items) - maxNamedOverlaps; more > 0 {
+		fmt.Fprintf(&b, " Iris: %d more overlaps are not listed here.", more)
 	}
 	b.WriteString(" This repository allows overlapping automatic claims across worktrees; this edit is allowed, and the overlap can meet immediately in a shared filesystem tree or surface at rebase or merge.")
 	return b.String()

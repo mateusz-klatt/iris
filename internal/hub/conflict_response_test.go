@@ -63,11 +63,54 @@ func TestTouchRefusalSize(t *testing.T) {
 func TestTouchRefusalWithOversizedDiagnostic(t *testing.T) {
 	long := "a" + strings.Repeat("界", 200<<10)
 	row := map[string]any{"path": long, "claimed_path": "prefix", "fence": 3}
-	out := map[string]any{"action": "ask", "message": long, "conflicts": []map[string]any{row}, "ignored": []string{long}, "unclaimed": []string{long}}
-	boundTouchRefusal(out)
+	out := map[string]any{"action": "ask", "message": long, "conflicts": []map[string]any{row}, "ignored": []string{long}, "unclaimed": []string{"short", long}}
+	boundTouch(out)
 	got := out["conflicts"].([]map[string]any)
 	path, message := got[0]["path"].(string), out["message"].(string)
-	if out["action"] != "ask" || !strings.HasSuffix(path, "…") || !utf8.ValidString(path) || path != message || got[0]["fence"] != 3 || got[0]["claimed_path"] != "prefix" || out["ignored"] != nil || out["unclaimed"] != nil || out["conflicts_omitted"] != nil {
+	if out["action"] != "ask" || !strings.HasSuffix(path, "…") || !utf8.ValidString(path) || path != message || got[0]["fence"] != 3 || got[0]["claimed_path"] != "prefix" || out["conflicts_omitted"] != nil {
 		t.Fatal("the abbreviated reply must keep the decision and first conflict")
+	}
+	if !reflect.DeepEqual(out["ignored"], []string{}) || out["ignored_omitted"] != 1 || !reflect.DeepEqual(out["unclaimed"], []string{"short"}) || out["unclaimed_omitted"] != 1 {
+		t.Fatal("a diagnostic that does not fit must be counted")
+	}
+}
+
+// An edit that was allowed must reach the client as allowed, however long its lists are, both
+// the first time and when the answer is replayed from the stored record.
+func TestAllowedTouchFitsTheClientRead(t *testing.T) {
+	long := strings.Repeat("<", 8<<10)
+	lists := []string{"granted", "ignored", "unclaimed", "advisories"}
+	for _, replayed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replayed=%t", replayed), func(t *testing.T) {
+			rows := make([]map[string]any, 12)
+			names := make([]string, len(rows))
+			for i := range rows {
+				rows[i], names[i] = map[string]any{"path": fmt.Sprint(i), "worktree": long}, long
+			}
+			out := map[string]any{"action": "allow", "message": "", "conflicts": []map[string]any{}, "granted": rows, "ignored": rows, "unclaimed": names, "advisories": rows}
+			raw, _ := json.Marshal(out)
+			if len(raw) <= 1<<20 {
+				t.Fatal("fixture must exceed the client limit")
+			}
+			if replayed {
+				out = nil
+				if err := json.Unmarshal(raw, &out); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h, server := setup(t)
+			h.call = func(context.Context, string, store.Request) (map[string]any, error) { return out, nil }
+			reply := request(t, server, http.MethodPost, "/v1/claims/touch/files", map[string]any{}, http.StatusOK)
+			raw, _ = json.Marshal(reply)
+			if len(raw) > 4*touchListBudget+1024 || reply["action"] != "allow" {
+				t.Fatalf("answer takes %d bytes, action %v", len(raw), reply["action"])
+			}
+			for _, key := range lists {
+				kept := reply[key].([]any)
+				if len(kept) == 0 || float64(len(kept))+reply[key+"_omitted"].(float64) != float64(len(rows)) {
+					t.Errorf("%s kept %d rows and counted %v more", key, len(kept), reply[key+"_omitted"])
+				}
+			}
+		})
 	}
 }

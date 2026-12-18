@@ -92,6 +92,10 @@ type HeartbeatRequest struct {
 	SuccessionProof bool   `json:"succession_proof,omitempty"`
 }
 
+// omitSessionLists asks for the short answer. A heartbeat that resumes an Execution is answered
+// as a registration is, and no caller reads peers or claims from it.
+func (HeartbeatRequest) omitSessionLists() bool { return true }
+
 // SucceedRequest supplies the body and optional header of POST /v1/sessions/succeed/exact.
 type SucceedRequest struct {
 	Client           string `json:"client"`

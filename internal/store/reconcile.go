@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/budget"
 )
 
 // shellSession is whether a shell reconcile names its session rather than an Execution. The
@@ -144,6 +146,12 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
+	advisories, _ := out["advisories"].([]map[string]any)
+	boundOverlaps(out)
+	if conflicts := out["conflicts"].([]map[string]any); len(conflicts) > 0 {
+		c := conflicts[0]
+		out["message"] = claimConflictText(c, " "+where(c)) + " Message them with the send tool, or work on something else. Ask the human if you need help resolving this conflict."
+	}
 	// An auto claim means this session has uncommitted changes at its path (D10). One whose path
 	// left the status was committed, stashed or restored, so it is revoked before counting live
 	// claims below, while waiter wake-up waits until after autoClaim inserts any replacement
@@ -164,7 +172,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 			return nil, err
 		}
 	}
-	out["claimed"] = claimed
+	boundClaimed(out, claimed)
 	if skipped > 0 {
 		// One command can change more paths than reconcile's headroom allows. The warning about other
 		// sessions' paths still matters most, so the rest are left unclaimed and that is said.
@@ -173,7 +181,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		note := fmt.Sprintf("Iris claimed %d changed paths for this session and left %d unclaimed, keeping %d of %d live-claim slots reserved for edits.", len(claimed), skipped, reconcileReserve, maxClaims)
 		out["message"] = strings.TrimSpace(out["message"].(string) + " " + note)
 	}
-	if advisories, _ := out["advisories"].([]map[string]any); len(advisories) > 0 {
+	if len(advisories) > 0 {
 		out["message"] = strings.TrimSpace(out["message"].(string) + " " + advisoryMessage(advisories))
 	}
 	if text, _ := out["message"].(string); text != "" {
@@ -181,6 +189,24 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	}
 	boundUncheckedPaths(out, unchecked)
 	return out, nil
+}
+
+// claimedListBudget is the most the claimed paths of a shell answer encode to. It leaves room
+// under the client's 1 MiB for the overlaps, the message and a registration's lists.
+const claimedListBudget = 64 << 10
+
+// boundClaimed lists the first claimed paths that fit and counts the rest. Every claim stands
+// whether or not its path is listed.
+func boundClaimed(out map[string]any, paths []string) {
+	used := 0
+	for i, p := range paths {
+		used += budget.Encoded(p) + len(`"",`)
+		if used > claimedListBudget {
+			out["claimed"], out["claimed_omitted"] = paths[:i], len(paths)-i
+			return
+		}
+	}
+	out["claimed"] = paths
 }
 
 // cleanStatusPaths cleans validated status keys only where they are compared,

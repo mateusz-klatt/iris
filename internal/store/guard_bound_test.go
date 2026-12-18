@@ -101,7 +101,53 @@ func longGuardField(char byte) string {
 	return strings.Repeat(string(char), guardStringBudget)
 }
 
-func TestTheGuardRouteCapsConflictsAndTheShellDoesNot(t *testing.T) {
+// A name near the request limit must not push the holder out of a message cut to a limit.
+func TestConflictTextNamesTheHolderOfAHugePath(t *testing.T) {
+	huge := strings.Repeat("p", 60<<10)
+	row := map[string]any{"path": huge, "claimed_path": huge + "/", "holder": "codex-host", "origin": "auto", "claim_expires_at": nil, "fence": 1}
+	text := claimConflictText(row, "")
+	if !strings.Contains(text, "… is held by codex-host as ppp") || len(text) > 1024 {
+		t.Fatalf("%d bytes: %.600s", len(text), text)
+	}
+	if planned := plannedConflictText(row, ""); !strings.Contains(planned, "… and ppp") || len(planned) > 1024 {
+		t.Fatalf("%d bytes: %.600s", len(planned), planned)
+	}
+}
+
+func TestAdvisoryMessageCountsTheOverlapsItDoesNotDescribe(t *testing.T) {
+	rows := make([]map[string]any, maxNamedOverlaps+3)
+	for i := range rows {
+		rows[i] = map[string]any{"path": fmt.Sprintf("%d.go", i), "holder": "codex-host", "worktree": longGuardField('w') + "more", "branch": "main"}
+	}
+	text := advisoryMessage(rows)
+	if strings.Count(text, "is also auto-claimed by") != maxNamedOverlaps || !strings.Contains(text, " Iris: 3 more overlaps are not listed here. This repository allows") || strings.Contains(text, "more on") {
+		t.Fatal(text)
+	}
+	if text = advisoryMessage(rows[:maxNamedOverlaps]); strings.Contains(text, "not listed here") {
+		t.Fatal(text)
+	}
+}
+
+func TestShellAnswerCountsTheClaimedPathsItDoesNotList(t *testing.T) {
+	paths := make([]string, 100)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("%03d%s", i, strings.Repeat("<", 1000))
+	}
+	out := map[string]any{}
+	boundClaimed(out, paths)
+	listed := out["claimed"].([]string)
+	raw, _ := json.Marshal(listed)
+	if len(listed) == 0 || len(raw) > claimedListBudget || len(listed)+out["claimed_omitted"].(int) != len(paths) {
+		t.Fatalf("listed %d in %d bytes, counted %v more", len(listed), len(raw), out["claimed_omitted"])
+	}
+	out = map[string]any{}
+	boundClaimed(out, paths[:2])
+	if _, counted := out["claimed_omitted"]; counted || len(out["claimed"].([]string)) != 2 {
+		t.Fatalf("a list that fits changed: %v", out)
+	}
+}
+
+func TestTheGuardAndShellRoutesCapConflicts(t *testing.T) {
 	s, _, _ := testStore(t)
 	holder, _ := session(t, s, 1)
 	long := strings.Repeat("p", guardStringBudget+40)
@@ -150,13 +196,17 @@ func TestTheGuardRouteCapsConflictsAndTheShellDoesNot(t *testing.T) {
 	peer, _ := session(t, s, 2)
 	peer.Kind, peer.Status = "before", map[string]string{}
 	call(t, s, "reconcile", peer)
-	peer.Kind, peer.Status = "after", map[string]string{long: " M"}
-	shell := call(t, s, "reconcile", peer)
-	if _, ok := shell["conflict_count"]; ok || shell["conflicts_truncated"] != nil {
-		t.Fatalf("shell reconcile carried the guard page: %v", shell)
+	status := map[string]string{}
+	for _, p := range paths {
+		status[p] = " M"
 	}
+	peer.Kind, peer.Status = "after", status
+	shell := call(t, s, "reconcile", peer)
 	shellConflicts := shell["conflicts"].([]map[string]any)
-	if len(shellConflicts) != 1 || shellConflicts[0]["path"] != long {
-		t.Fatalf("shell dropped or shortened the conflict: %v", shellConflicts)
+	if len(shellConflicts) != guardConflictLimit || shell["conflict_count"] != n || shell["conflicts_truncated"] != true {
+		t.Fatalf("shell page = %d count %v truncated %v", len(shellConflicts), shell["conflict_count"], shell["conflicts_truncated"])
+	}
+	if text := shell["message"].(string); !strings.HasPrefix(text, "Shell edit detected. Iris: d/0001.go is held by ") || strings.Contains(text, "release tool") {
+		t.Fatalf("shell warning = %s", text)
 	}
 }

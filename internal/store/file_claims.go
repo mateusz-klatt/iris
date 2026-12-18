@@ -434,9 +434,9 @@ func plannedOverlap(worktreeKey string, places []*filePlace, conflicts *[]map[st
 }
 
 func plannedConflictText(c map[string]any, place string) string {
-	paths := display.Inline(fmt.Sprint(c["path"]))
+	paths := inlineShort(c["path"])
 	if c["path"] != c["claimed_path"] {
-		paths += " and " + display.Inline(fmt.Sprint(c["claimed_path"]))
+		paths += " and " + inlineShort(c["claimed_path"])
 	}
 	return fmt.Sprintf("Iris: this request names overlapping grants for %s across checkouts%s. Edit one checkout at a time, or work on something else.", paths, place)
 }
