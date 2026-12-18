@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nume de utilizator sau parolă incorectă",
     loginError: "Conectarea nu a reușit. Încercați din nou.",
     displayNameInvalid: "Numele afișat poate conține cel mult 128 de caractere Unicode.",
+    displayNameRefused: "Acest nume afișat nu poate fi folosit. Conține caractere de control ascunse sau nu conține nimic vizibil.",
     passInvalid: "Folosiți cel puțin 15 caractere Unicode și cel mult 1024 de octeți UTF-8.",
     operator: "Operator",
     member: "Membru",

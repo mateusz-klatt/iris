@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "用户名或密码无效",
     loginError: "无法登录。请重试。",
     displayNameInvalid: "显示名称最多可包含 128 个 Unicode 字符。",
+    displayNameRefused: "无法使用此显示名称。其中包含隐藏的控制字符，或没有任何可见内容。",
     passInvalid: "请使用至少 15 个 Unicode 字符，且 UTF-8 编码不超过 1024 字节。",
     operator: "操作员",
     member: "成员",

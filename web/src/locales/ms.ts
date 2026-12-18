@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nama pengguna atau kata laluan tidak sah",
     loginError: "Tidak dapat log masuk. Cuba lagi.",
     displayNameInvalid: "Nama paparan boleh mengandungi paling banyak 128 aksara Unicode.",
+    displayNameRefused: "Nama paparan ini tidak boleh digunakan. Nama ini mengandungi aksara kawalan tersembunyi atau tiada apa-apa yang kelihatan.",
     passInvalid: "Gunakan sekurang-kurangnya 15 aksara Unicode dan paling banyak 1024 bait UTF-8.",
     operator: "Pengendali",
     member: "Ahli",

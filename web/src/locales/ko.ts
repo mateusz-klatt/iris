@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "사용자 이름 또는 비밀번호가 올바르지 않습니다",
     loginError: "로그인할 수 없습니다. 다시 시도하세요.",
     displayNameInvalid: "표시 이름은 유니코드 문자 128자 이하여야 합니다.",
+    displayNameRefused: "이 표시 이름은 사용할 수 없습니다. 숨겨진 제어 문자가 있거나 보이는 문자가 없습니다.",
     passInvalid: "유니코드 문자 15자 이상, UTF-8 기준 1024바이트 이하로 입력하세요.",
     operator: "운영자",
     member: "구성원",

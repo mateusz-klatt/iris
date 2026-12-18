@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Tên người dùng hoặc mật khẩu không hợp lệ",
     loginError: "Không thể đăng nhập. Hãy thử lại.",
     displayNameInvalid: "Tên hiển thị chỉ được chứa tối đa 128 ký tự Unicode.",
+    displayNameRefused: "Không thể dùng tên hiển thị này. Tên có ký tự điều khiển ẩn hoặc không có gì nhìn thấy được.",
     passInvalid: "Sử dụng ít nhất 15 ký tự Unicode và tối đa 1024 byte UTF-8.",
     operator: "Người vận hành",
     member: "Thành viên",

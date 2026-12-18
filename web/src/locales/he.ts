@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "שם משתמש או סיסמה שגויים",
     loginError: "לא ניתן להתחבר. יש לנסות שוב.",
     displayNameInvalid: "שם התצוגה יכול להכיל עד 128 תווי Unicode.",
+    displayNameRefused: "אי אפשר להשתמש בשם התצוגה הזה. יש בו תווי בקרה נסתרים או שאין בו דבר גלוי.",
     passInvalid: "יש להשתמש בלפחות 15 תווי Unicode ובלא יותר מ־1024 בתים בקידוד UTF-8.",
     operator: "מפעיל",
     member: "חבר",

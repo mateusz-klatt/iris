@@ -356,7 +356,7 @@ func (r Result) Format() string {
 	if r.TokenScope != "" {
 		writef(&b, "token scope: %s", r.TokenScope)
 		if r.Report.Host != "" {
-			writef(&b, " (local host %q)", r.Report.Host)
+			writef(&b, " (local host \"%s\")", r.Report.Host)
 		}
 		b.WriteByte('\n')
 		switch r.TokenScope {

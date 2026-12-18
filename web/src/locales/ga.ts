@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ainm úsáideora nó pasfhocal neamhbhailí",
     loginError: "Níorbh fhéidir síniú isteach. Bain triail eile as.",
     displayNameInvalid: "Ní féidir níos mó ná 128 carachtar Unicode a bheith san ainm taispeána.",
+    displayNameRefused: "Ní féidir an t-ainm taispeána seo a úsáid. Tá carachtair rialaithe fholaithe ann nó níl aon rud infheicthe ann.",
     passInvalid: "Úsáid 15 charachtar Unicode ar a laghad agus 1024 beart UTF-8 ar a mhéad.",
     operator: "Oibreoir",
     member: "Ball",

@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Geçersiz kullanıcı adı veya parola",
     loginError: "Oturum açılamadı. Tekrar deneyin.",
     displayNameInvalid: "Görünen ad en fazla 128 Unicode karakteri içerebilir.",
+    displayNameRefused: "Bu görünen ad kullanılamaz. Gizli denetim karakterleri içeriyor veya görünür hiçbir şey içermiyor.",
     passInvalid: "En az 15 Unicode karakteri ve en fazla 1024 UTF-8 baytı kullanın.",
     operator: "Operatör",
     member: "Üye",

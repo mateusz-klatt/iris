@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Ógilt notandanafn eða lykilorð",
     loginError: "Ekki tókst að skrá inn. Reyndu aftur.",
     displayNameInvalid: "Birtingarnafnið má innihalda að hámarki 128 Unicode-stafi.",
+    displayNameRefused: "Ekki er hægt að nota þetta birtingarnafn. Það inniheldur falda stýristafi eða ekkert sýnilegt.",
     passInvalid: "Notaðu að minnsta kosti 15 Unicode-stafi og að hámarki 1024 UTF-8-bæti.",
     operator: "Rekstraraðili",
     member: "Meðlimur",

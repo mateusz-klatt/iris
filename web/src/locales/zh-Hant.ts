@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "使用者名稱或密碼無效",
     loginError: "無法登入。請重試。",
     displayNameInvalid: "顯示名稱最多可包含 128 個 Unicode 字元。",
+    displayNameRefused: "無法使用此顯示名稱。其中包含隱藏的控制字元，或沒有任何可見內容。",
     passInvalid: "請使用至少 15 個 Unicode 字元，且 UTF-8 編碼不超過 1024 位元組。",
     operator: "操作員",
     member: "成員",

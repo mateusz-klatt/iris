@@ -115,11 +115,15 @@ describe("account profile", () => {
     expect(screen.getByLabelText("Display name")).toHaveValue("Changed elsewhere");
   });
 
-  it.each([new ApiError(400), new Error("offline")])("keeps profile errors recoverable", async (failure) => {
+  it.each([
+    [new ApiError(400, "display_name"), "This display name can't be used. It has hidden control characters or nothing visible."],
+    [new ApiError(400), "The display name could not be saved."],
+    [new Error("offline"), "The display name could not be saved."],
+  ])("keeps profile errors recoverable", async (failure, status) => {
     setup();
     vi.mocked(updateProfile).mockRejectedValue(failure);
     submitProfile();
-    expect(await screen.findByText("The display name could not be saved.")).toBeVisible();
+    expect(await screen.findByText(status)).toBeVisible();
   });
 
   it.each([new ApiError(401), new Error("offline")])("handles an unavailable conflict refresh", async (failure) => {

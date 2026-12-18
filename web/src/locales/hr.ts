@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Neispravno korisničko ime ili lozinka",
     loginError: "Prijava nije uspjela. Pokušajte ponovno.",
     displayNameInvalid: "Ime za prikaz može sadržavati najviše 128 Unicode znakova.",
+    displayNameRefused: "Ovo ime za prikaz ne može se koristiti. Sadrži skrivene kontrolne znakove ili ne sadrži ništa vidljivo.",
     passInvalid: "Upotrijebite najmanje 15 Unicode znakova i najviše 1024 UTF-8 bajta.",
     operator: "Operater",
     member: "Član",

@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nederīgs lietotājvārds vai parole",
     loginError: "Neizdevās pierakstīties. Mēģiniet vēlreiz.",
     displayNameInvalid: "Parādāmajā vārdā drīkst būt ne vairāk kā 128 Unicode rakstzīmes.",
+    displayNameRefused: "Šo parādāmo vārdu nevar izmantot. Tajā ir slēptas vadības rakstzīmes vai nav nekā redzama.",
     passInvalid: "Izmantojiet vismaz 15 Unicode rakstzīmes un ne vairāk kā 1024 UTF-8 baitus.",
     operator: "Operators",
     member: "Dalībnieks",

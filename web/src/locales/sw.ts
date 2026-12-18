@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Jina la mtumiaji au nenosiri si sahihi",
     loginError: "Imeshindwa kuingia. Jaribu tena.",
     displayNameInvalid: "Jina la kuonyesha linaweza kuwa na herufi za Unicode zisizozidi 128.",
+    displayNameRefused: "Jina hili la kuonyesha haliwezi kutumika. Lina herufi za udhibiti zilizofichwa au halina chochote kinachoonekana.",
     passInvalid: "Tumia angalau herufi 15 za Unicode na baiti za UTF-8 zisizozidi 1024.",
     operator: "Mwendeshaji",
     member: "Mwanachama",

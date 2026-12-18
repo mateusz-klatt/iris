@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Nom d’utilisateur ou mot de passe incorrect",
     loginError: "Impossible de se connecter. Réessayez.",
     displayNameInvalid: "Le nom affiché doit contenir au maximum 128 caractères Unicode.",
+    displayNameRefused: "Ce nom affiché ne peut pas être utilisé. Il contient des caractères de contrôle masqués ou ne contient rien de visible.",
     passInvalid: "Utilisez au moins 15 caractères Unicode et au maximum 1024 octets UTF-8.",
     operator: "Opérateur",
     member: "Membre",

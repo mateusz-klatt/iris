@@ -26,12 +26,12 @@ func TestLoginKeyUnicodeAndBounds(t *testing.T) {
 }
 
 func TestDisplayNameBounds(t *testing.T) {
-	for _, name := range []string{"", "Account display name", strings.Repeat("\U0001f600", 128), "\u0645\u06cc\u200c\u0631", "\u05d0\u200f!"} {
+	for _, name := range []string{"", "Account display name", strings.Repeat("\U0001f600", 128), "\u0645\u06cc\u200c\u0631", "\u05d0\u200f!", "\u200f\u05d0", "\u0915\u094d\u200d", "\u2764\ufe0f", "."} {
 		if ValidateDisplayName(name) != nil {
 			t.Fatal("bounded display text refused")
 		}
 	}
-	for _, name := range []string{"\xff", strings.Repeat("a", 129), strings.Repeat("\U0001f600", 129), "a\nb", "a\x1b[31m", "a\u2028b", "a\u202eb", "a\u202ab", "a\u2066b", "a\u2069b"} {
+	for _, name := range []string{"\xff", strings.Repeat("a", 129), strings.Repeat("\U0001f600", 129), "a\nb", "a\x1b[31m", "a\u2028b", "a\u202eb", "a\u202ab", "a\u2066b", "a\u2069b", " ", "\u00a0\u3000", "\u200b", "\u200d\u200f", "\u3164", "\u115f", "\ufe0f", "\u0301", "\u2800"} {
 		if !errors.Is(ValidateDisplayName(name), ErrInvalidDisplayName) {
 			t.Fatal("invalid display text accepted")
 		}

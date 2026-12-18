@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -342,10 +344,24 @@ func TestAStoredDisplayNameDoesNotBlockALanguageChange(t *testing.T) {
 	if err != nil || changed.UILocale != "de" || changed.DisplayName != stored {
 		t.Fatalf("language change: %+v, %v", changed, err)
 	}
-	if _, err = s.UpdateConsoleProfile(ctx, a.ID, changed.EditRevision, stored+"x", "de", ""); err == nil {
-		t.Fatal("a new name with an override was accepted")
-	}
-	if _, err = s.UpdateConsoleProfile(ctx, a.ID, changed.EditRevision, stored, "xx", ""); err == nil {
-		t.Fatal("an unknown language was accepted")
+	for name, tc := range map[string]struct {
+		revision          int64
+		display, ui, want string
+	}{
+		"a new name with an override":    {changed.EditRevision, stored + "x", "de", "bad_request: invalid display name"},
+		"an unknown language":            {changed.EditRevision, stored, "xx", "bad_request: unsupported console locale"},
+		"a stale form with a bad name":   {a.EditRevision, stored + "x", "de", "conflict: console account changed; refresh before editing"},
+		"a stale form with a bad locale": {a.EditRevision, stored, "xx", "conflict: console account changed; refresh before editing"},
+	} {
+		_, err = s.UpdateConsoleProfile(ctx, a.ID, tc.revision, tc.display, tc.ui, "")
+		var refused *Error
+		if !errors.As(err, &refused) || refused.Code+": "+refused.Message != tc.want {
+			t.Errorf("%s: %v, want %s", name, err, tc.want)
+			continue
+		}
+		details, _ := refused.Details.(map[string]any)
+		if named := details["field"] == "display_name"; named != strings.HasSuffix(tc.want, "invalid display name") {
+			t.Errorf("%s: details %v", name, refused.Details)
+		}
 	}
 }

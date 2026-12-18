@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "Hindi wastong username o password",
     loginError: "Hindi makapag-sign in. Subukan muli.",
     displayNameInvalid: "Maaaring maglaman ang pangalang ipapakita ng hanggang 128 Unicode character.",
+    displayNameRefused: "Hindi magagamit ang pangalang ipapakita na ito. May mga nakatagong control character ito o walang nakikitang laman.",
     passInvalid: "Gumamit ng hindi bababa sa 15 Unicode character at hindi hihigit sa 1024 UTF-8 byte.",
     operator: "Operator",
     member: "Miyembro",

@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import { applyMarkdownFormat, type MarkdownFormat } from "./markdownFormat";
 import { MessageBody } from "./MessageBody";
+import { personName } from "./people";
+import type { Person } from "./api";
 import type { Review } from "./review";
 
 const wideEditorQuery = "(min-width: 900px)";
@@ -112,7 +114,7 @@ interface DraftReviewProps {
   review: Review;
   recipients: string[];
   /** The people it names. They are no sessions, so nothing wakes for them. */
-  people?: string[];
+  people?: Person[];
   /** The repository it is sent from, when the console chose it. */
   from?: string;
   subject: string;
@@ -157,8 +159,8 @@ export function DraftReview({ review, recipients, people = [], from, subject, bo
             {recipients.map((name) => (
               <li key={name}>{name}</li>
             ))}
-            {people.map((name) => (
-              <li key={`person ${name}`}>{name}</li>
+            {people.map((person) => (
+              <li key={`person ${person.id}`}><bdi>{personName(person)}</bdi> (<bdi>{person.username}</bdi>)</li>
             ))}
           </ul>
         </dd>

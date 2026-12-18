@@ -94,7 +94,8 @@ rules at import, creation and login. Login-key collisions require explicit revie
 renames; never select the first matching account. Username changes are outside the
 first console release. Display names are bounded to 128 code points and rendered
 as text. A new one may not contain control characters, line or paragraph separators, or direction
-embeddings, overrides and isolates; a name stored earlier stays until it is changed. Role/permission data never comes from profile updates.
+embeddings, overrides and isolates, and may not consist only of characters that show nothing; a name
+stored earlier stays until it is changed. Role/permission data never comes from profile updates.
 
 ### 2. Two useful roles, with per-repository ro/rw and default denial
 

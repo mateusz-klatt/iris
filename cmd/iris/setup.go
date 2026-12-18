@@ -277,7 +277,7 @@ func setup(args []string, env setupEnv) int {
 	}
 	res, err := env.runDoctor(ctx, doctor.Options{Layout: layout, HubURL: hubURL, TokenFile: tokenFile})
 	if err != nil {
-		_, _ = fmt.Fprintln(env.errw, err)
+		_, _ = fmt.Fprintln(env.errw, terminal(err.Error()))
 		code = 1
 	} else {
 		if local && !res.HubUp && serviceErr == nil {

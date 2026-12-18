@@ -150,6 +150,18 @@ describe("account browser API", () => {
     expect(await updateProfile(session.account, "New name", "de", "de")).toMatchObject({ display_name: "New name", ui_locale: "de", correspondence_locale: "de", edit_revision: 4 });
   });
 
+  it.each<[Response, string | undefined]>([
+    [HttpResponse.json({ error: { code: "bad_request", details: { field: "display_name" } } }, { status: 400 }), "display_name"],
+    [HttpResponse.json({ error: { code: "bad_request", details: {} } }, { status: 400 }), undefined],
+    [HttpResponse.json({}, { status: 400 }), undefined],
+    [HttpResponse.json(null, { status: 400 }), undefined],
+    [new HttpResponse("not JSON", { status: 400 }), undefined],
+    [HttpResponse.json({ error: { details: { field: "display_name" } } }, { status: 409 }), undefined],
+  ])("tells which field of a profile was refused only when the hub says so", async (response, field) => {
+    server.use(http.patch("*/v1/ui/profile", () => response));
+    await expect(updateProfile(session.account, "Name", "en", "en")).rejects.toMatchObject({ status: response.status, field });
+  });
+
   it("ends the session only after successful logout or password change and clears its CSRF", async () => {
     const passwords: unknown[] = [];
     const tokens: (string | null)[] = [];

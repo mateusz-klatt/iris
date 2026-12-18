@@ -42,6 +42,7 @@ const translation = {
     invalidLogin: "ユーザー名またはパスワードが正しくありません",
     loginError: "サインインできませんでした。もう一度お試しください。",
     displayNameInvalid: "表示名は Unicode で128文字以内にしてください。",
+    displayNameRefused: "この表示名は使用できません。非表示の制御文字が含まれているか、目に見える文字がありません。",
     passInvalid: "Unicode で15文字以上、UTF-8 で1024バイト以内にしてください。",
     operator: "オペレーター",
     member: "メンバー",
