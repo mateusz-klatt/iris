@@ -116,7 +116,7 @@ func TestDoctorMarkerReadAllowsHookSessionEndReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Close() }()
-	out := runner.Run()
+	out := runHookUntimed(runner)
 	if generation, err := readEndMarkerGeneration(marker); generation != 2 || err != nil {
 		t.Fatalf("doctor read after replacement = G%d, %v", generation, err)
 	}

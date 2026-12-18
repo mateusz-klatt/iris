@@ -117,6 +117,16 @@ type Runner struct {
 	// runFinished is closed when Run's worker goroutine exits. Nil in production; tests set it
 	// to wait for worker exit independently of lock or logging callbacks.
 	runFinished chan struct{}
+	// lockClock measures the sessions lock wait and hold budgets of the default Memory. Nil
+	// means time.Now.
+	lockClock func() time.Time
+}
+
+// WithTestLockClock returns a copy of r whose sessions lock budgets follow clock, for tests in
+// other packages. A clock that stands still keeps a slow machine from ending an uncontended hold.
+func (r Runner) WithTestLockClock(clock func() time.Time) Runner {
+	r.lockClock = clock
+	return r
 }
 
 // WithTestWaits returns a copy of r with its deadline, failure-log, and failure-config waits
