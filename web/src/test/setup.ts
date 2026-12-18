@@ -17,6 +17,16 @@ globalThis.ResizeObserver = class implements ResizeObserver {
   disconnect() {}
 };
 
+// No media query matches unless a test says so, whether or not this jsdom has its own matchMedia.
+// Its window is 1024 pixels wide, so tests would otherwise get the layout for wide screens.
+globalThis.matchMedia = (media) => Object.assign(new EventTarget(), {
+  matches: false,
+  media,
+  onchange: null,
+  addListener() {},
+  removeListener() {},
+}) as MediaQueryList;
+
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const monotonicNow = performance.now.bind(performance);
 const inFlightRequests = new Map<string, Request>();
