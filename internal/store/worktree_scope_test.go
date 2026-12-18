@@ -178,7 +178,7 @@ func TestWorktreeExemptsOnlyDifferentKeyedAutomaticClaims(t *testing.T) {
 			if tc.heldOrigin == "explicit" {
 				call(t, s, "claim", claimRequest(held, "held", "a.go", "exact"))
 			} else {
-				call(t, s, "touch", touchRequest(held, "held", "a.go"))
+				call(t, s, "touch_files", filesTouch(held, "held", wtGroup(heldPath, heldTree, "held-branch", "a.go")))
 			}
 			got := call(t, s, "touch", touchRequest(incoming, "incoming", "a.go"))
 			if tc.allow {
@@ -980,8 +980,8 @@ func messageOf(out map[string]any) string {
 	return text
 }
 
-// The guard skips its own checkout and refuses every other overlap while the
-// policy is repository, keys included. Under worktree the skip is the claim
+// Without a branch hint, the repository policy refuses overlaps outside the
+// committing checkout even when keys are known. Under worktree the skip is the claim
 // key, then an explicit display path on the same host, then a legacy row's
 // Execution path. A null key is never an advisory.
 func TestGuardClassificationFollowsTheClaimKey(t *testing.T) {
@@ -1060,20 +1060,21 @@ func TestSubmoduleGuardRefusalFollowsTheOwningCheckout(t *testing.T) {
 	s, _, _ := testStore(t)
 	parent, _ := checkoutSession(t, s, "codex", "", "parent", "/src/snapper", "dev:super", superRemote, "snapper-root", "main")
 	group := submodule("src/a.ts")
-	group.WorktreeID = "dev:fe"
+	group.WorktreeID, group.Branch = "dev:fe", "previous-branch"
 	granted := call(t, s, "touch_files", filesTouch(parent, "into-fe", group))
 	if granted["action"] != "allow" || len(granted["granted"].([]map[string]any)) != 1 {
 		t.Fatal(granted)
 	}
 	subRepo := granted["granted"].([]map[string]any)[0]["repository_id"].(string)
-	ask := Request{Host: "host", Cwd: "/src/snapper/frontend", Worktree: "/src/snapper/frontend", WorktreeID: "dev:fe", RemoteURL: frontendRemote, RootCommit: "frontend-root", Paths: []string{"src/a.ts"}}
+	ask := Request{Host: "host", Cwd: "/src/snapper/frontend", Worktree: "/src/snapper/frontend", WorktreeID: "dev:fe", RemoteURL: frontendRemote, RootCommit: "frontend-root", Branch: "current-branch", Paths: []string{"src/a.ts"}}
 	// Under repository, the claim's own checkout is the submodule it was made in, not the
 	// parent's root (ADR 037 amendment, #570): that commit passes and another checkout's does not.
-	if same := call(t, s, "check", ask); messageOf(same) != "" || len(same["conflicts"].([]map[string]any)) != 0 {
+	if same := call(t, s, "check", ask); messageOf(same) != "" || same["advisories"] != nil || len(same["conflicts"].([]map[string]any)) != 0 {
 		t.Fatal("repository policy refused the submodule checkout the claim was made in", same)
 	}
 	elsewhere := ask
 	elsewhere.WorktreeID, elsewhere.Worktree, elsewhere.Cwd = "dev:other", "/src/frontend-wt", "/src/frontend-wt"
+	elsewhere.Branch = group.Branch
 	if refused := call(t, s, "check", elsewhere); messageOf(refused) == "" || refused["advisories"] != nil {
 		t.Fatal("repository policy allowed another checkout's commit", refused)
 	}

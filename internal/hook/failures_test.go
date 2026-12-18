@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,14 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 func failureEnv(t *testing.T) func(string) string {
@@ -182,29 +186,183 @@ func TestNormalAllowsDoNotLogFailures(t *testing.T) {
 }
 
 func TestSlowFailureLoggerDoesNotHoldHook(t *testing.T) {
-	token := filepath.Join(t.TempDir(), "hub.token")
-	unblock := make(chan struct{})
-	written := make(chan struct{})
-	// The budget expires as soon as it starts, so Run must answer while the writer is still
-	// blocked in its configuration. Order, not speed, is what is checked.
-	expired := func(time.Duration) <-chan time.Time {
-		c := make(chan time.Time)
-		close(c)
-		return c
+	for _, tc := range []struct {
+		name         string
+		resumeOffset time.Duration
+		wantEntries  int
+	}{
+		{"resume before log deadline", -time.Millisecond, 1},
+		{"resume after log deadline", time.Millisecond, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := failureEnv(t)("IRIS_TOKEN_FILE")
+			synctest.Test(t, func(t *testing.T) {
+				started := make(chan struct{})
+				unblock := make(chan struct{})
+				defer close(unblock)
+				start := time.Now()
+				now := start
+				r := Runner{
+					ClientName: "copilot",
+					EventName:  "preToolUse",
+					Stdin:      strings.NewReader("{"),
+					Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+					Now:        func() time.Time { return now },
+					Getenv: func(key string) string {
+						if key != "IRIS_TOKEN_FILE" {
+							return ""
+						}
+						close(started)
+						<-unblock
+						return token
+					},
+				}
+				out := r.Run()
+				assertAllow(t, ClientCopilot, out)
+				select {
+				case <-started:
+				default:
+					t.Fatal("hook returned before the logger reached the stalled token lookup")
+				}
+				if elapsed := time.Since(start); elapsed != failureLogBudget {
+					t.Errorf("hook returned after %v, want the logging budget %v", elapsed, failureLogBudget)
+				}
+				// The watchdog ran on virtual time. Move the recorder clock to the
+				// chosen side of the absolute deadline before releasing the lookup.
+				now = start.Add(DefaultDeadline + failureLogBudget + tc.resumeOffset)
+			})
+			entries, err := ReadRecentFailures(token, 1)
+			if err != nil || len(entries) != tc.wantEntries {
+				t.Fatalf("after logging resumed: entries = %v, err = %v, want %d entries", entries, err, tc.wantEntries)
+			}
+			if tc.wantEntries == 1 && entries[0].Stage != "decode" {
+				t.Fatalf("entry stage = %q, want decode", entries[0].Stage)
+			}
+		})
 	}
-	out := (Runner{ClientName: "copilot", EventName: "preToolUse", Stdin: strings.NewReader("{"), Getenv: func(key string) string {
-		<-unblock
-		if key == "IRIS_TOKEN_FILE" {
-			return token
+}
+
+// recorderLog records which operations the worker began. Fd is also called to
+// unlock, which must still happen after the deadline.
+type recorderLog struct {
+	*os.File
+	step   func(string)
+	fdUsed bool
+}
+
+func (f *recorderLog) Fd() uintptr {
+	if !f.fdUsed {
+		f.fdUsed = true
+		f.step("lock")
+	}
+	return f.File.Fd()
+}
+
+func (f *recorderLog) Stat() (os.FileInfo, error) {
+	f.step("stat")
+	return f.File.Stat()
+}
+
+func (f *recorderLog) ReadAt(buf []byte, offset int64) (int, error) {
+	f.step("read tail")
+	return f.File.ReadAt(buf, offset)
+}
+
+func (f *recorderLog) Truncate(size int64) error {
+	f.step("truncate")
+	return f.File.Truncate(size)
+}
+
+func (f *recorderLog) WriteAt(buf []byte, offset int64) (int, error) {
+	f.step("rewrite tail")
+	return f.File.WriteAt(buf, offset)
+}
+
+func (f *recorderLog) Seek(offset int64, whence int) (int64, error) {
+	f.step("seek")
+	return f.File.Seek(offset, whence)
+}
+
+func (f *recorderLog) Write(buf []byte) (int, error) {
+	f.step("write")
+	return f.File.Write(buf)
+}
+
+func (f *recorderLog) Close() error {
+	f.step("close")
+	return f.File.Close()
+}
+
+func TestFailureRecorderStopsAtPostDeadlineIOBound(t *testing.T) {
+	steps := []string{"token lookup", "lstat", "open", "lock", "stat", "read tail", "truncate", "rewrite tail", "seek", "write"}
+	for i, next := range steps {
+		name := next
+		if next == "rewrite tail" {
+			name = "expiry after truncate keeps the tail"
 		}
-		return ""
-	}, logAfter: expired, logged: func() { close(written) }}).Run()
-	assertAllow(t, ClientCopilot, out)
-	close(unblock)
-	<-written
-	entries, err := ReadRecentFailures(token, 1)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("failure was not recorded after logging resumed: %v %v", entries, err)
+		t.Run(name, func(t *testing.T) {
+			token := fullLog(t)
+			logPath := failurePath(token)
+			var tail []byte
+			if next == "rewrite tail" {
+				full, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, tail, _ = bytes.Cut(full[len(full)-failureLogLimit/2:], []byte("\n"))
+			}
+			workDeadline := time.Now().Add(time.Hour)
+			ctx, cancel := context.WithDeadline(t.Context(), workDeadline)
+			defer cancel()
+			logDeadline := workDeadline.Add(failureLogBudget)
+			var calls []string
+			step := func(name string) { calls = append(calls, name) }
+			lstat := lstatFailureLog
+			t.Cleanup(func() { lstatFailureLog = lstat })
+			lstatFailureLog = func(path string) (os.FileInfo, error) {
+				step("lstat")
+				return lstat(path)
+			}
+			clockReads := 0
+			r := Runner{
+				ClientName: "claude",
+				Getenv: func(string) string {
+					step("token lookup")
+					return token
+				},
+				Now: func() time.Time {
+					clockReads++
+					if clockReads > 1 && len(calls) >= i {
+						return logDeadline
+					}
+					return workDeadline
+				},
+				openLog: func(path string, flags int, perm os.FileMode) (logFile, error) {
+					step("open")
+					f, err := os.OpenFile(path, flags, perm)
+					if err != nil {
+						return nil, err
+					}
+					return &recorderLog{File: f, step: step}, nil
+				},
+				logAfter: never,
+			}
+			r.recordEntriesDeadline(ctx, Failure{Stage: "session"})
+			want := slices.Clone(steps[:i])
+			if next == "rewrite tail" {
+				want = append(want, next)
+				got, err := os.ReadFile(logPath)
+				if err != nil || !bytes.Equal(got, tail) {
+					t.Errorf("log after expiry during rotation has %d bytes, want the retained %d-byte tail, err = %v", len(got), len(tail), err)
+				}
+			}
+			if i > slices.Index(steps, "open") {
+				want = append(want, "close")
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("recorder operations = %v, want %v", calls, want)
+			}
+		})
 	}
 }
 

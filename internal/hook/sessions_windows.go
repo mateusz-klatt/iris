@@ -42,9 +42,10 @@ func touchSessionsLock(f *os.File, now time.Time) {
 // Keep an unchanged attention file only when one open handle (excluding write and
 // delete sharing) confirms a regular, single-link non-reparse file owned by the
 // current user with an owner-only DACL and the exact expected content.
-func (m fileMemory) refreshAttention(path, want string) bool {
+func (m fileMemory) refreshAttention(path, want string, deadline time.Time) bool {
+	mono := m.monoClock()
 	pathp, err := windows.UTF16PtrFromString(extendedWindowsPath(path))
-	if err != nil {
+	if err != nil || deadlineExpired(mono, deadline) {
 		return false
 	}
 	h, err := openAttentionFile(
@@ -61,18 +62,21 @@ func (m fileMemory) refreshAttention(path, want string) bool {
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 	var info windows.ByHandleFileInformation
-	if attentionFileInfo(h, &info) != nil {
+	if deadlineExpired(mono, deadline) || attentionFileInfo(h, &info) != nil {
 		return false
 	}
 	const nonRegular = windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT | windows.FILE_ATTRIBUTE_DEVICE
+	if deadlineExpired(mono, deadline) {
+		return false
+	}
 	ft, ftErr := attentionFileType(h)
 	if ftErr != nil || ft != windows.FILE_TYPE_DISK || info.FileAttributes&nonRegular != 0 || info.NumberOfLinks != 1 {
 		return false
 	}
-	if !attentionOwnerOnly(h) {
+	if deadlineExpired(mono, deadline) || !attentionOwnerOnly(h) {
 		return false
 	}
-	got, err := readAttentionHandle(h, len(want))
+	got, err := readAttentionHandle(h, len(want), mono, deadline)
 	if err != nil || string(got) != want {
 		return false
 	}
@@ -81,14 +85,17 @@ func (m fileMemory) refreshAttention(path, want string) bool {
 		return true
 	}
 	ts := windows.NsecToFiletime(now.UnixNano())
-	return setAttentionFileTime(h, nil, &ts, &ts) == nil
+	return !deadlineExpired(mono, deadline) && setAttentionFileTime(h, nil, &ts, &ts) == nil
 }
 
-func readAttentionHandle(h windows.Handle, wantLen int) ([]byte, error) {
+func readAttentionHandle(h windows.Handle, wantLen int, now func() time.Time, deadline time.Time) ([]byte, error) {
 	buf := make([]byte, wantLen+1)
 	total := 0
 	for total < len(buf) {
 		var n uint32
+		if deadlineExpired(now, deadline) {
+			return nil, os.ErrDeadlineExceeded
+		}
 		if err := readAttentionFile(h, buf[total:], &n, nil); err != nil {
 			return nil, err
 		}
