@@ -258,7 +258,7 @@ func (r Runner) Run() Output {
 	defer func() {
 		var entries []Failure
 		for _, obs := range observations {
-			entries = append(entries, Failure{Stage: stageObserved, Error: obs})
+			entries = append(entries, Failure{Stage: stageObserved, Error: obs, Key: state.cause(obs)})
 		}
 		if failure != nil {
 			entries = append(entries, Failure{Stage: failureStage, Error: failureText(failure), Shape: state.payloadShape()})

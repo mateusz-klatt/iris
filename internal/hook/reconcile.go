@@ -2,10 +2,13 @@ package hook
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	neturl "net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -181,7 +184,7 @@ func (r Runner) reconcile(ctx context.Context, ev Event, state *runState) Output
 			state.observe(reconcileSkippedObservation(out.AllowlistedSkipReason(), out.Skipped))
 		}
 		if n := out.TotalUnchecked(); n > 0 {
-			state.observe(reconcileSkippedObservation(hubclient.SkipReasonUnusablePath, n))
+			state.observeCause(reconcileSkippedObservation(hubclient.SkipReasonUnusablePath, n), uncheckedCause(repo.Worktree, out.UncheckedPaths))
 		}
 		// After a command, the answer's attention is said as an edit's is (ADR 017, decision 6).
 		note := ""
@@ -381,6 +384,19 @@ const (
 	// paths without a recognized allowlisted reason.
 	ReconcileSkippedUnknown = "shell reconcile skipped (unknown)"
 )
+
+// uncheckedCause is the Failure.Key of the paths a status could not be checked for: the same names
+// in the same worktree are one cause, however many commands run. The hub names at most 100 paths,
+// so a change beyond those shows only in the observation's count. It is empty, and the observation
+// written every time, for a hub that names none.
+func uncheckedCause(worktree string, paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	sorted := slices.Sorted(slices.Values(paths))
+	sum := sha256.Sum256([]byte(worktree + "\x00" + strings.Join(sorted, "\x00")))
+	return hex.EncodeToString(sum[:16])
+}
 
 func reconcileSkippedObservation(reason string, skipped int) string {
 	kind := ReconcileSkippedUnknown

@@ -847,19 +847,41 @@ func sameDir(a, b string) bool {
 // directory (as when client.json relocates token_file), beside fallback as well, merging both
 // logs in chronological order and retaining the newest failureRead entries. Entries from any
 // readable log are returned alongside any read error from the other log so partial diagnostics
-// are never discarded.
+// are never discarded. Of entries that say the same for one cause only the newest is kept.
 func readMergedLog(primary, fallback string, read func(string, int) ([]hook.Failure, error)) ([]hook.Failure, error) {
 	entries, primaryErr := read(primary, failureRead)
 	if strings.TrimSpace(fallback) == "" || sameDir(primary, fallback) {
-		return entries, primaryErr
+		return newestPerCause(entries), primaryErr
 	}
 	extra, fallbackErr := read(fallback, failureRead)
 	entries = append(entries, extra...)
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time.Before(entries[j].Time) })
+	entries = newestPerCause(entries)
 	if len(entries) > failureRead {
 		entries = entries[len(entries)-failureRead:]
 	}
 	return entries, errors.Join(primaryErr, fallbackErr)
+}
+
+// newestPerCause keeps only the latest of the entries that have the same client, text and key. The
+// hook repeats those while a cause lasts, and they are one observation (#747). It goes by their
+// time, because a log is out of order after a clock was set back. Entries without a key all stay.
+func newestPerCause(entries []hook.Failure) []hook.Failure {
+	type cause struct{ client, text, key string }
+	newest := map[cause]int{}
+	for i, e := range entries {
+		c := cause{e.Client, e.Error, e.Key}
+		if last, seen := newest[c]; !seen || !e.Time.Before(entries[last].Time) {
+			newest[c] = i
+		}
+	}
+	kept := make([]hook.Failure, 0, len(entries))
+	for i, e := range entries {
+		if e.Key == "" || newest[cause{e.Client, e.Error, e.Key}] == i {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 func joinDetail(detail, note string) string {

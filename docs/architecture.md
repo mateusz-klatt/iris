@@ -1433,12 +1433,15 @@ will not interrupt, can still run past the limit, and the hook sends the kill wi
 see it land. On Windows only the process Iris started is killed, so what it started can outlive
 the limit; that has not been measured there.
 
-The hub skips unusable status paths, such as a Unix filename with a backslash or a leading
-drive prefix, and still records the usable subset (empty when none are usable) as the baseline
-so later changes to usable files are compared and claimed. Skipped paths get no comparison or
-claim; the response names them in `unchecked_paths`, and the hook records the count in
-`hook-observed.log`, where `iris doctor` reads it. The `message` the model sees does not name them,
-so one odd file does not repeat the same text after every command.
+The hub skips unusable status paths, such as a Unix filename with a backslash or a leading drive
+prefix, and still records the usable subset (empty when none are usable) as the baseline so later
+changes to usable files are compared and claimed. Skipped paths get no comparison or claim; the
+response names them in `unchecked_paths`, and the hook records the count in `hook-observed.log`,
+where `iris doctor` reads it. The hook does not repeat an entry that its log has from the last hour
+with the same client, names, worktree and count. Doctor, which looks back 24 hours, counts such
+entries once, so a file that stays there is one observation however many commands run. Another set
+of names is another observation. The `message` the model sees does not name them, so one odd file
+does not repeat the same text after every command.
 
 Status compares each path's two-letter code, not its content. A second change to a path that
 was already dirty therefore goes unseen. A submodule is a single path in its superproject: it
