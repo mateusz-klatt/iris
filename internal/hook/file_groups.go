@@ -74,5 +74,5 @@ func (r Runner) placeOf(dir string, repo gitinfo.Repo, places map[string]gitinfo
 // reconcileRequest names the checkout a shell status was taken in, so a hub that names
 // file_claims attributes nothing from one that is not the Execution's (ADR 033).
 func reconcileRequest(execution string, generation int, phase string, status map[string]string, repo gitinfo.Repo) hubclient.ReconcileRequest {
-	return hubclient.ReconcileRequest{ExecutionID: execution, Generation: generation, Kind: phase, Status: status, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit}
+	return hubclient.ReconcileRequest{ExecutionID: execution, Generation: generation, Kind: phase, Status: status, Worktree: repo.Worktree, WorktreeID: repo.WorktreeID, RemoteURL: repo.RemoteURL, RootCommit: repo.RootCommit, Branch: repo.Branch}
 }

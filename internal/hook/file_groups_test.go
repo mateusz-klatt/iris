@@ -93,9 +93,9 @@ func TestAnUnreadableNestedCheckoutLeavesItsPathsWithTheEvent(t *testing.T) {
 
 // A reconcile names the checkout its status came from.
 func TestAReconcileNamesTheCheckoutOfItsStatus(t *testing.T) {
-	repo := gitinfo.Repo{Worktree: "/src/app/frontend", WorktreeID: "dev:9", RemoteURL: "https://example.com/frontend.git", RootCommit: "root"}
+	repo := gitinfo.Repo{Worktree: "/src/app/frontend", WorktreeID: "dev:9", RemoteURL: "https://example.com/frontend.git", RootCommit: "root", Branch: "feat"}
 	got := reconcileRequest("ex_1", 2, "after", map[string]string{"a": " M"}, repo)
-	want := hubclient.ReconcileRequest{ExecutionID: "ex_1", Generation: 2, Kind: "after", Status: map[string]string{"a": " M"}, Worktree: "/src/app/frontend", WorktreeID: "dev:9", RemoteURL: "https://example.com/frontend.git", RootCommit: "root"}
+	want := hubclient.ReconcileRequest{ExecutionID: "ex_1", Generation: 2, Kind: "after", Status: map[string]string{"a": " M"}, Worktree: "/src/app/frontend", WorktreeID: "dev:9", RemoteURL: "https://example.com/frontend.git", RootCommit: "root", Branch: "feat"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}

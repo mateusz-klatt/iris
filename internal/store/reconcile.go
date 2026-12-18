@@ -68,8 +68,22 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 		return nil, fail("bad_request", "reconciliation kind must be before or after")
 	}
 	empty := map[string]any{"message": "", "conflicts": []map[string]any{}}
+	// The branch is a fact about the checkout the status was taken in. It is recorded even where
+	// nothing below may be attributed: in a checkout that several sessions share, or one that is
+	// not this Execution's.
+	branch, key := r.Branch, ""
+	switch {
+	case r.Worktree == "":
+		// An older client names no checkout, so what it says about a branch is not known to be ours.
+		branch, key = "", e.WorktreeKey
+	case r.WorktreeID == "" && sameWorktree(r.Worktree, e.Worktree):
+		key = e.WorktreeKey
+	}
+	err := t.observeBranch(e.Host, key, r.WorktreeID, branch)
+	if err != nil {
+		return nil, err
+	}
 	var count int
-	var err error
 	if err = t.row("SELECT COUNT(*) FROM Execution WHERE repository_id=? AND host_id=? AND worktree=? AND state='active'", e.Repo, e.Host, e.Worktree).Scan(&count); err != nil {
 		return nil, err
 	}
@@ -140,7 +154,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	changed, left := shellChanges(previous, status, r.Scope)
 	changed = cleanStatusPaths(changed)
 	left = cleanStatusPaths(left)
-	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, changed)
+	out, err := t.checkPaths(e.Repo, e.Host, e.Worktree, e.WorktreeKey, e.ID, "", changed)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +169,7 @@ func (t *transaction) reconcileChanges(e execution, r Request) (map[string]any, 
 	// A write a shell or Codex's js tool made is claimed for this session afterwards, as an edit
 	// tool's would have been before (gap review C7). A path someone else holds stays theirs, and
 	// the message above reports it.
-	claimed, skipped, err := t.autoClaim(e, changed)
+	claimed, skipped, err := t.autoClaim(e, branch, changed)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +303,9 @@ func (t *transaction) revokeLeft(e execution, paths []string) (bool, error) {
 
 // autoClaim gives e an automatic claim on each path no other Execution holds, as touch does,
 // and renews e's own automatic claims, up to the claim limit. It returns the paths e now holds
-// and how many it could not claim.
-func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, error) {
+// and how many it could not claim. branch is the one read with the status: the Execution's own is
+// where its session started, which says nothing about the checkout now (#754).
+func (t *transaction) autoClaim(e execution, branch string, paths []string) ([]string, int, error) {
 	policy, _, err := t.policy(e.Repo)
 	if err != nil {
 		return nil, 0, err
@@ -300,6 +315,7 @@ func (t *transaction) autoClaim(e execution, paths []string) ([]string, int, err
 		return nil, 0, err
 	}
 	loc := e.location()
+	loc.branch = branch
 	cs, err := t.claimRows(e.Repo)
 	if err != nil {
 		return nil, 0, err
