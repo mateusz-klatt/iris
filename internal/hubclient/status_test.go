@@ -156,6 +156,41 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"plain token with a colon: at@home":      "plain token with a colon: at@home",
 		"a=https:u:s3cret@hub.example=b":         "a=" + unparsedHubURL,
 		"upstream=https:user:s3cret@hub.example": "upstream=" + unparsedHubURL,
+		// Passwords containing "/", "?", "#", a space or "|" before "@host" (#771).
+		"https://user:s3c/ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:s3c?ret@hub.example/path?q=1":                    "https://hub.example/path?q=1",
+		"https://user:s3c#ret@hub.example/path#top":                    "https://hub.example/path#top",
+		"https://user:s3c ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:s3c|ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:80|ret@hub.example/path":                         "https://hub.example/path",
+		"https://:s3c/ret@hub.example/path":                            "https://hub.example/path",
+		"https://us!er:80/ret@hub.example/path":                        "https://hub.example/path",
+		"https://[u:s3c/ret@hub.example/path":                          "https://hub.example/path",
+		"https://[bad!]:80/ret@hub.example/path":                       "https://hub.example/path",
+		"https://user:p@ss|w0rd@hub.example/path":                      "https://hub.example/path",
+		"https://user:s3cret@hub.example|status=200":                   "https://hub.example|status=200",
+		"https://user:s3c//ret@hub.example/path":                       "https://hub.example/path",
+		"https://user:s3c/r@t@hub.example/a@b":                         "https://hub.example/a@b",
+		"https://user:s3c/ret@hub.example":                             "https://hub.example",
+		"https://user:s3c/ret@hub.example:8443/path":                   "https://hub.example:8443/path",
+		"https://user:s3c/ret@[fd00::1]:8443/path":                     "https://[fd00::1]:8443/path",
+		"see 'https://user:s3c ret@hub.example'.":                      "see 'https://hub.example'.",
+		"see 'https://user:s3c ret@[fd00::1]'.":                        "see 'https://[fd00::1]'.",
+		"see (https://user:s3c ret@hub.example).":                      "see (https://hub.example).",
+		"see [https://user:s3c ret@hub.example]":                       "see [https://hub.example]",
+		"see https://user:s3c ret@hub.example/x and mail me@x.example": "see https://hub.example/x and mail me@x.example",
+		"//u:s3c/ret@hub.example/,https:u:s3cret@host":                 "//hub.example/," + unparsedHubURL,
+		// Non-credential authorities and unclosed password prefixes keep their diagnostic text.
+		"https://[fd00::1]/a@b":                                 "https://[fd00::1]/a@b",
+		"proxy https://localhost:8443 and mail me@example.com":  "proxy https://localhost:8443 and mail me@example.com",
+		`proxy="https://bad:port" and mail me@example.com`:      `proxy="https://bad:port" and mail me@example.com`,
+		"//bad:port and https://user:s3c/ret@hub.example/":      "//bad:port and https://hub.example/",
+		"//bad:port //user:s3c/ret@hub.example/":                "//bad:port //hub.example/",
+		"https://bad:port/no-at":                                "https://bad:port/no-at",
+		"https://bad:port/not-host@[]":                          "https://bad:port/not-host@[]",
+		"https://bad:port/not-host@[bad!]":                      "https://bad:port/not-host@[bad!]",
+		"https://bad:port/not-host@host:bad":                    "https://bad:port/not-host@host:bad",
+		"https://bad:port/not-host@/":                           "https://bad:port/not-host@/",
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
@@ -187,6 +222,18 @@ func TestTrimURLDecorIsLinear(t *testing.T) {
 	}
 	if p, c, s := trimURLDecor("(["); p != "([" || c != "" || s != "" {
 		t.Fatalf("%q %q %q", p, c, s)
+	}
+	for _, repeated := range []string{
+		strings.Repeat("//u:p?", 200_000),
+		strings.Repeat("//u:p?", 200_000) + "@[]",
+	} {
+		scanStart := time.Now()
+		if out := Sanitize(repeated); out != repeated {
+			t.Fatal("unclosed repeated //u:p/ prefix changed without a valid @host")
+		}
+		if elapsed := time.Since(scanStart); elapsed > 5*time.Second {
+			t.Fatalf("repeated //u:p/ scan took %v", elapsed)
+		}
 	}
 }
 
