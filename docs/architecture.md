@@ -77,7 +77,8 @@ path may lose a part that looks like userinfo; conversely, a password that start
 port digits before `/`, `?`, `#`, a space or `|` (`https://user:80/secret@host` or
 `https://user:80|secret@host`) looks like `host:port` (such as
 `https://hub.example:8443|contact=me@example.com`) and is left alone, and an unquoted password
-containing `@` before a space stops at the first `@host` rather than crossing into later words. It then hides an opaque URL that
+containing `@` before a space or `//` stops at the first `@host` rather than crossing into later
+words or adjacent `//` authorities. It then hides an opaque URL that
 carries `@` (`https:user:pass@host`) wherever it starts in a token, from its scheme to the
 token's end; text such as `key:value@thing` is hidden too. Structured values, such as a hub's
 error details or a status document, are redacted string by string. Credentials in any other

@@ -293,13 +293,14 @@ func userinfoEndAt(message string, floor, slash int, checked *int, quotes *quote
 	singleQuoted := closeQuote == '\''
 	end := authorityPrefixEnd(text, singleQuoted)
 	best := strings.LastIndexByte(text[:end], '@') + 1
-	if end == len(text) || singleQuoted && text[end] == '\'' {
+	if end == len(text) || singleQuoted && text[end] == '\'' || start < *checked {
 		return best
 	}
-	if best == 0 && (start < *checked || !hasUserColon(text[:end])) {
+	if best == 0 && !hasUserColon(text[:end]) {
 		return 0
 	}
 	i := end
+	earlyStop := false
 	for ; i < len(text); i++ {
 		c := text[i]
 		if c == '"' || c == '<' || c == '>' || c == '\r' || c == '\n' ||
@@ -307,10 +308,12 @@ func userinfoEndAt(message string, floor, slash int, checked *int, quotes *quote
 			break
 		}
 		if c == '/' && i > 0 && i+1 < len(text) && text[i+1] == '/' &&
-			(best > 0 || strings.IndexByte(" \t:|,;", text[i-1]) >= 0) {
+			(best > 0 && closeQuote == 0 || strings.IndexByte(" \t:|,;", text[i-1]) >= 0) {
+			earlyStop = best > 0 && closeQuote == 0 && strings.IndexByte(" \t:|,;", text[i-1]) < 0
 			break
 		}
 		if best > 0 && closeQuote == 0 && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
+			earlyStop = true
 			break
 		}
 		if c == '@' {
@@ -326,8 +329,8 @@ func userinfoEndAt(message string, floor, slash int, checked *int, quotes *quote
 			}
 		}
 	}
-	if best == 0 {
-		*checked = start + i
+	if !earlyStop {
+		*checked = max(*checked, start+i)
 	}
 	return best
 }
@@ -475,7 +478,7 @@ func validHostSegment(host string, trim bool) bool {
 		return validBracketHost(host)
 	}
 	if colon := strings.IndexByte(host, ':'); colon >= 0 {
-		return isPlainHost(host[:colon]) && isPort(host[colon+1:])
+		return isPlainHost(host[:colon]) && (colon+1 == len(host) || isPort(host[colon+1:]))
 	}
 	return isPlainHost(host)
 }
@@ -490,7 +493,7 @@ func validBracketHost(s string) bool {
 			return false
 		}
 	}
-	return close == len(s)-1 || s[close+1] == ':' && isPort(s[close+2:])
+	return close == len(s)-1 || s[close+1] == ':' && (close+2 == len(s) || isPort(s[close+2:]))
 }
 
 func isPlainHost(s string) bool {
