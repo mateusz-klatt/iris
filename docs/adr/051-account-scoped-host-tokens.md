@@ -1,6 +1,6 @@
 # ADR 051: Account-scoped host tokens and self-service computer enrollment
 
-Status: Proposed, for issue #795 (for architectural decision by Carbon / WSL). Extends
+Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #795. Extends
 [ADR 040](040-host-bound-tokens.md). Not built.
 
 ## Context
@@ -133,6 +133,16 @@ When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_
    and gain `rw` access when an operator's agent later joined by remote URL. New repositories are
    registered by an operator (or an unowned host token, or a future operator `iris repo add`
    command), and an operator grants `rw` to members in the console.
+4. **Active sessions and ADR 049 `lostPlace` in `register`:** under ADR 032 and ADR 049, a hook
+   from another checkout `C` (such as a submodule) does not move an active Execution `e` or a
+   returning `lostPlace` Execution `place` out of its home repository `A`. For a member-owned host
+   token, `register` enforces `rw` on the Execution's target repository (`e.Repo` when active,
+   `place.Repo` when `lostPlace` matches, or resolved `R` otherwise) so `lostPlace` never
+   resurrects an Execution into a repository whose `rw` grant was revoked, while an active or
+   returning session in `rw` repository `A` is not failed `403` when its shell stands in an
+   ungranted or `ro` submodule `C`. `canonicalWorktree` and `observeBranch` run only when `r`'s
+   checkout itself resolves to a repository where the member holds `rw`, so `C` experiences zero
+   database writes.
 
 ### 5. Delivery: short-lived single-use enrollment code (`iris setup --enroll`)
 
@@ -192,16 +202,20 @@ All revocation effects commit in the same store transaction as the account chang
 
 - **Account disabled (`disabled = true` or `role = 'none'`).** Revokes all personal `HostToken`
   rows of the account (`revoked_ms = now`), deletes all pending `HostEnrollment` rows, marks active
-  Executions on those bound hosts `lost` (revoking their live claims and waking waiters), and
-  closes their `/v1/watch` WebSockets. Re-enabling the account never revives revoked tokens.
+  Executions on those bound hosts `lost` (revoking their live claims and waking waiters), revokes
+  any outstanding wake tickets (`POST /v1/wake-tickets`) for those Executions and wakes stream
+  subscribers so idle direct-bearer and wake-ticket `/v1/watch` WebSockets close immediately.
+  Re-enabling the account never revives revoked tokens.
 - **Account demoted (`operator` -> `member`).** Applies the same immediate revocation of all
-  personal `HostToken` rows and pending `HostEnrollment` rows and drops their active Executions
-  and claims, so no token issued while operator outlives demotion.
+  personal `HostToken` rows and pending `HostEnrollment` rows, drops their active Executions and
+  claims, and revokes their wake tickets / closes their `/v1/watch` WebSockets so no token issued
+  while operator outlives demotion.
 - **Member repository grant removed or downgraded (`rw` -> `ro`) on repository `R`.** In the same
   transaction, marks any active Executions of the member's personal host tokens in `R` as `lost`
   **and** revokes every live `Claim` with `Claim.repository_id = R` held by any Execution on those
   bound hosts — including ADR 033 cross-repository/submodule claims held by an Execution registered
-  in another repository `A` — waking eligible waiters. The token remains valid for the member's
+  in another repository `A` — waking eligible waiters, and revokes wake tickets / closes active
+  `/v1/watch` WebSockets for those lost Executions. The token remains valid for the member's
   other `rw` repositories, while access and claims in `R` stop immediately.
 - **Password change, owner recovery and console activation.** Delete pending `HostEnrollment` rows
   of the affected account(s). Existing enrolled `HostToken` rows stay active so routine password
@@ -267,10 +281,14 @@ All revocation effects commit in the same store transaction as the account chang
    - cannot send cross-repository mail to agents or `human`/`repo:` in repo B or repo C (`not_found`);
    - sees only repo A, repo B and own `outside:<host>` in `GET /v1/agents?all=true` and `claims`;
    - cannot create a new repository D (`403 forbidden`, identical error to repo C);
+   - keeps an active or `lostPlace`-returning session in repo A alive when a hook fires from an
+     ungranted or `ro` submodule C (with zero DB writes on C), while refusing `lostPlace`
+     resurrection into a repository whose `rw` grant was removed;
    - keeps ADR 040's host-binding isolation (cannot act for another host's Execution in repo A).
 2. **End of access and demotion:**
    - disabling the account revokes its personal host tokens, cancels pending enrollments, loses its
-     active Executions, releases its live claims, and closes its `/v1/watch` stream;
+     active Executions, releases its live claims, revokes its wake tickets, and closes both
+     direct-bearer and wake-ticket `/v1/watch` streams immediately;
    - demoting `operator` -> `member` immediately revokes its personal host tokens and drops active
      Executions/claims;
    - removing or downgrading (`rw` -> `ro`) a member's grant on repo A immediately drops active
