@@ -1,9 +1,10 @@
 # ADR 049: A session keeps its place when its registration is lost
 
-Status: accepted on 2026-12-18 by the coordinator (holzera), for issue #783. Not built. Extends
-[ADR 032](032-repository-identity-learning-and-isolation.md) to the moment after a loss. Amends D6 in
-the architecture and decision 2 of [ADR 034](034-sessions-outside-git.md): a registration on the
-outside route can then create an Execution in a repository.
+Status: implemented (2026-12-19, issue #783); accepted on 2026-12-18 by the coordinator
+(holzera). Extends [ADR 032](032-repository-identity-learning-and-isolation.md) to the moment after
+a loss. Amends D6 and D11 in the architecture and decision 2 of
+[ADR 034](034-sessions-outside-git.md): a registration on the outside route can then create an
+Execution in a repository.
 
 ## Problem
 
@@ -65,8 +66,8 @@ request field, and it works with clients that are already installed.
 Hookless succession (`succeed`, ADR 035) already copies the repository, worktree, branch and mailbox
 of the lost Execution, but not the worktree key. That stays so: the next event from the session's
 own checkout fills in the current key. If such an Execution is lost while its key is still empty,
-the rule takes the key from the session's newest earlier Execution that has one and whose worktree
-is the same, compared as in point 2. If there is none, the key stays empty. Without a key, claims
+the rule takes the key from the session's newest earlier Execution in the same repository that has
+one and whose worktree is the same, compared as in point 2. If there is none, the key stays empty. Without a key, claims
 that take their place from the Execution count for the whole repository (ADR 037). With current
 clients, claims on edited files carry the key of their own checkout.
 
@@ -173,8 +174,9 @@ Each starts with a session in checkout A whose lease has expired, except where i
 - Which clients report a changed directory in later hooks at all?
 - How far does the computed start time of one process move on WSL between two hooks of a session,
   above all over a long pause or after the computer sleeps? Each hook that registers stores the
-  current value, so only the change since the last one counts. The report came from there. It didn't
-  change in the first nine minutes measured. If it moves by more than two seconds in practice, the
-  rule would miss the reported case, and the process needs the better identity named in Limits.
+  current value, so only the change since the last one counts. The report came from there. On
+  2026-12-18 WSL measured five hours awake with no change in `btime` (logged in #783); sleep was
+  not measured. The two-second tolerance ships as decided; a clock step past two seconds falls back
+  to placement by the request's checkout, as noted in Limits.
 - #772 changes `checkProcessSuperseded`, and #776 will change the heartbeat or the handover in the
   same file. This is written against main after #772.

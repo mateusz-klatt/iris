@@ -479,6 +479,22 @@ A Codex root thread's shim in id mode waits the same grace period on its first b
 shims never create Executions, adopt them or hand over mail, so this fallback and the adoption
 below belong to the chain above alone.
 
+A lost registration does not move a session out of its repository
+([ADR 049](adr/049-session-place-after-a-loss.md)). When a hook registers a session with no active
+Execution and the newest Execution of that host, client and session id that a hook has seen is
+`lost`, belongs to a repository rather than its host's outside-git context, has no parent, runs one
+top-level session (marked single-session except Cursor, or Claude Code), and names the same client
+process (same pid and start times within two seconds, both known), a request from another checkout
+or from outside git returns the new Execution to the lost one's repository, worktree, worktree key,
+branch and mailbox without learning aliases from the request. A registration on the outside route
+can therefore create an Execution in a repository (amending ADR 034 decision 2). A request from the
+same checkout (by worktree path or worktree key) registers as usual so a re-cloned directory or
+rewritten history is resolved afresh. If the lost Execution has no worktree key (for example after
+hookless succession), it takes the key from the session's newest earlier Execution in that
+repository at the same worktree, if any. This does not protect sessions in a shared process without
+a single-session mark (such as Codex app-server or Cursor), processes the hook cannot identify, or
+a clock step past two seconds on Linux.
+
 A shim also looks on its heartbeat tick ([ADR 027](adr/027-shim-binds-on-its-tick.md)). Without
 that, one that had no tool call yet, or lost its generation and had no call since, renewed
 nothing. The session then ran on the hook-only lease, and idle past it between hooks it took a new
@@ -1365,7 +1381,9 @@ path. A match on root commit alone, which is what forks look like, and unresolve
 contradictions are only suggestions for a human. Without a remote the identity is
 local to the path. A session outside any git checkout has no repository identity: it belongs to its
 host's context, a record marked `outside:<host>` that learns no alias and that git resolution never
-finds, and an active Execution keeps its record across the two kinds (ADR 034). Repeated
+finds. An active Execution keeps its record across the two kinds (ADR 034), and after a loss the
+same client process registering on the outside route still returns to its repository instead of
+moving to the outside context ([ADR 049](adr/049-session-place-after-a-loss.md)). Repeated
 registration learns aliases but preserves its active
 Execution, mailbox and claims. A changed known root requires operator repair.
 
