@@ -558,7 +558,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 		// checkout's place in that worktree, it is the checkout's own path (ADR 033). A Windows
 		// checkout's names lose the trailing dots and spaces Windows strips, as the hook's paths
 		// and the checkout's prefix already have.
-		if w := r.Checkout.Worktree; len(w) >= 2 && w[1] == ':' {
+		if isWindowsWorktree(r.Checkout.Worktree) {
 			p = win32Path(p)
 		}
 		rest, ok := strings.CutPrefix(p, r.Checkout.Prefix+"/")

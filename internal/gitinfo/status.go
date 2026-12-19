@@ -63,6 +63,9 @@ func Status(ctx context.Context, root string) (map[string]string, error) {
 
 // StatusScope is Status in the given scope, recording into a as it runs.
 func StatusScope(ctx context.Context, root string, scope Scope, a *Attempt) (map[string]string, error) {
+	if NeedsVerbatimRoot(root) {
+		return nil, ErrVerbatimGitRoot
+	}
 	ignore := "--ignore-submodules=untracked"
 	if scope == ReducedScope {
 		ignore = "--ignore-submodules=dirty"

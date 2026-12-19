@@ -29,8 +29,15 @@ func hookPath(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return gitHookPath(ctx, repo.Worktree)
+}
+
+func gitHookPath(ctx context.Context, worktree string) (string, error) {
+	if gitinfo.NeedsVerbatimRoot(worktree) {
+		return "", gitinfo.ErrVerbatimGitRoot
+	}
 	cmd := proc.OnPath(ctx, "git", "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-	cmd.Dir = repo.Worktree
+	cmd.Dir = worktree
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("find Git hooks directory: %w", err)
@@ -367,6 +374,9 @@ func AdvisoryText(items []hubclient.Advisory) string {
 // both ends of a rename included. Without a commit it also works before the first commit. A staged
 // submodule is listed even when the configuration ignores it, because Git commits it all the same.
 func staged(ctx context.Context, worktree string, commit ...string) ([]string, error) {
+	if gitinfo.NeedsVerbatimRoot(worktree) {
+		return nil, gitinfo.ErrVerbatimGitRoot
+	}
 	args := append(append([]string{"diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"}, commit...), "--")
 	cmd := proc.OnPath(ctx, "git", args...)
 	cmd.Dir = worktree

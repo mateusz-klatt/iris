@@ -604,15 +604,36 @@ func stricter(a, b string) string {
 	return a
 }
 
-// sameWorktree is whether two worktree paths spell one directory. A path with a drive letter is a
-// Windows one: its separators, a trailing separator and its case are folded, as Windows reads it.
+// isWindowsWorktree reports whether p spells a Windows checkout path: a drive path (C:\...),
+// a UNC path (\\server\...), or a verbatim extended path (\\?\C:\... or \\?\UNC\...).
+func isWindowsWorktree(p string) bool {
+	if len(p) >= 2 && asciiLetter(p[0]) && p[1] == ':' {
+		return true
+	}
+	return strings.HasPrefix(p, `\\`)
+}
+
+// foldWindowsWorktree turns a Windows drive, UNC or verbatim (\\?\) worktree path into a
+// comparable forward-slash spelling without stripping trailing dots or spaces from directory names.
+func foldWindowsWorktree(p string) string {
+	if rest, ok := strings.CutPrefix(p, `\\?\`); ok {
+		if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+			p = `\\` + rest[4:]
+		} else {
+			p = rest
+		}
+	}
+	return strings.TrimRight(strings.ReplaceAll(p, `\`, "/"), "/")
+}
+
+// sameWorktree is whether two worktree paths spell one directory. A Windows drive, UNC or verbatim
+// (\\?\) path has its separators, a trailing separator and its case folded, as Windows reads it,
+// while preserving trailing dots and spaces so \\?\C:\outer\child  stays distinct from C:\outer\child.
 // A POSIX path loses only a trailing slash, and keeps its case and any backslash, which there is a
 // character of a name.
 func sameWorktree(a, b string) bool {
-	windows := func(p string) bool { return len(p) >= 2 && p[1] == ':' }
-	if windows(a) || windows(b) {
-		fold := func(p string) string { return strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/") }
-		return strings.EqualFold(fold(a), fold(b))
+	if isWindowsWorktree(a) || isWindowsWorktree(b) {
+		return strings.EqualFold(foldWindowsWorktree(a), foldWindowsWorktree(b))
 	}
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }

@@ -16,6 +16,9 @@ import (
 // directly. A count from git status or git diff would depend on whose stat data the index
 // last recorded, and changes when another git refreshes it.
 func LineEndings(ctx context.Context, root string) (crlf, text int, err error) {
+	if NeedsVerbatimRoot(root) {
+		return 0, 0, ErrVerbatimGitRoot
+	}
 	if conversion(ctx, root) {
 		return 0, 0, nil
 	}

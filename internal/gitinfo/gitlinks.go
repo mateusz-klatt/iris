@@ -28,6 +28,9 @@ var (
 // held whole. Without --sparse, a sparse index is listed expanded. A malformed, unterminated or
 // oversized listing, or a git that fails, is an error, never an empty set.
 func Gitlinks(ctx context.Context, root string) ([]string, error) {
+	if NeedsVerbatimRoot(root) {
+		return nil, ErrVerbatimGitRoot
+	}
 	cmd := gitCommand(ctx, root, "--no-optional-locks", "ls-files", "--stage", "-z")
 	var listing gitlinkListing
 	cmd.Stdout = &listing

@@ -37,6 +37,9 @@ func canonicalDisplayPath(raw string) string {
 	if raw == "" {
 		return ""
 	}
+	if verbatim, ok := canonicalVerbatimDisplay(raw); ok {
+		return verbatim
+	}
 	if isUNCPath(raw) {
 		return "//" + strings.Join(cleanDisplay(trimUNC(raw), 2), "/")
 	}
@@ -52,6 +55,37 @@ func canonicalDisplayPath(raw string) string {
 		return ""
 	}
 	return cleaned
+}
+
+// canonicalVerbatimDisplay normalizes a Windows verbatim extended path (\\?\C:\... or
+// \\?\UNC\server\share\...) into the drive or UNC display spelling while keeping trailing dots
+// and spaces intact so distinct verbatim directories never fold together.
+func canonicalVerbatimDisplay(raw string) (string, bool) {
+	rest, ok := strings.CutPrefix(raw, `\\?\`)
+	if !ok {
+		return "", false
+	}
+	if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+		return "//" + strings.Join(cleanVerbatimSegments(rest[4:]), "/"), true
+	}
+	if drive, tail, ok := drivePath(rest); ok {
+		parts := cleanVerbatimSegments(tail)
+		if len(parts) == 0 {
+			return drive + ":/", true
+		}
+		return drive + ":/" + strings.Join(parts, "/"), true
+	}
+	return "", false
+}
+
+func cleanVerbatimSegments(body string) []string {
+	var parts []string
+	for _, seg := range strings.Split(strings.ReplaceAll(body, `\`, "/"), "/") {
+		if seg != "" {
+			parts = append(parts, seg)
+		}
+	}
+	return parts
 }
 
 // worktreePathsEqual compares display paths for the legacy guard fallback.

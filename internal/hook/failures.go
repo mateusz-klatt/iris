@@ -139,17 +139,18 @@ var fixedFailures = []string{
 	"hub request failed: too_large (" + hubclient.LimitClaim + ")",
 	"hub request failed: too_large (" + hubclient.LimitRequestBody + ")",
 	"hub request failed: too_large (unknown)",
-	failHubRedirect, failHubTooLarge, failHubNoExecution, failHubNoAction, failStatusTooLarge,
+	failHubRedirect, failHubTooLarge, failHubNoExecution, failHubNoAction, failStatusTooLarge, failVerbatimGitRoot,
 	hubclient.ErrInvalidHostID.Error(), failHostBindingRequired, failHostMismatch, failExecutionUnavailable,
 }
 
 // The hub client's own failures that carry no hub error envelope, each logged as a fixed text.
 const (
-	failHubRedirect    = "hub answered with a redirect"
-	failHubTooLarge    = "hub response too large"
-	failHubNoExecution = "hub returned no execution id"
-	failHubNoAction    = "hub returned no action"
-	failStatusTooLarge = "git status output exceeds cap"
+	failHubRedirect     = "hub answered with a redirect"
+	failHubTooLarge     = "hub response too large"
+	failHubNoExecution  = "hub returned no execution id"
+	failHubNoAction     = "hub returned no action"
+	failStatusTooLarge  = "git status output exceeds cap"
+	failVerbatimGitRoot = "git cannot run in a Windows checkout whose name ends in a dot or space"
 	// failHubStatus prefixes the status code of an answer without an envelope, from the hub or
 	// from a proxy in front of it, as during a deploy.
 	failHubStatus = "hub answered HTTP "
@@ -394,6 +395,7 @@ func failureText(err error) string {
 		{hubclient.ErrNoExecution, failHubNoExecution},
 		{hubclient.ErrNoAction, failHubNoAction},
 		{gitinfo.ErrStatusTooLarge, failStatusTooLarge},
+		{gitinfo.ErrVerbatimGitRoot, failVerbatimGitRoot},
 	} {
 		if errors.Is(err, known.err) {
 			return known.text

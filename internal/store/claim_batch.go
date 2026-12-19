@@ -111,7 +111,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 			return err
 		}
 		if prefix != "" {
-			if len(worktree) >= 2 && worktree[1] == ':' {
+			if isWindowsWorktree(worktree) {
 				p = win32Path(p)
 			}
 			rest, ok := strings.CutPrefix(p, prefix+"/")
