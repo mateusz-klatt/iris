@@ -37,13 +37,16 @@ every transaction that reads or uses a client, never only in the browser UI:
    `GET /mcp/authorize`).** When `owner_account_id IS NOT NULL`, the lookup joins `ConsoleAccount`
    and requires `a.disabled = 0 AND a.role IN ('operator', 'member')`. A disabled owner's client is
    refused with `invalid_client` (`400`, no redirect).
-2. **Consent preview and decision (`ConnectorConsentRequest`, `ApproveConnectorRequestWithout`,
-   `DenyConnectorRequest`).** After resolving the signed-in console account and verifying the signed
-   request, the store checks `client.OwnerAccountID == "" || client.OwnerAccountID == account.ID`.
-   A mismatch returns `404 not_found` (`"unknown or expired connector request"`) **before**
-   recording the nonce in `ConnectorRequestUsed`. Another person therefore learns neither the
-   client's name nor its callback, cannot approve or deny-redirect it, and cannot spend the owner's
-   pending request.
+2. **Consent preview and decision (`ConnectorConsentRequest`, `ApproveConnectorRequest`,
+   `ApproveConnectorRequestWithout`, `DenyConnectorRequest` via `decideConnectorRequest`).** After
+   resolving the signed-in console account and verifying the signed request, the store checks
+   `client.OwnerAccountID == "" || client.OwnerAccountID == account.ID`. A mismatch returns
+   `404 not_found` (`"unknown or expired connector request"`) **before** both
+   `persistConnectorClock()` and `INSERT INTO ConnectorRequestUsed`. Another person therefore learns
+   neither the client's name nor its callback, cannot approve or deny-redirect it, cannot spend the
+   owner's pending request, and causes no database write. (If a personal client's owner is disabled,
+   `connectorRedirect` refuses with `400 invalid_client`, while an enabled account whose ID does not
+   match an enabled owner's client gets `404 not_found`.)
 3. **Client authentication (`authenticateConnectorClient` on `/mcp/token` and `/mcp/revoke`).**
    The lookup left-joins `ConsoleAccount` on `owner_account_id`, always runs the constant-time
    SHA-256 digest comparison first, and refuses with `invalid_client` when an owner is present and
@@ -53,7 +56,11 @@ every transaction that reads or uses a client, never only in the browser UI:
    `CountCopiedConnectorGrants`).** Every query joins `ConnectorClient c ON c.id = g.client_id` and
    requires `(c.owner_account_id IS NULL OR c.owner_account_id = g.account_id)` alongside
    `a.disabled = 0 AND a.role IN ('operator', 'member')`. A personal client can never redeem a code,
-   refresh a token, or authenticate `/mcp` for any account other than its owner.
+   refresh a token, or authenticate `/mcp` for any account other than its owner. Because
+   `CountCopiedConnectorGrants` inspects pre-migration backups without migrating them
+   (`PRAGMA main.user_version >= 39`), it applies the `c.owner_account_id` filter only when
+   `user_version` is at least ADR 050's migration version, leaving the existing schema 39 and
+   pre-ADR-050 queries unchanged.
 
 ### 2. Hub-wide switch
 
@@ -120,7 +127,10 @@ another person's authorization code. The remaining unauthenticated error-redirec
   which could be approved immediately in the same browser to obtain a 90-day refresh token that
   survives console logout and the 12-hour session limit. Requiring `current_password` closes that
   escalation on a rare operation (typically done once per assistant):
-  - The handler verifies `current_password` outside the store lock using the existing
+  - The handler validates `name`, `redirect_uri` and `auth_method` (via `validateConnectorClient`)
+    **before** calling `passwordRate` or `verify` (matching `consolePassword`), so form typos never
+    consume the shared 5-per-15-minute password attempt budget or Argon2id capacity.
+  - The handler then verifies `current_password` outside the store lock using the existing
     `consoleAuth.passwordRate` (5 attempts per 15 minutes per account, 30 per minute hub-wide;
     `429 rate_limited` with `Retry-After`) and `consoleAuth.verify` (`429 Retry-After: 1` when the
     Argon2id pool is busy, `401 unauthorized` on a wrong password without ending the browser
@@ -142,7 +152,8 @@ HTTPS/loopback transport, exact same-origin `Origin`, console session cookie, se
 
 - `GET /v1/ui/connector/clients` — lists the signed-in person's own registered clients
   (`owner_account_id = account.ID`), ordered by `created_ms, id`, returning
-  `{"clients": [{"client_id", "name", "auth_method", "redirect_uris", "created_ms", "grants"}]}`.
+  `{"clients": [{"client_id", "name", "auth_method", "redirect_uris", "created_ms", "grants"}]}`
+  where `grants` counts the client's grants that still hold a live credential (`liveConnectorGrant`).
   Never returns a secret. Works even when `--connectors` or `--connector-self-register` is off.
 - `POST /v1/ui/connector/clients` — requires `--connectors` and `--connector-self-register`
   (otherwise `404 not_found`). Accepts
@@ -203,7 +214,7 @@ In the console UI (`web/src/`):
 
 ### 7. Migration and rollback
 
-The next schema migration runs:
+The next free schema migration (noting that migration `044` is planned for [ADR 047](047-retry-clock.md) / #677) runs:
 
 ```sql
 ALTER TABLE ConnectorClient ADD COLUMN owner_account_id TEXT REFERENCES ConsoleAccount(id);
@@ -298,9 +309,11 @@ treat personal clients as hub-wide shared clients that any account could approve
    - Creation response carries `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and the
      secret appears in that response only — never in `GET /v1/ui/connector/clients`, hub logs, or
      `ConsoleAction`.
-7. **Migration and owner CLI:** upgrading an existing database preserves existing clients with
-   `owner_account_id IS NULL`; `iris connector client list` displays shared vs owned clients;
-   `iris connector client remove` removes a personal client and revokes its grants.
+7. **Migration, restore-check and owner CLI:** upgrading an existing database preserves existing
+   clients with `owner_account_id IS NULL`; `CountCopiedConnectorGrants` succeeds on pre-migration
+   schema 39 and 40–43 backups without `owner_account_id` and enforces ownership on migrated
+   backups; `iris connector client list` displays shared vs owned clients; `iris connector client
+   remove` persists the connector clock floor, removes a personal client and revokes its grants.
 8. **Console UI and locales:** Account page tests cover preset selection (ChatGPT, Claude, Gemini,
    Other), one-time secret display and clearing on dismiss/unmount, copy buttons, error states
    (wrong password, rate limit, client limit, field errors, CSRF/session expiry), safe-focus
