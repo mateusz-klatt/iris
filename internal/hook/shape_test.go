@@ -43,13 +43,15 @@ func TestDecodeFailureRedactsCredentialsBeforeCuttingLabels(t *testing.T) {
 		{"query in password", "https://user:s3c?ret@x.example/tool", "https://x.example/tool"},
 		{"hash in password", "https://user:s3c#ret@x.example/tool", "https://x.example/tool"},
 		{"space in password", "https://user:s3c ret@x.example/tool", "https://x.example/tool"},
+		{"space and colon in password", "https://user:s3c foo:bar@x.example/tool", "https://x.example/tool"},
+		{"at and slash in password", "https://user:s3c@part/ret@x.example/tool", "https://x.example/tool"},
 		{"pipe in password", "https://user:s3c|ret@x.example/tool", "https://x.example/tool"},
 		{"credential past 128 bytes", "https://user:" + longPass + "@x.example/" + strings.Repeat("a", 140), ("https://x.example/" + strings.Repeat("a", 140))[:128]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := failureEnv(t)
-			key := "https://keyuser:" + longPass + "@k.example/field"
-			event := "https://evuser:s3c/ret@e.example/PostToolUse"
+			key := "https://keyuser:foo bar:baz" + longPass + "@k.example/field"
+			event := "https://evuser:s3c@p/ret@e.example/PostToolUse"
 			payload := fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_name":%q,%q:1}`, tc.tool, key)
 			out := run(scriptHub{}, event, payload, env)
 			assertAllow(t, ClientClaude, out)
@@ -64,7 +66,7 @@ func TestDecodeFailureRedactsCredentialsBeforeCuttingLabels(t *testing.T) {
 				t.Fatalf("event=%q", got.Event)
 			}
 			logged := fmt.Sprintf("%+v", got)
-			for _, secret := range []string{"s3cret", "s3c", "user:", "keyuser", "evuser", longPass[:16]} {
+			for _, secret := range []string{"s3cret", "s3c", "foo:bar", "bar:baz", "user:", "keyuser", "evuser", longPass[:16]} {
 				if strings.Contains(logged, secret) {
 					t.Fatalf("credential fragment %q reached hook-failures.log: %s", secret, logged)
 				}

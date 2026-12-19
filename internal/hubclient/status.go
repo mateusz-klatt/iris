@@ -101,19 +101,19 @@ func RedactURL(hub string) string {
 }
 
 // Sanitize removes userinfo from URLs in a diagnostic. It is the one redaction step every
-// diagnostic leaves Iris through: the CLI's error line, status, doctor, setup and MCP tool
-// errors. A token that is not a URL, or a URL with no userinfo, is kept, including a dial error
-// that merely contains "@" or "://".
+// diagnostic leaves Iris through: the CLI's error line, status, doctor, setup, hook failure and
+// unknown-tool labels, and MCP tool errors. A token that is not a URL, or a URL with no userinfo,
+// is kept, including a dial error that merely contains "@" or "://".
 //
-// It works in two passes. The first hides, in each token, an opaque URL that carries "@"
-// (sanitizeToken); it goes first because a "//" in such a URL's password would otherwise cost it
-// the "@" it is known by. The second removes the userinfo of every authority that follows "//",
-// with or without a scheme, whatever precedes it (a field prefix such as "upstream=") and
-// whatever it contains (an apostrophe, which Go accepts in userinfo). Neither pass parses, so
-// text that only looks like a URL may lose a part, and credentials in any other form are not
-// recognised.
+// It works in two passes. The first removes the userinfo of every authority that follows "//"
+// (outside an opaque URL in the same token whose password carries "//"), with or without a
+// scheme, whatever precedes it (a field prefix such as "upstream=") and whatever it contains
+// (including "/", "?", "#", a space or "|" in a user:password credential, or an apostrophe).
+// The second hides, in each token, an opaque URL that carries "@" (sanitizeToken). Neither pass
+// parses, so text that only looks like a URL may lose a part, and credentials in any other form
+// are not recognised.
 func Sanitize(message string) string {
-	return stripAuthorityUserinfo(sanitizeTokens(message))
+	return sanitizeTokens(stripAuthorityUserinfo(message))
 }
 
 // Redact applies Sanitize to every string in a JSON value, map keys included. In a decoded map,
@@ -202,62 +202,182 @@ func redactRaw(raw json.RawMessage) any {
 // like userinfo; a diagnostic rather shows less than a credential.
 func stripAuthorityUserinfo(message string) string {
 	var b strings.Builder
-	var pos, checked int
+	var pos, checked, noOpaqueUntil int
+	fromAuthority := false
 	for {
 		i := strings.Index(message[pos:], "//")
 		if i < 0 {
 			b.WriteString(message[pos:])
 			return b.String()
 		}
-		start := pos + i + len("//")
+		slash := pos + i
+		if end := opaqueTokenEnd(message, pos, slash, fromAuthority, &noOpaqueUntil); end > 0 {
+			b.WriteString(message[pos:end])
+			pos = end
+			fromAuthority = false
+			continue
+		}
+		start := slash + len("//")
 		b.WriteString(message[pos:start])
-		pos = start + userinfoEndAt(message, start, &checked)
+		pos = start + userinfoEndAt(message, pos, slash, &checked)
+		fromAuthority = true
 	}
 }
 
-// userinfoEndAt returns the length of the userinfo that message[pos:], which follows "//", starts
-// with, its "@" included, or 0 for none. checked records how far an earlier unsuccessful password
-// scan already looked for "@host", keeping repeated "//" prefixes linear.
-func userinfoEndAt(message string, pos int, checked *int) int {
-	text := message[pos:]
-	end := strings.IndexFunc(text, endsAuthority)
-	if end < 0 {
-		return strings.LastIndexByte(text, '@') + 1
+// opaqueTokenEnd returns the end of the token containing message[slash:slash+2] ("//") when an
+// opaque scheme:...@ URL starts earlier in that token, so stripAuthorityUserinfo leaves its "@"
+// intact for sanitizeTokens.
+func opaqueTokenEnd(message string, floor, slash int, fromAuthority bool, noOpaqueUntil *int) int {
+	if slash < *noOpaqueUntil {
+		return 0
 	}
-	delim := text[end]
-	fallback := strings.LastIndexByte(text[:end], '@') + 1
-	if fallback > 0 && !isNonURLDelimiter(delim) {
-		return fallback
-	}
-	if pos < *checked || fallback == 0 && !hasUserColon(text[:end], delim) {
-		return fallback
-	}
-	limit := passwordLimit(text, end)
-	for search := end; ; {
-		rel := strings.IndexByte(text[search:limit], '@')
-		if rel < 0 {
-			*checked = pos + limit
-			return fallback
+	tokStart := slash
+	for tokStart > floor {
+		r, width := utf8.DecodeLastRuneInString(message[:tokStart])
+		if isURLSeparator(r) {
+			break
 		}
-		at := search + rel
-		if startsWithAuthorityHost(text[at+1:]) {
-			return at + 1
-		}
-		search = at + 1
+		tokStart -= width
 	}
+	scan := 0
+	if fromAuthority && tokStart == floor {
+		for scan < slash-tokStart && strings.IndexByte("/?#`{}|\\^,;)", message[tokStart+scan]) < 0 {
+			scan++
+		}
+	}
+	if !hasOpaqueScheme(message[tokStart+scan : slash]) {
+		return 0
+	}
+	tokEnd := slash + len("//")
+	for tokEnd < len(message) {
+		r, width := utf8.DecodeRuneInString(message[tokEnd:])
+		if isURLSeparator(r) {
+			break
+		}
+		tokEnd += width
+	}
+	if strings.IndexByte(message[slash+len("//"):tokEnd], '@') < 0 {
+		*noOpaqueUntil = tokEnd
+		return 0
+	}
+	return tokEnd
+}
+
+func hasOpaqueScheme(s string) bool {
+	schemeStart := -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case isLetter(c):
+			if schemeStart < 0 {
+				schemeStart = i
+			}
+		case c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
+		case c == ':' && schemeStart >= 0 && i+1 < len(s):
+			return true
+		default:
+			schemeStart = -1
+		}
+	}
+	return false
+}
+
+// userinfoEndAt returns the length of the userinfo that message[slash+2:], which follows "//",
+// starts with, its "@" included, or 0 for none. checked records how far an earlier unsuccessful
+// password scan already looked for "@host", keeping repeated "//" prefixes linear.
+func userinfoEndAt(message string, floor, slash int, checked *int) int {
+	start := slash + len("//")
+	text := message[start:]
+	singleQuoted := singleQuotedURL(message, floor, slash)
+	end := authorityPrefixEnd(text, singleQuoted)
+	best := strings.LastIndexByte(text[:end], '@') + 1
+	if end == len(text) || singleQuoted && text[end] == '\'' {
+		return best
+	}
+	if best == 0 && (start < *checked || !hasUserColon(text[:end])) {
+		return 0
+	}
+	i := end
+	for ; i < len(text); i++ {
+		c := text[i]
+		if c == '"' || c == '<' || c == '>' || c == '\r' || c == '\n' ||
+			singleQuoted && c == '\'' && closingSingleQuote(text, i) {
+			break
+		}
+		if c == '/' && i > 0 && i+1 < len(text) && text[i+1] == '/' &&
+			(best > 0 || strings.IndexByte(" \t:|,;", text[i-1]) >= 0) {
+			break
+		}
+		if best > 0 && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
+			break
+		}
+		if c == '@' {
+			hostEnd := hostSegmentEnd(text, i+1, singleQuoted)
+			if rel := strings.LastIndexByte(text[i+1:hostEnd], '@'); rel >= 0 {
+				i += 1 + rel
+			}
+			if validHostSegment(text[i+1:hostEnd], trimsHostAt(text, hostEnd, singleQuoted)) {
+				best = i + 1
+			}
+			if hostEnd > i+1 {
+				i = hostEnd - 1
+			}
+		}
+	}
+	if best == 0 {
+		*checked = start + i
+	}
+	return best
+}
+
+func authorityPrefixEnd(text string, singleQuoted bool) int {
+	for i, r := range text {
+		if endsAuthority(r) || singleQuoted && r == '\'' && closingSingleQuote(text, i) {
+			return i
+		}
+	}
+	return len(text)
+}
+
+func singleQuotedURL(message string, floor, slash int) bool {
+	i := slash
+	if i > floor && message[i-1] == ':' {
+		j := i - 1
+		for j > floor {
+			c := message[j-1]
+			if isLetter(c) || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.' {
+				j--
+				continue
+			}
+			break
+		}
+		if j < i-1 && isLetter(message[j]) {
+			i = j
+		}
+	}
+	return i > floor && message[i-1] == '\''
+}
+
+func closingSingleQuote(text string, i int) bool {
+	if i+1 == len(text) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(text[i+1:])
+	return isURLSeparator(r) || strings.ContainsRune(".,;:)]", r)
+}
+
+func isSpaceAt(text string, i int) bool {
+	r, _ := utf8.DecodeRuneInString(text[i:])
+	return unicode.IsSpace(r)
 }
 
 func endsAuthority(r rune) bool {
 	return unicode.IsSpace(r) || strings.ContainsRune("/?#\"<>`{}|\\^", r)
 }
 
-func isNonURLDelimiter(c byte) bool {
-	return strings.IndexByte("|`\\{}^", c) >= 0
-}
-
-// hasUserColon reports whether head, the bytes between "//" and delim (with no "@"), starts a
-// user:password credential rather than naming a host or host:port.
-func hasUserColon(head string, delim byte) bool {
+// hasUserColon reports whether head, the bytes before the first authority delimiter (with no "@"),
+// starts a user:password credential rather than naming a host or host:port.
+func hasUserColon(head string) bool {
 	colon := strings.IndexByte(head, ':')
 	if colon < 0 || strings.IndexAny(head[:colon], ",;)") >= 0 {
 		return false
@@ -265,35 +385,33 @@ func hasUserColon(head string, delim byte) bool {
 	if strings.HasPrefix(head, "[") {
 		return !validBracketHost(head)
 	}
-	if isNonURLDelimiter(delim) {
-		return true
-	}
 	return colon == 0 || !isPlainHost(head[:colon]) || !isPort(head[colon+1:])
 }
 
-func passwordLimit(text string, from int) int {
-	for i := from; i < len(text); i++ {
-		c := text[i]
-		if c == '"' || c == '<' || c == '>' || c == '\r' || c == '\n' {
-			return i
-		}
-		if c == '/' && i > 0 && i+1 < len(text) && text[i+1] == '/' && strings.IndexByte(" \t:|,;", text[i-1]) >= 0 {
-			return i
+func hostSegmentEnd(text string, from int, singleQuoted bool) int {
+	for idx, r := range text[from:] {
+		pos := from + idx
+		if endsAuthority(r) || r == ',' || r == ';' || r == ')' ||
+			singleQuoted && r == '\'' && closingSingleQuote(text, pos) {
+			return pos
 		}
 	}
 	return len(text)
 }
 
-func startsWithAuthorityHost(afterAt string) bool {
-	end := strings.IndexFunc(afterAt, endsHostToken)
-	trimmed := end < 0
-	if end < 0 {
-		end = len(afterAt)
-	} else {
-		trimmed = isURLSeparator(rune(afterAt[end])) || strings.IndexByte(",;)", afterAt[end]) >= 0
+func trimsHostAt(text string, hostEnd int, singleQuoted bool) bool {
+	if hostEnd == len(text) {
+		return true
 	}
-	host := afterAt[:end]
-	if trimmed {
+	if singleQuoted && text[hostEnd] == '\'' {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(text[hostEnd:])
+	return isURLSeparator(r) || strings.ContainsRune(",;)", r)
+}
+
+func validHostSegment(host string, trim bool) bool {
+	if trim {
 		cut := ".,;:']"
 		if strings.HasPrefix(host, "[") {
 			cut = ".,;:'"
@@ -307,10 +425,6 @@ func startsWithAuthorityHost(afterAt string) bool {
 		return isPlainHost(host[:colon]) && isPort(host[colon+1:])
 	}
 	return isPlainHost(host)
-}
-
-func endsHostToken(r rune) bool {
-	return endsAuthority(r) || r == ',' || r == ';' || r == ')'
 }
 
 func validBracketHost(s string) bool {
@@ -327,18 +441,20 @@ func validBracketHost(s string) bool {
 }
 
 func isPlainHost(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !isLetter(c) && (c < '0' || c > '9') && strings.IndexByte(".-_%", c) < 0 {
+	if s == "" || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) && !strings.ContainsRune(".-_%", r) {
 			return false
 		}
 	}
-	return s != ""
+	return true
 }
 
 func isPort(s string) bool {
-	n, err := strconv.ParseUint(s, 10, 16)
-	return err == nil && n > 0
+	_, err := strconv.ParseUint(s, 10, 16)
+	return err == nil
 }
 
 func sanitizeTokens(message string) string {
@@ -370,13 +486,12 @@ func isURLSeparator(r rune) bool {
 // userinfo has no authority to be cut from. Such a URL is a scheme (a letter, then letters, digits, "+", "-" or "."), a colon
 // not followed by "/", and an "@" later in the token. It may start anywhere in the token, as in
 // "outer=upstream=https:user:pass@host", and is hidden from its scheme to the token's end. The
-// userinfo after "//", which the authority pass removes, or else the host and port, is stepped
+// host and port after "//", whose userinfo stripAuthorityUserinfo has already removed, is stepped
 // over, so a colon there starts nothing. The scan moves forward only, so it is linear.
 func sanitizeToken(token string) string {
 	prefix, core, suffix := trimURLDecor(token)
 	lastAt := strings.LastIndexByte(core, '@')
 	schemeStart := -1
-	var checked int
 	for i := 0; i < lastAt; i++ {
 		c := core[i]
 		switch {
@@ -390,11 +505,7 @@ func sanitizeToken(token string) string {
 		case c == '/' && core[i+1] == '/':
 			schemeStart = -1
 			i++
-			if at := userinfoEndAt(core, i+1, &checked); at > 0 {
-				i += at
-				continue
-			}
-			for ; i+1 < lastAt && isHostByte(core[i+1]); i++ {
+			for ; i+1 < lastAt && strings.IndexByte("/?#`{}|\\^,;)", core[i+1]) < 0; i++ {
 			}
 		default:
 			schemeStart = -1

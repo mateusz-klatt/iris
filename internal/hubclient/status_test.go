@@ -157,40 +157,59 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		"a=https:u:s3cret@hub.example=b":         "a=" + unparsedHubURL,
 		"upstream=https:user:s3cret@hub.example": "upstream=" + unparsedHubURL,
 		// Passwords containing "/", "?", "#", a space or "|" before "@host" (#771).
-		"https://user:s3c/ret@hub.example/path":                        "https://hub.example/path",
-		"https://user:s3c?ret@hub.example/path?q=1":                    "https://hub.example/path?q=1",
-		"https://user:s3c#ret@hub.example/path#top":                    "https://hub.example/path#top",
-		"https://user:s3c ret@hub.example/path":                        "https://hub.example/path",
-		"https://user:s3c|ret@hub.example/path":                        "https://hub.example/path",
-		"https://user:80|ret@hub.example/path":                         "https://hub.example/path",
-		"https://:s3c/ret@hub.example/path":                            "https://hub.example/path",
-		"https://us!er:80/ret@hub.example/path":                        "https://hub.example/path",
-		"https://[u:s3c/ret@hub.example/path":                          "https://hub.example/path",
-		"https://[bad!]:80/ret@hub.example/path":                       "https://hub.example/path",
-		"https://user:p@ss|w0rd@hub.example/path":                      "https://hub.example/path",
-		"https://user:s3cret@hub.example|status=200":                   "https://hub.example|status=200",
-		"https://user:s3c//ret@hub.example/path":                       "https://hub.example/path",
-		"https://user:s3c/r@t@hub.example/a@b":                         "https://hub.example/a@b",
-		"https://user:s3c/ret@hub.example":                             "https://hub.example",
-		"https://user:s3c/ret@hub.example:8443/path":                   "https://hub.example:8443/path",
-		"https://user:s3c/ret@[fd00::1]:8443/path":                     "https://[fd00::1]:8443/path",
-		"see 'https://user:s3c ret@hub.example'.":                      "see 'https://hub.example'.",
-		"see 'https://user:s3c ret@[fd00::1]'.":                        "see 'https://[fd00::1]'.",
-		"see (https://user:s3c ret@hub.example).":                      "see (https://hub.example).",
-		"see [https://user:s3c ret@hub.example]":                       "see [https://hub.example]",
-		"see https://user:s3c ret@hub.example/x and mail me@x.example": "see https://hub.example/x and mail me@x.example",
-		"//u:s3c/ret@hub.example/,https:u:s3cret@host":                 "//hub.example/," + unparsedHubURL,
+		"https://user:s3c/ret@hub.example/path":                         "https://hub.example/path",
+		"https://user:s3c?ret@hub.example/path?q=1":                     "https://hub.example/path?q=1",
+		"https://user:s3c#ret@hub.example/path#top":                     "https://hub.example/path#top",
+		"https://user:s3c ret@hub.example/path":                         "https://hub.example/path",
+		"https://user:s3c|ret@hub.example/path":                         "https://hub.example/path",
+		"https://user:p@ss/ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:p@ss?ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:p@ss#ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:p@ss|w0rd@hub.example/path":                       "https://hub.example/path",
+		"https://user:demo word:part@hub.example/path":                  "https://hub.example/path",
+		"https://:s3c/ret@hub.example/path":                             "https://hub.example/path",
+		"https://us!er:80/ret@hub.example/path":                         "https://hub.example/path",
+		"https://[u:s3c/ret@hub.example/path":                           "https://hub.example/path",
+		"https://[bad!]:80/ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:s3cret@hub.example|status=200":                    "https://hub.example|status=200",
+		"https://user:s3cret@hub.example|status=200 and mail me@x.test": "https://hub.example|status=200 and mail me@x.test",
+		"https://user:s3c//ret@hub.example/path":                        "https://hub.example/path",
+		"https://user:s3c/r@t@hub.example/path":                         "https://hub.example/path",
+		"https://user:s3c/ret@hub.example":                              "https://hub.example",
+		"https://user:s3c/ret@hub.example:8443/path":                    "https://hub.example:8443/path",
+		"https://user:s3c/ret@[fd00::1]:8443/path":                      "https://[fd00::1]:8443/path",
+		"https://user:s3c/ret@[fd00::1]:0/path":                         "https://[fd00::1]:0/path",
+		"https://user:s3c/ret@bücher.example/path":                      "https://bücher.example/path",
+		"see 'https://user:s3c ret@hub.example'.":                       "see 'https://hub.example'.",
+		"see 'https://us'er:s3c ret@hub.example/'.":                     "see 'https://hub.example/'.",
+		"see 'h1+-.://user:s3c ret@[fd00::1]'.":                         "see 'h1+-.://[fd00::1]'.",
+		"see '123://user:s3cret@hub.example'":                           "see '123://hub.example'",
+		"see (https://user:s3c ret@hub.example).":                       "see (https://hub.example).",
+		"see [https://user:s3c ret@hub.example]":                        "see [https://hub.example]",
+		"see https://user:s3c ret@hub.example/x and mail me@x.example":  "see https://hub.example/x and mail me@x.example",
+		"//u:s3c/ret@hub.example/,https:u:s3cret@host":                  "//hub.example/," + unparsedHubURL,
+		"//u:s3cret@hub.example:8443/,a+1.-b:u:s3//cret@host":           "//hub.example:8443/," + unparsedHubURL,
+		"//u:s3cret@hub.example:8443//u2:s3cret@other":                  "//hub.example:8443//other",
+		"see https:user:s3//cret@host next":                             "see " + unparsedHubURL + " next",
+		"https:no-at//first//second":                                    "https:no-at//first//second",
 		// Non-credential authorities and unclosed password prefixes keep their diagnostic text.
-		"https://[fd00::1]/a@b":                                 "https://[fd00::1]/a@b",
-		"proxy https://localhost:8443 and mail me@example.com":  "proxy https://localhost:8443 and mail me@example.com",
-		`proxy="https://bad:port" and mail me@example.com`:      `proxy="https://bad:port" and mail me@example.com`,
-		"//bad:port and https://user:s3c/ret@hub.example/":      "//bad:port and https://hub.example/",
-		"//bad:port //user:s3c/ret@hub.example/":                "//bad:port //hub.example/",
-		"https://bad:port/no-at":                                "https://bad:port/no-at",
-		"https://bad:port/not-host@[]":                          "https://bad:port/not-host@[]",
-		"https://bad:port/not-host@[bad!]":                      "https://bad:port/not-host@[bad!]",
-		"https://bad:port/not-host@host:bad":                    "https://bad:port/not-host@host:bad",
-		"https://bad:port/not-host@/":                           "https://bad:port/not-host@/",
+		"https://[fd00::1]/a@b":                                           "https://[fd00::1]/a@b",
+		"https://[fd00::1]:0/a@b":                                         "https://[fd00::1]:0/a@b",
+		"https://bücher.example:8443/a@b":                                 "https://bücher.example:8443/a@b",
+		"https://hub.example:8443|status=200 and mail me@example.com":     "https://hub.example:8443|status=200 and mail me@example.com",
+		"proxy https://localhost:8443 and mail me@example.com":            "proxy https://localhost:8443 and mail me@example.com",
+		`proxy="https://bad:port" and mail me@example.com`:                `proxy="https://bad:port" and mail me@example.com`,
+		"see 'https://bad:port' and mail me@example.com":                  "see 'https://bad:port' and mail me@example.com",
+		"see 'https://bad:port'":                                          "see 'https://bad:port'",
+		"see '//bad:port', mail me@example.com":                           "see '//bad:port', mail me@example.com",
+		"//bad:port and https://user:s3c/ret@hub.example/":                "//bad:port and https://hub.example/",
+		"//bad:port //user:s3c/ret@hub.example/":                          "//bad:port //hub.example/",
+		"https://bad:port/no-at":                                          "https://bad:port/no-at",
+		"https://bad:port/not-host@[]":                                    "https://bad:port/not-host@[]",
+		"https://bad:port/not-host@[bad!]":                                "https://bad:port/not-host@[bad!]",
+		"https://bad:port/not-host@host:bad":                              "https://bad:port/not-host@host:bad",
+		"https://bad:port/not-host@/":                                     "https://bad:port/not-host@/",
+		"https://bad:port/not-host@\xff/":                                 "https://bad:port/not-host@\xff/",
 	} {
 		if got := Sanitize(in); got != want {
 			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
@@ -223,16 +242,18 @@ func TestTrimURLDecorIsLinear(t *testing.T) {
 	if p, c, s := trimURLDecor("(["); p != "([" || c != "" || s != "" {
 		t.Fatalf("%q %q %q", p, c, s)
 	}
-	for _, repeated := range []string{
-		strings.Repeat("//u:p?", 200_000),
-		strings.Repeat("//u:p?", 200_000) + "@[]",
+	for _, tc := range []struct{ in, want string }{
+		{strings.Repeat("//u:p?", 200_000), strings.Repeat("//u:p?", 200_000)},
+		{strings.Repeat("//u:p?", 200_000) + "@[]", strings.Repeat("//u:p?", 200_000) + "@[]"},
+		{strings.Repeat("//u:p/x@h", 100_000), strings.Repeat("//h", 100_000)},
+		{"https://u:p/" + strings.Repeat("@", 100_000) + strings.Repeat("a", 100_000), "https://" + strings.Repeat("a", 100_000)},
 	} {
 		scanStart := time.Now()
-		if out := Sanitize(repeated); out != repeated {
-			t.Fatal("unclosed repeated //u:p/ prefix changed without a valid @host")
+		if out := Sanitize(tc.in); out != tc.want {
+			t.Fatal("linear scan produced unexpected output")
 		}
 		if elapsed := time.Since(scanStart); elapsed > 5*time.Second {
-			t.Fatalf("repeated //u:p/ scan took %v", elapsed)
+			t.Fatalf("linear scan took %v", elapsed)
 		}
 	}
 }

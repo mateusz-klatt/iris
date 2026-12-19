@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -448,4 +449,109 @@ func TestHookReadsClientJSONSuccessionToggleWithinRun(t *testing.T) {
 			t.Fatalf("expected D3 exit 0, got %d stdout=%q stderr=%q", code, outBuf.String(), errBuf.String())
 		}
 	})
+}
+
+// A client that has already closed stdout or stderr when the hook writes a non-empty response
+// causes Go's SIGPIPE rule on descriptors 1 and 2 to end the hook with signal 13 on Unix, even
+// when the parent left SIGPIPE ignored and even on a deliberate exit-2 deny (D3 rules 2 and 3).
+func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
+	if client := os.Getenv("IRIS_TEST_CLOSED_PIPE_CLIENT"); client != "" {
+		os.Exit(runHook([]string{"--client", client, "--event", os.Getenv("IRIS_TEST_CLOSED_PIPE_EVENT")}))
+	}
+
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sessions":
+			_, _ = w.Write([]byte(`{"execution_id":"ex_1","generation":1,"repository_id":"rp_1","agent":{"id":"ag_1","name":"kimi-test"},"lease_ms":900000}`))
+		case "/v1/claims/touch":
+			_, _ = w.Write([]byte(`{"action":"deny","conflict":{"holder":"other-agent","path":"a.go"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tokenPath := filepath.Join(t.TempDir(), "hub.token")
+	if err := os.WriteFile(tokenPath, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, client, event, payload string
+		closeStderr, ignoreSIGPIPE   bool
+	}{
+		{
+			name:          "allow on closed stdout with inherited SIG_IGN",
+			client:        "claude",
+			event:         "SessionStart",
+			payload:       `{"session_id":"s1","cwd":` + strconvQuote(root) + `,"hook_event_name":"SessionStart"}`,
+			ignoreSIGPIPE: true,
+		},
+		{
+			name:        "kimi deny on closed stderr",
+			client:      "kimi",
+			event:       "PreToolUse",
+			payload:     `{"session_id":"s2","cwd":` + strconvQuote(root) + `,"tool_name":"WriteFile","tool_call_id":"Write_0_1","tool_input":{"path":` + strconvQuote(filepath.Join(root, "a.go")) + `}}`,
+			closeStderr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = pr.Close()
+			defer func() { _ = pw.Close() }()
+
+			args := []string{exe, "-test.run=^TestClosedPipeEndsHookWithSIGPIPE$"}
+			cmd := exec.Command(args[0], args[1:]...)
+			if tc.ignoreSIGPIPE {
+				cmd = exec.Command("/bin/sh", "-c", `trap "" PIPE; exec "$1" "$2"`, "sh", args[0], args[1])
+			}
+			cmd.Stdin = strings.NewReader(tc.payload)
+			if tc.closeStderr {
+				cmd.Stdout = io.Discard
+				cmd.Stderr = pw
+			} else {
+				cmd.Stdout = pw
+				cmd.Stderr = io.Discard
+			}
+			cmd.Env = append(os.Environ(),
+				"IRIS_TEST_CLOSED_PIPE_CLIENT="+tc.client,
+				"IRIS_TEST_CLOSED_PIPE_EVENT="+tc.event,
+				"IRIS_HUB_URL="+srv.URL,
+				"IRIS_TOKEN_FILE="+tokenPath,
+			)
+			err = cmd.Run()
+			var exitErr *exec.ExitError
+			if !errorsAsExit(err, &exitErr) {
+				t.Fatalf("cmd.Run() = %v, want *exec.ExitError from SIGPIPE", err)
+			}
+			ws, ok := exitErr.Sys().(syscall.WaitStatus)
+			if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
+				t.Fatalf("wait status = %v (signaled=%v signal=%v), want SIGPIPE", ws, ws.Signaled(), ws.Signal())
+			}
+		})
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func errorsAsExit(err error, target **exec.ExitError) bool {
+	e, ok := err.(*exec.ExitError)
+	if ok {
+		*target = e
+	}
+	return ok
 }
