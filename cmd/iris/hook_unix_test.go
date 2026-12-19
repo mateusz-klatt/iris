@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -455,20 +456,24 @@ func TestHookReadsClientJSONSuccessionToggleWithinRun(t *testing.T) {
 // causes Go's SIGPIPE rule on descriptors 1 and 2 to end the hook with signal 13 on Unix, even
 // when the parent left SIGPIPE ignored and even on a deliberate exit-2 deny (D3 rules 2 and 3).
 func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
-	if client := os.Getenv("IRIS_TEST_CLOSED_PIPE_CLIENT"); client != "" {
-		os.Exit(runHook([]string{"--client", client, "--event", os.Getenv("IRIS_TEST_CLOSED_PIPE_EVENT")}))
+	if os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" && os.Getenv("IRIS_TEST_CLOSED_PIPE_CLIENT") != "" {
+		_ = os.Setenv("IRIS_HUB_URL", os.Getenv("IRIS_CHILD_HUB_URL"))
+		_ = os.Setenv("IRIS_TOKEN_FILE", os.Getenv("IRIS_CHILD_TOKEN_FILE"))
+		os.Exit(runHook([]string{"--client", os.Getenv("IRIS_TEST_CLOSED_PIPE_CLIENT"), "--event", os.Getenv("IRIS_TEST_CLOSED_PIPE_EVENT")}))
 	}
 
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	var touchCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/sessions":
 			_, _ = w.Write([]byte(`{"execution_id":"ex_1","generation":1,"repository_id":"rp_1","agent":{"id":"ag_1","name":"kimi-test"},"lease_ms":900000}`))
 		case "/v1/claims/touch":
-			_, _ = w.Write([]byte(`{"action":"deny","conflict":{"holder":"other-agent","path":"a.go"}}`))
+			touchCalls.Add(1)
+			_, _ = w.Write([]byte(`{"action":"deny","message":"deny-me.txt is held by other-agent","conflict":{"holder":"other-agent","path":"deny-me.txt"}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -499,11 +504,12 @@ func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
 			name:        "kimi deny on closed stderr",
 			client:      "kimi",
 			event:       "PreToolUse",
-			payload:     `{"session_id":"s2","cwd":` + strconvQuote(root) + `,"tool_name":"WriteFile","tool_call_id":"Write_0_1","tool_input":{"path":` + strconvQuote(filepath.Join(root, "a.go")) + `}}`,
+			payload:     `{"hook_event_name":"PreToolUse","session_id":"session_114df8a5","cwd":` + strconvQuote(root) + `,"client_type":"kimi_code_cli","tool_name":"Write","tool_call_id":"Write_0_a89dd82f","tool_input":{"path":"deny-me.txt","content":"hello"}}`,
 			closeStderr: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			touchCalls.Store(0)
 			pr, pw, err := os.Pipe()
 			if err != nil {
 				t.Fatal(err)
@@ -525,10 +531,11 @@ func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
 				cmd.Stderr = io.Discard
 			}
 			cmd.Env = append(os.Environ(),
+				"IRIS_TEST_HOOK_CHILD=1",
 				"IRIS_TEST_CLOSED_PIPE_CLIENT="+tc.client,
 				"IRIS_TEST_CLOSED_PIPE_EVENT="+tc.event,
-				"IRIS_HUB_URL="+srv.URL,
-				"IRIS_TOKEN_FILE="+tokenPath,
+				"IRIS_CHILD_HUB_URL="+srv.URL,
+				"IRIS_CHILD_TOKEN_FILE="+tokenPath,
 			)
 			err = cmd.Run()
 			var exitErr *exec.ExitError
@@ -538,6 +545,9 @@ func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
 			ws, ok := exitErr.Sys().(syscall.WaitStatus)
 			if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
 				t.Fatalf("wait status = %v (signaled=%v signal=%v), want SIGPIPE", ws, ws.Signaled(), ws.Signal())
+			}
+			if tc.closeStderr && touchCalls.Load() != 1 {
+				t.Fatalf("touchCalls = %d, want 1", touchCalls.Load())
 			}
 		})
 	}

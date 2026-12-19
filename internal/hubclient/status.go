@@ -273,7 +273,7 @@ func hasOpaqueScheme(s string) bool {
 				schemeStart = i
 			}
 		case c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
-		case c == ':' && schemeStart >= 0 && i+1 < len(s):
+		case c == ':' && schemeStart >= 0 && i+1 < len(s) && s[i+1] != '/':
 			return true
 		default:
 			schemeStart = -1
@@ -288,13 +288,16 @@ func hasOpaqueScheme(s string) bool {
 func userinfoEndAt(message string, floor, slash int, checked *int) int {
 	start := slash + len("//")
 	text := message[start:]
-	singleQuoted := singleQuotedURL(message, floor, slash)
+	closeQuote := quotedURLClose(message, floor, slash, text)
+	singleQuoted := closeQuote == '\''
 	end := authorityPrefixEnd(text, singleQuoted)
 	best := strings.LastIndexByte(text[:end], '@') + 1
 	if end == len(text) || singleQuoted && text[end] == '\'' {
 		return best
 	}
-	if best == 0 && (start < *checked || !hasUserColon(text[:end])) {
+	userColon := hasUserColon(text[:end])
+	pipeColon := !userColon && strings.IndexByte(text[:end], ':') >= 0 && strings.IndexByte("|`\\{}^", text[end]) >= 0
+	if best == 0 && (start < *checked || !userColon && !pipeColon) {
 		return 0
 	}
 	i := end
@@ -308,7 +311,7 @@ func userinfoEndAt(message string, floor, slash int, checked *int) int {
 			(best > 0 || strings.IndexByte(" \t:|,;", text[i-1]) >= 0) {
 			break
 		}
-		if best > 0 && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
+		if (pipeColon || best > 0 && closeQuote == 0) && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
 			break
 		}
 		if c == '@' {
@@ -339,7 +342,7 @@ func authorityPrefixEnd(text string, singleQuoted bool) int {
 	return len(text)
 }
 
-func singleQuotedURL(message string, floor, slash int) bool {
+func quotedURLClose(message string, floor, slash int, text string) byte {
 	i := slash
 	if i > floor && message[i-1] == ':' {
 		j := i - 1
@@ -355,7 +358,35 @@ func singleQuotedURL(message string, floor, slash int) bool {
 			i = j
 		}
 	}
-	return i > floor && message[i-1] == '\''
+	if i <= floor {
+		return 0
+	}
+	switch message[i-1] {
+	case '\'':
+		for k := 0; k < len(text) && text[k] != '\r' && text[k] != '\n'; k++ {
+			if text[k] == '\'' && closingSingleQuote(text, k) {
+				return '\''
+			}
+		}
+	case '"':
+		if hasCloseBeforeNewline(text, '"') {
+			return '"'
+		}
+	case '<':
+		if hasCloseBeforeNewline(text, '>') {
+			return '>'
+		}
+	}
+	return 0
+}
+
+func hasCloseBeforeNewline(text string, want byte) bool {
+	for i := 0; i < len(text) && text[i] != '\r' && text[i] != '\n'; i++ {
+		if text[i] == want {
+			return true
+		}
+	}
+	return false
 }
 
 func closingSingleQuote(text string, i int) bool {
@@ -363,7 +394,7 @@ func closingSingleQuote(text string, i int) bool {
 		return true
 	}
 	r, _ := utf8.DecodeRuneInString(text[i+1:])
-	return isURLSeparator(r) || strings.ContainsRune(".,;:)]", r)
+	return isURLSeparator(r) || strings.ContainsRune(".,;:)]|`\\{}^", r)
 }
 
 func isSpaceAt(text string, i int) bool {
