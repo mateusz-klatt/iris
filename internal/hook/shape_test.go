@@ -45,6 +45,7 @@ func TestDecodeFailureRedactsCredentialsBeforeCuttingLabels(t *testing.T) {
 		{"space in password", "https://user:s3c ret@x.example/tool", "https://x.example/tool"},
 		{"space and colon in password", "https://user:s3c foo:bar@x.example/tool", "https://x.example/tool"},
 		{"at and slash in password", "https://user:s3c@part/ret@x.example/tool", "https://x.example/tool"},
+		{"quoted pipe at and space in password", "'https://user:s3c|p@rt ret@x.example/tool'", "'https://x.example/tool'"},
 		{"pipe in password", "https://user:s3c|ret@x.example/tool", "https://x.example/tool"},
 		{"credential past 128 bytes", "https://user:" + longPass + "@x.example/" + strings.Repeat("a", 140), ("https://x.example/" + strings.Repeat("a", 140))[:128]},
 	} {

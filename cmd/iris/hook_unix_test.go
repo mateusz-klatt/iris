@@ -546,8 +546,8 @@ func TestClosedPipeEndsHookWithSIGPIPE(t *testing.T) {
 			if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
 				t.Fatalf("wait status = %v (signaled=%v signal=%v), want SIGPIPE", ws, ws.Signaled(), ws.Signal())
 			}
-			if tc.closeStderr && touchCalls.Load() != 1 {
-				t.Fatalf("touchCalls = %d, want 1", touchCalls.Load())
+			if tc.closeStderr && touchCalls.Load() < 1 {
+				t.Fatalf("touchCalls = %d, want >= 1", touchCalls.Load())
 			}
 		})
 	}

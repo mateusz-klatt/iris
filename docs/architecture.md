@@ -74,9 +74,10 @@ every authority after `//` (outside an opaque URL in the same token whose passwo
 password carries `/`, `?`, `#`, a space or `|` before `@host`. That pass does not parse: any
 `//` counts, so a path with `//` in it or an authority URL with both credentials and `@` in its
 path may lose a part that looks like userinfo; conversely, a password that starts with decimal
-port digits before `/`, `?`, `#` or a space (`https://user:80/secret@host`) looks like
-`host:port` and is left alone, and an unquoted password containing `@` before a space stops at
-the first `@host` rather than crossing into later words. It then hides an opaque URL that
+port digits before `/`, `?`, `#`, a space or `|` (`https://user:80/secret@host` or
+`https://user:80|secret@host`) looks like `host:port` (such as
+`https://hub.example:8443|contact=me@example.com`) and is left alone, and an unquoted password
+containing `@` before a space stops at the first `@host` rather than crossing into later words. It then hides an opaque URL that
 carries `@` (`https:user:pass@host`) wherever it starts in a token, from its scheme to the
 token's end; text such as `key:value@thing` is hidden too. Structured values, such as a hub's
 error details or a status document, are redacted string by string. Credentials in any other

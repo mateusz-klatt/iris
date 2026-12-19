@@ -203,6 +203,7 @@ func redactRaw(raw json.RawMessage) any {
 func stripAuthorityUserinfo(message string) string {
 	var b strings.Builder
 	var pos, checked, noOpaqueUntil int
+	quotes := newQuoteScanner()
 	fromAuthority := false
 	for {
 		i := strings.Index(message[pos:], "//")
@@ -219,7 +220,7 @@ func stripAuthorityUserinfo(message string) string {
 		}
 		start := slash + len("//")
 		b.WriteString(message[pos:start])
-		pos = start + userinfoEndAt(message, pos, slash, &checked)
+		pos = start + userinfoEndAt(message, pos, slash, &checked, &quotes)
 		fromAuthority = true
 	}
 }
@@ -285,19 +286,17 @@ func hasOpaqueScheme(s string) bool {
 // userinfoEndAt returns the length of the userinfo that message[slash+2:], which follows "//",
 // starts with, its "@" included, or 0 for none. checked records how far an earlier unsuccessful
 // password scan already looked for "@host", keeping repeated "//" prefixes linear.
-func userinfoEndAt(message string, floor, slash int, checked *int) int {
+func userinfoEndAt(message string, floor, slash int, checked *int, quotes *quoteScanner) int {
 	start := slash + len("//")
 	text := message[start:]
-	closeQuote := quotedURLClose(message, floor, slash, text)
+	closeQuote := quotedURLClose(message, floor, slash, start, quotes)
 	singleQuoted := closeQuote == '\''
 	end := authorityPrefixEnd(text, singleQuoted)
 	best := strings.LastIndexByte(text[:end], '@') + 1
 	if end == len(text) || singleQuoted && text[end] == '\'' {
 		return best
 	}
-	userColon := hasUserColon(text[:end])
-	pipeColon := !userColon && strings.IndexByte(text[:end], ':') >= 0 && strings.IndexByte("|`\\{}^", text[end]) >= 0
-	if best == 0 && (start < *checked || !userColon && !pipeColon) {
+	if best == 0 && (start < *checked || !hasUserColon(text[:end])) {
 		return 0
 	}
 	i := end
@@ -311,7 +310,7 @@ func userinfoEndAt(message string, floor, slash int, checked *int) int {
 			(best > 0 || strings.IndexByte(" \t:|,;", text[i-1]) >= 0) {
 			break
 		}
-		if (pipeColon || best > 0 && closeQuote == 0) && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
+		if best > 0 && closeQuote == 0 && (c == ',' || c == ';' || c == ')' || isSpaceAt(text, i)) {
 			break
 		}
 		if c == '@' {
@@ -342,7 +341,41 @@ func authorityPrefixEnd(text string, singleQuoted bool) int {
 	return len(text)
 }
 
-func quotedURLClose(message string, floor, slash int, text string) byte {
+type quoteSpan struct {
+	checked int
+	closeAt int
+}
+
+type quoteScanner [3]quoteSpan
+
+func newQuoteScanner() quoteScanner {
+	return quoteScanner{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}}
+}
+
+func (s *quoteSpan) hasClose(message string, start int, want byte) bool {
+	if start <= s.closeAt {
+		return true
+	}
+	if start < s.checked {
+		return false
+	}
+	for i := max(start, s.checked); i < len(message); i++ {
+		c := message[i]
+		if c == '\r' || c == '\n' {
+			s.checked = i + 1
+			return false
+		}
+		if c == want && (want != '\'' || closingSingleQuote(message, i)) {
+			s.checked = i + 1
+			s.closeAt = i
+			return true
+		}
+	}
+	s.checked = len(message)
+	return false
+}
+
+func quotedURLClose(message string, floor, slash, start int, quotes *quoteScanner) byte {
 	i := slash
 	if i > floor && message[i-1] == ':' {
 		j := i - 1
@@ -363,30 +396,19 @@ func quotedURLClose(message string, floor, slash int, text string) byte {
 	}
 	switch message[i-1] {
 	case '\'':
-		for k := 0; k < len(text) && text[k] != '\r' && text[k] != '\n'; k++ {
-			if text[k] == '\'' && closingSingleQuote(text, k) {
-				return '\''
-			}
+		if quotes[0].hasClose(message, start, '\'') {
+			return '\''
 		}
 	case '"':
-		if hasCloseBeforeNewline(text, '"') {
+		if quotes[1].hasClose(message, start, '"') {
 			return '"'
 		}
 	case '<':
-		if hasCloseBeforeNewline(text, '>') {
+		if quotes[2].hasClose(message, start, '>') {
 			return '>'
 		}
 	}
 	return 0
-}
-
-func hasCloseBeforeNewline(text string, want byte) bool {
-	for i := 0; i < len(text) && text[i] != '\r' && text[i] != '\n'; i++ {
-		if text[i] == want {
-			return true
-		}
-	}
-	return false
 }
 
 func closingSingleQuote(text string, i int) bool {
