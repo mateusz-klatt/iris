@@ -34,6 +34,7 @@ CREATE INDEX IF NOT EXISTS host_token_owner
  ON HostToken(owner_account_id) WHERE owner_account_id IS NOT NULL;
 
 CREATE TABLE HostEnrollment (
+ id TEXT NOT NULL UNIQUE,
  digest BLOB NOT NULL PRIMARY KEY CHECK(length(digest)=32),
  owner_account_id TEXT NOT NULL REFERENCES ConsoleAccount(id),
  host_id TEXT NOT NULL,
@@ -100,10 +101,10 @@ live `ConsoleRepositoryAccess` grants inside the operation's store transaction:
 
 | Machine operations | Requirement for a member-owned host token |
 |---|---|
-| `sessions`, `succeed`, `bind`, `heartbeat`, `end`, `touch`, `touch_files`, `claim`, `claim_files`, `claim_batch`, `release`, `delegate_*`, `reconcile`, `reconcile_scoped`, `check`, `agent_presence`, `events`, `validate`, `monitor_cursor`, `watch`, `wake-ticket` | **`rw`** on the Execution's / checkout's repository, or the host's own `outside:<boundHost>` context. |
+| `sessions`, `succeed`, `bind`, `heartbeat`, `end`, `touch`, `touch_files`, `claim`, `claim_files`, `claim_batch`, `release`, `delegate_*`, `reconcile`, `reconcile_scoped`, `check`, `agent_presence`, `events`, `validate`, `monitor_cursor`, `watch`, `wake-ticket` | **`rw`** on the Execution's / checkout's repository, or the host's own `outside:<boundHost>` context. For multi-repository / ADR 033 operations (`touch_files`, `claim_files`, `claim_batch`, `delegate_*`), **`rw`** is verified for every target checkout's / claim's repository before any write. |
 | `sessions_outside` | Allowed for the token's own `outside:<boundHost>` context only. |
-| `messages` (send) | **`rw`** on the sending Execution's repository (or own `outside:<boundHost>`) **and `rw`** on every recipient's repository (`agent`, `human`, `human:<repo>`, `repo:<id\|name>`). Any recipient in an inaccessible or `ro`-only repository is refused as `not_found`, never revealing whether it exists. |
-| `agents` (including `all=true` and `iris doctor`'s `GET /v1/agents`), `claims` | **`ro` or `rw`** on each listed or requested repository, plus own `outside:<boundHost>`. A direct request for an ungranted `repository_id` returns `404 not_found`. |
+| `messages` (send) | **`rw`** on the sending Execution's repository (or own `outside:<boundHost>`) **and `rw`** on every recipient's repository (`agent`, `human`, `human:<repo>`, `repo:<id\|name>`). Any recipient in an inaccessible or `ro`-only repository is refused as `not_found`, never revealing whether it exists. If `reply_to` is supplied, the replied-to message's repository must grant **`ro` or `rw`** (or be own `outside:<boundHost>`); otherwise refused as `not_found`, never leaking whether a hidden message ID exists. |
+| `agents` (including `all=true` and `iris doctor`'s `GET /v1/agents`), `claims` | **`ro` or `rw`** on each listed or requested repository, plus own `outside:<boundHost>` — never exposing any other host's `outside:<other>` context. A direct request for an ungranted `repository_id` returns `404 not_found`. |
 | `inbox`, `inbox_receipt`, `ack`, `receipts`, `read_body`, `read_message_body`, `history`, `thread` | Visible only for messages and threads whose repository currently grants **`ro` or `rw`** to the account (plus own `outside:<boundHost>`), so revoking a repository grant immediately hides cross-repository history from that repository too. |
 | `status` | Keeps ADR 040's non-owner projection (version, stream id, boot epoch; no counts or database size). |
 | `token-scope`, `hooks_seen`, `ui_doctor_put` | Bound to `t.boundHost` as in ADR 040. |
@@ -112,14 +113,17 @@ live `ConsoleRepositoryAccess` grants inside the operation's store transaction:
 #### Repository lookup and new repositories (anti-squatting)
 
 When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_files`,
-`claim_files`):
+`claim_files`, `claim_batch`, `claim` with explicit checkout):
 
 1. First resolve against all existing repositories on the hub (by remote URL, root commit and
-   worktree alias), **without writing** any alias yet.
+   worktree alias), **before** any write — including before `canonicalWorktree`, `ensureWorktreeKey`
+   and `observeBranch` (`internal/store/sessions.go:534-545`, `internal/store/claims.go:548`).
 2. If it matches an existing repository `R`:
-   - If the member holds `rw` on `R`, proceed normally (including alias learning).
+   - If the member holds `rw` on `R`, proceed normally (including worktree/branch observation and
+     alias learning).
    - Otherwise refuse with `403 forbidden` (`"this host token cannot access this repository"`),
-     without naming `R` and without learning any `RepositoryAlias` or `WorktreeAlias` onto `R`.
+     without naming `R` and with **zero** database writes (no `RepositoryAlias`, no `WorktreeAlias`,
+     no `WorktreeIdentity`, no `Claim.branch` update).
      Hooks fail open per D3 and record the refusal so `iris doctor` explains why edits there are
      not claimed.
 3. **If no existing repository matches:** a **member's** host token **cannot create new
@@ -146,25 +150,30 @@ short-lived single-use code:
    - Enforces a cap of **10** combined active personal host tokens and unexpired unused enrollments
      per account (`MaxOwnHostTokens = 10`, returning `409 conflict` with
      `details: {"limit": "host_token_limit"}`).
-   - Generates a 256-bit random code (stored only as its SHA-256 digest in `HostEnrollment`),
-     assigns `host_id` (`h_...`) and `token_name` (`ht_...`), sets expiry 5 minutes ahead on the
-     hub's nondecreasing clock floor, records `ConsoleAction` (`host_enroll_create`, never logging
-     the code), and returns `{"enrollment_id", "code", "host_id", "label", "expires_ms", "hub_url"}`
-     once with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+   - Generates a unique `id` (`he_<random>`) and a 256-bit random code (stored only as its SHA-256
+     digest in `HostEnrollment`), assigns `host_id` (`h_...`) and `token_name` (`ht_...`), sets
+     expiry 5 minutes ahead on the hub's persisted nondecreasing floor (reusing ADR 045's
+     `connectorNow` / `ConnectorRequestExpiry` monotonic floor — persisted on creation, redemption
+     and cleanup — so a wall-clock rollback cannot revive an expired enrollment code), records
+     `ConsoleAction` (`host_enroll_create`, never logging the code), and returns
+     `{"enrollment_id", "code", "host_id", "label", "expires_ms", "hub_url"}` once with
+     `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 2. **Redeem enrollment (`POST /v1/enroll`).** Unauthenticated machine route (refuses console
    cookies, dedicated rate bucket separate from authenticated machine traffic, `Cache-Control:
    no-store`, `Referrer-Policy: no-referrer`). Accepts `{"code": "..."}`.
-   - Inside one write transaction, hashes `code`, finds an unspent (`used_ms IS NULL`), unexpired
-     row in `HostEnrollment`, rechecks that `owner_account_id` is still enabled (`disabled = 0`
-     and `role IN ('operator', 'member')`), marks `used_ms = now`, mints a 256-bit random host
-     token (storing only its SHA-256 digest in `HostToken` with `host_id`, `owner_account_id`,
-     `label`), records `ConsoleAction` (`host_enroll_complete`), and returns `{"host_id", "token"}`
-     once. Any unknown, expired, spent, or disabled-account code returns `401 unauthorized`.
+   - Inside one write transaction, persists the monotonic clock floor, hashes `code`, finds an
+     unspent (`used_ms IS NULL`), unexpired row in `HostEnrollment` (compared against the monotonic
+     clock), rechecks that `owner_account_id` is still enabled (`disabled = 0` and
+     `role IN ('operator', 'member')`), marks `used_ms = now`, mints a 256-bit random host token
+     (storing only its SHA-256 digest in `HostToken` with `host_id`, `owner_account_id`, `label`),
+     records `ConsoleAction` (`host_enroll_complete`), and returns `{"host_id", "token"}` once. Any
+     unknown, expired, spent, or disabled-account code returns `401 unauthorized`.
 3. **CLI (`iris setup --hub <url> --enroll`).** Prompts for the enrollment code on stdin (never as
    a command-line flag, keeping even the short-lived code out of `ps` and shell history), calls
-   `POST /v1/enroll` over HTTPS (or loopback HTTP per D1), writes `hub.token` (`0600`, atomic
-   temp+rename) and `client.json` (`hub_url` and `host_id`), runs client integration and
-   `iris doctor`.
+   `POST /v1/enroll` under D1's transport contract (HTTPS or literal loopback `127.0.0.1` / `::1`,
+   refusing userinfo and redirects without quoting `Location`, with redacted error output), writes
+   `hub.token` (`0600`, atomic temp+rename) and `client.json` (`hub_url` and `host_id`), runs client
+   integration and `iris doctor`.
 4. **Manage computers on the Account page.**
    - `GET /v1/ui/hosts` lists the signed-in person's active personal host tokens (`name`, `label`,
      `host_id`, `created_ms`, `last_used_ms`, `requests`) and unexpired pending enrollments. Works
@@ -188,17 +197,23 @@ All revocation effects commit in the same store transaction as the account chang
 - **Account demoted (`operator` -> `member`).** Applies the same immediate revocation of all
   personal `HostToken` rows and pending `HostEnrollment` rows and drops their active Executions
   and claims, so no token issued while operator outlives demotion.
-- **Member repository grant removed or downgraded (`rw` -> `ro`) on repository `R`.** Marks any
-  active Executions of the member's personal host tokens in `R` as `lost` and revokes their live
-  claims in `R` in the same transaction; the token remains valid for the member's other `rw`
-  repositories, while access to `R` stops immediately.
+- **Member repository grant removed or downgraded (`rw` -> `ro`) on repository `R`.** In the same
+  transaction, marks any active Executions of the member's personal host tokens in `R` as `lost`
+  **and** revokes every live `Claim` with `Claim.repository_id = R` held by any Execution on those
+  bound hosts — including ADR 033 cross-repository/submodule claims held by an Execution registered
+  in another repository `A` — waking eligible waiters. The token remains valid for the member's
+  other `rw` repositories, while access and claims in `R` stop immediately.
 - **Password change, owner recovery and console activation.** Delete pending `HostEnrollment` rows
   of the affected account(s). Existing enrolled `HostToken` rows stay active so routine password
   rotation does not force re-enrolling every workstation; the Account page lists every computer
   with `last_used_ms` and one-click Revoke.
-- **Database restore.** `mark-restored --require-host-tokens` already revokes every `HostToken`;
-  any marked restore also clears `HostEnrollment` so a backup cannot replay an unspent enrollment
-  code. Retention sweeps expired `HostEnrollment` rows alongside expired console sessions.
+- **Database restore.** `mark-restored --require-host-tokens` already revokes every `HostToken`
+  (unowned and personal alike). Any marked restore (`iris admin backup` / `mark-restored`, with or
+  without `--require-host-tokens`) unconditionally clears `HostEnrollment` so a backup cannot replay
+  an unspent enrollment code. On a marked restore **without** `--require-host-tokens`, personal
+  `HostToken` rows follow ADR 040 (they remain unless revoked or enforced), and `restore-check`
+  reports live personal tokens that would survive startup. Retention sweeps expired `HostEnrollment`
+  rows alongside expired connector credentials using the same monotonic floor.
 
 ### 7. Migration, compatibility and rollback
 
