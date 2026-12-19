@@ -33,7 +33,8 @@ session goes next.
 same session again, the new Execution gets the place of the lost one.** The points below say exactly
 when.
 
-1. **When it applies.** A hook registers a session that has no active Execution, and all of this
+1. **When it applies.** A hook registers a session that has no active Execution, its newest
+   Execution is `lost` (not `ended`, including an ended hookless succession child), and all of this
    holds for the newest Execution of that host, client and session id that a hook has seen:
    - it is `lost`, not `ended`;
    - it belongs to a repository, not to its host's context outside git (ADR 034);

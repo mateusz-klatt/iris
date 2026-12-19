@@ -12,9 +12,10 @@ const sameProcessStartMS = 2000
 // lostPlace is the Execution whose repository, worktree, key and branch a registering hook gets
 // back, or nil when the request's own checkout decides (ADR 049). A loss alone doesn't move a
 // session: the same client process that registers it again from another checkout, or from outside
-// git, returns to the place of the newest Execution that a hook has seen.
-func (t *transaction) lostPlace(r Request, outside bool) (*execution, error) {
-	if r.Source != "hook" {
+// git, returns to the place of the newest Execution that a hook has seen, unless the session has
+// since ended (including an ended hookless succession child).
+func (t *transaction) lostPlace(previous execution, r Request, outside bool) (*execution, error) {
+	if r.Source != "hook" || previous.State != "lost" {
 		return nil, nil
 	}
 	lost, err := scanExecution(t.row(executionSelect+"WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.hook_seen_ms>0 ORDER BY e.generation DESC LIMIT 1", r.Host, r.Client, r.SessionID))

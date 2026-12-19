@@ -481,7 +481,8 @@ below belong to the chain above alone.
 
 A lost registration does not move a session out of its repository
 ([ADR 049](adr/049-session-place-after-a-loss.md)). When a hook registers a session with no active
-Execution and the newest Execution of that host, client and session id that a hook has seen is
+Execution, its newest Execution is `lost` (not `ended`, including an ended hookless succession
+child), and the newest Execution of that host, client and session id that a hook has seen is
 `lost`, belongs to a repository rather than its host's outside-git context, has no parent, runs one
 top-level session (marked single-session except Cursor, or Claude Code), and names the same client
 process (same pid and start times within two seconds, both known), a request from another checkout

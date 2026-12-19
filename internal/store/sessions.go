@@ -650,7 +650,7 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.RetryGeneration > 0 && (previous.Generation < r.RetryGeneration || generation < r.RetryGeneration) {
 		return nil, fail("lost", "session history is below the retry generation floor")
 	}
-	place, err := t.lostPlace(r, outside)
+	place, err := t.lostPlace(previous, r, outside)
 	if err != nil {
 		return nil, err
 	}

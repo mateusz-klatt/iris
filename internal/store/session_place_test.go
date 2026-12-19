@@ -146,10 +146,18 @@ func TestOnlyTheSameProcessReturnsALostSession(t *testing.T) {
 }
 
 func TestAnEndedSessionMovesToItsNewFolder(t *testing.T) {
-	s, _, _ := testStore(t)
-	ended := placed(t, s, hookAt(placeA))
-	call(t, s, "end", Request{ExecutionID: ended.ID, Generation: ended.Generation})
-	assertMoved(t, ended, placed(t, s, hookAt(placeB)), placeB)
+	t.Run("hook-seen execution ended", func(t *testing.T) {
+		s, _, _ := testStore(t)
+		ended := placed(t, s, hookAt(placeA))
+		call(t, s, "end", Request{ExecutionID: ended.ID, Generation: ended.Generation})
+		assertMoved(t, ended, placed(t, s, hookAt(placeB)), placeB)
+	})
+	t.Run("hookless succession child ended", func(t *testing.T) {
+		s, clock, _ := testStore(t)
+		parent, child := succeeded(t, s, clock)
+		call(t, s, "end", Request{ExecutionID: child.ID, Generation: child.Generation})
+		assertMoved(t, parent, placed(t, s, hookAt(placeB)), placeB)
+	})
 }
 
 func TestALostSessionFromOutsideGitJoinsACheckout(t *testing.T) {
