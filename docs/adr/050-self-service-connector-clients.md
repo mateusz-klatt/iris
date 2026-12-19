@@ -1,6 +1,7 @@
 # ADR 050: A signed-in person adds their own remote MCP connector client
 
-Status: Proposed, for issue #794. Amends [ADR 045](045-remote-mcp-connector.md). Not built.
+Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #794. Amends
+[ADR 045](045-remote-mcp-connector.md). Not built.
 
 ## Context
 
