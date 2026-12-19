@@ -58,24 +58,43 @@ func canonicalDisplayPath(raw string) string {
 }
 
 // canonicalVerbatimDisplay normalizes a Windows verbatim extended path (\\?\C:\... or
-// \\?\UNC\server\share\...) into the drive or UNC display spelling while keeping trailing dots
-// and spaces intact so distinct verbatim directories never fold together.
+// \\?\UNC\server\share\...) into a canonical, idempotent display spelling. Ordinary verbatim
+// paths fold to the standard drive or UNC display spelling so they match non-verbatim spellings
+// of the same directory. When any segment ends in a dot or space (which non-verbatim Win32
+// display cleaning would strip), the \\?\ prefix is preserved so canonicalDisplayPath stays
+// idempotent and distinct verbatim directories never collide with plain siblings.
 func canonicalVerbatimDisplay(raw string) (string, bool) {
 	rest, ok := strings.CutPrefix(raw, `\\?\`)
 	if !ok {
 		return "", false
 	}
 	if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
-		return "//" + strings.Join(cleanVerbatimSegments(rest[4:]), "/"), true
+		parts := cleanVerbatimSegments(rest[4:])
+		if hasVerbatimSegment(parts) {
+			return `\\?\UNC\` + strings.Join(parts, `\`), true
+		}
+		return "//" + strings.Join(parts, "/"), true
 	}
 	if drive, tail, ok := drivePath(rest); ok {
 		parts := cleanVerbatimSegments(tail)
 		if len(parts) == 0 {
 			return drive + ":/", true
 		}
+		if hasVerbatimSegment(parts) {
+			return `\\?\` + drive + `:\` + strings.Join(parts, `\`), true
+		}
 		return drive + ":/" + strings.Join(parts, "/"), true
 	}
 	return "", false
+}
+
+func hasVerbatimSegment(parts []string) bool {
+	for _, seg := range parts {
+		if strings.TrimRight(seg, ". ") != seg {
+			return true
+		}
+	}
+	return false
 }
 
 func cleanVerbatimSegments(body string) []string {

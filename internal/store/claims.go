@@ -555,14 +555,11 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 	}
 	if route == "claim_files" {
 		// The path was validated as the session gave it, relative to its repository. Below the
-		// checkout's place in that worktree, it is the checkout's own path (ADR 033). A Windows
-		// checkout's names lose the trailing dots and spaces Windows strips, as the hook's paths
-		// and the checkout's prefix already have.
-		if isWindowsWorktree(r.Checkout.Worktree) {
-			p = win32Path(p)
-		}
-		rest, ok := strings.CutPrefix(p, r.Checkout.Prefix+"/")
-		if r.Checkout.Prefix == "" || !ok {
+		// checkout's place in that worktree, it is the checkout's own path (ADR 033). Non-verbatim
+		// Windows checkouts lose the trailing dots and spaces Windows strips; verbatim (\\?\)
+		// checkouts keep them intact.
+		rest, ok := stripCheckoutPrefix(p, r.Checkout.Prefix, r.Checkout.Worktree)
+		if !ok {
 			return nil, fail("bad_request", "the path does not lie in its checkout")
 		}
 		p = rest

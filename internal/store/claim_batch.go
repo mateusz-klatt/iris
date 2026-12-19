@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -111,10 +110,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 			return err
 		}
 		if prefix != "" {
-			if isWindowsWorktree(worktree) {
-				p = win32Path(p)
-			}
-			rest, ok := strings.CutPrefix(p, prefix+"/")
+			rest, ok := stripCheckoutPrefix(p, prefix, worktree)
 			if !ok {
 				return fail("bad_request", "the path does not lie in its checkout")
 			}

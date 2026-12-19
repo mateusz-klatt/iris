@@ -12,6 +12,9 @@ func TestHookRecordsFixedReasonForVerbatimGitRootWithoutLeakingPath(t *testing.T
 	if got := failureText(gitinfo.ErrVerbatimGitRoot); got != failVerbatimGitRoot {
 		t.Fatalf("failureText(ErrVerbatimGitRoot) = %q, want %q", got, failVerbatimGitRoot)
 	}
+	if got := FailureCategory(failVerbatimGitRoot); got != failVerbatimGitRoot {
+		t.Fatalf("FailureCategory(failVerbatimGitRoot) = %q, want %q", got, failVerbatimGitRoot)
+	}
 
 	getenv := failureEnv(t)
 	token := getenv("IRIS_TOKEN_FILE")

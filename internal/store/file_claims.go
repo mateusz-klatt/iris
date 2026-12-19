@@ -604,38 +604,30 @@ func stricter(a, b string) string {
 	return a
 }
 
-// isWindowsWorktree reports whether p spells a Windows checkout path: a drive path (C:\...),
-// a UNC path (\\server\...), or a verbatim extended path (\\?\C:\... or \\?\UNC\...).
-func isWindowsWorktree(p string) bool {
-	if len(p) >= 2 && asciiLetter(p[0]) && p[1] == ':' {
-		return true
-	}
-	return strings.HasPrefix(p, `\\`)
-}
-
-// foldWindowsWorktree turns a Windows drive, UNC or verbatim (\\?\) worktree path into a
-// comparable forward-slash spelling without stripping trailing dots or spaces from directory names.
-func foldWindowsWorktree(p string) string {
-	if rest, ok := strings.CutPrefix(p, `\\?\`); ok {
-		if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
-			p = `\\` + rest[4:]
-		} else {
-			p = rest
-		}
-	}
-	return strings.TrimRight(strings.ReplaceAll(p, `\`, "/"), "/")
-}
-
-// sameWorktree is whether two worktree paths spell one directory. A Windows drive, UNC or verbatim
-// (\\?\) path has its separators, a trailing separator and its case folded, as Windows reads it,
-// while preserving trailing dots and spaces so \\?\C:\outer\child  stays distinct from C:\outer\child.
-// A POSIX path loses only a trailing slash, and keeps its case and any backslash, which there is a
-// character of a name.
+// sameWorktree is whether two worktree paths spell one directory. It delegates to
+// worktreePathsEqual so drive, UNC, verbatim (\\?\) and POSIX comparisons follow one rule:
+// non-verbatim Windows paths fold separators, case and Win32 trailing dots/spaces, verbatim paths
+// with trailing dots or spaces stay distinct from plain siblings, and POSIX paths keep case and
+// literal backslashes.
 func sameWorktree(a, b string) bool {
-	if isWindowsWorktree(a) || isWindowsWorktree(b) {
-		return strings.EqualFold(foldWindowsWorktree(a), foldWindowsWorktree(b))
+	return worktreePathsEqual(a, b)
+}
+
+// stripCheckoutPrefix takes the checkout's prefix off an explicit claim path relative to the
+// session's repository (ADR 033). For a non-verbatim Windows checkout, names lose the trailing dots
+// and spaces Win32 removes so explicit claims match hook paths; a verbatim (\\?\) checkout keeps
+// trailing dots and spaces intact on both the prefix and the checkout-relative path.
+func stripCheckoutPrefix(p, prefix, worktree string) (string, bool) {
+	if prefix == "" {
+		return "", false
 	}
-	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+	if windowsDisplay(worktree) && !strings.HasPrefix(worktree, `\\?\`) {
+		if rest, ok := strings.CutPrefix(p, prefix+"/"); ok {
+			return win32Path(rest), true
+		}
+		p = win32Path(p)
+	}
+	return strings.CutPrefix(p, prefix+"/")
 }
 
 // win32Path drops the trailing dots and spaces that Win32 removes from each name of a path. A name
