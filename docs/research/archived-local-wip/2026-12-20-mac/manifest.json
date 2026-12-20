@@ -1,0 +1,42 @@
+[
+  {
+    "file": "708-remote-credentials-a73c4e43.patch",
+    "base": "6f47586643faa4c18879df9f47fa5e34d10071b2",
+    "historical_stash_commit": "a73c4e43be19f03e35c5b8a1276cb5a49112b96b",
+    "verified_tree": "d8f2aaafe2add2c6d13fdc8ff94505cc02516eef",
+    "sha256": "23881910acf4cd057e9bd01bf0691570235271f34d18ab791bc6909e1eb44e83",
+    "related": "#708 / merged via #715"
+  },
+  {
+    "file": "676-hidden-mail-search-735b9a21.patch",
+    "base": "fdc309059d6de5ab9321e0571c8b149393b8f117",
+    "historical_stash_commit": "735b9a21815fff2044aad1c15fdaafcb7de6ed61",
+    "verified_tree": "1d55ade313a04499f565c92b358c8546f457c971",
+    "sha256": "75c772f31ac532845f0165150e0f6126395dc5707cfd587b6fff91a090319522",
+    "related": "#676 / later attempt in #785"
+  },
+  {
+    "file": "677-retry-window-de698457.patch",
+    "base": "a224a63e6f0a2e9cbea2f4aac5141750f802d257",
+    "historical_stash_commit": "de6984572557a9155ca055af6c803ad71f07ee90",
+    "verified_tree": "2ba80736ea8728c3b13d0ea441da6a4bd8186dca",
+    "sha256": "97cc4cac95cd4437a84549dd9b39b5d24cb84a245552336d9a611ae7ae478ae6",
+    "related": "#677 / later attempt in #785"
+  },
+  {
+    "file": "adr046-console-ea3f8d48.patch",
+    "base": "9302a182fb1592add92e6bd514ba30ace556a5db",
+    "historical_stash_commit": "ea3f8d4840d8b36787aecc2f864ba9640d176d47",
+    "verified_tree": "fda7da03d3a883952eeeaf1d694a027ff383114b",
+    "sha256": "1167f9decb35262331ddf90bd0d0a8ac3682074b398a66d572099725dcd9dc43",
+    "related": "ADR 046 / merged via #673"
+  },
+  {
+    "file": "adr046-console-d200ffbc.patch",
+    "base": "ca368126b6e92a7aeb94e5790474438edea1d515",
+    "historical_stash_commit": "d200ffbca9bae43e1663d5c48b2477dc3c0c2609",
+    "verified_tree": "a424d9918e1e64e65a07534d392358b3f318dec4",
+    "sha256": "49e60dc8a45d5e9685d289bc697b7b5dc3a7c3487526ad49f5ce8029efe5bdd8",
+    "related": "ADR 046 / merged via #673"
+  }
+]

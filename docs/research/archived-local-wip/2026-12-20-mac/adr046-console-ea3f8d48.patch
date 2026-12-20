@@ -1,0 +1,108 @@
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index d00913400c191e38732a30784c9043aad28964b3..3560debd35569267e1f50b56cf5020e911af6b15 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -20,6 +20,8 @@ import {
+   type DoctorReport,
+   type DoctorReports,
+   type DoctorStatus,
++  type OutgoingMail,
++  type OutgoingMessage,
+   type Overview,
+   type Person,
+   type ThreadDetail,
+@@ -151,8 +153,11 @@ interface Draft {
+    * mail elsewhere meanwhile does not move it. A reply is sent from the view it is written in.
+    */
+   origin?: string;
+-  /** The repository the key was first sent from. A send from another view is another send. */
+-  sentFrom?: string;
++  /**
++   * What the key was first sent with, and from which view. A retry sends it again unchanged,
++   * whatever a refresh or a merge would now infer; a send from another view is another send.
++   */
++  sent?: { view: string; request: SendRequest };
+   /** When this key was first sent, in milliseconds. The hub's one-copy promise runs from then. */
+   firstTried?: number;
+   /**
+@@ -162,6 +167,8 @@ interface Draft {
+   offered?: boolean;
+ }
+ 
++type SendRequest = { route: "mail"; mail: OutgoingMail } | { route: "messages"; message: OutgoingMessage };
++
+ function newDraft(fields: Partial<Draft> = {}): Draft {
+   return { to: "", people: [], subject: "", body: "", replyTo: "", ...fields, key: humanKey() };
+ }
+@@ -241,7 +248,7 @@ function unreadForOperator(detail: ThreadDetail): boolean {
+ }
+ 
+ function edited(draft: Draft, change: Partial<Draft>): Draft {
+-  return { ...draft, ...change, key: humanKey(), firstTried: undefined, offered: false };
++  return { ...draft, ...change, key: humanKey(), firstTried: undefined, sent: undefined, offered: false };
+ }
+ 
+ // threadFilters names the filters a thread list was opened under.
+@@ -1540,7 +1547,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+     }
+   };
+ 
+-  const submit = async (start: Draft, from: string, keep: (draft: Draft) => void, clear: (sent: Draft) => void) => {
++  const submit = async (start: Draft, view: string, from: string, keep: (draft: Draft) => void, clear: (sent: Draft) => void) => {
+     if (inFlight.current) {
+       return;
+     }
+@@ -1549,24 +1556,26 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+     // the draft keeps it for its own retries.
+     const expired = start.firstTried !== undefined && Date.now() - start.firstTried >= accountRetryWindow;
+     if (expired) {
+-      keep(edited(start, { sentFrom: undefined }));
++      keep(edited(start, {}));
+       setFormError(t("accountUi.retryExpired"));
+       return;
+     }
+-    const keyed = start.sentFrom === undefined || start.sentFrom === from ? { ...start, sentFrom: from } : { ...start, key: humanKey(), firstTried: undefined, sentFrom: from };
+-    const draft = { ...keyed, firstTried: keyed.firstTried ?? Date.now() };
++    const again = start.sent?.view === view;
++    const key = start.sent === undefined || again ? start.key : humanKey();
++    const content = { key, subject: start.subject, body: start.body, reply_to: start.replyTo };
++    // People go through a route of their own, so a hub that cannot name them refuses the whole
++    // message rather than sending it to the agents alone.
++    const request: SendRequest = again ? start.sent!.request : start.people.length > 0
++      ? { route: "mail", mail: { ...content, repository_id: from, agents: recipientsOf(start.to), people: start.people } }
++      : { route: "messages", message: { ...content, to: recipientsOf(start.to), ...(from === "" ? {} : { repository_id: from }) } };
++    const draft = { ...start, key, sent: { view, request }, firstTried: (again ? start.firstTried : undefined) ?? Date.now() };
+     keep(draft);
+     inFlight.current = true;
+     setSending(true);
+     setFormError("");
+     setNotice("");
+     try {
+-      const content = { key: draft.key, subject: draft.subject, body: draft.body, reply_to: draft.replyTo };
+-      // People go through a route of their own, so a hub that cannot name them refuses the whole
+-      // message rather than sending it to the agents alone.
+-      await (draft.people.length > 0
+-        ? sendMail({ ...content, repository_id: from, agents: recipientsOf(draft.to), people: draft.people })
+-        : sendMessage({ ...content, to: recipientsOf(draft.to), ...(from === "" ? {} : { repository_id: from }) }));
++      await (request.route === "mail" ? sendMail(request.mail) : sendMessage(request.message));
+       clear(draft);
+       setNotice(t("operator.sent"));
+       setThreadRevision((value) => value + 1);
+@@ -2060,7 +2069,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+                       sending={sending}
+                       sendLabel={t("operator.reply")}
+                       onSend={() =>
+-                        void submit(reply, reply.people.length > 0 ? replyRepository : repositoryId, setReply, (sent) => {
++                        void submit(reply, repositoryId, reply.people.length > 0 ? replyRepository : repositoryId, setReply, (sent) => {
+                           // Only this send's unchanged draft is finished. A different thread,
+                           // or words typed while sending, must survive its completion.
+                           const cleared = { ...edited(sent, { body: "" }), offered: true };
+@@ -2236,7 +2245,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+                   blockedBy={composeRecipients.length + compose.people.length > maximumRecipients ? "iris-compose-recipient-count" : undefined}
+                   sending={sending}
+                   sendLabel={t("operator.send")}
+-                  onSend={() => void submit(compose, composeRepository, setCompose, (sent) => {
++                  onSend={() => void submit(compose, composeRepository, composeRepository, setCompose, (sent) => {
+                     // The next message starts from the same repository.
+                     const cleared = newDraft({ origin: sent.origin });
+                     setCompose((current) => current.key === sent.key ? cleared : current);

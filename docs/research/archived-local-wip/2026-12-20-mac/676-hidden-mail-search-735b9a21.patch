@@ -1,0 +1,264 @@
+diff --git a/internal/store/console_message_search.go b/internal/store/console_message_search.go
+index 885e452dce7594416e73e6121856bbf5be2109f3..142b5f4732bff38df9601d4f572f60ba4a8648a4 100644
+--- a/internal/store/console_message_search.go
++++ b/internal/store/console_message_search.go
+@@ -32,12 +32,25 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
+ 		cursor = decoded
+ 	}
+ 
++	// Only an account that sees all mail may use the shared index; anyone else's search
++	// reads the mail it may see and tests it here (see textSearch).
+ 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
+-	q := `SELECT m.id,m.thread_id,m.subject,snippet(MessageSearch,-1,'','','…',16),m.created_ms,` + mailAgentLabel + `,
++	indexed := t.seesAllMail()
++	text, from, where, args := "m.body", "Message m", visible, visibleArgs
++	var search textSearch
++	if indexed {
++		text, from, where = "snippet(MessageSearch,-1,'','','…',16)", "MessageSearch JOIN Message m ON m.rowid=MessageSearch.rowid", "MessageSearch MATCH ? AND "+visible
++		args = append([]any{match}, visibleArgs...)
++	} else {
++		var err error
++		if search, err = newTextSearch(r.Q); err != nil {
++			return nil, err
++		}
++	}
++	q := `SELECT m.id,m.thread_id,m.subject,` + text + `,m.created_ms,` + mailAgentLabel + `,
+  COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
+- FROM MessageSearch JOIN Message m ON m.rowid=MessageSearch.rowid JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
+- WHERE MessageSearch MATCH ? AND ` + visible
+-	args := append([]any{match}, visibleArgs...)
++ FROM ` + from + ` JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id
++ WHERE ` + where
+ 	if r.Agent != "" {
+ 		participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
+ 		q += " AND " + participant
+@@ -48,8 +61,12 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
+ 		args = append(args, cursor.At, cursor.At, cursor.ID)
+ 	}
+ 	limit := boundedLimit(r.Limit, 50, 100)
+-	q += " ORDER BY m.created_ms DESC,m.id DESC LIMIT ?"
+-	rows, err := t.rows(q, append(args, limit+1)...)
++	q += " ORDER BY m.created_ms DESC,m.id DESC"
++	if indexed {
++		q += " LIMIT ?"
++		args = append(args, limit+1)
++	}
++	rows, err := t.rows(q, args...)
+ 	if err != nil {
+ 		return nil, matchError(err)
+ 	}
+@@ -58,14 +75,20 @@ func (t *transaction) consoleMessageSearch(r Request) (map[string]any, error) {
+ 	page := map[string]any{}
+ 	byID := map[string]map[string]any{}
+ 	for rows.Next() {
++		var message, thread, subject, snippet, sender, accountID, username, displayName, correspondence, connector string
++		var created int64
++		rows.Scan(&message, &thread, &subject, &snippet, &created, &sender, &accountID, &username, &displayName, &correspondence, &connector)
++		if !indexed {
++			if !search.matches(subject, snippet) {
++				continue
++			}
++			snippet = search.snippet(subject, snippet)
++		}
+ 		if len(results) == limit {
+ 			raw, _ := json.Marshal(cursor)
+ 			page["next"] = base64.RawURLEncoding.EncodeToString(raw)
+ 			break
+ 		}
+-		var message, thread, subject, snippet, sender, accountID, username, displayName, correspondence, connector string
+-		var created int64
+-		rows.Scan(&message, &thread, &subject, &snippet, &created, &sender, &accountID, &username, &displayName, &correspondence, &connector)
+ 		if len(snippet) > consoleMessageSnippetLimit {
+ 			const ellipsis = "…"
+ 			snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis
+diff --git a/internal/store/history.go b/internal/store/history.go
+index 75c017392d131e35ea5dfa889bcc15c12dcd36fa..633c9c76fe00c9ee086b8e420db752a7379a831d 100644
+--- a/internal/store/history.go
++++ b/internal/store/history.go
+@@ -53,19 +53,30 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
+ 		q += ` AND m.thread_id=?`
+ 		args = append(args, r.Key)
+ 	}
+-	if match := literalMatch(r.Q); match != "" {
+-		q += ` AND m.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?)`
+-		args = append(args, match)
++	// A search reads only the agent's own mail and tests it here, so that mail the agent
++	// may not see costs it nothing (see textSearch).
++	searching := literalMatch(r.Q) != ""
++	var search textSearch
++	if searching {
++		if search, err = newTextSearch(r.Q); err != nil {
++			return nil, err
++		}
++		q += ` AND m.rowid IN (SELECT ms.rowid FROM Execution xs JOIN Message ms ON ms.sender_execution_id=xs.id WHERE xs.agent_id=? UNION ALL SELECT ms.rowid FROM Delivery ds JOIN Message ms ON ms.id=ds.message_id WHERE ds.recipient_agent_id=?)`
++		args = append(args, e.AgentID, e.AgentID)
+ 	}
+ 	if r.Before != "" {
+ 		q += ` AND (m.created_ms<? OR (m.created_ms=? AND m.id<?))`
+ 		args = append(args, cursor.At, cursor.At, cursor.ID)
+ 	}
+ 	limit := boundedLimit(r.Limit, 20, 100)
+-	q += ` ORDER BY m.created_ms DESC,m.id DESC LIMIT ?`
+-	rows, err := t.rows(q, append(args, limit+1)...)
++	q += ` ORDER BY m.created_ms DESC,m.id DESC`
++	if !searching {
++		q += ` LIMIT ?`
++		args = append(args, limit+1)
++	}
++	rows, err := t.rows(q, args...)
+ 	if err != nil {
+-		return nil, matchError(err)
++		return nil, err
+ 	}
+ 	defer func() { _ = rows.Close() }()
+ 	items := []map[string]any{}
+@@ -76,6 +87,9 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
+ 		var created int64
+ 		var sent bool
+ 		rows.Scan(&id, &thread, &sender, &subject, &body, &created, &repo, &repoName, &sent, &account, &username, &display, &correspondence, &connector)
++		if searching && !search.matches(subject, body) {
++			continue
++		}
+ 		item := map[string]any{"message_id": id, "thread_id": thread, "sender": sender, "subject": subject, "body": body, "created_at": time.UnixMilli(created).UTC().Format(time.RFC3339Nano), "from_repository_id": repo, "from_repository": repoName, "cross_repository": repo != e.Repo, "sent": sent}
+ 		messageAttribution(account, username, display, correspondence, connector, item)
+ 		if sender == "human" {
+@@ -94,7 +108,7 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
+ 		items = append(items, item)
+ 		cursor = candidate
+ 	}
+-	return map[string]any{"messages": items, "next": next}, matchError(rows.Err())
++	return map[string]any{"messages": items, "next": next}, rows.Err()
+ }
+ 
+ func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
+diff --git a/internal/store/operator.go b/internal/store/operator.go
+index 6a1287ebd13de7533e7802938c82266a6f4e3ec3..2a0e32b41d036f2167a41614a65bdbc5e4939848 100644
+--- a/internal/store/operator.go
++++ b/internal/store/operator.go
+@@ -541,7 +541,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
+ 		return nil, fail("bad_request", "invalid thread sort")
+ 	}
+ 	// FTS5's BM25 uses corpus-wide statistics, even when SQL filters its results.
+-	canRank := t.console == nil || t.console.Role == "operator"
++	canRank := t.seesAllMail()
+ 	if !canRank {
+ 		r.Sort = "newest"
+ 	}
+@@ -554,6 +554,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
+ 	visible, visibleArgs := t.visibleIn("m", r.RepositoryID)
+ 	humanScope, humanArgs := t.repositoryVisibleSQL("a.repository_id")
+ 	match := literalMatch(r.Q)
++	var search textSearch
+ 	limit := boundedLimit(r.Limit, 50, 100)
+ 	var out []map[string]any
+ 	var nextCursor string
+@@ -566,10 +567,21 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
+ 	} else {
+ 		q := `SELECT m.thread_id,COUNT(*),MAX(m.created_ms) FROM Message m WHERE ` + visible
+ 		args := append([]any{}, visibleArgs...)
+-		if match != "" {
++		if match != "" && canRank {
+ 			search, searchArgs := t.consoleMatchIn("ms", r.RepositoryID)
+ 			q += " AND m.thread_id IN (SELECT ms.thread_id FROM Message ms WHERE ms.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?) AND " + search + ")"
+ 			args = append(append(args, match), searchArgs...)
++		} else if match != "" {
++			var err error
++			if search, err = newTextSearch(r.Q); err != nil {
++				return nil, err
++			}
++			threads, err := t.threadsMatching(search, r.RepositoryID)
++			if err != nil {
++				return nil, err
++			}
++			q += " AND m.thread_id IN (SELECT value FROM json_each(?))"
++			args = append(args, threads)
+ 		}
+ 		if r.Agent != "" {
+ 			participant, participantArgs := t.consoleThreadParticipant(r.RepositoryID, r.Agent)
+@@ -710,7 +722,7 @@ func (t *transaction) threads(r Request) (map[string]any, error) {
+ 			return nil, err
+ 		}
+ 		if match != "" {
+-			if err = t.threadMatch(th, match, r.RepositoryID, canRank); err != nil {
++			if err = t.threadMatch(th, match, r.RepositoryID, canRank, search); err != nil {
+ 				return nil, err
+ 			}
+ 		}
+@@ -786,22 +798,65 @@ func (t *transaction) threadsByRelevance(r Request, match, visible string, visib
+ 	return out, nextCursor, nil
+ }
+ 
+-func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool) error {
+-	search, searchArgs := t.consoleMatchIn("ms", repo)
+-	order := "ms.created_ms DESC,ms.id DESC"
++// threadsMatching lists, as JSON, the threads in which a caller who may not see all mail
++// has a message that the search finds. It reads only that caller's mail and tests it in
++// Go, so that hidden mail costs the search nothing (see textSearch).
++func (t *transaction) threadsMatching(search textSearch, repo string) (string, error) {
++	visible, visibleArgs := t.visibleIn("ms", repo)
++	rows, err := t.rows(`SELECT ms.thread_id,ms.subject,ms.body FROM Message ms WHERE `+visible, visibleArgs...)
++	if err != nil {
++		return "", err
++	}
++	defer func() { _ = rows.Close() }()
++	found := map[string]bool{}
++	threads := []string{}
++	for rows.Next() {
++		var thread, subject, body string
++		rows.Scan(&thread, &subject, &body)
++		if !found[thread] && search.matches(subject, body) {
++			found[thread] = true
++			threads = append(threads, thread)
++		}
++	}
++	raw, _ := json.Marshal(threads)
++	return string(raw), rows.Err()
++}
++
++// threadMatch is the thread's best visible message for the search: by BM25 where the
++// caller sees all mail, otherwise its newest, found without the shared index.
++func (t *transaction) threadMatch(thread map[string]any, match, repo string, canRank bool, search textSearch) error {
++	visible, visibleArgs := t.consoleMatchIn("ms", repo)
++	text, from, where, order := "ms.body", "Message ms", "", "ms.created_ms DESC,ms.id DESC"
++	args := append([]any{thread["id"]}, visibleArgs...)
+ 	if canRank {
+-		order = "bm25(MessageSearch,2.0,1.0) ASC," + order
+-	}
+-	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,snippet(MessageSearch,-1,'','','…',16),COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
+-		` FROM MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
+-		` WHERE MessageSearch MATCH ? AND ms.thread_id=? AND ` + search +
+-		` ORDER BY ` + order + ` LIMIT 1`
+-	args := append([]any{match, thread["id"]}, searchArgs...)
+-	var messageID, sender, snippet, accountID, username, displayName, correspondence, connector string
++		text, from, where, order = "snippet(MessageSearch,-1,'','','…',16)", "MessageSearch JOIN Message ms ON ms.rowid=MessageSearch.rowid", "MessageSearch MATCH ? AND ", "bm25(MessageSearch,2.0,1.0) ASC,"+order+" LIMIT 1"
++		args = append([]any{match}, args...)
++	}
++	q := `SELECT ms.id,` + mailAgentLabel + `,ms.created_ms,ms.subject,` + text + `,COALESCE(ms.sender_account_id,''),COALESCE(ms.sender_username,''),COALESCE(ms.sender_display_name,''),COALESCE(ms.sender_correspondence_locale,''),COALESCE(ms.sender_connector,'')` +
++		` FROM ` + from + ` JOIN Execution e ON e.id=ms.sender_execution_id JOIN Agent a ON a.id=e.agent_id` +
++		` WHERE ` + where + `ms.thread_id=? AND ` + visible +
++		` ORDER BY ` + order
++	rows, err := t.rows(q, args...)
++	if err != nil {
++		return matchError(err)
++	}
++	defer func() { _ = rows.Close() }()
++	var messageID, sender, subject, snippet, accountID, username, displayName, correspondence, connector string
+ 	var created int64
+-	if err := t.row(q, args...).Scan(&messageID, &sender, &created, &snippet, &accountID, &username, &displayName, &correspondence, &connector); err != nil {
++	for rows.Next() {
++		rows.Scan(&messageID, &sender, &created, &subject, &snippet, &accountID, &username, &displayName, &correspondence, &connector)
++		if canRank {
++			break
++		}
++		if search.matches(subject, snippet) {
++			snippet = search.snippet(subject, snippet)
++			break
++		}
++	}
++	if err := rows.Err(); err != nil {
+ 		return matchError(err)
+ 	}
++	_ = rows.Close()
+ 	if len(snippet) > consoleMessageSnippetLimit {
+ 		const ellipsis = "…"
+ 		snippet = snippet[:runeStart(snippet, consoleMessageSnippetLimit-len(ellipsis))] + ellipsis

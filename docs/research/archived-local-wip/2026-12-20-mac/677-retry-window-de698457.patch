@@ -1,0 +1,65 @@
+diff --git a/internal/store/retention.go b/internal/store/retention.go
+index 66a89310b66efce457d37dae0049242295d5d5d1..9e94f3ed8d8206f4c8e14acfa1958545fa8d7ee2 100644
+--- a/internal/store/retention.go
++++ b/internal/store/retention.go
+@@ -44,6 +44,19 @@ const removableRepositories = `SELECT r.id FROM Repository r
+   json_tree(CASE WHEN json_valid(o.result_json) THEN o.result_json END) j
+   WHERE j.key='repository_id' AND j.type='text')`
+ 
++// retentionNow is the wall clock, but never further ahead of the last time it gave than the
++// monotonic clock has moved since. A forward step of the wall clock therefore does not age
++// anything, while a step back is followed. The retry records rely on it: a client retries
++// for ten minutes after a lost response, and a step of a day must not delete its record in
++// that time and let the retry send again (issue #665). Across a restart the store cannot
++// tell how long it was down, so a step during that time is taken as time that passed.
++func (s *Store) retentionNow() time.Time {
++	tick := s.clock.Tick()
++	now := min(s.clock.Now().UnixMilli(), s.retentionMS+tick-s.retentionTick)
++	s.retentionMS, s.retentionTick = now, tick
++	return time.UnixMilli(now)
++}
++
+ // Sweep prunes aged coordination history, retires qualifying ended mailboxes and removes
+ // repositories that have been empty long enough (ADR 006). It preserves mail and the records
+ // it still names. A failed coordination sweep leaves the database and stream notifications
+@@ -53,13 +66,14 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
+ 	err := s.transact(ctx, func(t *transaction) error {
+ 		now := t.s.clock.Now()
+ 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
++		retry := t.s.retentionNow().Add(-operationHorizon).UnixMilli()
+ 		steps := []struct {
+ 			name, query string
+ 			args        []any
+ 		}{
+ 			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
+-			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{ms(operationHorizon)}},
+-			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<?`, []any{ms(operationHorizon)}},
++			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{retry}},
++			{"operations", `DELETE FROM ConsoleOperation WHERE created_ms<?`, []any{retry}},
+ 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
+ 		}
+ 		for _, step := range steps {
+diff --git a/internal/store/store.go b/internal/store/store.go
+index ed2edcd73bea97a9c0382f61ef528ffdf28ee42c..c5cd5179a42bc5ada65932c75d915850c55a0440 100644
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -206,6 +206,11 @@ type Store struct {
+ 	connectorClockMu   sync.Mutex
+ 	connectorClockMS   int64
+ 	connectorClockTick int64
++	// The retention clock (retentionNow) is the last time retention used, in milliseconds,
++	// and the monotonic tick when it was. Opening the store seeds it from the wall clock.
++	// Only Sweep, under the writer lock, reads and moves it.
++	retentionMS   int64
++	retentionTick int64
+ 	// connectorGrantCursor is where grant cleanup resumes its scan: the expiry and rowid of
+ 	// the last grant it examined. The zero cursor starts from the beginning.
+ 	connectorGrantCursor connectorGrantCursor
+@@ -405,6 +410,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
+ 	}
+ 	reads, stopReads := context.WithCancel(startup)
+ 	s := &Store{db: db, lock: lock, clock: clock, changed: make(chan struct{}), reads: reads, stopReads: stopReads}
++	s.retentionMS, s.retentionTick = clock.Now().UnixMilli(), clock.Tick()
+ 	s.connectorAccessByDigest = make(map[[32]byte]connectorAccessCandidate)
+ 	s.connectorAccessByGrant = make(map[string][32]byte)
+ 	s.connectorWriters = make(map[string]int)
