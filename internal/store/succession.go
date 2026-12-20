@@ -25,6 +25,10 @@ func isHooklessSuccessionChild(e execution) bool {
 	return e.CreationSource.String == "shim" && e.CreationProof.String == "shim_succession" && e.HookSeenMS == 0
 }
 
+func isMCPFallback(e execution) bool {
+	return e.CreationSource.String == "mcp" && e.HookSeenMS == 0 && e.Heartbeat && !e.Parent.Valid
+}
+
 func allowHooklessHeartbeat(e execution, r Request) error {
 	if isHooklessSuccessionChild(e) && (r.Source != "shim" || !r.SuccessionProof) {
 		return fail("lost", "hookless succession child requires shim succession_proof opt-in")

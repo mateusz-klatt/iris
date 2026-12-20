@@ -175,6 +175,10 @@ func scanExecution(row interface{ Scan(...any) error }) (e execution, err error)
 	err = row.Scan(e.fields()...)
 	return
 }
+func (e execution) isLive(epoch, tick int64) bool {
+	return e.State == "active" && e.Epoch == epoch && !e.Recovery.Valid && e.Deadline > tick
+}
+
 func (t *transaction) live(ex string, generation int64) (execution, error) {
 	e, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", ex))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -183,7 +187,7 @@ func (t *transaction) live(ex string, generation int64) (execution, error) {
 	if err != nil {
 		return e, err
 	}
-	if e.State != "active" || e.Epoch != t.s.epoch || e.Recovery.Valid || e.Deadline <= t.s.clock.Tick() || (generation != 0 && e.Generation != generation) {
+	if !e.isLive(t.s.epoch, t.s.clock.Tick()) || (generation != 0 && e.Generation != generation) {
 		return e, fail("lost", "Execution lease or generation is lost; reattach the session")
 	}
 	return e, nil
@@ -823,7 +827,7 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if err == nil && e.State == "active" && e.Recovery.Valid && e.Generation == r.Generation {
-		if r.SuccessionProof && e.Client != "codex" && (r.ProcessBound || e.Single && !isHooklessSuccessionChild(e)) {
+		if r.SuccessionProof && e.Client != "codex" && (r.ProcessBound || e.Single && !isHooklessSuccessionChild(e)) && !isMCPFallback(e) {
 			return nil, fail("lost", "process-bound recovery requires positive-generation shim registration")
 		}
 		if err := allowHooklessHeartbeat(e, r); err != nil {
@@ -863,12 +867,11 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 	return out, err
 }
 func (t *transaction) end(r Request) (map[string]any, error) {
-	var generation int64
-	var state string
-	if err := t.row("SELECT generation,state FROM Execution WHERE id=?", r.ExecutionID).Scan(&generation, &state); err != nil {
+	e, err := scanExecution(t.row(executionSelect+"WHERE e.id=?", r.ExecutionID))
+	if err != nil {
 		return nil, absent(err, "lost", "unknown Execution")
 	}
-	if generation != r.Generation {
+	if e.Generation != r.Generation {
 		return nil, fail("lost", "wrong generation")
 	}
 	// Revoke accepted credentials and pending invitations even if an older hub already
@@ -876,19 +879,19 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 	if _, err := t.exec("DELETE FROM ClaimDelegation WHERE delegate_execution_id=?", r.ExecutionID); err != nil {
 		return nil, err
 	}
-	if state == "ended" {
+	if e.State == "ended" {
 		return map[string]any{}, nil
 	}
-	e, err := t.live(r.ExecutionID, r.Generation)
-	if err != nil {
-		return nil, err
+	recoveringFallback := r.HandOver != "" && e.State == "active" && e.Recovery.Valid && isMCPFallback(e)
+	if !e.isLive(t.s.epoch, t.s.clock.Tick()) && !recoveringFallback {
+		return nil, fail("lost", "Execution lease or generation is lost; reattach the session")
 	}
 	if r.HandOver != "" {
 		if err = t.handOver(e, r.HandOver); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := t.exec("UPDATE Execution SET state='ended' WHERE id=?", r.ExecutionID); err != nil {
+	if _, err := t.exec("UPDATE Execution SET state='ended',recovery_deadline=NULL WHERE id=?", r.ExecutionID); err != nil {
 		return nil, err
 	}
 	if err := t.recordAgentTerminalState(r.ExecutionID, t.s.clock.Now().UnixMilli()); err != nil {
