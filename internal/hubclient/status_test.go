@@ -203,6 +203,10 @@ func TestStatusStripsUserinfoFromDiagnostics(t *testing.T) {
 		`see <https://user:p@hub.example/path and "unclosed > 0`:                                   `see <https://hub.example/path and "unclosed > 0`,
 		"see <https://us'er:p@ss ret@hub.example/path>":                                            "see <https://hub.example/path>",
 		"see <https://user:p@ss 'ret and 'more@hub.example/path>":                                  "see <https://hub.example/path>",
+		"see <https://user:p@ss 'ret@hub.example/path> and 'done'":                                 "see <https://hub.example/path> and 'done'",
+		"see <https://user:p@ss 'ret more@hub.example/path> and 'done'":                            "see <https://hub.example/path> and 'done'",
+		"see <https://u1:p1@h1 'https://h2/path> and 'done'":                                       "see <https://h1 'https://h2/path> and 'done'",
+		"see <https://user:p@hub.example/path and 'note' and mail me@example.com":                  "see <https://hub.example/path and 'note' and mail me@example.com",
 		"see 'https://u1:p1@h1/path\u00a0//u2:p2@h2'":                   "see 'https://h1/path\u00a0//h2'",
 		"see 'https://u1:p1@h1/path\u00a0//u2:p@ss//ret@h2'":            "see 'https://h1/path\u00a0//h2'",
 		"https://u1:p1@h1/path\u00a0//u2:p2@h2":                         "https://h1/path\u00a0//h2",
@@ -290,6 +294,7 @@ func TestTrimURLDecorIsLinear(t *testing.T) {
 		{strings.Repeat("'https://hub.example/path ", 100_000), strings.Repeat("'https://hub.example/path ", 100_000)},
 		{strings.Repeat("<//a", 200_000) + ">", strings.Repeat("<//a", 200_000) + ">"},
 		{strings.Repeat("'//a", 200_000) + "'", strings.Repeat("'//a", 200_000) + "'"},
+		{"<https://u:p " + strings.Repeat("'a ", 100_000) + ">'", "<https://u:p " + strings.Repeat("'a ", 100_000) + ">'"},
 		{strings.Repeat("//u:p@[]?", 100_000), strings.Repeat("//[]?", 100_000)},
 	} {
 		scanStart := time.Now()

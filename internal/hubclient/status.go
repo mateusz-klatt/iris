@@ -353,15 +353,23 @@ type quoteSpan struct {
 	closeAt int
 }
 
+type angleProbe struct {
+	checked int
+	pos     int
+	closes  bool
+}
+
 type quoteScanner struct {
-	url  [3]quoteSpan
-	skip [2]quoteSpan
+	url   [3]quoteSpan
+	skip  [2]quoteSpan
+	angle angleProbe
 }
 
 func newQuoteScanner() quoteScanner {
 	return quoteScanner{
-		url:  [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
-		skip: [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
+		url:   [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
+		skip:  [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
+		angle: angleProbe{pos: -1},
 	}
 }
 
@@ -392,8 +400,8 @@ func (q *quoteScanner) scanURL(idx int, message string, start, limit int, want b
 		}
 		if want == '>' && c == '\'' && openingSingleQuote(message, i) {
 			q.skipLiteral(0, message, i+1, limit, '\'')
-			if q.skip[0].closeAt > i {
-				i = q.skip[0].closeAt
+			if end := q.skip[0].closeAt; end > i && !q.angleClosesIn(message, i+1, end, limit) {
+				i = end
 			}
 		}
 	}
@@ -466,6 +474,37 @@ func quotedURLClose(message string, floor, slash, start int, quotes *quoteScanne
 func openingSingleQuote(text string, i int) bool {
 	r, _ := utf8.DecodeLastRuneInString(text[:i])
 	return isURLSeparator(r) || strings.ContainsRune("=([,:;|", r)
+}
+
+func (q *quoteScanner) angleClosesIn(message string, from, end, limit int) bool {
+	if from > q.angle.pos && from >= q.angle.checked {
+		q.angle.pos = -1
+		for j := max(from, q.angle.checked); j < limit; j++ {
+			if message[j] == '>' {
+				q.angle.pos = j
+				q.angle.checked = j + 1
+				q.angle.closes = urlTokenBeforeAngle(message, j)
+				break
+			}
+		}
+		if q.angle.pos < 0 {
+			q.angle.checked = max(q.angle.checked, limit)
+		}
+	}
+	return q.angle.pos >= from && q.angle.pos < end && q.angle.closes
+}
+
+func urlTokenBeforeAngle(message string, anglePos int) bool {
+	tokStart := anglePos
+	for {
+		r, width := utf8.DecodeLastRuneInString(message[:tokStart])
+		if isURLSeparator(r) {
+			break
+		}
+		tokStart -= width
+	}
+	tok := message[tokStart:anglePos]
+	return strings.IndexByte(tok, '@') >= 0 || strings.Contains(tok, "//")
 }
 
 func precedesSeparateURL(text string, i int) bool {
