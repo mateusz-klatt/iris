@@ -542,8 +542,20 @@ func closingSingleQuote(text string, i int) bool {
 	if i+1 == len(text) {
 		return true
 	}
-	r, _ := utf8.DecodeRuneInString(text[i+1:])
-	return isURLSeparator(r) || strings.ContainsRune(".,;:)]|`\\{}^", r)
+	r, width := utf8.DecodeRuneInString(text[i+1:])
+	if isURLSeparator(r) {
+		return true
+	}
+	if !strings.ContainsRune(".,;:)]|`\\{}^", r) {
+		return false
+	}
+	if i > 0 && openingSingleQuote(text, i) && i+1+width < len(text) {
+		next, _ := utf8.DecodeRuneInString(text[i+1+width:])
+		if !isURLSeparator(next) {
+			return false
+		}
+	}
+	return true
 }
 
 func isSpaceAt(text string, i int) bool {
