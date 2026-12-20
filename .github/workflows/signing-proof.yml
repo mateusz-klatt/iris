@@ -7,7 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: {group: certum-signing, cancel-in-progress: false}
+# One signing run at a time. Without queue: max, GitHub keeps one waiting run and cancels it when
+# another joins the group, so a proof or a second tag would drop a waiting release.
+concurrency: {group: certum-signing, cancel-in-progress: false, queue: max}
 jobs:
   signer:
     if: github.repository == 'mateusz-klatt/iris' && github.ref == 'refs/heads/main'

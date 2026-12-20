@@ -19,8 +19,8 @@ func TestTheRealWorkflowsPassAndEveryMutationIsRejected(t *testing.T) {
 	t.Chdir(repoRoot)
 	for _, c := range []struct{ check, want string }{
 		{"ci", "ci.yml: real workflow passed; all 16 mutations rejected\n"},
-		{"release", "release.yml: real workflow and config passed; all 82 mutations rejected\n"},
-		{"signing-proof", "signing-proof.yml: real workflow passed; all 11 mutations rejected\n"},
+		{"release", "release.yml: real workflow and config passed; all 83 mutations rejected\n"},
+		{"signing-proof", "signing-proof.yml: real workflow passed; all 13 mutations rejected\n"},
 		{"macos-proof", "macos-signing-proof.yml: real workflow passed; all 66 mutations rejected\n"},
 	} {
 		var out bytes.Buffer

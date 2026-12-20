@@ -100,7 +100,7 @@ is inconclusive for this condition. There is no automatic retry. This
 measurement is pending.
 
 The tag workflow shares `certum-signing` concurrency with the proof, with
-`cancel-in-progress: false`, and keeps the existing repository and tag checks.
+`cancel-in-progress: false` and `queue: max`, and keeps the existing repository and tag checks.
 Its jobs have these responsibilities:
 
 1. `web` builds the console, and `signer` builds the pinned stock ssign with Rust
