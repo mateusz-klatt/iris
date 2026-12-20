@@ -497,7 +497,7 @@ func (q *quoteScanner) angleClosesIn(message string, from, end, limit int) bool 
 	}
 	if q.angle.endAt != end {
 		q.angle.endAt = end
-		q.angle.closes = urlTokenBeforeAngle(message, q.angle.pos) && reopensQuote(message, q.angle.pos+1, end)
+		q.angle.closes = urlTokenBeforeAngle(message, q.angle.pos) && reopensQuote(message, q.angle.pos+1, end, limit)
 	}
 	return q.angle.closes
 }
@@ -523,12 +523,26 @@ func urlTokenBeforeAngle(message string, anglePos int) bool {
 	return strings.IndexByte(tok, '@') >= 0 || strings.Contains(tok, "//")
 }
 
-func reopensQuote(message string, from, end int) bool {
+func reopensQuote(message string, from, end, limit int) bool {
 	for k := from; k < end; k++ {
 		c := message[k]
 		if c == '"' || c == '\'' && openingSingleQuote(message, k) && !closingSingleQuote(message, k) {
 			return true
 		}
+	}
+	return end > from && openingSingleQuote(message, end) && quotedTokenAt(message, end, limit)
+}
+
+func quotedTokenAt(message string, open, limit int) bool {
+	for k := open + 1; k < limit; {
+		if message[k] == '\'' && closingSingleQuote(message, k) {
+			return k > open+1
+		}
+		r, width := utf8.DecodeRuneInString(message[k:])
+		if isURLSeparator(r) {
+			return false
+		}
+		k += width
 	}
 	return false
 }
@@ -542,20 +556,8 @@ func closingSingleQuote(text string, i int) bool {
 	if i+1 == len(text) {
 		return true
 	}
-	r, width := utf8.DecodeRuneInString(text[i+1:])
-	if isURLSeparator(r) {
-		return true
-	}
-	if !strings.ContainsRune(".,;:)]|`\\{}^", r) {
-		return false
-	}
-	if i > 0 && openingSingleQuote(text, i) && i+1+width < len(text) {
-		next, _ := utf8.DecodeRuneInString(text[i+1+width:])
-		if !isURLSeparator(next) {
-			return false
-		}
-	}
-	return true
+	r, _ := utf8.DecodeRuneInString(text[i+1:])
+	return isURLSeparator(r) || strings.ContainsRune(".,;:)]|`\\{}^", r)
 }
 
 func isSpaceAt(text string, i int) bool {
