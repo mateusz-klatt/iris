@@ -650,10 +650,18 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.RetryGeneration > 0 && (previous.Generation < r.RetryGeneration || generation < r.RetryGeneration) {
 		return nil, fail("lost", "session history is below the retry generation floor")
 	}
-	var repo string
-	if outside {
+	place, err := t.lostPlace(previous, r, outside)
+	if err != nil {
+		return nil, err
+	}
+	var repo, worktreeKey string
+	switch {
+	case place != nil:
+		// The request describes the checkout the shell stood in, so nothing is learned from it.
+		repo, worktreeKey, r.Worktree, r.Branch = place.Repo, place.WorktreeKey, place.Worktree, place.Branch
+	case outside:
 		repo, err = t.outsideContext(r.Host)
-	} else {
+	default:
 		repo, err = t.repository(r)
 	}
 	if err != nil {
@@ -686,9 +694,10 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	}
 	ex := id("ex_")
 	tick := t.s.clock.Tick()
-	worktreeKey, err := t.ensureWorktreeKey(r.Host, r.WorktreeID)
-	if err != nil {
-		return nil, err
+	if place == nil {
+		if worktreeKey, err = t.ensureWorktreeKey(r.Host, r.WorktreeID); err != nil {
+			return nil, err
+		}
 	}
 	priorID, creationSource, creationProof := creationProvenance(previous, r)
 	_, err = t.exec(`INSERT INTO Execution(id,agent_id,repository_id,host_id,client,session_id,generation,worktree,branch,boot_epoch,deadline_tick_ms,lease_renewed_tick_ms,state,parent_id,client_pid,client_pid_start_ms,single_session,heartbeat_mode,prior_execution_id,creation_source,creation_proof,worktree_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?,NULLIF(?,''))`, ex, agent, repo, r.Host, r.Client, r.SessionID, generation, r.Worktree, r.Branch, t.s.epoch, tick+lease, tick, parent, r.ClientPID, r.ClientPIDStartMS, r.SingleSession, heartbeat, priorID, creationSource, creationProof, worktreeKey)
