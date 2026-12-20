@@ -354,10 +354,13 @@ type quoteSpan struct {
 }
 
 type angleProbe struct {
-	checked int
-	pos     int
-	endAt   int
-	closes  bool
+	checked   int
+	pos       int
+	endAt     int
+	closes    bool
+	parityPos int
+	parityEnd int
+	parity    int
 }
 
 type quoteScanner struct {
@@ -370,7 +373,7 @@ func newQuoteScanner() quoteScanner {
 	return quoteScanner{
 		url:   [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
 		skip:  [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
-		angle: angleProbe{pos: -1, endAt: -1},
+		angle: angleProbe{pos: -1, endAt: -1, parityEnd: -1},
 	}
 }
 
@@ -497,7 +500,7 @@ func (q *quoteScanner) angleClosesIn(message string, from, end, limit int) bool 
 	}
 	if q.angle.endAt != end {
 		q.angle.endAt = end
-		q.angle.closes = urlTokenBeforeAngle(message, q.angle.pos) && reopensQuote(message, q.angle.pos+1, end, limit)
+		q.angle.closes = urlTokenBeforeAngle(message, q.angle.pos) && q.reopensQuote(message, q.angle.pos+1, end, limit)
 	}
 	return q.angle.closes
 }
@@ -523,28 +526,47 @@ func urlTokenBeforeAngle(message string, anglePos int) bool {
 	return strings.IndexByte(tok, '@') >= 0 || strings.Contains(tok, "//")
 }
 
-func reopensQuote(message string, from, end, limit int) bool {
+func (q *quoteScanner) reopensQuote(message string, from, end, limit int) bool {
 	for k := from; k < end; k++ {
 		c := message[k]
 		if c == '"' || c == '\'' && openingSingleQuote(message, k) && !closingSingleQuote(message, k) {
 			return true
 		}
 	}
-	return end > from && openingSingleQuote(message, end) && quotedTokenAt(message, end, limit)
+	return end > from && openingSingleQuote(message, end) && q.oddQuotesAfter(message, end, limit)
 }
 
-func quotedTokenAt(message string, open, limit int) bool {
-	for k := open + 1; k < limit; {
-		if message[k] == '\'' && closingSingleQuote(message, k) {
-			return k > open+1
+func (q *quoteScanner) oddQuotesAfter(message string, open, limit int) bool {
+	start := open + 1
+	if start > q.angle.parityEnd {
+		end := start
+		for end < limit && message[end] != '\r' && message[end] != '\n' {
+			end++
 		}
-		r, width := utf8.DecodeRuneInString(message[k:])
-		if isURLSeparator(r) {
-			return false
-		}
-		k += width
+		q.angle.parityPos = start
+		q.angle.parityEnd = end
+		q.angle.parity = quoteParity(message, start, end)
+	} else {
+		q.angle.parity ^= quoteParity(message, q.angle.parityPos, start)
+		q.angle.parityPos = start
 	}
-	return false
+	return q.angle.parity == 1
+}
+
+func quoteParity(message string, from, to int) int {
+	parity := 0
+	for k := from; k < to; k++ {
+		switch message[k] {
+		case '"':
+			for k++; k < to && message[k] != '"'; k++ {
+			}
+		case '\'':
+			if openingSingleQuote(message, k) || closingSingleQuote(message, k) {
+				parity ^= 1
+			}
+		}
+	}
+	return parity
 }
 
 func precedesSeparateURL(text string, i int) bool {
