@@ -406,6 +406,22 @@ func TestOptedFallbackRecoversOnResolveCallBeforeFirstMaintain(t *testing.T) {
 
 	hub.restart(t)
 
+	// An explicit execution handle pointing at the process's own fallback returns lost without
+	// sending a heartbeat, and preserves the cached owned fallback for the next implicit call or tick.
+	base := r.Hub.HTTP.Transport
+	explicitHeartbeats := 0
+	r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/heartbeat") {
+			explicitHeartbeats++
+		}
+		return base.RoundTrip(req)
+	})
+	if _, _, err := r.ResolveCall(t.Context(), mine.ExecutionID, "", ""); !IsCode(err, "lost") ||
+		explicitHeartbeats != 0 || !r.own || r.Lost() || r.bound.ExecutionID != mine.ExecutionID {
+		t.Fatalf("explicit ResolveCall before first Maintain = err %v, heartbeats=%d own=%t lost=%t bound=%+v", err, explicitHeartbeats, r.own, r.Lost(), r.bound)
+	}
+	r.Hub.HTTP.Transport = base
+
 	got, primary, err := r.ResolveCall(t.Context(), "", "", "")
 	if err != nil || !primary || got.ExecutionID != mine.ExecutionID || got.Generation != mine.Generation ||
 		!got.Classified || got.Class.CreationSource != "mcp" || got.HookSeen || !r.own || r.Lost() {

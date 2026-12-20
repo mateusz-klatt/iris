@@ -425,9 +425,9 @@ func (r *Resolver) markGenerationLossHeld(b Bound, err error, opted bool) {
 	}
 }
 
-func (r *Resolver) ownClaudeFallbackHeld(b Bound, native, opted bool) bool {
+func (r *Resolver) ownClaudeFallbackHeld(b Bound, opted bool) bool {
 	a := r.ancestor()
-	return native && opted && r.Client == "claude" && r.own && r.heartbeatSource() == "shim" &&
+	return opted && r.Client == "claude" && r.own && r.heartbeatSource() == "shim" &&
 		(r.ParentAlive == nil || r.ParentAlive()) &&
 		b.Rung == 3 && !b.HookSeen && b.Classified && b.Class.CreationSource == "mcp" &&
 		a.PID > 0 && a.StartMS > 0 && b.SessionID == fmt.Sprintf("mcp-%d-%d", a.PID, a.StartMS)
@@ -516,17 +516,22 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 		if !opted && original.Class.IsHooklessSuccession() {
 			return Bound{}, err
 		}
-		ownFallback := r.ownClaudeFallbackHeld(original, native, opted)
-		if processBoundRecovery(r.Client, original.Rung, opted) && !ownFallback {
-			b, err := r.reattachRung3Held(ctx, original, before)
-			if err == nil {
-				r.keepHeld(b)
-			} else if IsCode(err, "lost") {
-				// As renew does: the hub refused the cached Execution and recovery found no
-				// successor, so the next call must not bind that Execution again from the cache.
-				r.dropHeld(original)
+		ownFallback := r.ownClaudeFallbackHeld(original, opted)
+		if processBoundRecovery(r.Client, original.Rung, opted) {
+			if ownFallback && !native {
+				return Bound{}, errLost
 			}
-			return b, err
+			if !ownFallback {
+				b, err := r.reattachRung3Held(ctx, original, before)
+				if err == nil {
+					r.keepHeld(b)
+				} else if IsCode(err, "lost") {
+					// As renew does: the hub refused the cached Execution and recovery found no
+					// successor, so the next call must not bind that Execution again from the cache.
+					r.dropHeld(original)
+				}
+				return b, err
+			}
 		}
 		if err := r.admitHeld(ctx, original, allowHookless, opted, before); err != nil {
 			if opted && err == errGenerationFloor && before.GenerationFloor() > original.Generation {
@@ -564,7 +569,9 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 		}
 		b, err = r.bindExecutionHeld(ctx, fresh, opted)
 		// A Codex exec fallback or this process's own Claude MCP fallback can recover its existing pair without a hook.
-		keptFallback := ownFallback && fresh.Classified && fresh.Class.CreationSource == "mcp" && !fresh.HookSeen &&
+		hbClass, _ := candidate.Classify()
+		keptFallback := ownFallback && hbClass.Kind != hubclient.CandidateUnclassified &&
+			hbClass.CreationSource == "mcp" && !hbClass.HookSeen &&
 			b.Classified && b.Class.CreationSource == "mcp" && !b.HookSeen
 		requiresHook := opted && !keptFallback && (original.HookSeen || fresh.HookSeen || original.Rung != 3 || r.Client != "codex")
 		if err == nil && (b.ExecutionID != fresh.ExecutionID || b.Generation != fresh.Generation ||
