@@ -71,6 +71,14 @@ func TestRecoveringMCPFallbackHandsOverToLiveSameProcessTarget(t *testing.T) {
 		t.Fatal("refused handover to mismatched target changed database state")
 	}
 
+	// Recovering non-Claude (Cursor) and non-synthetic-session MCP rows cannot end with hand_over either.
+	cursorReq := base
+	cursorReq.Client, cursorReq.SessionID, cursorReq.Source, cursorReq.SingleSession, cursorReq.ClientPID, cursorReq.ClientPIDStartMS = "cursor", "mcp-8181-55", "mcp", true, 8181, 55
+	cursorFallback := call(t, s, "sessions", cursorReq)
+	nonSynthReq := base
+	nonSynthReq.SessionID, nonSynthReq.Source, nonSynthReq.SingleSession, nonSynthReq.ClientPID, nonSynthReq.ClientPIDStartMS = "custom-session", "mcp", true, 9191, 44
+	nonSynthFallback := call(t, s, "sessions", nonSynthReq)
+
 	// A recovering hook Execution cannot end with hand_over either.
 	hookedReq := base
 	hookedReq.SessionID, hookedReq.Source, hookedReq.ClientPID, hookedReq.ClientPIDStartMS = "hooked", "hook", 6161, 88
@@ -80,12 +88,26 @@ func TestRecoveringMCPFallbackHandsOverToLiveSameProcessTarget(t *testing.T) {
 	hookedPeerReq := hookedReq
 	hookedPeerReq.SessionID = "hooked-peer"
 	hookedPeer := call(t, s, "sessions", hookedPeerReq)
+	cursorHookReq := cursorReq
+	cursorHookReq.SessionID, cursorHookReq.Source = "cursor-hook", "hook"
+	cursorHook := call(t, s, "sessions", cursorHookReq)
+	nonSynthHookReq := nonSynthReq
+	nonSynthHookReq.SessionID, nonSynthHookReq.Source, nonSynthHookReq.SingleSession = "nonsynth-hook", "hook", false
+	nonSynthHook := call(t, s, "sessions", nonSynthHookReq)
 	beforeHooked := databaseState(t, s)
-	expectError(t, s, "end", Request{
-		ExecutionID: hooked["execution_id"].(string), Generation: 1, HandOver: hookedPeer["execution_id"].(string),
-	}, "lost")
-	if databaseState(t, s) != beforeHooked {
-		t.Fatal("refused handover from recovering hook Execution changed database state")
+	for _, tc := range []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"hooked execution", hooked["execution_id"].(string), hookedPeer["execution_id"].(string)},
+		{"cursor fallback", cursorFallback["execution_id"].(string), cursorHook["execution_id"].(string)},
+		{"non-synthetic session", nonSynthFallback["execution_id"].(string), nonSynthHook["execution_id"].(string)},
+	} {
+		expectError(t, s, "end", Request{ExecutionID: tc.from, Generation: 1, HandOver: tc.to}, "lost")
+		if databaseState(t, s) != beforeHooked {
+			t.Fatalf("%s: refused recovering handover changed database state", tc.name)
+		}
 	}
 
 	// Positive path: recovering MCP fallback hands its mail over to the live same-process hook
@@ -156,15 +178,38 @@ func TestRecoveringMCPFallbackResumesByOptedProcessBoundHeartbeat(t *testing.T) 
 		Source: "shim", SuccessionProof: true, ProcessBound: true,
 	}
 
+	cursorReq := base
+	cursorReq.Client, cursorReq.SessionID, cursorReq.Source, cursorReq.SingleSession, cursorReq.ClientPID, cursorReq.ClientPIDStartMS = "cursor", "mcp-8181-55", "mcp", true, 8181, 55
+	cursorFallback := call(t, s, "sessions", cursorReq)
+	cursorHB := Request{
+		ExecutionID: cursorFallback["execution_id"].(string), Generation: 1,
+		Source: "shim", SuccessionProof: true, ProcessBound: true,
+	}
+
+	nonSynthReq := base
+	nonSynthReq.SessionID, nonSynthReq.Source, nonSynthReq.SingleSession, nonSynthReq.ClientPID, nonSynthReq.ClientPIDStartMS = "custom-session", "mcp", true, 9191, 44
+	nonSynthFallback := call(t, s, "sessions", nonSynthReq)
+	nonSynthHB := Request{
+		ExecutionID: nonSynthFallback["execution_id"].(string), Generation: 1,
+		Source: "shim", SuccessionProof: true, ProcessBound: true,
+	}
+
+	watchHB := fallbackHB
+	watchHB.Source = "watch"
+
 	s = restart(t, s, file, clock)
 
-	// Hooked Execution and MCP subagent remain blocked from process-bound heartbeat recovery.
+	// Hooked Execution, MCP subagent, watch heartbeats, non-Claude fallbacks, and non-synthetic
+	// Claude MCP sessions remain blocked from process-bound heartbeat recovery.
 	for _, tc := range []struct {
 		name string
 		req  Request
 	}{
 		{"hooked execution", hookHB},
 		{"mcp subagent", subHB},
+		{"watch source on claude fallback", watchHB},
+		{"cursor fallback", cursorHB},
+		{"non-synthetic claude session", nonSynthHB},
 	} {
 		before := databaseState(t, s)
 		out, err := s.Call(t.Context(), "heartbeat", tc.req)

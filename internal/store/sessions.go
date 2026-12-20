@@ -827,7 +827,8 @@ func (t *transaction) heartbeat(r Request) (map[string]any, error) {
 		return nil, err
 	}
 	if err == nil && e.State == "active" && e.Recovery.Valid && e.Generation == r.Generation {
-		if r.SuccessionProof && e.Client != "codex" && (r.ProcessBound || e.Single && !isHooklessSuccessionChild(e)) && !isMCPFallback(e) {
+		claudeFallback := r.Source == "shim" && isClaudeMCPFallback(e)
+		if r.SuccessionProof && e.Client != "codex" && (r.ProcessBound || e.Single && !isHooklessSuccessionChild(e)) && !claudeFallback {
 			return nil, fail("lost", "process-bound recovery requires positive-generation shim registration")
 		}
 		if err := allowHooklessHeartbeat(e, r); err != nil {
@@ -882,7 +883,7 @@ func (t *transaction) end(r Request) (map[string]any, error) {
 	if e.State == "ended" {
 		return map[string]any{}, nil
 	}
-	recoveringFallback := r.HandOver != "" && e.State == "active" && e.Recovery.Valid && isMCPFallback(e)
+	recoveringFallback := r.HandOver != "" && e.State == "active" && e.Recovery.Valid && isClaudeMCPFallback(e)
 	if !e.isLive(t.s.epoch, t.s.clock.Tick()) && !recoveringFallback {
 		return nil, fail("lost", "Execution lease or generation is lost; reattach the session")
 	}

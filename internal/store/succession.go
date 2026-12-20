@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 )
 
 func normalizeCreationSource(source string) string {
@@ -25,8 +26,11 @@ func isHooklessSuccessionChild(e execution) bool {
 	return e.CreationSource.String == "shim" && e.CreationProof.String == "shim_succession" && e.HookSeenMS == 0
 }
 
-func isMCPFallback(e execution) bool {
-	return e.CreationSource.String == "mcp" && e.HookSeenMS == 0 && e.Heartbeat && !e.Parent.Valid
+func isClaudeMCPFallback(e execution) bool {
+	return e.Client == "claude" && e.CreationSource.String == "mcp" && e.HookSeenMS == 0 &&
+		e.Heartbeat && e.Single && !e.Parent.Valid &&
+		e.PID > 0 && e.PIDStart > 0 &&
+		e.Session == "mcp-"+strconv.FormatInt(e.PID, 10)+"-"+strconv.FormatInt(e.PIDStart, 10)
 }
 
 func allowHooklessHeartbeat(e execution, r Request) error {

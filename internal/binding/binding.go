@@ -425,6 +425,14 @@ func (r *Resolver) markGenerationLossHeld(b Bound, err error, opted bool) {
 	}
 }
 
+func (r *Resolver) ownClaudeFallbackHeld(b Bound, native, opted bool) bool {
+	a := r.ancestor()
+	return native && opted && r.Client == "claude" && r.own && r.heartbeatSource() == "shim" &&
+		(r.ParentAlive == nil || r.ParentAlive()) &&
+		b.Rung == 3 && !b.HookSeen && b.Classified && b.Class.CreationSource == "mcp" &&
+		a.PID > 0 && a.StartMS > 0 && b.SessionID == fmt.Sprintf("mcp-%d-%d", a.PID, a.StartMS)
+}
+
 func (r *Resolver) heartbeatSource() string {
 	if r.HeartbeatSource != "" {
 		return r.HeartbeatSource
@@ -508,7 +516,8 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 		if !opted && original.Class.IsHooklessSuccession() {
 			return Bound{}, err
 		}
-		if processBoundRecovery(r.Client, original.Rung, opted) {
+		ownFallback := r.ownClaudeFallbackHeld(original, native, opted)
+		if processBoundRecovery(r.Client, original.Rung, opted) && !ownFallback {
 			b, err := r.reattachRung3Held(ctx, original, before)
 			if err == nil {
 				r.keepHeld(b)
@@ -554,8 +563,10 @@ func (r *Resolver) refreshFor(ctx context.Context, native, replay bool) (Bound, 
 			r.keepHeld(fresh)
 		}
 		b, err = r.bindExecutionHeld(ctx, fresh, opted)
-		// A Codex exec fallback can recover its existing pair without a hook.
-		requiresHook := opted && (original.HookSeen || fresh.HookSeen || original.Rung != 3 || r.Client != "codex")
+		// A Codex exec fallback or this process's own Claude MCP fallback can recover its existing pair without a hook.
+		keptFallback := ownFallback && fresh.Classified && fresh.Class.CreationSource == "mcp" && !fresh.HookSeen &&
+			b.Classified && b.Class.CreationSource == "mcp" && !b.HookSeen
+		requiresHook := opted && !keptFallback && (original.HookSeen || fresh.HookSeen || original.Rung != 3 || r.Client != "codex")
 		if err == nil && (b.ExecutionID != fresh.ExecutionID || b.Generation != fresh.Generation ||
 			requiresHook && !b.HookSeen && !b.Class.IsHooklessSuccession()) {
 			return Bound{}, errInvalidCandidate
@@ -979,8 +990,9 @@ func (r *Resolver) adopt(ctx context.Context) {
 	}
 	p.refused = named
 	// Lost alone is no proof that the fallback is gone: after a hub restart it may only be
-	// recovering. The tick's heartbeat resumes it or is refused, as Claude Code's fallback is
-	// with succession on.
+	// recovering. A Claude Code synthetic fallback hands over to a live destination while
+	// recovering, or resumes on the tick's shim heartbeat until handover or expiry (#776);
+	// other process-bound fallbacks keep the recovery refusal.
 	if err == nil || IsCode(err, "lost") && r.wasLostHeld(p.from.ExecutionID) {
 		r.pending = nil
 	}
