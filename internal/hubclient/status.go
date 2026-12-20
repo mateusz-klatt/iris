@@ -354,18 +354,16 @@ type quoteSpan struct {
 }
 
 type angleProbe struct {
-	checked   int
-	pos       int
-	endAt     int
-	closes    bool
-	parityPos int
-	parityEnd int
-	parity    int
+	checked int
+	pos     int
+	endAt   int
+	closes  bool
 }
 
 type quoteScanner struct {
 	url   [3]quoteSpan
 	skip  [2]quoteSpan
+	punct quoteSpan
 	angle angleProbe
 }
 
@@ -373,7 +371,8 @@ func newQuoteScanner() quoteScanner {
 	return quoteScanner{
 		url:   [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
 		skip:  [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
-		angle: angleProbe{pos: -1, endAt: -1, parityEnd: -1},
+		punct: quoteSpan{closeAt: -1},
+		angle: angleProbe{pos: -1, endAt: -1},
 	}
 }
 
@@ -394,7 +393,7 @@ func (q *quoteScanner) scanURL(idx int, message string, start, limit int, want b
 			return
 		}
 		if want != '"' && c == '"' {
-			q.skipLiteral(1, message, i+1, limit, '"')
+			skipSpan(&q.skip[1], message, i+1, limit, '"')
 			if q.skip[1].closeAt <= i {
 				s.checked = q.skip[1].checked
 				return
@@ -403,7 +402,7 @@ func (q *quoteScanner) scanURL(idx int, message string, start, limit int, want b
 			continue
 		}
 		if want == '>' && c == '\'' && openingSingleQuote(message, i) {
-			q.skipLiteral(0, message, i+1, limit, '\'')
+			skipSpan(&q.skip[0], message, i+1, limit, '\'')
 			if end := q.skip[0].closeAt; end > i && !q.angleClosesIn(message, i+1, end, limit) {
 				i = end
 			}
@@ -412,8 +411,7 @@ func (q *quoteScanner) scanURL(idx int, message string, start, limit int, want b
 	s.checked = max(s.checked, limit)
 }
 
-func (q *quoteScanner) skipLiteral(idx int, message string, start, limit int, want byte) {
-	s := &q.skip[idx]
+func skipSpan(s *quoteSpan, message string, start, limit int, want byte) {
 	if start <= s.closeAt || start < s.checked {
 		return
 	}
@@ -533,40 +531,24 @@ func (q *quoteScanner) reopensQuote(message string, from, end, limit int) bool {
 			return true
 		}
 	}
-	return end > from && openingSingleQuote(message, end) && q.oddQuotesAfter(message, end, limit)
+	return end > from && openingSingleQuote(message, end) && q.hasQuotedSpanAt(message, end, limit)
 }
 
-func (q *quoteScanner) oddQuotesAfter(message string, open, limit int) bool {
-	start := open + 1
-	if start > q.angle.parityEnd {
-		end := start
-		for end < limit && message[end] != '\r' && message[end] != '\n' {
-			end++
-		}
-		q.angle.parityPos = start
-		q.angle.parityEnd = end
-		q.angle.parity = quoteParity(message, start, end)
-	} else {
-		q.angle.parity ^= quoteParity(message, q.angle.parityPos, start)
-		q.angle.parityPos = start
+func (q *quoteScanner) hasQuotedSpanAt(message string, open, limit int) bool {
+	r, width := utf8.DecodeRuneInString(message[open+1:])
+	nextIdx := open + 1 + width
+	if nextIdx >= limit {
+		return false
 	}
-	return q.angle.parity == 1
-}
-
-func quoteParity(message string, from, to int) int {
-	parity := 0
-	for k := from; k < to; k++ {
-		switch message[k] {
-		case '"':
-			for k++; k < to && message[k] != '"'; k++ {
-			}
-		case '\'':
-			if openingSingleQuote(message, k) || closingSingleQuote(message, k) {
-				parity ^= 1
-			}
-		}
+	if message[nextIdx] == '\'' && closingSingleQuote(message, nextIdx) {
+		return true
 	}
-	return parity
+	next, _ := utf8.DecodeRuneInString(message[nextIdx:])
+	if isURLSeparator(r) || isURLSeparator(next) {
+		return false
+	}
+	skipSpan(&q.punct, message, nextIdx, limit, '\'')
+	return q.punct.closeAt >= nextIdx
 }
 
 func precedesSeparateURL(text string, i int) bool {
@@ -595,7 +577,7 @@ func endsAuthority(r rune) bool {
 // starts a user:password credential rather than naming a host or host:port.
 func hasUserColon(head string) bool {
 	colon := strings.IndexByte(head, ':')
-	if colon < 0 || strings.IndexAny(head[:colon], ",;)") >= 0 {
+	if colon < 0 || strings.ContainsAny(head[:colon], ",;)") {
 		return false
 	}
 	if strings.HasPrefix(head, "[") {
