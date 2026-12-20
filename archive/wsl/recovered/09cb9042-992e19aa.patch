@@ -1,0 +1,384 @@
+diff --git a/cmd/iris/setup.go b/cmd/iris/setup.go
+index c1a466fca252db9d9b753bd8fbfe66169c8dcb25..2934a01213e74390b897b61197bef92a370233fc 100644
+--- a/cmd/iris/setup.go
++++ b/cmd/iris/setup.go
+@@ -13,6 +13,7 @@ import (
+ 	"strings"
+ 	"time"
+ 
++	"github.com/mateusz-klatt/iris/internal/config"
+ 	"github.com/mateusz-klatt/iris/internal/doctor"
+ 	"github.com/mateusz-klatt/iris/internal/hubclient"
+ 	"github.com/mateusz-klatt/iris/internal/integrate"
+@@ -66,11 +67,18 @@ func setup(args []string, env setupEnv) int {
+ 	fs.StringVar(&hubFlag, "hub-url", "", "hub base URL (alias for --hub)")
+ 	fs.StringVar(&hubFlag, "hub", "", "hub base URL")
+ 	clientsFlag := fs.String("clients", "", "comma-separated clients to integrate (default: all detected)")
++	hostIDFlag := fs.String("host-id", "", "logical host ID to save in client.json as host_id (ADR 040)")
+ 	if err := fs.Parse(args); err != nil {
+ 		return 2
+ 	}
+ 	if fs.NArg() != 0 {
+-		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url]")
++		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url] [--clients list] [--host-id id]")
++		return 2
++	}
++	hostIDGiven := false
++	fs.Visit(func(f *flag.Flag) { hostIDGiven = hostIDGiven || f.Name == "host-id" })
++	if hostIDGiven && !config.ValidHostID(*hostIDFlag) {
++		_, _ = fmt.Fprintln(env.errw, "invalid --host-id: use 1 to 255 bytes of UTF-8 with no whitespace, control character, /, \\ or :, and not operator or unknown")
+ 		return 2
+ 	}
+ 	resolved := (hubclient.EnvConfig{Getenv: env.getenv, DefaultTokenFile: env.tokenFile}).Load()
+@@ -149,6 +157,13 @@ func setup(args []string, env setupEnv) int {
+ 	}
+ 	configFile := resolved.ConfigFile
+ 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
++	if hostIDGiven {
++		_, _ = fmt.Fprintf(env.out, "Host ID: %s (saved as host_id; the hub needs a token bound to it: iris token add --host-id %s NAME)\n", *hostIDFlag, *hostIDFlag)
++		// ConfigErr passed above, so this reports only a host_id already in client.json.
++		if configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil }); configured != "" && configured != *hostIDFlag {
++			_, _ = fmt.Fprintf(env.out, "This replaces host_id %s. Sessions registered under it keep that identity until their clients restart.\n", configured)
++		}
++	}
+ 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
+ 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", override, hubURL)
+ 	}
+@@ -190,7 +205,7 @@ func setup(args []string, env setupEnv) int {
+ 			}
+ 		}
+ 	}
+-	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile}); err != nil {
++	if err := hubclient.UpdateConfig(configFile, hubclient.FileConfig{Hub: hubURL, TokenFile: tokenFile, HostID: *hostIDFlag}); err != nil {
+ 		_, _ = fmt.Fprintln(env.errw, err)
+ 		return 1
+ 	}
+diff --git a/cmd/iris/setup_test.go b/cmd/iris/setup_test.go
+index 00dc32d7ef484877992c1e0e5c21e44466fe33ea..fbee8aff0a296ee878462a2dbc3014b3e282bdfc 100644
+--- a/cmd/iris/setup_test.go
++++ b/cmd/iris/setup_test.go
+@@ -848,3 +848,67 @@ func TestSetupPreservesOwnerDisableDuringPromptAndUntouchedToggle(t *testing.T)
+ 		}
+ 	})
+ }
++
++// iris setup --host-id is the enrollment step for host-bound tokens (#583): it saves the logical
++// host ID in client.json, keeps it on a later run without the flag, says when it replaces one,
++// and refuses an invalid ID before writing anything.
++func TestSetupSavesTheHostID(t *testing.T) {
++	home := t.TempDir()
++	token := filepath.Join(home, "hub.token")
++	cfgPath := filepath.Join(home, "client.json")
++	run := func(args ...string) (int, string, string) {
++		t.Helper()
++		var out bytes.Buffer
++		seen := ""
++		code := setup(append([]string{"--yes", "--hub", "https://hub.example"}, args...), setupEnv{
++			out: &out, errw: &out, getenv: func(string) string { return "" }, tokenFile: token,
++			layout: integrate.Layout{Home: home, StateDir: filepath.Join(home, "state"), Getenv: func(string) string { return "" }},
++			detect: func(func(string) (string, error)) []string { return nil },
++			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
++				// Doctor runs after the write, so it checks the host this run saved.
++				seen, _ = (hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: token}).Load().EffectiveHost(func() (string, error) { return "", nil })
++				return doctor.Result{HubUp: true, TokenOK: true}, nil
++			},
++		})
++		return code, out.String(), seen
++	}
++	saved := func() string {
++		t.Helper()
++		raw, err := os.ReadFile(cfgPath)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var got hubclient.FileConfig
++		if err := json.Unmarshal(raw, &got); err != nil {
++			t.Fatal(err)
++		}
++		return got.HostID
++	}
++
++	for _, bad := range []string{"", "two words", "a:b", "Operator"} {
++		if code, text, _ := run("--host-id", bad); code != 2 || !strings.Contains(text, "invalid --host-id") {
++			t.Fatalf("%q: code %d\n%s", bad, code, text)
++		}
++		if _, err := os.Stat(cfgPath); !errors.Is(err, os.ErrNotExist) {
++			t.Fatalf("%q: an invalid ID wrote client.json: %v", bad, err)
++		}
++	}
++
++	code, text, seen := run("--host-id", "Desk-01")
++	if code != 0 || saved() != "Desk-01" || seen != "Desk-01" {
++		t.Fatalf("code %d saved %q doctor saw %q\n%s", code, saved(), seen, text)
++	}
++	if !strings.Contains(text, "Host ID: Desk-01 (saved as host_id; the hub needs a token bound to it: iris token add --host-id Desk-01 NAME)") || strings.Contains(text, "replaces") {
++		t.Fatal(text)
++	}
++
++	if code, text, _ := run(); code != 0 || saved() != "Desk-01" || strings.Contains(text, "Host ID:") {
++		t.Fatalf("a run without --host-id must keep the saved ID: code %d saved %q\n%s", code, saved(), text)
++	}
++	if code, text, _ := run("--host-id", "Desk-01"); code != 0 || strings.Contains(text, "replaces") {
++		t.Fatalf("the same ID replaces nothing: code %d\n%s", code, text)
++	}
++	if code, text, _ := run("--host-id", "desk-02"); code != 0 || saved() != "desk-02" || !strings.Contains(text, "This replaces host_id Desk-01.") {
++		t.Fatalf("code %d saved %q\n%s", code, saved(), text)
++	}
++}
+diff --git a/internal/hook/antigravity_wake.go b/internal/hook/antigravity_wake.go
+index 7cc3310e9f9af08fe847d0ad6dd1ffd27cf7f160..486f52836fdc1e41053becf68764c33341e59bc7 100644
+--- a/internal/hook/antigravity_wake.go
++++ b/internal/hook/antigravity_wake.go
+@@ -720,17 +720,14 @@ func (r Runner) antigravityTokenPath() string {
+ 	return token
+ }
+ 
+-// tokenPath is this run's token path. A run with a hub profile reads it from that one snapshot,
+-// so every file beside the token follows the same client.json read as the hub requests do.
+-// Without a profile, it resolves the path from the environment.
++// tokenPath is this run's token path, read from the run's one profile snapshot, so every file
++// beside the token follows the same client.json read as the hub requests do. A run without an
++// environment has no profile and no token path.
+ func (r Runner) tokenPath() (string, error) {
+-	if r.profile != nil {
+-		return r.profile.TokenPath()
+-	}
+-	if r.Getenv == nil {
++	if r.profile == nil {
+ 		return "", nil
+ 	}
+-	return (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath()
++	return r.profile.TokenPath()
+ }
+ 
+ func (r Runner) antigravityConfigMatchesPinned(configDir string) bool {
+diff --git a/internal/hook/budget_test.go b/internal/hook/budget_test.go
+index 033f4b6159ef41b9cb83df6458cb0e666fd7b25a..a8f23b105f48155a44f559a20f8884bd5edaa59b 100644
+--- a/internal/hook/budget_test.go
++++ b/internal/hook/budget_test.go
+@@ -38,16 +38,16 @@ func TestTheRunnerUsesTheConfiguredHubsBudget(t *testing.T) {
+ 			return ""
+ 		}
+ 	}
+-	if got := (Runner{Getenv: env("https://iris.example.com")}).shellLimit(); got != RemoteReconcileDeadline {
++	if got := (Runner{Getenv: env("https://iris.example.com")}).withHubProfile().shellLimit(); got != RemoteReconcileDeadline {
+ 		t.Fatalf("remote: %s", got)
+ 	}
+-	if got := (Runner{Getenv: env("http://127.0.0.1:1")}).shellLimit(); got != ReconcileDeadline {
++	if got := (Runner{Getenv: env("http://127.0.0.1:1")}).withHubProfile().shellLimit(); got != ReconcileDeadline {
+ 		t.Fatalf("loopback: %s", got)
+ 	}
+-	if got := (Runner{}).shellLimit(); got != ReconcileDeadline {
++	if got := (Runner{}).withHubProfile().shellLimit(); got != ReconcileDeadline {
+ 		t.Fatalf("no environment: %s", got)
+ 	}
+-	if got := (Runner{ShellDeadline: time.Second / 7, Getenv: env("https://iris.example.com")}).shellLimit(); got != time.Second/7 {
++	if got := (Runner{ShellDeadline: time.Second / 7, Getenv: env("https://iris.example.com")}).withHubProfile().shellLimit(); got != time.Second/7 {
+ 		t.Fatalf("an explicit budget: %s", got)
+ 	}
+ }
+diff --git a/internal/hook/host_profile_test.go b/internal/hook/host_profile_test.go
+index 077542e310876f4f13c6ff5589e6fd3885e695d0..c230cdb4c4ee83935a435a95e4496b60bdd9e990 100644
+--- a/internal/hook/host_profile_test.go
++++ b/internal/hook/host_profile_test.go
+@@ -353,3 +353,52 @@ func TestCredentialRefusalDoesNotRecheckOrPublishLocalProof(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// A run whose hub carries no environment profile still reads client.json once (#583). Its
++// session files, Antigravity and Grok token paths and hub URL all come from that one snapshot,
++// so a client.json replaced during the run moves none of them.
++func TestARunWithoutAHubProfileReadsTheEnvironmentOnce(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		hub  Hub
++	}{
++		{"no hub client", nil},
++		{"a hub client with its own configuration", &hubclient.Client{Config: hubURL("http://127.0.0.1:1")}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			token := filepath.Join(dir, "hub.token")
++			clientJSON := filepath.Join(dir, "client.json")
++			if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://first.example"}`), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			reads := map[string]int{}
++			r := Runner{Hub: tc.hub, Getenv: func(key string) string {
++				reads[key]++
++				if key == "IRIS_TOKEN_FILE" {
++					return token
++				}
++				return ""
++			}}.withHubProfile()
++			if r.Hub != tc.hub {
++				t.Fatalf("a hub without an environment profile was replaced: %#v", r.Hub)
++			}
++			for i := range 2 {
++				m, ok := r.memory().(fileMemory)
++				path, err := r.tokenPath()
++				grok, grokErr := grokPIDDirectoryFor(r.tokenPath())
++				if !ok || m.dir != filepath.Join(dir, "sessions") || path != token || err != nil ||
++					r.antigravityTokenPath() != token || grok != filepath.Join(dir, grokPIDDirName) || grokErr != nil ||
++					r.hubURL() != "https://first.example" {
++					t.Fatalf("pass %d: memory %#v, token %q %v, grok %q %v, hub %q", i, r.memory(), path, err, grok, grokErr, r.hubURL())
++				}
++				if err := os.WriteFile(clientJSON, []byte(`{"hub_url":"https://second.example"}`), 0o600); err != nil {
++					t.Fatal(err)
++				}
++			}
++			if reads["IRIS_TOKEN_FILE"] != 1 || reads["IRIS_HUB_URL"] != 1 {
++				t.Fatalf("environment reads %v, want one of each", reads)
++			}
++		})
++	}
++}
+diff --git a/internal/hook/identity_test.go b/internal/hook/identity_test.go
+index b03b0947ebe02ae39db87cf1b8e3d60b96a62b48..c35d7d461a5c9aac8dd06c51a6b695ccbe8957c6 100644
+--- a/internal/hook/identity_test.go
++++ b/internal/hook/identity_test.go
+@@ -310,7 +310,7 @@ func TestSessionFilesAreReadOnlyUnderTheLock(t *testing.T) {
+ func TestARevisionTheLockKeptFromBeingReadIsRecorded(t *testing.T) {
+ 	env := failureEnv(t)
+ 	m := sessionsFor(env)
+-	r := Runner{ClientName: "codex", Getenv: env, logAfter: never}
++	r := Runner{ClientName: "codex", Getenv: env, logAfter: never}.withHubProfile()
+ 	ev := Event{Client: ClientCodex, Kind: KindPrompt, SessionID: "s"}
+ 	r.attentionNote(context.Background(), ev, pending(200, 2, 0), false, r.toldRevision(ev))
+ 	release, err := m.lock(hookLockBudget)
+diff --git a/internal/hook/memory.go b/internal/hook/memory.go
+index 7a7a928d667cc98c472bd3edc93af3d6c493b602..32d8a0f71f9ea0739938b4ba25f106a6f4fb95dd 100644
+--- a/internal/hook/memory.go
++++ b/internal/hook/memory.go
+@@ -12,7 +12,6 @@ import (
+ 	"time"
+ 
+ 	"github.com/mateusz-klatt/iris/internal/config"
+-	"github.com/mateusz-klatt/iris/internal/hubclient"
+ 	"github.com/mateusz-klatt/iris/internal/sessionproof"
+ )
+ 
+@@ -982,15 +981,8 @@ func (r Runner) memory() Memory {
+ 	if r.Memory != nil {
+ 		return r.Memory
+ 	}
+-	if r.Getenv == nil {
+-		return nil
+-	}
+-	resolveTokenPath := (hubclient.EnvConfig{Getenv: r.Getenv}).TokenPath
+-	if r.profile != nil {
+-		resolveTokenPath = r.profile.TokenPath
+-	}
+-	token, err := resolveTokenPath()
+-	if err != nil {
++	token, err := r.tokenPath()
++	if err != nil || token == "" {
+ 		return nil
+ 	}
+ 	return fileMemory{dir: filepath.Join(filepath.Dir(token), "sessions"), now: time.Now, restrict: config.OwnerOnly}
+diff --git a/internal/hook/memory_test.go b/internal/hook/memory_test.go
+index b4f8f0c1517526f788c0e6a2a02c43a93fe48d20..bdb551b8d9b70752ea2384bd7fe4c0621192cb90 100644
+--- a/internal/hook/memory_test.go
++++ b/internal/hook/memory_test.go
+@@ -596,12 +596,12 @@ func TestMemoryLivesBesideTheToken(t *testing.T) {
+ 			return token
+ 		}
+ 		return ""
+-	}}
++	}}.withHubProfile()
+ 	m, ok := r.memory().(fileMemory)
+ 	if !ok || m.dir != filepath.Join(filepath.Dir(token), "sessions") || m.restrict == nil {
+ 		t.Fatalf("%#v", r.memory())
+ 	}
+-	if (Runner{}).memory() != nil {
++	if (Runner{}).withHubProfile().memory() != nil {
+ 		t.Fatal("a Runner without an environment has nowhere private to write")
+ 	}
+ 	given := &recoveryHub{}
+@@ -611,7 +611,7 @@ func TestMemoryLivesBesideTheToken(t *testing.T) {
+ 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+ 		t.Setenv(key, "")
+ 	}
+-	if (Runner{Getenv: func(string) string { return "" }}).memory() != nil {
++	if (Runner{Getenv: func(string) string { return "" }}).withHubProfile().memory() != nil {
+ 		t.Fatal("no token path, so no memory")
+ 	}
+ }
+diff --git a/internal/hook/reconcile.go b/internal/hook/reconcile.go
+index 18096eb436000d5da216d2fba0f0ddaf5a107235..875a7576ac10c6d3518d05e57fcf00b54afaedd7 100644
+--- a/internal/hook/reconcile.go
++++ b/internal/hook/reconcile.go
+@@ -51,13 +51,10 @@ func (r Runner) shellLimit() time.Duration {
+ }
+ 
+ func (r Runner) hubURL() string {
+-	if r.profile != nil {
+-		return r.profile.HubURL()
+-	}
+-	if r.Getenv == nil {
++	if r.profile == nil {
+ 		return hubclient.DefaultHubURL
+ 	}
+-	return (hubclient.EnvConfig{Getenv: r.Getenv}).HubURL()
++	return r.profile.HubURL()
+ }
+ 
+ type shellHub interface {
+diff --git a/internal/hook/runner.go b/internal/hook/runner.go
+index 3e834823b49936863264dce0257b85072e1689ef..088c655f9a3503de0513e0899feda4d9a17e2fcb 100644
+--- a/internal/hook/runner.go
++++ b/internal/hook/runner.go
+@@ -138,14 +138,22 @@ func (p *hookProfile) TokenPath() (string, error) {
+ 	return p.load().TokenPath()
+ }
+ 
++// withHubProfile gives the run its one profile snapshot. The hub's own environment profile is
++// used when it has one, and the hub then reads that snapshot too. Otherwise the snapshot comes
++// from the Runner's environment. Every token path, session file and hub URL of the run reads it,
++// so nothing in one run resolves client.json a second time.
+ func (r Runner) withHubProfile() Runner {
+-	hub, ok := r.Hub.(*hubclient.Client)
+-	if !ok || hub == nil {
+-		return r
+-	}
+-	config, ok := hub.Config.(hubclient.EnvConfig)
+-	if !ok {
+-		return r
++	hub, _ := r.Hub.(*hubclient.Client)
++	var config hubclient.EnvConfig
++	fromHub := false
++	if hub != nil {
++		config, fromHub = hub.Config.(hubclient.EnvConfig)
++	}
++	if !fromHub {
++		if r.Getenv == nil {
++			return r
++		}
++		config = hubclient.EnvConfig{Getenv: r.Getenv}
+ 	}
+ 	getenv := config.Getenv
+ 	if getenv == nil {
+@@ -159,6 +167,9 @@ func (r Runner) withHubProfile() Runner {
+ 		return getenv(key)
+ 	}
+ 	r.profile = &hookProfile{load: sync.OnceValue(config.Load), tokenFromEnv: tokenFromEnv}
++	if !fromHub {
++		return r
++	}
+ 	client := *hub
+ 	client.Config = r.profile
+ 	r.Hub = &client
+diff --git a/internal/hook/scope_unix_test.go b/internal/hook/scope_unix_test.go
+index 60e739cce1e63e2db4d215d2b1f17b075d174f9b..37235a62bf998839138c2462c70967639e4f7064 100644
+--- a/internal/hook/scope_unix_test.go
++++ b/internal/hook/scope_unix_test.go
+@@ -1110,7 +1110,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
+ 			return server.URL
+ 		}
+ 		return ""
+-	}}
++	}}.withHubProfile()
+ 	repo, err := gitinfo.Find(super)
+ 	if err != nil {
+ 		t.Fatal(err)

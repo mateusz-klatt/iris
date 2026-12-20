@@ -1,0 +1,525 @@
+diff --git a/docs/adr/045-remote-mcp-connector.md b/docs/adr/045-remote-mcp-connector.md
+index 5569636..5a8c93a 100644
+--- a/docs/adr/045-remote-mcp-connector.md
++++ b/docs/adr/045-remote-mcp-connector.md
+@@ -267,8 +267,11 @@ The hub is both the authorization server and the protected resource.
+    reach.
+ 5. Approve and Deny are console API calls under the existing CSRF and same-origin rules. Reading
+    the request is a POST too, so the request value never appears in a URL the hub or a proxy logs. The
+-   response carries the callback URL, and the page navigates to it. This keeps the CSP
+-   `form-action 'none'` unchanged.
++   response carries a random one-time ticket, and the page navigates to the hub's own
++   `GET /v1/ui/connector/return` with it. The hub answers `303` to the callback. The page never
++   navigates to an address it received as data, and the CSP `form-action 'none'` stays unchanged.
++   The callback carries the authorization code, so the hub keeps it in memory for at most one
++   minute, bound to the console session that decided, and never logs it.
+ 
+ ### Storage
+ 
+diff --git a/docs/api.md b/docs/api.md
+index c01a027..b7792ce 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -1605,19 +1605,28 @@ so no server or proxy log sees it. `GET` and `HEAD` on this endpoint write nothi
+ database.
+ 
+ The console reads the value once and removes it from the address bar. It signs the person in if
+-needed and shows the callback's host and the person's display name and username on the consent page. Each console route needs
++needed and shows the callback's host and the person's display name and username on the consent page. Each console `POST` route needs
+ a signed-in session, the session CSRF token and the exact console `Origin`. Each takes
+ `{"request":"<value>"}`:
+ 
+ - `POST /v1/ui/connector/request` returns
+   `{"client_name":"...","scopes":[...],"expires_ms":...,"redirect_uri":"<registered callback>"}`.
+   `redirect_uri` is the client's registered redirect URI selected by this request, including any query.
+-- `POST /v1/ui/connector/approve` creates the grant and returns
+-  `{"redirect_to":"<callback>?code=...&iss=...&state=..."}`.
+-- `POST /v1/ui/connector/deny` returns
+-  `{"redirect_to":"<callback>?error=access_denied&iss=...&state=..."}`.
+-
+-Each route checks the value's MAC in constant time, that the hub has not restarted since it
++- `POST /v1/ui/connector/approve` creates the grant and returns `{"ticket":"<ticket>"}`. The ticket
++  stands for `<callback>?code=...&iss=...&state=...`.
++- `POST /v1/ui/connector/deny` returns `{"ticket":"<ticket>"}`. The ticket stands for
++  `<callback>?error=access_denied&iss=...&state=...`.
++
++The page then navigates to `GET /v1/ui/connector/return?ticket=<ticket>`, which needs the console
++session that decided and answers `303` with the callback in `Location`, `Cache-Control: no-store`
++and `Referrer-Policy: no-referrer`. A ticket is 43 base64url characters, works once and lasts one
++minute. The hub keeps tickets only in memory and never logs them or their callbacks. It holds at
++most 4 for a session and 64 in all, and a new one over a limit replaces the oldest. A ticket that
++is malformed, unknown, expired, used or another session's, an ended session and another method
++all get the same `404 not_found`, after the usual console checks. The person then starts again
++from the assistant.
++
++Each `POST` route checks the value's MAC in constant time, that the hub has not restarted since it
+ signed the value, its expiry and its resource against the
+ currently configured MCP endpoint. An invalid, expired or previously decided value, or one from
+ before a restart, is `404 not_found`. A value whose client or redirect URI was removed
+@@ -1625,10 +1634,9 @@ since is `400 invalid_client` or `invalid_redirect_uri`. Approve and Deny record
+ until it expires. Every connector expiry check uses the connector clock, which follows
+ monotonic time while the hub runs and never goes back. Each connector write and retention
+ cleanup batch persists it, and a start resumes from it. A wall-clock rollback therefore keeps
+-previously decided values, codes and tokens expired, within the restart limit in ADR 045. The page parses `redirect_to` and navigates to it
+-only when it uses `https:` and its origin and pathname exactly match those of the parsed
+-`redirect_uri` from the request details. Otherwise the page shows the bad-callback message.
+-The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
++previously decided values, codes and tokens expired, within the restart limit in ADR 045.
++The callback is always the registered HTTPS URI, which Approve and Deny check again when they
++record the decision. The hub appends parameters after any query the registered URI already has, keeping it byte for byte.
+ A registered URI with an empty query introduced by `?` or a query ending in `&` gets no
+ extra separator. The console navigates with its `form-action 'none'` CSP.
+ 
+diff --git a/internal/hub/connector_mcp_test.go b/internal/hub/connector_mcp_test.go
+index 953ed71..22fbae6 100644
+--- a/internal/hub/connector_mcp_test.go
++++ b/internal/hub/connector_mcp_test.go
+@@ -34,11 +34,8 @@ func connectorAccessToken(t *testing.T, h *Hub, person string) (access, refresh,
+ 	t.Helper()
+ 	client, secret := addConnectorClient(t, h, connectorCallback, "")
+ 	request := pendingRequest(t, h, client.ID, nil)
+-	w := connectorBrowser(t, h, person).consent(h, "approve", request)
+-	redirect, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
++	b := connectorBrowser(t, h, person)
++	redirect := b.callback(t, h, b.consent(h, "approve", request))
+ 	exchange := url.Values{"grant_type": {"authorization_code"}, "code": {redirect.Query().Get("code")}, "code_verifier": {connectorVerifier},
+ 		"redirect_uri": {connectorCallback}, "resource": {connectorIssuer}}
+ 	tokens := connectorJSON(t, connectorCall(h, "POST", "/mcp/token", exchange.Encode(), basicAuth(client.ID, secret)))
+diff --git a/internal/hub/connector_oauth.go b/internal/hub/connector_oauth.go
+index 3aba251..b5758fb 100644
+--- a/internal/hub/connector_oauth.go
++++ b/internal/hub/connector_oauth.go
+@@ -45,6 +45,7 @@ func (h *Hub) EnableConnectors() error {
+ 	h.mcpResponsesByGrant = make(map[string]int)
+ 	h.mcpAuthenticating = make(map[string]*connectorAuthGate)
+ 	h.mcpToolCounts = make(map[string]int)
++	h.connectorReturns = make(map[connectorReturnKey]connectorReturn)
+ 	h.mcpEndpoint = h.connectorMCPHandler()
+ 	h.connectorOAuthRoutes()
+ 	return nil
+@@ -431,8 +432,8 @@ func (h *Hub) connectorRevoke(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ // connectorConsent serves the console's consent page: what a pending request asks for, and the
+-// person's decision. The answer to a decision is the callback URL the page navigates to, so
+-// the console's CSP keeps form-action 'none'.
++// person's decision. The answer to a decision is a one-time ticket for connectorReturn, so the
++// page only ever navigates to a path of the hub, and the console's CSP keeps form-action 'none'.
+ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.Principal, action string) {
+ 	if !h.connectors {
+ 		writeError(w, &store.Error{Code: "not_found", Message: "unknown console route"})
+@@ -468,5 +469,100 @@ func (h *Hub) connectorConsent(w http.ResponseWriter, r *http.Request, p store.P
+ 	} else {
+ 		params.Set("error", "access_denied")
+ 	}
+-	writeJSON(w, map[string]string{"redirect_to": callbackURL(decision.RedirectURI, params)})
++	// The store checked in the decision's own transaction that the client still registers this
++	// valid HTTPS URI. callbackURL only adds to its query, so the origin and path stay registered.
++	writeJSON(w, map[string]string{"ticket": h.issueConnectorReturn(p.SessionDigest, callbackURL(decision.RedirectURI, params))})
++}
++
++const (
++	connectorReturnPath       = "/v1/ui/connector/return"
++	connectorReturnLifetime   = time.Minute
++	connectorReturnPerSession = 4
++	connectorReturnLimit      = 64
++)
++
++// connectorReturnKey binds a ticket to the console session that decided.
++type connectorReturnKey struct{ session, ticket string }
++
++// connectorReturn is a callback that waits for its browser. It carries the authorization code,
++// so it stays in memory and out of the log.
++type connectorReturn struct {
++	callback string
++	expires  time.Time
++}
++
++// dropConnectorReturns forgets expired tickets. The caller holds connectorMu.
++func (h *Hub) dropConnectorReturns(now time.Time) {
++	for key, pending := range h.connectorReturns {
++		if !pending.expires.After(now) {
++			delete(h.connectorReturns, key)
++		}
++	}
++}
++
++// issueConnectorReturn keeps a callback for one minute and returns the ticket for it. A session
++// that has too many tickets loses its oldest, and so does a hub that does.
++func (h *Hub) issueConnectorReturn(session []byte, callback string) string {
++	h.connectorMu.Lock()
++	defer h.connectorMu.Unlock()
++	now := h.now()
++	h.dropConnectorReturns(now)
++	var oldest, oldestOwn connectorReturnKey
++	own := 0
++	for key, pending := range h.connectorReturns {
++		if oldest.ticket == "" || pending.expires.Before(h.connectorReturns[oldest].expires) {
++			oldest = key
++		}
++		if key.session == string(session) {
++			own++
++			if oldestOwn.ticket == "" || pending.expires.Before(h.connectorReturns[oldestOwn].expires) {
++				oldestOwn = key
++			}
++		}
++	}
++	switch {
++	case own >= connectorReturnPerSession:
++		delete(h.connectorReturns, oldestOwn)
++	case len(h.connectorReturns) >= connectorReturnLimit:
++		delete(h.connectorReturns, oldest)
++	}
++	ticket := secret()
++	h.connectorReturns[connectorReturnKey{string(session), ticket}] = connectorReturn{callback, now.Add(connectorReturnLifetime)}
++	return ticket
++}
++
++// takeConnectorReturn spends a ticket of this session. Another session's attempt spends nothing.
++func (h *Hub) takeConnectorReturn(session []byte, ticket string) (string, bool) {
++	h.connectorMu.Lock()
++	defer h.connectorMu.Unlock()
++	h.dropConnectorReturns(h.now())
++	key := connectorReturnKey{string(session), ticket}
++	pending, ok := h.connectorReturns[key]
++	delete(h.connectorReturns, key)
++	return pending.callback, ok
++}
++
++// connectorReturn sends the browser of the person who decided to the assistant's callback. Every
++// refusal is the same 404.
++func (h *Hub) connectorReturn(w http.ResponseWriter, r *http.Request, p store.Principal) {
++	w.Header().Set("Referrer-Policy", "no-referrer")
++	query, err := url.ParseQuery(r.URL.RawQuery)
++	tickets := query["ticket"]
++	ok := h.connectors && r.Method == http.MethodGet && err == nil && len(query) == 1 && len(tickets) == 1 && validConsoleToken(tickets[0])
++	if ok {
++		// A session that ended after the decision cannot use its ticket.
++		_, err = h.store.ConsoleSessionAccount(r.Context(), p.SessionDigest)
++		ok = err == nil
++	}
++	callback := ""
++	if ok {
++		callback, ok = h.takeConnectorReturn(p.SessionDigest, tickets[0])
++	}
++	if !ok {
++		writeError(w, &store.Error{Code: "not_found", Message: "unknown console route"})
++		return
++	}
++	// http.Redirect would repeat the callback in a body.
++	w.Header().Set("Location", callback)
++	w.WriteHeader(http.StatusSeeOther)
+ }
+diff --git a/internal/hub/connector_oauth_test.go b/internal/hub/connector_oauth_test.go
+index cb7cd9d..06774e0 100644
+--- a/internal/hub/connector_oauth_test.go
++++ b/internal/hub/connector_oauth_test.go
+@@ -97,6 +97,23 @@ func (b consoleBrowser) consent(h *Hub, action, request string) *httptest.Respon
+ 		http.Header{"Origin": {connectorOrigin}, "X-Iris-Csrf": {b.csrf}}, b.cookie)
+ }
+ 
++// back opens the return route with a ticket, as the consent page's navigation does.
++func (b consoleBrowser) back(h *Hub, ticket string) *httptest.ResponseRecorder {
++	return connectorCall(h, "GET", connectorReturnPath+"?ticket="+ticket, "", nil, b.cookie)
++}
++
++// callback follows a decision's ticket to the assistant's callback.
++func (b consoleBrowser) callback(t *testing.T, h *Hub, decision *httptest.ResponseRecorder) *url.URL {
++	t.Helper()
++	ticket, _ := connectorJSON(t, decision)["ticket"].(string)
++	w := b.back(h, ticket)
++	callback, err := url.Parse(w.Header().Get("Location"))
++	if decision.Code != http.StatusOK || w.Code != http.StatusSeeOther || err != nil {
++		t.Fatalf("decision %d, return %d %v", decision.Code, w.Code, err)
++	}
++	return callback
++}
++
+ func authorizeQuery(clientID string, change func(url.Values)) string {
+ 	q := url.Values{"client_id": {clientID}, "redirect_uri": {connectorCallback}, "response_type": {"code"},
+ 		"code_challenge": {connectorChallenge(connectorVerifier)}, "code_challenge_method": {"S256"},
+@@ -291,9 +308,9 @@ func TestConnectorAuthorizationCodeFlow(t *testing.T) {
+ 		t.Fatal("malformed approval", w.Code)
+ 	}
+ 	w = b.consent(h, "approve", request)
+-	redirect, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+-	if err != nil || w.Code != 200 || redirect.Scheme+"://"+redirect.Host+redirect.Path != connectorCallback {
+-		t.Fatalf("approve %d %s", w.Code, w.Body.String())
++	redirect := b.callback(t, h, w)
++	if redirect.Scheme+"://"+redirect.Host+redirect.Path != connectorCallback {
++		t.Fatal("approve returned to another address", redirect.Host, redirect.Path)
+ 	}
+ 	q := redirect.Query()
+ 	if q.Get("state") != "opaque state" || q.Get("iss") != connectorIssuer || q.Get("code") == "" || len(q) != 3 {
+@@ -549,11 +566,7 @@ func TestConnectorCodeExchangeMayOmitRedirectURI(t *testing.T) {
+ 	browser := connectorBrowser(t, h, "Person")
+ 	code := func() string {
+ 		t.Helper()
+-		redirect, err := url.Parse(connectorJSON(t, browser.consent(h, "approve", pendingRequest(t, h, client.ID, nil)))["redirect_to"].(string))
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		return redirect.Query().Get("code")
++		return browser.callback(t, h, browser.consent(h, "approve", pendingRequest(t, h, client.ID, nil))).Query().Get("code")
+ 	}
+ 	exchange := func(redirect []string) *httptest.ResponseRecorder {
+ 		form := url.Values{"grant_type": {"authorization_code"}, "code": {code()}, "code_verifier": {connectorVerifier}, "resource": {connectorIssuer}}
+@@ -666,11 +679,8 @@ func TestConnectorForeignAndUnknownCredentialsReturnSameError(t *testing.T) {
+ 	consoleAccount(t, h, "Person", "member")
+ 	_, refresh, issuedTo, _ := connectorAccessToken(t, h, "Person")
+ 	client, secret := addConnectorClient(t, h, connectorCallback, "")
+-	w := connectorBrowser(t, h, "Person").consent(h, "approve", pendingRequest(t, h, issuedTo, nil))
+-	redirect, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
++	b := connectorBrowser(t, h, "Person")
++	redirect := b.callback(t, h, b.consent(h, "approve", pendingRequest(t, h, issuedTo, nil)))
+ 	for _, tc := range []struct {
+ 		form       url.Values
+ 		key, value string
+@@ -704,8 +714,9 @@ func TestConnectorDenialAndCallbackQuery(t *testing.T) {
+ 		}
+ 	})
+ 	w := b.consent(h, "deny", request)
+-	if w.Code != 200 || connectorJSON(t, w)["redirect_to"] != callback+"&error=access_denied&iss="+url.QueryEscape(connectorIssuer) {
+-		t.Fatal("deny", w.Code, w.Body.String())
++	denied := b.back(h, connectorJSON(t, w)["ticket"].(string))
++	if w.Code != 200 || denied.Code != http.StatusSeeOther || denied.Header().Get("Location") != callback+"&error=access_denied&iss="+url.QueryEscape(connectorIssuer) {
++		t.Fatal("deny", w.Code, denied.Code, denied.Header().Get("Location"))
+ 	}
+ 	if w := b.consent(h, "approve", request); w.Code != 404 {
+ 		t.Fatal("a denied request was approved", w.Code)
+@@ -713,9 +724,9 @@ func TestConnectorDenialAndCallbackQuery(t *testing.T) {
+ 	// A present but empty state is treated as absent on success, as it is on error.
+ 	request = pendingRequest(t, h, client.ID, func(q url.Values) { q.Set("redirect_uri", callback); q.Set("state", "") })
+ 	w = b.consent(h, "approve", request)
+-	approved, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+-	if err != nil || w.Code != 200 || approved.Query().Has("state") || approved.Query().Get("code") == "" {
+-		t.Fatal("approve without state", w.Code, w.Body.String())
++	approved := b.callback(t, h, w).Query()
++	if approved.Has("state") || approved.Get("code") == "" {
++		t.Fatal("approve without state", w.Code)
+ 	}
+ 	w = connectorCall(h, "GET", authorizeQuery(client.ID, func(q url.Values) { q.Set("redirect_uri", callback); q.Set("state", ""); q.Del("response_type") }), "", nil)
+ 	refused, err := url.Parse(w.Header().Get("Location"))
+@@ -754,10 +765,7 @@ func TestConnectorCredentialsAreBoundToTheCurrentPublicOrigin(t *testing.T) {
+ 		if w.Code != http.StatusOK {
+ 			t.Fatalf("approve at the original origin: %d", w.Code)
+ 		}
+-		callback, err := url.Parse(connectorJSON(t, w)["redirect_to"].(string))
+-		if err != nil {
+-			t.Fatal("invalid callback after approval")
+-		}
++		callback := b.callback(t, h, w)
+ 		return url.Values{"grant_type": {"authorization_code"}, "code": {callback.Query().Get("code")},
+ 			"code_verifier": {connectorVerifier}, "redirect_uri": {connectorCallback}, "resource": {connectorIssuer}}
+ 	}
+diff --git a/internal/hub/console_auth.go b/internal/hub/console_auth.go
+index b0a2466..6c5aaea 100644
+--- a/internal/hub/console_auth.go
++++ b/internal/hub/console_auth.go
+@@ -217,6 +217,10 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
+ 	if r.Method != http.MethodGet && !consoleCSRF(w, r, h.console.csrf("session-csrf", token)) {
+ 		return true
+ 	}
++	if r.URL.Path == connectorReturnPath {
++		h.connectorReturn(w, r, p)
++		return true
++	}
+ 	switch r.Method + " " + r.URL.Path {
+ 	case "GET /v1/ui/session":
+ 		info, err := h.store.ConsoleSessionInfo(r.Context(), digest)
+diff --git a/internal/hub/hub.go b/internal/hub/hub.go
+index 7a18534..c8fe6d8 100644
+--- a/internal/hub/hub.go
++++ b/internal/hub/hub.go
+@@ -64,6 +64,7 @@ type Hub struct {
+ 	connectorMu              sync.Mutex
+ 	connectorRefusalLogUntil time.Time
+ 	connectorRefusalsDropped int
++	connectorReturns         map[connectorReturnKey]connectorReturn
+ 	mcpEndpoint              http.Handler
+ 	mcpDeadline              time.Duration
+ 	mcpAuthWait              time.Duration
+diff --git a/web/src/Connect.test.tsx b/web/src/Connect.test.tsx
+index 496f653..d39078a 100644
+--- a/web/src/Connect.test.tsx
++++ b/web/src/Connect.test.tsx
+@@ -14,8 +14,8 @@ const operatorSession = { ...signedIn, connectors: true };
+ const request = "R".repeat(464);
+ const redirectURI = "https://claude.ai/api/mcp/auth_callback";
+ const consent = { client_name: "Claude", scopes: ["iris.read", "offline_access"], expires_ms: 9999999999999, redirect_uri: redirectURI };
+-const callback = `${redirectURI}?code=c&state=s&iss=https%3A%2F%2Firis.example%2Fmcp`;
+-const deniedCallback = `${redirectURI}?error=access_denied`;
++const approvedTicket = "A".repeat(43);
++const deniedTicket = "_-".repeat(21) + "0";
+ 
+ let assign: ReturnType<typeof vi.fn>;
+ 
+@@ -43,7 +43,7 @@ function consentHandlers(decisions: unknown[] = []) {
+     }),
+     http.post("*/v1/ui/connector/:action", async ({ params, request: r }) => {
+       decisions.push({ action: params.action, body: await r.json(), csrf: r.headers.get("X-Iris-CSRF") });
+-      return HttpResponse.json({ redirect_to: params.action === "approve" ? callback : deniedCallback });
++      return HttpResponse.json({ ticket: params.action === "approve" ? approvedTicket : deniedTicket });
+     }),
+   );
+ }
+@@ -69,7 +69,7 @@ it("reads the request once, shows what it asks for and returns the approval to t
+   expect(screen.getByText(/Iris cannot see or limit what the assistant does/)).toBeVisible();
+ 
+   await user.click(screen.getByRole("button", { name: "Approve" }));
+-  await waitFor(() => expect(assign).toHaveBeenCalledWith(callback));
++  await waitFor(() => expect(assign).toHaveBeenCalledWith(`/v1/ui/connector/return?ticket=${approvedTicket}`));
+   expect(decisions).toEqual([{ action: "approve", body: { request }, csrf: operatorSession.csrf }]);
+   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+   expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+@@ -97,21 +97,23 @@ it.each(["first-person", "second-person"])("identifies %s when two accounts shar
+ });
+ 
+ it.each([
+-  ["non-web scheme", "javascript:alert(1)"],
+-  ["HTTP scheme", "http://claude.ai/api/mcp/auth_callback?code=c"],
+-  ["malformed URL", "not a url"],
+-  ["different origin", "https://other.example/api/mcp/auth_callback?code=c"],
+-  ["different pathname", "https://claude.ai/api/mcp/auth_callback/other?code=c"],
+-])("refuses an unsafe connector callback with a %s", async (_, target) => {
++  ["missing", undefined],
++  ["too short", "A".repeat(42)],
++  ["too long", "A".repeat(44)],
++  ["a URL", "https://assistant.example/callback?code=aaaaaaaaa"],
++  ["outside base64url", `${"A".repeat(42)}/`],
++])("does not navigate when the ticket is %s", async (_, ticket) => {
+   const user = userEvent.setup();
+   consentHandlers();
+-  server.use(http.post("*/v1/ui/connector/approve", () => HttpResponse.json({ redirect_to: target })));
++  let answers = 0;
++  server.use(http.post("*/v1/ui/connector/approve", () => answers++ === 0 ? HttpResponse.json({ ticket }) : new HttpResponse(null, { status: 404 })));
+   render(<App connect={() => () => {}} />);
+   await user.click(await screen.findByRole("button", { name: "Approve" }));
+-  expect(await screen.findByRole("alert")).toHaveTextContent("the hub returned a return address that is not https");
++  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not reach the hub. Try again.");
++  // The hub recorded the first answer, so a second try sends the person back to the assistant.
++  await user.click(screen.getByRole("button", { name: "Approve" }));
++  expect(await screen.findByText("This request has expired or was already answered. Start again from the assistant.")).toBeVisible();
+   expect(assign).not.toHaveBeenCalled();
+-  // The answer was recorded, so it cannot be given again from this page.
+-  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+ });
+ 
+ it("returns a denial to the assistant and names any other scope as it is", async () => {
+@@ -127,7 +129,7 @@ it("returns a denial to the assistant and names any other scope as it is", async
+   expect(screen.getByText("iris.future")).toBeVisible();
+   expect(screen.getByText("None. Your account has no repository access yet.")).toBeVisible();
+   await user.click(screen.getByRole("button", { name: "Deny" }));
+-  await waitFor(() => expect(assign).toHaveBeenCalledWith(deniedCallback));
++  await waitFor(() => expect(assign).toHaveBeenCalledWith(`/v1/ui/connector/return?ticket=${deniedTicket}`));
+   expect(decisions.map((d) => d.action)).toEqual(["deny"]);
+ });
+ 
+diff --git a/web/src/Connect.tsx b/web/src/Connect.tsx
+index 7c72ff9..a7fbf2d 100644
+--- a/web/src/Connect.tsx
++++ b/web/src/Connect.tsx
+@@ -13,6 +13,8 @@ const scopeKeys: Record<string, string> = {
+   offline_access: "connect.scopeOffline",
+ };
+ 
++const ticketShape = /^[\w-]{43}$/;
++
+ type Loaded =
+   | { kind: "loading" }
+   | { kind: "ready"; consent: ConnectorConsent; repositories: Repository[] }
+@@ -35,8 +37,8 @@ function callbackHost(redirectURI: string): string {
+ 
+ /**
+  * The consent page for a remote MCP connector (ADR 045). Approve and Deny are console API calls,
+- * and the page then navigates to the callback URL the hub returns, so the console's CSP keeps
+- * form-action 'none'. The hub, not this page, decides what the connector may do.
++ * and the page then navigates to a hub path that redirects to the assistant, so the console's CSP
++ * keeps form-action 'none'. The hub, not this page, decides what the connector may do.
+  */
+ export default function Connect({ request, session, onDone }: { request: string; session: AccountSession; onDone: () => void }) {
+   const { t } = useTranslation();
+@@ -46,7 +48,6 @@ export default function Connect({ request, session, onDone }: { request: string;
+   const [attempt, setAttempt] = useState(0);
+   const [deciding, setDeciding] = useState(false);
+   const [decisionFailed, setDecisionFailed] = useState(false);
+-  const [badCallback, setBadCallback] = useState(false);
+ 
+   useEffect(() => {
+     void loadLocale(isSupportedLocale(session.account.ui_locale) ? session.account.ui_locale : "en");
+@@ -64,22 +65,13 @@ export default function Connect({ request, session, onDone }: { request: string;
+     return () => controller.abort();
+   }, [enabled, request, attempt]);
+ 
+-  const decide = async (approve: boolean, redirectURI: string) => {
++  const decide = async (approve: boolean) => {
+     setDeciding(true);
+     setDecisionFailed(false);
+     try {
+-      const callback = await decideConnectorRequest(request, approve);
+-      try {
+-        const target = new URL(callback);
+-        const registered = new URL(redirectURI);
+-        if (target.protocol === "https:" && target.origin === registered.origin && target.pathname === registered.pathname) {
+-          window.location.assign(target.href);
+-          return;
+-        }
+-      } catch {
+-        // The decision was recorded, but the return address could not be opened.
+-      }
+-      setBadCallback(true);
++      const ticket = await decideConnectorRequest(request, approve);
++      if (!ticketShape.test(ticket)) throw new Error("The hub returned a malformed ticket");
++      window.location.assign("/v1/ui/connector/return?ticket=" + encodeURIComponent(ticket));
+     } catch (error) {
+       setDeciding(false);
+       const next = failure(error);
+@@ -114,10 +106,9 @@ export default function Connect({ request, session, onDone }: { request: string;
+           </li>)}</ul>}
+         <p>{t("connect.limit")}</p>
+         {decisionFailed ? <p role="alert">{t("connect.failed")}</p> : null}
+-        {badCallback ? <p role="alert">{t("connect.badCallback")}</p> : null}
+         <div className="iris-connect-actions">
+-          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true, loaded.consent.redirect_uri)}>{t("connect.approve")}</button>
+-          <button type="button" disabled={deciding} onClick={() => void decide(false, loaded.consent.redirect_uri)}>{t("connect.deny")}</button>
++          <button type="button" className="primary-button" disabled={deciding} onClick={() => void decide(true)}>{t("connect.approve")}</button>
++          <button type="button" disabled={deciding} onClick={() => void decide(false)}>{t("connect.deny")}</button>
+         </div>
+       </> : null}
+     </section>
+diff --git a/web/src/accountApi.ts b/web/src/accountApi.ts
+index 69bc632..93c01e6 100644
+--- a/web/src/accountApi.ts
++++ b/web/src/accountApi.ts
+@@ -157,10 +157,10 @@ export function getConnectorRequest(request: string, signal?: AbortSignal): Prom
+   return accessJson<ConnectorConsent>("/v1/ui/connector/request", "POST", { request }, signal);
+ }
+ 
+-/** Records the person's answer and returns the assistant's callback URL to navigate to. */
++/** Records the person's answer and returns the one-time ticket that takes the browser back to the assistant. */
+ export async function decideConnectorRequest(request: string, approve: boolean): Promise<string> {
+-  const result = await accessJson<{ redirect_to: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", { request });
+-  return result.redirect_to;
++  const result = await accessJson<{ ticket: string }>(`/v1/ui/connector/${approve ? "approve" : "deny"}`, "POST", { request });
++  return result.ticket;
+ }
+ 
+ export async function updateAccess(accountID: string, edit: ConsoleAccessEdit): Promise<ConsoleAccessAccount> {
+diff --git a/web/src/locales/ar.ts b/web/src/locales/ar.ts
+index e992403..e1c6de0 100644
+--- a/web/src/locales/ar.ts
++++ b/web/src/locales/ar.ts
+@@ -341,7 +341,6 @@ const translation = {
+     deny: "رفض",
+     expired: "انتهت صلاحية هذا الطلب أو تمت الإجابة عنه بالفعل. ابدأ من جديد من المساعد.",
+     failed: "تعذّر على Iris الوصول إلى المحور. حاول مرة أخرى.",
+-    badCallback: "تم تسجيل إجابتك، لكن المحور أعاد عنوان رجوع لا يستخدم https، لذا لم يفتحه Iris. ابدأ من جديد من المساعد.",
+     openConsole: "فتح وحدة التحكم",
+     disabled: "الموصلات متوقفة في هذا المحور. يمكن لمالكه تشغيلها باستخدام {{command}}.",
+   },

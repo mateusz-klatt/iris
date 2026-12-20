@@ -1,0 +1,165 @@
+package hub
+
+import (
+	"bytes"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+// connectorDecision signs a person in, decides a new request and returns its ticket.
+func connectorDecision(t *testing.T, h *Hub, action string) (consoleBrowser, string) {
+	t.Helper()
+	client, _ := addConnectorClient(t, h, connectorCallback, "")
+	b := connectorBrowser(t, h, "Person")
+	w := b.consent(h, action, pendingRequest(t, h, client.ID, nil))
+	answer := connectorJSON(t, w)
+	ticket, _ := answer["ticket"].(string)
+	if w.Code != http.StatusOK || len(answer) != 1 || !validConsoleToken(ticket) {
+		t.Fatalf("%s answered %d with %d fields", action, w.Code, len(answer))
+	}
+	return b, ticket
+}
+
+func requireReturnRefused(t *testing.T, what string, w *httptest.ResponseRecorder) {
+	t.Helper()
+	want := `{"error":{"code":"not_found","message":"unknown console route","details":{}}}` + "\n"
+	if w.Code != http.StatusNotFound || w.Body.String() != want || w.Header().Get("Location") != "" ||
+		w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("%s: %d %v %s", what, w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestConnectorReturnSendsTheBrowserToTheCallbackOnce(t *testing.T) {
+	for action, parameter := range map[string]string{"approve": "code", "deny": "error"} {
+		t.Run(action, func(t *testing.T) {
+			h, _ := connectorSetup(t)
+			consoleAccount(t, h, "Person", "member")
+			var logs bytes.Buffer
+			h.Log, h.AccessLog = log.New(&logs, "", 0), true
+			b, ticket := connectorDecision(t, h, action)
+			w := b.back(h, ticket)
+			location := w.Header().Get("Location")
+			callback, err := url.Parse(location)
+			if err != nil || w.Code != http.StatusSeeOther || !strings.HasPrefix(location, connectorCallback+"?") ||
+				callback.Query().Get(parameter) == "" || callback.Query().Get("state") != "opaque state" {
+				t.Fatal("return", w.Code, err)
+			}
+			if w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Error("return body or headers", w.Body.Len(), w.Header().Get("Cache-Control"), w.Header().Get("Referrer-Policy"))
+			}
+			requireReturnRefused(t, "a used ticket", b.back(h, ticket))
+			for _, private := range []string{ticket, connectorCallback, callback.Query().Get(parameter)} {
+				if strings.Contains(logs.String(), private) {
+					t.Error("the log shows a ticket or its callback")
+				}
+			}
+		})
+	}
+}
+
+func TestConnectorReturnRefusals(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	now := time.Now()
+	h.now = func() time.Time { return now }
+	b, ticket := connectorDecision(t, h, "approve")
+
+	for what, query := range map[string]string{
+		"no ticket":          "",
+		"an empty ticket":    "?ticket=",
+		"a short ticket":     "?ticket=" + ticket[:42],
+		"a long ticket":      "?ticket=" + ticket + "A",
+		"another alphabet":   "?ticket=" + strings.Repeat("%2F", 43),
+		"two tickets":        "?ticket=" + ticket + "&ticket=" + ticket,
+		"another parameter":  "?ticket=" + ticket + "&next=x",
+		"a malformed query":  "?ticket=" + ticket + "&%zz",
+		"an unknown ticket":  "?ticket=" + secret(),
+		"a fixed-value path": "?redirect_to=" + url.QueryEscape(connectorCallback),
+	} {
+		requireReturnRefused(t, what, connectorCall(h, "GET", connectorReturnPath+query, "", nil, b.cookie))
+	}
+	console := http.Header{"Origin": {connectorOrigin}, "X-Iris-Csrf": {b.csrf}}
+	for _, method := range []string{"POST", "HEAD", "PUT", "DELETE"} {
+		requireReturnRefused(t, method, connectorCall(h, method, connectorReturnPath+"?ticket="+ticket, "", console, b.cookie))
+		if w := connectorCall(h, method, connectorReturnPath+"?ticket="+ticket, "", nil, b.cookie); w.Code != http.StatusForbidden || w.Header().Get("Location") != "" {
+			t.Error("a write without the console Origin", method, w.Code)
+		}
+	}
+	// A second session of the same person is another session.
+	requireReturnRefused(t, "another session", connectorBrowser(t, h, "Person").back(h, ticket))
+	if w := (consoleBrowser{}).back(h, ticket); w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" {
+		t.Error("no session", w.Code)
+	}
+	if w := connectorCall(h, "GET", connectorReturnPath+"?ticket="+ticket, "", http.Header{"Origin": {"https://claude.ai"}}, b.cookie); w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" {
+		t.Error("a cross-site Origin", w.Code)
+	}
+	h.connectors = false
+	requireReturnRefused(t, "connectors off", b.back(h, ticket))
+	h.connectors = true
+
+	// None of those spent the ticket, which lasts one minute.
+	now = now.Add(time.Minute - time.Nanosecond)
+	if w := b.back(h, ticket); w.Code != http.StatusSeeOther {
+		t.Fatal("the ticket was spent or expired early", w.Code)
+	}
+	b, ticket = connectorDecision(t, h, "deny")
+	now = now.Add(time.Minute)
+	requireReturnRefused(t, "an expired ticket", b.back(h, ticket))
+	if len(h.connectorReturns) != 0 {
+		t.Error("an expired callback stayed in memory")
+	}
+
+	b, ticket = connectorDecision(t, h, "approve")
+	if w := connectorCall(h, "POST", "/v1/ui/logout", "", console, b.cookie); w.Code != http.StatusForbidden {
+		t.Fatal("sign-out with another session's CSRF token", w.Code)
+	}
+	console.Set("X-Iris-Csrf", b.csrf)
+	if w := connectorCall(h, "POST", "/v1/ui/logout", "", console, b.cookie); w.Code != http.StatusOK {
+		t.Fatal("sign-out", w.Code)
+	}
+	requireReturnRefused(t, "a signed-out session", b.back(h, ticket))
+}
+
+func TestConnectorReturnTicketsAreBounded(t *testing.T) {
+	h, _ := connectorSetup(t)
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { now = now.Add(time.Millisecond); return now }
+	taken := func(session, ticket, want string) bool {
+		t.Helper()
+		got, ok := h.takeConnectorReturn([]byte(session), ticket)
+		if ok && got != want {
+			t.Errorf("ticket of %s holds %q, want %q", session, got, want)
+		}
+		return ok
+	}
+
+	// A session over its own limit loses its oldest ticket and nobody else's.
+	other := h.issueConnectorReturn([]byte("other"), "other")
+	var own []string
+	for i := range connectorReturnPerSession + 1 {
+		own = append(own, h.issueConnectorReturn([]byte("own"), fmt.Sprint(i)))
+	}
+	if taken("own", own[0], "0") || !taken("other", other, "other") {
+		t.Error("the session's own oldest ticket was not the one dropped")
+	}
+	for i, ticket := range own[1:] {
+		if !taken("own", ticket, fmt.Sprint(i+1)) {
+			t.Error("a newer ticket was dropped", i+1)
+		}
+	}
+
+	// A hub over its limit loses its oldest ticket.
+	var all []string
+	for i := range connectorReturnLimit + 1 {
+		all = append(all, h.issueConnectorReturn([]byte(fmt.Sprint("s", i)), "c"))
+	}
+	if len(h.connectorReturns) != connectorReturnLimit || taken("s0", all[0], "c") || !taken("s1", all[1], "c") {
+		t.Error("the hub's oldest ticket was not the one dropped", len(h.connectorReturns))
+	}
+}

@@ -1,0 +1,160 @@
+diff --git a/internal/config/token_windows.go b/internal/config/token_windows.go
+index b45c0d0..aff0c2b 100644
+--- a/internal/config/token_windows.go
++++ b/internal/config/token_windows.go
+@@ -44,6 +44,12 @@ func OwnerOnly(path string) error {
+ 	return restrictWith(path, inherit, user.User.Sid)
+ }
+ 
++// IsOwnerOnly reports whether a regular file already has the token's protected DACL.
++func IsOwnerOnly(path string) bool {
++	user, err := tokenOwner()
++	return err == nil && ownerDACLMatches(path, 0, user.User.Sid)
++}
++
+ func ownerDACLMatches(path string, flags uint8, user *windows.SID) bool {
+ 	sd, err := ownerSecurity(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+ 	if err != nil || sd == nil {
+diff --git a/internal/hook/admission.go b/internal/hook/admission.go
+index 0906d08..df5020e 100644
+--- a/internal/hook/admission.go
++++ b/internal/hook/admission.go
+@@ -471,7 +471,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
+ 	}()
+ 
+ 	a.state.enterMandatory(a.stage)
+-	mode := a.files.fullHold(callerDeadline)
++	mode := a.files.evidenceWait(callerDeadline)
+ 	unlock, lockErr := a.files.lockAcquire(mode)
+ 	if lockErr != nil {
+ 		a.failMandatoryInspect(lockErr, 0)
+@@ -479,7 +479,7 @@ func (a *registrationAttempt) finalInspectAndPublishON(callerDeadline time.Time)
+ 	}
+ 	defer unlock()
+ 
+-	holdDeadline := mode.holdDeadline
++	holdDeadline := a.files.lockBudgetDeadline(callerDeadline)
+ 	prefix := a.files.name(a.client, a.session)
+ 	endedPath := endedMarkerPath(prefix)
+ 	execPath := executionPath(prefix)
+diff --git a/internal/hook/exact_record.go b/internal/hook/exact_record.go
+index 85475cc..429b562 100644
+--- a/internal/hook/exact_record.go
++++ b/internal/hook/exact_record.go
+@@ -194,18 +194,29 @@ func (m fileMemory) inspectEvidenceDeadline(client, session string, callerDeadli
+ }
+ 
+ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadline time.Time, successionEnabled, cleanExpired, touchValid bool) (sessionproof.Snapshot, error) {
++	snap, err, held := m.inspectEvidenceOnce(client, session, callerDeadline, successionEnabled, cleanExpired, touchValid)
++	if held && successionEnabled && errors.Is(err, os.ErrDeadlineExceeded) && (callerDeadline.IsZero() || callerDeadline.Sub(m.monoClock()()) > evidenceHubReserve) {
++		snap, err, _ = m.inspectEvidenceOnce(client, session, callerDeadline, successionEnabled, cleanExpired, touchValid)
++	}
++	return snap, err
++}
++
++func (m fileMemory) inspectEvidenceOnce(client, session string, callerDeadline time.Time, successionEnabled, cleanExpired, touchValid bool) (_ sessionproof.Snapshot, _ error, held bool) {
+ 	if client == "" || session == "" {
+-		return sessionproof.Snapshot{}, nil
++		return sessionproof.Snapshot{}, nil, held
+ 	}
+ 	prefix := m.name(client, session)
+ 	snap := sessionproof.Snapshot{BasePath: prefix}
+ 	// ADR 039 fullHold covers succession-evidence inspection only when session_succession is ON;
+ 	// when OFF, keep v0.1.15's acquisition-only budget (no hold deadline) and never open .execution.
+ 	mode := m.lockModeForSuccession(callerDeadline, successionEnabled)
++	if successionEnabled {
++		mode = m.evidenceWait(callerDeadline)
++	}
+ 	holdDeadline := mode.holdDeadline
+ 	mono := m.monoClock()
+ 	if !holdDeadline.IsZero() && deadlineExpired(mono, holdDeadline) {
+-		return snap, os.ErrDeadlineExceeded
++		return snap, os.ErrDeadlineExceeded, held
+ 	}
+ 	if _, err := lstatSessionFile(m.dir); sessionPathAbsent(m.dir, err) {
+ 		snap.GenerationState = sessionproof.FileAbsent
+@@ -215,10 +226,14 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
+ 		} else {
+ 			snap.RecordState = sessionproof.FileSkipped
+ 		}
+-		return snap, nil
++		return snap, nil, held
+ 	}
+ 	var inspectErr error
+ 	if err := m.underLockMode(mode, func() {
++		held = true
++		if successionEnabled {
++			holdDeadline = m.lockBudgetDeadline(callerDeadline)
++		}
+ 		ended, expired, markerErr := m.readEndMarkerDeadline(prefix+".ended", holdDeadline)
+ 		if errors.Is(markerErr, os.ErrDeadlineExceeded) {
+ 			inspectErr = markerErr
+@@ -275,9 +290,9 @@ func (m fileMemory) inspectEvidenceWithTouch(client, session string, callerDeadl
+ 		snap.Record = rec
+ 		snap.RecordState = recState
+ 	}); err != nil {
+-		return snap, err
++		return snap, err, held
+ 	}
+-	return snap, inspectErr
++	return snap, inspectErr, held
+ }
+ 
+ // isExecutionFile reports whether path ends in the exact-record suffix.
+diff --git a/internal/hook/memory.go b/internal/hook/memory.go
+index 79a7420..102bf4a 100644
+--- a/internal/hook/memory.go
++++ b/internal/hook/memory.go
+@@ -494,6 +494,24 @@ func (m fileMemory) acquireOnlyWithCaller(callerDeadline time.Time) lockHoldMode
+ 	return acquireOnly(budget)
+ }
+ 
++const (
++	evidenceLockWait   = 500 * time.Millisecond
++	evidenceHubReserve = 400 * time.Millisecond
++)
++
++// evidenceWait bounds only the wait for the lock. The hold gets its own budget once the lock is held.
++func (m fileMemory) evidenceWait(callerDeadline time.Time) lockHoldMode {
++	now := m.monoClock()()
++	limit := now.Add(evidenceLockWait)
++	if !callerDeadline.IsZero() && callerDeadline.Add(-evidenceHubReserve).Before(limit) {
++		limit = callerDeadline.Add(-evidenceHubReserve)
++	}
++	if hold := m.lockBudgetDeadline(callerDeadline); limit.Before(hold) {
++		limit = hold
++	}
++	return lockHoldMode{holdDeadline: limit}
++}
++
+ func (m fileMemory) fullHold(callerDeadline time.Time) lockHoldMode {
+ 	return lockHoldMode{holdDeadline: m.lockBudgetDeadline(callerDeadline)}
+ }
+diff --git a/internal/hook/sessions_windows.go b/internal/hook/sessions_windows.go
+index b311fc3..81fe56d 100644
+--- a/internal/hook/sessions_windows.go
++++ b/internal/hook/sessions_windows.go
+@@ -3,6 +3,7 @@
+ package hook
+ 
+ import (
++	"github.com/mateusz-klatt/iris/internal/config"
+ 	"os"
+ 	"runtime"
+ 	"time"
+@@ -34,7 +35,14 @@ func touchSessionsLock(f *os.File, now time.Time) {
+ 
+ // Windows mode bits cannot prove the owner DACL, so keep publishing the
+ // protected temporary file without calling Lstat.
+-func (fileMemory) refreshAttention(string) bool { return false }
++func (m fileMemory) refreshAttention(path string) bool {
++	info, err := os.Lstat(path)
++	if err != nil || !info.Mode().IsRegular() || !config.IsOwnerOnly(path) {
++		return false
++	}
++	now := m.clock()()
++	return !needsTimeRefresh(info.ModTime(), now) || os.Chtimes(path, now, now) == nil
++}
+ 
+ func waitSessionsLock(f *os.File, deadline time.Time, now func() time.Time) bool {
+ 	event, err := newSessionsLockEvent()

@@ -1,0 +1,82 @@
+From 4004d6446358c363577443e40c0c4d8d63cdcf57 Mon Sep 17 00:00:00 2001
+From: Mateusz Klatt <mateusz@klatt.ie>
+Date: Sat, 12 Dec 2026 15:05:22 +0100
+Subject: [PATCH 2/2] fix(console): match the shared alert to the mail itself,
+ not its conversation
+
+A conversation can hold a message to the shared address and a later one
+to the person alone. Matching on the conversation dropped the alert for
+the first when the second arrived. The shared alert now remembers which
+mail to the person its overview held, and goes only for that one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ web/src/App.tsx         |  6 ++++--
+ web/src/People.test.tsx | 15 +++++++++------
+ 2 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index 6a88d94..b73e156 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -519,7 +519,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+   // pairs an overview with the order of a newer one that has landed but is not rendered yet.
+   const [shown, setShown] = useState<{ overview: Overview; order: number } | null>(null);
+   const overview = shown?.overview ?? null;
+-  const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string } | null>(null);
++  // toYouId is the mail to this person that the same overview held in that thread: one message can be both.
++  const [arrival, setArrival] = useState<{ sender: string; label?: string; count: number; threadId?: string; toYouId?: string } | null>(null);
+   const [toYouArrival, setToYouArrival] = useState<{ sender: string; threadId: string; repositoryId: string } | null>(null);
+   // The first overview request that can show mail a mail_to_you frame announced. The count alone
+   // cannot say that mail arrived: regaining access to a repository raises it too.
+@@ -752,7 +753,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+       });
+       // An overview asked for before the frame can already hold mail to both, and announce it as
+       // shared mail. An alert that counts other mail too stays.
+-      setArrival((current) => current?.count === 1 && current.threadId === newestToYou.thread_id ? null : current);
++      setArrival((current) => current?.count === 1 && current.toYouId === newestToYou.id ? null : current);
+       // Every-message mode plays this mail from recent_mail. The shared address's tone below has
+       // the same sender for mail to both, so the sender gap keeps it to one.
+       if (inboxSoundRef.current === "mine") {
+@@ -768,6 +769,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+         label: overview.newest_mail?.label,
+         count: arrived,
+         threadId: overview.newest_mail?.thread_id,
++        toYouId: overview.newest_to_you?.thread_id === overview.newest_mail?.thread_id ? overview.newest_to_you?.id : undefined,
+       });
+       // Every-message mode plays this mail from recent_mail when the hub sent
+       // that list. An older hub has no list, so the person tone still plays.
+diff --git a/web/src/People.test.tsx b/web/src/People.test.tsx
+index b80d5a6..7d93127 100644
+--- a/web/src/People.test.tsx
++++ b/web/src/People.test.tsx
+@@ -876,17 +876,20 @@ describe("the alert for mail to you", () => {
+   });
+ 
+   it.each([
+-    { name: "replaces the shared alert for the same mail", unread: 1, thread: "ms_root", kept: false },
+-    { name: "keeps a shared alert that counts other mail too", unread: 2, thread: "ms_root", kept: true },
+-    { name: "keeps a shared alert for another conversation", unread: 1, thread: "ms_else", kept: true },
+-  ])("$name", async ({ unread, thread, kept }) => {
++    { name: "replaces the shared alert for the same mail", unread: 1, thread: "ms_root", early: newest, kept: false },
++    { name: "keeps a shared alert that counts other mail too", unread: 2, thread: "ms_root", early: newest, kept: true },
++    { name: "keeps a shared alert for another conversation", unread: 1, thread: "ms_else", early: newest, kept: true },
++    { name: "keeps a shared alert for an earlier mail in the conversation", unread: 1, thread: "ms_root", early: undefined, kept: true },
++  ])("$name", async ({ unread, thread, early, kept }) => {
+     listen();
+     open();
+-    // The refresh before the frame already shows the mail, as mail to the shared address.
+-    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: unread, newest_mail: { thread_id: thread, sender: "claude-host" } }, ["changed"]);
++    // The refresh before the frame shows mail to the shared address, and early is the mail to this
++    // person that it already held.
++    await arrive({ newest_to_you: early, human_unread: unread, newest_mail: { thread_id: thread, sender: "claude-host" } }, ["changed"]);
+     const banner = await screen.findByRole("status");
+     expect(banner).toHaveTextContent("claude-host");
+     expect(banner).not.toHaveTextContent("To you");
++    hub.overview = { ...hub.overview, unread_to_you: 1, newest_to_you: newest };
+     act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
+     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("To you: Anna wrote"));
+     expect(screen.getByRole("status").textContent!.includes("claude-host")).toBe(kept);
+-- 
+2.53.0
+

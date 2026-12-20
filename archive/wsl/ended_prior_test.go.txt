@@ -1,0 +1,48 @@
+package hook
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
+)
+
+func TestZZEndedPrior(t *testing.T) {
+	for _, when := range []string{"before the hook", "before the lock"} {
+		t.Run(when, func(t *testing.T) {
+			root := gitRepo(t)
+			env := successionProfile(t, failureEnv(t), true)
+			m := pinnedSessions(env)
+			m.Remember("claude", "s1", 1)
+			m2cWriteExact(t, m, "claude", "s1", sessionproof.Record{Version: 1, Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: m2cExecID(1)})
+			end := func() { m.forgetEvidenceObserved("claude", "s1", 1, time.Time{}, true, func(string) {}) }
+			if when == "before the hook" {
+				end()
+			}
+			replied := false
+			h := &m2cHub{}
+			h.regFunc = func(_ context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+				if req.Generation == 1 {
+					return hubclient.SessionResponse{}, lostWithHighest(2)
+				}
+				replied = true
+				return m2cClassifiedSession(m2cExecID(2), 2, m2cExecID(1), "shim", "shim_succession", true), nil
+			}
+			calls := 0
+			out := Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+				Hub: h, Memory: m, Getenv: env, after: never, logAfter: never,
+				Find: func(dir string) (gitinfo.Repo, error) {
+					if replied && when == "before the lock" {
+						calls++
+						end()
+					}
+					return gitinfo.Find(dir)
+				}}.Run()
+			t.Logf("trace=%v endedAfterReply=%d refused=%v out=%s", h.trace, calls, refused(string(out.Stdout)), out.Stdout)
+		})
+	}
+}

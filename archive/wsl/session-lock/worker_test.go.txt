@@ -1,0 +1,178 @@
+package hook
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
+	"github.com/mateusz-klatt/iris/internal/hubclient"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/sessionproof"
+	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+)
+
+type measurement struct {
+	Call              int
+	Op, Phase         string
+	Start, Grant, End int64
+	CPU, Vol, Invol   int64
+	Polls, Miss, Fail int
+	Slow              string
+	Duration          int64
+}
+
+var sample measurement
+var result []measurement
+var phase, op string
+var iteration int
+var start, grant, last time.Time
+var usage unix.Rusage
+var cpu unix.Timespec
+
+func measureStart() { sample = measurement{Op: op, Phase: phase, Call: iteration}; start = time.Now() }
+func measureMiss() {
+	sample.Miss = 1
+	sample.Start = start.UnixNano()
+	sample.End = time.Now().UnixNano()
+	result = append(result, sample)
+}
+func measureGrant() {
+	grant = time.Now()
+	last = grant
+	unix.Getrusage(unix.RUSAGE_THREAD, &usage)
+	unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &cpu)
+}
+func measureStep(name string) {
+	now := time.Now()
+	if dt := now.Sub(last).Nanoseconds(); dt > sample.Duration {
+		sample.Slow = name
+		sample.Duration = dt
+	}
+	last = now
+}
+func measureSpan(name string) func() { measureStep("other"); return func() { measureStep(name) } }
+func measureEnd(miss bool) {
+	measureStep("other")
+	var u unix.Rusage
+	var c unix.Timespec
+	unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &c)
+	unix.Getrusage(unix.RUSAGE_THREAD, &u)
+	sample.CPU = c.Nano() - cpu.Nano()
+	sample.Vol = u.Nvcsw - usage.Nvcsw
+	sample.Invol = u.Nivcsw - usage.Nivcsw
+	sample.Start = start.UnixNano()
+	sample.Grant = sample.Start + grant.Sub(start).Nanoseconds()
+	sample.End = sample.Start + last.Sub(start).Nanoseconds()
+	if miss {
+		sample.Miss = 1
+	}
+	result = append(result, sample)
+}
+func TestScratchLock(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	root := os.Getenv("SCRATCH_ROOT")
+	if !filepath.IsAbs(root) || filepath.Dir(root) != os.Getenv("TMPDIR") {
+		t.Fatal(root)
+	}
+	token := filepath.Join(root, "token")
+	s := NewSessions(token)
+	worker, _ := strconv.Atoi(os.Getenv("WORKER"))
+	count, _ := strconv.Atoi(os.Getenv("COUNT"))
+	result = make([]measurement, 0, count*5)
+	id := worker%12 + 1
+	session := fmt.Sprintf("s%d", id)
+	ev := Event{Client: ClientClaude, Kind: KindPreTool, SessionID: session, CWD: root}
+	repo := gitinfo.Repo{Worktree: root}
+	h := &m2cHub{}
+	resp := m2cClassifiedSession(m2cExecID(id), 1, "", "hook", "initial", true)
+	resp.SessionID = session
+	hub := m2cCombinedHub{h}
+	h.regFunc = func(_ context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
+		if !req.SuccessionProof || req.Generation != 1 {
+			t.Fatal("missing proof")
+		}
+		phase = "final"
+		return resp, nil
+	}
+	h.combinedFn = func(ctx context.Context, req hubclient.ShellSessionRequest) (hubclient.ShellResponse, error) {
+		res, err := h.regFunc(ctx, req.SessionRequest)
+		return hubclient.ShellResponse{Session: res}, err
+	}
+	r := Runner{Hub: hub, Memory: s.memory, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, Host: func() string { return "bench" }, Getenv: func(k string) string {
+		if k == "IRIS_TOKEN_FILE" {
+			return token
+		}
+		return ""
+	}}.withHubProfile()
+	if !r.successionEnabled(context.Background()) {
+		t.Fatal("succession off")
+	}
+	fmt.Println("ready")
+	var b [1]byte
+	if _, err := os.Stdin.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		iteration = i
+		begin := len(result)
+		var err error
+		op = []string{"edit", "shell", "edit", "mcp"}[(worker+i)%4]
+		budget := DefaultDeadline
+		if op == "shell" {
+			budget = ReconcileDeadline
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		st := &runState{}
+		rev := int64(fromReplay)
+		switch op {
+		case "edit":
+			ev.Kind = KindPreTool
+			phase = "pre"
+			var sess hubclient.SessionResponse
+			sess, err = r.register(ctx, st, ev, repo)
+			if err == nil {
+				_, err = h.Touch(ctx, hubclient.TouchRequest{ExecutionID: sess.ExecutionID, Generation: sess.Generation})
+			}
+		case "shell":
+			ev.Kind = KindPostTool
+			phase = "told"
+			rev = r.toldRevision(ev)
+			phase = "pre"
+			_, err = r.reconcileSession(ctx, st, hub, ev, repo, "post", map[string]string{})
+		case "mcp":
+			phase = "inspect"
+			d, _ := ctx.Deadline()
+			var snap sessionproof.Snapshot
+			snap, err = s.InspectEvidence("claude", session, d, true, false)
+			if err == nil && (snap.Generation != 1 || snap.Record.ExecutionID != resp.ExecutionID) {
+				t.Fatal("wrong proof")
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, failSessionsLock) && !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			if len(result) == begin {
+				t.Fatal("missing trace", err)
+			}
+			result[len(result)-1].Fail = 1
+		} else if op != "mcp" {
+			phase = "attention"
+			r.attentionNote(ctx, ev, pending(int64(i/32+1), 1, 0), false, rev)
+		}
+		cancel()
+	}
+	out := bufio.NewWriter(os.Stdout)
+	for _, m := range result {
+		fmt.Fprintln(out, m.Call, m.Op, m.Phase, m.Start, m.Grant, m.End, m.CPU, m.Vol, m.Invol, m.Polls, m.Miss, m.Fail, m.Slow+"_", m.Duration)
+	}
+	out.Flush()
+}

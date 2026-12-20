@@ -1,0 +1,952 @@
+diff --git a/internal/hook/admission.go b/internal/hook/admission.go
+index ec62b2b8628bcfb1fb4d691f4313cd0e75bd92d1..a1e92ea83c4b5e78416ef260fb6cbaf81aef0445 100644
+--- a/internal/hook/admission.go
++++ b/internal/hook/admission.go
+@@ -63,10 +63,10 @@ func endedMarkerPath(prefix string) string { return prefix + ".ended" }
+ // successionEnabled is the run's session_succession: the override when one is set, otherwise
+ // the profile snapshot's, and off without a profile.
+ func (r Runner) successionEnabled(ctx context.Context) bool {
+-	if r.SuccessionEnabled != nil {
+-		return r.SuccessionEnabled(ctx)
++	if r.succession != nil {
++		return r.succession(ctx)
+ 	}
+-	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession() && ctx.Err() == nil
++	return r.profile != nil && ctx.Err() == nil && r.profile.load().SnapshotSuccession()
+ }
+ 
+ func (r Runner) newRegistrationAttempt(ctx context.Context, state *runState, ev Event, stage string) *registrationAttempt {
+diff --git a/internal/hook/admission_test.go b/internal/hook/admission_test.go
+index f3da69bd5f96d96a867f7e93b1f3bdb234a3d965..5f1940512747f1484205e0ae9a4db86a6c7d932e 100644
+--- a/internal/hook/admission_test.go
++++ b/internal/hook/admission_test.go
+@@ -211,7 +211,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 		r := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Now:   m.mono,
+ 			after: never, logAfter: never,
+@@ -266,7 +266,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Now:   m.mono,
+ 			after: never, logAfter: never,
+@@ -298,7 +298,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 		out2 := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s2","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Now:   m.mono,
+ 			after: never, logAfter: never,
+@@ -373,7 +373,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 				out := Runner{
+ 					ClientName: "claude", EventName: "PreToolUse",
+ 					Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+-					Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 					Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 					Now:   m.mono,
+ 					after: never, logAfter: never,
+@@ -418,7 +418,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+@@ -462,7 +462,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+@@ -507,7 +507,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 				out := Runner{
+ 					ClientName: "claude", EventName: "SessionStart",
+ 					Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-					Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 					Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 					Now:   m.mono,
+ 					after: never, logAfter: never,
+@@ -549,7 +549,7 @@ func TestSuccessionON_AdmissionPublicationConflictAndDamage(t *testing.T) {
+ 			out := Runner{
+ 				ClientName: "claude", EventName: "PreToolUse",
+ 				Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+-				Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++				Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 				Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 				Now:   m.mono,
+ 				after: never, logAfter: never,
+@@ -702,9 +702,9 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+ 			Hub:   h, Memory: m, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Deadline:          25 * time.Millisecond,
+-			logAfter:          never,
++			succession: func(context.Context) bool { return true },
++			Deadline:   25 * time.Millisecond,
++			logAfter:   never,
+ 			after: func(d time.Duration) <-chan time.Time {
+ 				deadline.Store(int64(d))
+ 				fired := make(chan time.Time, 1)
+@@ -850,11 +850,11 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
+ 			// Write skips toldRevision so preInspectON is the first .lock acquirer and enters mandatoryActive.
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":%q,"content":"x"}}`, root, filepath.Join(root, "a.go"))),
+ 			Hub:   h, Memory: m, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Now:               m.mono,
+-			Deadline:          time.Second,
+-			after:             func(time.Duration) <-chan time.Time { return fire },
+-			logAfter:          never,
++			succession: func(context.Context) bool { return true },
++			Now:        m.mono,
++			Deadline:   time.Second,
++			after:      func(time.Duration) <-chan time.Time { return fire },
++			logAfter:   never,
+ 		}.Run()
+ 		unpause()
+ 		releaseOnce()
+@@ -902,12 +902,12 @@ func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
+ 				releaseOnce = sync.OnceFunc(rel)
+ 				return map[string]string{}, nil
+ 			},
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Now:               m.mono,
+-			Deadline:          time.Second,
+-			ShellDeadline:     time.Second,
+-			after:             never,
+-			logAfter:          never,
++			succession:    func(context.Context) bool { return true },
++			Now:           m.mono,
++			Deadline:      time.Second,
++			ShellDeadline: time.Second,
++			after:         never,
++			logAfter:      never,
+ 			shellTimeout: func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+ 				ctx, cancel := context.WithCancel(parent)
+ 				go func() {
+@@ -951,8 +951,8 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
+ 			Hub:   h, Memory: m, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			after:      never, logAfter: never,
+ 			Find: func(dir string) (gitinfo.Repo, error) {
+ 				if dir == sibling || strings.HasPrefix(dir, sibling) {
+ 					if _, ok := m2cReadExact(t, m, "claude", "s1"); ok {
+@@ -1006,7 +1006,7 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionEnd",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if fails, _ := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10); len(fails) > 0 {
+@@ -1044,7 +1044,7 @@ func TestPreToolEditFileGroupsSeparationAndSessionEnd(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionEnd",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+@@ -1086,7 +1086,7 @@ func TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"tool_name":"Bash","tool_input":{"command":"echo ok"}}`, root)),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 				return map[string]string{}, nil
+@@ -1124,7 +1124,7 @@ func TestCombinedToSplitFallbackAndLocalVetoStopsRewriteAndRetry(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Now:   m.mono,
+ 			after: never, logAfter: never,
+@@ -1162,8 +1162,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+ 			Hub:   h, Memory: errMem, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			after:      never, logAfter: never,
+ 		}.Run()
+ 		if out.Exit != 0 || len(h.trace) != 0 {
+ 			t.Fatalf("expected non-fileMemory RecallGeneration err to veto hub calls: out=%+v trace=%v", out, h.trace)
+@@ -1176,8 +1176,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+ 			Hub:   hLock, Memory: lockMem, Getenv: geLock,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			after:      never, logAfter: never,
+ 		}.Run()
+ 		if outLock.Exit != 0 || len(hLock.trace) != 0 {
+ 			t.Fatalf("expected non-fileMemory failSessionsLock to allow without hub calls: out=%+v trace=%v", outLock, hLock.trace)
+@@ -1199,8 +1199,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 			ClientName: "claude", EventName: "Prompt",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
+ 			Hub:   h2, Memory: okMem, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			after:      never, logAfter: never,
+ 		}.Run()
+ 		if len(h2.regReqs) != 1 || h2.regReqs[0].Generation != 2 || okMem.remembered != 2 {
+ 			t.Fatalf("non-fileMemory regReqs=%+v remembered=%d", h2.regReqs, okMem.remembered)
+@@ -1240,7 +1240,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			Now: m.mono, Deadline: time.Second, after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+@@ -1265,7 +1265,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "Prompt",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
+-			Hub:   h2, Memory: m2, Getenv: getenv2, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h2, Memory: m2, Getenv: getenv2, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h2.trace) != 0 {
+@@ -1291,7 +1291,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h3, Memory: m3, Getenv: getenv3, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h3, Memory: m3, Getenv: getenv3, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h3.regReqs) != 1 || h3.regReqs[0].Generation != 0 || h3.regReqs[0].EndedThrough != 2 {
+@@ -1311,7 +1311,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   hEndedReply, Memory: mfEndedReply, Getenv: geEndedReply, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   hEndedReply, Memory: mfEndedReply, Getenv: geEndedReply, succession: func(context.Context) bool { return true },
+ 			Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			after: never, logAfter: never,
+ 		}.Run()
+@@ -1333,7 +1333,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "Prompt",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
+-			Hub:   h4, Memory: m4, Getenv: getenv4, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h4, Memory: m4, Getenv: getenv4, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h4.trace) != 0 {
+@@ -1357,7 +1357,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h.trace) != 1 {
+@@ -1379,7 +1379,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h1b, Memory: m1b, Getenv: ge1b, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h1b, Memory: m1b, Getenv: ge1b, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h1b.trace) != 1 {
+@@ -1404,7 +1404,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		out1c := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"tool_name":"Bash","tool_input":{"command":"echo hi"}}`, root)),
+-			Hub:   h1c, Memory: m1c, Getenv: ge1c, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h1c, Memory: m1c, Getenv: ge1c, succession: func(context.Context) bool { return false },
+ 			Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 				return map[string]string{}, nil
+@@ -1432,7 +1432,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		out2 := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h2, Memory: m2, Getenv: getenv2, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h2, Memory: m2, Getenv: getenv2, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out2)
+@@ -1456,7 +1456,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h3, Memory: m3, Getenv: getenv3, SuccessionEnabled: func(context.Context) bool { return false },
++			Hub:   h3, Memory: m3, Getenv: getenv3, succession: func(context.Context) bool { return false },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h3.trace) != 0 {
+@@ -1514,7 +1514,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				Runner{
+ 					ClientName: "claude", EventName: "PreToolUse",
+ 					Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, mainDir, filepath.Join(mainDir, "a.go"), filepath.Join(sibDir, "b.go"))),
+-					Hub:   ht, Memory: mf, Getenv: ge, SuccessionEnabled: func(context.Context) bool { return false },
++					Hub:   ht, Memory: mf, Getenv: ge, succession: func(context.Context) bool { return false },
+ 					after: never, logAfter: never,
+ 					Find: func(dir string) (gitinfo.Repo, error) {
+ 						if dir == sibDir || strings.HasPrefix(dir, sibDir) {
+@@ -1601,7 +1601,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h1, Memory: mf1, Getenv: ge1, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h1, Memory: mf1, Getenv: ge1, succession: func(context.Context) bool { return true },
+ 			Now: mf1.mono, Deadline: time.Second, after: never, logAfter: never,
+ 		}.Run()
+ 		generationFileOpen = origOpen
+@@ -1649,7 +1649,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				Runner{
+ 					ClientName: "claude", EventName: "Prompt",
+ 					Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
+-					Hub:   h, Memory: mf, Getenv: ge, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   h, Memory: mf, Getenv: ge, succession: func(context.Context) bool { return true },
+ 					after: never, logAfter: never,
+ 				}.Run()
+ 				if len(h.trace) != 1 {
+@@ -1677,7 +1677,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:   h3, Memory: mf3, Getenv: ge3, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h3, Memory: mf3, Getenv: ge3, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(h3.trace) != 1 {
+@@ -1724,7 +1724,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		outShim := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, mainDir, filepath.Join(mainDir, "a.go"), filepath.Join(sibDir, "b.go"))),
+-			Hub:   hShim, Memory: mfShim, Getenv: geShim, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   hShim, Memory: mfShim, Getenv: geShim, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 			Find: func(dir string) (gitinfo.Repo, error) {
+ 				if dir == sibDir || strings.HasPrefix(dir, sibDir) {
+@@ -1798,7 +1798,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				Runner{
+ 					ClientName: "claude", EventName: "PreToolUse",
+ 					Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, mainDir, filepath.Join(mainDir, "a.go"), filepath.Join(sibDir, "b.go"))),
+-					Hub:   h, Memory: mf, Getenv: ge, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   h, Memory: mf, Getenv: ge, succession: func(context.Context) bool { return true },
+ 					after: never, logAfter: never,
+ 					Find: func(dir string) (gitinfo.Repo, error) {
+ 						if dir == sibDir || strings.HasPrefix(dir, sibDir) {
+@@ -1896,7 +1896,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				out := Runner{
+ 					ClientName: "claude", EventName: "PreToolUse",
+ 					Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, mainDir, filepath.Join(mainDir, "a.go"), filepath.Join(sibDir, "b.go"))),
+-					Hub:   h, Memory: mf, Getenv: ge, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   h, Memory: mf, Getenv: ge, succession: func(context.Context) bool { return true },
+ 					Now: mf.mono, Deadline: time.Second, after: never, logAfter: never,
+ 					Find: func(dir string) (gitinfo.Repo, error) {
+ 						if step == "lock" && (dir == sibDir || strings.HasPrefix(dir, sibDir)) {
+@@ -1953,7 +1953,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				mfP.Forget("claude", "s1", 1)
+ 				return m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true), nil
+ 			}},
+-			Memory: mfP, Getenv: geP, SuccessionEnabled: func(context.Context) bool { return true },
++			Memory: mfP, Getenv: geP, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if obs, _ := ReadRecentObservations(geP("IRIS_TOKEN_FILE"), 10); len(obs) == 0 {
+@@ -1970,7 +1970,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 		Runner{
+ 			ClientName: "claude", EventName: "SessionEnd",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-			Hub:   hE, Memory: mfE, Getenv: geE, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   hE, Memory: mfE, Getenv: geE, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		if len(hE.trace) != 1 {
+@@ -1997,7 +1997,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 			outO := Runner{
+ 				ClientName: "claude", EventName: "PreToolUse",
+ 				Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":%q,"content":"x"}}`, root, filepath.Join(root, "a.go"))),
+-				Hub:   hO, Memory: mfO, Getenv: geO, SuccessionEnabled: func(context.Context) bool { return true },
++				Hub:   hO, Memory: mfO, Getenv: geO, succession: func(context.Context) bool { return true },
+ 				after: never, logAfter: never,
+ 			}.Run()
+ 			if endedVeto && !strings.Contains(string(outO.Stdout), string(ActionDeny)) {
+@@ -2023,8 +2023,8 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				return m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true), nil
+ 			}},
+ 			Memory: mfC, Getenv: geC, Ancestor: cursorAncestor,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			after:      never, logAfter: never,
+ 		}.Run()
+ 		if obs, _ := ReadRecentObservations(geC("IRIS_TOKEN_FILE"), 10); len(obs) == 0 {
+ 			t.Fatal("expected CursorStop finalAdmit veto observation")
+@@ -2065,7 +2065,7 @@ func TestSuccessionAdmissionEdgeCasesAndMemoryBehaviors(t *testing.T) {
+ 				outS := Runner{
+ 					ClientName: "claude", EventName: "PreToolUse",
+ 					Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"tool_name":"Bash","tool_input":{"command":"echo hi"}}`, root)),
+-					Hub:   hub, Memory: mfS, Getenv: geS, SuccessionEnabled: func(context.Context) bool { return true },
++					Hub:   hub, Memory: mfS, Getenv: geS, succession: func(context.Context) bool { return true },
+ 					Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+ 					Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 						return map[string]string{}, nil
+@@ -2363,8 +2363,8 @@ func TestOFFRememberPrepareFailureIsSilentLikeV0115(t *testing.T) {
+ 		ClientName: "claude", EventName: "PreToolUse",
+ 		Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+ 		Hub:   h, Memory: m, Getenv: getenv,
+-		SuccessionEnabled: func(context.Context) bool { return false },
+-		after:             never, logAfter: never,
++		succession: func(context.Context) bool { return false },
++		after:      never, logAfter: never,
+ 	}.Run()
+ 	assertAllow(t, ClientClaude, out)
+ 	if !prepFailed.Load() {
+@@ -2445,14 +2445,14 @@ func TestSessionEndObservesAProofWriteFailureWhenTheHubEndFails(t *testing.T) {
+ 	}
+ 	out := Runner{
+ 		ClientName: "claude", EventName: "SessionEnd",
+-		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-		Hub:               h,
+-		Memory:            m,
+-		Getenv:            getenv,
+-		SuccessionEnabled: func(context.Context) bool { return true },
+-		Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-		after:             never,
+-		logAfter:          never,
++		Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
++		Hub:        h,
++		Memory:     m,
++		Getenv:     getenv,
++		succession: func(context.Context) bool { return true },
++		Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++		after:      never,
++		logAfter:   never,
+ 	}.Run()
+ 	assertAllow(t, ClientClaude, out)
+ 
+diff --git a/internal/hook/admission_unix_test.go b/internal/hook/admission_unix_test.go
+index 4e5329df2092e36a1ff7b2d3a413bba0e2fcd36d..b801c66b44a1c281a6c97325b7af97167af3aa4e 100644
+--- a/internal/hook/admission_unix_test.go
++++ b/internal/hook/admission_unix_test.go
+@@ -72,7 +72,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 			Find: func(dir string) (gitinfo.Repo, error) {
+ 				// Lock sessions dir read-only after RegisterSession, inside fileGroups before finalAdmitAndPublish writes.
+@@ -126,7 +126,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionEnd",
+ 			Stdin: strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-			Hub:   h, Memory: m, Getenv: getenv, SuccessionEnabled: func(context.Context) bool { return true },
++			Hub:   h, Memory: m, Getenv: getenv, succession: func(context.Context) bool { return true },
+ 			after: never, logAfter: never,
+ 		}.Run()
+ 		_ = os.Chmod(m.dir, 0o700)
+@@ -174,7 +174,7 @@ func TestUnixOptionalEvidenceWriteFailuresAndReducedRepairCarry(t *testing.T) {
+ 		f.r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 			return map[string]string{}, nil
+ 		}
+-		f.r.SuccessionEnabled = func(context.Context) bool { return true }
++		f.r.succession = func(context.Context) bool { return true }
+ 		f.r.ShellDeadline = time.Second
+ 		f.r.reconcile(context.Background(), f.ev, &runState{})
+ 
+@@ -240,7 +240,7 @@ func TestUnixShellEndedChecksAndScopedVetos(t *testing.T) {
+ 				f.r.Status = func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 					return map[string]string{}, nil
+ 				}
+-				f.r.SuccessionEnabled = func(context.Context) bool { return true }
++				f.r.succession = func(context.Context) bool { return true }
+ 				f.r.ShellDeadline = time.Second
+ 				out := f.r.reconcile(context.Background(), f.ev, &runState{})
+ 				if mode == "combined_unusable_no_fallback" {
+diff --git a/internal/hook/admission_windows_test.go b/internal/hook/admission_windows_test.go
+index 64a39601b7ee34060a4a5232343c5d03ef182807..d870fc9792262e8207e66333f4385403825aa8f4 100644
+--- a/internal/hook/admission_windows_test.go
++++ b/internal/hook/admission_windows_test.go
+@@ -55,13 +55,13 @@ func TestWindowsOptionalEvidenceWriteFailuresON(t *testing.T) {
+ 		}
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+-			Stdin:             strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
+-			Hub:               h,
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			after:             never,
+-			logAfter:          never,
++			Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"move_file","tool_input":{"rename_from":%q,"rename_to":%q}}`, root, filepath.Join(root, "src", "a.go"), filepath.Join(sibling, "b.go"))),
++			Hub:        h,
++			Memory:     m,
++			Getenv:     getenv,
++			succession: func(context.Context) bool { return true },
++			after:      never,
++			logAfter:   never,
+ 			Find: func(dir string) (gitinfo.Repo, error) {
+ 				// Reject new temp-file creation in sessions dir after RegisterSession, inside fileGroups before finalAdmitAndPublish.
+ 				if dir == sibling || strings.HasPrefix(dir, sibling) {
+@@ -125,14 +125,14 @@ func TestWindowsOptionalEvidenceWriteFailuresON(t *testing.T) {
+ 		}
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "SessionEnd",
+-			Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
+-			Hub:               h,
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			after:             never,
+-			logAfter:          never,
++			Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"SessionEnd"}`),
++			Hub:        h,
++			Memory:     m,
++			Getenv:     getenv,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			after:      never,
++			logAfter:   never,
+ 		}.Run()
+ 		_ = held.Close()
+ 		assertAllow(t, ClientClaude, out)
+diff --git a/internal/hook/compat_m2c_test.go b/internal/hook/compat_m2c_test.go
+index 58cebc358869ce5c598a70be6f5c85dff8accbd3..7ca0a3dcfbeb9a67d300b735359ce44fee77bb06 100644
+--- a/internal/hook/compat_m2c_test.go
++++ b/internal/hook/compat_m2c_test.go
+@@ -156,14 +156,14 @@ func TestCompatM2c_OFF_V0115_SessionEndErrorKeepsProof(t *testing.T) {
+ 
+ 	outStart := Runner{
+ 		ClientName: "claude", EventName: "SessionStart",
+-		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+-		Hub:               seedClient,
+-		Memory:            m,
+-		Getenv:            getenv,
+-		Host:              func() string { return "compat-host" },
+-		SuccessionEnabled: func(context.Context) bool { return false },
+-		after:             never,
+-		logAfter:          never,
++		Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
++		Hub:        seedClient,
++		Memory:     m,
++		Getenv:     getenv,
++		Host:       func() string { return "compat-host" },
++		succession: func(context.Context) bool { return false },
++		after:      never,
++		logAfter:   never,
+ 	}.Run()
+ 	if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
+ 		t.Fatalf("SessionStart exit=%d out=%s", outStart.Exit, outStart.Stdout)
+@@ -180,14 +180,14 @@ func TestCompatM2c_OFF_V0115_SessionEndErrorKeepsProof(t *testing.T) {
+ 	}))
+ 	outEnd := Runner{
+ 		ClientName: "claude", EventName: "SessionEnd",
+-		Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionEnd"}`),
+-		Hub:               failEndClient,
+-		Memory:            m,
+-		Getenv:            getenv,
+-		Host:              func() string { return "compat-host" },
+-		SuccessionEnabled: func(context.Context) bool { return false },
+-		after:             never,
+-		logAfter:          never,
++		Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionEnd"}`),
++		Hub:        failEndClient,
++		Memory:     m,
++		Getenv:     getenv,
++		Host:       func() string { return "compat-host" },
++		succession: func(context.Context) bool { return false },
++		after:      never,
++		logAfter:   never,
+ 	}.Run()
+ 	assertAllow(t, ClientClaude, outEnd)
+ 	if got := m.Recall("claude", "s1"); got != 2 {
+@@ -216,13 +216,13 @@ func TestCompatM2c_ON_AdmitsV0115AndStage1aWithoutExactProof(t *testing.T) {
+ 
+ 			outStart := Runner{
+ 				ClientName: "claude", EventName: "SessionStart",
+-				Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+-				Hub:               client,
+-				Memory:            m,
+-				Getenv:            getenv,
+-				SuccessionEnabled: on,
+-				after:             never,
+-				logAfter:          never,
++				Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
++				Hub:        client,
++				Memory:     m,
++				Getenv:     getenv,
++				succession: on,
++				after:      never,
++				logAfter:   never,
+ 			}.Run()
+ 			if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
+ 				t.Fatalf("%s ON SessionStart exit=%d out=%s", refName, outStart.Exit, outStart.Stdout)
+@@ -230,23 +230,23 @@ func TestCompatM2c_ON_AdmitsV0115AndStage1aWithoutExactProof(t *testing.T) {
+ 
+ 			outEdit := Runner{
+ 				ClientName: "claude", EventName: "PreToolUse",
+-				Stdin:             strings.NewReader(editPayload(ClientClaude, repoDir)),
+-				Hub:               client,
+-				Memory:            m,
+-				Getenv:            getenv,
+-				SuccessionEnabled: on,
+-				after:             never,
+-				logAfter:          never,
++				Stdin:      strings.NewReader(editPayload(ClientClaude, repoDir)),
++				Hub:        client,
++				Memory:     m,
++				Getenv:     getenv,
++				succession: on,
++				after:      never,
++				logAfter:   never,
+ 			}.Run()
+ 			assertAllow(t, ClientClaude, outEdit)
+ 
+ 			outShell := Runner{
+ 				ClientName: "claude", EventName: "PreToolUse",
+-				Stdin:             strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+-				Hub:               client,
+-				Memory:            m,
+-				Getenv:            getenv,
+-				SuccessionEnabled: on,
++				Stdin:      strings.NewReader(`{"session_id":"s1","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
++				Hub:        client,
++				Memory:     m,
++				Getenv:     getenv,
++				succession: on,
+ 				Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 					return map[string]string{}, nil
+ 				},
+@@ -283,11 +283,11 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
+ 
+ 		out := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+-			Stdin:             strings.NewReader(`{"session_id":"s-comb","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+-			Hub:               client,
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: off,
++			Stdin:      strings.NewReader(`{"session_id":"s-comb","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
++			Hub:        client,
++			Memory:     m,
++			Getenv:     getenv,
++			succession: off,
+ 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 				return map[string]string{}, nil
+ 			},
+@@ -316,13 +316,13 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
+ 
+ 		outStart := Runner{
+ 			ClientName: "claude", EventName: "SessionStart",
+-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
+-			Hub:               client,
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: off,
+-			after:             never,
+-			logAfter:          never,
++			Stdin:      strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"SessionStart"}`),
++			Hub:        client,
++			Memory:     m,
++			Getenv:     getenv,
++			succession: off,
++			after:      never,
++			logAfter:   never,
+ 		}.Run()
+ 		if outStart.Exit != 0 || !strings.Contains(string(outStart.Stdout), "Iris handle:") {
+ 			t.Fatalf("OFF M1 SessionStart exit=%d out=%s", outStart.Exit, outStart.Stdout)
+@@ -330,11 +330,11 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
+ 
+ 		outShell := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
+-			Hub:               compatSplitWrapper{c: client},
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: off,
++			Stdin:      strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`),
++			Hub:        compatSplitWrapper{c: client},
++			Memory:     m,
++			Getenv:     getenv,
++			succession: off,
+ 			Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
+ 				return map[string]string{}, nil
+ 			},
+@@ -346,13 +346,13 @@ func TestCompatM2c_OFF_M1_RejectsThreeKeyCombinedAndAllowsSplit(t *testing.T) {
+ 
+ 		outEdit := Runner{
+ 			ClientName: "claude", EventName: "PreToolUse",
+-			Stdin:             strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":` + quote(filepath.Join(repoDir, "a.go")) + `,"content":"x"}}`),
+-			Hub:               client,
+-			Memory:            m,
+-			Getenv:            getenv,
+-			SuccessionEnabled: off,
+-			after:             never,
+-			logAfter:          never,
++			Stdin:      strings.NewReader(`{"session_id":"s-split","cwd":` + quote(repoDir) + `,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":` + quote(filepath.Join(repoDir, "a.go")) + `,"content":"x"}}`),
++			Hub:        client,
++			Memory:     m,
++			Getenv:     getenv,
++			succession: off,
++			after:      never,
++			logAfter:   never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, outEdit)
+ 
+diff --git a/internal/hook/compat_m2f_matrix_test.go b/internal/hook/compat_m2f_matrix_test.go
+index 8f697cbe20004aa450a7c87bd00b57730398329b..0c7ad20f941adf125106c30b2b235db2e7e5aa8c 100644
+--- a/internal/hook/compat_m2f_matrix_test.go
++++ b/internal/hook/compat_m2f_matrix_test.go
+@@ -169,8 +169,8 @@ func compatM2fHook(t *testing.T, mode compatM2fMode, old, repo, cfgDir, host str
+ 		return Runner{
+ 			ClientName: shimClient, EventName: event, Stdin: strings.NewReader(input), Hub: h,
+ 			Memory: sessions.memory, Getenv: getenv, Host: func() string { return host },
+-			Ancestor:          findAncestor,
+-			SuccessionEnabled: cfg.SuccessionEnabledContext,
++			Ancestor:   findAncestor,
++			succession: cfg.SuccessionEnabledContext,
+ 			shellTimeout: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+ 				return context.WithCancel(ctx)
+ 			},
+diff --git a/internal/hook/m2f_registration_evidence_test.go b/internal/hook/m2f_registration_evidence_test.go
+index 1dae0bb127b061ef48129dbfcaabb7640a364703..44f5eac5d5407c78efaf93057961f292e21db394 100644
+--- a/internal/hook/m2f_registration_evidence_test.go
++++ b/internal/hook/m2f_registration_evidence_test.go
+@@ -46,7 +46,7 @@ func TestM2fRegistrationRechecksExactEvidenceBeforeDispatch(t *testing.T) {
+ 			}
+ 			out := Runner{
+ 				ClientName: "claude", EventName: tc.event, Stdin: strings.NewReader(payload),
+-				Getenv: getenv, Hub: h, Memory: m, SuccessionEnabled: func(context.Context) bool { return true },
++				Getenv: getenv, Hub: h, Memory: m, succession: func(context.Context) bool { return true },
+ 				after: never, logAfter: never,
+ 				Find: func(string) (gitinfo.Repo, error) {
+ 					if tc.name != "retry after refusal" {
+diff --git a/internal/hook/m2f_shell_evidence_unix_test.go b/internal/hook/m2f_shell_evidence_unix_test.go
+index 3abec66d112d1c6564e058abe4e70e2e48088667..b63f058578bed43d9a511f5f6c4a4fafe4a0a263 100644
+--- a/internal/hook/m2f_shell_evidence_unix_test.go
++++ b/internal/hook/m2f_shell_evidence_unix_test.go
+@@ -33,7 +33,7 @@ func TestM2fShellStatusRechecksExactEvidence(t *testing.T) {
+ 					frozen := time.Now()
+ 					f.m.mono = func() time.Time { return frozen }
+ 					f.r.Memory = f.m
+-					f.r.SuccessionEnabled = func(context.Context) bool { return true }
++					f.r.succession = func(context.Context) bool { return true }
+ 					f.m.Remember("claude", "s", 1)
+ 					recordPath := executionPath(f.m.name("claude", "s"))
+ 					resp := m2cClassifiedSession(m2cExecID(1), 1, "", "hook", "initial", true)
+diff --git a/internal/hook/runner.go b/internal/hook/runner.go
+index 5a0cb4745cd69d3b9d9d125a94a7bda117907b3f..29558ad28f42689fa3913a1cd5903c8ecab49643 100644
+--- a/internal/hook/runner.go
++++ b/internal/hook/runner.go
+@@ -75,10 +75,10 @@ type Runner struct {
+ 	IrisPath        func() string
+ 	PinnedConfigDir func() (string, error)
+ 	Deadline        time.Duration
+-	// SuccessionEnabled overrides the session_succession setting of the run's profile. Nil reads
+-	// it from the profile's one client.json read.
+-	SuccessionEnabled func(context.Context) bool
+-	profile           *hookProfile
++	// succession stands in for the session_succession setting of the run's profile in tests. Nil
++	// reads it from the profile's one client.json read.
++	succession func(context.Context) bool
++	profile    *hookProfile
+ 	// Memory keeps each session's generation between hook processes. Nil means a file
+ 	// beside the token.
+ 	Memory Memory
+diff --git a/internal/hook/succession_498_test.go b/internal/hook/succession_498_test.go
+index d5f1b33c2d9073cfeed72d1467d468a94b80a8b7..8d72f821ae2d17bb27c08e40aaeeccdffb05a3c1 100644
+--- a/internal/hook/succession_498_test.go
++++ b/internal/hook/succession_498_test.go
+@@ -99,9 +99,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+ 			Hub:   h, Memory: mf, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+ 
+@@ -160,9 +160,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+ 			Hub:   h, Memory: mf, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+ 		if !slices.Contains(h.trace, fmt.Sprintf("touch_files:id=%s:gen=2", m2cExecID(51))) {
+@@ -304,9 +304,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+ 			Hub:   h, Memory: mf, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+ 		}.Run()
+ 		assertAllow(t, ClientClaude, out)
+ 		if !slices.Contains(h.trace, fmt.Sprintf("touch_files:id=%s:gen=2", m2cExecID(54))) {
+@@ -342,9 +342,9 @@ func TestFinalInspectAndPublishON_PreparesTempsOutsideLockHold(t *testing.T) {
+ 			ClientName: "claude", EventName: "PreToolUse",
+ 			Stdin: strings.NewReader(editPayload(ClientClaude, root)),
+ 			Hub:   h, Memory: mf, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+ 		}.Run()
+ 		if out.Exit != 0 || !json.Valid(out.Stdout) || !strings.Contains(string(out.Stdout), `"permissionDecision":"deny"`) {
+ 			t.Fatalf("expected D9 deny on ended veto, got %+v", out)
+@@ -402,9 +402,9 @@ func TestSessionEndON_ReportsPostMarkerCleanupLeftovers(t *testing.T) {
+ 			ClientName: "claude", EventName: "SessionEnd",
+ 			Stdin: strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"SessionEnd"}`, secretSession, root)),
+ 			Hub:   h, Memory: mf, Getenv: getenv,
+-			SuccessionEnabled: func(context.Context) bool { return true },
+-			Find:              func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
+-			Now:               mono, Deadline: DefaultDeadline, after: never, logAfter: never,
++			succession: func(context.Context) bool { return true },
++			Find:       func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
++			Now:        mono, Deadline: DefaultDeadline, after: never, logAfter: never,
+ 		}.Run()
+ 		if out.Exit != 0 || !json.Valid(out.Stdout) {
+ 			t.Fatalf("bad SessionEnd output: %+v", out)
+diff --git a/internal/hubclient/config.go b/internal/hubclient/config.go
+index edc5289edb406504b9fac7e44dc47ab488e47add..462ff65d04390274853baa82de829cc5611892ec 100644
+--- a/internal/hubclient/config.go
++++ b/internal/hubclient/config.go
+@@ -90,28 +90,29 @@ func (e EnvConfig) readFile(path string) ([]byte, error) {
+ }
+ 
+ // readClientConfig reads client.json once. regular reports whether the default reader found a
+-// bounded regular file that is not a link, as session_succession requires. Keep legacy
+-// hub and token resolution through links. Custom readers supply their own bytes.
++// bounded regular file that is not a link, as session_succession requires. Custom readers
++// supply their own bytes.
++//
++// Only session_succession depends on the strict read. When it fails for any reason other than
++// a missing or oversized file (a link, a Windows reparse point that is not a link, or a file
++// replaced between the check and the open), a plain bounded read still resolves hub_url and
++// token_file, and session_succession fails off, as deploy.md describes.
+ func (e EnvConfig) readClientConfig(path string) ([]byte, bool, error) {
+ 	if e.ReadFile != nil {
+ 		raw, err := e.ReadFile(path)
+ 		return raw, true, err
+ 	}
+-	info, id, err := configStat(path)
++	raw, err := readBoundedRegularConfig(path)
++	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, errConfigTooLarge) {
++		return raw, err == nil, err
++	}
++	f, err := os.Open(path)
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+-	if !info.Mode().IsRegular() {
+-		f, err := os.Open(path)
+-		if err != nil {
+-			return nil, false, err
+-		}
+-		defer func() { _ = f.Close() }()
+-		raw, err := readConfigBytes(f)
+-		return raw, false, err
+-	}
+-	raw, _, err := readRegularConfig(path, info, id)
+-	return raw, true, err
++	defer func() { _ = f.Close() }()
++	raw, err = readConfigBytes(f)
++	return raw, false, err
+ }
+ 
+ func (e EnvConfig) defaultTokenPath() (string, error) {
+diff --git a/internal/hubclient/config_test.go b/internal/hubclient/config_test.go
+index 0c02058e2d0be4980b4b1347fed33284d69aa2ae..e4b3945aafeeb0473395aba10ce138bcae78fc31 100644
+--- a/internal/hubclient/config_test.go
++++ b/internal/hubclient/config_test.go
+@@ -486,6 +486,42 @@ func TestSessionSuccessionBoundedReloadRejectsStallsAndSpecialFiles(t *testing.T
+ 	}
+ }
+ 
++// A strict read that fails, here because the file ID no longer matches the one the check saw,
++// turns only session_succession off. The hub URL and token file still come from client.json.
++func TestLoadKeepsHubAndTokenWhenStrictReadFails(t *testing.T) {
++	dir := t.TempDir()
++	cfgPath := filepath.Join(dir, "client.json")
++	raw := `{"hub_url":"https://file.example","token_file":"file.token","session_succession":true}`
++	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	e := EnvConfig{DefaultTokenFile: filepath.Join(dir, "hub.token"), Getenv: func(string) string { return "" }}
++	if strict := e.Load(); !strict.SnapshotSuccession() {
++		t.Fatal("regular client.json did not enable succession")
++	}
++	origOpen := configOpen
++	t.Cleanup(func() { configOpen = origOpen })
++	var strictErr error
++	configOpen = func(p string, _ configFileID) (*os.File, configFileID, error) {
++		f, id, err := origOpen(p, configFileID{})
++		strictErr = err
++		return f, id, err
++	}
++	r := e.Load()
++	if strictErr == nil || !strings.Contains(strictErr.Error(), "replaced concurrently") {
++		t.Fatalf("strict open did not see an ID mismatch: %v", strictErr)
++	}
++	if err := r.ConfigErr(); err != nil {
++		t.Fatalf("strict read failure failed Load: %v", err)
++	}
++	if r.HubURL() != "https://file.example" || r.TokenFile != filepath.Join(dir, "file.token") {
++		t.Fatalf("hub or token lost: %q, %q", r.HubURL(), r.TokenFile)
++	}
++	if r.SnapshotSuccession() {
++		t.Fatal("strict read failure left succession on")
++	}
++}
++
+ func atomicSwapFile(t *testing.T, target, body string) {
+ 	t.Helper()
+ 	tmp := target + ".owner.tmp"

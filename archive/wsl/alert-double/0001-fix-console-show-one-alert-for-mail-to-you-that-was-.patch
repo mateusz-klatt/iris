@@ -1,0 +1,64 @@
+From b4e58722053b7feac9206c2c8c37d13764f5f0b5 Mon Sep 17 00:00:00 2001
+From: Mateusz Klatt <mateusz@klatt.ie>
+Date: Sat, 12 Dec 2026 15:02:59 +0100
+Subject: [PATCH 1/2] fix(console): show one alert for mail to you that was
+ announced as shared mail
+
+A refresh asked for before the mail_to_you frame can already hold mail
+sent to both the person and the shared address, and it announces it as
+shared mail. The alert that names the person then came on top of it, so
+one message had two alerts. Pairing each overview with its own order made
+this more likely when two refreshes land together.
+
+The shared alert now goes when it stands for that one message. It stays
+when it counts other mail too, or belongs to another conversation.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ web/src/App.tsx         |  3 +++
+ web/src/People.test.tsx | 17 +++++++++++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index 74f6cb3..6a88d94 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -750,6 +750,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
+         threadId: newestToYou.thread_id,
+         repositoryId: newestToYou.repository_id,
+       });
++      // An overview asked for before the frame can already hold mail to both, and announce it as
++      // shared mail. An alert that counts other mail too stays.
++      setArrival((current) => current?.count === 1 && current.threadId === newestToYou.thread_id ? null : current);
+       // Every-message mode plays this mail from recent_mail. The shared address's tone below has
+       // the same sender for mail to both, so the sender gap keeps it to one.
+       if (inboxSoundRef.current === "mine") {
+diff --git a/web/src/People.test.tsx b/web/src/People.test.tsx
+index 9a1bb47..b80d5a6 100644
+--- a/web/src/People.test.tsx
++++ b/web/src/People.test.tsx
+@@ -874,4 +874,21 @@ describe("the alert for mail to you", () => {
+     answers[0]!({ ...hub.overview, agents: [], newest_to_you: { ...newest, sender_display_name: "Older" }, unread_to_you: 1 });
+     expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
+   });
++
++  it.each([
++    { name: "replaces the shared alert for the same mail", unread: 1, thread: "ms_root", kept: false },
++    { name: "keeps a shared alert that counts other mail too", unread: 2, thread: "ms_root", kept: true },
++    { name: "keeps a shared alert for another conversation", unread: 1, thread: "ms_else", kept: true },
++  ])("$name", async ({ unread, thread, kept }) => {
++    listen();
++    open();
++    // The refresh before the frame already shows the mail, as mail to the shared address.
++    await arrive({ unread_to_you: 1, newest_to_you: newest, human_unread: unread, newest_mail: { thread_id: thread, sender: "claude-host" } }, ["changed"]);
++    const banner = await screen.findByRole("status");
++    expect(banner).toHaveTextContent("claude-host");
++    expect(banner).not.toHaveTextContent("To you");
++    act(() => onFrame({ cursor: 3, kind: "mail_to_you" }));
++    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("To you: Anna wrote"));
++    expect(screen.getByRole("status").textContent!.includes("claude-host")).toBe(kept);
++  });
+ });
+-- 
+2.53.0
+
