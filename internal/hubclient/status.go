@@ -353,13 +353,55 @@ type quoteSpan struct {
 	closeAt int
 }
 
-type quoteScanner [3]quoteSpan
-
-func newQuoteScanner() quoteScanner {
-	return quoteScanner{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}}
+type quoteScanner struct {
+	url  [3]quoteSpan
+	skip [2]quoteSpan
 }
 
-func (s *quoteSpan) scan(message string, start, limit int, want byte) {
+func newQuoteScanner() quoteScanner {
+	return quoteScanner{
+		url:  [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
+		skip: [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
+	}
+}
+
+func (q *quoteScanner) scanURL(idx int, message string, start, limit int, want byte) {
+	s := &q.url[idx]
+	if start <= s.closeAt || start < s.checked {
+		return
+	}
+	for i := max(start, s.checked); i < limit; i++ {
+		c := message[i]
+		if c == '\r' || c == '\n' || want == '>' && c == '<' {
+			s.checked = i + 1
+			return
+		}
+		if c == want && (want != '\'' || closingSingleQuote(message, i)) {
+			s.checked = i + 1
+			s.closeAt = i
+			return
+		}
+		if want != '"' && c == '"' {
+			q.skipLiteral(1, message, i+1, limit, '"')
+			if q.skip[1].closeAt <= i {
+				s.checked = q.skip[1].checked
+				return
+			}
+			i = q.skip[1].closeAt
+			continue
+		}
+		if want == '>' && c == '\'' && openingSingleQuote(message, i) {
+			q.skipLiteral(0, message, i+1, limit, '\'')
+			if q.skip[0].closeAt > i {
+				i = q.skip[0].closeAt
+			}
+		}
+	}
+	s.checked = max(s.checked, limit)
+}
+
+func (q *quoteScanner) skipLiteral(idx int, message string, start, limit int, want byte) {
+	s := &q.skip[idx]
 	if start <= s.closeAt || start < s.checked {
 		return
 	}
@@ -382,7 +424,7 @@ func (q *quoteScanner) active(start, fallbackEnd int) (byte, int) {
 	var best byte
 	bestEnd := fallbackEnd
 	for idx, want := range quoteCloseBytes {
-		if end := q[idx].closeAt; start <= end && end <= bestEnd {
+		if end := q.url[idx].closeAt; start <= end && end <= bestEnd {
 			best = want
 			bestEnd = end
 		}
@@ -410,15 +452,20 @@ func quotedURLClose(message string, floor, slash, start int, quotes *quoteScanne
 	if i > floor {
 		switch message[i-1] {
 		case '\'':
-			quotes[0].scan(message, start, limit, '\'')
+			quotes.scanURL(0, message, start, limit, '\'')
 		case '"':
-			quotes[1].scan(message, start, limit, '"')
+			quotes.scanURL(1, message, start, limit, '"')
 		case '<':
-			quotes[2].scan(message, start, limit, '>')
+			quotes.scanURL(2, message, start, limit, '>')
 		}
 	}
 	want, _ := quotes.active(start, len(message))
 	return want
+}
+
+func openingSingleQuote(text string, i int) bool {
+	r, _ := utf8.DecodeLastRuneInString(text[:i])
+	return isURLSeparator(r) || strings.ContainsRune("=([,:;|", r)
 }
 
 func precedesSeparateURL(text string, i int) bool {
