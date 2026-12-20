@@ -144,7 +144,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 	report, err := guard.Classify(ctx, linked, client)
 	if err != nil || report.Message != "" || len(report.Advisories) != 1 ||
 		report.Advisories[0].Path != target || report.Advisories[0].Holder != holder.Agent.Name ||
-		report.Advisories[0].Branch != "main" || !strings.Contains(guard.AdvisoryText(report.Advisories), "This commit is allowed") {
+		report.Advisories[0].Branch != "main" || !strings.Contains(guard.AdvisoryText(report.Advisories, report.AdvisoryCount, report.AdvisoriesTruncated), "This commit is allowed") {
 		t.Fatalf("guard did not allow the staged overlap with an advisory: %+v %v", report, err)
 	}
 

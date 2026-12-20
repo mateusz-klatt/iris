@@ -174,14 +174,16 @@ func Remove(ctx context.Context, dir string) error {
 // the CLI prints them and exits successfully. Folding an advisory into Message
 // would make an older guard refuse a commit this policy allows (ADR 037).
 type Report struct {
-	Message            string
-	Advisories         []hubclient.Advisory
-	Conflicts          []hubclient.Claim
-	ConflictCount      *int
-	ConflictsTruncated bool
-	UncheckedPaths     []string
-	UncheckedCount     *int
-	UncheckedTruncated bool
+	Message             string
+	Advisories          []hubclient.Advisory
+	AdvisoryCount       *int
+	AdvisoriesTruncated bool
+	Conflicts           []hubclient.Claim
+	ConflictCount       *int
+	ConflictsTruncated  bool
+	UncheckedPaths      []string
+	UncheckedCount      *int
+	UncheckedTruncated  bool
 }
 
 // Check inspects both ends of staged renames, including deletions and unusual names.
@@ -238,7 +240,8 @@ func Classify(ctx context.Context, dir string, hub *hubclient.Client) (Report, e
 		return Report{}, err
 	}
 	return Report{
-		Message: result.Message, Advisories: result.Advisories, Conflicts: result.Conflicts,
+		Message: result.Message, Conflicts: result.Conflicts,
+		Advisories: result.Advisories, AdvisoryCount: result.AdvisoryCount, AdvisoriesTruncated: result.AdvisoriesTruncated,
 		ConflictCount: result.ConflictCount, ConflictsTruncated: result.ConflictsTruncated,
 		UncheckedPaths: result.UncheckedPaths, UncheckedCount: result.UncheckedCount, UncheckedTruncated: result.UncheckedTruncated,
 	}, nil
@@ -340,8 +343,9 @@ func UncheckedText(paths []string, total *int) string {
 }
 
 // AdvisoryText prints the hub's bounded advisory list after the guard permits the
-// commit. It escapes display values and shows missing locations as unknown.
-func AdvisoryText(items []hubclient.Advisory) string {
+// commit. It escapes display values and shows missing locations as unknown. total is how many
+// the hub found. A hub from before that count says only that it cut the list.
+func AdvisoryText(items []hubclient.Advisory, total *int, truncated bool) string {
 	if len(items) == 0 {
 		return ""
 	}
@@ -358,6 +362,18 @@ func AdvisoryText(items []hubclient.Advisory) string {
 			branch = "unknown"
 		}
 		fmt.Fprintf(&b, "Iris: %s is also auto-claimed by %s in worktree %s on branch %s.", display.Inline(a.Path), display.Inline(a.Holder), display.Inline(worktree), display.Inline(branch))
+	}
+	omitted := 0
+	if total != nil {
+		omitted = *total - len(items)
+	}
+	switch {
+	case omitted == 1:
+		b.WriteString(" 1 more overlap is not listed.")
+	case omitted > 1:
+		fmt.Fprintf(&b, " %d more overlaps are not listed.", omitted)
+	case truncated:
+		b.WriteString(" There are more overlaps that are not listed.")
 	}
 	b.WriteString(" This commit is allowed. These edits can still conflict at rebase or merge.")
 	return b.String()

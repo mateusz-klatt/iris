@@ -634,6 +634,11 @@ type CheckResponse struct {
 	ConflictsTruncated bool `json:"conflicts_truncated,omitempty"`
 	// Advisories reports exempt automatic overlaps independently of real conflicts.
 	Advisories []Advisory `json:"advisories,omitempty"`
+	// AdvisoryCount is how many advisories the hub found. Nil means there were none, or a hub
+	// from before the field, which sets only AdvisoriesTruncated when it cut the list.
+	AdvisoryCount *int `json:"advisory_count,omitempty"`
+	// AdvisoriesTruncated is true when Advisories is not the whole list.
+	AdvisoriesTruncated bool `json:"advisories_truncated,omitempty"`
 	// CasePolicy is the repository's case policy, folded or sensitive (ADR 003).
 	CasePolicy string `json:"case_policy,omitempty"`
 	// ClaimAutoScope is repository or worktree (ADR 037). Empty when a hub from

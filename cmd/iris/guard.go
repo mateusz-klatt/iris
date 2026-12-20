@@ -46,7 +46,7 @@ func runGuard(args []string) error {
 		if err := guardRefusal(report); err != nil {
 			return err
 		}
-		if text := guard.AdvisoryText(report.Advisories); text != "" {
+		if text := guard.AdvisoryText(report.Advisories, report.AdvisoryCount, report.AdvisoriesTruncated); text != "" {
 			fmt.Fprintln(os.Stderr, text)
 		}
 		return nil

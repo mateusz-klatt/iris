@@ -31,7 +31,7 @@ func TestAnOlderGuardIgnoresAdvisories(t *testing.T) {
 // A hub that caps the conflict list adds conflict_count. A guard from before
 // that field still reads message and the conflicts it was given.
 func TestAnOlderGuardIgnoresABoundedConflictList(t *testing.T) {
-	body := []byte(`{"message":"held","conflicts":[{"path":"a.go"}],"conflict_count":140,"conflicts_truncated":true,"advisories_truncated":true}`)
+	body := []byte(`{"message":"held","conflicts":[{"path":"a.go"}],"conflict_count":140,"conflicts_truncated":true,"advisory_count":130,"advisories_truncated":true}`)
 	var old struct {
 		Message   string  `json:"message"`
 		Conflicts []Claim `json:"conflicts"`
@@ -40,7 +40,8 @@ func TestAnOlderGuardIgnoresABoundedConflictList(t *testing.T) {
 		t.Fatal(old, err)
 	}
 	var now CheckResponse
-	if err := json.Unmarshal(body, &now); err != nil || now.Message != "held" || now.ConflictCount == nil || *now.ConflictCount != 140 || !now.ConflictsTruncated || len(now.Conflicts) != 1 {
+	if err := json.Unmarshal(body, &now); err != nil || now.Message != "held" || now.ConflictCount == nil || *now.ConflictCount != 140 || !now.ConflictsTruncated ||
+		now.AdvisoryCount == nil || *now.AdvisoryCount != 130 || !now.AdvisoriesTruncated || len(now.Conflicts) != 1 {
 		t.Fatal(now, err)
 	}
 }

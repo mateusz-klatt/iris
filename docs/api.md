@@ -1512,9 +1512,12 @@ count is larger than the list. A client from before those fields ignores them an
 count is larger than the list it says how many conflicts were not listed. When `conflict_count`
 is absent it refuses when `conflicts` is not empty. `path`, `claimed_path`, `holder`, `branch`, `worktree`
 and `host` are shortened so each takes at most 256 bytes inside a JSON string; a shortened value
-ends with an ellipsis. `advisories` is capped at 100 entries in the same way (`advisories_truncated`
-when that happens; `repository_id` is bounded like the other strings), so a refusal fits in the
-client's 1 MiB read and is not mistaken for a hub failure. When `paths` mixes usable and unusable
+ends with an ellipsis. `advisories` is capped at 100 entries in the same way (`advisory_count` is how
+many were found, `advisories_truncated` is true when that is larger than the list, and all three are
+absent when there are none; `repository_id` is bounded like the other strings), so a refusal fits in
+the client's 1 MiB read and is not mistaken for a hub failure. `iris guard` says how many overlaps
+were not listed. A hub from before `advisory_count` sends only the flag, and the guard then says
+only that there are more. When `paths` mixes usable and unusable
 names (such as backslashes, leading drive prefixes, absolute paths or `..` components), the hub
 compares every usable path and names the skipped ones in `unchecked_paths` (capped at 100 entries
 bounded to 256 bytes each, with `unchecked_count` and `unchecked_truncated`, all omitted when none

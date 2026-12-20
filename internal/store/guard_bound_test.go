@@ -56,9 +56,9 @@ func TestGuardCheckWorstCaseFitsTheClientRead(t *testing.T) {
 	shown := out["advisories"].([]map[string]any)
 	skipped := out["unchecked_paths"].([]string)
 	if len(listed) != guardConflictLimit || out["conflict_count"] != len(conflicts) || out["conflicts_truncated"] != true ||
-		len(shown) != guardAdvisoryLimit || out["advisories_truncated"] != true ||
+		len(shown) != guardAdvisoryLimit || out["advisory_count"] != len(advisories) || out["advisories_truncated"] != true ||
 		len(skipped) != guardUncheckedLimit || out["unchecked_count"] != len(unchecked) || out["unchecked_truncated"] != true {
-		t.Fatalf("page = %d/%v conflicts, %d advisories truncated %v, %d/%v unchecked truncated %v", len(listed), out["conflict_count"], len(shown), out["advisories_truncated"], len(skipped), out["unchecked_count"], out["unchecked_truncated"])
+		t.Fatalf("page = %d/%v conflicts, %d/%v advisories truncated %v, %d/%v unchecked truncated %v", len(listed), out["conflict_count"], len(shown), out["advisory_count"], out["advisories_truncated"], len(skipped), out["unchecked_count"], out["unchecked_truncated"])
 	}
 	for _, p := range skipped {
 		if !strings.HasSuffix(p, "…") || budget.Encoded(p) > guardStringBudget {
@@ -165,8 +165,8 @@ func TestShellRouteBoundsALongListOfExemptPaths(t *testing.T) {
 	call(t, s, "reconcile", shell)
 	shell.Kind, shell.Status = "after", status
 	out := call(t, s, "reconcile", shell)
-	if len(out["advisories"].([]map[string]any)) != guardAdvisoryLimit || out["advisories_truncated"] != true {
-		t.Fatalf("%d advisories, truncated %v", len(out["advisories"].([]map[string]any)), out["advisories_truncated"])
+	if len(out["advisories"].([]map[string]any)) != guardAdvisoryLimit || out["advisory_count"] != n || out["advisories_truncated"] != true {
+		t.Fatalf("%d of %v advisories, truncated %v", len(out["advisories"].([]map[string]any)), out["advisory_count"], out["advisories_truncated"])
 	}
 	if want := fmt.Sprintf("%d more overlaps are not listed here", n-maxNamedOverlaps); !strings.Contains(out["message"].(string), want) {
 		t.Fatalf("message does not say %q: %s", want, out["message"])
@@ -183,6 +183,39 @@ func TestShellRouteBoundsALongListOfExemptPaths(t *testing.T) {
 	}
 	if taken != n {
 		t.Fatalf("claimed %d of %d paths in full", taken, n)
+	}
+}
+
+// Automatic claims on another branch are advisories. However many there are, the answer counts
+// them all, and an explicit claim among the same paths still refuses the commit.
+func TestAConflictIsFoundAmongMoreAdvisoriesThanAreListed(t *testing.T) {
+	s, _, _ := testStore(t)
+	holder, _ := scopeSession(t, s, "", "holder", "/repo/wt1", "dev:1", "main")
+	n := guardAdvisoryLimit + 30
+	paths := make([]string, n)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("d/%04d.go", i)
+	}
+	call(t, s, "touch_files", filesTouch(holder, "held", ClaimGroup{
+		Worktree: "/repo/wt1", WorktreeID: "dev:1", RemoteURL: scopeRemote, RootCommit: "root", Branch: "main", Paths: paths,
+	}))
+	check := Request{
+		Host: "host", Cwd: "/repo/wt2", Worktree: "/repo/wt2", WorktreeID: "dev:2",
+		RemoteURL: scopeRemote, RootCommit: "root", Branch: "topic", Paths: append(paths, "z.go"),
+	}
+	out := call(t, s, "check", check)
+	if out["message"] != "" || out["conflict_count"] != 0 || len(out["advisories"].([]map[string]any)) != guardAdvisoryLimit ||
+		out["advisory_count"] != n || out["advisories_truncated"] != true {
+		t.Fatalf("message %q, %v conflicts, %d of %v advisories, truncated %v", out["message"], out["conflict_count"], len(out["advisories"].([]map[string]any)), out["advisory_count"], out["advisories_truncated"])
+	}
+	call(t, s, "claim", claimRequest(holder, "explicit", "z.go", "exact"))
+	out = call(t, s, "check", check)
+	if !strings.Contains(out["message"].(string), "z.go") || out["conflict_count"] != 1 || out["advisory_count"] != n {
+		t.Fatalf("message %q, %v conflicts, %v advisories", out["message"], out["conflict_count"], out["advisory_count"])
+	}
+	check.Paths = paths[:2]
+	if out = call(t, s, "check", check); out["advisory_count"] != 2 || out["advisories_truncated"] != false {
+		t.Fatalf("a whole list: %v advisories, truncated %v", out["advisory_count"], out["advisories_truncated"])
 	}
 }
 
@@ -228,8 +261,10 @@ func TestTheGuardAndShellRoutesCapConflicts(t *testing.T) {
 	if free["message"] != "" || free["conflict_count"] != 0 || free["conflicts_truncated"] != false {
 		t.Fatalf("empty check = %v", free)
 	}
-	if _, ok := free["advisories_truncated"]; ok {
-		t.Fatal("a check with no advisories reported a truncation")
+	for _, key := range []string{"advisory_count", "advisories_truncated"} {
+		if _, ok := free[key]; ok {
+			t.Fatalf("a check with no advisories reported %s", key)
+		}
 	}
 
 	peer, _ := session(t, s, 2)
