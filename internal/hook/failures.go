@@ -548,7 +548,10 @@ func (r Runner) observe(text string) {
 	r.record(stageObserved, text, nil)
 }
 
+// boundedLabel redacts URL credentials before truncating to 128 bytes so a long credential
+// cannot lose its terminating "@".
 func boundedLabel(label string) string {
+	label = hubclient.Sanitize(label)
 	if len(label) > 128 {
 		return label[:128]
 	}

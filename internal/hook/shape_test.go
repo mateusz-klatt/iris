@@ -31,6 +31,52 @@ func TestADecodeFailureRecordsThePayloadShapeWithoutValues(t *testing.T) {
 	}
 }
 
+// A payload without a session ID whose tool name, field name or event carries URL credentials
+// is redacted before truncation, including passwords with "/", "?", "#", a space or "|".
+func TestDecodeFailureRedactsCredentialsBeforeCuttingLabels(t *testing.T) {
+	longPass := strings.Repeat("s", 160)
+	for _, tc := range []struct {
+		name, tool, wantTool string
+	}{
+		{"plain URL", "https://user:s3cret@x.example/tool", "https://x.example/tool"},
+		{"slash in password", "https://user:s3c/ret@x.example/tool", "https://x.example/tool"},
+		{"query in password", "https://user:s3c?ret@x.example/tool", "https://x.example/tool"},
+		{"hash in password", "https://user:s3c#ret@x.example/tool", "https://x.example/tool"},
+		{"space in password", "https://user:s3c ret@x.example/tool", "https://x.example/tool"},
+		{"space and colon in password", "https://user:s3c foo:bar@x.example/tool", "https://x.example/tool"},
+		{"at and slash in password", "https://user:s3c@part/ret@x.example/tool", "https://x.example/tool"},
+		{"quoted at and double slash in password", "'https://user:s3c@part//ret@x.example/tool'", "'https://x.example/tool'"},
+		{"quoted pipe at and space in password", "'https://user:s3c|p@rt ret@x.example/tool'", "'https://x.example/tool'"},
+		{"pipe in password", "https://user:s3c|ret@x.example/tool", "https://x.example/tool"},
+		{"credential past 128 bytes", "https://user:" + longPass + "@x.example/" + strings.Repeat("a", 140), ("https://x.example/" + strings.Repeat("a", 140))[:128]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := failureEnv(t)
+			key := "https://keyuser:foo bar:baz" + longPass + "@k.example/field"
+			event := "https://evuser:s3c@p/ret@e.example/PostToolUse"
+			payload := fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_name":%q,%q:1}`, tc.tool, key)
+			out := run(scriptHub{}, event, payload, env)
+			assertAllow(t, ClientClaude, out)
+			got := waitForFailure(t, env("IRIS_TOKEN_FILE"))
+			if got.Shape == nil || got.Shape.Tool != tc.wantTool {
+				t.Fatalf("shape=%+v, want tool %q", got.Shape, tc.wantTool)
+			}
+			if !slices.Equal(got.Shape.Keys, []string{"hook_event_name", "https://k.example/field", "tool_name"}) {
+				t.Fatalf("keys=%v", got.Shape.Keys)
+			}
+			if got.Event != "https://e.example/PostToolUse" {
+				t.Fatalf("event=%q", got.Event)
+			}
+			logged := fmt.Sprintf("%+v", got)
+			for _, secret := range []string{"s3cret", "s3c", "foo:bar", "bar:baz", "user:", "keyuser", "evuser", longPass[:16]} {
+				if strings.Contains(logged, secret) {
+					t.Fatalf("credential fragment %q reached hook-failures.log: %s", secret, logged)
+				}
+			}
+		})
+	}
+}
+
 // Only an object has a shape. A tool name that is not a string is left out, and a payload with
 // many fields keeps the first 32 names in order, each bounded.
 func TestPayloadShapeIsBounded(t *testing.T) {

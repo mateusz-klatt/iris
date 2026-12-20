@@ -67,15 +67,23 @@ release that rewords it would pass it through.
 The guarantee does not cover free-form text inside a response body: a hub error message, or
 a status field that healthcheck prints. That text leaves the client through one redaction step:
 the CLI's error line, status in text and JSON, healthcheck, doctor including a live run's
-client output, setup, the hook's unknown-tool line and MCP tool errors. It hides an
-opaque URL that carries `@` (`https:user:pass@host`) wherever it starts in a token, from its
-scheme to the token's end. That pass does not parse, so text such as `key:value@thing` is
-hidden too. It then removes the userinfo of every authority after `//`, wherever the URL starts
-in the text. That pass does not parse either: any `//` counts, so a path with `//` in it may
-lose a part that only looks like userinfo. Structured values, such as a hub's error details or a
-status document, are redacted string by string. Credentials in any other form are not
-recognised. Iris does not control records kept by a proxy, the hub, or the operating
-system, or what Go itself writes outside these paths.
+client output, setup, the hook's failure-log labels (`payloadShape` tool and field names and
+the event name) and unknown-tool line, and MCP tool errors. It first removes the userinfo of
+every authority after `//` (outside an opaque URL in the same token whose password carries
+`//`), wherever the URL starts in the text, including `user:password` credentials whose
+password carries `/`, `?`, `#`, a space or `|` before `@host`. That pass does not parse: any
+`//` counts, so a path with `//` in it or an authority URL with both credentials and `@` in its
+path may lose a part that looks like userinfo; conversely, a password that starts with decimal
+port digits before `/`, `?`, `#`, a space or `|` (`https://user:80/secret@host` or
+`https://user:80|secret@host`) looks like `host:port` (such as
+`https://hub.example:8443|contact=me@example.com`) and is left alone, and an unquoted password
+containing `@` before a space or `//` stops at the first `@host` rather than crossing into later
+words or adjacent `//` authorities. It then hides an opaque URL that
+carries `@` (`https:user:pass@host`) wherever it starts in a token, from its scheme to the
+token's end; text such as `key:value@thing` is hidden too. Structured values, such as a hub's
+error details or a status document, are redacted string by string. Credentials in any other
+form are not recognised. Iris does not control records kept by a proxy, the hub, or the
+operating system, or what Go itself writes outside these paths.
 
 On Windows, `iris service status` probes the saved listen address for readiness only when it
 has a host and a non-zero decimal port; for any other value, a named port included, status
@@ -143,13 +151,22 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
 1. Everything is caught. A failure of any kind produces that client's valid allow output. A damaged
    local generation file or `.ended` marker closes registration but also returns allow; a confirmed
    ended generation keeps D9's deliberate pre-tool refusal, and rule 8 denies one refusal of a claim.
-2. The exit code is non-zero only for a deliberate deny on a client whose contract requires it.
+2. The hook exits with a non-zero code only for a deliberate deny on a client whose contract
+   requires it. On Unix, if the client has already closed stdout or stderr when a non-empty
+   response is written, `SIGPIPE` terminates the process instead (see rule 3).
 3. A 1.5 s internal deadline ends the hook's work, followed by up to 50 ms for best-effort failure
    logging. The hook then writes any non-empty stdout and stderr synchronously. A pipe with
    enough free space can accept the response before the client reads it. If either pipe fills
    and the client stops reading it or never reads it at all, the internal budget cannot bound
    output delivery or process exit. Exiting during a write could leave a client that resumes
-   reading with partial JSON. Kimi also uses stderr to carry denial text.
+   reading with partial JSON. Kimi also uses stderr to carry denial text. If the client closes
+   stdout or stderr before that write completes, Go's `SIGPIPE` runtime rule on descriptors 1
+   and 2 terminates the hook on Unix with signal 13 (which a shell reports as status 141), even
+   if the parent process ignored `SIGPIPE`: an allow on a closed stdout does not exit 0 (on
+   Copilot and Antigravity the D4 guard's fallback `echo` hits the same closed pipe), and a Grok
+   or Kimi deny ends by signal 13 instead of exit 2. On Windows a write to a closed pipe returns
+   an error that the hook ignores, so the process still exits with its chosen code, though the
+   unread bytes never reach the client.
 
    The client-side timeout is set to 3 s explicitly, because defaults reach 600 s. Antigravity's
    is 10 s, because there a timeout kills the hook and fails the tool call, MCP tools included
