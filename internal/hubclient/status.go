@@ -356,6 +356,7 @@ type quoteSpan struct {
 type angleProbe struct {
 	checked int
 	pos     int
+	endAt   int
 	closes  bool
 }
 
@@ -369,7 +370,7 @@ func newQuoteScanner() quoteScanner {
 	return quoteScanner{
 		url:   [3]quoteSpan{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}},
 		skip:  [2]quoteSpan{{closeAt: -1}, {closeAt: -1}},
-		angle: angleProbe{pos: -1},
+		angle: angleProbe{pos: -1, endAt: -1},
 	}
 }
 
@@ -483,7 +484,7 @@ func (q *quoteScanner) angleClosesIn(message string, from, end, limit int) bool 
 			if message[j] == '>' {
 				q.angle.pos = j
 				q.angle.checked = j + 1
-				q.angle.closes = urlTokenBeforeAngle(message, j)
+				q.angle.endAt = -1
 				break
 			}
 		}
@@ -491,11 +492,26 @@ func (q *quoteScanner) angleClosesIn(message string, from, end, limit int) bool 
 			q.angle.checked = max(q.angle.checked, limit)
 		}
 	}
-	return q.angle.pos >= from && q.angle.pos < end && q.angle.closes
+	if q.angle.pos < from || q.angle.pos >= end {
+		return false
+	}
+	if q.angle.endAt != end {
+		q.angle.endAt = end
+		q.angle.closes = urlTokenBeforeAngle(message, q.angle.pos) && reopensQuote(message, q.angle.pos+1, end)
+	}
+	return q.angle.closes
 }
 
 func urlTokenBeforeAngle(message string, anglePos int) bool {
-	tokStart := anglePos
+	tokEnd := anglePos
+	for {
+		r, width := utf8.DecodeLastRuneInString(message[:tokEnd])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		tokEnd -= width
+	}
+	tokStart := tokEnd
 	for {
 		r, width := utf8.DecodeLastRuneInString(message[:tokStart])
 		if isURLSeparator(r) {
@@ -503,8 +519,18 @@ func urlTokenBeforeAngle(message string, anglePos int) bool {
 		}
 		tokStart -= width
 	}
-	tok := message[tokStart:anglePos]
+	tok := message[tokStart:tokEnd]
 	return strings.IndexByte(tok, '@') >= 0 || strings.Contains(tok, "//")
+}
+
+func reopensQuote(message string, from, end int) bool {
+	for k := from; k < end; k++ {
+		c := message[k]
+		if c == '"' || c == '\'' && openingSingleQuote(message, k) && !closingSingleQuote(message, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func precedesSeparateURL(text string, i int) bool {
