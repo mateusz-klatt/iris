@@ -263,3 +263,208 @@ func TestOptedHandoverFollowsAYoungerGeneration(t *testing.T) {
 		t.Fatal("the fallback is still live after its handover")
 	}
 }
+
+// With succession on, a hub restart must not strand mail in a Claude Code MCP fallback:
+// 1. pending handover when the hook Execution is already live finishes on tick 1 without resuming;
+// 2. pending handover when both fallback and hook are recovering reattaches both and delivers;
+// 3. a hook registering between adopt and heartbeat on tick 1 leaves the fallback alive for tick 2;
+// 4. a pure no-hook fallback resumes across the restart and keeps reading its mail (#776).
+func TestOptedHandoverSurvivesAHubRestart(t *testing.T) {
+	registerHookWithEvidence := func(t *testing.T, hub *liveHub, r *Resolver, prefix string) string {
+		t.Helper()
+		id := adoptionHook(t, hub, r)
+		exact, err := sessionproof.EncodeRecord(sessionproof.Record{
+			Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBindingEvidence(t, prefix, "1\n")
+		writeBindingEvidence(t, prefix+".execution", string(exact))
+		return id
+	}
+	sendMail := func(t *testing.T, hub *liveHub, cwd, to, key string) {
+		t.Helper()
+		sender, err := hub.s.Call(t.Context(), "sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender-" + key, Cwd: cwd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hub.s.Call(t.Context(), "messages", store.Request{
+			ExecutionID: sender["execution_id"].(string), Generation: 1, Key: key, To: []string{to}, Subject: key, Body: "body",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		pending        bool
+		liveAfterStart bool
+		hookMidTick    bool
+		noHook         bool
+		maxTicks       int
+	}{
+		{name: "pending handover with live destination on tick 1", pending: true, liveAfterStart: true, maxTicks: 1},
+		{name: "pending handover with both recovering on tick 1", pending: true, liveAfterStart: false, maxTicks: 3},
+		{name: "hook registers between adopt and heartbeat on tick 1", hookMidTick: true, maxTicks: 3},
+		{name: "pure no-hook fallback across restart", noHook: true, maxTicks: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := newLiveHub(t)
+			r, mine, _, prefix := optedAdoptionFallback(t, hub)
+			sendMail(t, hub, r.CWD, mine.Agent.Name, "fallback-mail")
+			var hookID string
+			if tc.pending {
+				hookID = registerHookWithEvidence(t, hub, r, prefix)
+				base := r.Hub.HTTP.Transport
+				interrupt := true
+				r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+					if interrupt && strings.HasSuffix(req.URL.Path, "/end") {
+						interrupt = false
+						return nil, errors.New("handover interrupted before reaching hub")
+					}
+					return base.RoundTrip(req)
+				})
+				r.adopt(t.Context())
+				if r.pending == nil {
+					t.Fatal("interrupted handover did not stay pending")
+				}
+				r.Hub.HTTP.Transport = base
+			}
+			hub.restart(t)
+			if tc.liveAfterStart {
+				if _, err := hub.s.Call(t.Context(), "sessions", store.Request{
+					Client: r.Client, Host: r.Host, Cwd: r.CWD, SessionID: adoptionSession, Source: "hook",
+					ClientPID: 42, ClientPIDStartMS: 77, Generation: 1,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.hookMidTick {
+				base := r.Hub.HTTP.Transport
+				registered := false
+				r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+					if !registered && req.URL.Path == "/v1/executions/"+mine.ExecutionID+"/heartbeat" {
+						registered = true
+						hookID = registerHookWithEvidence(t, hub, r, prefix)
+					}
+					return base.RoundTrip(req)
+				})
+			}
+
+			ticks := 0
+			r.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= tc.maxTicks }, func() {})
+			if r.Lost() {
+				t.Fatalf("binding lost after restart: bound=%+v pending=%+v", r.bound, r.pending)
+			}
+			if tc.noHook {
+				if !r.own || r.bound.ExecutionID != mine.ExecutionID {
+					t.Fatalf("no-hook fallback changed binding: own=%t bound=%+v", r.own, r.bound)
+				}
+				out, err := hub.s.Call(t.Context(), "inbox", store.Request{ExecutionID: mine.ExecutionID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := out["deliveries"].([]map[string]any); len(got) != 1 || got[0]["subject"] != "fallback-mail" {
+					t.Fatalf("no-hook fallback inbox = %+v", got)
+				}
+				return
+			}
+			if r.pending != nil || r.own || r.bound.ExecutionID != hookID {
+				t.Fatalf("handover did not finish: pending=%+v own=%t bound=%+v want=%s", r.pending, r.own, r.bound, hookID)
+			}
+			out, err := hub.s.Call(t.Context(), "inbox", store.Request{ExecutionID: hookID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out["deliveries"].([]map[string]any); len(got) != 1 || got[0]["subject"] != "fallback-mail" {
+				t.Fatalf("hook inbox = %+v, want fallback-mail", got)
+			}
+			if _, err := hub.s.Call(t.Context(), "validate", store.Request{ExecutionID: mine.ExecutionID, Generation: 1}); err == nil {
+				t.Fatal("fallback is still live after handover")
+			}
+		})
+	}
+}
+
+// A tool call (ResolveCall / inbox) arriving right after a hub restart and before the first
+// Maintain tick must resume this process's own classified Claude MCP fallback through heartbeat
+// and exact-pair rebind without dropping r.own, so mail is readable immediately and a later hook
+// registration still completes handover (#776).
+func TestOptedFallbackRecoversOnResolveCallBeforeFirstMaintain(t *testing.T) {
+	hub := newLiveHub(t)
+	r, mine, _, prefix := optedAdoptionFallback(t, hub)
+	sender, err := hub.s.Call(t.Context(), "sessions", store.Request{Client: "codex", Host: "host", SessionID: "sender-tool", Cwd: r.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.s.Call(t.Context(), "messages", store.Request{
+		ExecutionID: sender["execution_id"].(string), Generation: 1, Key: "tool-mail", To: []string{mine.Agent.Name}, Subject: "tool-mail", Body: "before first tick",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hub.restart(t)
+
+	// An explicit execution handle pointing at the process's own fallback returns lost without
+	// sending a heartbeat, and preserves the cached owned fallback for the next implicit call or tick.
+	base := r.Hub.HTTP.Transport
+	explicitHeartbeats := 0
+	r.Hub.HTTP.Transport = adoptionTransport(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/heartbeat") {
+			explicitHeartbeats++
+		}
+		return base.RoundTrip(req)
+	})
+	if _, _, err := r.ResolveCall(t.Context(), mine.ExecutionID, "", ""); !IsCode(err, "lost") ||
+		explicitHeartbeats != 0 || !r.own || r.Lost() || r.bound.ExecutionID != mine.ExecutionID {
+		t.Fatalf("explicit ResolveCall before first Maintain = err %v, heartbeats=%d own=%t lost=%t bound=%+v", err, explicitHeartbeats, r.own, r.Lost(), r.bound)
+	}
+	r.Hub.HTTP.Transport = base
+
+	got, primary, err := r.ResolveCall(t.Context(), "", "", "")
+	if err != nil || !primary || got.ExecutionID != mine.ExecutionID || got.Generation != mine.Generation ||
+		!got.Classified || got.Class.CreationSource != "mcp" || got.HookSeen || !r.own || r.Lost() {
+		t.Fatalf("ResolveCall before first Maintain = (%+v, primary=%t, err=%v), own=%t lost=%t", got, primary, err, r.own, r.Lost())
+	}
+	inboxOut, err := hub.s.Call(t.Context(), "inbox", store.Request{ExecutionID: got.ExecutionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deliveries := inboxOut["deliveries"].([]map[string]any); len(deliveries) != 1 || deliveries[0]["subject"] != "tool-mail" {
+		t.Fatalf("fallback inbox after ResolveCall = %+v, want tool-mail", deliveries)
+	}
+
+	// Because r.own stayed true, a later hook registration still hands over remaining unacked mail.
+	hookID := adoptionHook(t, hub, r)
+	exact, err := sessionproof.EncodeRecord(sessionproof.Record{
+		Version: sessionproof.FormatVersion, Origin: sessionproof.OriginHook, Generation: 1, ExecutionID: hookID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBindingEvidence(t, prefix, "1\n")
+	writeBindingEvidence(t, prefix+".execution", string(exact))
+	ticks := 0
+	r.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= 2 }, func() {})
+	if r.pending != nil || r.own || r.Lost() || r.bound.ExecutionID != hookID {
+		t.Fatalf("later handover did not complete: pending=%+v own=%t lost=%t bound=%+v", r.pending, r.own, r.Lost(), r.bound)
+	}
+	movedOut, err := hub.s.Call(t.Context(), "inbox", store.Request{ExecutionID: hookID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deliveries := movedOut["deliveries"].([]map[string]any); len(deliveries) != 1 || deliveries[0]["subject"] != "tool-mail" {
+		t.Fatalf("hook inbox after handover = %+v, want tool-mail", deliveries)
+	}
+
+	// If the fallback was actually ended/lost at the hub, ResolveCall still drops it cleanly.
+	hub2 := newLiveHub(t)
+	r2, mine2, _, _ := optedAdoptionFallback(t, hub2)
+	if _, err := hub2.s.Call(t.Context(), "end", store.Request{ExecutionID: mine2.ExecutionID, Generation: int64(mine2.Generation)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r2.ResolveCall(t.Context(), "", "", ""); !IsCode(err, "lost") || r2.own || !r2.Lost() {
+		t.Fatalf("ended fallback ResolveCall = err %v, own=%t lost=%t, want lost", err, r2.own, r2.Lost())
+	}
+}

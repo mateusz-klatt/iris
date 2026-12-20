@@ -988,7 +988,12 @@ Changes from the reference schema:
    call, or, outside Codex and id mode, on its heartbeat tick (D6, ADR 027), and only a bound one
    heartbeats. When a bound `iris mcp` refreshes on a tool call and `/v1/bind` answers `lost`,
    it checks the local `.ended` veto, then heartbeats with its exact remembered generation and
-   retries `/v1/bind` if the heartbeat succeeds. That lets an eligible Execution reattach on the
+   retries `/v1/bind` if the heartbeat succeeds (under `session_succession`, process-bound
+   hooked sessions reattach via positive-generation registration instead, while a process's
+   own classified Claude Code synthetic MCP fallback uses that shim heartbeat and exact-pair
+   rebind before its recovery deadline, or hands over on `end` to a live same-process
+   destination; full tool-before-tick protection requires the upgraded client binary as well
+   as the hub, #776). That lets an eligible Execution reattach on the
    tool call itself without waiting for the next 20 s tick.
    An unbound `iris mcp` (on a tool call or its heartbeat tick, excluding Codex id-mode sub-agents)
    may also read the hook's local generation memory for a positively identified, hook-registered

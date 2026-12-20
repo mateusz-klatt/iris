@@ -511,7 +511,16 @@ Wire compatibility gives no guarantee about opening a later database in place.
 With `session_succession` on, process-bound clients use `?process_bound=true` on
 `POST /v1/executions/{id}/heartbeat` and `POST /v1/sessions`. The query can only
 tighten the ordinary checks. An opted process heartbeat cannot resume a recovering
-Execution. Process-bound reattachment must supply the matching PID and start time,
+Execution, except an unhooked, top-level Claude Code synthetic MCP fallback
+(`client:"claude"`, `creation_source:"mcp"`, `hook_seen:false`, `single_session:true`,
+heartbeat mode, exact `session_id` `mcp-<pid>-<start_ms>`), which has no hook
+registration to reattach from: before its recovery deadline it may resume via an
+opted `source:"shim"` heartbeat (including on a native tool-call refresh in `refreshFor`
+for the process's own classified Claude fallback, which requires the upgraded client
+binary as well as the hub; explicit handles still return `lost` without heartbeating or
+dropping the cached owned fallback) or end with `hand_over` to a live same-process
+destination (#776). Other clients, such as Cursor, keep the recovery refusal.
+Process-bound reattachment must supply the matching PID and start time,
 and a newer process session can veto it. With succession off, clients omit the query.
 Codex clients omit the query, and the hub ignores it for Codex Executions.
 

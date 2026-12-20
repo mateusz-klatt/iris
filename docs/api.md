@@ -296,7 +296,12 @@ resumed only when the heartbeat sends both `"source":"shim"` and `"succession_pr
 and `watch` heartbeats cannot satisfy that check and return `lost`.
 
 An opted shim or wake helper that bound by client process sends `?process_bound=true` with its
-heartbeat. The hub renews a live Execution and refuses recovery with `409 lost`. The client
+heartbeat. The hub renews a live Execution and refuses recovery with `409 lost` — except for an
+unhooked, top-level Claude Code synthetic MCP fallback (`client:"claude"`, `creation_source:"mcp"`,
+`hook_seen:false`, `single_session:true`, heartbeat mode, exact `session_id` `mcp-<pid>-<start_ms>`)
+sent with `"source":"shim"`, which has no hook registration to reattach from and resumes before its
+recovery deadline (#776). Other clients, such as Cursor, keep the recovery refusal. Otherwise the
+client
 reattaches via `POST /v1/sessions?process_bound=true` with a positive generation,
 `source:"shim"` and the client process tuple. The hub checks hook registration, the tuple and
 retained supersession history before renewing or resuming the Execution. Both shim and hub need this protocol
@@ -308,7 +313,12 @@ and preserves the legacy heartbeat request and recovery path.
 
 `POST /v1/executions/{id}/end` is a best-effort end of session. It takes `{"generation":1}`. With
 `"hand_over":"ex_..."` it first moves the Execution's agent's unacknowledged deliveries to the agent
-of that live Execution and wakes it, each moved delivery asking for attention again. A message the
+of that live Execution and wakes it, each moved delivery asking for attention again. While
+recovering before its recovery deadline, an unhooked top-level Claude Code synthetic MCP fallback
+(`client:"claude"`, `creation_source:"mcp"`, `hook_seen:false`, `single_session:true`, heartbeat
+mode, exact `session_id` `mcp-<pid>-<start_ms>`) may also end
+with `"hand_over"` to a live matching destination (moving its unacknowledged mail and ending
+immediately without resuming; plain `end` without `"hand_over"` still returns `lost`). A message the
 destination already has, sent to both mailboxes, is settled in the stray mailbox instead, so it
 arrives once. Only an Execution an MCP registered may hand over, and only to the one the client
 process rung finds for it: top-level, of another agent, and of the same host, client, process id and
