@@ -359,35 +359,39 @@ func newQuoteScanner() quoteScanner {
 	return quoteScanner{{closeAt: -1}, {closeAt: -1}, {closeAt: -1}}
 }
 
-func (s *quoteSpan) scan(message string, start int, want byte) {
+func (s *quoteSpan) scan(message string, start, limit int, want byte) {
 	if start <= s.closeAt || start < s.checked {
 		return
 	}
-	for i := max(start, s.checked); i < len(message); i++ {
+	for i := max(start, s.checked); i < limit; i++ {
 		c := message[i]
+		if c == '\r' || c == '\n' {
+			s.checked = i + 1
+			return
+		}
 		if c == want && (want != '\'' || closingSingleQuote(message, i)) {
 			s.checked = i + 1
 			s.closeAt = i
 			return
 		}
-		if c == '\r' || c == '\n' || c == '"' || c == '<' || c == '>' {
-			s.checked = i + 1
-			return
-		}
 	}
-	s.checked = len(message)
+	s.checked = max(s.checked, limit)
 }
 
-func (q *quoteScanner) activeAt(start int) byte {
+func (q *quoteScanner) active(start, fallbackEnd int) (byte, int) {
+	var best byte
+	bestEnd := fallbackEnd
 	for idx, want := range quoteCloseBytes {
-		if start <= q[idx].closeAt {
-			return want
+		if end := q[idx].closeAt; start <= end && end <= bestEnd {
+			best = want
+			bestEnd = end
 		}
 	}
-	return 0
+	return best, bestEnd
 }
 
 func quotedURLClose(message string, floor, slash, start int, quotes *quoteScanner) byte {
+	_, limit := quotes.active(start, len(message))
 	i := slash
 	if i > floor && message[i-1] == ':' {
 		j := i - 1
@@ -406,14 +410,15 @@ func quotedURLClose(message string, floor, slash, start int, quotes *quoteScanne
 	if i > floor {
 		switch message[i-1] {
 		case '\'':
-			quotes[0].scan(message, start, '\'')
+			quotes[0].scan(message, start, limit, '\'')
 		case '"':
-			quotes[1].scan(message, start, '"')
+			quotes[1].scan(message, start, limit, '"')
 		case '<':
-			quotes[2].scan(message, start, '>')
+			quotes[2].scan(message, start, limit, '>')
 		}
 	}
-	return quotes.activeAt(start)
+	want, _ := quotes.active(start, len(message))
+	return want
 }
 
 func precedesSeparateURL(text string, i int) bool {
