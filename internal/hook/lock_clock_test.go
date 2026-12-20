@@ -14,7 +14,10 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
-type endingHub struct{ ended int }
+type endingHub struct {
+	ended int
+	onEnd func()
+}
 
 func (h *endingHub) RegisterSession(_ context.Context, req hubclient.SessionRequest) (hubclient.SessionResponse, error) {
 	return hubclient.SessionResponse{ExecutionID: "ex_clock", Generation: req.Generation}, nil
@@ -26,21 +29,28 @@ func (h *endingHub) Touch(context.Context, hubclient.TouchRequest) (hubclient.To
 
 func (h *endingHub) EndExecution(_ context.Context, _ string, generation int) error {
 	h.ended = generation
+	if h.onEnd != nil {
+		h.onEnd()
+	}
 	return nil
 }
 
 // With no other holder, the lock clock alone decides whether SessionEnd can replace the end marker.
-// A clock that spends the whole hold between two steps gives what a slow machine gives.
+// A clock that spends the whole hold between two steps gives what a slow machine gives, both
+// before EndExecution (refusing registration with sessions_lock_timeout) and after EndExecution
+// (leaving the old end marker in place and recording damaged generation proof).
 func TestLockClockDecidesAnUncontendedSessionEnd(t *testing.T) {
 	start := time.Now()
 	for _, tc := range []struct {
 		name                  string
 		step                  time.Duration
+		afterEnd              bool
 		wantMarker, wantEnded int
-		wantTimeout           bool
+		wantObs               string
 	}{
-		{"a clock that stands still", 0, 2, 2, false},
-		{"a clock that outruns the hold", hookLockBudget + time.Millisecond, 1, 0, true},
+		{"a clock that stands still", 0, false, 2, 2, ""},
+		{"a clock that outruns the hold", hookLockBudget + time.Millisecond, false, 1, 0, SessionsLockTimeout},
+		{"a clock that outruns marker replacement after end", hookLockBudget + time.Millisecond, true, 1, 2, DamagedGenerationProof},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			getenv := failureEnv(t)
@@ -57,7 +67,8 @@ func TestLockClockDecidesAnUncontendedSessionEnd(t *testing.T) {
 				}
 			}
 			var reads atomic.Int64
-			hub := &endingHub{}
+			var ended atomic.Bool
+			hub := &endingHub{onEnd: func() { ended.Store(true) }}
 			runner := Runner{
 				ClientName: "claude", EventName: "SessionEnd", Getenv: getenv, Hub: hub,
 				Stdin:    strings.NewReader(`{"session_id":"s1","cwd":"/workspace/project"}`),
@@ -67,6 +78,9 @@ func TestLockClockDecidesAnUncontendedSessionEnd(t *testing.T) {
 			}.WithTestTimeStopped()
 			if tc.step > 0 {
 				runner = runner.WithTestLockClock(func() time.Time {
+					if tc.afterEnd && !ended.Load() {
+						return start
+					}
 					return start.Add(time.Duration(reads.Add(1)) * tc.step)
 				})
 			}
@@ -82,8 +96,12 @@ func TestLockClockDecidesAnUncontendedSessionEnd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if timedOut := len(observed) == 1 && observed[0].Error == SessionsLockTimeout; timedOut != tc.wantTimeout {
-				t.Errorf("observations = %+v, want a lock timeout: %v", observed, tc.wantTimeout)
+			if tc.wantObs == "" {
+				if len(observed) != 0 {
+					t.Errorf("observations = %+v, want none", observed)
+				}
+			} else if len(observed) != 1 || !strings.HasPrefix(observed[0].Error, tc.wantObs) {
+				t.Errorf("observations = %+v, want prefix %q", observed, tc.wantObs)
 			}
 		})
 	}

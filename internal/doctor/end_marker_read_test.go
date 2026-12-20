@@ -117,21 +117,25 @@ func TestDoctorMarkerReadAllowsHookSessionEndReplacement(t *testing.T) {
 	}
 	defer func() { _ = held.Close() }()
 	out := runner.WithTestTimeStopped().Run()
-	if generation, err := readEndMarkerGeneration(marker); generation != 2 || err != nil {
-		t.Fatalf("doctor read after replacement = G%d, %v", generation, err)
+	failures, failErr := hook.ReadRecentFailures(token, 20)
+	if failErr != nil {
+		t.Fatal(failErr)
 	}
-	if out.Exit != 0 || !json.Valid(out.Stdout) || hub.registration.Generation != 2 || hub.endedID != "ex_marker" || hub.endedGeneration != 2 {
-		t.Fatalf("SessionEnd output = %+v, registration = %+v, ended = %q G%d", out, hub.registration, hub.endedID, hub.endedGeneration)
+	observed, obsErr := os.ReadFile(filepath.Join(root, "hook-observed.log"))
+	if obsErr != nil && !errors.Is(obsErr, os.ErrNotExist) {
+		t.Fatal(obsErr)
+	}
+	if out.Exit != 0 || !json.Valid(out.Stdout) || hub.registration.Generation != 2 || hub.endedID != "ex_marker" || hub.endedGeneration != 2 || len(failures) != 0 {
+		t.Fatalf("SessionEnd output = %+v, registration = %+v, ended = %q G%d, failures = %+v, observed = %q", out, hub.registration, hub.endedID, hub.endedGeneration, failures, observed)
+	}
+	if generation, err := readEndMarkerGeneration(marker); generation != 2 || err != nil {
+		t.Fatalf("doctor read after replacement = G%d, %v (ended = %q G%d, failures = %+v, observed = %q)", generation, err, hub.endedID, hub.endedGeneration, failures, observed)
 	}
 	if generation, err := hook.ReadGeneration(marker); generation != 2 || err != nil {
-		t.Fatalf("replacement while doctor held the marker open = G%d, %v; want G2", generation, err)
+		t.Fatalf("replacement while doctor held the marker open = G%d, %v; want G2 (observed = %q)", generation, err, observed)
 	}
 	if _, err := os.Stat(proof); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("SessionEnd left live proof behind: %v", err)
-	}
-	observed, err := os.ReadFile(filepath.Join(root, "hook-observed.log"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+		t.Fatalf("SessionEnd left live proof behind: %v (observed = %q)", err, observed)
 	}
 	if strings.Contains(string(observed), hook.DamagedGenerationProof) {
 		t.Fatalf("SessionEnd recorded damaged proof after replacement: %s", observed)
