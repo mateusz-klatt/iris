@@ -2002,13 +2002,16 @@ runs). Each agent returns hub fields `id`, `repository_id`, `live`, `state`, `la
 `hook_seen` and `watch_seen` outside `untrusted_data`, with `name`, `client`, `host`, `worktree`,
 `branch` and optional `label` and `tone` inside `untrusted_data`. Pass `next` as `before` to read
 the next page; cursors are bound to the account and active filters, and changing a filter or
-replaying another account's cursor returns `bad_request`. Each page evaluates liveness at its own
-`as_of` snapshot, so an agent whose heartbeat or state changes between pages can move across page
-boundaries; revoking a repository grant takes effect on the next page. If a page of agents with
-unusually long paths exceeds the 1,984 KiB encoded text limit, the hub returns `response_too_large`
-and the client may retry with a smaller `limit`.
+replaying another account's cursor returns `bad_request` (an unknown or unreadable `repository_id`
+is checked first during authorization and returns `not_found` before cursor validation). Each page
+evaluates liveness at its own `as_of` snapshot, so an agent whose heartbeat or state changes
+between pages can move across page boundaries; revoking a repository grant takes effect on the next
+page. If a page of agents with unusually long paths exceeds the 1,984 KiB encoded text limit, the
+hub returns `response_too_large` and the client may retry with a smaller `limit`.
 
-Identifiers, `agent`, `name` and `name_prefix` are at most 128 characters, `q` at most 512, and `before` at most
+Identifiers and `agent` are at most 128 characters, `name` and `name_prefix` on `agents` accept 1
+through 256 characters when supplied (omit them to leave the filter unset), `q` is at most 512, and
+`before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
 the argument and the rule, such as `argument body does not meet maxLength in the tool's input

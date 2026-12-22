@@ -435,34 +435,43 @@ func TestConnectorAgentsBoundsSQLAndAuthorization(t *testing.T) {
 	call(t, f.s, "claim", claimRequest(from, "c1", "src/file.go", "exact"))
 	p := ConnectorPrincipalFor(f.tokens(t, ConnectorScopeRead, 0).AccessToken, connectorTestResource)
 
-	// Zero Message, Delivery or Claim queries on ui_agents.
+	// Zero Message, Delivery or Claim queries on ui_agents; also verify real query plans from traced SQL.
 	tracer := traceConnectorReads(t, f)
-	tracer.reset(true)
-	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_agents", Request{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, rec := range tracer.snapshot() {
-		for _, table := range []string{"Message", "Delivery", "Claim"} {
-			if strings.Contains(rec.SQL, "FROM "+table) || strings.Contains(rec.SQL, "JOIN "+table) {
-				t.Errorf("ui_agents touched unrelated table %s: %s", table, rec.SQL)
+	tracedQuery := func(req Request) sqlStatementRecord {
+		t.Helper()
+		tracer.reset(true)
+		if _, err := f.s.CallAuthorized(t.Context(), p, "ui_agents", req); err != nil {
+			t.Fatalf("ui_agents(%+v): %v", req, err)
+		}
+		var found sqlStatementRecord
+		for _, rec := range tracer.snapshot() {
+			for _, table := range []string{"Message", "Delivery", "Claim"} {
+				if strings.Contains(rec.SQL, "FROM "+table) || strings.Contains(rec.SQL, "JOIN "+table) {
+					t.Errorf("ui_agents touched unrelated table %s: %s", table, rec.SQL)
+				}
+			}
+			if strings.Contains(rec.SQL, "FROM matched") {
+				found = rec
 			}
 		}
+		if found.SQL == "" {
+			t.Fatalf("ui_agents(%+v) did not execute matched query", req)
+		}
+		return found
 	}
+	_ = tracedQuery(Request{})
 
 	// Exact name, prefix and repository filters use indexes on Agent.
-	base := `WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,COALESCE(e.last_seen_ms,0) AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,CASE WHEN (` + connectorLiveSQL + `) THEN 1 ELSE 0 END AS live FROM Agent a` + overviewLatestExecutionSQL + ` WHERE ` + overviewAgentFilterSQL + `1=1`
-	tail := `) SELECT id,name,client,host,repository_id,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,live FROM matched WHERE 1=1 ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`
-	now, epoch, tick := f.clock.Now().UnixMilli(), f.s.epoch, f.clock.Tick()
 	for label, tc := range map[string]struct {
-		extra string
-		args  []any
-		want  string
+		req  Request
+		want string
 	}{
-		"exact name": {" AND a.name=?", []any{now, epoch, tick, "x", 51}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name=?)"},
-		"prefix":     {" AND a.name>=? AND a.name<?", []any{now, epoch, tick, "x-", "x.", 51}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name>? AND name<?)"},
-		"repository": {" AND a.repository_id=?", []any{now, epoch, tick, f.repo, 51}, "SEARCH a USING INDEX agent_repository (repository_id=?)"},
+		"exact name": {Request{Agent: "x"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name=?)"},
+		"prefix":     {Request{ConnectorAgentPrefix: "x-"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name>? AND name<?)"},
+		"repository": {Request{RepositoryID: f.repo}, "SEARCH a USING INDEX agent_repository (repository_id=?)"},
 	} {
-		details := queryPlan(t, f.s, base+tc.extra+tail, tc.args...)
+		rec := tracedQuery(tc.req)
+		details := queryPlan(t, f.s, rec.SQL, rec.Args...)
 		if !slices.Contains(details, tc.want) {
 			t.Errorf("%s plan missed %q: %v", label, tc.want, details)
 		}
@@ -472,8 +481,12 @@ func TestConnectorAgentsBoundsSQLAndAuthorization(t *testing.T) {
 	expectError(t, f.s, "ui_agents", Request{}, "forbidden")
 	_, err := f.s.CallAuthorized(t.Context(), Principal{Kind: OwnerPrincipal}, "ui_agents", Request{})
 	consoleError(t, err, "forbidden")
-	senderOnly := ConnectorPrincipalFor(f.anotherAssistant(t).tokens(t, ConnectorScopeSend, 1).AccessToken, connectorTestResource)
-	_, err = f.s.CallAuthorized(t.Context(), senderOnly, "ui_agents", Request{})
+	other := f.anotherAssistant(t)
+	noRead := ConnectorPrincipalFor(other.tokens(t, ConnectorScopeRead, 1).AccessToken, connectorTestResource)
+	if _, err := f.s.db.Exec("UPDATE ConnectorGrant SET access_scopes='offline_access' WHERE client_id=?", other.client.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.CallAuthorized(t.Context(), noRead, "ui_agents", Request{})
 	consoleError(t, err, "insufficient_scope")
 
 	ctx, cancel := context.WithCancel(t.Context())

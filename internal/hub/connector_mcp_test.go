@@ -1950,9 +1950,34 @@ func TestConnectorMCPAgentsLookupPagingAndLimits(t *testing.T) {
 			id, name, hiddenRepo, fmt.Sprintf("/work/hide/%03d", i))
 	}
 
+	// Register a real agent whose generated name exceeds 128 bytes (63-byte host + 64-byte dir = 134 bytes)
+	// and verify that agents lists it and looks it up cleanly by exact name and prefix.
+	longReg, err := h.store.Call(t.Context(), "sessions", store.Request{
+		Client: "codex", Host: strings.Repeat("h", 63), SessionID: "long-generated-name",
+		Cwd: "/synthetic/" + strings.Repeat("d", 64), Worktree: "/synthetic/" + strings.Repeat("d", 64),
+		RemoteURL: "https://example.invalid/allowed-root.git", RootCommit: "allowed-root", Source: "hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longName := longReg["agent"].(map[string]any)["name"].(string)
+	longID := longReg["agent"].(map[string]any)["id"].(string)
+	if len(longName) <= 128 {
+		t.Fatalf("expected generated agent name >128 bytes, got %d (%q)", len(longName), longName)
+	}
+
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 
-	// Targeted exact and literal prefix lookups find entries beyond the first 100 and never leak hidden repos.
+	// Targeted exact and literal prefix lookups find entries beyond 100 and >128-byte generated names,
+	// and never leak hidden repos.
+	longExact, _, result := mcpTool(t, h, access, "agents", map[string]any{"name": longName})
+	if result["isError"] == true || len(longExact["agents"].([]any)) != 1 || longExact["agents"].([]any)[0].(map[string]any)["id"] != longID {
+		t.Fatalf("long generated exact lookup failed: %v %v", longExact, result)
+	}
+	longPrefix, _, result := mcpTool(t, h, access, "agents", map[string]any{"name_prefix": longName[:130]})
+	if result["isError"] == true || len(longPrefix["agents"].([]any)) != 1 || longPrefix["agents"].([]any)[0].(map[string]any)["id"] != longID {
+		t.Fatalf("long generated prefix lookup failed: %v %v", longPrefix, result)
+	}
 	exact, _, result := mcpTool(t, h, access, "agents", map[string]any{"name": "auth-agent-109"})
 	if result["isError"] == true {
 		t.Fatalf("exact lookup failed: %v", result)
@@ -1995,16 +2020,20 @@ func TestConnectorMCPAgentsLookupPagingAndLimits(t *testing.T) {
 		}
 		before = next
 	}
-	if len(seen) != 111 {
-		t.Fatalf("MCP paged %d agents, want 111", len(seen))
+	if len(seen) != 112 {
+		t.Fatalf("MCP paged %d agents, want 112", len(seen))
 	}
 
-	// Schema refusals never echo offending values; 'active' is rejected from state enum.
+	// Schema refusals never echo offending values; empty name/name_prefix, >256-byte names, and 'active' state are refused.
 	for _, tc := range []struct {
 		args map[string]any
 		want string
 		echo string
 	}{
+		{map[string]any{"name": ""}, "argument name does not meet minLength", ""},
+		{map[string]any{"name_prefix": ""}, "argument name_prefix does not meet minLength", ""},
+		{map[string]any{"name": strings.Repeat("n", 257)}, "argument name does not meet maxLength", strings.Repeat("n", 20)},
+		{map[string]any{"name_prefix": strings.Repeat("p", 257)}, "argument name_prefix does not meet maxLength", strings.Repeat("p", 20)},
 		{map[string]any{"state": "active"}, "argument state does not meet enum", "active"},
 		{map[string]any{"limit": 101}, "argument limit does not meet maximum", "101"},
 		{map[string]any{"limit": 0}, "argument limit does not meet minimum", ""},
