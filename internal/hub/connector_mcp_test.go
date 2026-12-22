@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "agent,agents,claims,fleet,search,thread,threads,whoami" {
+	if strings.Join(names, ",") != "agent,agents,claims,fleet,receipts,search,thread,threads,whoami" {
 		t.Fatal("tools", names)
 	}
 
@@ -320,7 +320,8 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal("console send", w.Code, w.Body.String())
 	}
-	thread := connectorJSON(t, w)["thread_id"].(string)
+	sentJSON := connectorJSON(t, w)
+	thread, messageID := sentJSON["thread_id"].(string), sentJSON["message_id"].(string)
 	access, _, _, _ := connectorAccessToken(t, h, "Person")
 
 	for _, tc := range []struct {
@@ -336,6 +337,7 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 		{"threads", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 		{"threads", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject"}},
 		{"thread", map[string]any{"thread_id": thread}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-person-body"}},
+		{"receipts", map[string]any{"message_id": messageID}, []string{"MARK-agent", "MARK-writer"}},
 		{"search", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 	} {
 		structured, text, _ := mcpTool(t, h, access, tc.name, tc.arguments)
@@ -424,6 +426,15 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 			message := structured["messages"].([]any)[0].(map[string]any)
 			if data(message["recipients"].([]any)[0])["name"] != "MARK-agent" {
 				t.Fatal("missing recipient", message)
+			}
+		case "receipts":
+			rec := structured["recipients"].([]any)[0].(map[string]any)
+			if structured["message_id"] != messageID || structured["repository_id"] != repo ||
+				structured["reply_address"] != "human:"+repo || structured["sender_account_id"] != writer.ID ||
+				data(structured)["sender_display_name"] != "MARK-writer" ||
+				!strings.HasPrefix(rec["id"].(string), "dl_") || rec["repository_id"] != repo ||
+				rec["state"] != "pending" || rec["at"] != nil || data(rec)["recipient"] != "MARK-agent" {
+				t.Fatal("receipts envelope", structured)
 			}
 		}
 	}
@@ -569,7 +580,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// The grant's scopes are checked on each call. A call outside them asks for the scope.
 	consoleDB(t, file, "UPDATE ConnectorGrant SET access_scopes='offline_access'")
 	for name, arguments := range map[string]map[string]any{
-		"whoami": {}, "fleet": {}, "agents": {}, "agent": {"agent_id": "ag_x"}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
+		"whoami": {}, "fleet": {}, "agents": {}, "agent": {"agent_id": "ag_x"}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "receipts": {"message_id": "ms_x"}, "search": {"q": "x"},
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
@@ -2414,5 +2425,155 @@ func TestConnectorMCPAgentLookupScopingAndShortening(t *testing.T) {
 	}
 	if _, errText, r := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID}); r["isError"] != true || !strings.Contains(errText, "response_too_large") {
 		t.Fatalf("expected response_too_large when base agent status exceeds limit: r=%v text=%s", r, errText)
+	}
+}
+
+func TestConnectorMCPReceiptsStatesScopeAndPeopleGating(t *testing.T) {
+	h, file := connectorSetup(t, (*Hub).EnableConnectorSend, (*Hub).EnableConnectorPeople)
+	person := consoleAccount(t, h, "Person", "member")
+	colleague := consoleAccount(t, h, "Colleague", "operator")
+	_, opCookie, _ := routeConsoleAccount(t, h, "Sender", "operator")
+	opPrincipal := store.Principal{Kind: store.ConsolePrincipal, SessionDigest: h.console.mac("session", opCookie.Value)}
+
+	sessA := connectorSession(t, h, "rec-a")
+	sessB := connectorSession(t, h, "rec-b")
+	sessC := connectorSession(t, h, "rec-c-hidden")
+	repoA := sessA["repository_id"].(string)
+	repoB := sessB["repository_id"].(string)
+	repoC := sessC["repository_id"].(string)
+	agentAID := sessA["agent"].(map[string]any)["id"].(string)
+	agentBID := sessB["agent"].(map[string]any)["id"].(string)
+	agentCID := sessC["agent"].(map[string]any)["id"].(string)
+
+	// Person has rw on repoA, ro on repoB, and no access on repoC.
+	consoleDB(t, file, "INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,'rw'),(?,?,'ro')",
+		person.ID, repoA, person.ID, repoB)
+
+	sent, err := h.store.CallConsole(t.Context(), opPrincipal, "ui_mail", store.Request{
+		RepositoryID: repoA,
+		Key:          "mcp-receipts-1",
+		To:           []string{agentAID, agentBID, agentCID},
+		People:       []string{person.ID, colleague.ID},
+		Subject:      "MCP receipt check",
+		Body:         "Track delivery states",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageID := sent["message_id"].(string)
+
+	readAccess, _, _, _ := connectorAccessToken(t, h, "Person")
+	peopleAccess := connectorScopeToken(t, h, connectorPeopleScope, `,"allow_send":true,"allow_people":true`)["access_token"].(string)
+
+	findRec := func(out map[string]any, repo string) map[string]any {
+		t.Helper()
+		for _, item := range out["recipients"].([]any) {
+			rec := item.(map[string]any)
+			if rec["repository_id"] == repo {
+				return rec
+			}
+		}
+		t.Fatalf("missing recipient for repo %s in %v", repo, out["recipients"])
+		return nil
+	}
+
+	// 1. pending (at=null), repository_id=repoA selects message via repoA and returns recipients in A+B (hiding C);
+	// read-only grant hides people while keeping unread to_you.
+	got, rawText, res := mcpTool(t, h, readAccess, "receipts", map[string]any{"message_id": messageID, "repository_id": repoA})
+	if res["isError"] == true || got["message_id"] != messageID || got["people"] != nil ||
+		strings.Contains(rawText, repoC) || len(got["recipients"].([]any)) != 2 {
+		t.Fatalf("pending read-only receipts: res=%v got=%v", res, got)
+	}
+	if toYou, _ := got["to_you"].(map[string]any); toYou == nil || toYou["read_at"] != nil {
+		t.Fatalf("expected unread to_you: %v", got["to_you"])
+	}
+	recA := findRec(got, repoA)
+	deliveryID := recA["id"].(string)
+	if !strings.HasPrefix(deliveryID, "dl_") || deliveryID == agentAID || recA["state"] != "pending" || recA["at"] != nil {
+		t.Fatalf("unexpected pending recipient A: %v", recA)
+	}
+
+	// With iris.people granted, people is returned with usernames/display names inside untrusted_data.
+	gotPeople, _, res := mcpTool(t, h, peopleAccess, "receipts", map[string]any{"message_id": messageID, "repository_id": repoA})
+	if res["isError"] == true || len(gotPeople["people"].([]any)) != 2 {
+		t.Fatalf("iris.people receipts failed: res=%v got=%v", res, gotPeople)
+	}
+	for _, item := range gotPeople["people"].([]any) {
+		p := item.(map[string]any)
+		if p["username"] != nil || p["display_name"] != nil || p["untrusted_data"].(map[string]any)["username"] == nil {
+			t.Fatalf("person name leaked outside untrusted_data: %v", p)
+		}
+	}
+
+	// 2. inflight (at=null) after inbox.
+	inboxOut, err := h.store.Call(t.Context(), "inbox", store.Request{
+		ExecutionID: sessA["execution_id"].(string), Generation: sessA["generation"].(int64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveries := inboxOut["deliveries"].([]map[string]any)
+	attempt := deliveries[0]["attempt"].(int64)
+	inflight, _, res := mcpTool(t, h, readAccess, "receipts", map[string]any{"message_id": messageID})
+	if res["isError"] == true {
+		t.Fatalf("inflight receipts error: %v", res)
+	}
+	if r := findRec(inflight, repoA); r["id"] != deliveryID || r["state"] != "inflight" || r["at"] != nil {
+		t.Fatalf("expected inflight with nil at: %v", r)
+	}
+
+	// 3. acked (at != nil outside untrusted_data).
+	if _, err := h.store.Call(t.Context(), "ack", store.Request{
+		ExecutionID: sessA["execution_id"].(string), Generation: sessA["generation"].(int64),
+		Key: deliveryID, Attempt: attempt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	acked, _, res := mcpTool(t, h, readAccess, "receipts", map[string]any{"message_id": messageID})
+	if res["isError"] == true {
+		t.Fatalf("acked receipts error: %v", res)
+	}
+	recAcked := findRec(acked, repoA)
+	if recAcked["state"] != "acked" || recAcked["at"] == nil || recAcked["untrusted_data"].(map[string]any)["at"] != nil {
+		t.Fatalf("expected acked with hub-level at timestamp: %v", recAcked)
+	}
+
+	// 4. handled (at != nil outside untrusted_data, to_you still unread).
+	if _, err := h.store.Call(t.Context(), "ack", store.Request{
+		ExecutionID: sessA["execution_id"].(string), Generation: sessA["generation"].(int64),
+		Key: deliveryID, Attempt: attempt, Handled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handled, _, res := mcpTool(t, h, readAccess, "receipts", map[string]any{"message_id": messageID})
+	if res["isError"] == true {
+		t.Fatalf("handled receipts error: %v", res)
+	}
+	recHandled := findRec(handled, repoA)
+	if recHandled["state"] != "handled" || recHandled["at"] == nil ||
+		handled["to_you"].(map[string]any)["read_at"] != nil {
+		t.Fatalf("expected handled with hub-level at and unchanged to_you: %v", handled)
+	}
+
+	// Schema, validation and authorization refusals without echoing untrusted values.
+	for _, tc := range []struct {
+		args       map[string]any
+		want, echo string
+	}{
+		{map[string]any{}, "argument message_id is required", ""},
+		{map[string]any{"message_id": ""}, "argument message_id does not meet minLength", ""},
+		{map[string]any{"message_id": strings.Repeat("m", 129)}, "argument message_id does not meet maxLength", strings.Repeat("m", 20)},
+		{map[string]any{"message_id": messageID, "repository_id": ""}, "argument repository_id does not meet minLength", ""},
+		{map[string]any{"message_id": messageID, "extra": "secret_val"}, "an argument is not in the tool's input schema", "secret_val"},
+		{map[string]any{"message_id": messageID, "repository_id": repoC}, "not_found", repoC},
+		{map[string]any{"message_id": "ms_unknown_secret"}, "not_found", "ms_unknown_secret"},
+	} {
+		_, errText, r := mcpTool(t, h, readAccess, "receipts", tc.args)
+		if r["isError"] != true || !strings.Contains(errText, tc.want) {
+			t.Fatalf("args %v: got %s, want %q", tc.args, errText, tc.want)
+		}
+		if tc.echo != "" && strings.Contains(errText, tc.echo) {
+			t.Fatalf("args %v echoed %q in %s", tc.args, tc.echo, errText)
+		}
 	}
 }
