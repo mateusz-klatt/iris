@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "fleet,search,thread,threads,whoami" {
+	if strings.Join(names, ",") != "agents,fleet,search,thread,threads,whoami" {
 		t.Fatal("tools", names)
 	}
 
@@ -322,6 +322,7 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 	}{
 		{"whoami", map[string]any{}, []string{"MARK-person", "MARK-repository"}},
 		{"fleet", map[string]any{}, []string{"MARK-repository", "MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch", "MARK-path.go"}},
+		{"agents", map[string]any{}, []string{"MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch"}},
 		{"threads", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 		{"threads", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject"}},
 		{"thread", map[string]any{"thread_id": thread}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-person-body"}},
@@ -359,6 +360,14 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 				data(structured["claims"].([]any)[0])["holder"] != "MARK-agent" ||
 				data(structured["newest_mail"])["sender"] != "MARK-agent" {
 				t.Fatal("tone", listed)
+			}
+		case "agents":
+			listed := structured["agents"].([]any)[0].(map[string]any)
+			if structured["as_of"] == nil || listed["id"] != agentID || listed["repository_id"] != repo ||
+				listed["live"] != true || listed["state"] != "active" || listed["tone"] != nil ||
+				data(listed)["tone"] != "bell" || data(listed)["client"] != "MARK-client" ||
+				data(listed)["name"] != "MARK-agent" || data(listed)["label"] != "MARK-label" {
+				t.Fatal("agents envelope", structured)
 			}
 		case "threads", "search":
 			key := "threads"
@@ -530,7 +539,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// The grant's scopes are checked on each call. A call outside them asks for the scope.
 	consoleDB(t, file, "UPDATE ConnectorGrant SET access_scopes='offline_access'")
 	for name, arguments := range map[string]map[string]any{
-		"whoami": {}, "fleet": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
+		"whoami": {}, "fleet": {}, "agents": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
@@ -1916,4 +1925,140 @@ func TestConnectorMCPThreadPagesFitTheResponseCapAtTheWorstCase(t *testing.T) {
 	// With one more as large as a message can be, the store has a second page of its own.
 	send(strings.Repeat("\x00", 16384))
 	readAll()
+}
+
+func TestConnectorMCPAgentsLookupPagingAndLimits(t *testing.T) {
+	h, file := connectorSetup(t)
+	person := consoleAccount(t, h, "Person", "member")
+	allowed := connectorSession(t, h, "allowed-root")
+	allowedRepo := allowed["repository_id"].(string)
+	hidden := connectorSession(t, h, "hidden-root")
+	hiddenRepo := hidden["repository_id"].(string)
+	consoleDB(t, file, "INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,'ro')", person.ID, allowedRepo)
+
+	// Populate 110 additional authorized agents (111 total) plus 15 unauthorized agents.
+	for i := range 110 {
+		id := fmt.Sprintf("ag_auth_%03d", i)
+		name := fmt.Sprintf("auth-agent-%03d", i)
+		consoleDB(t, file, "INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot,label,tone) VALUES(?,?,?,'host','codex',?,1,?, '')",
+			id, name, allowedRepo, fmt.Sprintf("/work/auth/%03d", i), fmt.Sprintf("Label %03d", i))
+	}
+	for i := range 15 {
+		id := fmt.Sprintf("ag_hide_%03d", i)
+		name := fmt.Sprintf("auth-agent-hidden-%03d", i)
+		consoleDB(t, file, "INSERT INTO Agent(id,name,repository_id,host,client,worktree,slot) VALUES(?,?,?,'host','codex',?,1)",
+			id, name, hiddenRepo, fmt.Sprintf("/work/hide/%03d", i))
+	}
+
+	// Register a real agent whose generated name exceeds 128 bytes (63-byte host + 64-byte dir = 134 bytes)
+	// and verify that agents lists it and looks it up cleanly by exact name and prefix.
+	longReg, err := h.store.Call(t.Context(), "sessions", store.Request{
+		Client: "codex", Host: strings.Repeat("h", 63), SessionID: "long-generated-name",
+		Cwd: "/synthetic/" + strings.Repeat("d", 64), Worktree: "/synthetic/" + strings.Repeat("d", 64),
+		RemoteURL: "https://example.invalid/allowed-root.git", RootCommit: "allowed-root", Source: "hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longName := longReg["agent"].(map[string]any)["name"].(string)
+	longID := longReg["agent"].(map[string]any)["id"].(string)
+	if len(longName) <= 128 {
+		t.Fatalf("expected generated agent name >128 bytes, got %d (%q)", len(longName), longName)
+	}
+
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+
+	// Targeted exact and literal prefix lookups find entries beyond 100 and >128-byte generated names,
+	// and never leak hidden repos.
+	longExact, _, result := mcpTool(t, h, access, "agents", map[string]any{"name": longName})
+	if result["isError"] == true || len(longExact["agents"].([]any)) != 1 || longExact["agents"].([]any)[0].(map[string]any)["id"] != longID {
+		t.Fatalf("long generated exact lookup failed: %v %v", longExact, result)
+	}
+	longPrefix, _, result := mcpTool(t, h, access, "agents", map[string]any{"name_prefix": longName[:130]})
+	if result["isError"] == true || len(longPrefix["agents"].([]any)) != 1 || longPrefix["agents"].([]any)[0].(map[string]any)["id"] != longID {
+		t.Fatalf("long generated prefix lookup failed: %v %v", longPrefix, result)
+	}
+	exact, _, result := mcpTool(t, h, access, "agents", map[string]any{"name": "auth-agent-109"})
+	if result["isError"] == true {
+		t.Fatalf("exact lookup failed: %v", result)
+	}
+	rows := exact["agents"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != "ag_auth_109" || exact["next"] != nil || exact["as_of"] == nil {
+		t.Fatalf("exact lookup result: %v", exact)
+	}
+	prefixed, _, result := mcpTool(t, h, access, "agents", map[string]any{"name_prefix": "auth-agent-10", "state": "offline"})
+	if result["isError"] == true || len(prefixed["agents"].([]any)) != 10 {
+		t.Fatalf("prefix+state lookup failed: %v %v", prefixed, result)
+	}
+
+	// Page through all 111 authorized agents via opaque cursor without duplicates or hidden leaks.
+	seen := map[string]bool{}
+	before := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("MCP agents paging did not terminate")
+		}
+		args := map[string]any{"repository_id": allowedRepo, "limit": 40}
+		if before != "" {
+			args["before"] = before
+		}
+		page, _, res := mcpTool(t, h, access, "agents", args)
+		if res["isError"] == true {
+			t.Fatalf("page %d failed: %v", pages, res)
+		}
+		for _, item := range page["agents"].([]any) {
+			row := item.(map[string]any)
+			id := row["id"].(string)
+			if seen[id] || strings.HasPrefix(id, "ag_hide_") {
+				t.Fatalf("duplicate or hidden id %s", id)
+			}
+			seen[id] = true
+		}
+		next, ok := page["next"].(string)
+		if !ok {
+			break
+		}
+		before = next
+	}
+	if len(seen) != 112 {
+		t.Fatalf("MCP paged %d agents, want 112", len(seen))
+	}
+
+	// Schema refusals never echo offending values; empty name/name_prefix, >256-byte names, and 'active' state are refused.
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+		echo string
+	}{
+		{map[string]any{"name": ""}, "argument name does not meet minLength", ""},
+		{map[string]any{"name_prefix": ""}, "argument name_prefix does not meet minLength", ""},
+		{map[string]any{"name": strings.Repeat("n", 257)}, "argument name does not meet maxLength", strings.Repeat("n", 20)},
+		{map[string]any{"name_prefix": strings.Repeat("p", 257)}, "argument name_prefix does not meet maxLength", strings.Repeat("p", 20)},
+		{map[string]any{"state": "active"}, "argument state does not meet enum", "active"},
+		{map[string]any{"limit": 101}, "argument limit does not meet maximum", "101"},
+		{map[string]any{"limit": 0}, "argument limit does not meet minimum", ""},
+		{map[string]any{"unknown_secret_arg": "secret_val"}, "an argument is not in the tool's input schema", "secret_val"},
+		{map[string]any{"repository_id": hiddenRepo}, "not_found", hiddenRepo},
+	} {
+		_, text, res := mcpTool(t, h, access, "agents", tc.args)
+		if res["isError"] != true || !strings.Contains(text, tc.want) {
+			t.Fatalf("args %v: got %s, want %q", tc.args, text, tc.want)
+		}
+		if tc.echo != "" && strings.Contains(text, tc.echo) {
+			t.Fatalf("args %v echoed input %q in %s", tc.args, tc.echo, text)
+		}
+	}
+
+	// 100 agents with very long paths exceed connectorToolTextLimit -> response_too_large,
+	// while a smaller limit succeeds cleanly.
+	longPath := strings.Repeat("/p", 12000)
+	consoleDB(t, file, "UPDATE Agent SET worktree=? || '/' || id WHERE id LIKE 'ag_auth_%'", longPath)
+	_, text, res := mcpTool(t, h, access, "agents", map[string]any{"limit": 100})
+	if res["isError"] != true || !strings.Contains(text, "response_too_large") {
+		t.Fatalf("expected response_too_large on 100 oversized agents, got %s", text)
+	}
+	small, _, res := mcpTool(t, h, access, "agents", map[string]any{"limit": 5})
+	if res["isError"] == true || len(small["agents"].([]any)) != 5 || small["next"] == nil {
+		t.Fatalf("smaller limit did not recover after response_too_large: %v %v", small, res)
+	}
 }

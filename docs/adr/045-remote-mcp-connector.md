@@ -70,6 +70,7 @@ The first slice is read-only. Slice 4 adds `send`, behind its own scope and flag
 |---|---|---|
 | `whoami` | `iris.read` | account, role and readable repositories |
 | `fleet` | `iris.read` | `ui_overview` (agents, presence, quiet) |
+| `agents` | `iris.read` | `ui_agents` (filtered, cursor-paged readable agents) |
 | `threads` | `iris.read` | `ui_threads` |
 | `thread` | `iris.read` | `ui_thread` |
 | `search` | `iris.read` | `ui_message_search` |

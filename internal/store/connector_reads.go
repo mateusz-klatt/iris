@@ -1,8 +1,13 @@
 package store
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -140,4 +145,140 @@ func connectorThreadPageSQL(visible string) string {
  SELECT m.rowid,SUM(octet_length(m.subject)+octet_length(m.body)) OVER (ORDER BY m.created_ms,m.rowid) AS bytes
  FROM candidates CROSS JOIN Message m ON m.rowid=candidates.rowid
  ), page AS MATERIALIZED (SELECT rowid FROM sized WHERE bytes<=?) `
+}
+
+type connectorAgentsCursor struct {
+	Version int      `json:"v"`
+	Scope   [32]byte `json:"s"`
+	Live    int      `json:"l"`
+	SeenMS  int64    `json:"t"`
+	Name    string   `json:"n"`
+	ID      string   `json:"i"`
+}
+
+// prefixUpperBound returns the smallest string strictly greater than every
+// string beginning with prefix in SQLite's BINARY collation. Valid UTF-8
+// never contains 0xff, so ok is false only for all-0xff raw byte strings.
+func prefixUpperBound(prefix string) (string, bool) {
+	b := []byte(prefix)
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] < 0xff {
+			b[i]++
+			return string(b[:i+1]), true
+		}
+	}
+	return "", false
+}
+
+// consoleAgents lists readable agents with exact/prefix name, repository and
+// state filters applied before keyset cursor paging. It evaluates liveness at
+// one as_of clock snapshot using stored deadlines (like fleet) without touching
+// Message, Delivery or Claim rows.
+func (t *transaction) consoleAgents(r Request) (map[string]any, error) {
+	var stateClause string
+	var stateArgs []any
+	switch r.ConnectorAgentState {
+	case "":
+	case "live":
+		stateClause = " AND live=1"
+	case "inactive":
+		stateClause = " AND live=0"
+	case "lost", "ended", "offline":
+		stateClause = " AND state=?"
+		stateArgs = []any{r.ConnectorAgentState}
+	default:
+		return nil, fail("bad_request", "invalid agent state filter")
+	}
+
+	rawScope, _ := json.Marshal([]string{
+		"ui-agents", t.console.ID, r.RepositoryID, r.Agent, r.ConnectorAgentPrefix, r.ConnectorAgentState,
+	})
+	cursor := connectorAgentsCursor{Version: 1, Scope: sha256.Sum256(rawScope)}
+	if r.Before != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
+		var decoded connectorAgentsCursor
+		if err != nil || json.Unmarshal(raw, &decoded) != nil ||
+			decoded.Version != cursor.Version || decoded.Scope != cursor.Scope ||
+			(decoded.Live != 0 && decoded.Live != 1) || decoded.SeenMS < 0 ||
+			decoded.Name == "" || decoded.ID == "" {
+			return nil, fail("bad_request", "invalid agents cursor or changed scope")
+		}
+		cursor = decoded
+	}
+
+	liveArgs := t.connectorLiveArgs()
+	asOf := time.UnixMilli(liveArgs[0].(int64)).UTC().Format(time.RFC3339Nano)
+	scope, scopeArgs := t.repositoryVisibleSQL("a.repository_id")
+
+	innerWhere := overviewAgentFilterSQL + scope
+	args := slices.Concat(liveArgs, scopeArgs)
+	if r.RepositoryID != "" {
+		innerWhere += " AND a.repository_id=?"
+		args = append(args, r.RepositoryID)
+	}
+	if r.Agent != "" {
+		innerWhere += " AND a.name=?"
+		args = append(args, r.Agent)
+	}
+	if r.ConnectorAgentPrefix != "" {
+		innerWhere += " AND a.name>=?"
+		args = append(args, r.ConnectorAgentPrefix)
+		if upper, ok := prefixUpperBound(r.ConnectorAgentPrefix); ok {
+			innerWhere += " AND a.name<?"
+			args = append(args, upper)
+		}
+	}
+
+	outerWhere := "1=1" + stateClause
+	args = append(args, stateArgs...)
+	if r.Before != "" {
+		outerWhere += " AND (live<? OR (live=? AND (last_seen_ms<? OR (last_seen_ms=? AND (name>? OR (name=? AND id>?))))))"
+		args = append(args, cursor.Live, cursor.Live, cursor.SeenMS, cursor.SeenMS, cursor.Name, cursor.Name, cursor.ID)
+	}
+
+	limit := boundedLimit(r.Limit, 50, 100)
+	q := `WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,COALESCE(e.last_seen_ms,0) AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,CASE WHEN (` + connectorLiveSQL + `) THEN 1 ELSE 0 END AS live FROM Agent a` + overviewLatestExecutionSQL + ` WHERE ` + innerWhere + `) SELECT id,name,client,host,repository_id,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,live FROM matched WHERE ` + outerWhere + ` ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`
+
+	rows, err := t.rows(q, append(args, limit+1)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	agents := []map[string]any{}
+	out := map[string]any{"as_of": asOf}
+	for rows.Next() {
+		if len(agents) == limit {
+			raw, _ := json.Marshal(cursor)
+			out["next"] = base64.RawURLEncoding.EncodeToString(raw)
+			break
+		}
+		var id, name, client, host, repo, worktree, branch, state, label, tone string
+		var seen, hookSeen, watchSeen int64
+		var live int
+		rows.Scan(&id, &name, &client, &host, &repo, &worktree, &branch, &state, &seen, &hookSeen, &watchSeen, &label, &tone, &live)
+		agent := map[string]any{
+			"id":            id,
+			"name":          name,
+			"client":        client,
+			"host":          host,
+			"repository_id": repo,
+			"worktree":      worktree,
+			"branch":        branch,
+			"live":          live == 1,
+			"state":         state,
+			"last_seen":     timestamp(sql.NullInt64{Int64: seen, Valid: seen > 0}),
+			"hook_seen":     timestamp(sql.NullInt64{Int64: hookSeen, Valid: hookSeen > 0}),
+			"watch_seen":    timestamp(sql.NullInt64{Int64: watchSeen, Valid: watchSeen > 0}),
+		}
+		putText(agent, "label", label)
+		putText(agent, "tone", tone)
+		agents = append(agents, agent)
+		cursor.Live, cursor.SeenMS, cursor.Name, cursor.ID = live, seen, name, id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out["agents"] = agents
+	return out, nil
 }

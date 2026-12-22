@@ -555,7 +555,7 @@ func (s *Store) PruneEvents(ctx context.Context, through int64) error {
 
 func isConsoleReadOperation(operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people":
+	case "ui_overview", "ui_deliveries", "ui_threads", "ui_thread", "ui_message_search", "ui_doctor_get", "ui_events", "ui_receipts", "ui_people", "ui_agents":
 		return true
 	default:
 		return false
@@ -571,7 +571,7 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 			}
 		}
 		switch operation {
-		case "ui_receipts", "ui_message_search", "ui_people":
+		case "ui_receipts", "ui_message_search", "ui_people", "ui_agents":
 			if t.console == nil {
 				return fail("forbidden", "a console account session is required")
 			}
@@ -581,6 +581,8 @@ func (s *Store) callRead(ctx context.Context, operation string, r Request) (map[
 				out, err = t.consoleMessageSearch(r)
 			case "ui_people":
 				out, err = t.consolePeople(r)
+			case "ui_agents":
+				out, err = t.consoleAgents(r)
 			default:
 				out, err = t.consoleReceipts(r)
 			}

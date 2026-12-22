@@ -205,7 +205,7 @@ func TestConsoleAuthorshipAppearsInScopedThreadsParticipantsAndDeliveryViews(t *
 }
 
 func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
-	for _, operation := range []string{"ui_overview", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search"} {
+	for _, operation := range []string{"ui_overview", "ui_agents", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search"} {
 		t.Run(operation, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			_, originOut := session(t, s, 1)
@@ -223,6 +223,8 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 			call(t, s, "claim", claimRequest(Request{ExecutionID: originOut["execution_id"].(string), Generation: originOut["generation"].(int64)}, "hidden-claim", "private", "exact"))
 			filter := Request{}
 			switch operation {
+			case "ui_agents":
+				filter = Request{RepositoryID: target, Limit: 1}
 			case "ui_threads":
 				filter = Request{Q: "Named", Agent: agentName(recipientOut), Before: cursor.ThreadID}
 			case "ui_message_search":

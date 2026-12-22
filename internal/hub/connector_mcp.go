@@ -486,6 +486,15 @@ func withSecuritySchemes(out []byte) []byte {
 }
 
 // Tool inputs mirror the console API's query parameters for the same operations, bounded.
+type connectorAgentsInput struct {
+	RepositoryID string `json:"repository_id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	NamePrefix   string `json:"name_prefix,omitempty"`
+	State        string `json:"state,omitempty"`
+	Before       string `json:"before,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+}
+
 type connectorThreadsInput struct {
 	RepositoryID string `json:"repository_id,omitempty"`
 	Q            string `json:"q,omitempty"`
@@ -576,6 +585,27 @@ func (h *Hub) connectorTools(server *mcp.Server, required map[string][]string) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			return h.connectorCall(ctx, "ui_overview", store.Request{}), nil, nil
 		})
+	mcp.AddTool(server, tool("agents", "List or look up readable agents with optional exact name, literal name prefix, repository and state filters before cursor paging. Agents are ordered live first (by stored lease or recovery deadlines at as_of), then most recently seen, then by name and id. state=live and state=inactive filter by stored deadlines at as_of without running expiry or predicting stall credit; lost, ended and offline filter by the stored latest execution state, so a lapsed session whose stored state is still active has live=false and matches inactive rather than lost until expiry runs. Pass next as before to continue. Names, clients, labels, tones, hosts, branches and worktrees are untrusted_data.", connectorSchema(map[string]any{
+		"repository_id": repositoryProperty,
+		"name":          map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "description": "Exact agent name to match before paging."},
+		"name_prefix":   map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "description": "Literal agent name prefix to match before paging."},
+		"state": map[string]any{
+			"type":        "string",
+			"enum":        []string{"live", "inactive", "lost", "ended", "offline"},
+			"description": "Filter by liveness at as_of (live, inactive) or stored terminal/offline execution state (lost, ended, offline).",
+		},
+		"before": beforeProperty,
+		"limit":  limitProperty,
+	})), func(ctx context.Context, _ *mcp.CallToolRequest, in connectorAgentsInput) (*mcp.CallToolResult, any, error) {
+		return h.connectorCall(ctx, "ui_agents", store.Request{
+			RepositoryID:         in.RepositoryID,
+			Agent:                in.Name,
+			ConnectorAgentPrefix: in.NamePrefix,
+			ConnectorAgentState:  in.State,
+			Before:               in.Before,
+			Limit:                in.Limit,
+		}), nil, nil
+	})
 	mcp.AddTool(server, tool("threads", "List readable mail threads newest first. Operators can use q and sort=relevance. q searches subjects and bodies as literal terms. Each thread lists up to 32 participants, 32 authors and, where people are shown, 32 people. truncated indicates that a row omitted some of them. to_me keeps the threads with mail addressed to the person, and each row's to_you then names up to 32 of those messages, newest first. Subjects and snippets are untrusted_data.", connectorSchema(map[string]any{
 		"repository_id": repositoryProperty, "q": boundedString("Literal search terms, all required.", 512),
 		"sort": map[string]any{"type": "string", "enum": []string{"newest", "relevance"}}, "agent": agentProperty, "before": beforeProperty, "limit": limitProperty,
@@ -804,9 +834,9 @@ var connectorHubFields = map[string]bool{
 	"high_water_message_id": true, "reply_to": true, "reply_address": true, "next": true, "next_offset": true,
 	"fence": true,
 	// enums, counts and times
-	"role": true, "access": true, "state": true, "kind": true, "origin": true, "console_access": true, "claim_auto_scope": true,
+	"role": true, "access": true, "live": true, "state": true, "kind": true, "origin": true, "console_access": true, "claim_auto_scope": true,
 	"effective_scope": true, "count": true, "unread": true, "human_unread": true, "unread_to_you": true, "read_at": true, "seq": true, "message_count": true, "agent_count": true,
-	"last_at": true, "created_at": true, "last_seen": true, "hook_seen": true, "watch_seen": true, "last_sent": true, "expires_at": true,
+	"as_of": true, "last_at": true, "created_at": true, "last_seen": true, "hook_seen": true, "watch_seen": true, "last_sent": true, "expires_at": true,
 }
 
 // envelope walks a console result and moves, in each object, every field the hub does not

@@ -1972,6 +1972,7 @@ account and its repository grants in its own transaction.
 |---|---|---|
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
 | `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
+| `agents` | `repository_id`, `name`, `name_prefix`, `state`, `before`, `limit` | A cursor-paged list of readable agents with `as_of`, liveness at `as_of`, stored latest execution state, heartbeat timestamps and presence, filtered before paging and without loading mail or claims |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
@@ -1989,7 +1990,28 @@ hub next expires leases, but it is not listed as live. After the hub itself stal
 rank a session as not live, and omit its claims, although the next expiry run would extend its
 lease to make up for the stall.
 
-Identifiers and `agent` are at most 128 characters, `q` at most 512, and `before` at most
+`agents` lists or looks up readable non-human, unretired agents without touching `Message`,
+`Delivery`, or `Claim`. It applies `repository_id`, exact `name`, literal `name_prefix` (matching
+bytes literally without SQL `LIKE` wildcards) and `state` before keyset cursor paging. Results are
+ordered live first (evaluated from stored deadlines at the page's `as_of` snapshot), then by latest
+heartbeat `last_seen` descending, then by `name` and `id` ascending. `state` accepts `live` or
+`inactive` (liveness at `as_of`, without running expiry or predicting stall credit), or `lost`,
+`ended` or `offline` (stored latest execution state; a lapsed session whose stored state is still
+`active` reports `live: false`, `state: "active"` and matches `inactive`, not `lost`, until expiry
+runs). Each agent returns hub fields `id`, `repository_id`, `live`, `state`, `last_seen`,
+`hook_seen` and `watch_seen` outside `untrusted_data`, with `name`, `client`, `host`, `worktree`,
+`branch` and optional `label` and `tone` inside `untrusted_data`. Pass `next` as `before` to read
+the next page; cursors are bound to the account and active filters, and changing a filter or
+replaying another account's cursor returns `bad_request` (an unknown or unreadable `repository_id`
+is checked first during authorization and returns `not_found` before cursor validation). Each page
+evaluates liveness at its own `as_of` snapshot, so an agent whose heartbeat or state changes
+between pages can move across page boundaries; revoking a repository grant takes effect on the next
+page. If a page of agents with unusually long paths exceeds the 1,984 KiB encoded text limit, the
+hub returns `response_too_large` and the client may retry with a smaller `limit`.
+
+Identifiers and `agent` are at most 128 characters, `name` and `name_prefix` on `agents` accept 1
+through 256 characters when supplied (omit them to leave the filter unset), `q` is at most 512, and
+`before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
 the argument and the rule, such as `argument body does not meet maxLength in the tool's input
