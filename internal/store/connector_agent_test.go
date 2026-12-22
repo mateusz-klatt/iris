@@ -107,8 +107,10 @@ func TestConnectorAgentLookupStatesTimestampsAndClaims(t *testing.T) {
 	// Advance 14m, refresh mainReq (keeping it live) and set lost state, then advance 2m with NO writes
 	// so lapsedReq stays stored state='active' while its deadline has passed (live=false).
 	f.clock.advance(14 * time.Minute)
-	call(t, f.s, "heartbeat", Request{ExecutionID: mainReq.ExecutionID, Generation: mainReq.Generation})
+	call(t, f.s, "heartbeat", Request{ExecutionID: mainReq.ExecutionID, Generation: mainReq.Generation, Source: "hook"})
 	nowSeen := f.clock.Now().UnixMilli()
+	wantHookSeen := time.UnixMilli(nowSeen - 500).UTC().Format(time.RFC3339Nano)
+	wantWatchSeen := time.UnixMilli(nowSeen - 250).UTC().Format(time.RFC3339Nano)
 	if _, err := f.s.db.Exec("UPDATE Execution SET hook_seen_ms=?,watch_seen_ms=? WHERE id=?", nowSeen-500, nowSeen-250, mainReq.ExecutionID); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +129,7 @@ func TestConnectorAgentLookupStatesTimestampsAndClaims(t *testing.T) {
 	if got["as_of"] != wantAsOf || got["id"] != mainID || got["name"] != mainName ||
 		got["repository_id"] != f.repo || got["live"] != true || got["state"] != "active" ||
 		got["label"] != "Lead Agent" || got["tone"] != "chime" || got["unread"] != 1 ||
-		got["last_seen"] == nil || got["hook_seen"] == nil || got["watch_seen"] == nil || got["last_sent"] == nil ||
+		got["last_seen"] == nil || got["hook_seen"] != wantHookSeen || got["watch_seen"] != wantWatchSeen || got["last_sent"] == nil ||
 		got["truncated"] != nil {
 		t.Fatalf("unexpected main agent status: %v", got)
 	}
@@ -187,6 +189,29 @@ func TestConnectorAgentLookupStatesTimestampsAndClaims(t *testing.T) {
 	longGot, err := f.s.CallAuthorized(t.Context(), p, "ui_agent", Request{Agent: longName})
 	if err != nil || longGot["id"] != longID || longGot["name"] != longName {
 		t.Fatalf("long >128-byte agent name lookup: %v, err=%v", longGot, err)
+	}
+
+	// 5. Single clock sample: agent liveness, claim-holder liveness, claim expiry and as_of all read one wall-clock value.
+	tracer := traceConnectorReads(t, f)
+	f.s.clock = steppingClock{f.clock}
+	tracer.reset(true)
+	snap, err := f.s.CallAuthorized(t.Context(), p, "ui_agent", Request{ConnectorAgentID: mainID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agentLiveNow, claimLiveNow, claimExpNow int64
+	for _, rec := range tracer.snapshot() {
+		switch {
+		case strings.Contains(rec.SQL, "FROM Agent a"):
+			agentLiveNow = rec.Args[0].(int64)
+		case strings.Contains(rec.SQL, "FROM Claim c"):
+			claimLiveNow = rec.Args[1].(int64)
+			claimExpNow = rec.Args[4].(int64)
+		}
+	}
+	snapAsOf := time.UnixMilli(agentLiveNow).UTC().Format(time.RFC3339Nano)
+	if agentLiveNow == 0 || agentLiveNow != claimLiveNow || claimLiveNow != claimExpNow || snap["as_of"] != snapAsOf {
+		t.Fatalf("single clock snapshot mismatch: as_of=%v agent=%d claimLive=%d claimExp=%d", snap["as_of"], agentLiveNow, claimLiveNow, claimExpNow)
 	}
 }
 

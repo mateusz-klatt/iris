@@ -2028,7 +2028,9 @@ Unreadable cross-repository claims are filtered out before the 100-claim cap and
 `truncated`. If more than 100 readable live claims exist, or if the hub halves embedded claims (down
 to `[]`) so the agent status stays within the 1,984 KiB encoded text limit, `truncated: true` is
 returned outside `untrusted_data`; call `claims` with `agent_id` (and the same `repository_id` if
-scoped) to fetch the full list from page 1 and page using its `next` cursor.
+scoped) to fetch the full list from page 1 and page using its `next` cursor. If a `claims` page
+itself exceeds the 1,984 KiB limit, retry `claims` with a smaller `limit` and the same `before`
+cursor.
 
 `claims` lists or looks up unrevoked live claims in readable repositories without touching `Message`
 or `Delivery`. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
