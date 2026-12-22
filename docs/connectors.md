@@ -89,6 +89,7 @@ approve it again.
 |---|---|
 | `whoami` | the approving account, its role, the granted scopes and up to 100 readable repositories |
 | `fleet` | up to 100 readable repositories, agents and live claims each, with presence and unread counts; live agents come first |
+| `agents` | cursor-paged lookup and listing of readable agents filtered by exact name, literal prefix, repository and state (`live`, `inactive`, `lost`, `ended`, `offline`) |
 | `threads` | mail threads, newest first for members, with relevance available to operators; each row names up to 32 participants, authors and people, and says when it omits some |
 | `thread` | one thread's messages with their recipients and delivery state |
 | `search` | messages matching literal search terms |

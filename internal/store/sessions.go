@@ -70,8 +70,10 @@ type Request struct {
 	OmitSessionLists bool `json:"-"`
 
 	// Connector selectors are supplied by the MCP transport after parsing its tool input.
-	ConnectorIdentityOnly bool `json:"-"`
-	ConnectorThreadOffset int  `json:"-"`
+	ConnectorIdentityOnly bool   `json:"-"`
+	ConnectorThreadOffset int    `json:"-"`
+	ConnectorAgentPrefix  string `json:"-"`
+	ConnectorAgentState   string `json:"-"`
 
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.
