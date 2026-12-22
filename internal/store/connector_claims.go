@@ -4,7 +4,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -24,8 +23,8 @@ const (
 func claimsCursorAEAD(key []byte) cipher.AEAD {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("iris ui_claims cursor aead v1\x00"))
-	block, _ := aes.NewCipher(mac.Sum(nil)) // 32-byte HMAC-SHA256 key never errors
-	aead, _ := cipher.NewGCM(block)         // 16-byte AES block never errors
+	block, _ := aes.NewCipher(mac.Sum(nil))        // 32-byte HMAC-SHA256 key never errors
+	aead, _ := cipher.NewGCMWithRandomNonce(block) // 16-byte AES block never errors, including under fips140=only
 	return aead
 }
 
@@ -33,19 +32,16 @@ func encodeClaimsCursor(aead cipher.AEAD, scope [sha256.Size]byte, fence int64) 
 	var plain [connectorClaimsCursorPlainLen]byte
 	plain[0] = connectorClaimsCursorVersion
 	binary.BigEndian.PutUint64(plain[1:], uint64(fence))
-	var nonce [12]byte
-	_, _ = rand.Read(nonce[:]) // crypto/rand.Read never returns an error
-	sealed := aead.Seal(nonce[:], nonce[:], plain[:], scope[:])
+	sealed := aead.Seal(nil, nil, plain[:], scope[:])
 	return base64.RawURLEncoding.EncodeToString(sealed)
 }
 
 func decodeClaimsCursor(aead cipher.AEAD, encoded string, wantScope [sha256.Size]byte) (int64, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
-	nonceSize := aead.NonceSize()
-	if err != nil || len(raw) != nonceSize+connectorClaimsCursorPlainLen+aead.Overhead() {
+	if err != nil || len(raw) != connectorClaimsCursorPlainLen+aead.Overhead() {
 		return 0, fail("bad_request", "invalid claims cursor or changed scope")
 	}
-	plain, err := aead.Open(nil, raw[:nonceSize], raw[nonceSize:], wantScope[:])
+	plain, err := aead.Open(nil, nil, raw, wantScope[:])
 	if err != nil || plain[0] != connectorClaimsCursorVersion {
 		return 0, fail("bad_request", "invalid claims cursor or changed scope")
 	}

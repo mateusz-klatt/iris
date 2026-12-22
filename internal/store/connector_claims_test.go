@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -517,9 +516,7 @@ func TestConnectorClaimsCursorEncryptionScopeAndTamperRejection(t *testing.T) {
 	var v2Plain [connectorClaimsCursorPlainLen]byte
 	v2Plain[0] = 2
 	binary.BigEndian.PutUint64(v2Plain[1:], 1)
-	var nonce [12]byte
-	_, _ = rand.Read(nonce[:])
-	wrongVersionCursor := base64.RawURLEncoding.EncodeToString(aead.Seal(nonce[:], nonce[:], v2Plain[:], scopeHash[:]))
+	wrongVersionCursor := base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, v2Plain[:], scopeHash[:]))
 	zeroFenceCursor := encodeClaimsCursor(aead, scopeHash, 0)
 
 	for name, tc := range map[string]struct {
