@@ -1973,6 +1973,7 @@ account and its repository grants in its own transaction.
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
 | `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
 | `agents` | `repository_id`, `name`, `name_prefix`, `state`, `before`, `limit` | A cursor-paged list of readable agents with `as_of`, liveness at `as_of`, stored latest execution state, heartbeat timestamps and presence, filtered before paging and without loading mail or claims |
+| `claims` | `repository_id`, `agent_id`, `holder`, `path`, `path_prefix`, `kind`, `origin`, `before`, `limit` | A cursor-paged list of live claims in readable repositories with `as_of` and `holder_id`, filtered before paging and omitting global claim fence counters |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
@@ -2009,8 +2010,26 @@ between pages can move across page boundaries; revoking a repository grant takes
 page. If a page of agents with unusually long paths exceeds the 1,984 KiB encoded text limit, the
 hub returns `response_too_large` and the client may retry with a smaller `limit`.
 
-Identifiers and `agent` are at most 128 characters, `name` and `name_prefix` on `agents` accept 1
-through 256 characters when supplied (omit them to leave the filter unset), `q` is at most 512, and
+`claims` lists or looks up unrevoked live claims in readable repositories without touching `Message`
+or `Delivery`. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
+stored deadlines at the page's `as_of` snapshot, without running expiry or predicting stall credit.
+Filters (`repository_id`, `agent_id`, exact `holder` name, relative POSIX `path` or `path_prefix`
+evaluated under each repository's `sensitive` or Unicode caseless `folded` case policy without SQL
+`LIKE` wildcards, `kind`, and `origin`) apply before cursor paging; `path` matches exact claims on
+that path as well as enclosing directory or repo-wide prefix claims, while `path_prefix` matches
+every claim overlapping that subtree. Each claim returns hub fields `repository_id`, `kind`,
+`origin`, `effective_scope` and `expires_at` outside `untrusted_data` (plus `holder_id` when the
+holder's home repository is also readable, and omitting the global `fence` counter), with `holder`,
+`path`, `worktree_path`, `branch`, `host` and, when the holder's home repository is readable,
+optional `holder_label` inside `untrusted_data`. `agent_id` matches only holders whose home
+repository is readable. Pass `next` as `before` to continue; cursors are sealed with AES-256-GCM
+under a dedicated subkey of the hub's connector key, bound to the account and active filters, and
+constant-size regardless of claim path length or activity in unreadable repositories.
+
+Identifiers, `agent` and `agent_id` are at most 128 characters (`agent_id` at least 1 when
+supplied), `name` and `name_prefix` on `agents` and `holder` on `claims` accept 1
+through 256 characters when supplied (omit them to leave the filter unset), `path`, `path_prefix`
+and `q` are at most 512 (`path` and `path_prefix` at least 1 when supplied), and
 `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
 are refused. Arguments outside the tool's input schema get a `bad_request` tool error that names
