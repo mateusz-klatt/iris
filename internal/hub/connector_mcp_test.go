@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "agents,claims,fleet,search,thread,threads,whoami" {
+	if strings.Join(names, ",") != "agent,agents,claims,fleet,search,thread,threads,whoami" {
 		t.Fatal("tools", names)
 	}
 
@@ -331,6 +331,7 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 		{"whoami", map[string]any{}, []string{"MARK-person", "MARK-repository"}},
 		{"fleet", map[string]any{}, []string{"MARK-repository", "MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch", "MARK-path.go"}},
 		{"agents", map[string]any{}, []string{"MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch"}},
+		{"agent", map[string]any{"agent_id": agentID}, []string{"MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch", "MARK-path.go"}},
 		{"claims", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-branch", "MARK-path.go"}},
 		{"threads", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 		{"threads", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject"}},
@@ -377,6 +378,17 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 				data(listed)["tone"] != "bell" || data(listed)["client"] != "MARK-client" ||
 				data(listed)["name"] != "MARK-agent" || data(listed)["label"] != "MARK-label" {
 				t.Fatal("agents envelope", structured)
+			}
+		case "agent":
+			embedded := structured["claims"].([]any)[0].(map[string]any)
+			if structured["as_of"] == nil || structured["id"] != agentID || structured["repository_id"] != repo ||
+				structured["live"] != true || structured["state"] != "active" || structured["tone"] != nil ||
+				data(structured)["tone"] != "bell" || data(structured)["client"] != "MARK-client" ||
+				data(structured)["name"] != "MARK-agent" || data(structured)["label"] != "MARK-label" ||
+				embedded["repository_id"] != repo || embedded["kind"] != "exact" || embedded["origin"] != "explicit" ||
+				embedded["effective_scope"] != "repository" || embedded["fence"] != nil ||
+				data(embedded)["path"] != "MARK-path.go" || data(embedded)["branch"] != "MARK-branch" {
+				t.Fatal("agent envelope", structured)
 			}
 		case "claims":
 			listed := structured["claims"].([]any)[0].(map[string]any)
@@ -557,7 +569,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// The grant's scopes are checked on each call. A call outside them asks for the scope.
 	consoleDB(t, file, "UPDATE ConnectorGrant SET access_scopes='offline_access'")
 	for name, arguments := range map[string]map[string]any{
-		"whoami": {}, "fleet": {}, "agents": {}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
+		"whoami": {}, "fleet": {}, "agents": {}, "agent": {"agent_id": "ag_x"}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
@@ -2249,5 +2261,158 @@ func TestConnectorMCPClaimsLookupPagingAndLimits(t *testing.T) {
 	small, _, res := mcpTool(t, h, access, "claims", map[string]any{"limit": 5})
 	if res["isError"] == true || len(small["claims"].([]any)) != 5 || small["next"] == nil {
 		t.Fatalf("smaller limit did not recover after response_too_large: %v %v", small, res)
+	}
+}
+
+func TestConnectorMCPAgentLookupScopingAndShortening(t *testing.T) {
+	h, file := connectorSetup(t)
+	person := consoleAccount(t, h, "Person", "member")
+	primary := connectorSession(t, h, "agent-primary")
+	secondary := connectorSession(t, h, "agent-secondary")
+	hidden := connectorSession(t, h, "agent-hidden")
+	primaryRepo := primary["repository_id"].(string)
+	secondaryRepo := secondary["repository_id"].(string)
+	hiddenRepo := hidden["repository_id"].(string)
+	primaryID := primary["agent"].(map[string]any)["id"].(string)
+	primaryExec := primary["execution_id"].(string)
+	primaryGen := primary["generation"].(int64)
+	hiddenID := hidden["agent"].(map[string]any)["id"].(string)
+	hiddenName := hidden["agent"].(map[string]any)["name"].(string)
+
+	// Real generated agent name exceeding 128 bytes (63-byte host + 64-byte worktree dir).
+	longHost := strings.Repeat("h", 63)
+	longDir := strings.Repeat("d", 64)
+	longSession, err := h.store.Call(t.Context(), "sessions", store.Request{
+		Client: "codex", Host: longHost, SessionID: "agent-long-name",
+		Cwd: "/synthetic/" + longDir, Worktree: "/synthetic/" + longDir,
+		RemoteURL: "https://example.invalid/agent-primary.git", RootCommit: "agent-primary", Source: "hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longID := longSession["agent"].(map[string]any)["id"].(string)
+	longName := longSession["agent"].(map[string]any)["name"].(string)
+	if len(longName) <= 128 {
+		t.Fatalf("expected generated agent name >128 bytes, got %d (%q)", len(longName), longName)
+	}
+
+	consoleDB(t, file, "INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,'ro'),(?,?,'ro')",
+		person.ID, primaryRepo, person.ID, secondaryRepo)
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+
+	// Give primary 2 live claims in primaryRepo, 1 in secondaryRepo and 1 in hiddenRepo.
+	for i := range 2 {
+		if _, err := h.store.Call(t.Context(), "claim", store.Request{
+			ExecutionID: primaryExec, Generation: primaryGen,
+			Key: fmt.Sprintf("p-%d", i), Path: fmt.Sprintf("pkg/p-%d.go", i), Kind: "exact",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consoleDB(t, file, `INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch)
+		VALUES(?,?,'exact','cross/sec.go','cross/sec.go','explicit',(SELECT boot_epoch FROM Execution WHERE id=?)),
+		      (?,?,'exact','secret/hide.go','secret/hide.go','explicit',(SELECT boot_epoch FROM Execution WHERE id=?))`,
+		primaryExec, secondaryRepo, primaryExec, primaryExec, hiddenRepo, primaryExec)
+
+	// Unscoped lookup by agent_id returns primary + secondary claims, never hidden or fence.
+	got, rawText, res := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID})
+	if res["isError"] == true || got["id"] != primaryID || got["live"] != true || got["truncated"] != nil ||
+		strings.Contains(rawText, `"fence":`) || strings.Contains(rawText, "secret/hide.go") ||
+		len(got["claims"].([]any)) != 3 {
+		t.Fatalf("unscoped agent lookup: res=%v got=%v", res, got)
+	}
+
+	// Scoped lookup with repository_id restricts both home repo and embedded claims.
+	scoped, _, res := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID, "repository_id": primaryRepo})
+	if res["isError"] == true || len(scoped["claims"].([]any)) != 2 {
+		t.Fatalf("scoped agent lookup: res=%v scoped=%v", res, scoped)
+	}
+
+	// Exact lookup of >128-byte generated agent name via POST /mcp succeeds.
+	longGot, _, res := mcpTool(t, h, access, "agent", map[string]any{"name": longName})
+	if res["isError"] == true || longGot["id"] != longID ||
+		longGot["untrusted_data"].(map[string]any)["name"] != longName {
+		t.Fatalf("long name lookup failed: res=%v got=%v", res, longGot)
+	}
+
+	// Validation, schema and zero-oracle error cases without echoing untrusted values.
+	for _, tc := range []struct {
+		args       map[string]any
+		want, echo string
+	}{
+		{map[string]any{}, "bad_request", ""},
+		{map[string]any{"agent_id": primaryID, "name": longName}, "bad_request", ""},
+		{map[string]any{"agent_id": ""}, "argument agent_id does not meet minLength", ""},
+		{map[string]any{"agent_id": strings.Repeat("a", 129)}, "argument agent_id does not meet maxLength", strings.Repeat("a", 20)},
+		{map[string]any{"name": ""}, "argument name does not meet minLength", ""},
+		{map[string]any{"name": strings.Repeat("n", 257)}, "argument name does not meet maxLength", strings.Repeat("n", 20)},
+		{map[string]any{"agent_id": primaryID, "repository_id": ""}, "argument repository_id does not meet minLength", ""},
+		{map[string]any{"agent_id": primaryID, "extra": "secret_arg"}, "an argument is not in the tool's input schema", "secret_arg"},
+		{map[string]any{"agent_id": primaryID, "repository_id": hiddenRepo}, "not_found", hiddenRepo},
+		{map[string]any{"agent_id": hiddenID}, "not_found", hiddenID},
+		{map[string]any{"name": hiddenName}, "not_found", hiddenName},
+	} {
+		_, errText, r := mcpTool(t, h, access, "agent", tc.args)
+		if r["isError"] != true || !strings.Contains(errText, tc.want) {
+			t.Fatalf("args %v: got %s, want %q", tc.args, errText, tc.want)
+		}
+		if tc.echo != "" && strings.Contains(errText, tc.echo) {
+			t.Fatalf("args %v echoed %q in %s", tc.args, tc.echo, errText)
+		}
+	}
+
+	// Oversized real embedded claims (100 claims with very long paths) are halved by shortenAgentClaims
+	// with truncated=true outside untrusted_data so agent status remains retrievable, and claims(agent_id=...)
+	// pages from page 1 cleanly.
+	for i := 2; i < 100; i++ {
+		if _, err := h.store.Call(t.Context(), "claim", store.Request{
+			ExecutionID: primaryExec, Generation: primaryGen,
+			Key: fmt.Sprintf("p-%d", i), Path: fmt.Sprintf("pkg/p-%03d.go", i), Kind: "exact",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	longSeg := strings.Repeat("p/", 12000) + "f.go"
+	consoleDB(t, file, "UPDATE Claim SET path=? || CAST(fence AS TEXT) WHERE repository_id=?", longSeg, primaryRepo)
+	shortened, shortenedText, res := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID, "repository_id": primaryRepo})
+	if res["isError"] == true || shortened["id"] != primaryID || shortened["truncated"] != true ||
+		len(shortened["claims"].([]any)) == 0 || len(shortened["claims"].([]any)) >= 100 ||
+		strings.Contains(shortenedText, `"fence":`) {
+		t.Fatalf("expected shortened agent claims with truncated=true: res=%v len=%v truncated=%v",
+			res, len(shortened["claims"].([]any)), shortened["truncated"])
+	}
+	cont, _, res := mcpTool(t, h, access, "claims", map[string]any{"agent_id": primaryID, "repository_id": primaryRepo, "limit": 5})
+	if res["isError"] == true || len(cont["claims"].([]any)) != 5 || cont["next"] == nil {
+		t.Fatalf("claims continuation failed: res=%v cont=%v", res, cont)
+	}
+
+	// Verify wire-escape expansion trimming, 1 -> 0 claim trimming returning claims:[] + truncated:true,
+	// and oversized base status (with 0 claims) stopping with response_too_large (no retry loop).
+	origCall := h.call
+	t.Cleanup(func() { h.call = origCall })
+
+	// Escaped control-character claim: compact JSON fits in buffer (~1.92 MiB), but wire escaping pushes past limit -> 1 -> 0.
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		return map[string]any{
+			"as_of": "2026-01-01T00:00:00Z", "id": primaryID, "repository_id": primaryRepo,
+			"live": true, "state": "active", "unread": 0,
+			"claims": []map[string]any{{"repository_id": primaryRepo, "path": strings.Repeat("\x00", 320000), "kind": "exact", "origin": "explicit", "effective_scope": "repository"}},
+		}, nil
+	}
+	emptied, _, res := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID})
+	if res["isError"] == true || emptied["id"] != primaryID || emptied["truncated"] != true || len(emptied["claims"].([]any)) != 0 {
+		t.Fatalf("expected 1->0 shortened claims with truncated=true: res=%v got=%v", res, emptied)
+	}
+
+	// Base status itself exceeds limit with 0 claims -> stops cleanly with response_too_large.
+	h.call = func(context.Context, string, store.Request) (map[string]any, error) {
+		return map[string]any{
+			"as_of": "2026-01-01T00:00:00Z", "id": primaryID, "repository_id": primaryRepo,
+			"name": strings.Repeat("x", (2<<20)+1), "live": true, "state": "active", "unread": 0,
+			"claims": []map[string]any{},
+		}, nil
+	}
+	if _, errText, r := mcpTool(t, h, access, "agent", map[string]any{"agent_id": primaryID}); r["isError"] != true || !strings.Contains(errText, "response_too_large") {
+		t.Fatalf("expected response_too_large when base agent status exceeds limit: r=%v text=%s", r, errText)
 	}
 }
