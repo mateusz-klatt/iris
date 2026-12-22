@@ -205,7 +205,7 @@ func TestConsoleAuthorshipAppearsInScopedThreadsParticipantsAndDeliveryViews(t *
 }
 
 func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
-	for _, operation := range []string{"ui_overview", "ui_agents", "ui_claims", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search"} {
+	for _, operation := range []string{"ui_overview", "ui_agents", "ui_agent", "ui_claims", "ui_threads", "ui_thread", "ui_deliveries", "ui_receipts", "ui_message_search"} {
 		t.Run(operation, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			_, originOut := session(t, s, 1)
@@ -219,7 +219,7 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 			accepted := acceptedConsoleSend(t, s, author, "accepted", request)
 			clock.advance(time.Second)
 			cursor := acceptedConsoleSend(t, s, author, "cursor", request)
-			if operation == "ui_claims" {
+			if operation == "ui_claims" || operation == "ui_agent" {
 				recipientRef := Request{ExecutionID: recipientOut["execution_id"].(string), Generation: recipientOut["generation"].(int64)}
 				call(t, s, "claim", claimRequest(recipientRef, "visible-1", "src/a.go", "exact"))
 				call(t, s, "claim", claimRequest(recipientRef, "visible-2", "src/b.go", "exact"))
@@ -231,6 +231,8 @@ func TestConsoleScopedReadFailuresRollBackAndRetry(t *testing.T) {
 			switch operation {
 			case "ui_agents", "ui_claims":
 				filter = Request{RepositoryID: target, Limit: 1}
+			case "ui_agent":
+				filter = Request{ConnectorAgentID: recipientOut["agent"].(map[string]any)["id"].(string), RepositoryID: target}
 			case "ui_threads":
 				filter = Request{Q: "Named", Agent: agentName(recipientOut), Before: cursor.ThreadID}
 			case "ui_message_search":

@@ -1973,6 +1973,7 @@ account and its repository grants in its own transaction.
 | `whoami` | none | Live account and role, grant scopes, and up to 100 readable repositories |
 | `fleet` | none | Up to 100 readable repositories, agents and live claims each, with presence, unread counts and up to 32 recent mail entries. Agents come live first, then most recently seen, then by name. The MCP projection omits message sequence and claim fence counters. |
 | `agents` | `repository_id`, `name`, `name_prefix`, `state`, `before`, `limit` | A cursor-paged list of readable agents with `as_of`, liveness at `as_of`, stored latest execution state, heartbeat timestamps and presence, filtered before paging and without loading mail or claims |
+| `agent` | `agent_id` or `name` (exactly one required), `repository_id` | One readable agent's status (`as_of`, `live`, `state`, heartbeat/hook/watch/last-sent timestamps, `unread`, presence) and up to 100 live claims it holds in readable repositories without global fences |
 | `claims` | `repository_id`, `agent_id`, `holder`, `path`, `path_prefix`, `kind`, `origin`, `before`, `limit` | A cursor-paged list of live claims in readable repositories with `as_of` and `holder_id`, filtered before paging and omitting global claim fence counters |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
@@ -1980,7 +1981,7 @@ account and its repository grants in its own transaction.
 | `people` | `repository_id` (required), `before`, `limit` | A page of the people who can be named on mail from a repository the account can write to |
 | `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per agent |
 
-`whoami` and `fleet` include `truncated: true` when a capped list omits entries. In `threads`
+`whoami`, `fleet` and `agent` include `truncated: true` when a capped or shortened list omits entries. In `threads`
 the flag appears on each affected row. When the agents list is cut, `fleet` also gives
 `agent_count`, the number of agents the account may read. The hub keeps both fields outside
 `untrusted_data`. An agent is live while its latest session holds its lease or is within the
@@ -2010,6 +2011,25 @@ between pages can move across page boundaries; revoking a repository grant takes
 page. If a page of agents with unusually long paths exceeds the 1,984 KiB encoded text limit, the
 hub returns `response_too_large` and the client may retry with a smaller `limit`.
 
+`agent` inspects one readable non-human, non-retired agent selected by exact `agent_id` or exact
+`name` (providing neither or both returns `bad_request`; unknown, unreadable-repository, retired or
+human agents all return `not_found`). When `repository_id` is supplied, authorization verifies it
+first (`not_found` for unknown or unreadable repositories) and the query restricts both the agent's
+home repository and its embedded live claims to that repository; omitting `repository_id` searches
+every readable repository and includes live claims held by the agent across all readable
+repositories. Agent liveness, claim-holder liveness and claim expiry are evaluated at one `as_of`
+clock snapshot without running expiry or predicting stall credit. Top-level hub fields are `as_of`,
+`id`, `repository_id`, `live`, `state`, `last_seen`, `hook_seen`, `watch_seen`, `last_sent`,
+`unread`, `claims` and optional `truncated`; `name`, `client`, `host`, `worktree`, `branch`,
+optional `label` and optional `tone` sit inside `untrusted_data`. Each embedded claim returns hub
+fields `repository_id`, `kind`, `origin`, `effective_scope` and `expires_at` (omitting global
+`fence` counters) with `path`, `worktree_path`, `branch` and `host` inside `untrusted_data`.
+Unreadable cross-repository claims are filtered out before the 100-claim cap and never set
+`truncated`. If more than 100 readable live claims exist, or if the hub halves embedded claims (down
+to `[]`) so the agent status stays within the 1,984 KiB encoded text limit, `truncated: true` is
+returned outside `untrusted_data`; call `claims` with `agent_id` (and the same `repository_id` if
+scoped) to fetch the full list from page 1 and page using its `next` cursor.
+
 `claims` lists or looks up unrevoked live claims in readable repositories without touching `Message`
 or `Delivery`. Liveness of both the holding session and the claim (`expires_at`) is evaluated from
 stored deadlines at the page's `as_of` snapshot, without running expiry or predicting stall credit.
@@ -2026,9 +2046,10 @@ repository is readable. Pass `next` as `before` to continue; cursors are sealed 
 under a dedicated subkey of the hub's connector key, bound to the account and active filters, and
 constant-size regardless of claim path length or activity in unreadable repositories.
 
-Identifiers, `agent` and `agent_id` are at most 128 characters (`agent_id` at least 1 when
-supplied), `name` and `name_prefix` on `agents` and `holder` on `claims` accept 1
-through 256 characters when supplied (omit them to leave the filter unset), `path`, `path_prefix`
+Identifiers, `agent` and `agent_id` are at most 128 characters (`agent_id` and `agent`'s
+`repository_id` at least 1 when supplied), `name` and `name_prefix` on `agents`, `name` on `agent`
+and `holder` on `claims` accept 1 through 256 characters when supplied (omit them to leave the
+filter unset), `path`, `path_prefix`
 and `q` are at most 512 (`path` and `path_prefix` at least 1 when supplied), and
 `before` at most
 1024. `limit` accepts 1 through 100 and `offset` accepts 0 through 1048576. Unknown arguments
