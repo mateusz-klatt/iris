@@ -152,7 +152,7 @@ func TestConnectorMCPReadToolsActAsThePerson(t *testing.T) {
 			t.Fatal("tool", tool)
 		}
 	}
-	if strings.Join(names, ",") != "agents,fleet,search,thread,threads,whoami" {
+	if strings.Join(names, ",") != "agents,claims,fleet,search,thread,threads,whoami" {
 		t.Fatal("tools", names)
 	}
 
@@ -256,6 +256,14 @@ func TestConnectorFleetHidesGlobalActivityCounters(t *testing.T) {
 			t.Errorf("fleet exposed the global %s counter", field)
 		}
 	}
+	pagedClaims, claimsEncoded, _ := mcpTool(t, h, access, "claims", nil)
+	claimRows, _ := pagedClaims["claims"].([]any)
+	if len(claimRows) == 0 {
+		t.Fatal("claims tool returned no fixture row")
+	}
+	if _, present := claimRows[0].(map[string]any)["fence"]; present || strings.Contains(claimsEncoded, `"fence":`) {
+		t.Errorf("claims exposed the global fence counter: %s", claimsEncoded)
+	}
 }
 
 // markedOutside reports every string that holds the marker outside an untrusted_data object,
@@ -323,6 +331,7 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 		{"whoami", map[string]any{}, []string{"MARK-person", "MARK-repository"}},
 		{"fleet", map[string]any{}, []string{"MARK-repository", "MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch", "MARK-path.go"}},
 		{"agents", map[string]any{}, []string{"MARK-client", "MARK-agent", "MARK-label", "/MARK-worktree", "MARK-branch"}},
+		{"claims", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-branch", "MARK-path.go"}},
 		{"threads", map[string]any{}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-agent-subject"}},
 		{"threads", map[string]any{"q": "MARK"}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject"}},
 		{"thread", map[string]any{"thread_id": thread}, []string{"MARK-agent", "MARK-label", "MARK-writer", "MARK-person-subject", "MARK-person-body"}},
@@ -368,6 +377,15 @@ func TestConnectorMCPEnvelopesEveryChosenString(t *testing.T) {
 				data(listed)["tone"] != "bell" || data(listed)["client"] != "MARK-client" ||
 				data(listed)["name"] != "MARK-agent" || data(listed)["label"] != "MARK-label" {
 				t.Fatal("agents envelope", structured)
+			}
+		case "claims":
+			listed := structured["claims"].([]any)[0].(map[string]any)
+			if structured["as_of"] == nil || listed["holder_id"] != agentID || listed["repository_id"] != repo ||
+				listed["kind"] != "exact" || listed["origin"] != "explicit" || listed["effective_scope"] != "repository" ||
+				listed["fence"] != nil || data(listed)["holder"] != "MARK-agent" ||
+				data(listed)["holder_label"] != "MARK-label" || data(listed)["path"] != "MARK-path.go" ||
+				data(listed)["branch"] != "MARK-branch" {
+				t.Fatal("claims envelope", structured)
 			}
 		case "threads", "search":
 			key := "threads"
@@ -539,7 +557,7 @@ func TestConnectorMCPRefusesEverythingButALiveConnectorToken(t *testing.T) {
 	// The grant's scopes are checked on each call. A call outside them asks for the scope.
 	consoleDB(t, file, "UPDATE ConnectorGrant SET access_scopes='offline_access'")
 	for name, arguments := range map[string]map[string]any{
-		"whoami": {}, "fleet": {}, "agents": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
+		"whoami": {}, "fleet": {}, "agents": {}, "claims": {}, "threads": {}, "thread": {"thread_id": "x"}, "search": {"q": "x"},
 	} {
 		_, text, result := mcpTool(t, h, access, name, arguments)
 		meta, _ := result["_meta"].(map[string]any)
@@ -2059,6 +2077,177 @@ func TestConnectorMCPAgentsLookupPagingAndLimits(t *testing.T) {
 	}
 	small, _, res := mcpTool(t, h, access, "agents", map[string]any{"limit": 5})
 	if res["isError"] == true || len(small["agents"].([]any)) != 5 || small["next"] == nil {
+		t.Fatalf("smaller limit did not recover after response_too_large: %v %v", small, res)
+	}
+}
+
+func TestConnectorMCPClaimsLookupPagingAndLimits(t *testing.T) {
+	h, file := connectorSetup(t)
+	person := consoleAccount(t, h, "Person", "member")
+	allowed := connectorSession(t, h, "claims-allowed-root")
+	allowedRepo := allowed["repository_id"].(string)
+	allowedID := allowed["agent"].(map[string]any)["id"].(string)
+	hidden := connectorSession(t, h, "claims-hidden-root")
+	hiddenRepo := hidden["repository_id"].(string)
+	consoleDB(t, file, "INSERT INTO ConsoleRepositoryAccess(account_id,repository_id,mode) VALUES(?,?,'ro')", person.ID, allowedRepo)
+
+	// Register a real agent with >128-byte generated name and place a prefix claim + >1,200-byte Unicode touch claim.
+	longReg, err := h.store.Call(t.Context(), "sessions", store.Request{
+		Client: "codex", Host: strings.Repeat("h", 63), SessionID: "s-long-holder",
+		Cwd:       "/synthetic/" + strings.Repeat("d", 64),
+		Worktree:  "/synthetic/" + strings.Repeat("d", 64),
+		RemoteURL: "https://example.invalid/claims-allowed-root.git", RootCommit: "claims-allowed-root", Source: "hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longHolder := longReg["agent"].(map[string]any)["name"].(string)
+	longHolderID := longReg["agent"].(map[string]any)["id"].(string)
+	if len(longHolder) <= 128 {
+		t.Fatalf("expected generated holder >128 bytes, got %d", len(longHolder))
+	}
+	if _, err := h.store.Call(t.Context(), "claim", store.Request{
+		ExecutionID: longReg["execution_id"].(string), Generation: longReg["generation"].(int64),
+		Key: "long-dir", Kind: "prefix", Path: "internal/hub",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	longUnicodePath := "unicode/" + strings.Repeat("ścieżka-żółć-", 85) + "claim.go"
+	if _, err := h.store.Call(t.Context(), "touch", store.Request{
+		ExecutionID: longReg["execution_id"].(string), Generation: longReg["generation"].(int64),
+		Key: "long-unicode", ToolCallID: "tc-long-unicode", Paths: []string{longUnicodePath},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add 108 explicit claims on allowed + 25 private claims in hiddenRepo.
+	for i := range 108 {
+		if _, err := h.store.Call(t.Context(), "claim", store.Request{
+			ExecutionID: allowed["execution_id"].(string), Generation: allowed["generation"].(int64),
+			Key: fmt.Sprintf("ac-%03d", i), Kind: "exact", Path: fmt.Sprintf("pkg/mod-%03d/file.go", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 25 {
+		if _, err := h.store.Call(t.Context(), "claim", store.Request{
+			ExecutionID: hidden["execution_id"].(string), Generation: hidden["generation"].(int64),
+			Key: fmt.Sprintf("hc-%03d", i), Kind: "exact", Path: fmt.Sprintf("secret/mod-%03d/file.go", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+
+	// Filter by >128-byte holder, agent_id, covered path and path_prefix; verify fence is never present.
+	byHolder, text, res := mcpTool(t, h, access, "claims", map[string]any{"holder": longHolder})
+	if res["isError"] == true || len(byHolder["claims"].([]any)) != 2 || strings.Contains(text, `"fence":`) {
+		t.Fatalf("holder lookup failed: %v %s", byHolder, text)
+	}
+	byPath, _, res := mcpTool(t, h, access, "claims", map[string]any{"path": "internal/hub/connector_mcp.go"})
+	if res["isError"] == true || len(byPath["claims"].([]any)) != 1 ||
+		byPath["claims"].([]any)[0].(map[string]any)["holder_id"] != longHolderID {
+		t.Fatalf("enclosing prefix path lookup failed: %v %v", byPath, res)
+	}
+	// path_prefix respects POSIX directory boundaries: "pkg/mod-10" does NOT match sibling "pkg/mod-100/file.go",
+	// whereas "pkg/mod-100" matches "pkg/mod-100/file.go".
+	sibPrefix, _, res := mcpTool(t, h, access, "claims", map[string]any{"agent_id": allowedID, "path_prefix": "pkg/mod-10"})
+	if res["isError"] == true || len(sibPrefix["claims"].([]any)) != 0 {
+		t.Fatalf("sibling directory prefix falsely matched: %v %v", sibPrefix, res)
+	}
+	byPrefix, _, res := mcpTool(t, h, access, "claims", map[string]any{"agent_id": allowedID, "path_prefix": "pkg/mod-100"})
+	if res["isError"] == true || len(byPrefix["claims"].([]any)) != 1 {
+		t.Fatalf("agent_id+path_prefix lookup failed: %v %v", byPrefix, res)
+	}
+
+	// Verify next/before MCP schema round-trip across the >1,200-byte Unicode path with limit=1.
+	uPage1, _, res := mcpTool(t, h, access, "claims", map[string]any{"agent_id": longHolderID, "limit": 1})
+	if res["isError"] == true {
+		t.Fatalf("unicode page 1 failed: %v", res)
+	}
+	uCursor := uPage1["next"].(string)
+	if len(uCursor) > 1024 {
+		t.Fatalf("cursor exceeded beforeProperty maxLength: %d", len(uCursor))
+	}
+	uPage2, _, res := mcpTool(t, h, access, "claims", map[string]any{"agent_id": longHolderID, "limit": 1, "before": uCursor})
+	if res["isError"] == true || len(uPage2["claims"].([]any)) != 1 || uPage2["next"] != nil ||
+		uPage2["claims"].([]any)[0].(map[string]any)["untrusted_data"].(map[string]any)["path"] != longUnicodePath {
+		t.Fatalf("unicode page 2 round-trip failed: %v %v", uPage2, res)
+	}
+
+	// Page through all 110 authorized claims via opaque cursor with zero duplicates, hidden leaks or fences.
+	seenPaths := map[string]bool{}
+	before := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("MCP claims paging did not terminate")
+		}
+		args := map[string]any{"limit": 35}
+		if before != "" {
+			args["before"] = before
+		}
+		page, pageText, r := mcpTool(t, h, access, "claims", args)
+		if r["isError"] == true || strings.Contains(pageText, `"fence":`) {
+			t.Fatalf("page %d failed or leaked fence: %v %s", pages, r, pageText)
+		}
+		for _, item := range page["claims"].([]any) {
+			row := item.(map[string]any)
+			p := row["untrusted_data"].(map[string]any)["path"].(string)
+			if seenPaths[p] || strings.HasPrefix(p, "secret/") || row["repository_id"] != allowedRepo {
+				t.Fatalf("duplicate or hidden claim %q (%v)", p, row)
+			}
+			seenPaths[p] = true
+		}
+		next, ok := page["next"].(string)
+		if !ok {
+			break
+		}
+		before = next
+	}
+	if len(seenPaths) != 110 {
+		t.Fatalf("MCP paged %d claims, want 110", len(seenPaths))
+	}
+
+	// Schema and path refusals never echo offending values.
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+		echo string
+	}{
+		{map[string]any{"agent_id": ""}, "argument agent_id does not meet minLength", ""},
+		{map[string]any{"holder": ""}, "argument holder does not meet minLength", ""},
+		{map[string]any{"holder": strings.Repeat("h", 257)}, "argument holder does not meet maxLength", strings.Repeat("h", 20)},
+		{map[string]any{"path": ""}, "argument path does not meet minLength", ""},
+		{map[string]any{"path": strings.Repeat("p", 513)}, "argument path does not meet maxLength", strings.Repeat("p", 20)},
+		{map[string]any{"path_prefix": ""}, "argument path_prefix does not meet minLength", ""},
+		{map[string]any{"kind": "glob"}, "argument kind does not meet enum", "glob"},
+		{map[string]any{"origin": "manual"}, "argument origin does not meet enum", "manual"},
+		{map[string]any{"limit": 101}, "argument limit does not meet maximum", "101"},
+		{map[string]any{"limit": 0}, "argument limit does not meet minimum", ""},
+		{map[string]any{"extra_arg": "secret_val"}, "an argument is not in the tool's input schema", "secret_val"},
+		{map[string]any{"path": "../secret_traversal"}, "bad_request", "secret_traversal"},
+		{map[string]any{"repository_id": hiddenRepo}, "not_found", hiddenRepo},
+	} {
+		_, errText, r := mcpTool(t, h, access, "claims", tc.args)
+		if r["isError"] != true || !strings.Contains(errText, tc.want) {
+			t.Fatalf("args %v: got %s, want %q", tc.args, errText, tc.want)
+		}
+		if tc.echo != "" && strings.Contains(errText, tc.echo) {
+			t.Fatalf("args %v echoed input %q in %s", tc.args, tc.echo, errText)
+		}
+	}
+
+	// 100 claims with very long paths exceed connectorToolTextLimit -> response_too_large,
+	// while a smaller limit succeeds cleanly.
+	longSeg := strings.Repeat("p/", 10000) + "f.go"
+	consoleDB(t, file, "UPDATE Claim SET path=? || CAST(fence AS TEXT) WHERE repository_id=?", longSeg, allowedRepo)
+	_, errText, res := mcpTool(t, h, access, "claims", map[string]any{"limit": 100})
+	if res["isError"] != true || !strings.Contains(errText, "response_too_large") {
+		t.Fatalf("expected response_too_large on 100 oversized claims, got %s", errText)
+	}
+	small, _, res := mcpTool(t, h, access, "claims", map[string]any{"limit": 5})
+	if res["isError"] == true || len(small["claims"].([]any)) != 5 || small["next"] == nil {
 		t.Fatalf("smaller limit did not recover after response_too_large: %v %v", small, res)
 	}
 }

@@ -74,6 +74,9 @@ type Request struct {
 	ConnectorThreadOffset int    `json:"-"`
 	ConnectorAgentPrefix  string `json:"-"`
 	ConnectorAgentState   string `json:"-"`
+	ConnectorAgentID      string `json:"-"`
+	ConnectorPathPrefix   string `json:"-"`
+	ConnectorClaimOrigin  string `json:"-"`
 
 	// ProcessBound asks the hub to avoid heartbeat recovery and check process
 	// supersession during positive-generation shim registration for non-Codex executions.
