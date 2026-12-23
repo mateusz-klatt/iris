@@ -915,6 +915,11 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		return Bound{}, err
 	}
 	if err := r.admitHeld(ctx, b, false, opted, sessionproof.Snapshot{}); err != nil {
+		if errors.Is(err, errEvidenceTimeout) {
+			// The hub has it already. Whoever binds next checks it again, and must know it as this
+			// process's own to give it up for the hook's.
+			r.bound, r.own = b, true
+		}
 		return Bound{}, err
 	}
 	r.bound, r.own = b, true

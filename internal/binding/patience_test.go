@@ -78,11 +78,16 @@ func TestAToolCallDoesNotWaitLongerThanItHelps(t *testing.T) {
 		})
 	}
 	bubble("the files stay slow", time.Hour, func(t *testing.T, r *Resolver, hub *tickHub) {
-		start := time.Now()
+		attempts, start := 0, time.Now()
+		r.Evidence = &scriptedEvidence{inspect: func(string, string, time.Time, bool, bool) (sessionproof.Snapshot, error) {
+			attempts++
+			return sessionproof.Snapshot{}, os.ErrDeadlineExceeded
+		}}
 		_, _, err := r.ResolveCall(t.Context(), "", "native", "native")
 		assertEvidenceTimeoutErr(t, err)
-		if waited := time.Since(start); waited < time.Second || waited > 2*time.Second {
-			t.Errorf("the call waited %v", waited)
+		// The pauses grow, so that the call takes the hooks' lock only a few times.
+		if waited := time.Since(start); waited < time.Second || waited > 2*time.Second || attempts != 6 {
+			t.Errorf("the call waited %v and tried %d times", waited, attempts)
 		}
 		hub.expect(t)
 	})

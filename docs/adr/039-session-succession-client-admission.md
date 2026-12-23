@@ -157,7 +157,13 @@ mandatory work finishes, the client releases the lock and returns the timeout wi
 An MCP tool call that gets this timeout while it looks for its session binds again, after a pause
 that grows from 50 ms, for up to two seconds. It has ten seconds, and an agent had to repeat the
 call by itself before (#875). Each attempt keeps the limits above, so no hook waits longer for the
-lock. The renewal that `whoami` sends afterwards reads the files once more and isn't repeated.
+lock. But one call can now take the lock up to six times instead of once, for at most 50 ms each, so
+on a busy computer a hook with a 50 ms budget can miss it more often. The renewal that `whoami` sends
+afterwards reads the files once more and isn't repeated.
+
+If this timeout comes right after the shim has registered an Execution of its own, the shim keeps
+that Execution as its own, and the next attempt checks it. Otherwise it would not give it up for the
+hook's later.
 
 Other succession-evidence holds (SessionEnd marker write and cleanup, generation memory writes,
 opted-in evidence pruning and shim succession publication) keep one monotonic deadline from entry
