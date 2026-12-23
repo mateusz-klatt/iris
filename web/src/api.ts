@@ -71,8 +71,6 @@ export interface Claim {
 export interface RecentMail {
   id: string;
   thread_id: string;
-  /** Message rowid. The console plays tones for rows newer than the last one it saw. */
-  seq: number;
   sender: string;
   sender_id?: string;
   label?: string;
@@ -118,6 +116,11 @@ export interface Overview {
   newest_mail?: NewestMail;
   /** Newest visible messages, newest first. Absent on a hub that does not report them. */
   recent_mail?: RecentMail[];
+  /**
+   * How many messages have arrived that this account could see. What it rose by since the last overview
+   * is how many of the first rows of `recent_mail` are new. Absent on a hub up to 1.1.
+   */
+  visible_mail?: number;
 }
 
 export interface ThreadMatch extends MessageAuthor {

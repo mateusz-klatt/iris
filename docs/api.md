@@ -1169,17 +1169,26 @@ message ID, thread ID and sender's hub name. `newest_mail` itself is absent when
 
 The overview may also carry `recent_mail`: the newest messages in repositories this
 account can read, at most 32, newest first. A burst larger than that between two
-refetches keeps only the newest. Each row has `id`, `thread_id`, `seq` and `sender`.
-`seq` is the message rowid, so a console can tell a new arrival from older mail that
-a new grant reveals. `sender_id`, `label` and `tone` are included only when they have
+refetches keeps only the newest. Each row has `id`, `thread_id` and `sender`.
+`sender_id`, `label` and `tone` are included only when they have
 a value and the sender's repository is visible to this account. `sender_id` is also
 omitted for the human mailbox, so that mailbox's agent id is not a tone key. A row
-whose sender is in a repository this account cannot read still has `id`, `thread_id`,
-`seq` and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
+whose sender is in a repository this account cannot read still has `id`, `thread_id`
+and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
 never includes a subject or a body. The list itself is absent when it is empty. An
-older console ignores it. For a member, those rows are the newest message rowids
+older console ignores it. For a member, those rows are the newest messages
 that account can read. When little of the mail is in such a repository, finding
 them can walk the whole message table.
+
+`visible_mail` is how many messages have arrived that this account could see, the same number as in
+the watch's `visible_mail` frame. What it rose by since the last overview is how many of the first
+rows of `recent_mail` are new. Older mail that a new grant reveals doesn't raise it. When access
+changes between the same two overviews, the newest rows can be other visible messages than the ones
+that arrived. A hub up to 1.1 omits the field and gives every row a `seq`, the message's row number in
+the database, whose gaps show a member roughly how much mail is hidden from them. Only an operator
+still gets `seq`, for a page that was open during the upgrade
+([ADR 048](adr/048-hidden-mail-signals.md)). A member's page that was open then plays no sound for
+every visible message until it is reloaded.
 
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
@@ -1473,7 +1482,8 @@ mail addressed to the person is the default, and a value of `on` saved by the ea
 means that. Mail addressed to the person plays the sender's tone or the derived default when
 `human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
 the same message ID are eligible for one tone. Every visible message queues tones for the senders
-of new `recent_mail` rows, one tone per sender in each refresh. The tone is the sender's chosen
+of new `recent_mail` rows, one tone per sender in each refresh. From a hub that sends no
+`visible_mail`, only addressed mail sounds. The tone is the sender's chosen
 tone when this account can read the sender's repository. Otherwise, when `sender_id` is present,
 it is the stable tone derived
 from that id, including for a retired agent who is no longer on the fleet list. Otherwise

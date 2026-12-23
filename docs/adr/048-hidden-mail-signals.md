@@ -1,7 +1,7 @@
 # ADR 048: Search and event numbers that don't reveal hidden mail
 
-Status: Accepted, not built (issue #676). The open questions at the end are settled before the slice that
-needs them. Once built, it amends [ADR 006](006-retention-and-restore.md) on the retention of events,
+Status: Accepted. The first slice, the overview's number, is built. The others are not (issue #676), and
+the open questions at the end are settled before the slice that needs them. Once built, it amends [ADR 006](006-retention-and-restore.md) on the retention of events,
 [ADR 011](011-agent-history.md) on pages of history, and [ADR 017](017-wake-codex-by-queue.md) on the
 event cursor's high-water mark.
 
@@ -34,12 +34,17 @@ caller gets count only what the caller may see.**
 
 ### 1. The overview's number
 
-The overview gets a number for the account under a new field name: the account's count of visible mail for
-the newest message, and one less for each older one. The web client compares only this field. `seq`
-leaves the answer for members. A tab that is open during the upgrade keeps its old script, which knows
-only `seq`, so its sound for every message stays silent until a reload. The new name keeps the two kinds
-of number apart after a rollback. The new script has to accept an answer without the field, and start a
-new baseline when the field returns.
+The overview gets one number for the account under a new field name, `visible_mail`: the account's own
+count of the visible mail that has arrived, which the console's watch already sends. What it rose by
+since the last overview is how many of the newest messages are new, and the web client compares only this
+field. `seq` leaves the answer for members. A member's tab that is open during the upgrade keeps its old
+script, which knows only `seq`, so its sound for every message stays silent until a reload. An operator
+sees all mail and keeps `seq`, so their tab goes on. The new name keeps the two kinds of number apart
+after a rollback. The new script accepts an answer without the field, and starts a new baseline when the
+field returns.
+
+When access changes between the same two overviews, a new message and one that access reveals look
+the same, so the sound can be that of another visible sender.
 
 ### 2. Event numbers for each agent
 

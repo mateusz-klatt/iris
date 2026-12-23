@@ -448,6 +448,9 @@ func TestConnectorFleetFlagsOmittedRecentMail(t *testing.T) {
 		if truncated != (i == recentVisibleMailLimit) || len(recent) != recentVisibleMailLimit || recent[0]["id"] != newest["message_id"] {
 			t.Errorf("Fleet did not accurately mark the capped recent mail after %d messages", i+1)
 		}
+		if count, ok := out["visible_mail"]; ok {
+			t.Errorf("a connector got the console's count of arrivals: %v", count)
+		}
 	}
 }
 

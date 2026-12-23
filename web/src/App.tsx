@@ -517,7 +517,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [fleetAnnouncement, setFleetAnnouncement] = useState("");
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
-  const heardSeq = useRef<number | null>(null);
+  /** The last overview that every-message sound took into account, or null before its baseline. */
+  const heardMail = useRef<{ count: number | undefined } | null>(null);
   const soundBaselineFrom = useRef(0);
   const toneState = useRef(emptyToneThrottle());
   const toneTimers = useRef(new Set<number>());
@@ -791,10 +792,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     document.body.dataset.humanUnread = String(overview.human_unread);
 
-    // Every-message sound uses recent_mail when supplied. Hubs without that list can still
+    // Every-message sound needs the hub's count of visible mail. A hub without it can still
     // sound for addressed mail after the baseline.
     const mode = inboxSoundRef.current;
-    const addressTones = mode === "mine" || (mode === "all" && heardSeq.current !== null && !Array.isArray(overview.recent_mail));
+    const addressTones = mode === "mine" || (mode === "all" && heardMail.current !== null && overview.visible_mail === undefined);
     if (addressTones && newestToYou !== undefined && newestToYou.id !== previous.shared?.id) {
       scheduleTones([{ sender: newestToYou.sender_account_id, tone: "chime" }]);
     }
@@ -822,18 +823,16 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       return;
     }
     const { overview } = shown;
-    const recent = overview.recent_mail ?? [];
-    const maxSeq = recent.reduce((max, item) => Math.max(max, item.seq), 0);
-    const heard = heardSeq.current;
-    if (heard === null) {
-      heardSeq.current = maxSeq;
+    const count = overview.visible_mail;
+    // The first overview is the baseline. So is the first one with a count after one without, which
+    // only an older hub sends.
+    const heard = heardMail.current?.count;
+    heardMail.current = { count };
+    if (count === undefined || heard === undefined || count <= heard || inboxSoundRef.current !== "all") {
       return;
     }
-    const fresh = recent.filter((item) => item.seq > heard).sort((a, b) => a.seq - b.seq);
-    heardSeq.current = Math.max(heard, maxSeq);
-    if (inboxSoundRef.current !== "all" || fresh.length === 0) {
-      return;
-    }
+    // Only so many of the newest are arrivals. Older mail that a new grant reveals counts as none.
+    const fresh = (overview.recent_mail ?? []).slice(0, count - heard).reverse();
     scheduleTones(fresh.map((item) => ({
       sender: toneSenderKey(item),
       tone: recentMailTone(item, overview.agents),
@@ -1601,7 +1600,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     // Only an overview requested after the switch can establish its baseline.
     if (next === "all") {
-      heardSeq.current = null;
+      heardMail.current = null;
       soundBaselineFrom.current = overviewOrder.current + 1;
       void reloadOverview();
     }
