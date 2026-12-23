@@ -3,9 +3,18 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mateusz-klatt/iris/internal/hub"
+	"github.com/mateusz-klatt/iris/internal/proc"
+	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 func TestReceiptDescriptionExplainsCurrentReachabilityAndItsLimits(t *testing.T) {
@@ -28,6 +37,8 @@ func TestReceiptDescriptionExplainsCurrentReachabilityAndItsLimits(t *testing.T)
 			"Acked or handled deliveries never show it",
 			"Human recipients never show it",
 			"console can read their mail without a live Execution",
+			"duplicate_of marks a copy that a mailbox handover settled",
+			"Count the two as one recipient",
 		} {
 			if !strings.Contains(tool.Description, meaning) {
 				t.Fatalf("receipts description does not explain %q: %s", meaning, tool.Description)
@@ -77,4 +88,79 @@ func TestAFetchIsFollowedByItsReceipt(t *testing.T) {
 	if last := empty.last(t); last.path != "/v1/inbox?execution_id=ex&receipt=1" {
 		t.Fatalf("an empty fetch was followed by %s %s", last.method, last.path)
 	}
+}
+
+// The reader's MCP server registers an Execution of its own, because no hook has run yet, and hands
+// its mail to the hook's session once that is there. The sender's tool then follows the message in
+// the session's mailbox: it says acked or handled for neither copy before the session does.
+func TestReceiptsFollowASessionThroughItsHandover(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := hub.New(s, "token", []string{"iris.test"})
+	wire := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "iris.test"
+		h.ServeHTTP(w, r)
+	})
+	register := func(r store.Request) (execution, mailbox string) {
+		t.Helper()
+		out, err := s.Call(t.Context(), "sessions", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out["execution_id"].(string), out["agent"].(map[string]any)["name"].(string)
+	}
+	// The id in the server's environment isn't the one that the hook reports.
+	reader, resolver := lostSession(t, wire, "claude", map[string]string{"CLAUDE_CODE_SESSION_ID": "fallback"})
+	resolver.Ancestor = func() (proc.Ancestor, error) { return proc.Ancestor{PID: 42, StartMS: 77}, nil }
+	tool := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		out, failed := use(t, reader, name, args)
+		if failed {
+			t.Fatalf("%s: %v", name, out)
+		}
+		return out
+	}
+	stray := tool("whoami", nil)["agent"].(map[string]any)["name"].(string)
+	session, mailbox := register(store.Request{Client: "claude", Host: resolver.Host, Cwd: resolver.CWD, SessionID: "real", Source: "hook", ClientPID: 42, ClientPIDStartMS: 77})
+	from, _ := register(store.Request{Client: "codex", Host: resolver.Host, Cwd: resolver.CWD, SessionID: "sender", Source: "hook"})
+	sender, _ := lostSession(t, wire, "codex", map[string]string{"IRIS_EXECUTION": from})
+	sent, failed := use(t, sender, "send", map[string]any{"to": []string{stray, mailbox}, "subject": "both", "body": "b"})
+	if failed || stray == mailbox {
+		t.Fatalf("no message to two mailboxes, %s and %s: %v", stray, mailbox, sent)
+	}
+
+	ticks := 0
+	resolver.Maintain(t.Context(), "shim", time.Millisecond, func() bool { ticks++; return ticks <= 3 }, func() {})
+	if now := tool("whoami", nil)["execution_id"]; now != session {
+		t.Fatalf("the MCP server works in %v, not in the session %s", now, session)
+	}
+	expect := func(state string) {
+		t.Helper()
+		out, failed := use(t, sender, "receipts", map[string]any{"message_id": sent["message_id"]})
+		if failed {
+			t.Fatal(out)
+		}
+		var got []string
+		for _, r := range out["recipients"].([]any) {
+			recipient := r.(map[string]any)
+			got = append(got, fmt.Sprintf("%v: %v, duplicate of %v", recipient["recipient"], recipient["state"], recipient["duplicate_of"]))
+		}
+		if want := []string{stray + ": " + state + ", duplicate of " + mailbox, mailbox + ": " + state + ", duplicate of <nil>"}; !slices.Equal(got, want) {
+			t.Fatalf("receipts says %q, want %q", got, want)
+		}
+	}
+	expect("pending")
+	mail := tool("inbox", nil)["deliveries"].([]any)
+	if len(mail) != 1 {
+		t.Fatalf("the session has %d deliveries, want 1", len(mail))
+	}
+	expect("inflight")
+	delivery := mail[0].(map[string]any)
+	tool("ack", map[string]any{"delivery_id": delivery["id"], "attempt": delivery["attempt"]})
+	expect("acked")
+	tool("ack", map[string]any{"delivery_id": delivery["id"], "handled": true})
+	expect("handled")
 }

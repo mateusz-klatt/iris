@@ -95,8 +95,14 @@ func TestWriteFailuresAreAtomic(t *testing.T) {
 }
 func databaseState(t *testing.T, s *Store) string {
 	t.Helper()
+	return tableState(t, s, "Meta sqlite_sequence Repository RepositoryAlias Agent Execution Claim Message Delivery PersonDelivery Event Operation Cursor Ack HostReport HostToken HostEnrollment ShellSnapshot ReducedShellSnapshot Waiter WorktreeAlias WorktreeIdentity ConsoleAccount ConsoleRepositoryAccess ConsoleSession ConsoleOperation RetryClock ConsoleAction ConsoleRevision ConnectorClient ConnectorGrant ConnectorKey ConnectorRequestExpiry ConnectorRequestUsed ConnectorCode ConnectorRefresh ConnectorAccessHistory")
+}
+
+// tableState is everything in the tables that names lists.
+func tableState(t *testing.T, s *Store, names string) string {
+	t.Helper()
 	out := map[string][][]any{}
-	for _, table := range strings.Fields("Meta sqlite_sequence Repository RepositoryAlias Agent Execution Claim Message Delivery PersonDelivery Event Operation Cursor Ack HostReport ShellSnapshot ReducedShellSnapshot Waiter WorktreeAlias WorktreeIdentity ConsoleAccount ConsoleRepositoryAccess ConsoleSession ConsoleOperation RetryClock ConsoleAction ConsoleRevision ConnectorClient ConnectorGrant ConnectorKey ConnectorRequestExpiry ConnectorRequestUsed ConnectorCode ConnectorRefresh ConnectorAccessHistory") {
+	for _, table := range strings.Fields(names) {
 		rows, err := s.db.Query("SELECT * FROM " + table + " ORDER BY rowid")
 		if err != nil {
 			t.Fatal(err)

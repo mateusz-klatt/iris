@@ -29,6 +29,11 @@ type ClaimGroup struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
+// checkout is g's checkout on host, as a registration from there would describe it.
+func (g ClaimGroup) checkout(host string) Request {
+	return Request{Host: host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+}
+
 // pathPlan is one exact path a place will grant, with the checkout it was read
 // from. A duplicate whose checkouts do not agree has an empty location, so the
 // one repository-scoped claim does not wear the first checkout.
@@ -67,6 +72,9 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 	}
 	if len(r.Groups) == 0 {
 		return nil, fail("bad_request", "at least one group is required")
+	}
+	if err = t.requireGroups(e, r.Groups...); err != nil {
+		return nil, err
 	}
 	key := "touch_files:" + r.ToolCallID
 	cached, found, err := t.cached(e, key, "touch_files", r)
@@ -261,7 +269,7 @@ func (t *transaction) fileRepository(e execution, g ClaimGroup) (string, string,
 	if g.Worktree == "" {
 		return "", "", fail("bad_request", "every group needs its worktree")
 	}
-	r := Request{Host: e.Host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+	r := g.checkout(e.Host)
 	if err := t.canonicalWorktree(&r); err != nil {
 		return "", "", err
 	}
@@ -605,13 +613,13 @@ func stricter(a, b string) string {
 	return a
 }
 
-// sameWorktree is whether two worktree paths spell one directory. A path with a drive letter is a
-// Windows one: its separators, a trailing separator and its case are folded, as Windows reads it.
-// A POSIX path loses only a trailing slash, and keeps its case and any backslash, which there is a
-// character of a name.
+// sameWorktree is whether two worktree paths spell one directory. A path with a drive letter, a
+// network path and one with the \\?\ prefix are Windows ones: their separators, a trailing separator
+// and their case are folded, as Windows reads them. A dot or a space at the end of a name stays,
+// because such a root names another directory than its sibling without it. A POSIX path loses only a
+// trailing slash, and keeps its case and any backslash, which there is a character of a name.
 func sameWorktree(a, b string) bool {
-	windows := func(p string) bool { return len(p) >= 2 && p[1] == ':' }
-	if windows(a) || windows(b) {
+	if windowsDisplay(a) || windowsDisplay(b) {
 		fold := func(p string) string { return strings.TrimRight(strings.ReplaceAll(p, "\\", "/"), "/") }
 		return strings.EqualFold(fold(a), fold(b))
 	}
@@ -621,10 +629,11 @@ func sameWorktree(a, b string) bool {
 // checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
 // the session's repository, below the checkout's place there (ADR 033). In a Windows checkout the
 // names first lose the dots and spaces that Windows strips, by the rule that the hook's paths and
-// the prefix already follow, so that both name one file alike.
-func checkoutPath(p, prefix, worktree string) (string, bool) {
+// the checkout's place already follow, so that both name one file alike. A prefix claim names a
+// directory, so its last name loses only what Windows strips from a name with more after it.
+func checkoutPath(p, kind, prefix, worktree string) (string, bool) {
 	if windowsDisplay(worktree) {
-		p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), false), "/")
+		p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), kind == "prefix"), "/")
 	}
 	return strings.CutPrefix(p, prefix+"/")
 }

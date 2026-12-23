@@ -159,6 +159,12 @@ var retryClockSchema string
 //go:embed migrations/045.sql
 var connectorOwnerSchema string
 
+//go:embed migrations/046.sql
+var hostTokenOwnerSchema string
+
+//go:embed migrations/047.sql
+var duplicateCopySchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -275,6 +281,8 @@ type transaction struct {
 	connectorGrantCursor *connectorGrantCursor
 	// boundHost comes from the current token row in this transaction.
 	boundHost string
+	// scope limits a member's host token to the member's repositories (ADR 051). Nil sets no limit.
+	scope hostScope
 	// Only cached may use the original remote spelling to check a pre-cleanup digest.
 	legacyRemoteRequest *Request
 	conn                *sql.Conn
@@ -494,7 +502,7 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 			}
 			// A restored copy cannot know which connector grants were revoked after its backup,
 			// so none survives the restore (ADR 045, D13).
-			if _, err := t.execQuiet(revokeAllConnectorGrantsSQL); err != nil {
+			if _, err := t.execQuiet(dropRestoredCredentialsSQL); err != nil {
 				return err
 			}
 			if _, err := t.exec("DELETE FROM RestoreMarker"); err != nil {
@@ -977,18 +985,27 @@ func (t *transaction) expire() error {
 	if err != nil {
 		return err
 	}
+	if err = t.settleLost(lost, now); err != nil {
+		return err
+	}
+	return t.wakeMissedReceipts(now)
+}
+
+// settleLost finishes the loss of the Executions that this transaction marked lost: it announces
+// it, ends their claims and every expired one, and frees the mail they had fetched.
+func (t *transaction) settleLost(lost []string, now int64) error {
 	// A lost session changes what the console shows even when it held no claims, so it moves
 	// the event cursor the console refreshes on. Its claims, if any, are announced below.
 	// This one event, not one per Execution, is also how a stream learns that its
-	// Execution is lost. The UPDATE above runs through rows, which does not notify.
+	// Execution is lost. The UPDATE that marked it runs through rows, which does not notify.
 	// The event wakes the stream; its next read fails the liveness check and closes
 	// the socket.
 	if len(lost) > 0 {
-		if err = t.event("", "", "changed", ""); err != nil {
+		if err := t.event("", "", "changed", ""); err != nil {
 			return err
 		}
 	}
-	rows, err = t.rows(expiredClaimsSQL, now)
+	rows, err := t.rows(expiredClaimsSQL, now)
 	if err != nil {
 		return err
 	}
@@ -1025,7 +1042,7 @@ func (t *transaction) expire() error {
 			return err
 		}
 	}
-	return t.wakeMissedReceipts(now)
+	return nil
 }
 
 // wakeMissedReceipts wakes, once, each delivery whose fetch asked for a receipt that has not come

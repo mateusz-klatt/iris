@@ -16,7 +16,8 @@ type recipient struct{ id, name, repo string }
 //   - "human:<repository>", another repository's human inbox;
 //   - "repo:<repository>", that repository's contact, or its human inbox when it has none.
 //
-// A repository is named by id, or by name when exactly one repository has it.
+// A repository is named by id, or by name when exactly one repository has it. A member's token finds
+// only what the member may write to, and the refusal is the one for an unknown name (ADR 051).
 func (t *transaction) resolve(e execution, address string) (recipient, error) {
 	switch {
 	case address == "human":
@@ -43,8 +44,10 @@ func (t *transaction) resolve(e execution, address string) (recipient, error) {
 		}
 		return a, err
 	}
+	writable, args := t.scope.sql("repository_id", true)
+	args = append([]any{address, address}, args...)
 	var a recipient
-	if err := t.row("SELECT id,name,repository_id FROM Agent WHERE (name=? OR id=?) AND client<>'human' AND retired_ms IS NULL", address, address).Scan(&a.id, &a.name, &a.repo); err != nil {
+	if err := t.row("SELECT id,name,repository_id FROM Agent WHERE (name=? OR id=?) AND client<>'human' AND retired_ms IS NULL AND "+writable, args...).Scan(&a.id, &a.name, &a.repo); err != nil {
 		return recipient{}, missing(err, "no agent on this hub is called "+address)
 	}
 	return a, nil
@@ -52,15 +55,17 @@ func (t *transaction) resolve(e execution, address string) (recipient, error) {
 
 // repoAddress is a repository named by id, or by a name only one repository has.
 func (t *transaction) repoAddress(name string) (string, error) {
+	writable, args := t.scope.sql("id", true)
+	args = append([]any{name}, args...)
 	var repo string
-	err := t.row("SELECT id FROM Repository WHERE id=?", name).Scan(&repo)
+	err := t.row("SELECT id FROM Repository WHERE id=? AND "+writable, args...).Scan(&repo)
 	if err == nil {
 		return repo, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	rows, err := t.rows("SELECT id FROM Repository WHERE name=? AND name<>'' LIMIT 2", name)
+	rows, err := t.rows("SELECT id FROM Repository WHERE name=? AND name<>'' AND "+writable+" LIMIT 2", args...)
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +123,8 @@ func (t *transaction) contact(r Request) (map[string]any, error) {
 // that needs a name to write to (ADR 004). It shows no more of an agent than peers
 // does within a repository, plus the repository it belongs to.
 func (t *transaction) everyAgent() ([]map[string]any, error) {
-	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline') FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' AND a.retired_ms IS NULL ORDER BY r.name,a.name`)
+	visible, args := t.scope.sql("a.repository_id", false)
+	rows, err := t.rows(`SELECT a.id,a.name,a.client,a.repository_id,COALESCE(r.name,''),COALESCE(e.state,'offline') FROM Agent a JOIN Repository r ON r.id=a.repository_id LEFT JOIN Execution e ON e.id=(SELECT id FROM Execution WHERE agent_id=a.id ORDER BY rowid DESC LIMIT 1) WHERE a.client<>'human' AND a.retired_ms IS NULL AND `+visible+` ORDER BY r.name,a.name`, args...)
 	if err != nil {
 		return nil, err
 	}

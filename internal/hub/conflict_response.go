@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/mateusz-klatt/iris/internal/budget"
+	"github.com/mateusz-klatt/iris/internal/display"
 )
 
 // Leave space under the 1 MiB client limit for the decision, attention, and other details.
@@ -84,10 +85,12 @@ func boundConflictMessage(message string) string {
 	return message
 }
 
+// shortenConflictText cuts a value of a conflict, or a whole message. A message names paths and
+// sessions that are already escaped onto one line, so the cut doesn't split such an escape either.
 func shortenConflictText(s string) string {
 	const limit, mark = 4096, "…"
 	if budget.Encoded(s) > limit {
-		return budget.Cut(s, limit-budget.Encoded(mark)) + mark
+		return display.Cut(s, len(budget.Cut(s, limit-budget.Encoded(mark)))) + mark
 	}
 	return s
 }

@@ -145,6 +145,32 @@ func TestACompatibilityDestinationSaysHowToNameAnEnforcedOne(t *testing.T) {
 	}
 }
 
+// A person can remove their own computer at any time. A backup from before that brings its token back
+// on a hub in compatibility mode. A hub that enforces host tokens doesn't start with it at all.
+func TestACopyWithPeoplesOwnComputersWarnsOfThem(t *testing.T) {
+	src := backup(t, true)
+	credentials(t, src, true, true)
+	const warning = "warn 1 of those credentials belong to computers that people added themselves (ADR 051). One that was removed after the backup works again."
+	run := func(opts Options) string {
+		var out bytes.Buffer
+		if err := Run(context.Background(), src, filepath.Join(t.TempDir(), "scratch"), opts, &out); (err != nil) != opts.RequireHostTokens {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		return out.String()
+	}
+	if text := run(Options{}); strings.Contains(text, "people added themselves") {
+		t.Fatalf("the owner's own tokens are taken for a person's:\n%s", text)
+	}
+	execBackup(t, src, "INSERT INTO ConsoleAccount(id,username,login_key,password_hash,role,disabled,created_ms) VALUES('ca_1','Anna','anna','unused','member',0,1)")
+	execBackup(t, src, "UPDATE HostToken SET owner_account_id='ca_1',label='Laptop' WHERE name='laptop'")
+	if text := run(Options{}); !strings.Contains(text, "where the 2 active copied credentials keep working") || !strings.Contains(text, warning) {
+		t.Fatal(text)
+	}
+	if text := run(Options{RequireHostTokens: true}); strings.Contains(text, "people added themselves") {
+		t.Fatalf("an enforced hub refuses the copy, so nothing works again:\n%s", text)
+	}
+}
+
 // Only a session whose host ID can be enrolled is sampled for restored authority. When none can,
 // the check says so instead of probing with a credential an enforced hub would never issue.
 func TestTheSampleIsASessionWhoseHostCanBeEnrolled(t *testing.T) {

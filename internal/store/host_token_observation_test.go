@@ -132,6 +132,33 @@ UPDATE HostToken SET last_used_ms=25, requests=2, denied_mismatch_ms=40 WHERE na
 	}
 }
 
+// The hub's owner sees whose computer a token is for, also after its removal. The test above shows
+// that a token without an owner has neither key.
+func TestTokenInventoryNamesTheOwnerOfAPersonalToken(t *testing.T) {
+	f := newConnectorFixture(t)
+	c := f.addComputer(t, "MacBook")
+	now := f.clock.Now().UnixMilli()
+	want := map[string]any{"name": c.name, "created_ms": now, "revoked_ms": nil, "last_used_ms": nil, "requests": int64(0),
+		"host_id": c.host, "observation_host_id": nil, "last_machine_use_ms": nil, "observed_mismatch_ms": nil, "denied_mismatch_ms": nil,
+		"owner_account_id": f.account.ID, "label": "MacBook"}
+	listed := func() {
+		t.Helper()
+		inventory, err := f.s.TokenInventory(t.Context())
+		if err != nil || !reflect.DeepEqual(inventory["tokens"], []map[string]any{want}) {
+			t.Fatalf("the inventory holds %v, want %v: %v", inventory["tokens"], want, err)
+		}
+		if tokens, err := f.s.ListTokens(t.Context()); err != nil || !reflect.DeepEqual(tokens, []map[string]any{want}) {
+			t.Fatalf("the list holds %v, want %v: %v", tokens, want, err)
+		}
+	}
+	listed()
+	if _, err := f.s.RevokeOwnHost(t.Context(), f.person, c.name); err != nil {
+		t.Fatal(err)
+	}
+	want["revoked_ms"] = now
+	listed()
+}
+
 func TestHostTokenDiagnosticsSeparatesActiveCountFromHistory(t *testing.T) {
 	s, clock, path := testStore(t)
 	ctx := t.Context()

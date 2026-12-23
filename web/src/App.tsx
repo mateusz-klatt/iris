@@ -438,6 +438,8 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const [session, setSession] = useState<AccountSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  // Whether the hub lets assistants connect, as the session that ended had said. An older hub does not say.
+  const [assistantsConnect, setAssistantsConnect] = useState(false);
   // A connector consent link is read once. The page keeps the request in memory and removes
   // it from the address bar, so it is not in history or a copied link (ADR 045).
   const [connectRequest, setConnectRequest] = useState(() => connectRequestFromHash(window.location.hash));
@@ -445,10 +447,11 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
     if (connectRequest !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }, [connectRequest]);
   const sessionGeneration = useRef(0);
-  const signedOut = useCallback((changed = false) => {
+  const signedOut = useCallback((changed = false, connectors = false) => {
     sessionGeneration.current++;
     clearAccountSession();
     setPasswordChanged(changed);
+    setAssistantsConnect(connectors);
     clearUiLocale();
     delete document.body.dataset.humanUnread;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
@@ -481,16 +484,21 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
       setSession((current) => current!.account.id === next.account.id ? next : current);
     }
   }, [currentGeneration]);
+  const connectors = session?.connectors;
   const endSession = useCallback((changed?: boolean) => {
-    if (currentGeneration === sessionGeneration.current) signedOut(changed);
-  }, [currentGeneration, signedOut]);
+    if (currentGeneration === sessionGeneration.current) signedOut(changed, connectors);
+  }, [connectors, currentGeneration, signedOut]);
   if (session !== null && connectRequest !== null) {
     return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
   }
   if (session !== null) {
     return <Console key={session.account.id} connect={connect} refreshGap={refreshGap} session={session} onSession={updateSession} onSignedOut={endSession} />;
   }
-  if (authentication === "login") return <main>{passwordChanged ? <p role="status">{t("account.passSaved")}</p> : null}<Login onLogin={setSession} /></main>;
+  if (authentication === "login") return <main>{passwordChanged ? <div className="iris-login-notice readonly-notice" role="status">
+    <p>{t("account.passSaved")}</p>
+    {/* The change ends every connection, but the assistants stay (ADR 050), also one that someone else added. */}
+    {assistantsConnect ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
+  </div> : null}<Login onLogin={setSession} /></main>;
   return <main className="content"><p role={authentication === "loading" ? "status" : "alert"}>{t(authentication === "error" ? "accountUi.sessionError" : authentication === "closed" ? "accountUi.consoleClosed" : "accountUi.sessionLoading")}</p>
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;
 }
@@ -1910,15 +1918,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ) : null}
       <main id="content" ref={mainContent} tabIndex={-1} className="content console-content" data-view={activeView}>
         {arrival === null && toYouArrival === null ? null : (
-          <div role="status" aria-live="polite">
+          <div className="mail-arrival" role="status" aria-live="polite">
             {toYouArrival === null ? null : <>
               <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.person} count={1} author={toYouArrival.connector
                 ? <SharedAuthor person={toYouArrival.person} sender={toYouArrival.connector} locale={undefined} />
                 : <bdi>{toYouArrival.person}</bdi>} /></p>
-              <button type="button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
+              <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
             </>}
             {arrival === null ? null : <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>}
-            {arrival?.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+            {arrival?.threadId ? <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}

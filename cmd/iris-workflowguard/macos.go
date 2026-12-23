@@ -41,6 +41,7 @@ func checkMacOSProof(proof any) error {
 	g.need(equal(at(proof, "on"), map[string]any{"workflow_dispatch": nil}), "the macOS proof must run only by hand")
 	g.need(equal(at(proof, "permissions"), map[string]any{"contents": "read"}), "the default permission must be contents: read")
 	g.need(equal(at(proof, "concurrency"), map[string]any{"group": "macos-signing-proof", "cancel-in-progress": false}), "proofs must queue, never cancel")
+	g.oneGroup(proof)
 	jobs := at(proof, "jobs")
 	g.need(equal(keys(jobs), []string{"sign", "verify", "web"}), "unexpected jobs %v", keys(jobs))
 	g.need(at(jobs, "sign", "needs") == "web", "sign must need web")
@@ -151,6 +152,9 @@ func macOSMutations(proof any) []mutation {
 		{[]any{"on"}, map[string]any{"push": nil}},
 		{[]any{"permissions"}, map[string]any{"contents": "write"}},
 		{[]any{"concurrency", "cancel-in-progress"}, true},
+		// A job that cancels a running release.
+		{[]any{"jobs", "web", "concurrency"}, map[string]any{"group": "certum-signing", "cancel-in-progress": true}},
+		{[]any{"jobs", "web", "uses"}, "./.github/workflows/web.yml"},
 		{[]any{"jobs", "sign", "needs"}, []any{}},
 		{[]any{"jobs", "verify", "needs"}, "web"},
 		{[]any{"jobs", "verify", "runs-on"}, "ubuntu-latest"},

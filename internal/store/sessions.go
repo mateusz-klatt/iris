@@ -430,7 +430,14 @@ func (t *transaction) adoptRepository(r Request, repo string) error {
 // a repeated registration of an existing Execution. It never changes a known root.
 // An isolated repository takes no alias that another repository holds (ADR 032). A known
 // root ends its isolation, and it then publishes its aliases as any repository does.
+//
+// A member's token teaches the hub only where its own host keeps the repository. The remote and the
+// root place other hosts' checkouts too, so a member could name them for a repository that nobody
+// has opened yet, and its first session would then join the member's (ADR 051).
 func (t *transaction) rememberRepository(r Request, repo string) error {
+	if t.scope != nil {
+		r.RemoteURL, r.RootCommit = "", ""
+	}
 	aliases := localRepositoryAliases(r)
 	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		aliases = append(aliases, remote)
@@ -547,18 +554,29 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.Worktree == "" {
 		r.Worktree = r.Cwd
 	}
-	if err := t.canonicalWorktree(&r); err != nil {
+	// Nothing is learned from a checkout that the token may not write to (ADR 051), unless the session
+	// has its place there. It can have it elsewhere: an agent's shell can stand in such a checkout.
+	writable, err := t.writableCheckout(r)
+	if err != nil {
 		return nil, err
 	}
-	// A hook reads the checkout for each event. The other sources can repeat what they read once, and
-	// a session outside git has read no checkout, even where its directory is one.
-	if r.Source == "hook" && !outside {
-		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
+	if writable {
+		if err := t.canonicalWorktree(&r); err != nil {
 			return nil, err
+		}
+		// A hook reads the checkout for each event. The other sources can repeat what they read once,
+		// and a session outside git has read no checkout, even where its directory is one.
+		if r.Source == "hook" && !outside {
+			if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
+				return nil, err
+			}
 		}
 	}
 	e, err := scanExecution(t.row(executionSelect+"WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.state='active'", r.Host, r.Client, r.SessionID))
 	if err == nil {
+		if err := t.scope.requireWrite(e.Repo); err != nil {
+			return nil, err
+		}
 		if r.Generation != 0 && e.Generation != r.Generation {
 			return nil, fail("lost", "session generation no longer exists")
 		}
@@ -671,8 +689,11 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	case place != nil:
 		// The request describes the checkout the shell stood in, so nothing is learned from it.
 		repo, worktreeKey, r.Worktree, r.Branch = place.Repo, place.WorktreeKey, place.Worktree, place.Branch
+		err = t.scope.requireWrite(repo)
 	case outside:
 		repo, err = t.outsideContext(r.Host)
+	case !writable:
+		err = t.scope.requireWrite("")
 	default:
 		repo, err = t.repository(r)
 	}
@@ -745,8 +766,8 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 		}
 		addSessionLists(out, e.Name, peers, claims)
 	}
-	var unread int
-	if err := t.row("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", e.AgentID).Scan(&unread); err != nil {
+	unread, err := t.unreadMail(e.AgentID)
+	if err != nil {
 		return nil, err
 	}
 	out["unread"] = unread
@@ -820,6 +841,9 @@ func (t *transaction) bind(r Request) (map[string]any, error) {
 	}
 	if len(matches) > 1 {
 		return nil, fail("ambiguous", "multiple sessions match; provide an explicit execution handle")
+	}
+	if err = t.scope.requireWrite(matches[0].Repo); err != nil {
+		return nil, err
 	}
 	if isHooklessSuccessionChild(matches[0]) && !r.SuccessionProof {
 		return nil, fail("lost", "hookless succession child requires succession_proof opt-in")
@@ -949,19 +973,20 @@ func (t *transaction) handOver(from execution, to string) error {
 	}
 	// A message sent to both mailboxes is already the destination's: the stray copy is settled
 	// rather than moved onto it, which the one-delivery-per-recipient rule forbids.
-	rows, err := t.rows("SELECT id,attempt,EXISTS(SELECT 1 FROM Delivery o WHERE o.message_id=d.message_id AND o.recipient_agent_id=?) FROM Delivery d WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", dst.AgentID, from.AgentID)
+	rows, err := t.rows(`SELECT d.id,d.message_id,COALESCE(o.id,''),EXISTS(SELECT 1 FROM Ack WHERE delivery_id=o.id AND duplicate_of IS NOT NULL)
+ FROM Delivery d LEFT JOIN Delivery o ON o.message_id=d.message_id AND o.recipient_agent_id=?
+ WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack)`, dst.AgentID, from.AgentID)
 	if err != nil {
 		return err
 	}
 	type stray struct {
-		id      string
-		attempt int64
-		dup     bool
+		id, message, kept string
+		settled           bool
 	}
 	var all []stray
 	for rows.Next() {
 		var d stray
-		rows.Scan(&d.id, &d.attempt, &d.dup)
+		rows.Scan(&d.id, &d.message, &d.kept, &d.settled)
 		all = append(all, d)
 	}
 	err = rows.Err()
@@ -969,23 +994,48 @@ func (t *transaction) handOver(from execution, to string) error {
 	if err != nil {
 		return err
 	}
-	now := t.s.clock.Now().UnixMilli()
 	for _, d := range all {
-		if d.dup {
-			// An acknowledgement names an attempt above zero; settling counts as one.
-			attempt := max(d.attempt, 1)
-			if _, err = t.exec("UPDATE Delivery SET execution_id=?,attempt=?,attention=0,receipt_due_ms=NULL WHERE id=?", from.ID, attempt, d.id); err != nil {
+		arrives := d.id
+		if d.kept != "" {
+			if err = t.settleDuplicate(d.id, d.message, d.kept, from.ID); err != nil {
 				return err
 			}
-			if _, err = t.exec("INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES(?,?,?,?)", d.id, from.ID, attempt, now); err != nil {
+			if !d.settled {
+				continue
+			}
+			// An earlier handover had settled the destination's copy too, for one in another
+			// mailbox. Nobody has acknowledged that copy, so it opens again and arrives now.
+			// Without this the message would be settled everywhere and read nowhere.
+			if _, err = t.exec("DELETE FROM Ack WHERE delivery_id=?", d.kept); err != nil {
 				return err
 			}
-			continue
+			arrives = d.kept
 		}
-		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, d.id); err != nil {
+		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, arrives); err != nil {
 			return err
 		}
-		if err = t.event(dst.AgentID, "", "inbox_changed", d.id); err != nil {
+		if err = t.event(dst.AgentID, "", "inbox_changed", arrives); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleDuplicate settles a mailbox's copy of a message whose reader has the message in another
+// delivery, kept. Nobody acknowledged that copy, so its Ack names kept, and a receipt gives both
+// the state of kept (ADR 005). A copy that an earlier handover settled for this one now names kept
+// too, so a duplicate never names another duplicate.
+func (t *transaction) settleDuplicate(delivery, message, kept, execution string) error {
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		// An Ack names an attempt above zero, and settling counts as one.
+		{"UPDATE Delivery SET execution_id=?,attempt=MAX(attempt,1),attention=0,receipt_due_ms=NULL WHERE id=?", []any{execution, delivery}},
+		{"INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms,duplicate_of) SELECT id,execution_id,attempt,?,? FROM Delivery WHERE id=?", []any{t.s.clock.Now().UnixMilli(), kept, delivery}},
+		{"UPDATE Ack SET duplicate_of=? WHERE duplicate_of=? AND delivery_id IN (SELECT id FROM Delivery WHERE message_id=?)", []any{kept, delivery, message}},
+	} {
+		if _, err := t.exec(q.sql, q.args...); err != nil {
 			return err
 		}
 	}
@@ -1089,21 +1139,31 @@ func (t *transaction) hooksSeen(host string) (map[string]any, error) {
 // commit, folds into the first one; another repository under that id replaces it. Without an
 // id, as from an older client or on Windows, the path stands, as before.
 func (t *transaction) canonicalWorktree(r *Request) error {
+	known, err := t.knownWorktree(r)
+	if err != nil || known {
+		return err
+	}
+	_, err = t.exec("INSERT OR REPLACE INTO WorktreeAlias(host_id,worktree_id,worktree,remote_url,root_commit) VALUES(?,?,?,?,?)", r.Host, r.WorktreeID, r.Worktree, r.RemoteURL, r.RootCommit)
+	return err
+}
+
+// knownWorktree is canonicalWorktree without the write. It is false for a directory that the hub
+// has yet to name.
+func (t *transaction) knownWorktree(r *Request) (bool, error) {
 	if r.WorktreeID == "" || r.Host == "" || r.Worktree == "" {
-		return nil
+		return true, nil
 	}
 	var first, remote, root string
 	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&first, &remote, &root)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (remote != r.RemoteURL || root != r.RootCommit)) {
-		_, err = t.exec("INSERT OR REPLACE INTO WorktreeAlias(host_id,worktree_id,worktree,remote_url,root_commit) VALUES(?,?,?,?,?)", r.Host, r.WorktreeID, r.Worktree, r.RemoteURL, r.RootCommit)
-		return err
+		return false, nil
 	}
 	if err != nil || first == r.Worktree {
-		return err
+		return true, err
 	}
 	if rest, ok := strings.CutPrefix(r.Cwd, r.Worktree); ok && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
 		r.Cwd = first + rest
 	}
 	r.Worktree = first
-	return nil
+	return true, nil
 }

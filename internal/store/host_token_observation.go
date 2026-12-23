@@ -58,9 +58,11 @@ func (s *Store) TokenInventory(ctx context.Context) (map[string]any, error) {
 	return out, nil
 }
 
+// listTokens is every token, revoked ones too. One that belongs to an account also says whose it is
+// and what they call the computer (ADR 051). The others leave both out, as before there were owners.
 func (t *transaction) listTokens() ([]map[string]any, error) {
 	rows, err := t.rows(`SELECT name,created_ms,revoked_ms,last_used_ms,requests,host_id,observation_host_id,
- legacy_use_ms,observed_mismatch_ms,denied_mismatch_ms FROM HostToken ORDER BY name`)
+ legacy_use_ms,observed_mismatch_ms,denied_mismatch_ms,owner_account_id,label FROM HostToken ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +71,10 @@ func (t *transaction) listTokens() ([]map[string]any, error) {
 	for rows.Next() {
 		var name string
 		var created, count int64
-		var host, observation sql.NullString
+		var host, observation, owner, label sql.NullString
 		var revoked, used, legacy, observed, denied sql.NullInt64
-		rows.Scan(&name, &created, &revoked, &used, &count, &host, &observation, &legacy, &observed, &denied)
-		out = append(out, map[string]any{
+		rows.Scan(&name, &created, &revoked, &used, &count, &host, &observation, &legacy, &observed, &denied, &owner, &label)
+		token := map[string]any{
 			"name":                 name,
 			"created_ms":           created,
 			"revoked_ms":           nullableMillis(revoked),
@@ -83,7 +85,11 @@ func (t *transaction) listTokens() ([]map[string]any, error) {
 			"last_machine_use_ms":  nullableMillis(legacy),
 			"observed_mismatch_ms": nullableMillis(observed),
 			"denied_mismatch_ms":   nullableMillis(denied),
-		})
+		}
+		if owner.Valid {
+			token["owner_account_id"], token["label"] = owner.String, label.String
+		}
+		out = append(out, token)
 	}
 	return out, rows.Err()
 }

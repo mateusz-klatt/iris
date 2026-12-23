@@ -38,8 +38,9 @@ const removeLeaseRenewedTickSchema = removeSuccessionProvenanceSchema + "ALTER T
 // worktree and retention objects again. Removing mailbox retention restores the bare
 // Repository update trigger before dropping auto_claim_scope. These fixtures still
 // have the version-18 claim trigger, which does not name the columns, so this is
-// not removeWorktreeScopeSchema. A fixture that never received the columns must not run this.
-var dropHistoricalWorktreeColumns = removeVisibleMailSchema + removeAgentPresenceSchema + removeCorrespondenceLabelSchema + removeMailboxRetentionSchema + `
+// not removeWorktreeScopeSchema. Migration 034 is undone as well, because it adds the host of a
+// token again. A fixture that never received the columns must not run this.
+var dropHistoricalWorktreeColumns = removeVisibleMailSchema + removeAgentPresenceSchema + removeCorrespondenceLabelSchema + removeHostTokenBindingSchema + removeMailboxRetentionSchema + `
 DROP TABLE IF EXISTS ClaimDelegation;
 DROP TABLE IF EXISTS WorktreeIdentity;
 ALTER TABLE Event DROP COLUMN repository_id;
@@ -54,9 +55,9 @@ ALTER TABLE Repository DROP COLUMN auto_claim_scope;
 
 // removeWorktreeScopeSchema undoes migrations 036 through 031 before version 31. The claim trigger
 // names the new columns, so it is restored to its version-27 shape before those columns are dropped.
-// Migrations 036 and 035 are undone by the included dropHistoricalWorktreeColumns, so they are not repeated here.
+// Migrations 036 to 034 are undone by the included dropHistoricalWorktreeColumns, so they are not repeated here.
 // A fixture that never applied 031 does not have the columns and must not run this.
-var removeWorktreeScopeSchema = removeHostTokenBindingSchema + `
+var removeWorktreeScopeSchema = `
 DROP TRIGGER console_revision_claim_update;
 CREATE TRIGGER console_revision_claim_update AFTER UPDATE OF execution_id,repository_id,kind,path,origin,revoked_ms ON Claim
 WHEN OLD.execution_id IS NOT NEW.execution_id OR OLD.repository_id IS NOT NEW.repository_id OR OLD.kind IS NOT NEW.kind OR OLD.path IS NOT NEW.path OR OLD.origin IS NOT NEW.origin OR OLD.revoked_ms IS NOT NEW.revoked_ms BEGIN

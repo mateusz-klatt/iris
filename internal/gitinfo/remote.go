@@ -7,48 +7,74 @@ import (
 )
 
 var (
-	// A remote helper, as in codecommit::region://profile@repo. The address after it is its own.
-	remoteHelper = regexp.MustCompile(`^[A-Za-z0-9-]+::`)
-	remoteScheme = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9+.-]*):)?//`)
-	localPath    = regexp.MustCompile(`^(?:/|\\\\|[A-Za-z]:[\\/])`)
-	numericPort  = regexp.MustCompile(`^(?:[^:]*|\[[^\]]*\])(?::[0-9]*)?$`)
+	// git-remote-ext runs its address as a command, and any argument of a command can be a secret.
+	remoteCommand = regexp.MustCompile(`(?i)(?:^|[^a-z0-9+._-])ext::`)
+	// Remote helpers, as in codecommit::region://profile@repo. The address after them is its own.
+	// A name with another character is not read as one: older hubs took it for a host, and what
+	// they stored still matches only if the remote counts as absent.
+	remoteHelpers = regexp.MustCompile(`^(?:[A-Za-z0-9-]+::)+`)
+	remoteScheme  = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9+.-]*):)?//`)
+	localPath     = regexp.MustCompile(`^(?:/|\\\\|[A-Za-z]:[\\/])`)
+	numericPort   = regexp.MustCompile(`^(?:[^:]*|\[[^\]]*\])(?::[0-9]*)?$`)
 )
 
 // StripRemoteCredentials removes the userinfo of a Git remote. SSH keeps its login name, which
 // is part of the address, and loses a password. A remote whose credentials cannot be told from
 // its address is unusable as identity and becomes empty. The rest keeps its exact spelling.
 func StripRemoteCredentials(raw string) string {
+	if remoteCommand.MatchString(raw) {
+		return ""
+	}
 	if !strings.Contains(raw, "@") {
 		return raw
 	}
 	trimmed := strings.TrimSpace(raw)
-	if helper := remoteHelper.FindString(trimmed); helper != "" {
-		if rest := StripRemoteCredentials(trimmed[len(helper):]); rest != "" {
-			return helper + rest
-		}
+	helpers := remoteHelpers.FindString(trimmed)
+	address := strings.TrimSpace(trimmed[len(helpers):])
+	switch clean := stripAddress(address); clean {
+	case address:
+		return raw
+	case "":
+		return ""
+	default:
+		return helpers + clean
+	}
+}
+
+func stripAddress(address string) string {
+	prefix, scheme := "", ""
+	if match := remoteScheme.FindStringSubmatch(address); match != nil {
+		prefix, scheme = match[0], strings.ToLower(match[1])
+	}
+	// A URL further on is not the address, and its @ can end a credential. It stands behind a
+	// quote, a mirror's own address or another helper name, or in a comment, which Iris does not
+	// cut off.
+	if _, further, found := strings.Cut(address[len(prefix):], "://"); found && strings.Contains(further, "@") {
 		return ""
 	}
-	if prefix := remoteScheme.FindStringSubmatch(trimmed); prefix != nil {
-		return stripURL(raw, trimmed, prefix[0], strings.ToLower(prefix[1]))
+	if prefix != "" {
+		return stripURL(address, prefix, scheme)
 	}
-	if localPath.MatchString(trimmed) {
-		return raw
+	if localPath.MatchString(address) {
+		return address
 	}
 	// Git's scp form has a colon before any slash. Without one this is a relative path.
-	host, rest, ok := strings.Cut(trimmed, ":")
+	host, rest, ok := strings.Cut(address, ":")
 	if !ok || strings.Contains(host, "/") {
-		return raw
+		return address
 	}
 	first, _, _ := strings.Cut(rest, "/")
 	_, after, hasAt := strings.Cut(first, "@")
 	if hasAt && (!strings.Contains(host, "@") || strings.Contains(after, ":")) {
-		return "" // user:password@host, or a login and password in front of an scp address
+		// user:password@host, or a login and password in front of an scp address. A repository
+		// named like repo@old reads the same after a host that has no login name.
+		return ""
 	}
-	return raw
+	return address
 }
 
-func stripURL(raw, trimmed, prefix, scheme string) string {
-	authority, rest := trimmed[len(prefix):], ""
+func stripURL(address, prefix, scheme string) string {
+	authority, rest := address[len(prefix):], ""
 	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
 		authority, rest = authority[:end], authority[end:]
 	}
@@ -59,9 +85,9 @@ func stripURL(raw, trimmed, prefix, scheme string) string {
 		if !numericPort.MatchString(authority) || delimiter >= 0 && strings.Contains(rest[delimiter:], "@") {
 			return ""
 		}
-		return raw
+		return address
 	}
-	if _, err := url.Parse(trimmed); err != nil {
+	if _, err := url.Parse(address); err != nil {
 		return ""
 	}
 	login := ""
@@ -71,7 +97,8 @@ func stripURL(raw, trimmed, prefix, scheme string) string {
 		}
 	}
 	if login == authority[:at+1] {
-		return raw
+		return address
 	}
-	return prefix + login + authority[at+1:] + rest
+	// Judged again without the userinfo, so that cleaning the result later changes nothing.
+	return stripURL(prefix+login+authority[at+1:]+rest, prefix, scheme)
 }

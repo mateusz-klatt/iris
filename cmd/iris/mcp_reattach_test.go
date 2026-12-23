@@ -40,7 +40,7 @@ func TestMCPStdioReattachesRecoveringSessionFromHookMemory(t *testing.T) {
 	httpServer.Start()
 	defer httpServer.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangLimit)
 	defer cancel()
 	host, _ := os.Hostname()
 	cwd, _ := os.Getwd()
@@ -103,7 +103,7 @@ func TestMCPStdioReattachesRecoveringSessionFromHookMemory(t *testing.T) {
 func TestMCPVetoesEndedGenerationOnRestoredBackup(t *testing.T) {
 	const nativeSession = "ended-restore-e2e"
 	const credential = "restore-test-credential"
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
 	defer cancel()
 	dir := t.TempDir()
 	clock := &mcpRestoreClock{base: time.Now()}

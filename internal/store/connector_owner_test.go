@@ -394,7 +394,7 @@ func TestAClientRefusalNamesItsField(t *testing.T) {
 func TestConnectorOwnerMigrationKeepsClientsShared(t *testing.T) {
 	f := newConnectorFixture(t)
 	tokens := f.tokens(t, "iris.read offline_access", 1)
-	if _, err := f.s.db.Exec(removeConnectorOwnerSchema + "PRAGMA user_version=44"); err != nil {
+	if _, err := f.s.db.Exec(removeDuplicateCopySchema + removeHostTokenOwnerSchema + removeConnectorOwnerSchema + "PRAGMA user_version=44"); err != nil {
 		t.Fatal(err)
 	}
 	// restore-check reads a copy as it is, before any upgrade adds the column.

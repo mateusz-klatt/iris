@@ -657,15 +657,35 @@ URLs stay as they are, also with an `@`. A remote whose credentials cannot be to
 address, such as one with an unescaped `#` in the password, is treated as absent. The hub applies the same rules
 to older clients' requests, including grouped claims.
 
-On startup the hub cleans literal checkout aliases, recorded worktree remotes, repository
-names and names in cached grouped-claim refusals in one transaction. A name with an `@` stays
+Three more kinds of remote are treated as absent:
+
+- An `ext::` address. It is a command, and any of its arguments can be a secret.
+- An address with another URL inside it and an `@` after that URL's `://`. Examples are a mirror's
+  address in front of the real one, a remote helper whose name has a `.`, `+` or `_`, and a comment
+  after the URL in the Git configuration, because Iris reads the whole line.
+- `host:repo@old.git`, because it reads like `user:password@host`. Write `git@host:repo@old.git` or
+  `ssh://host/repo@old.git`, and it counts.
+
+Iris finds the repository of a checkout without a remote by its folder and its Git directory on that
+host. A second clone is another repository to Iris.
+
+Iris recognises a credential only where an address has one. It does not decode percent-encoding, so a
+credential in an encoded URL inside another address stays, and so does a secret of another form in a
+comment.
+
+On startup the hub cleans checkout aliases, recorded worktree remotes, repository
+names and names in cached grouped-claim refusals in one transaction, and removes a shared
+`remote:` alias that an older version made from a remote that is now absent. A name with an `@` stays
 when the repository's own recorded folders or credential-free remote paths are evidence for
 it. For unexplained names, including custom and historical names, startup keeps only the part
 after the last `@` because a name from a pathless URL could have included a credential.
 A checkout of a private remote that its client registered without a worktree ID leaves no such
-evidence, so its name can be shortened too. Only the displayed name changes.
+evidence, so its name can be shortened too. Only the displayed name changes. A name without an
+`@` stays, also when an older version took it from an `ext::` command.
 Startup updates a cached refusal only when the text uses the former name of a repository
-renamed during that start. It cannot reconstruct a name that an earlier cleanup already truncated.
+renamed during that start, in a wording that this version recognises. Any other refusal stays until
+the retention sweep drops its idempotency record, after a day of the hub's running time.
+Startup cannot reconstruct a name that an earlier cleanup already truncated.
 
 Alias collisions within a repository coalesce. Collisions across repositories leave both
 identities in place and use the normal ambiguity rules. Existing sessions recover their
@@ -947,6 +967,11 @@ Connectors only read unless you also pass `--connector-send`, which lets each pe
 assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--connectors`.
 `--connector-people`, which needs `--connector-send`, adds people to whom they may write
 ([connectors.md](connectors.md#writing-to-people)).
+`--connector-self-register`, which needs `--connectors`, lets every person who can sign in add up to
+ten assistants of their own on the console's Account page, with any HTTPS callback
+([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
+Without it only the owner registers clients. Removing it stops new registrations and keeps the
+existing ones; `iris connector client list` shows whose each client is.
 Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.
@@ -957,7 +982,9 @@ which answer `200`. A sampled refusal line ends with `suppressed=N`, the
 refusals left out since the previous one, so a refusal flood shows in the log without filling it.
 Every other connector response logs one line, bounded only by the rate windows. The hub caps MCP
 requests at four concurrent response slots, three per account, from the body read to the last
-write, and applies a write deadline to every reply. The startup and hourly retention sweeps prune
+write, and applies a write deadline to every connector reply. It cannot apply one to a reply that
+Go's HTTP server sends before the hub sees the request, such as `400` for a malformed header or
+`431` for one that is too large. The startup and hourly retention sweeps prune
 connector history in short transactions of up to 256 rows per table, repeating while a batch is
 full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub
 runs, so a wall clock that steps back revives nothing. Each connector write and cleanup persists
@@ -989,8 +1016,17 @@ removes client-supplied `X-Forwarded-*` and `Forwarded` headers and then sets `X
 
 ## Separating the owner token on a local hub
 
-Unless the service was installed with another `--token-file`, `iris setup` gives the service the
-client token path, so the service and the client share one `hub.token`. The service reads that
+A local hub that `iris setup` installs as a new one needs none of this. The service reads the owner's
+token from `owner.token` in Iris's configuration directory and enforces host tokens, and setup puts a
+token for this computer into `hub.token`. Commands for the owner then need the option:
+`iris token --owner-token-file OWNER-PATH`, and the same for `iris admin` and `iris connector`. Every
+program that runs under your account can read `owner.token`, so this protects no secret from an agent
+that looks for it. If the hub's database is lost, this computer's token is unknown to the next one:
+delete `hub.token` and run `iris setup` again.
+
+If setup finds a database or a client token, it leaves the credentials as they are, because that file
+can be the only one that opens the database. Unless the service was installed with another
+`--token-file`, the service and the client then share one `hub.token`. The service reads that
 file as its owner credential when it starts. A host token installed there becomes the owner
 credential at the next service restart, and the previous owner token stops working. Setup warns
 whenever a local `--host-id` plan finds the service and the client token naming the same file,

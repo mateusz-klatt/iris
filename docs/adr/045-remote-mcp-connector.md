@@ -256,6 +256,13 @@ The hub is both the authorization server and the protected resource.
   locks of their own. A connector request never waits for the hub-wide lock that other routes
   hold across store calls.
 
+  A client that stops reading must not hold a connection either. `/mcp` has the write deadlines
+  above. Every other reply on the connector's paths, a refusal before routing included, has 31
+  seconds to be written from the moment it starts. No write deadline runs while the hub works on
+  the request, because a refresh that waited for a busy database has already spent the old token,
+  and only its reply carries the new one. Over HTTP/1.1 the interim `100 Continue` has 31 seconds
+  as well. If it cannot be sent, no later reply can, so the request ends before any OAuth work.
+
 ### Login and consent
 
 1. `GET /mcp/authorize` checks the client and the exact redirect URI first. If either is
@@ -350,6 +357,16 @@ Restore-check reports that production exposure before preparing the scratch rehe
   accounts together can hold all four, and a third person's request then gets `429`.
 - The connector write deadline covers the hub's connection to its proxy or client. A proxy
   can keep buffering a response after the hub has finished writing it.
+- Go's HTTP server answers some requests itself, before the hub sees them: a malformed request, a
+  header over the size limit, or an `Expect` other than `100-continue`. These replies have no write
+  deadline, so a client that does not read can still hold such a connection.
+- The write deadline limits how long one reply can hold a connection. It does not limit how many
+  connections a client opens.
+- A client that does not take the whole reply within 31 seconds loses it, even one that carries new
+  tokens. The hub cannot take the refresh back, and using the old refresh token again revokes the
+  grant.
+- Over HTTP/2 the deadline ends one reply, not the connection. When the whole connection takes no
+  data, `iris serve` closes it after 30 seconds.
 - While the hub runs, a backward clock correction changes no connector expiry. Across a restart
   with the wall clock behind the persisted floor, a credential that expired after the last
   connector write or cleanup can work again for at most its own lifetime: 15 minutes for an

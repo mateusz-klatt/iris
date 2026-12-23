@@ -96,8 +96,13 @@ func (t *transaction) succeed(r Request) (map[string]any, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err == nil && latest.Generation == r.PriorGeneration+1 {
-		return t.replaySuccession(latest, r)
+	if err == nil {
+		if err := t.scope.requireWrite(latest.Repo); err != nil {
+			return nil, err
+		}
+		if latest.Generation == r.PriorGeneration+1 {
+			return t.replaySuccession(latest, r)
+		}
 	}
 	// Run the shared expiry sweep and stall credit only when not replaying an existing child.
 	if err := t.expire(); err != nil {

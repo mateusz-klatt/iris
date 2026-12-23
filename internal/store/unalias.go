@@ -1,6 +1,8 @@
 package store
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
@@ -42,7 +44,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 			absent = append(absent, shownAlias(alias))
 			continue
 		}
-		removed = append(removed, alias)
+		removed = append(removed, shownAlias(alias))
 		if !r.DryRun {
 			if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id=?", alias, r.RepositoryID); err != nil {
 				return nil, err
@@ -52,18 +54,24 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 	return map[string]any{"repository_id": r.RepositoryID, "dry_run": r.DryRun, "removed": removed, "absent": absent}, nil
 }
 
-// shownAlias repeats an alias that no repository has, without a credential typed into it.
+// Only in the form that Iris writes is it clear where the paths end and the remote begins, which
+// cleanRepositoryAlias has cleaned.
+var ownCheckout = regexp.MustCompile(checkoutPrefix.String() + `"(?:literal|remote):`)
+
+// shownAlias repeats an alias without a credential that someone typed into it or that an older
+// version stored. Paths and addresses may contain an @.
 func shownAlias(alias string) string {
 	switch kind, value, _ := strings.Cut(alias, ":"); kind {
-	case "local", "gitdir", "root", "isolated":
-		return alias // paths and ids, which may contain an @
-	case "remote":
-		return "remote:" + gitinfo.StripRemoteCredentials(value)
+	case "local", "gitdir", "root", "isolated", "remote":
+		return strings.TrimSuffix(alias, value) + gitinfo.StripRemoteCredentials(value)
 	case "checkout":
-		if checkoutPrefix.MatchString(alias) || !strings.Contains(alias, "@") {
-			return alias // cleanRepositoryAlias has cleaned the remote in it
+		fields := ownCheckout.FindStringSubmatch(alias)
+		if fields == nil || slices.ContainsFunc(fields, holdsCredential) {
+			return "checkout:(malformed)"
 		}
-		return "checkout:(malformed)"
+		return alias
 	}
 	return gitinfo.StripRemoteCredentials(alias)
 }
+
+func holdsCredential(text string) bool { return gitinfo.StripRemoteCredentials(text) != text }

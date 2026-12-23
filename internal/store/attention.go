@@ -48,7 +48,8 @@ func (t *transaction) attention(e execution) (map[string]any, error) {
 	var unread, available int
 	var mail, paths sql.NullInt64
 	var watched, high int64
-	if err := t.row(pendingMailSQL, e.AgentID).Scan(&unread, &mail, &high); err != nil {
+	visible, args := t.scope.mail()
+	if err := t.row(pendingMailSQL+visible, append([]any{e.AgentID}, args...)...).Scan(&unread, &mail, &high); err != nil {
 		return nil, err
 	}
 	if err := t.row(freedPathsSQL, e.AgentID, e.ID).Scan(&available, &paths); err != nil {

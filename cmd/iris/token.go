@@ -108,6 +108,8 @@ func listTokenCommand(ctx context.Context, client *hubclient.Client, stdout io.W
 			HostID         string `json:"host_id"`
 			LastUse        *int64 `json:"last_used_ms"`
 			LastMachineUse *int64 `json:"last_machine_use_ms"`
+			OwnerAccountID string `json:"owner_account_id"`
+			Label          string `json:"label"`
 		} `json:"tokens"`
 	}
 	if err := client.Do(ctx, "GET", "/v1/tokens", nil, &out); err != nil {
@@ -138,6 +140,10 @@ func listTokenCommand(ctx context.Context, client *hubclient.Client, stdout io.W
 		if token.LastMachineUse != nil {
 			_, _ = fmt.Fprintf(stdout, "\tlast_machine_use=%s", tokenUseTime(token.LastMachineUse))
 		}
+		if token.OwnerAccountID != "" {
+			// The account's person chose the label, so it is quoted like the host ID.
+			_, _ = fmt.Fprintf(stdout, "\towner=%s\tlabel=%s", token.OwnerAccountID, strconv.QuoteToASCII(token.Label))
+		}
 		_, _ = fmt.Fprintln(stdout)
 	}
 	return nil
@@ -158,12 +164,10 @@ func addTokenCommand(ctx context.Context, client *hubclient.Client, args []strin
 		return errors.New(tokenUsage)
 	}
 	name := flags.Arg(0)
-	var out struct {
-		Name   string `json:"name"`
-		HostID string `json:"host_id"`
-		Token  string `json:"token"`
-	}
 	if *hostID == "" {
+		var out struct {
+			Token string `json:"token"`
+		}
 		if err := client.Do(ctx, "POST", "/v1/tokens", map[string]string{"host": name}, &out); err != nil {
 			return err
 		}
@@ -173,14 +177,28 @@ func addTokenCommand(ctx context.Context, client *hubclient.Client, args []strin
 	if name == "" || !utf8.ValidString(name) {
 		return errors.New(tokenUsage)
 	}
-	if err := client.Do(ctx, "POST", "/v1/tokens/host", map[string]string{"name": name, "host_id": *hostID}, &out); err != nil {
-		return tokenUpdateError(err)
+	token, err := issueHostToken(ctx, client, name, *hostID)
+	if err != nil {
+		return err
 	}
-	if out.Name != name || out.HostID != *hostID || !usableTokenText(out.Token) {
-		return errors.New("hub did not confirm the requested host token")
-	}
-	_, err := fmt.Fprintln(stdout, out.Token)
+	_, err = fmt.Fprintln(stdout, token)
 	return err
+}
+
+// issueHostToken gets a new token called name that works only for hostID.
+func issueHostToken(ctx context.Context, client *hubclient.Client, name, hostID string) (string, error) {
+	var out struct {
+		Name   string `json:"name"`
+		HostID string `json:"host_id"`
+		Token  string `json:"token"`
+	}
+	if err := client.Do(ctx, "POST", "/v1/tokens/host", map[string]string{"name": name, "host_id": hostID}, &out); err != nil {
+		return "", tokenUpdateError(err)
+	}
+	if out.Name != name || out.HostID != hostID || !usableTokenText(out.Token) {
+		return "", errors.New("hub did not confirm the requested host token")
+	}
+	return out.Token, nil
 }
 
 func observeTokenCommand(ctx context.Context, client *hubclient.Client, args []string, stdout io.Writer) error {

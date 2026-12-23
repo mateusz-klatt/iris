@@ -175,6 +175,17 @@ func TestOwnerOnlyAppliesTheTokenDACL(t *testing.T) {
 	}
 }
 
+func TestSaveTokenProtectsTheNewFile(t *testing.T) {
+	path := tokenFile(t) // it has what the directory gives every file
+	if err := SaveToken(path, "new"); err != nil {
+		t.Fatal(err)
+	}
+	got := dacl(t, path)
+	if want := entries(t, "D:P(A;;FA;;;"+currentUserSID(t)+")"); !strings.HasPrefix(got, "D:P") || got[strings.Index(got, "("):] != want {
+		t.Fatalf("token file: %s, want %s", got, want)
+	}
+}
+
 func TestOwnerOnlySkipsOnlyTheExactDACL(t *testing.T) {
 	sid := currentUserSID(t)
 	dir, file := t.TempDir(), tokenFile(t)

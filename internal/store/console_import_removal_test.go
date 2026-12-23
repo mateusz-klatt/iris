@@ -74,6 +74,14 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(retryClockSchema); err != nil {
 		t.Fatal(err)
 	}
+	// A change of an account's access ends what its computers may no longer do (ADR 051).
+	if _, err = db.Exec(hostTokenBindingSchema + hostTokenOwnerSchema); err != nil {
+		t.Fatal(err)
+	}
+	// Today's ack asks whether a settled copy is only a duplicate (ADR 005).
+	if _, err = db.Exec(duplicateCopySchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +112,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 45
+const latestVersion = 47
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()

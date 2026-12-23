@@ -283,6 +283,16 @@ func TestV0115BindingResolverInertAgainstStage1bHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removeDuplicateCopy, err := os.ReadFile("../store/testdata/remove-duplicate-copy.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
+		removeHostTokenOwner, err := os.ReadFile("../store/testdata/remove-host-token-owner.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		removeRetryClock, err := os.ReadFile("../store/testdata/remove-retry-clock.sql")
 		if err != nil {
 			_ = raw.Close()
@@ -320,7 +330,9 @@ func TestV0115BindingResolverInertAgainstStage1bHub(t *testing.T) {
 		}
 		for _, stmt := range []string{
 			// Remove newer schema before exercising the migration from 28.
-			// 044 and 041 are the newest, so they go before 037, 036 and 035.
+			// The newest go first.
+			string(removeDuplicateCopy),
+			string(removeHostTokenOwner),
 			string(removeRetryClock),
 			string(removeConnectorSender),
 			string(removeVisible),

@@ -213,10 +213,15 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
-   `git`, because Git for Windows fails there or answers for the directory without that ending
-   (#768). The log then says `git cannot work in a Windows directory whose path has a name ending in
-   a dot or a space`, and no shell change there is claimed. Edits are, because Iris finds the
-   checkout of an edited file without git.
+   `git`, because Git for Windows fails there or answers for the directory without that ending,
+   whether `core.protectNTFS` is on or off (#768). The log then says `git cannot work in a Windows
+   directory whose path has a name ending in a dot or a space`, and no shell change there is
+   claimed. Edits are, because Iris finds the checkout of an edited file without git. Three gaps
+   stay with such names. A start directory that itself ends in the dot or space means the directory
+   without that ending, because Windows reads it that way. An edit below `C:\outer\child `, from a
+   session in another checkout, names the checkout `C:\outer` as `\\?\C:\outer`. And a repository
+   without a remote whose main checkout has such a name counts as two, because its linked worktrees
+   name the common directory without `\\?\`, so claims in the one and in the others don't meet.
    The hook records each distinct edit path it cannot claim on the route it uses as `unusable
    edit path` or `edit path outside worktree`. For the first kind, Claude Code and Codex also get a
    short notice in the allowed edit's context, naming at most three paths, on every such edit
@@ -490,6 +495,8 @@ messaging still works, for example in an untrusted folder. It needs a session it
 or as a single-session process. If the hook registers later, the shim's heartbeat finds the
 hook's Execution for the same client process, moves to it and ends its own, handing over the
 mail its stray mailbox received meanwhile, so a slow hook cannot leave the session split either.
+A message that both mailboxes have arrives once: the hub settles the stray copy as a duplicate of the
+other one, and the sender's receipts show it with that one's state (ADR 005).
 With `IRIS_EPHEMERAL=1` in the shim's environment (D14), fallback registration skips checkout
 discovery and uses the host's outside-git context, just as the hook does. The opted-in fallback
 requires the outside route. The legacy fallback that creates a folder project (ADR 034) still
@@ -1254,8 +1261,11 @@ Changes from the reference schema:
    renewed deadline.
 4. A Delivery keeps four separate facts. `attempt` guards acknowledgements: each fetch raises it,
    and an acknowledgement must name the current one. `execution_id` is the Execution processing
-   it. `attention` says the recipient still needs a wake. An `Ack` row means it is settled. A new
-   delivery needs attention, and a fetch clears it. When the Execution that fetched it is no
+   it. `attention` says the recipient still needs a wake. An `Ack` row means it is settled: by the
+   recipient's acknowledgement, or by a mailbox handover that found the message in both mailboxes
+   (D6). In the second case nobody has acknowledged the delivery, and the row's `duplicate_of` names
+   the one that stays. If the message is later handed back to that mailbox, its copy opens again. A
+   new delivery needs attention, and a fetch clears it. When the Execution that fetched it is no
    longer active, the delivery is freed, needs attention again, and one `inbox_changed` event
    wakes the recipient: the mail was fetched, but nobody may have read it (gap review A10). A
    delivery also keeps `attention_seq`, the cursor of the newest `inbox_changed` event for it. A
@@ -1276,7 +1286,11 @@ Changes from the reference schema:
    handled recipients omit the field. Human recipients also omit it because the console can read
    their mail without a live Execution. This is computed when asked and changes no delivery state or
    timestamp. It describes now, cannot predict a reply, and leaves mail queued for a returning
-   agent. A recovering Execution remains active until its recovery deadline, as above.
+   agent. A recovering Execution remains active until its recovery deadline, as above. A copy that a
+   handover settled has the state, the time and the reachability of the copy that stays, and names
+   that one's recipient in `duplicate_of`, so no receipt says `acked` before a reader does. Copies
+   settled before the column existed, or by an older hub after a rollback, can't be told from
+   acknowledged ones.
 5. **Read-only console connection outside the writer lock.** Console read operations
    (`ui_overview`, `ui_deliveries`, `ui_threads`, `ui_thread`, `ui_message_search`,
    `ui_doctor_get`, `ui_events`, `ui_receipts`, console session lookups, and account listing) run
@@ -1460,12 +1474,17 @@ absence of a checkout, so its session is not taken for one outside git (ADR 034)
 
 Clients remove userinfo from discovered Git remotes before sending them. SSH URLs keep the login
 name and lose a password, and scp-style login names stay. Local paths and file URLs stay as they
-are. A remote whose credentials cannot be told from its address is treated as absent. The hub applies the same
+are. A remote whose credentials cannot be told from its address is treated as absent. So is an
+`ext::` address, which is a command that can hold a secret in any argument, and an address with
+another URL inside it and an `@` after that URL's `://`. The hub applies the same
 rules to incoming checkout metadata, including claim groups, so older clients can keep using
-their existing checkouts.
+their existing checkouts. A change to these rules can make more remotes absent, but not fewer. The hub
+keeps no text of a remote that it recorded as absent, so a checkout whose remote counts again can
+fail to match its own record.
 
 Startup cleans stored remote fields and repository names in the same transaction, without
-changing the schema version. A repository name can contain an `@` from a folder or remote
+changing the schema version. It removes a `remote:` alias made from a remote that is now absent. A
+repository name can contain an `@` from a folder or remote
 path. Startup keeps that name when the repository's own stored paths support it. The hub
 updates a cached refusal only when it can match the former name to the repository it renamed
 in that start. Duplicate alias spellings in one repository coalesce. An alias
@@ -1640,10 +1659,11 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`
 `--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
-do this either. The owner registers confidential clients, and any person may approve them. A client
-can also belong to one account ([ADR 050](adr/050-self-service-connector-clients.md)). Then only
-that account sees its consent page, approves it or holds its grants, and the hub refuses the client
-everywhere while its owner has no console access. The store checks this in every transaction that
+do this either. The owner registers confidential clients, and any person may approve them. With
+`--connector-self-register` a signed-in person who gives their password registers clients of their
+own ([ADR 050](adr/050-self-service-connector-clients.md)). Only that account sees such a client's
+consent page, approves it or holds its grants, and the hub refuses the client everywhere while the
+account has no console access. The store checks this in every transaction that
 reads the client, and so do the admission at start and the restore check. Client secrets are 384
 random bits that the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
 SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
@@ -1676,13 +1696,19 @@ policy. Restore-check reports that production exposure before the scratch rehear
 credentials. Scopes limit what the hub returns.
 They cannot limit what the assistant's model does with that data afterwards.
 
-The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
-hold an independently revocable credential for audit and rate attribution, **not** cross-host
-isolation—the hub does not bind a bearer token's name to `Request.Host` or `Execution.host_id` on
-any session route (`sessions`, `bind`, `heartbeat`, `end`, `reconcile`, or `succeed`), so any valid
-owner or host token carries equal session authority across hosts (cross-host scoping would require a
-host-binding credential model). Any process running as that OS user, including a hook
-from a repository the user trusted, can read the bearer token and act as any Execution. Agents under one user
+The trust boundary is the OS user on a host. What such a user can reach depends on the kind of
+credential, never on the token's name, which only serves audit and rate limits:
+
+| Credential | Hosts | Repositories |
+|---|---|---|
+| The owner's, or a host token without a host (compatibility mode) | all | all |
+| A host token bound to a host ([ADR 040](adr/040-host-bound-tokens.md)) | its own | all |
+| A host token of an operator's account ([ADR 051](adr/051-account-scoped-host-tokens.md)) | its own | all |
+| A host token of a member's account (ADR 051) | its own | those that the account may use in the console, checked on each call |
+
+Any process running as that OS user, including a hook
+from a repository the user trusted, can read the bearer token and act as any Execution within
+those limits. Agents under one user
 are not isolated from each other, and Iris does not claim otherwise. Registration `source`,
 session and process identities, and succession proof fields (`prior_generation`, `prior_execution_id`)
 are self-declared evidence inside this shared bearer boundary: they prevent accidental races and stale
@@ -1747,8 +1773,9 @@ iris setup
 
 `iris setup` detects clients and shows one screen: the hub URL, with a non-local hub entered here,
 and the exact files it will write. It asks once, then installs the user service (launchd,
-`systemd --user` or HKCU Run), integrates the clients, waits briefly for a restarted local hub to
-answer, and runs `iris doctor`. It ends with
+`systemd --user` or HKCU Run), gets this computer a token from a new local hub
+([ADR 040](adr/040-host-bound-tokens.md#local-hub-setup)), integrates the clients, waits briefly for a
+restarted local hub to answer, and runs `iris doctor`. It ends with
 the steps only a human can do, such as Codex's `/hooks` review, and reports `Iris inactive on
 <client>` for each one left undone, so that a green finish is never false. `iris integrate
 <client>` and `iris integrate --remove` do the parts separately; `iris integrate` also ends with
@@ -2460,9 +2487,8 @@ On `modernc.org/sqlite`, with real concurrency:
   not_found` before any mutation), succession creates or replays at most one live `G+1` child keyed
   by exact `(prior_generation, prior_execution_id)` from a lost, hook-registered, non-superseded
   predecessor strictly above `ended_through`, requiring matching process identity when supplied or
-  required by `single_session`. Like all session routes, `succeed` uses bearer authentication
-  without cross-host `HostToken.name`-to-`host` scoping (a valid host token can invoke `succeed` for
-  any host whose proof it presents; named tokens provide attribution only). Created children preserve
+  required by `single_session`. Like all session routes, `succeed` accepts a token without a host for
+  any host whose proof it presents, and a bound one for its own host only. Created children preserve
   repository context and start with zero claims and `hook_seen_ms = 0`. They keep the predecessor's
   mailbox when it is nonretired. From an eligible retired predecessor they get a fresh Agent in
   the same repository. Replay permits that mailbox difference only for the live exact-succession

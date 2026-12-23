@@ -53,6 +53,9 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 			return nil, fail("bad_request", "a batch group names its paths in claims, not paths")
 		}
 	}
+	if err = t.requireGroups(e, r.Groups...); err != nil {
+		return nil, err
+	}
 	out, found, err := t.cached(e, r.Key, "claim_batch", r)
 	if err != nil {
 		return nil, err
@@ -110,7 +113,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 			return err
 		}
 		if prefix != "" {
-			rest, ok := checkoutPath(p, prefix, worktree)
+			rest, ok := checkoutPath(p, spec.Kind, prefix, worktree)
 			if !ok {
 				return fail("bad_request", "the path does not lie in its checkout")
 			}

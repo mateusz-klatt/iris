@@ -1,7 +1,7 @@
 # ADR 050: A signed-in person adds their own remote MCP connector client
 
-Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #794. Amends
-[ADR 045](045-remote-mcp-connector.md). Slices 1 and 2 of the [rollout](#rollout) are built.
+Status: implemented (2026-12-23, issue #794); accepted on 2026-12-19 by the architect (WSL, Gemini
+Carbon High). Amends [ADR 045](045-remote-mcp-connector.md).
 
 ## Context
 
@@ -211,7 +211,7 @@ In the console UI (`web/src/`):
   `REFERENCES ConsoleAccount(id)` without `ON DELETE SET NULL`, so a deleted account's personal
   client can never degrade into a hub-wide shared client. Any future deletion must revoke grants
   and delete the account's personal clients first.
-- **Database restore.** Follows ADR 045: `revokeAllConnectorGrantsSQL` clears all grants, codes,
+- **Database restore.** Follows ADR 045: `dropRestoredCredentialsSQL` clears all grants, codes,
   refresh tokens, used nonces and rotates the request signing key, while keeping registered clients.
   A personal client cannot access anything without a fresh approval by its signed-in owner.
 

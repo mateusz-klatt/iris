@@ -19,6 +19,11 @@ const inboxBudget = 512 << 10
 // Address resolution always uses the stored name or id of a current mailbox.
 const mailAgentLabel = `CASE WHEN a.client='human' THEN 'human' WHEN a.retired_ms IS NOT NULL THEN a.name||' (retired)' ELSE a.name END`
 
+// duplicateOfLabel names the recipient that has the copy which stays, from its Agent joined as r,
+// for a copy that a handover settled (D6). It is empty for every other delivery. Mail is handed over
+// only between the mailboxes of one client process, so it never names a person.
+const duplicateOfLabel = `CASE WHEN r.id=a.id THEN '' WHEN r.retired_ms IS NOT NULL THEN r.name||' (retired)' ELSE r.name END`
+
 func (t *transaction) send(r Request) (map[string]any, error) {
 	var e execution
 	var err error
@@ -92,7 +97,9 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 			eligible, more = visibleIn("m", e.Repo)
 			args = append([]any{r.ReplyTo}, more...)
 		}
-		if err = t.row(`SELECT m.thread_id FROM Message m WHERE m.id=? AND `+eligible, args...).Scan(&thread); err != nil {
+		visible, more := t.scope.sql("m.repository_id", false)
+		args = append(args, more...)
+		if err = t.row(`SELECT m.thread_id FROM Message m WHERE m.id=? AND `+eligible+` AND `+visible, args...).Scan(&thread); err != nil {
 			return nil, missing(err, "you can reply only to a message you sent or received")
 		}
 		// Every recipient here is an agent or the shared address.
@@ -159,8 +166,10 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	visible, args := t.scope.sql("m.repository_id", false)
+	args = append(append([]any{e.AgentID, e.ID}, args...), boundedLimit(r.Limit, 20, 100))
 	// The sender's repository comes from its Execution, never from the message (ADR 004).
-	rows, err := t.rows(`SELECT d.id,d.attempt,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack) AND (d.execution_id IS NULL OR d.execution_id=?) ORDER BY m.created_ms,d.id LIMIT ?`, e.AgentID, e.ID, boundedLimit(r.Limit, 20, 100))
+	rows, err := t.rows(`SELECT d.id,d.attempt,`+mailAgentLabel+`,m.subject,m.body,m.created_ms,m.id,m.thread_id,m.repository_id,COALESCE(r.name,''),COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution sender ON sender.id=m.sender_execution_id JOIN Agent a ON a.id=sender.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack) AND (d.execution_id IS NULL OR d.execution_id=?) AND `+visible+` ORDER BY m.created_ms,d.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -203,8 +212,8 @@ func (t *transaction) inbox(r Request) (map[string]any, error) {
 	}
 	// more says mail is waiting beyond this page. The page stays the caller's until it is
 	// acknowledged, so the next page comes from fetching again after the acknowledgements.
-	var waiting int
-	if err = t.row(`SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack) AND (execution_id IS NULL OR execution_id=?)`, e.AgentID, e.ID).Scan(&waiting); err != nil {
+	waiting, err := t.countMail(`SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack) AND (execution_id IS NULL OR execution_id=?)`, e.AgentID, e.ID)
+	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"deliveries": out, "more": waiting > len(out)}, nil
@@ -222,8 +231,10 @@ func (t *transaction) inboxReceipt(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	visible, scope := t.scope.mail()
 	for _, d := range r.Receipts {
-		if _, err = t.exec("UPDATE Delivery SET attention=0,receipt_due_ms=NULL WHERE id=? AND execution_id=? AND attempt=? AND receipt_due_ms IS NOT NULL", d.ID, e.ID, d.Attempt); err != nil {
+		args := append([]any{d.ID, e.ID, d.Attempt}, scope...)
+		if _, err = t.exec("UPDATE Delivery SET attention=0,receipt_due_ms=NULL WHERE id=? AND execution_id=? AND attempt=? AND receipt_due_ms IS NOT NULL"+visible, args...); err != nil {
 			return nil, err
 		}
 	}
@@ -238,8 +249,11 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 	var recipient string
 	var assigned sql.NullString
 	var attempt int64
+	// A handover's duplicate is settled, but nobody has acknowledged it, so it can't be handled
+	// either. The Execution that it is assigned to has ended, so it gets the conflict below.
 	var acked bool
-	if err = t.row("SELECT recipient_agent_id,execution_id,attempt,EXISTS(SELECT 1 FROM Ack WHERE delivery_id=Delivery.id) FROM Delivery WHERE id=?", delivery).Scan(&recipient, &assigned, &attempt, &acked); err != nil {
+	visible, args := t.scope.mail()
+	if err = t.row("SELECT recipient_agent_id,execution_id,attempt,EXISTS(SELECT 1 FROM Ack WHERE delivery_id=Delivery.id AND duplicate_of IS NULL) FROM Delivery WHERE id=?"+visible, append([]any{delivery}, args...)...).Scan(&recipient, &assigned, &attempt, &acked); err != nil {
 		return nil, missing(err, "unknown delivery")
 	}
 	if acked && r.Handled {
@@ -271,7 +285,10 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 // receipts is what the sender of message may see of it: each recipient's name, repository
 // and delivery state, and when it was acked or said handled (ADR 005). No subject or body.
 // Undelivered mail flags a non-human recipient with no active Execution, as in delivery problems.
-// Any Execution of the sending agent may ask; to anyone else the message does not exist.
+// A copy that a handover settled has the state and the flag of the copy that stays, and names that
+// one's recipient, so the sender doesn't count one reader twice.
+// Any Execution of the sending agent may ask; to anyone else the message does not exist. It lies in
+// that agent's own repository, so a member's token needs no further check (ADR 051).
 func (t *transaction) receipts(r Request, message string) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
@@ -285,19 +302,20 @@ func (t *transaction) receipts(r Request, message string) (map[string]any, error
 		return nil, fail("not_found", "unknown message")
 	}
 	rows, err := t.rows(`SELECT `+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),
- a.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active')
- FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
+ r.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=r.id AND x.state='active'),`+duplicateOfLabel+`
+ FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	recipients := []map[string]any{}
 	for rows.Next() {
-		var name, repo, state string
+		var name, repo, state, duplicateOf string
 		var at sql.NullInt64
 		var unreachable bool
-		rows.Scan(&name, &repo, &state, &at, &unreachable)
+		rows.Scan(&name, &repo, &state, &at, &unreachable, &duplicateOf)
 		recipient := map[string]any{"recipient": name, "repository_id": repo, "state": state, "at": timestamp(at)}
+		putText(recipient, "duplicate_of", duplicateOf)
 		if unreachable {
 			recipient["unreachable"] = true
 		}
@@ -317,8 +335,9 @@ func (t *transaction) readBody(r Request, delivery string) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	visible, args := t.scope.sql("m.repository_id", false)
 	var recipient, sender, body, repo, account, username, display, correspondence, connector string
-	err = t.row(`SELECT d.recipient_agent_id,`+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=?`, delivery).Scan(&recipient, &sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
+	err = t.row(`SELECT d.recipient_agent_id,`+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Delivery d JOIN Message m ON m.id=d.message_id JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id WHERE d.id=? AND `+visible, append([]any{delivery}, args...)...).Scan(&recipient, &sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && recipient != e.AgentID) {
 		return nil, fail("not_found", "unknown delivery")
 	}
