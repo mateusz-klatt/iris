@@ -20,40 +20,52 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-// enrollingHub is a hub that lets people add computers. code makes one for a signed-in person, as the
-// console does.
-func enrollingHub(t *testing.T) (h *hub.Hub, address string, code func() (store.HostEnrollment, string)) {
+// enrollHub is a hub in this process with one member, who may work in no repository yet.
+type enrollHub struct {
+	address, db string
+	store       *store.Store
+	person      store.ConsoleAccount
+}
+
+func newEnrollHub(t *testing.T, selfRegister bool) *enrollHub {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), nil)
+	e := &enrollHub{db: filepath.Join(t.TempDir(), "hub.db")}
+	var err error
+	if e.store, err = store.Open(e.db, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.store.Close() })
+	server := httptest.NewUnstartedServer(nil)
+	h := hub.New(e.store, "owner-secret", []string{server.Listener.Addr().String()})
+	if selfRegister {
+		h.EnableHostSelfRegister()
+	}
+	server.Config.Handler, e.address = h, "http://"+server.Listener.Addr().String()
+	server.Start()
+	t.Cleanup(server.Close)
+	hash, err := consoleauth.CreatePassword(servePassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
-	server := httptest.NewUnstartedServer(nil)
-	h = hub.New(s, "owner-secret", []string{server.Listener.Addr().String()})
-	server.Config.Handler = h
-	server.Start()
-	t.Cleanup(server.Close)
-	return h, server.URL, func() (store.HostEnrollment, string) {
-		t.Helper()
-		hash, err := consoleauth.CreatePassword(servePassword)
-		if err != nil {
-			t.Fatal(err)
-		}
-		account, err := s.CreateConsoleAccount(t.Context(), store.ConsoleAccountInput{Username: "Person", PasswordHash: hash, Role: "member"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		digest := sha256.Sum256([]byte("a session"))
-		if account, err = s.IssueConsoleSession(t.Context(), account, digest[:]); err != nil {
-			t.Fatal(err)
-		}
-		e, code, err := s.CreateHostEnrollment(t.Context(), store.Principal{Kind: store.ConsolePrincipal, SessionDigest: digest[:]}, account, "Kitchen laptop")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return e, code
+	if e.person, err = e.store.CreateConsoleAccount(t.Context(), store.ConsoleAccountInput{Username: "Person", PasswordHash: hash, Role: "member"}); err != nil {
+		t.Fatal(err)
 	}
+	return e
+}
+
+// code makes a code for a computer of the member's, as the console does.
+func (e *enrollHub) code(t *testing.T) (store.HostEnrollment, string) {
+	t.Helper()
+	digest := sha256.Sum256([]byte("a session"))
+	account, err := e.store.IssueConsoleSession(t.Context(), e.person, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, code, err := e.store.CreateHostEnrollment(t.Context(), store.Principal{Kind: store.ConsolePrincipal, SessionDigest: digest[:]}, account, "Kitchen laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return enrollment, code
 }
 
 // enrollSetup is a setup that must install no service. Its doctor reports a computer in order.
@@ -99,9 +111,9 @@ func clientProfile(tokenFile string) hubclient.Resolved {
 func TestSetupAddsThisComputerWithACode(t *testing.T) {
 	serviceSandbox(t)
 	tokenFile := filepath.Join(configDir(t), "hub.token")
-	h, address, makeCode := enrollingHub(t)
-	h.EnableHostSelfRegister()
-	enrollment, code := makeCode()
+	live := newEnrollHub(t, true)
+	address := live.address
+	enrollment, code := live.code(t)
 	var out bytes.Buffer
 	env := enrollSetup(t, &out, tokenFile, "y\n  "+code+" \r\n")
 	var checked doctor.Options
@@ -142,16 +154,15 @@ func TestSetupMovesAUsedComputerToTheHubOfItsCode(t *testing.T) {
 	serviceSandbox(t)
 	dir := configDir(t)
 	tokenFile, _ := usedComputer(t, dir)
-	h, address, makeCode := enrollingHub(t)
-	h.EnableHostSelfRegister()
-	enrollment, code := makeCode()
+	live := newEnrollHub(t, true)
+	enrollment, code := live.code(t)
 	var out bytes.Buffer
-	if status := setup([]string{"--yes", "--hub", address, "--enroll"}, enrollSetup(t, &out, tokenFile, code)); status != 0 {
+	if status := setup([]string{"--yes", "--hub", live.address, "--enroll"}, enrollSetup(t, &out, tokenFile, code)); status != 0 {
 		t.Fatalf("setup returned %d:\n%s", status, out.String())
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "client.json"))
 	var saved map[string]any
-	if err != nil || json.Unmarshal(raw, &saved) != nil || saved["hub_url"] != address || saved["host_id"] != enrollment.HostID || saved["mine"] != true {
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved["hub_url"] != live.address || saved["host_id"] != enrollment.HostID || saved["mine"] != true {
 		t.Fatalf("client.json is %s (%v)", raw, err)
 	}
 	if tokenIn(t, tokenFile) == "old-secret" {
@@ -181,14 +192,8 @@ func TestARefusedCodeChangesNothing(t *testing.T) {
 	envelope := func(name string) string {
 		return `{"error":{"code":"` + name + `","message":"the hub repeats ` + code + `","details":{}}}`
 	}
-	realHub := func(on bool) func(t *testing.T) string {
-		return func(t *testing.T) string {
-			h, address, _ := enrollingHub(t)
-			if on {
-				h.EnableHostSelfRegister()
-			}
-			return address
-		}
+	realHub := func(selfRegister bool) func(t *testing.T) string {
+		return func(t *testing.T) string { return newEnrollHub(t, selfRegister).address }
 	}
 	const noSwitch, noAnswer, badAnswer = "this hub adds no computers with a code at this address", "the hub gave no usable answer: ", "the hub did not answer with a host ID and a token"
 	for _, tc := range []struct {

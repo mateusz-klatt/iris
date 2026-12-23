@@ -1036,10 +1036,13 @@ key and do not change the process's startup gate.
   only its domain-separated HMAC digest under the independent console key.
   Sessions have a twelve-hour absolute lifetime across restarts and at most
   sixteen active sessions per account. `GET /v1/ui/session` returns the current account,
-  session-bound CSRF token, `connectors` (whether `--connectors` is on) and
+  session-bound CSRF token, `connectors` (whether `--connectors` is on),
   `connector_self_register` (whether the person can register
-  [an assistant of their own](#a-persons-own-clients)), never a password record or session secret.
-  With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant.
+  [an assistant of their own](#a-persons-own-clients)) and `host_self_register` (whether they can add
+  [a computer of their own](#a-persons-own-computers)), never a password record or session secret.
+  With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant. With
+  `--public-url` it has `hub_url`, the address that computers use. Without it, that is the address of
+  the console itself.
 - Every account mutation requires exact origin and CSRF, including logout,
   password/profile/access changes, sends, shared read/ACK and claim revocation.
   The token belongs in the request header and UI memory, never a URL or browser
@@ -1800,13 +1803,59 @@ authorize this operation`.
   that belongs to no repository on the hub gets the same answer, because a member's computer can't
   create one. Nothing about a refused checkout is stored.
 - **A recipient, a message or a repository to list** without a grant gets the `not_found` of one that
-  doesn't exist. No count or wake-up includes mail that the member can't read.
+  doesn't exist. No count includes mail that the member can't read. A stream does send a frame when such
+  mail arrives, but as `inbox_read`, which wakes nobody.
 - **A hook in such a checkout**, for example a submodule, keeps a session that stands in an `rw`
-  repository where it is.
+  repository where it is. The edit is allowed, nothing is claimed, and `iris doctor` shows the refusal.
 
 When the member loses `rw` on a repository, the sessions and claims there end at once, and those
 sessions are told `lost`. When the account is disabled, or an operator becomes a member, all its
-tokens are revoked for good. A new password leaves them as they are.
+tokens are revoked for good. When a member becomes an operator, the tokens stay, and they reach every
+repository from then on. A new password leaves them as they are.
+
+### A person's own computers
+
+`iris serve --host-self-register` lets a signed-in person add their own computers. The console makes a
+code, and `iris setup --enroll` on the computer sends it and gets a
+[personal host token](#personal-host-tokens). The console never sees the token.
+
+The routes under `/v1/ui/` need a signed-in session and concern that person's own computers only. A
+`POST` needs the session CSRF token and the exact console `Origin`.
+
+- `GET /v1/ui/hosts` returns `{"hosts":[...],"enrollments":[...]}`, both oldest first. A host has
+  `name`, `label`, `host_id`, `created_ms`, `last_used_ms` and `requests`. An enrollment is a code
+  that a computer can still use, without the code itself: `enrollment_id`, `host_id`, `label`,
+  `created_ms` and `expires_ms`.
+- `POST /v1/ui/hosts/enroll` takes `{"label":"Kitchen laptop","current_password":"..."}` and returns
+  the enrollment with its `code`, and `hub_url` as the session has it. The label has 1 to 64 bytes of
+  printable UTF-8 without direction controls or surrounding spaces. The hub chooses the host ID and
+  the token's name. The code is in this response only. It works once, for five minutes, and stops
+  working when the account is disabled, changes its password or loses the operator role.
+- `POST /v1/ui/hosts/revoke` takes `{"name":"ht_..."}` for a computer or `{"enrollment_id":"he_..."}`
+  for a code, and returns `{}`. Removing a computer ends its sessions, its claims and its open
+  streams at once. One that belongs to someone else or to nobody is `404 not_found`, like an unknown
+  one.
+
+A new code is refused with:
+
+| Status | When |
+|---|---|
+| `400 bad_request` | the label is not allowed: `details.field` is `label`. This is checked before the password and costs no password attempt |
+| `401 unauthorized` | the password is wrong, and the session stays signed in; or the session has ended |
+| `404 not_found` | self-registration is off |
+| `409 conflict` | the person already has ten computers and open codes together: `details.limit` is `host_token_limit` |
+| `429 rate_limited` | the limits on password attempts, which sign-in and password changes share, or on password work. `Retry-After` says when to try again |
+
+`POST /v1/enroll` takes `{"code":"..."}` and returns `{"host_id":"h_...","token":"..."}` once. It needs
+no bearer token and reads none. A request with a console cookie is `403 forbidden`. Any code that
+doesn't work gets `401 unauthorized` with `details.reason:"enrollment_code"`, whether it is unknown,
+used, cancelled or expired. A computer that loses the answer needs a new code, and the person removes
+the computer that the lost answer added. These requests have a rate limit of their own
+(`--address-rate`).
+
+Without `--host-self-register` there are no new codes, and `POST /v1/enroll` answers like any unknown
+path: `401 unauthorized` without that reason if the request has no token. Existing computers keep
+working, and a person can still list and remove theirs.
 
 ## Remote connector clients
 
@@ -2338,13 +2387,14 @@ bearer revocation does not revoke them. The retired browser cookie has no author
 Request quotas are in-memory fixed one-minute windows. A valid bearer token is
 limited only by its credential digest; anonymous traffic cannot consume that quota.
 Outside the connector routes, requests without a valid bearer token, including failed
-authentication, share one anonymous bucket. Connector OAuth has its own bucket.
+authentication, share one anonymous bucket. Connector OAuth has its own bucket, and so has
+`POST /v1/enroll` with `--host-self-register`.
 TCP peer addresses and forwarded headers never
 identify anonymous clients, so a loopback reverse proxy cannot cause an anonymous
 flood to lock out authenticated agents.
 
 `serve --token-rate` defaults to 6000 requests per minute per credential;
-`--address-rate` sets the limit for each of the anonymous and OAuth buckets
+`--address-rate` sets the limit for each of the anonymous, OAuth and enrollment buckets
 (default 12000 per minute per bucket). `--token-websockets` defaults to 100
 concurrent sockets per credential. Zero selects the default; negatives are rejected.
 These defaults support approximately 50 sessions sharing a host. Wake-ticket

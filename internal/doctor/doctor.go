@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -561,6 +562,9 @@ func applyFailures(res *Result, tokenFile string, now time.Time) error {
 
 const currentEndMarkerDiagnostic = "this damaged end marker prevents this session from registering, so it has no hub binding, no mail delivery and no claims, while hooks still allow edits and commands. Stop that session's client, hooks, MCP shim and watch. Verify the configured hub and that session's history. Repair the marker with the verified ended generation (a single decimal), or archive it (move it aside), then restart the client"
 
+// forbiddenDiagnostic explains hook.HubForbidden, which the hub answers without naming the repository.
+const forbiddenDiagnostic = "forbidden means that this computer was added by a member, who has no write access to the repository of that checkout. Hooks claim nothing there until an operator gives the account rw in the console"
+
 func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackTokenFile string, now time.Time, scanConfig endMarkerScanConfig) error {
 	if strings.TrimSpace(tokenFile) == "" {
 		return nil
@@ -681,6 +685,9 @@ func applyFailuresFrom(ctx context.Context, res *Result, tokenFile, fallbackToke
 		case len(broken[row.Client]) > 0:
 			row.Status = StatusSilent
 			row.Detail = joinDetail(row.cursorReplacement, "hook failed open in the last 24 h; edits may have gone unclaimed: "+brokenText(broken[row.Client]))
+			if slices.ContainsFunc(broken[row.Client], func(f hook.Failure) bool { return f.Error == hook.HubForbidden }) {
+				row.Detail = joinDetail(row.Detail, forbiddenDiagnostic)
+			}
 		case n > slowLimit:
 			row.Status = StatusSlow
 			row.Detail = joinDetail(row.cursorReplacement, fmt.Sprintf("%d shell reconciliations ran past their budget (%s, or %s for a hub on this machine) in 24 h, so those commands' changes went unclaimed; git status or the hub is slow here, as on a big or cold worktree, a loaded machine or a slow network", n, hook.RemoteReconcileDeadline, hook.ReconcileDeadline))
