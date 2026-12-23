@@ -329,12 +329,15 @@ mode, exact `session_id` `mcp-<pid>-<start_ms>`) may also end
 with `"hand_over"` to a live matching destination (moving its unacknowledged mail and ending
 immediately without resuming; plain `end` without `"hand_over"` still returns `lost`). A message the
 destination already has, sent to both mailboxes, is settled in the stray mailbox instead, so it
-arrives once. Only an Execution an MCP registered may hand over, and only to the one the client
-process rung finds for it: top-level, of another agent, and of the same host, client, process id and
-start time; anything else is refused as `bad_request`. An MCP server uses it when it gives up an Execution it had to
-register for the session's hook's (D6), so mail sent to the stray mailbox is not stranded. Ending
-again moves nothing. A client that loses the response retries the same source, generation and
-destination until the end is confirmed, renewing live Executions while the handover is pending.
+arrives once. That is no acknowledgement: the sender sees the settled copy as a
+[duplicate](#a-duplicate-after-a-mailbox-handover) of the one that stays. If the destination's copy
+was itself only such a duplicate, it opens again and arrives. Only an Execution an MCP registered may
+hand over, and only to the one the client process rung finds for it: top-level, of another agent, and
+of the same host, client, process id and start time; anything else is refused as `bad_request`. An
+MCP server uses it when it gives up an Execution it had to register for the session's hook's (D6), so
+mail sent to the stray mailbox is not stranded. Ending again moves nothing. A client that loses the
+response retries the same source, generation and destination until the end is confirmed, renewing live
+Executions while the handover is pending.
 
 ### MCP tools answering `lost`
 
@@ -416,10 +419,16 @@ The hub may shorten an unusually long first conflict or message to keep the deci
 `granted`, `ignored`, `unclaimed` and `advisories` each keep their first rows within 64 KiB,
 for an allowed edit too. `granted_omitted`, `ignored_omitted`, `unclaimed_omitted` and
 `advisories_omitted` count the rest and appear only when something was left out. Every grant
-stands whether or not it is listed. A message shortens a conflict's path and holder to 256 bytes
-each inside a JSON string, escaped control characters included, and describes at most 20
-advisories. The same conflict budget applies to explicit claim refusals, where the count appears
-inside `error.details`.
+stands whether or not it is listed. A message describes at most 20 advisories. It shortens these
+values to 256 bytes each inside a JSON string, escaped control characters included:
+
+- the path, claimed path and holder of a conflict,
+- in the answer to a guard check or a shell reconcile also the branch, worktree and host of that
+  conflict,
+- the path, holder, worktree and branch in an advisory.
+
+The same conflict budget applies to explicit claim refusals, where the count appears inside
+`error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
@@ -662,6 +671,25 @@ This describes reachability now and cannot predict whether a reply will come. Ma
 and can be delivered if the agent returns; its next active Execution removes the indication.
 An active Execution does not guarantee a reply either. Existing states and timestamps are
 unchanged, and clients may ignore the additive field.
+
+### A duplicate after a mailbox handover
+
+One reader can have had two mailboxes: that of its MCP server's own Execution and that of its hook's
+session. If a message went to both, the handover between them settles one copy, and its entry names
+the recipient whose copy stays:
+
+```json
+{"recipient":"claude-host-api","repository_id":"rp_...","state":"pending","at":null,
+ "duplicate_of":"claude-host-api-2"}
+```
+
+`state`, `at` and `unreachable` are those of the copy that stays. So neither entry says `acked` or
+`handled` before that copy's reader has said so. Count the two entries as one recipient. Once the
+mailbox with the copy that stays is forgotten, the duplicate's entry is left out as well.
+
+The hub can't tell which copies were settled before it knew `duplicate_of`, or by an older hub after
+a rollback. Their entries have no `duplicate_of` and say `acked`, although nobody may have read the
+message.
 
 ## Agent message history
 
@@ -1331,6 +1359,11 @@ visible message with the greatest Message `rowid`:
   "recipients":[{"name":"...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
 ```
 
+A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
+`duplicate_of` with the `name` of that one's recipient, as in
+[the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that
+recipient's repository doesn't get the duplicate either.
+
 Messages are ordered by `(created_ms, rowid)`. List titles select the first message in that
 same order. `high_water_message_id` does not: it is the maximum `rowid` among the messages in
 this response. After a wall-clock step back, the last displayed message can have a smaller
@@ -1940,6 +1973,10 @@ including one for the bare `/.well-known`, comes before the access log and is ne
 counted. The lines omit request paths, query strings, headers and bodies.
 A connector refusal sent before the whole body is read, including a `413`, carries
 `Connection: close`, and the hub closes the connection without reading the rest.
+A reply has 31 seconds to be written, counted from its start and not from the request. `/mcp` has
+its own limits, described below. Over HTTP/1.1 the interim `100 Continue` has 31 seconds as well. A
+client that does not read it in that time loses the connection, and the request spends no code or
+token.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
 these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
@@ -2261,14 +2298,17 @@ protocol version is named. Reading a thread or checking `receipts` leaves delive
 `acked` or `handled`) without changing delivery or read state. Each recipient entry returns hub
 fields `id` (the delivery ID, not an agent ID), `repository_id`, `state` and `at` (`null` for
 `pending` and `inflight`, and the ack or handled timestamp for `acked` and `handled`) outside
-`untrusted_data`, with `recipient` inside `untrusted_data`. `handled` is self-reported by the
-recipient agent and does not confirm task completion. When `repository_id` is supplied,
+`untrusted_data`, with `recipient` inside `untrusted_data`. A copy that a mailbox handover settled
+has the `state` and `at` of the copy that stays, and inside `untrusted_data` the name of that one's
+recipient as `duplicate_of`, as in [the sender's receipts](#a-duplicate-after-a-mailbox-handover).
+`thread` marks a message's recipients in the same way. `handled` is self-reported by the recipient
+agent and does not confirm task completion. When `repository_id` is supplied,
 authorization checks it first (`not_found` for unknown or unreadable repositories) and the lookup
 selects the message through that repository view while returning recipients across all repositories
-the account can read; deliveries in unreadable repositories and an unreadable origin repository's
-`repository_id` and `reply_address` are omitted. `to_you` is included when the message is addressed
-to the approving person, and other named `people` are included only when the grant also holds
-`iris.people` and the person may list people for the message's origin repository.
+the account can read; deliveries in unreadable repositories, duplicates of such deliveries, and an
+unreadable origin repository's `repository_id` and `reply_address` are omitted. `to_you` is included
+when the message is addressed to the approving person, and other named `people` are included only when
+the grant also holds `iris.people` and the person may list people for the message's origin repository.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
@@ -2341,7 +2381,10 @@ envelope are not inputs to this value.
 `POST /v1/admin/unalias` takes `{"repository_id":"...","aliases":["..."]}` and
 `"dry_run":true` to report without removing. It removes those exact alias mappings from that
 repository and no other's mapping of the same alias. The response names `removed`, the aliases
-the repository held, and `absent`, the ones it did not. Only the owner token may call it.
+the repository held, and `absent`, the ones it did not. Both lists leave out a credential that is
+part of an alias, so an entry can differ from the alias in the request. `checkout:(malformed)`
+stands for a `checkout:` alias that does not have the form that Iris writes, or that has a
+credential in place of a path. Only the owner token may call it.
 `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response; a lone
 `-` reads the aliases from standard input, one a line (ADR 032). The `outside:<host>` marker of a
 host's context is refused with `conflict` (ADR 034).

@@ -151,6 +151,7 @@ export const server = setupServer(
     return HttpResponse.json({ account: profile });
   }),
   http.get("*/v1/ui/connector/grants", () => HttpResponse.json({ grants: [] })),
+  http.get("*/v1/ui/connector/clients", () => HttpResponse.json({ clients: [] })),
   http.get("*/v1/ui/overview", () => HttpResponse.json(overview())),
   http.get("*/v1/ui/doctor", () => HttpResponse.json({ hosts: [doctorReport] } satisfies DoctorReports)),
   http.get("*/v1/ui/deliveries", () => HttpResponse.json({ messages: [], more: false, window_s: 604800, wait_s: 900 } satisfies DeliveryProblems)),

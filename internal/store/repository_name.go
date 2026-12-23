@@ -160,7 +160,8 @@ func aliasSupportsRepositoryName(alias, name string) bool {
 }
 
 func remoteAliasSupportsName(alias, name string) bool {
-	_, remotePath, _ := strings.Cut(alias, "/")
+	// Names are cleaned before aliases, so this one can still hold a credential.
+	_, remotePath, _ := strings.Cut(gitinfo.StripRemoteCredentials(alias), "/")
 	// The alias already dropped the .git suffix. The name derivation can
 	// also cut at a colon, even when it came from a URL path.
 	_, tail, _ := strings.Cut(remotePath, ":")

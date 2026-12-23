@@ -162,6 +162,11 @@ func (t *transaction) changeConsolePassword(accountID, hash string, recoverOpera
 		return err
 	}
 	t.notify = true
+	if recoverOperator {
+		// Whoever had the lost password may have added a computer, and an operator's computers reach
+		// the whole hub. So a recovery ends them all, with their codes (ADR 051).
+		return t.endHostAccess(accountID, true)
+	}
 	// It also ends the codes that the old one asked for. The computers themselves stay (ADR 051).
 	return t.dropEnrollments("owner_account_id=?", accountID)
 }

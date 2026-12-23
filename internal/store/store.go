@@ -162,6 +162,9 @@ var connectorOwnerSchema string
 //go:embed migrations/046.sql
 var hostTokenOwnerSchema string
 
+//go:embed migrations/047.sql
+var duplicateCopySchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {

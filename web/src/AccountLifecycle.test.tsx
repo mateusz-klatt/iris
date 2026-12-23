@@ -117,6 +117,38 @@ describe("named account lifecycle in the console", () => {
     expect(stopped).toHaveBeenCalledOnce();
   });
 
+  const assistantsStay = "Assistants you added stay registered. After you sign in, open Account and remove any that you do not recognise.";
+
+  it.each([
+    ["sends the person to their assistants after a password change when the hub lets assistants connect", true],
+    ["does not speak of assistants after a password change when the hub lets none connect", false],
+    ["does not speak of assistants after a password change when an older hub does not say", undefined],
+  ])("%s", async (_, connectors) => {
+    installSession().connectors = connectors;
+    server.use(http.post("*/v1/ui/password", () => HttpResponse.json({ login_required: true })));
+    render(<App connect={() => () => {}} />);
+    expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Iris person" }));
+    for (const field of ["Current password", "New password", "Confirm new password"]) {
+      fireEvent.change(screen.getByLabelText(field), { target: { value: "a synthetic password" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+    const status = within(screen.getByRole("status"));
+    expect(status.getByText("Password changed. Sign in again.")).toBeVisible();
+    expect(status.queryAllByText(assistantsStay)).toHaveLength(connectors ? 1 : 0);
+  });
+
+  it("does not speak of a password change after a plain sign-out", async () => {
+    installSession().connectors = true;
+    server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));
+    render(<App connect={() => () => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByLabelText("Username")).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(assistantsStay)).toBeNull();
+  });
+
   it("saves a signed-in language with the account revision and leaves browser preferences untouched", async () => {
     const current = installSession();
     localStorage.setItem(uiLocalePreferenceKey, "de");

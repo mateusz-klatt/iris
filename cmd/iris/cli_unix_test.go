@@ -51,7 +51,7 @@ func signalUntilStopped(sig syscall.Signal, done <-chan error) error {
 	held := make(chan os.Signal, 8)
 	signal.Notify(held, sig)
 	defer signal.Stop(held)
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(hangLimit)
 	for {
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			return err

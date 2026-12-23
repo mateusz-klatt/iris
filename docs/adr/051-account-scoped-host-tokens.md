@@ -245,10 +245,13 @@ All revocation effects commit in the same store transaction as the account chang
   `/v1/watch` WebSockets for those lost Executions. The token remains valid for the member's
   other `rw` repositories, while access and claims in `R` stop immediately. A session there that
   waited for a path in `R` waits no more, or it would be told of a path that it can't claim.
-- **Password change, owner recovery and console activation.** Delete pending `HostEnrollment` rows
+- **Password change and console activation.** Delete pending `HostEnrollment` rows
   of the affected account(s). Existing enrolled `HostToken` rows stay active so routine password
   rotation does not force re-enrolling every workstation; the Account page lists every computer
   with `last_used_ms` and one-click Revoke.
+- **Owner recovery (`iris admin console reset`).** Revokes the account's computers too, as for a
+  disabled account. A recovery is for a password that was lost or taken, and it makes the account an
+  operator. A computer that somebody else added with that password would then reach the whole hub.
 - **Database restore.** `mark-restored --require-host-tokens` already revokes every `HostToken`
   (unowned and personal alike). Any marked restore (`iris admin backup` / `mark-restored`, with or
   without `--require-host-tokens`) unconditionally clears `HostEnrollment` so a backup cannot replay

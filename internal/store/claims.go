@@ -560,7 +560,7 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 	}
 	if route == "claim_files" {
 		// The path was validated as the session gave it, relative to its repository.
-		rest, ok := checkoutPath(p, r.Checkout.Prefix, r.Checkout.Worktree)
+		rest, ok := checkoutPath(p, r.Kind, r.Checkout.Prefix, r.Checkout.Worktree)
 		if !ok {
 			return nil, fail("bad_request", "the path does not lie in its checkout")
 		}

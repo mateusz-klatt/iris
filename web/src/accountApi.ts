@@ -19,6 +19,10 @@ export interface AccountSession {
   expires_ms: number;
   /** Whether the hub serves remote MCP connectors (iris serve --connectors). Absent on older hubs. */
   connectors?: boolean;
+  /** Whether people can add their own assistants (iris serve --connector-self-register). Absent on older hubs. */
+  connector_self_register?: boolean;
+  /** The server URL to enter in an assistant. Present when the hub serves connectors. */
+  connector_mcp_url?: string;
 }
 
 export class ConsoleClosedError extends ApiError {
@@ -194,6 +198,40 @@ export async function listAssistants(signal?: AbortSignal): Promise<ConnectedAss
 
 export async function revokeAssistant(id: string): Promise<void> {
   await accessJson<Record<string, never>>("/v1/ui/connector/revoke", "POST", { id });
+}
+
+/** A connector client that the person added for one of their assistants (ADR 050). */
+export interface OwnAssistant {
+  client_id: string;
+  name: string;
+  auth_method: string;
+  redirect_uris: string[];
+  created_ms: number;
+  /** How many of its connections can still act. */
+  grants: number;
+}
+
+/** Lists what the person added, oldest first, even on a hub that takes no new ones. */
+export async function listOwnAssistants(signal?: AbortSignal): Promise<OwnAssistant[]> {
+  const result = await accessJson<{ clients: OwnAssistant[] }>("/v1/ui/connector/clients", "GET", undefined, signal);
+  return result.clients;
+}
+
+export interface OwnAssistantInput {
+  name: string;
+  redirect_uri: string;
+  auth_method: string;
+  current_password: string;
+}
+
+/** Adds an assistant. No other answer of the hub ever holds its secret. */
+export function addOwnAssistant(input: OwnAssistantInput): Promise<{ client: OwnAssistant; client_secret: string }> {
+  return accessJson("/v1/ui/connector/clients", "POST", input);
+}
+
+/** Removes an assistant the person added, with its connections. */
+export async function removeOwnAssistant(id: string): Promise<void> {
+  await accessJson<Record<string, never>>("/v1/ui/connector/clients/remove", "POST", { id });
 }
 
 export async function updateAccess(accountID: string, edit: ConsoleAccessEdit): Promise<ConsoleAccessAccount> {

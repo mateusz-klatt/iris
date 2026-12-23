@@ -130,6 +130,9 @@ func TestStartupPreservesAtInNamesWithLegacyCheckoutEvidence(t *testing.T) {
 		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name=?", row.id, row.want) != 1 {
 			t.Errorf("startup did not apply the name evidence from %s", row.id)
 		}
+		if !strings.Contains(row.alias, fakeRemoteAuth) && count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE repository_id=? AND alias=?", row.id, row.alias) != 1 {
+			t.Errorf("startup changed an alias without a credential: %s", row.alias)
+		}
 	}
 }
 

@@ -13,15 +13,15 @@ import (
 // repoRoot is the repository, two directories above this package.
 const repoRoot = "../.."
 
-// Each check passes the repository's real files and rejects every mutation of them. The counts for
-// the release and macOS are those the inline Python reported; the signing proof has two more.
+// Each check passes the repository's real files and rejects every mutation of them. The inline
+// Python had 83 for the release, 11 for the signing proof and 66 for macOS; the others came later.
 func TestTheRealWorkflowsPassAndEveryMutationIsRejected(t *testing.T) {
 	t.Chdir(repoRoot)
 	for _, c := range []struct{ check, want string }{
 		{"ci", "ci.yml: real workflow passed; all 16 mutations rejected\n"},
-		{"release", "release.yml: real workflow and config passed; all 83 mutations rejected\n"},
+		{"release", "release.yml: real workflow and config passed; all 85 mutations rejected\n"},
 		{"signing-proof", "signing-proof.yml: real workflow passed; all 13 mutations rejected\n"},
-		{"macos-proof", "macos-signing-proof.yml: real workflow passed; all 66 mutations rejected\n"},
+		{"macos-proof", "macos-signing-proof.yml: real workflow passed; all 68 mutations rejected\n"},
 	} {
 		var out bytes.Buffer
 		if code := run([]string{c.check}, &out, nil); code != 0 || out.String() != c.want {
@@ -134,6 +134,22 @@ func TestGuardsNameTheFailingFile(t *testing.T) {
 	shared := copyTree(t, func(name, text string) string { return strings.ReplaceAll(text, "|| github.run_id", "|| github.ref") })
 	if _, err := guardCI(shared); err == nil || !strings.HasPrefix(err.Error(), "ci.yml: only a pull request's runs") {
 		t.Errorf("ci with one group for main: %v", err)
+	}
+	// A workflow without a check here is refused, and so is a list that lacks a checked one.
+	for change, name := range map[string]string{"added": "new.yaml", "removed": "release.yml"} {
+		root := copyTree(t, func(name, text string) string { return text })
+		file := filepath.Join(root, ".github", "workflows", name)
+		if err := os.WriteFile(file, []byte("on: push\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if change == "removed" {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := guardCI(root); err == nil || !strings.HasPrefix(err.Error(), ".github/workflows holds [") {
+			t.Errorf("a workflow file was %s: %v", change, err)
+		}
 	}
 	cancelling := copyTree(t, func(name, text string) string {
 		return strings.ReplaceAll(text, "cancel-in-progress: false", "cancel-in-progress: true")

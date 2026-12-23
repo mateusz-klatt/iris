@@ -4,11 +4,16 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mateusz-klatt/iris/internal/config"
 	"github.com/mateusz-klatt/iris/internal/integrate"
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
+
+// hangLimit ends a test of a command that hangs. It doesn't say how fast Iris is, so it leaves
+// room for a busy computer, where such a test can take several times as long (#788).
+const hangLimit = time.Minute
 
 // TestMain points every user directory at a temporary one. These tests inject hook
 // failures on purpose, and those must never reach the real hook-failures.log, where
