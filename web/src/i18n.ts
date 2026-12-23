@@ -462,6 +462,8 @@ const resources = {
       ownAssistants: {
         title: "Assistants you added",
         hint: "Each has its own client ID and secret, and only you can connect it.",
+        review: "They stay registered when you change your password. Remove any that you do not recognise.",
+        passwordChanged: "Assistants you added stay registered. After you sign in, open {{account}} and remove any that you do not recognise.",
         loading: "Loading the assistants you added…",
         loadFailed: "Iris could not load the assistants you added.",
         empty: "You have no added assistants.",

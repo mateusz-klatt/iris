@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Trợ lý bạn đã thêm",
     hint: "Mỗi trợ lý có ID ứng dụng khách và khóa bí mật riêng, và chỉ bạn mới kết nối được trợ lý đó.",
+    review: "Các trợ lý này vẫn được đăng ký khi bạn đổi mật khẩu. Hãy xóa trợ lý mà bạn không nhận ra.",
+    passwordChanged: "Các trợ lý bạn đã thêm vẫn được đăng ký. Sau khi đăng nhập, hãy mở {{account}} và xóa trợ lý mà bạn không nhận ra.",
     loading: "Đang tải các trợ lý bạn đã thêm…",
     loadFailed: "Iris không thể tải các trợ lý bạn đã thêm.",
     empty: "Không có trợ lý nào do bạn thêm.",

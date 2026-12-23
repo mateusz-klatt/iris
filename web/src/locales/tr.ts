@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Eklediğiniz asistanlar",
     hint: "Her birinin kendi istemci kimliği ve istemci gizli anahtarı vardır. Yalnızca siz bağlayabilirsiniz.",
+    review: "Parolanızı değiştirdiğinizde kayıtlı kalırlar. Tanımadıklarınızı kaldırın.",
+    passwordChanged: "Eklediğiniz asistanlar kayıtlı kalır. Oturum açtıktan sonra {{account}} sayfasını açın ve tanımadıklarınızı kaldırın.",
     loading: "Eklediğiniz asistanlar yükleniyor…",
     loadFailed: "Iris eklediğiniz asistanları yükleyemedi.",
     empty: "Eklenmiş asistanınız yok.",

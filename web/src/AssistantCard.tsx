@@ -36,6 +36,8 @@ interface AssistantCardProps extends AssistantCardOwner {
   /** The keys in that section of the button that ends a row, and of the report that it has ended. */
   action: string;
   done: string;
+  /** The key in that section of a note above a list that has something in it. */
+  note?: string;
   /** Leaves the card off the page until it has something to list. */
   hideEmpty?: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -47,7 +49,7 @@ interface AssistantCardProps extends AssistantCardOwner {
 type Outcome = { key: string; client: string; name: string };
 
 /** A card of the Account page that lists assistants and, after a question, ends one of them. */
-export default function AssistantCard({ texts, action, done, hideEmpty = false, heading, load, end, session, revision, onChanged, onSignedOut, children }: AssistantCardProps) {
+export default function AssistantCard({ texts, action, done, note, hideEmpty = false, heading, load, end, session, revision, onChanged, onSignedOut, children }: AssistantCardProps) {
   const { t, i18n } = useTranslation();
   const [rows, setRows] = useState<AssistantRow[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -154,6 +156,7 @@ export default function AssistantCard({ texts, action, done, hideEmpty = false, 
       <button type="button" className="secondary-button" onClick={() => { heading.current!.focus(); startOver(); }}>{t("accountUi.retry")}</button>
     </> : rows === null ? <p role="status">{t(`${texts}.loading`)}</p> : null}
     {rows?.length === 0 ? <p>{t(`${texts}.empty`)}</p> : null}
+    {note !== undefined && rows?.length ? <p>{t(`${texts}.${note}`)}</p> : null}
     {rows?.length ? <ul ref={list} className="iris-assistant-list">{rows.map((row) => {
       const details = `iris-assistant-${row.id}`;
       const shortID = <small><code>{row.id.slice(0, 11)}</code></small>;

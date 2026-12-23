@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "あなたが追加したアシスタント",
     hint: "アシスタントごとに固有のクライアント ID とクライアントシークレットがあり、接続できるのはあなただけです。",
+    review: "パスワードを変更しても、アシスタントは登録されたままです。見覚えのないものは削除してください。",
+    passwordChanged: "あなたが追加したアシスタントは登録されたままです。サインインしたら「{{account}}」を開き、見覚えのないものを削除してください。",
     loading: "あなたが追加したアシスタントを読み込んでいます…",
     loadFailed: "Iris が、あなたの追加したアシスタントを読み込めませんでした。",
     empty: "あなたが追加したアシスタントはありません。",

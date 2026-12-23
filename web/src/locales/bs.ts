@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Asistenti koje ste dodali",
     hint: "Svaki ima vlastiti ID klijenta i tajni ključ klijenta. Povezati ga možete samo vi.",
+    review: "Ostaju registrirani i kada promijenite lozinku. Uklonite one koje ne prepoznajete.",
+    passwordChanged: "Asistenti koje ste dodali ostaju registrirani. Nakon prijave otvorite {{account}} i uklonite one koje ne prepoznajete.",
     loading: "Učitavanje asistenata koje ste dodali…",
     loadFailed: "Iris nije mogao učitati asistente koje ste dodali.",
     empty: "Nemate dodanih asistenata.",

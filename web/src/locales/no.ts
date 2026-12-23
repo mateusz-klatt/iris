@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Assistenter du har lagt til",
     hint: "Hver har sin egen klient-ID og klienthemmelighet. Bare du kan koble den til.",
+    review: "De forblir registrert når du endrer passordet. Fjern dem du ikke kjenner igjen.",
+    passwordChanged: "Assistenter du har lagt til, forblir registrert. Når du har logget inn, åpner du {{account}} og fjerner dem du ikke kjenner igjen.",
     loading: "Laster assistentene du har lagt til…",
     loadFailed: "Iris kunne ikke laste assistentene du har lagt til.",
     empty: "Ingen assistenter er lagt til.",

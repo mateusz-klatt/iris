@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Asistentes que ha añadido",
     hint: "Cada uno tiene su propio ID de cliente y su propio secreto de cliente. Solo usted puede conectarlo.",
+    review: "Siguen registrados aunque cambie la contraseña. Quite los que no reconozca.",
+    passwordChanged: "Los asistentes que añadiste siguen registrados. Después de iniciar sesión, abre {{account}} y quita los que no reconozcas.",
     loading: "Cargando los asistentes que ha añadido…",
     loadFailed: "Iris no pudo cargar los asistentes que ha añadido.",
     empty: "No tiene asistentes añadidos.",

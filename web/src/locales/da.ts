@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Assistenter, du har tilføjet",
     hint: "Hver har sit eget klient-id og sin egen klienthemmelighed. Kun du kan forbinde den.",
+    review: "De forbliver registreret, når du skifter adgangskode. Fjern dem, du ikke genkender.",
+    passwordChanged: "Assistenter, du har tilføjet, forbliver registreret. Når du har logget ind, skal du åbne {{account}} og fjerne dem, du ikke genkender.",
     loading: "Indlæser de assistenter, du har tilføjet…",
     loadFailed: "Iris kunne ikke indlæse de assistenter, du har tilføjet.",
     empty: "Du har ingen tilføjede assistenter.",

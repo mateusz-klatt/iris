@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Asistentët që keni shtuar",
     hint: "Secili ka ID-në e vet të klientit dhe sekretin e vet të klientit. Vetëm ju mund ta lidhni.",
+    review: "Ata mbeten të regjistruar kur ndryshoni fjalëkalimin. Hiqni ata që nuk i njihni.",
+    passwordChanged: "Asistentët që keni shtuar mbeten të regjistruar. Pasi të hyni, hapni faqen {{account}} dhe hiqni ata që nuk i njihni.",
     loading: "Po ngarkohen asistentët që keni shtuar…",
     loadFailed: "Iris nuk arriti të ngarkojë asistentët që keni shtuar.",
     empty: "Nuk keni asistentë të shtuar.",

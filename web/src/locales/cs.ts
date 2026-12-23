@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Asistenti, které jste přidali",
     hint: "Každý má vlastní ID klienta a tajný klíč klienta. Připojit ho můžete jen vy.",
+    review: "Zůstávají zaregistrovaní, i když si změníte heslo. Odeberte ty, které nepoznáváte.",
+    passwordChanged: "Asistenti, které jste přidali, zůstávají zaregistrovaní. Po přihlášení otevřete {{account}} a odeberte ty, které nepoznáváte.",
     loading: "Načítání asistentů, které jste přidali…",
     loadFailed: "Iris se nepodařilo načíst asistenty, které jste přidali.",
     empty: "Nemáte žádné přidané asistenty.",

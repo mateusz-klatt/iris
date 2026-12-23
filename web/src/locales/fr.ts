@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Assistants que vous avez ajoutés",
     hint: "Chacun a son propre identifiant client et son propre secret client. Personne d’autre que vous ne peut le connecter.",
+    review: "Ils restent enregistrés quand vous modifiez votre mot de passe. Supprimez ceux que vous ne reconnaissez pas.",
+    passwordChanged: "Les assistants que vous avez ajoutés restent enregistrés. Après la connexion, ouvrez la page {{account}} et supprimez ceux que vous ne reconnaissez pas.",
     loading: "Chargement des assistants que vous avez ajoutés…",
     loadFailed: "Iris n’a pas pu charger les assistants que vous avez ajoutés.",
     empty: "Vous n’avez aucun assistant ajouté.",

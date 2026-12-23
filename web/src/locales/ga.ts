@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Cúntóirí a chuir tú leis",
     hint: "Tá a aitheantas cliaint agus a rún cliaint féin ag gach ceann. Is tusa amháin atá in ann é a cheangal.",
+    review: "Fanann siad cláraithe nuair a athraíonn tú do phasfhocal. Bain aon chúntóir nach n-aithníonn tú.",
+    passwordChanged: "Fanann na cúntóirí a chuir tú leis cláraithe. Tar éis síniú isteach, oscail {{account}} agus bain aon chúntóir nach n-aithníonn tú.",
     loading: "Na cúntóirí a chuir tú leis á lódáil…",
     loadFailed: "Níorbh fhéidir le Iris na cúntóirí a chuir tú leis a lódáil.",
     empty: "Níl aon chúntóir curtha leis agat.",

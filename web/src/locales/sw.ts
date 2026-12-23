@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Wasaidizi uliowaongeza",
     hint: "Kila mmoja ana kitambulisho chake cha mteja na siri yake ya mteja, na ni wewe tu unayeweza kumuunganisha.",
+    review: "Wanabaki wamesajiliwa unapobadilisha nenosiri. Waondoe wale usiowatambua.",
+    passwordChanged: "Wasaidizi uliowaongeza wanabaki wamesajiliwa. Baada ya kuingia, fungua {{account}} na uwaondoe wale usiowatambua.",
     loading: "Inapakia wasaidizi uliowaongeza…",
     loadFailed: "Iris haikuweza kupakia wasaidizi uliowaongeza.",
     empty: "Huna wasaidizi uliowaongeza.",

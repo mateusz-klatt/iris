@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Lisäämäsi avustajat",
     hint: "Jokaisella on oma asiakastunnus ja asiakassalaisuus. Vain sinä voit yhdistää sen.",
+    review: "Ne pysyvät rekisteröityinä, kun vaihdat salasanan. Poista ne, joita et tunnista.",
+    passwordChanged: "Lisäämäsi avustajat pysyvät rekisteröityinä. Kun olet kirjautunut sisään, avaa {{account}} ja poista ne, joita et tunnista.",
     loading: "Ladataan lisäämiäsi avustajia…",
     loadFailed: "Iris ei voinut ladata lisäämiäsi avustajia.",
     empty: "Sinulla ei ole lisättyjä avustajia.",

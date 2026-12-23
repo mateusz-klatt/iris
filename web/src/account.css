@@ -10,6 +10,28 @@
   margin-top: 0;
 }
 
+/* As wide as the sign-in card below it, with the text on the same line as the card's. */
+.iris-login-notice.readonly-notice {
+  width: min(calc(100% - 2rem), 30rem);
+  margin: clamp(1rem, 5vw, 4rem) auto 0;
+  padding-inline: calc(clamp(1rem, 3vw, 1.5rem) + 1px);
+  line-height: 1.55;
+}
+
+.iris-login-notice p {
+  margin: 0;
+  font-weight: 650;
+}
+
+.iris-login-notice p + p {
+  margin-top: 0.35rem;
+  font-weight: inherit;
+}
+
+.iris-login-notice + .iris-login {
+  margin-top: 1rem;
+}
+
 .iris-login input,
 .settings-form input,
 .settings-form select {

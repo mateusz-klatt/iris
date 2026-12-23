@@ -101,6 +101,32 @@ it("takes no focus when the lists arrive, since the person can be reading someth
   expect(document.body).toHaveFocus();
 });
 
+// A password change ends every connection but removes no assistant, also none that someone else added
+// with the old password (ADR 050).
+const review = "They stay registered when you change your password. Remove any that you do not recognise.";
+
+it("asks the person to look through the list for as long as there is something in it", async () => {
+  hub([claude], [connection]);
+  const { user } = setup(closed);
+  expect(await screen.findByText(review)).toBeVisible();
+  expect(own().getByText(review).nextElementSibling).toBe(own().getByRole("list"));
+  expect(await connected().findByRole("heading", { name: "Claude" })).toBeVisible();
+  expect(connected().queryByText(review)).toBeNull();
+  await user.click(own().getByRole("button", { name: "Remove Claude" }));
+  await user.click(own().getByRole("button", { name: "Remove" }));
+  expect(await own().findByText("You have no added assistants.")).toBeVisible();
+  expect(own().queryByText(review)).toBeNull();
+});
+
+it("does not ask the person to look through a list that is loading or could not be loaded", async () => {
+  server.use(http.get("*/v1/ui/connector/clients", () => new HttpResponse(null, { status: 503 })));
+  setup();
+  expect(own().getByText("Loading the assistants you added…")).toBeVisible();
+  expect(own().queryByText(review)).toBeNull();
+  expect(await own().findByRole("alert")).toBeVisible();
+  expect(own().queryByText(review)).toBeNull();
+});
+
 it("shows a callback that the browser cannot read as it is, and isolates it and the name", async () => {
   const name = "\u202eevil";
   hub([{ ...claude, name, redirect_uris: ["https://claude.ai/callback", "https://\u202e"] }]);

@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "Von Ihnen hinzugefügte Assistenten",
     hint: "Jeder hat eine eigene Client-ID und ein eigenes Client-Secret. Nur Sie können ihn verbinden.",
+    review: "Die Assistenten bleiben registriert, wenn Sie Ihr Passwort ändern. Entfernen Sie alle, die Sie nicht kennen.",
+    passwordChanged: "Von Ihnen hinzugefügte Assistenten bleiben registriert. Öffnen Sie nach der Anmeldung „{{account}}“ und entfernen Sie alle, die Sie nicht kennen.",
     loading: "Von Ihnen hinzugefügte Assistenten werden geladen…",
     loadFailed: "Iris konnte die von Ihnen hinzugefügten Assistenten nicht laden.",
     empty: "Sie haben keine hinzugefügten Assistenten.",

@@ -355,6 +355,8 @@ const translation = {
     // Machine-translated by Claude on 2026-12-23; not yet reviewed by a native speaker.
     title: "您新增的助理",
     hint: "每個助理都有自己的用戶端 ID 和用戶端密鑰，只有您可以連接它。",
+    review: "變更密碼後，這些助理仍保持註冊狀態。請移除您不認得的助理。",
+    passwordChanged: "您新增的助理仍保持註冊狀態。登入後，請開啟「{{account}}」，移除您不認得的助理。",
     loading: "正在載入您新增的助理…",
     loadFailed: "Iris 無法載入您新增的助理。",
     empty: "沒有您新增的助理。",
