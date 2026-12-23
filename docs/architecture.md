@@ -212,6 +212,11 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    `hub request failed: too_large (request_body_limit)`, or `hub request failed: too_large (unknown)`
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
+   In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
+   `git`, because Git for Windows fails there or answers for the directory without that ending
+   (#768). The log then says `git cannot work in a Windows directory whose path has a name ending in
+   a dot or a space`, and no shell change there is claimed. Edits are, because Iris finds the
+   checkout of an edited file without git.
    The hook records each distinct edit path it cannot claim on the route it uses as `unusable
    edit path` or `edit path outside worktree`. For the first kind, Claude Code and Codex also get a
    short notice in the allowed edit's context, naming at most three paths, on every such edit

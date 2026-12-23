@@ -5,6 +5,7 @@ package gitinfo
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,5 +146,21 @@ func TestAGroupThatIsGoneIsDoneAndAnyOtherFailureIsReported(t *testing.T) {
 	recordSignals(t, syscall.EPERM)
 	if err := stopGroup(4242); !errors.Is(err, syscall.EPERM) {
 		t.Fatalf("a refused signal: %v", err)
+	}
+}
+
+// On Linux and macOS a name may end in a dot or a space, and git works there.
+func TestGitWorksBelowANameEndingInADotOrASpace(t *testing.T) {
+	for _, name := range []string{"child ", "child."} {
+		root := filepath.Join(t.TempDir(), name)
+		if out, err := exec.Command("git", "init", "-q", "--template=", root).CombinedOutput(); err != nil {
+			t.Fatalf("git init %q: %v\n%s", root, err, out)
+		}
+		if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if status, err := Status(t.Context(), root); err != nil || !maps.Equal(status, map[string]string{"new.txt": "??"}) {
+			t.Errorf("status in %q = %v, %v", root, status, err)
+		}
 	}
 }

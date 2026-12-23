@@ -392,7 +392,7 @@ func parseWindowsPath(s string) (winPath, error) {
 
 func cleanWindowsTail(tail string, abs bool) []string {
 	trailingSlash := strings.HasSuffix(tail, `\`)
-	return win32Names(clean(strings.Split(tail, `\`), abs), trailingSlash)
+	return WindowsNames(clean(strings.Split(tail, `\`), abs), trailingSlash)
 }
 
 func parseExtendedVolume(rest string) (winPath, string, error) {
@@ -534,12 +534,12 @@ func hasTrailingDotOrSpace(parts []string) bool {
 	return false
 }
 
-// win32Names applies Win32's trailing dot/space normalization (measured on Windows 11):
+// WindowsNames applies Win32's trailing dot/space normalization (measured on Windows 11):
 // intermediate components (and a final component followed by a separator) strip at most
 // one trailing '.' when preceded by a non-'.' character and keep trailing spaces intact;
 // a final component without a trailing separator strips all trailing dots and spaces
 // unless the name is made solely of them.
-func win32Names(parts []string, trailingSlash bool) []string {
+func WindowsNames(parts []string, trailingSlash bool) []string {
 	out := make([]string, len(parts))
 	for i, seg := range parts {
 		if i < len(parts)-1 || trailingSlash {

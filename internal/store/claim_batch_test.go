@@ -144,7 +144,8 @@ func TestExplicitBatchSubmoduleGroupingAndWin32Paths(t *testing.T) {
 	parent, parentRepo := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
 	_, childRepo := register(t, s, "child", "/src/frontend", frontendRemote, "frontend-root")
 
-	// Group with prefix + Windows drive letter worktree trims trailing dots/spaces (Win32) before prefix cut.
+	// In a Windows checkout the names lose the endings that Windows strips before the prefix is cut.
+	// It keeps the space of a name in the middle of a path.
 	winSub := ClaimGroup{
 		Worktree:   `C:\src\snapper\frontend`,
 		WorktreeID: "dev:win-fe",
@@ -154,7 +155,7 @@ func TestExplicitBatchSubmoduleGroupingAndWin32Paths(t *testing.T) {
 		Branch:     "feature",
 		Prefix:     "frontend",
 		Claims: []ClaimSpec{
-			{Kind: "exact", Path: "frontend/src /app.ts."},
+			{Kind: "exact", Path: "frontend./src /app.ts."},
 			{Kind: "prefix", Path: "frontend/lib"},
 		},
 	}
@@ -175,7 +176,7 @@ func TestExplicitBatchSubmoduleGroupingAndWin32Paths(t *testing.T) {
 	if claims[0]["repository_id"] != parentRepo || claims[0]["path"] != "README.md" {
 		t.Fatalf("claim[0]=%v", claims[0])
 	}
-	if claims[1]["repository_id"] != childRepo || claims[1]["path"] != "src/app.ts" {
+	if claims[1]["repository_id"] != childRepo || claims[1]["path"] != "src /app.ts" {
 		t.Fatalf("claim[1]=%v", claims[1])
 	}
 	if claims[2]["repository_id"] != childRepo || claims[2]["kind"] != "prefix" || claims[2]["path"] != "lib" {

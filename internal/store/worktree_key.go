@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // ensureWorktreeKey returns the hub's stable key for one directory on one host.
@@ -102,9 +104,10 @@ func asciiLetter(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
-// cleanDisplay splits a slash-separated body, drops the dots and spaces Win32
-// strips, and applies "..". protect is the number of leading components that
-// stay: two for a UNC root, zero for a drive.
+// cleanDisplay splits a slash-separated body, applies "..", and drops the dots
+// and spaces that Win32 strips, which depend on a name's place in the path.
+// protect is the number of leading components that stay: two for a UNC root,
+// zero for a drive.
 func cleanDisplay(body string, protect int) []string {
 	var parts []string
 	for _, seg := range strings.Split(body, "/") {
@@ -117,12 +120,9 @@ func cleanDisplay(body string, protect int) []string {
 			}
 			continue
 		}
-		if trimmed := strings.TrimRight(seg, ". "); trimmed != "" {
-			seg = trimmed
-		}
 		parts = append(parts, seg)
 	}
-	return parts
+	return gitinfo.WindowsNames(parts, false)
 }
 
 // cleanPOSIX lexically cleans a path that is not a Windows drive or UNC path.

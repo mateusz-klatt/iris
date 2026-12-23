@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // denyNewFiles refuses adding files or folders to dir (0x6, FILE_ADD_FILE and
@@ -89,5 +91,35 @@ func TestRemovePreservesAHookHeldWithoutDeleteSharing(t *testing.T) {
 	}
 	if got := mustRead(t, hook); !bytes.Equal(got, wrapper(testIris, false)) {
 		t.Fatalf("failed removal changed the hook: %q", got)
+	}
+}
+
+// git names the hooks of "child" when it is asked in "child ", so installing there would change
+// another checkout.
+func TestInstallLeavesTheHooksOfASiblingAlone(t *testing.T) {
+	plain := filepath.Join(t.TempDir(), "child")
+	git(t, "", "init", "-q", "--template=", plain)
+	spaced := `\\?\` + plain + " "
+	t.Cleanup(func() {
+		if err := os.RemoveAll(spaced); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, dir := range []string{spaced + `\.git`, spaced + `\sub`} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(spaced+`\.git\HEAD`, []byte("ref: refs/heads/spaced\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(t.Context(), plain+` \sub`, "iris"); !errors.Is(err, gitinfo.ErrGitRoot) {
+		t.Errorf("install below %q: %v", spaced, err)
+	}
+	if _, err := os.Stat(plain + `\.git\hooks`); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the sibling's hooks directory: %v", err)
+	}
+	if paths, err := staged(t.Context(), spaced); !errors.Is(err, gitinfo.ErrGitRoot) || paths != nil {
+		t.Errorf("staged paths = %v, %v", paths, err)
 	}
 }
