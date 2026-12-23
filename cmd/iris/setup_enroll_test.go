@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/consoleauth"
@@ -300,22 +301,37 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
+// Another setup can save while this one waits for the code. Then the code stays unused, except with --yes,
+// which never compares.
 func TestSetupSendsNoCodeAfterClientJSONChanged(t *testing.T) {
-	serviceSandbox(t)
-	dir := configDir(t)
-	tokenFile, _ := usedComputer(t, dir)
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the code is sent") }))
-	t.Cleanup(server.Close)
-	var out bytes.Buffer
-	env := enrollSetup(t, &out, tokenFile, "")
-	env.in = readerFunc(func(p []byte) (int, error) { // another setup saves while this one waits for an answer
-		if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"hub_url":"https://third.example"}`), 0o600); err != nil {
-			t.Error(err)
-		}
-		return copy(p, "y\ncode\n"), nil
-	})
-	if status := setup([]string{"--hub", server.URL, "--enroll"}, env); status != 1 || !strings.Contains(out.String(), "client.json changed while setup was waiting") {
-		t.Fatalf("setup returned %d:\n%s", status, out.String())
+	for _, tc := range []struct {
+		flags         []string
+		answer        string
+		sent, stopped bool
+	}{{nil, "y\ncode\n", false, true}, {[]string{"--yes"}, "code\n", true, false}} {
+		t.Run(strings.Join(tc.flags, ""), func(t *testing.T) {
+			serviceSandbox(t)
+			dir := configDir(t)
+			tokenFile, _ := usedComputer(t, dir)
+			var sent atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				sent.Store(true)
+				w.WriteHeader(http.StatusBadGateway)
+			}))
+			t.Cleanup(server.Close)
+			var out bytes.Buffer
+			env := enrollSetup(t, &out, tokenFile, "")
+			env.in = readerFunc(func(p []byte) (int, error) {
+				if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"hub_url":"https://third.example"}`), 0o600); err != nil {
+					t.Error(err)
+				}
+				return copy(p, tc.answer), nil
+			})
+			status := setup(append(tc.flags, "--hub", server.URL, "--enroll"), env)
+			if stopped := strings.Contains(out.String(), "client.json changed while setup was waiting"); status != 1 || sent.Load() != tc.sent || stopped != tc.stopped {
+				t.Fatalf("setup returned %d, and the code is sent: %t\n%s", status, sent.Load(), out.String())
+			}
+		})
 	}
 }
 
