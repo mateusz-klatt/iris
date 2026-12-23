@@ -537,7 +537,7 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 	// Only a send derives its key. A claim, then a release, then the same claim within the
 	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key.
 	if in.Key == "" && name == "send" {
-		body["key"] = derivedKey(name, body, now())
+		body["key"] = derivedKey(name, b.SessionID, body, now())
 	}
 	if in.Key == "" && name == "claim" {
 		body["key"] = binding.Key()
@@ -678,19 +678,28 @@ const keyWindow = 10 * time.Minute
 
 // derivedKey is the retry key for a call that brought none (gap review A9). A key made up at
 // random reached the caller only in the response, so a send that committed while its response
-// was lost was sent again on retry. This one is the same for the same call: the Execution and
-// generation in body, the operation, the arguments exactly as sent, and a ten-minute window. A
-// retry after an ambiguous outcome is therefore deduplicated by the hub, while an identical
-// message sent on purpose in a later window goes through. The arguments are hashed as sent, not
-// normalised, because the hub compares the request as sent: a key shared by two requests that
-// differ only in order would be refused as reused. A retry that crosses a window boundary gets a
-// new key, and an explicit key always wins.
-func derivedKey(name string, body map[string]any, at time.Time) string {
+// was lost was sent again on retry. This one is the same for the same call: the session, the
+// operation, the arguments exactly as sent, and a ten-minute window. A retry after an ambiguous
+// outcome is therefore deduplicated by the hub, while an identical message sent on purpose in a
+// later window goes through. The arguments are hashed as sent, not normalised, because the hub
+// compares the request as sent: a key shared by two requests that differ only in order would be
+// refused as reused. A retry that crosses a window boundary gets a new key, and an explicit key
+// always wins.
+//
+// The session takes the place of the Execution and generation in body, because it gets new ones
+// when it loses its lease, and the retry can come after that. They stay when the hub does not name
+// the session.
+func derivedKey(name, session string, body map[string]any, at time.Time) string {
 	fields := map[string]any{"operation": name, "window": at.UnixNano() / int64(keyWindow)}
 	for k, v := range body {
 		if k != "key" {
 			fields[k] = v
 		}
+	}
+	if session != "" {
+		delete(fields, "execution_id")
+		delete(fields, "generation")
+		fields["session_id"] = session
 	}
 	raw, _ := json.Marshal(fields) // maps marshal in key order, so the hash is stable
 	sum := sha256.Sum256(raw)

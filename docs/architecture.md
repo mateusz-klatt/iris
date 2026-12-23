@@ -937,8 +937,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   and every use rechecks that the account can read the message's current repository.
 - **Event**: the ordered log and outbox. **Cursor** per consumer. **Operation** for idempotent
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
-  different request returns 409. Console accounts and connectors have a table of their own for
-  this, `ConsoleOperation`.
+  different request returns 409. A send repeated by a later generation of the same session is the
+  same request. Console accounts and connectors have a table of their own for this,
+  `ConsoleOperation`.
 - **RetryClock**: the saved value of the clock that dates these retry records and decides their
   age ([ADR 047](adr/047-retry-clock.md)). It counts only the time that the hub has been running,
   so no jump of the wall clock makes a record older. A record lives for 24 hours of that time. Each
