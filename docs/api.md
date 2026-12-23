@@ -2129,10 +2129,10 @@ the first result, subject to the account's current rights. There is no key argum
 
 Both periods, and the 24 hours that a retry record lives, count only the time that the hub has been
 running ([ADR 047](adr/047-retry-clock.md)). A jump of the wall clock changes none of them. Time
-that the hub does not count makes them longer: while it is stopped, and after a crash also the time
-since its last sweep or record, about an hour at most. So the same words can be held back for longer than ten
-minutes after a restart, and the answer then names the first message. Different words always send
-a new one.
+that the hub does not count makes them longer: while it is stopped, while its computer sleeps on most
+systems, and after a crash also the time since its last sweep or record, about an hour at most if the
+sweeps succeed. So after a restart or a sleep the same words can be held back for longer than ten
+minutes, and the answer then names the first message. Different words always send a new one.
 
 Hubs from v0.12.0 on read each other's retry records, after an upgrade and after a rollback, for
 requests that their version supports and under the same check of current rights. A hub from before
