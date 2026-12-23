@@ -37,15 +37,19 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 			continue
 		}
 		seen[alias] = true
+		_, value, _ := strings.Cut(alias, ":")
+		host, _, _ := strings.Cut(value, ":")
 		var held int
-		if err := t.row("SELECT COUNT(*) FROM RepositoryAlias WHERE alias=? AND repository_id=?", alias, r.RepositoryID).Scan(&held); err != nil {
+		var knownHost bool
+		if err := t.row("SELECT COUNT(*),EXISTS(SELECT 1 FROM Agent WHERE host=?) FROM RepositoryAlias WHERE alias=? AND repository_id=?", host, alias, r.RepositoryID).Scan(&held, &knownHost); err != nil {
 			return nil, err
 		}
+		shown := shownAlias(alias, i+1, knownHost)
 		if held == 0 {
-			absent = append(absent, shownAlias(alias, i+1))
+			absent = append(absent, shown)
 			continue
 		}
-		removed = append(removed, shownAlias(alias, i+1))
+		removed = append(removed, shown)
 		if !r.DryRun {
 			if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id=?", alias, r.RepositoryID); err != nil {
 				return nil, err
@@ -60,20 +64,19 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 var ownCheckout = regexp.MustCompile(`^checkout:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
 
 // webDAVPort is what Windows puts after a server's name for a share that it reaches over HTTPS or
-// another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name. Behind
-// what typedAddress matches, it can be one, as in https://token@ssl/repo.
-var (
-	webDAVPort   = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
-	typedAddress = regexp.MustCompile(`^(?i:https?|ssh|git|ftps?|file|svn|[^:]*\+[^:]*):`)
-)
+// another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name.
+var webDAVPort = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
 
 // shownAlias repeats an alias without a credential that someone typed into it or that an older
 // version stored. Paths and addresses may contain an @. An alias that can't be repeated is named by
 // its number in the request.
-func shownAlias(alias string, number int) string {
+//
+// Iris writes the path of a checkout only behind a host that has an agent. Behind any other name,
+// what looks like a share can be an address with a token, as in https://token@ssl/repo.
+func shownAlias(alias string, number int, knownHost bool) string {
 	switch kind, value, _ := strings.Cut(alias, ":"); kind {
 	case "local", "gitdir":
-		if port := webDAVPort.FindStringSubmatchIndex(value); port != nil && !typedAddress.MatchString(value) && !holdsCredential(value[:port[2]]+value[port[3]:]) {
+		if port := webDAVPort.FindStringSubmatchIndex(value); port != nil && knownHost && !holdsCredential(value[:port[2]]+value[port[3]:]) {
 			return alias
 		}
 		fallthrough
