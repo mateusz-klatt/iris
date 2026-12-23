@@ -326,7 +326,8 @@ func TestThreadsSplitPreservesVariantsTitlesParticipantsAuthorsUnreadAndCursor(t
 
 // The participant filter shows a reader the threads of one participant's own mail, sent or received,
 // and reads nothing but that mail. Reading every message and every delivery first made the console's
-// default view, mail with "human", take a third of a second (#778).
+// default view, mail with "human", take a third of a second. Received mail comes from a list of the
+// mailboxes that the reader may see, so access is asked for once and not for every delivery (#778).
 func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 	tr := &sqlTracer{}
 	s, err := openDatabase(t.TempDir()+"/participant.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
@@ -394,9 +395,9 @@ func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
 						t.Errorf("%s of %s for the %s reads a whole table:\n%s", name, c.agent, c.reader.Role, plan)
 					}
 				}
-				for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)"} {
+				for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)\nLIST SUBQUERY "} {
 					if !strings.Contains(plan, own) {
-						t.Errorf("%s of %s for the %s does not start at the participant, no %s:\n%s", name, c.agent, c.reader.Role, own, plan)
+						t.Errorf("%s of %s for the %s does not start at the participant, no %q:\n%s", name, c.agent, c.reader.Role, own, plan)
 					}
 				}
 			}
