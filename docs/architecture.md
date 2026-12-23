@@ -2185,10 +2185,12 @@ admission serializes with revocation, and access changes wake idle sockets to
 close. A previously admitted frame may already be in transit. The frontend
 distinguishes an ordinary signed-out named session from `X-Iris-Console-Mode:
 closed`, which is set only when the console key is missing. The frontend
-reports that sign-in is unavailable and asks the user to contact the owner. An
-untrusted browser transport does not set that marker. Browser authentication
-uses named accounts only. Account creation on a fresh hub or explicit owner
-activation prepares a key for the next process; neither hot-opens a console.
+reports that sign-in is unavailable and asks the user to contact the owner. The
+marker describes the hub and not the request: a closed hub also sends it over an
+untrusted browser transport, and an open one refuses such a transport without
+it. Browser authentication uses named accounts only. Account creation on a fresh
+hub or explicit owner activation prepares a key for the next process; neither
+hot-opens a console.
 
 The transferred account forms retain the owner's export provenance (ADR 014's
 inventory). Named-account locale choices are saved with profile revisions and

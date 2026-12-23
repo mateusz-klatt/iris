@@ -140,3 +140,43 @@ func TestAnOpenConsoleTransportRefusalDoesNotReportClosedActivation(t *testing.T
 		t.Fatal("a refused request changed the reported activation state", w.Code, w.Header())
 	}
 }
+
+// The closed marker describes the hub and not the request. A closed hub sends it also over a
+// transport the console refuses anyway, so the page sends the person to the owner. Without it the
+// page would offer a sign-in form that calls every password wrong.
+func TestAClosedConsoleSaysSoOverAnUntrustedTransport(t *testing.T) {
+	for _, transport := range []struct{ name, publicURL, base, peer string }{
+		{"plain HTTP from another machine", "", activationBase, "192.0.2.10:1234"},
+		{"a public hub reached past its proxy", "https://iris.example", "http://iris.example", "127.0.0.1:1234"},
+	} {
+		t.Run(transport.name, func(t *testing.T) {
+			h := activationHub(t)
+			consoleAccount(t, h, "Synthetic", "operator")
+			if transport.publicURL != "" {
+				if err := h.SetPublicURL(transport.publicURL); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := func() string {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodGet, transport.base+"/v1/ui/login", nil)
+				r.RemoteAddr = transport.peer
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusUnauthorized {
+					t.Fatal("the console offered sign-in over an untrusted transport", w.Code)
+				}
+				return w.Header().Get("X-Iris-Console-Mode")
+			}
+			if got := marker(); got != "closed" {
+				t.Fatalf("a closed hub reported its console as %q", got)
+			}
+			if err := h.ConfigureConsole(bytes.Repeat([]byte{7}, 32), nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := marker(); got != "" {
+				t.Fatalf("an open hub reported its console as %q", got)
+			}
+		})
+	}
+}

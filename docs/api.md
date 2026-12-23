@@ -981,8 +981,10 @@ browser namespace closed: requests return 401 with
 create/reset/activation remain available. No key is created by ordinary
 startup. An active console's unsigned session 401 shows the named login form;
 CSRF tokens stay in memory and each login retry obtains a fresh challenge.
-Only a missing console key sets the closed marker; an untrusted browser
-transport does not. The UI reports unavailability and directs the user to the owner.
+The closed marker describes the hub and not the request: a closed hub also sends
+it over an untrusted browser transport, and an open one refuses such a transport
+with a 401 without it. On the marker the UI reports unavailability and directs
+the user to the owner.
 
 `GET /v1/ui/accounts` returns `{ "accounts": [...] }` with each account's
 safe profile, role, disabled state, authentication/edit versions and `grants`.
