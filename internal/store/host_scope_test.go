@@ -533,7 +533,7 @@ func TestAMembersComputerListsOnlyWhatTheMemberMayRead(t *testing.T) {
 	for repo, readable := range map[string]bool{
 		h.repos["alpha"]: true, h.repos["beta"]: true, h.repos["gamma"]: false, "rp_unknown": false, outside["repository_id"].(string): false,
 	} {
-		for _, operation := range []string{"agents", "claims"} {
+		for _, operation := range []string{"agents", "agents_page", "claims"} {
 			_, err := h.s.CallAuthorized(t.Context(), h.home, operation, Request{RepositoryID: repo})
 			if readable && err != nil {
 				t.Errorf("%s: %v", operation, err)
@@ -543,14 +543,16 @@ func TestAMembersComputerListsOnlyWhatTheMemberMayRead(t *testing.T) {
 			}
 		}
 	}
-	for _, r := range []Request{{All: true}, {All: true, ExecutionID: own.ExecutionID, Generation: own.Generation}} {
-		var listed []string
-		for _, a := range machineTestCall(t, h.s, h.home, "agents", r)["agents"].([]map[string]any) {
-			listed = append(listed, a["name"].(string))
-		}
-		slices.Sort(listed)
-		if want := []string{"claude-" + memberHost + "-alpha", "claude-" + memberHost + "-u", "claude-office-alpha", "claude-office-beta"}; !slices.Equal(listed, want) {
-			t.Errorf("all agents: %v, want %v", listed, want)
+	for _, operation := range []string{"agents", "agents_page"} {
+		for _, r := range []Request{{All: true}, {All: true, ExecutionID: own.ExecutionID, Generation: own.Generation}} {
+			var listed []string
+			for _, a := range machineTestCall(t, h.s, h.home, operation, r)["agents"].([]map[string]any) {
+				listed = append(listed, a["name"].(string))
+			}
+			slices.Sort(listed)
+			if want := []string{"claude-" + memberHost + "-alpha", "claude-" + memberHost + "-u", "claude-office-alpha", "claude-office-beta"}; !slices.Equal(listed, want) {
+				t.Errorf("%s of the whole hub: %v, want %v", operation, listed, want)
+			}
 		}
 	}
 }

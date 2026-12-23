@@ -39,7 +39,7 @@ var memberOperations = map[string]bool{
 	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
 	"messages": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
 	"read_body": true, "read_message_body": true, "history": true, "thread": true,
-	"events": true, "validate": true, "monitor_cursor": true, "agents": true, "claims": true, "agent_presence": true,
+	"events": true, "validate": true, "monitor_cursor": true, "agents": true, "agents_page": true, "claims": true, "agent_presence": true,
 }
 
 func (t *transaction) authorizeMachine(p Principal, operation string, r Request) error {
@@ -124,8 +124,11 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 	if operation == "messages" {
 		return fail("bad_request", "execution id is required")
 	}
-	if (operation == "agents" || operation == "claims") && r.RepositoryID != "" && !t.scope.reads(r.RepositoryID) {
-		return fail("not_found", "unknown repository")
+	switch operation {
+	case "agents", "agents_page", "claims":
+		if r.RepositoryID != "" && !t.scope.reads(r.RepositoryID) {
+			return fail("not_found", "unknown repository")
+		}
 	}
 	return nil
 }

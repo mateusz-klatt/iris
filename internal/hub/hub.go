@@ -94,6 +94,24 @@ type Hub struct {
 	ticketChanged            chan struct{}
 }
 
+// machineRoutes are the routes that a machine token calls, each with the store's name for it.
+var machineRoutes = map[string]string{
+	"POST /v1/shell/reconcile": "reconcile",
+	"POST /v1/guard/check":     "check",
+	"POST /v1/sessions":        "sessions", "POST /v1/sessions/succeed/exact": "succeed", "POST /v1/sessions/outside": "sessions_outside", "POST /v1/bind": "bind", "POST /v1/shell/scoped": "reconcile_scoped",
+	"POST /v1/executions/{id}/heartbeat": "heartbeat", "POST /v1/executions/{id}/end": "end",
+	"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/batch": "claim_batch", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
+	"POST /v1/claims/delegates/invite": "delegate_invite", "POST /v1/claims/delegates/accept": "delegate_accept", "POST /v1/claims/delegates/release": "delegate_release",
+	"POST /v1/messages": "messages", "GET /v1/inbox": "inbox", "POST /v1/inbox/receipt": "inbox_receipt", "POST /v1/deliveries/{id}/ack": "ack",
+	"GET /v1/messages/{id}/status": "receipts",
+	"GET /v1/messages/history":     "history", "GET /v1/threads/{id}": "thread",
+	"GET /v1/messages/{id}/body": "read_message_body",
+	"GET /v1/agents":             "agents", "GET /v1/agents/page": "agents_page", "POST /v1/agents/presence": "agent_presence", "GET /v1/status": "status", "GET /v1/events": "events",
+	"GET /v1/hooks/seen":           "hooks_seen",
+	"GET /v1/deliveries/{id}/body": "read_body",
+	"PUT /v1/ui/doctor":            "ui_doctor_put",
+}
+
 func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	h := &Hub{console: newConsoleAuth(nil), call: s.Call, admitConsoleFrame: s.AdmitConsoleFrame, acceptSocket: websocket.Accept,
 		writeSocket: func(ctx context.Context, c *websocket.Conn, raw []byte) error {
@@ -110,22 +128,7 @@ func New(s *store.Store, token string, allowedHosts []string) *Hub {
 	for _, host := range allowedHosts {
 		h.hosts[strings.ToLower(host)] = true
 	}
-	for route, operation := range map[string]string{
-		"POST /v1/shell/reconcile": "reconcile",
-		"POST /v1/guard/check":     "check",
-		"POST /v1/sessions":        "sessions", "POST /v1/sessions/succeed/exact": "succeed", "POST /v1/sessions/outside": "sessions_outside", "POST /v1/bind": "bind", "POST /v1/shell/scoped": "reconcile_scoped",
-		"POST /v1/executions/{id}/heartbeat": "heartbeat", "POST /v1/executions/{id}/end": "end",
-		"POST /v1/claims/touch": "touch", "POST /v1/claims/touch/files": "touch_files", "POST /v1/claims": "claim", "POST /v1/claims/files": "claim_files", "POST /v1/claims/batch": "claim_batch", "POST /v1/claims/release": "release", "GET /v1/claims": "claims",
-		"POST /v1/claims/delegates/invite": "delegate_invite", "POST /v1/claims/delegates/accept": "delegate_accept", "POST /v1/claims/delegates/release": "delegate_release",
-		"POST /v1/messages": "messages", "GET /v1/inbox": "inbox", "POST /v1/inbox/receipt": "inbox_receipt", "POST /v1/deliveries/{id}/ack": "ack",
-		"GET /v1/messages/{id}/status": "receipts",
-		"GET /v1/messages/history":     "history", "GET /v1/threads/{id}": "thread",
-		"GET /v1/messages/{id}/body": "read_message_body",
-		"GET /v1/agents":             "agents", "GET /v1/agents/page": "agents_page", "POST /v1/agents/presence": "agent_presence", "GET /v1/status": "status", "GET /v1/events": "events",
-		"GET /v1/hooks/seen":           "hooks_seen",
-		"GET /v1/deliveries/{id}/body": "read_body",
-		"PUT /v1/ui/doctor":            "ui_doctor_put",
-	} {
+	for route, operation := range machineRoutes {
 		h.mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) { h.api(w, r, operation) })
 	}
 	h.mux.HandleFunc("/", h.unknownRoute)
