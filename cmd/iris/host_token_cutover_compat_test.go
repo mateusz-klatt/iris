@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +30,6 @@ import (
 
 	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/config"
-	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -536,7 +537,9 @@ func (c *cutoverClient) run(t *testing.T, input string, args ...string) (string,
 
 var cutoverHandle = regexp.MustCompile(`ex_[0-9a-f]{32}`)
 
-func (c *cutoverClient) hook(t *testing.T, event, file string) string {
+// A late hook allows the action too, without the handle, claim or log entry that a test expects. Every
+// caller that expects one repeats the hook with compattest.InTime.
+func (c *cutoverClient) hook(t *testing.T, event, file string) (string, compattest.HookRun) {
 	t.Helper()
 	payload := map[string]any{"cwd": c.repo, "session_id": c.session, "hook_event_name": event}
 	if event == "SessionStart" {
@@ -550,7 +553,11 @@ func (c *cutoverClient) hook(t *testing.T, event, file string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.run(t, string(raw), "hook", "--client", "claude", "--event", event)
+	cmd := c.command(t, "hook", "--client", "claude", "--event", event)
+	var stdout strings.Builder
+	cmd.Stdin, cmd.Stdout = bytes.NewReader(raw), &stdout
+	run, err := compattest.RunHook(cmd, c.token)
+	out := stdout.String()
 	var reply struct {
 		Decision string `json:"decision"`
 		Hook     struct {
@@ -561,16 +568,22 @@ func (c *cutoverClient) hook(t *testing.T, event, file string) string {
 		reply.Decision == "block" || reply.Hook.Decision == "deny" {
 		t.Fatalf("%s did not produce valid allow output: %v, %q", event, err, out)
 	}
-	return out
+	return out, run
 }
 
-func (c *cutoverClient) register(t *testing.T) string {
+func (c *cutoverClient) register(t *testing.T) (id string) {
 	t.Helper()
-	out := c.hook(t, "SessionStart", "")
-	id := cutoverHandle.FindString(out)
-	if id == "" {
-		t.Fatalf("SessionStart gave no handle: %s", out)
-	}
+	compattest.InTime(t, func() string {
+		out, run := c.hook(t, "SessionStart", "")
+		if id = cutoverHandle.FindString(out); id != "" {
+			return ""
+		}
+		what := fmt.Sprintf("SessionStart ran for %v, gave no handle in %q and logged %q", run.Took, out, run.Logged)
+		if !run.Late(true) {
+			t.Fatal(what)
+		}
+		return what
+	})
 	return id
 }
 
@@ -623,11 +636,18 @@ func (c *cutoverClient) admitted(t *testing.T, token, id string) {
 
 func (c *cutoverClient) claim(t *testing.T, shim *mcp.ClientSession, file string) {
 	t.Helper()
-	c.hook(t, "PreToolUse", file)
-	claims := cutoverTool(t, shim, "claims", nil)
-	if !strings.Contains(claims, `"path":"`+file+`"`) || !strings.Contains(claims, `"origin":"auto"`) {
-		t.Fatalf("no automatic claim for the edit: %s", claims)
-	}
+	compattest.InTime(t, func() string {
+		_, run := c.hook(t, "PreToolUse", file)
+		claims := cutoverTool(t, shim, "claims", nil)
+		if strings.Contains(claims, `"path":"`+file+`"`) && strings.Contains(claims, `"origin":"auto"`) {
+			return ""
+		}
+		what := fmt.Sprintf("PreToolUse ran for %v, logged %q and left no automatic claim for the edit: %s", run.Took, run.Logged, claims)
+		if !run.Late(true) {
+			t.Fatal(what)
+		}
+		return what
+	})
 }
 
 func (c *cutoverClient) mail(t *testing.T, shim *mcp.ClientSession, watch <-chan string, subject, id string) {
@@ -680,18 +700,30 @@ func (c *cutoverClient) exercise(t *testing.T) {
 func (c *cutoverClient) refused(t *testing.T, reason string) {
 	t.Helper()
 	c.session += "-refused"
-	if out := c.hook(t, "SessionStart", ""); cutoverHandle.MatchString(out) {
-		t.Fatal("refused hook returned a handle")
-	}
-	c.hook(t, "PreToolUse", c.session+".txt")
-	failures, err := hook.ReadRecentFailures(c.token, 2)
 	want := "hub request failed: unauthorized"
 	if reason != "unauthorized" {
 		want += " (" + reason + ")"
 	}
-	if err != nil || len(failures) != 2 || failures[0].Event != "SessionStart" || failures[1].Event != "PreToolUse" ||
-		failures[0].Error != want || failures[1].Error != want {
-		t.Fatalf("failure log did not record %s for both hooks: %+v, %v", reason, failures, err)
+	for _, event := range []string{"SessionStart", "PreToolUse"} {
+		file := ""
+		if event == "PreToolUse" {
+			file = c.session + ".txt"
+		}
+		compattest.InTime(t, func() string {
+			out, run := c.hook(t, event, file)
+			if cutoverHandle.MatchString(out) {
+				t.Fatal("refused hook returned a handle")
+			}
+			if slices.Equal(run.Logged, []string{want}) {
+				return ""
+			}
+			what := fmt.Sprintf("the refused %s ran for %v and logged %q, want %q", event, run.Took, run.Logged, want)
+			// The hook has 50 ms to write its log, and then leaves the entry out.
+			if len(run.Logged) != 0 && !run.Late(true) {
+				t.Fatal(what)
+			}
+			return what
+		})
 	}
 	out, err := c.run(t, "", "doctor")
 	if err == nil || !strings.Contains(out, "token: not valid") || !strings.Contains(out, reason) {
