@@ -234,7 +234,7 @@ func TestServiceSetupKeepsTheInstalledOwnerCredential(t *testing.T) {
 
 func TestServiceSetupKeepsTheLegacyDefaultOwner(t *testing.T) {
 	argv := serviceSandbox(t)
-	clientToken := filepath.Join(t.TempDir(), "client.token")
+	clientToken := sharedToken(t, filepath.Join(t.TempDir(), "client.token"))
 	cfg, err := config.Default()
 	if err != nil {
 		t.Fatal(err)

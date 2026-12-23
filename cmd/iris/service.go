@@ -272,6 +272,9 @@ type setupServicePlan struct {
 	settings  serviceSettings
 	saved     serviceSettings
 	installed bool
+	// enroll is whether setup gets this computer a token from the hub: the client has none, and the
+	// owner's is in another file.
+	enroll bool
 }
 
 // setupServiceSettings retains the saved snapshot for confirmation-time
@@ -282,16 +285,34 @@ func setupServiceSettings(listen, clientTokenFile, database string) (setupServic
 		return setupServicePlan{}, err
 	}
 	settings := saved
-	if !installed {
-		settings.TokenFile = clientTokenFile
-	}
 	settings.Listen = first(listen, saved.Listen)
 	settings.Database = first(database, saved.Database)
+	if !installed {
+		settings.TokenFile, settings.RequireHostTokens = newServiceOwner(clientTokenFile, settings.Database)
+	}
 	settings, err = effectiveServiceSettings(settings)
 	if err != nil {
 		return setupServicePlan{}, err
 	}
-	return setupServicePlan{settings: settings, saved: saved, installed: installed}, nil
+	enroll := tokenMissing(clientTokenFile) && !sameFile(settings.TokenFile, clientTokenFile)
+	return setupServicePlan{settings: settings, saved: saved, installed: installed, enroll: enroll}, nil
+}
+
+// newServiceOwner chooses the owner's token file for a service that isn't installed yet, and whether
+// its hub starts enforced (ADR 040). Only a hub that is new in every respect does, with a new
+// owner.token. If the hub has run before, the client's token can be the only one that opens its
+// database, so the service shares that file. An owner.token of an earlier service is used again.
+func newServiceOwner(clientTokenFile, database string) (string, bool) {
+	cfg, _ := config.Default() // the caller has just found service.json in the same directory
+	if filepath.Base(cfg.TokenFile) == config.OwnerTokenName {
+		return cfg.TokenFile, false
+	}
+	owner := filepath.Join(filepath.Dir(cfg.TokenFile), config.OwnerTokenName)
+	_, err := os.Lstat(first(database, cfg.Database))
+	if !errors.Is(err, os.ErrNotExist) || !tokenMissing(clientTokenFile) || sameFile(owner, clientTokenFile) {
+		return clientTokenFile, false
+	}
+	return owner, true
 }
 
 // installUserServiceSettings takes a resolved command while the caller holds

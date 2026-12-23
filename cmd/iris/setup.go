@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -174,7 +175,15 @@ func setup(args []string, env setupEnv) int {
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
-	if hostIDGiven {
+	host := *hostIDFlag
+	if !hostIDGiven {
+		// ConfigErr passed above, so host is empty only when the OS cannot name this computer.
+		host, _ = resolved.EffectiveHost(env.hostname)
+	}
+	if localService.enroll {
+		_, _ = fmt.Fprintf(env.out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
+			localService.settings.TokenFile, tokenFile, terminal(host))
+	} else if hostIDGiven {
 		// ConfigErr passed above, so the first call reports only a host_id already in client.json.
 		// The second is the ID clients use now. When the OS cannot name the host, it is empty and
 		// the plan treats the new ID as a change.
@@ -224,6 +233,14 @@ func setup(args []string, env setupEnv) int {
 			}
 		}
 	}
+	if localService.enroll {
+		if !config.ValidHostID(host) {
+			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
+			return 1
+		}
+		// The token works only for this ID, so a new name of the computer must not change the ID.
+		update.HostID = host
+	}
 	var saveErr error
 	if *yes {
 		saveErr = hubclient.UpdateConfig(configFile, update)
@@ -254,6 +271,9 @@ func setup(args []string, env setupEnv) int {
 			code = 1
 		} else {
 			printOldHub(env.out, localService.saved, localService.settings, runtime.GOOS)
+			if localService.enroll && !enrollLocalHost(env, hubURL, listen, localService.settings.TokenFile, tokenFile, host) {
+				code = 1
+			}
 		}
 	}
 	done := map[string]bool{}
@@ -302,6 +322,32 @@ func setup(args []string, env setupEnv) int {
 		_, _ = fmt.Fprintf(env.out, "Service could not start: %v\nNext step: %s\n", serviceErr, serviceCommand)
 	}
 	return code
+}
+
+// enrollLocalHost gets the hub's own computer a token bound to its host ID, as `iris token add
+// --host-id` does for any other computer, and reports whether it did. The hub enforces host tokens, so
+// without one its hooks would allow edits that nobody claims (ADR 040). Each token gets a new name: the
+// one of an earlier run may be in use under another client profile.
+func enrollLocalHost(env setupEnv, hubURL, listen, ownerFile, tokenFile, host string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if env.waitHub != nil {
+		env.waitHub(ctx, listen)
+	}
+	profile := env.config()
+	profile.FlagHubURL = hubURL // the owner's token goes to this hub, whatever IRIS_HUB_URL says
+	owner := withOwnerTokenFile(&hubclient.Client{Config: profile.Load()}, ownerFile)
+	token, err := issueHostToken(ctx, owner, "setup-"+strings.ToLower(rand.Text()[:8]), host)
+	if err == nil {
+		err = config.SaveToken(tokenFile, token)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(env.errw, "token: %v\nThis computer has no token for the hub yet. Run iris setup again.\n", err)
+		return false
+	}
+	command := shellCommand([]string{"iris", "token", "--owner-token-file", ownerFile, "list"}, env.layout.OS())
+	_, _ = fmt.Fprintf(env.out, "This computer has its own token now. Owner commands need the owner's token, for example: %s\n", command)
+	return true
 }
 
 func sameHub(a, b string) bool {
