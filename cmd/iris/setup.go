@@ -175,20 +175,17 @@ func setup(args []string, env setupEnv) int {
 	}
 	configFile := resolved.ConfigFile
 	_, _ = fmt.Fprintf(env.out, "Client configuration: %s\n", configFile)
-	host := *hostIDFlag
-	if !hostIDGiven {
-		// ConfigErr passed above, so host is empty only when the OS cannot name this computer.
-		host, _ = resolved.EffectiveHost(env.hostname)
-	}
+	// ConfigErr passed above, so the first call reports only a host_id already in client.json. The
+	// second is the ID clients use now. When the OS cannot name the host, it is empty and the plan
+	// treats the new ID as a change.
+	configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
+	current, _ := resolved.EffectiveHost(env.hostname)
+	host := first(*hostIDFlag, current)
 	if localService.enroll {
 		_, _ = fmt.Fprintf(env.out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
 			localService.settings.TokenFile, tokenFile, terminal(host))
+		printReplacedHostID(env.out, configured, host)
 	} else if hostIDGiven {
-		// ConfigErr passed above, so the first call reports only a host_id already in client.json.
-		// The second is the ID clients use now. When the OS cannot name the host, it is empty and
-		// the plan treats the new ID as a change.
-		configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
-		current, _ := resolved.EffectiveHost(env.hostname)
 		printHostIDPlan(env.out, configured, current, *hostIDFlag)
 		if local && sameFile(localService.settings.TokenFile, tokenFile) {
 			printSharedOwnerToken(env.out, tokenFile)
@@ -346,7 +343,7 @@ func enrollLocalHost(env setupEnv, hubURL, listen, ownerFile, tokenFile, host st
 		return false
 	}
 	command := shellCommand([]string{"iris", "token", "--owner-token-file", ownerFile, "list"}, env.layout.OS())
-	_, _ = fmt.Fprintf(env.out, "This computer has its own token now. Owner commands need the owner's token, for example: %s\n", command)
+	_, _ = fmt.Fprintf(env.out, "This computer has its own token now. iris token, iris admin and iris connector need the owner's, for example: %s\n", command)
 	return true
 }
 
@@ -404,12 +401,16 @@ func printHostIDPlan(out io.Writer, configured, current, proposed string) {
 	} else {
 		_, _ = fmt.Fprintf(out, "Host ID (saved as host_id):\n%s\nThe hub needs a token bound to it: iris token add --host-id ID NAME, with this ID quoted for the hub's shell.\n", proposed)
 	}
-	if configured != "" && configured != proposed {
-		_, _ = fmt.Fprintf(out, "This replaces host_id %s.\n", configured)
-	}
+	printReplacedHostID(out, configured, proposed)
 	if current != proposed {
 		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
 		_, _ = fmt.Fprintln(out, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session.")
+	}
+}
+
+func printReplacedHostID(out io.Writer, configured, proposed string) {
+	if configured != "" && configured != proposed {
+		_, _ = fmt.Fprintf(out, "This replaces host_id %s.\n", configured)
 	}
 }
 

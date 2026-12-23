@@ -56,7 +56,8 @@ There is no hot key reload.
 
 Configure the CLI for the intended hub and its protected owner-token file. Where
 the client's own token is bound to its host, leave it in place and name the owner
-file in each command below: `iris admin --owner-token-file PATH console ...`. The
+file in each command below: `iris admin --owner-token-file PATH console ...`. A new
+local hub from `iris setup` keeps it as `owner.token` in Iris's configuration directory. The
 owner can create and recover accounts while browser authentication is closed.
 Do not let saved client configuration select a different hub.
 

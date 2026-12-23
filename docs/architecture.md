@@ -1743,8 +1743,9 @@ iris setup
 
 `iris setup` detects clients and shows one screen: the hub URL, with a non-local hub entered here,
 and the exact files it will write. It asks once, then installs the user service (launchd,
-`systemd --user` or HKCU Run), integrates the clients, waits briefly for a restarted local hub to
-answer, and runs `iris doctor`. It ends with
+`systemd --user` or HKCU Run), gets this computer a token from a new local hub
+([ADR 040](adr/040-host-bound-tokens.md#local-hub-setup)), integrates the clients, waits briefly for a
+restarted local hub to answer, and runs `iris doctor`. It ends with
 the steps only a human can do, such as Codex's `/hooks` review, and reports `Iris inactive on
 <client>` for each one left undone, so that a green finish is never false. `iris integrate
 <client>` and `iris integrate --remove` do the parts separately; `iris integrate` also ends with

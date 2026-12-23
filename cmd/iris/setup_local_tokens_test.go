@@ -132,9 +132,6 @@ func TestANewLocalHubEnforcesATokenThatSetupGetsForItsComputer(t *testing.T) {
 	if secret == ownerSecret || strings.Contains(out.String(), secret) || strings.Contains(out.String(), ownerSecret) {
 		t.Fatalf("setup shared or printed a token:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "iris token --owner-token-file "+shellCommand([]string{owner}, integrate.Layout{}.OS())+" list") {
-		t.Fatalf("setup doesn't say how to act as the owner:\n%s", out.String())
-	}
 
 	profile := hubclient.EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: client}
 	register := func(profile hubclient.Config, host string) error {
@@ -155,10 +152,19 @@ func TestANewLocalHubEnforcesATokenThatSetupGetsForItsComputer(t *testing.T) {
 	if err := register(ownerTokenFileConfig{Config: profile.Load(), path: owner}, "desk"); err == nil {
 		t.Fatal("the hub accepts sessions without a token of their own")
 	}
+
+	// The owner's commands work only with the owner's file, which the output names.
 	var list bytes.Buffer
-	if err := tokenCommand(t.Context(), &hubclient.Client{Config: profile.Load()}, []string{"--owner-token-file", owner, "list"}, &list); err != nil ||
+	ask := []string{"--owner-token-file", owner, "list"}
+	if err := tokenCommand(t.Context(), &hubclient.Client{Config: profile.Load()}, ask, &list); err != nil ||
 		strings.Count(list.String(), "setup-") != 1 {
 		t.Fatalf("the owner sees %q (%v)", list.String(), err)
+	}
+	if err := tokenCommand(t.Context(), &hubclient.Client{Config: profile.Load()}, ask[2:], &list); err == nil {
+		t.Fatal("this computer's token acts as the owner's")
+	}
+	if want := shellCommand(append([]string{"iris", "token"}, ask...), integrate.Layout{}.OS()); !strings.Contains(out.String(), want) {
+		t.Fatalf("setup doesn't show %s:\n%s", want, out.String())
 	}
 
 	// Setup again: the hub, its owner file and the token stay as they are.
@@ -304,20 +310,39 @@ func TestSetupRefusesANameThatCannotBeAHostID(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// An ID that the person chooses is used instead.
-	serviceSandbox(t)
-	managedHub(t)
-	client := filepath.Join(configDir(t), "hub.token")
-	var out bytes.Buffer
-	env := localSetup(&out, client)
-	env.hostname = func() (string, error) { return "unknown", nil }
-	if code := setup([]string{"--yes", "--hub", "http://" + freeAddress(t), "--host-id", "workstation"}, env); code != 0 ||
-		!strings.Contains(out.String(), "for host ID workstation") || strings.Contains(out.String(), "iris token add") {
-		t.Fatalf("setup returned %d:\n%s", code, out.String())
-	}
-	host, err := (hubclient.EnvConfig{Getenv: env.getenv, DefaultTokenFile: client}).Load().EffectiveHost(nil)
-	if err != nil || host != "workstation" {
-		t.Fatalf("setup saved host ID %q (%v)", host, err)
+func TestSetupEnrollsThisComputerUnderItsSavedOrChosenID(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, note string
+		args             []string
+	}{
+		{name: "saved", want: "laptop"},
+		{name: "chosen", want: "workstation", note: "This replaces host_id laptop.\n", args: []string{"--host-id", "workstation"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serviceSandbox(t)
+			managedHub(t)
+			dir := configDir(t)
+			client := filepath.Join(dir, "hub.token")
+			if err := os.WriteFile(filepath.Join(dir, "client.json"), []byte(`{"host_id":"laptop"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			env := localSetup(&out, client)
+			env.hostname = func() (string, error) { return "unknown", nil }
+			code := setup(append([]string{"--yes", "--hub", "http://" + freeAddress(t)}, tc.args...), env)
+			if code != 0 || !strings.Contains(out.String(), "for host ID "+tc.want+")\n"+tc.note) ||
+				strings.Contains(out.String(), "This replaces") != (tc.note != "") {
+				t.Fatalf("setup returned %d:\n%s", code, out.String())
+			}
+			if strings.Contains(out.String(), "iris token add") {
+				t.Fatalf("setup asks for a token that it has:\n%s", out.String())
+			}
+			host, err := (hubclient.EnvConfig{Getenv: env.getenv, DefaultTokenFile: client}).Load().EffectiveHost(nil)
+			if err != nil || host != tc.want {
+				t.Fatalf("setup saved host ID %q (%v)", host, err)
+			}
+		})
 	}
 }
