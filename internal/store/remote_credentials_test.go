@@ -51,17 +51,31 @@ func TestIncomingRemoteCredentialsAreDiscarded(t *testing.T) {
 	}))
 }
 
-// storedRemote is a client's remote, the form of it that an older hub stored in the checkout's
-// alias, and what a clean remote leaves of both.
-type storedRemote struct{ raw, field, clean string }
+// storedRemote is a client's remote, what an older hub made of it, and what startup leaves of that.
+type storedRemote struct {
+	raw         string
+	field, name string // in the checkout's alias, and as the name of the repository
+	clean, left string // the remote and the name after startup
+}
 
 func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
 	for name, old := range map[string]storedRemote{
-		"userinfo":                       {oldPrivateRemote, "literal:" + oldPrivateRemote, cleanPrivateRemote},
-		"command":                        {"ext::sshpass -p fake-pass ssh forge", "literal:ext::sshpass -p fake-pass ssh forge", ""},
-		"helper name with an underscore": {"my_helper::" + oldPrivateRemote, "literal:my_helper::" + oldPrivateRemote, ""},
-		"helper name as a host":          {"my.helper::" + oldPrivateRemote, "remote:my.helper/:" + oldPrivateRemote, ""},
-		"quoted with a comment":          {`"` + oldPrivateRemote + `" # note`, `literal:"` + oldPrivateRemote + `" # note`, ""},
+		"userinfo": {oldPrivateRemote,
+			"literal:" + oldPrivateRemote, fakeRemoteAuth + "@forge",
+			cleanPrivateRemote, "forge"},
+		// This name has no @, so nothing shows that it holds a secret. It stays (docs/deploy.md).
+		"command": {"ext::sshpass -p fake-pass ssh forge",
+			"literal:ext::sshpass -p fake-pass ssh forge", ":sshpass -p fake-pass ssh forge",
+			"", ":sshpass -p fake-pass ssh forge"},
+		"helper name with an underscore": {"my_helper::" + oldPrivateRemote,
+			"literal:my_helper::" + oldPrivateRemote, fakeRemoteAuth + "@forge",
+			"", "forge"},
+		"helper name as a host": {"my.helper::" + oldPrivateRemote,
+			"remote:my.helper/:" + oldPrivateRemote, fakeRemoteAuth + "@forge",
+			"", "forge"},
+		"quoted with a comment": {`"` + oldPrivateRemote + `" # note`,
+			`literal:"` + oldPrivateRemote + `" # note`, fakeRemoteAuth + `@forge" # note`,
+			"", `forge" # note`},
 	} {
 		t.Run(name, func(t *testing.T) { cleansStoredRemote(t, old) })
 	}
@@ -77,7 +91,7 @@ func cleansStoredRemote(t *testing.T, old storedRemote) {
 	repo := first["repository_id"].(string)
 	holder := Request{ExecutionID: first["execution_id"].(string), Generation: r.Generation}
 	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
-	// Reproduce what the old hub stored, including the name for a URL with no path.
+	// Reproduce what the old hub stored.
 	clean := oldCheckoutAlias(r, old.clean)
 	dirty := strings.TrimSuffix(clean, strconv.Quote("literal:"+old.clean)) + strconv.Quote(old.field)
 	for _, q := range []struct {
@@ -87,7 +101,7 @@ func cleansStoredRemote(t *testing.T, old storedRemote) {
 		{"UPDATE RepositoryAlias SET alias=? WHERE alias=? AND repository_id=?", []any{dirty, clean, repo}},
 		{"INSERT INTO RepositoryAlias SELECT ?1,?2 WHERE ?1 GLOB 'remote:*'", []any{old.field, repo}},
 		{"UPDATE WorktreeAlias SET remote_url=? WHERE host_id=? AND worktree_id=?", []any{old.raw, r.Host, r.WorktreeID}},
-		{"UPDATE Repository SET name=? WHERE id=?", []any{fakeRemoteAuth + "@forge", repo}},
+		{"UPDATE Repository SET name=? WHERE id=?", []any{old.name, repo}},
 	} {
 		if _, err := s.db.Exec(q.sql, q.args...); err != nil {
 			t.Fatal("could not seed legacy checkout metadata")
@@ -122,10 +136,15 @@ func cleansStoredRemote(t *testing.T, old storedRemote) {
 			+(SELECT COUNT(*) FROM WorktreeAlias WHERE instr(remote_url,'fake-')>0)`) != 0 {
 			t.Fatal("startup left a credential in a stored remote")
 		}
-		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name='forge'", repo) != 1 {
-			t.Fatal("startup did not clean the stored repository name")
+		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name=?", repo, old.left) != 1 {
+			t.Fatal("startup did not leave the expected repository name")
 		}
-		assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
+		overview, err := json.Marshal(call(t, s, "ui_overview", Request{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the name itself may still hold what startup can't recognise.
+		assertCredentialFree(t, strings.ReplaceAll(string(overview), old.left, ""))
 		for client, remote := range []string{old.raw, old.clean} {
 			resume := r
 			resume.RemoteURL = remote
