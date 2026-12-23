@@ -2328,10 +2328,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 />
               </form>
             </section> : null}
-            {activeView === "account" ? <Account session={session} onSession={onSession} onSignedOut={onSignedOut} /> : null}
             {session.account.role === "operator" && activeView === "access" ? <AccessPanel session={session} repositories={overview.repositories} onSignedOut={onSignedOut} /> : null}
           </>
         ) : null}
+        {/* This page needs nothing from the overview, so it stays when a refresh fails. A secret that the hub shows only once would be lost with it. */}
+        {overview !== null && activeView === "account" ? <Account session={session} onSession={onSession} onSignedOut={onSignedOut} /> : null}
       </main>
       </div>
     </div>

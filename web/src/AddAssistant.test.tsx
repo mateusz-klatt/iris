@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as accountApi from "./accountApi";
 import { getSession, type AccountSession, type OwnAssistant } from "./accountApi";
-import { ApiError } from "./api";
+import { App } from "./App";
+import { ApiError, type WatchFrame, type WatchOptions, type WatchStatus } from "./api";
 import Assistants from "./Assistants";
 import { loadLocale } from "./i18n";
-import { operatorSession, server } from "./test/server";
+import { operatorSession, server, sessionOverview } from "./test/server";
 
 const serverURL = "https://iris.example.test/mcp";
 const callback = "https://chatgpt.com/connector/oauth/a1";
@@ -225,6 +226,56 @@ it("keeps the secret out of the browser's storage, and forgets it when the perso
   setup();
   expect(await screen.findByRole("form", { name: "Add an assistant" })).toBeVisible();
   expect(leftBehind()).not.toContain(secret);
+});
+
+/** Adds an assistant on the Account page of the whole console, whose next refresh then fails. */
+async function addThenFailToRefresh() {
+  hub();
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json(session)));
+  let watch: { frame: (frame: WatchFrame) => void; status: (status: WatchStatus) => void; check: () => Promise<unknown> } | undefined;
+  render(<App refreshGap={0} connect={(frame, status, options?: WatchOptions) => { watch = { frame, status: status!, check: options!.check! }; return () => undefined; }} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Account" }));
+  await send(user);
+  const group = await panel("ChatGPT");
+  expect(group).toHaveTextContent(secret);
+  const refuseRefresh = (status: number) => {
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({}, { status })));
+    act(() => watch!.frame({ cursor: 2, kind: "changed" }));
+  };
+  refuseRefresh(503);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+  return { user, group, refuseRefresh, watch: watch! };
+}
+
+it("keeps the credentials when the console cannot refresh, and when it can again", async () => {
+  const { user, group } = await addThenFailToRefresh();
+  expect(group).toBeVisible();
+  expect(group).toHaveTextContent(secret);
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json(sessionOverview)));
+  await user.click(within(screen.getByRole("alert")).getByRole("button"));
+  expect(await screen.findByRole("navigation")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(group).toBeVisible();
+  expect(group).toHaveTextContent(secret);
+});
+
+it.each<[string, (console: Awaited<ReturnType<typeof addThenFailToRefresh>>) => Promise<void> | void]>([
+  ["the person signs out", ({ user }) => {
+    server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));
+    return user.click(screen.getByRole("button", { name: "Sign out" }));
+  }],
+  ["the session has ended", ({ refuseRefresh }) => refuseRefresh(401)],
+  ["someone else has signed in with this browser", async ({ watch }) => {
+    server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...session, account: { ...session.account, id: "ca_other" }, csrf: "synthetic-other-csrf" })));
+    await expect(watch.check()).rejects.toMatchObject({ status: 401 });
+    act(() => watch.status("unauthorized"));
+  }],
+])("takes the credentials away at once when %s, also while the console cannot refresh", async (_, end) => {
+  await end(await addThenFailToRefresh());
+  expect(await screen.findByLabelText("Username")).toBeVisible();
+  expect(leftBehind()).not.toContain(secret);
+  expect(leftBehind()).not.toContain(password);
 });
 
 it("isolates the name that the person chose", async () => {
