@@ -287,8 +287,9 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 // Undelivered mail flags a non-human recipient with no active Execution, as in delivery problems.
 // A copy that a handover settled has the state and the flag of the copy that stays, and names that
 // one's recipient, so the sender doesn't count one reader twice.
-// Any Execution of the sending agent may ask; to anyone else the message does not exist. It lies in
-// that agent's own repository, so a member's token needs no further check (ADR 051).
+// Any Execution of the sending agent may ask; to anyone else the message does not exist. The message
+// lies in that agent's own repository, but a handover can take it to a mailbox in another one, which
+// a member's token may not see. That recipient is left out, and so is a copy with its state (ADR 051).
 func (t *transaction) receipts(r Request, message string) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
@@ -301,9 +302,13 @@ func (t *transaction) receipts(r Request, message string) (map[string]any, error
 	if sender != e.AgentID {
 		return nil, fail("not_found", "unknown message")
 	}
+	recipientScope, args := t.scope.sql("a.repository_id", false)
+	readerScope, readerArgs := t.scope.sql("r.repository_id", false)
+	args = append(append([]any{message}, args...), readerArgs...)
 	rows, err := t.rows(`SELECT `+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),
  r.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=r.id AND x.state='active'),`+duplicateOfLabel+`
- FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
+ FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id
+ WHERE d.message_id=? AND `+recipientScope+` AND `+readerScope+` ORDER BY a.name`, args...)
 	if err != nil {
 		return nil, err
 	}

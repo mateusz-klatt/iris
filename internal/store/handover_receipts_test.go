@@ -412,3 +412,55 @@ func TestAnAccountSeesASettledCopyOnlyWithTheOneThatStays(t *testing.T) {
 		}
 	}
 }
+
+// A member's agent may ask what became of its own mail. The answer names no mailbox in a repository
+// that the member can't read, as in the console: neither one that a handover brought the mail to, nor
+// one that the member could write to when the mail was sent.
+func TestAMembersReceiptsLeaveOutAHiddenMailbox(t *testing.T) {
+	h := newMemberHub(t)
+	own := h.open(t, "alpha")
+	// One client process has its MCP server's mailbox in alpha and its session's in gamma.
+	mailbox := func(project, session, source string) (Request, string) {
+		t.Helper()
+		r := projectCheckout("office", project)
+		r.Cwd, r.Worktree, r.WorktreeID = r.Cwd+"-two", r.Worktree+"-two", r.WorktreeID+"-two"
+		r.SessionID, r.Source, r.ClientPID, r.ClientPIDStartMS = session, source, 4242, 77
+		r.SingleSession, r.SuccessionProof = source == "mcp", source == "mcp"
+		out := call(t, h.s, "sessions", r)
+		return sessionIn(out), agentName(out)
+	}
+	server, stray := mailbox("alpha", "mcp-4242-77", "mcp")
+	hook, elsewhere := mailbox("gamma", "session-4242", "hook")
+	write := func(key string, to ...string) string {
+		t.Helper()
+		return machineTestCall(t, h.s, h.home, "messages", sendTo(own, key, "text", to...))["message_id"].(string)
+	}
+	moved := write("moved", stray)
+	h.access(t, "member", false, map[string]string{"alpha": "rw", "gamma": "rw"})
+	both := write("both", stray, elsewhere, "claude-office-alpha")
+	h.access(t, "member", false, map[string]string{"alpha": "rw"})
+	handOverTo(t, h.s, server, hook)
+
+	expect := func(message string, want ...string) {
+		t.Helper()
+		ask := own
+		ask.Key = message
+		for reader, out := range map[string]map[string]any{
+			"the agent":  machineTestCall(t, h.s, h.home, "receipts", ask),
+			"the person": accountRead(t, h.s, readConsolePrincipal(t, h.s, h.member), "ui_receipts", Request{Key: message}),
+		} {
+			var got []string
+			for _, r := range out["recipients"].([]map[string]any) {
+				got = append(got, fmt.Sprintf("%v: %v, duplicate of %v", r["recipient"], r["state"], r["duplicate_of"]))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s reads %q, want %q", reader, got, want)
+			}
+		}
+	}
+	expect(moved)
+	expect(both, "claude-office-alpha: pending, duplicate of <nil>")
+	h.access(t, "member", false, map[string]string{"alpha": "rw", "gamma": "ro"})
+	expect(moved, "claude-office-gamma-two: pending, duplicate of <nil>")
+	expect(both, "claude-office-alpha: pending, duplicate of <nil>", "claude-office-alpha-two: pending, duplicate of claude-office-gamma-two", "claude-office-gamma-two: pending, duplicate of <nil>")
+}

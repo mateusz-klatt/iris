@@ -655,6 +655,10 @@ Execution of the sending agent may ask; for anyone else the message does not exi
 is `not_found`. During a hub restart a recovering recipient's mail stays `inflight` for up to 120
 seconds, then turns `pending` if that session is lost.
 
+With a member's host token, `recipients` leaves out one in a repository that the member can't read,
+as the console does. The member can have lost that access, or a mailbox handover has taken the
+message there. So the list can be empty, and nothing in the answer says that somebody is missing.
+
 An undelivered (`pending` or `inflight`) non-human recipient carries `"unreachable":true` when it
 has no active Execution: its Executions are lost, ended, or absent, using the same definition as
 the delivery-problems query. The field is omitted for reachable recipients and for all `acked` or
