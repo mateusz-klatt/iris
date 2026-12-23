@@ -15,33 +15,32 @@ import (
 const (
 	connectorSendLimit      = 10 // new messages a minute
 	connectorSendRecipients = 10
-	// connectorSendWindow is how long the same call from the same grant counts as a retry.
+	// connectorSendWindow is how long the same call from the same grant counts as a retry, on the
+	// retry clock (ADR 047).
 	connectorSendWindow = 10 * time.Minute
 )
 
 // A connector's retry key is connectorKeyPrefix, connectorRequestDigest of grant and request, a colon
 // and the connector clock in milliseconds as 20 digits. Hubs since ADR 045 slice 4 use this layout,
-// so an older and a newer hub each find the other's records, after an upgrade or a rollback. Only
-// the store makes keys in this namespace: consoleSend refuses one from the console.
+// so an older and a newer hub each find the other's records, after an upgrade or a rollback. The time
+// in a key only keeps keys apart here: a record's retry_ms says how old it is. An older hub goes by
+// the key. Only the store makes keys in this namespace: consoleSend refuses one from the console.
 const (
 	connectorKeyPrefix = "connector:"
-	// connectorKeyAt is the time in a key, and connectorKeyIn keeps to the namespace. Both are
-	// spelled as in the indexes of migration 043, which serve no other spelling.
-	connectorKeyAt = `CAST(substr(key,44,20) AS INTEGER)`
-	connectorKeyIn = `key>='connector:' AND key<'connector;'`
-	// connectorRetrySQL finds the latest first call of one request in the primary key.
-	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? ORDER BY key DESC LIMIT 1`
-	// connectorRecentSQL reads an account's records from after a time, with no upper bound: after
-	// an upgrade, sends that an older hub stored can be ahead of the resumed clock and must count.
-	// Keys far ahead can only be the account's own console keys from an older hub, which the sweep
-	// drops after a day of wall time.
-	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_account
- WHERE ` + connectorKeyIn + ` AND account_id=? AND ` + connectorKeyAt + `>? AND key GLOB ?`
+	// connectorRetrySQL finds the newest first call of one request, among those recent enough to be
+	// retried. Records dated at the same start have the same age, and the greatest key decides. The
+	// age comes first because a hub before v0.15.0 could store a key ahead of the clock that it
+	// later resumed from: as the greatest key, it would hide the records stored after it.
+	connectorRetrySQL = `SELECT key FROM ConsoleOperation WHERE account_id=? AND key>? AND key<? AND key GLOB ? AND retry_ms>=?
+ ORDER BY retry_ms DESC,key DESC LIMIT 1`
+	// connectorRecentSQL reads an account's connector records from after a time. It names the
+	// namespace as the index of migration 044 does, which serves no other spelling.
+	connectorRecentSQL = `SELECT key,request_hash FROM ConsoleOperation INDEXED BY console_operation_connector_retry
+ WHERE key>='connector:' AND key<'connector;' AND account_id=? AND retry_ms>? AND key GLOB ?`
 )
 
 // connectorKeyGlob matches a key in the layout with a valid time. A key in the namespace that a
-// console stored before it was reserved, without one, is never read as a connector's and ages by
-// the wall clock.
+// console stored before it was reserved, without one, is never read as a connector's.
 var connectorKeyGlob = connectorKeyPrefix + strings.Repeat("[0-9a-f]", 32) + ":" + strings.Repeat("[0-9]", 20)
 
 // connectorRequestDigest binds a request to the grant that sent it. A stored record carries the
@@ -52,25 +51,23 @@ func connectorRequestDigest(grant string, request []byte) string {
 }
 
 // connectorSendKey is the retry key of a connector's send: the one a first call within
-// connectorSendWindow was stored under, or else a new one at now, the connector clock. A step
-// back of the wall clock does not move that clock. A key from after now counts too, as one from a
-// hub that ran ahead would.
+// connectorSendWindow was stored under, or else a new one at now, the connector clock.
 func (t *transaction) connectorSendKey(request [32]byte, now int64) (string, error) {
 	mine := connectorKeyPrefix + connectorRequestDigest(t.connector.grant, request[:]) + ":"
 	var key string
-	err := t.row(connectorRetrySQL, t.console.ID, fmt.Sprintf("%s%020d", mine, now-connectorSendWindow.Milliseconds()), mine+";", connectorKeyGlob).Scan(&key)
+	err := t.row(connectorRetrySQL, t.console.ID, mine, mine+";", connectorKeyGlob, t.retryNow()-connectorSendWindow.Milliseconds()).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Sprintf("%s%020d", mine, now), nil
 	}
 	return key, err
 }
 
-// connectorSent is how many messages the grant sent since a minute before now, the connector
-// clock. It counts the account's retry records whose key is this grant's digest of their own
-// request, so a restart does not reset it and what an older hub stored counts. A refused send
-// stores no record and adds nothing.
-func (t *transaction) connectorSent(now int64) (int, error) {
-	rows, err := t.rows(connectorRecentSQL, t.console.ID, now-time.Minute.Milliseconds(), connectorKeyGlob)
+// connectorSent is how many messages the grant sent in the last minute of the retry clock. It
+// counts the account's retry records whose key is this grant's digest of their own request, so a
+// restart does not reset it and what an older hub stored counts. A refused send stores no record
+// and adds nothing.
+func (t *transaction) connectorSent() (int, error) {
+	rows, err := t.rows(connectorRecentSQL, t.console.ID, t.retryNow()-time.Minute.Milliseconds(), connectorKeyGlob)
 	if err != nil {
 		return 0, err
 	}
@@ -130,13 +127,12 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 	if r.ReplyTo != "" {
 		operation = "reply"
 	}
-	var connectorNow int64
 	if t.connector != nil {
 		// An assistant brings no retry key it could be trusted to keep, so the store derives one.
-		// The send records the connector clock it ran at, so a restart resumes from there and
-		// keeps its key inside the retry window and the limit's minute.
-		var err error
-		if connectorNow, err = t.persistConnectorClock(); err != nil {
+		// The send saves the connector clock it ran at, so a restart resumes from there and the
+		// key of a later message is always greater: the lookup and an older hub rely on that.
+		connectorNow, err := t.persistConnectorClock()
+		if err != nil {
 			return nil, err
 		}
 		if r.Key, err = t.connectorSendKey(consoleFingerprint(operation, request), connectorNow); err != nil {
@@ -243,7 +239,7 @@ func (t *transaction) consoleSend(r Request) (map[string]any, error) {
 		return nil, crossRefused()
 	}
 	if t.connector != nil {
-		sent, err := t.connectorSent(connectorNow)
+		sent, err := t.connectorSent()
 		if err != nil {
 			return nil, err
 		}

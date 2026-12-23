@@ -6,6 +6,7 @@ package compattest
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -74,6 +75,50 @@ func HistoricalWorktree(t *testing.T, root string, ref Ref) (string, func()) {
 func BuildCurrent(t *testing.T) string {
 	t.Helper()
 	return buildIris(t, RepoRoot(t), "current")
+}
+
+// BuildPackageDriver builds the tests of a package at ref with one file from this tree added, so
+// that a test driver here runs against the package's code from then. A Ref without a commit builds
+// this tree.
+func BuildPackageDriver(t *testing.T, root string, ref Ref, pkg, driver string) string {
+	t.Helper()
+	source := filepath.Join(pkg, driver)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, filepath.Base(pkg)+".test")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	args := []string{"test", "-c", "-tags", "compat", "-modcacherw", "-buildvcs=false", "-o", bin}
+	buildDir := root
+	if ref.Commit != "" {
+		wt, remove := HistoricalWorktree(t, root, ref)
+		defer remove()
+		// Go discovers the package under the physical working directory.
+		// Match that path even when TMPDIR uses an alias such as macOS /var.
+		var err error
+		buildDir, err = filepath.EvalSymlinks(wt)
+		if err != nil {
+			t.Fatalf("resolve historical worktree: %v", err)
+		}
+		overlay, err := json.Marshal(map[string]map[string]string{
+			"Replace": {filepath.Join(buildDir, source): filepath.Join(root, source)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "overlay.json")
+		if err := os.WriteFile(file, overlay, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "-overlay", file)
+	}
+	cmd := exec.Command("go", append(args, "./"+pkg)...)
+	cmd.Dir = buildDir
+	cmd.Env = GoEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s driver %s: %v\n%s", pkg, ref.Name, err, out)
+	}
+	return bin
 }
 
 func buildIris(t *testing.T, dir, name string) string {

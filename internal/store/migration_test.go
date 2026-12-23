@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -50,6 +51,36 @@ func TestUpgradeBackfillsNamesAndPreservesTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A hub runs only the migrations above its database's version. If 045 came out before 044, no hub
+// that has run 045 would ever run 044. So the numbers have no gap, and each file sets its own.
+func TestMigrationNumbersHaveNoGap(t *testing.T) {
+	files, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, file := range files {
+		number := i + 1
+		if want := fmt.Sprintf("%03d.sql", number); file.Name() != want {
+			t.Fatalf("%s is in the place of %s", file.Name(), want)
+		}
+		if number == 1 {
+			continue // It runs at every start, so it must not set the version back.
+		}
+		text, err := os.ReadFile(filepath.Join("migrations", file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := strings.ReplaceAll(strings.TrimSpace(string(text)), " = ", "=")
+		if want := fmt.Sprintf("PRAGMA user_version=%d;", number); !strings.HasSuffix(last, want) {
+			t.Fatalf("%s does not end with %q", file.Name(), want)
+		}
+	}
+	if len(files) != latestVersion {
+		t.Fatalf("%d migrations, but a store reaches version %d", len(files), latestVersion)
+	}
+}
+
 func schemaThrough32(t *testing.T, db *sql.DB) {
 	t.Helper()
 	migrations := []string{
@@ -77,7 +108,10 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + "COMMIT;"); err != nil {
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + "COMMIT;"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {
 		t.Fatal(err)
 	}
 	var version int

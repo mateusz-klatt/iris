@@ -153,6 +153,9 @@ var personDeliverySchema string
 //go:embed migrations/043.sql
 var connectorRetryTimeSchema string
 
+//go:embed migrations/044.sql
+var retryClockSchema string
+
 // Clock separates lease ticks from persisted wall-clock expiries. Tick must be monotonic
 // within a Store's lifetime; client timestamps never participate in lease decisions.
 type Clock interface {
@@ -209,6 +212,10 @@ type Store struct {
 	connectorClockMu   sync.Mutex
 	connectorClockMS   int64
 	connectorClockTick int64
+	// The retry clock (retryNow) is the value that this start resumed from and the monotonic tick
+	// at that moment. Only the startup transaction sets them.
+	retryClockMS   int64
+	retryClockTick int64
 	// connectorGrantCursor is where grant cleanup resumes its scan: the expiry and rowid of
 	// the last grant it examined. The zero cursor starts from the beginning.
 	connectorGrantCursor connectorGrantCursor
@@ -505,6 +512,9 @@ func openDatabaseWithHostTokens(filename string, clock Clock, driverName, marker
 			return err
 		}
 		s.connectorClockTick = clock.Tick()
+		if err := t.startRetryClock(); err != nil {
+			return err
+		}
 		if err := t.loadConnectorAccess(); err != nil {
 			return err
 		}
@@ -1143,7 +1153,8 @@ func (t *transaction) remember(e execution, key, route string, request Request, 
 	if err != nil {
 		return err
 	}
-	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms) VALUES(?,?,?,?,?)", e.AgentID, key, hash, string(body), t.s.clock.Now().UnixMilli())
+	// Only an older hub still ages the record by created_ms.
+	_, err = t.exec("INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms,retry_ms) VALUES(?,?,?,?,?,?)", e.AgentID, key, hash, string(body), t.s.clock.Now().UnixMilli(), t.retryNow())
 	return err
 }
 

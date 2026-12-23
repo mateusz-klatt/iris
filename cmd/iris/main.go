@@ -256,10 +256,22 @@ func run(args []string) error {
 	}
 	stopSweeps()
 	<-sweepsDone
+	saveClocks(s, os.Stderr)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+// saveClocks keeps the running time counted since the last sweep (ADR 047). The hub's context has
+// ended by now, so the save gets a short deadline of its own. A failure does not keep the hub from
+// stopping: the next start then resumes the clocks as after a crash.
+func saveClocks(s *store.Store, stderr io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.SaveClocks(ctx); err != nil {
+		_, _ = fmt.Fprintf(stderr, "iris: the hub's clocks were not saved, so the next start resumes them as after a crash: %v\n", err)
+	}
 }
 
 // privateMarkerDirectory makes sure the host-token enforcement marker's directory exists before

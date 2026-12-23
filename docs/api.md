@@ -945,7 +945,8 @@ a reply parent visible in that origin. The batch commits atomically. Both
 operators and members use `(account ID, retry key)` across sessions/restarts;
 changed requests return `key_reused`. Exact retries reauthorize the moved message
 and saved current recipients, without resolving addresses again. Deleted results
-retain tombstones for 24 hours, and retired repository IDs cannot start sends.
+retain tombstones for 24 hours of the hub's running time
+([ADR 047](adr/047-retry-clock.md)), and retired repository IDs cannot start sends.
 New sends are limited to 120 a minute per account, with a separate limit of 120
 cross-repository recipients a minute per account. These in-memory quotas reset
 on restart; exact retries do not consume either quota, and a send that one of these
@@ -2093,15 +2094,23 @@ account IDs and `me`, the approving person, as well. `body` is at most 16 KiB an
 account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
 sends, so a restart does not reset the count. A send that this limit or one of the account's
 refuses counts toward none of them. The same call from the same grant within ten minutes returns
-the first result, subject to the account's current rights. Both periods are measured on the
-connector clock. There is no key argument.
+the first result, subject to the account's current rights. There is no key argument.
 
-Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
-reads those that survive, for requests its version supports and under the same check of current
-rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
-one early, and a retry then sends again. A record that one of them stored around a clock correction
-can likewise be deleted by age at the upgrade, so a retry may send again. They also count a grant's sends in memory only, so on those
-versions a restart resets the count.
+Both periods, and the 24 hours that a retry record lives, count only the time that the hub has been
+running ([ADR 047](adr/047-retry-clock.md)). A jump of the wall clock changes none of them. Time
+that the hub does not count makes them longer: while it is stopped, and after a crash also the time
+since its last sweep or record, about an hour at most. So the same words can be held back for longer than ten
+minutes after a restart, and the answer then names the first message. Different words always send
+a new one.
+
+Hubs from v0.12.0 on read each other's retry records, after an upgrade and after a rollback, for
+requests that their version supports and under the same check of current rights. A hub from before
+the retry clock leaves no time on its records. The next start of a newer hub counts them as new:
+within the next ten minutes the same words are a retry, and each such send uses one of the grant's
+ten in the first minute. After a rollback, the older hub ages all records by the wall clock and the
+connector clock again, so a clock that jumps can remove one early, and a retry then sends again.
+v0.12.0 and v0.13.0 also count a grant's sends in memory only, so on those versions a restart resets
+the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make

@@ -283,6 +283,11 @@ func TestV0115BindingResolverInertAgainstStage1bHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removeRetryClock, err := os.ReadFile("../store/testdata/remove-retry-clock.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		removeConnectorSender, err := os.ReadFile("../store/testdata/remove-connector-sender.sql")
 		if err != nil {
 			_ = raw.Close()
@@ -315,7 +320,8 @@ func TestV0115BindingResolverInertAgainstStage1bHub(t *testing.T) {
 		}
 		for _, stmt := range []string{
 			// Remove newer schema before exercising the migration from 28.
-			// 041 is the newest, so it goes before 037, 036 and 035.
+			// 044 and 041 are the newest, so they go before 037, 036 and 035.
+			string(removeRetryClock),
 			string(removeConnectorSender),
 			string(removeVisible),
 			string(removePresence),

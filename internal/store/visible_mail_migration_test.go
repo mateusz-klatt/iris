@@ -7,8 +7,13 @@ import (
 // removeVisibleMailSchema undoes migration 037. A fixture that rewinds below
 // that version must drop the arrival triggers and the counter before reopening,
 // because the upgrade adds them again. A fixture that never applied 037 must
-// not run this. Migration 041 is newer, so it is undone first.
-var removeVisibleMailSchema = removeConnectorSenderSchema + removeVisibleMailOnly
+// not run this. Migrations 044 and 041 are newer, so they are undone first.
+var removeVisibleMailSchema = removeRetryClockSchema + removeConnectorSenderSchema + removeVisibleMailOnly
+
+// removeRetryClockSchema undoes migration 044. It has to: SQLite cannot add a column again.
+//
+//go:embed testdata/remove-retry-clock.sql
+var removeRetryClockSchema string
 
 // The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The
 // historical-driver tests of other packages read it, and need that too.
@@ -21,5 +26,5 @@ var removeVisibleMailOnly string
 //go:embed testdata/remove-connector-sender.sql
 var removeConnectorSenderSchema string
 
-// removePersonDeliverySchema undoes only the mail-to-a-person migration (ADR 046).
-const removePersonDeliverySchema = "DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"
+// removePersonDeliverySchema undoes the mail-to-a-person migration (ADR 046) and, before it, 044.
+var removePersonDeliverySchema = removeRetryClockSchema + "DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"

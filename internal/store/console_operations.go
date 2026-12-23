@@ -101,10 +101,11 @@ func (t *transaction) rememberConsoleOperation(account, key, operation string, r
 	}
 	hash := consoleFingerprint(operation, request)
 	raw, _ := json.Marshal(result) // hub-owned strings, booleans and slices
-	res, err := t.exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,message_id,result_json,recipient_ids_json,created_ms)
+	// As in Operation, only an older hub still ages the record by created_ms.
+	res, err := t.exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,message_id,result_json,recipient_ids_json,created_ms,retry_ms)
  SELECT ?,?,?,m.repository_id,m.id,?,
- (SELECT json_group_array(recipient_agent_id) FROM (SELECT recipient_agent_id FROM Delivery WHERE message_id=m.id ORDER BY recipient_agent_id)),?
- FROM Message m WHERE m.id=? AND m.sender_account_id=? AND (EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=m.id))`, account, key, hash[:], string(raw), t.s.clock.Now().UnixMilli(), result.MessageID, account)
+ (SELECT json_group_array(recipient_agent_id) FROM (SELECT recipient_agent_id FROM Delivery WHERE message_id=m.id ORDER BY recipient_agent_id)),?,?
+ FROM Message m WHERE m.id=? AND m.sender_account_id=? AND (EXISTS(SELECT 1 FROM Delivery WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM PersonDelivery WHERE message_id=m.id))`, account, key, hash[:], string(raw), t.s.clock.Now().UnixMilli(), t.retryNow(), result.MessageID, account)
 	if err != nil {
 		return err
 	}

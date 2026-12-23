@@ -27,6 +27,8 @@ connection, so pruning loses no wake. The console's watch keeps no cursor and re
 existing rows. The sweep deletes records older than 24 hours. A client derives or keeps a retry
 key for at most ten minutes, so a retry inside its window always finds its record, and one after
 24 hours is a new operation, as it would be anyway.
+[ADR 047](047-retry-clock.md) amends this: the 24 hours count only the time that the hub has been
+running, because a wall clock that jumped could end them early.
 
 **3. Claims.** A released or expired claim is deleted once it has been over for 30 days. A live
 claim is never touched.

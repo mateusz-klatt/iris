@@ -471,7 +471,8 @@ Setup cannot fetch or provision this credential. Back up the database with
 ### Retention and restore (ADR 006)
 
 The hub sweeps at start and then hourly. It drops events after 7 days, idempotency records after a
-day, claims finished 30 days ago, and terminal Executions last seen more than 30 days ago when no
+day of its own running time ([ADR 047](adr/047-retry-clock.md)), claims finished 30 days ago, and
+terminal Executions last seen more than 30 days ago when no
 retained record needs them. It retires a client Agent at least 30 days after its newest Execution
 entered `ended`, once it has no active or recovering Execution, no unacknowledged incoming delivery,
 and no live claim. Lost and offline Agents start no clock. A retired mailbox stops accepting new
