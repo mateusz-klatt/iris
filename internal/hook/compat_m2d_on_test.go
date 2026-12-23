@@ -4,6 +4,7 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/binding"
+	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/proc"
 	"github.com/mateusz-klatt/iris/internal/sessionproof"
@@ -181,92 +183,116 @@ func TestCompatM2dONWakeRestartBeforeHeartbeat(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				hubDir := t.TempDir()
-				h := startLiveCompatHubAt(t, hubBin, hubDir)
-				releaseBind := make(chan struct{})
-				release := sync.OnceFunc(func() { close(releaseBind) })
-				trace := newCompatTraceWithBindGate(t, h, releaseBind)
-				defer release()
-				wakeDir := compatWakeConfig(t, h, trace.url, true)
-				host, err := os.Hostname()
-				if err != nil {
-					t.Fatal(err)
-				}
-				self, ok := proc.Lookup(os.Getpid())
-				if !ok || self.StartMS <= 0 {
-					t.Fatal("could not identify the wake workers' fixture process")
-				}
-				req := hubclient.SessionRequest{Client: client, Host: host, SessionID: "125bdacd-42d0-4c18-98aa-1babbf706a1a",
-					Source: "hook", CWD: t.TempDir(), ClientPID: self.PID, ClientPIDStartMS: self.StartMS, SingleSession: true}
-				reg := compatSeedProcessSession(t, h, req, filepath.Join(wakeDir, "hub.token"))
-				driver := compatStartWakeDriver(t, wakeBin, wakeDir, req.CWD, client, req.SessionID)
-				initial := trace.wait(t, func(got []compatExchange) bool { return len(got) > 0 })
-				if len(initial) != 1 || initial[0].method != http.MethodPost || initial[0].uri != "/v1/bind" || initial[0].status != http.StatusOK {
-					t.Fatalf("wake's initial lookup = %+v", initial)
-				}
-				if changed {
-					compatChangeProcessTuple(t, h, req, reg)
-				}
-				// The old hub has served the initial lookup. Keep that reply in flight
-				// until the new process owns the same database and the row is recovering.
-				h.stop()
-				h = startLiveCompatHubAt(t, hubBin, hubDir)
-				trace.useHub(t, h)
-				release()
-
-				kimiLost := client == "kimi" && changed
-				var attentionProbe compatExchange
-				if client == "antigravity" && !changed {
-					// Once reattached, the independent attention worker may confirm hook_seen.
-					body, err := json.Marshal(map[string]string{"client": client, "execution": reg.ExecutionID, "host": host})
-					if err != nil {
-						t.Fatal(err)
-					}
-					attentionProbe = compatExchange{http.MethodPost, "/v1/bind", string(body), http.StatusOK}
-				}
-				renewal := func(got []compatExchange) []compatExchange { return compatSessionRequests(got, attentionProbe) }
-				count := 3
-				trace.wait(t, func(got []compatExchange) bool { return len(renewal(got)) >= 3 })
-				if kimiLost {
-					if out := driver.wait(t); !strings.Contains(out, "compat Kimi wake outcome 14\n") {
-						t.Fatalf("Kimi wake did not report Lost: %s", out)
-					}
-				} else {
-					count++
-					trace.wait(t, func(got []compatExchange) bool { return len(renewal(got)) >= 4 })
-					driver.stop(t)
-				}
-
-				exchanges := trace.snapshot()
-				assertCompatNoSucceed(t, exchanges)
-				sessionRequests := renewal(exchanges)
-				if len(sessionRequests) != count {
-					t.Fatalf("want %d binding and renewal requests, got %+v", count, sessionRequests)
-				}
-				if want := compatProcessHeartbeat(reg.ExecutionID, http.StatusConflict); sessionRequests[1] != want {
-					t.Fatalf("first wake heartbeat = %+v, want %+v", sessionRequests[1], want)
-				}
-				status := http.StatusOK
-				if changed {
-					status = http.StatusConflict
-				}
-				assertCompatProcessRegistration(t, sessionRequests[2], req, reg.Generation, status)
-				if !kimiLost {
-					want := compatProcessHeartbeat(reg.ExecutionID, http.StatusOK)
-					if changed {
-						// Antigravity discards the old binding and its next tick can only
-						// look up that tuple. It must not create a replacement session.
-						want = initial[0]
-						want.status = http.StatusConflict
-					}
-					if sessionRequests[3] != want {
-						t.Fatalf("next wake tick = %+v, want %+v", sessionRequests[3], want)
-					}
-				}
-				compatRequireHubBinding(t, h, req.Host, req.Client, reg, changed)
+				compattest.InTime(t, func() string { return compatWakeRestart(t, hubBin, wakeBin, client, changed) })
 			})
 		}
 	}
+}
+
+// compatWakeRestart restarts the hub between a wake worker's first lookup and its first heartbeat. On a
+// slow machine the worker can give up a request in that time and send it again. The requests are then
+// others than the test is about, so late says so and the caller starts again.
+func compatWakeRestart(t *testing.T, hubBin, wakeBin, client string, changed bool) (late string) {
+	t.Helper()
+	hubDir := t.TempDir()
+	h := startLiveCompatHubAt(t, hubBin, hubDir)
+	releaseBind := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseBind) })
+	trace := newCompatTraceWithBindGate(t, h, releaseBind)
+	defer release()
+	wakeDir := compatWakeConfig(t, h, trace.url, true)
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, ok := proc.Lookup(os.Getpid())
+	if !ok || self.StartMS <= 0 {
+		t.Fatal("could not identify the wake workers' fixture process")
+	}
+	req := hubclient.SessionRequest{Client: client, Host: host, SessionID: "125bdacd-42d0-4c18-98aa-1babbf706a1a",
+		Source: "hook", CWD: t.TempDir(), ClientPID: self.PID, ClientPIDStartMS: self.StartMS, SingleSession: true}
+	reg := compatSeedProcessSession(t, h, req, filepath.Join(wakeDir, "hub.token"))
+	driver := compatStartWakeDriver(t, wakeBin, wakeDir, req.CWD, client, req.SessionID)
+	gaveUp := func() string {
+		driver.stop(t)
+		return fmt.Sprintf("the wake worker gave up a request: %+v", trace.snapshot())
+	}
+	initial := trace.wait(t, func(got []compatExchange) bool { return len(got) > 0 })
+	if trace.clientCanceled(0) {
+		return gaveUp()
+	}
+	if len(initial) != 1 || initial[0].method != http.MethodPost || initial[0].uri != "/v1/bind" || initial[0].status != http.StatusOK {
+		t.Fatalf("wake's initial lookup = %+v", initial)
+	}
+	if changed {
+		compatChangeProcessTuple(t, h, req, reg)
+	}
+	// The old hub has served the initial lookup. Keep that reply in flight
+	// until the new process owns the same database and the row is recovering.
+	h.stop()
+	h = startLiveCompatHubAt(t, hubBin, hubDir)
+	trace.useHub(t, h)
+	release()
+
+	kimiLost := client == "kimi" && changed
+	var attentionProbe compatExchange
+	if client == "antigravity" && !changed {
+		// Once reattached, the independent attention worker may confirm hook_seen.
+		body, err := json.Marshal(map[string]string{"client": client, "execution": reg.ExecutionID, "host": host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attentionProbe = compatExchange{http.MethodPost, "/v1/bind", string(body), http.StatusOK}
+	}
+	renewal := func(got []compatExchange) []compatExchange { return compatSessionRequests(got, attentionProbe) }
+	arrived := func(count int) bool {
+		trace.wait(t, func(got []compatExchange) bool { return trace.clientCanceled(0) || len(renewal(got)) >= count })
+		return !trace.clientCanceled(0)
+	}
+	count := 3
+	if !arrived(count) {
+		return gaveUp()
+	}
+	if kimiLost {
+		if out := driver.wait(t); !strings.Contains(out, "compat Kimi wake outcome 14\n") {
+			t.Fatalf("Kimi wake did not report Lost: %s", out)
+		}
+	} else {
+		count++
+		if !arrived(count) {
+			return gaveUp()
+		}
+		driver.stop(t)
+	}
+
+	exchanges := trace.snapshot()
+	assertCompatNoSucceed(t, exchanges)
+	sessionRequests := renewal(exchanges)
+	if len(sessionRequests) != count {
+		t.Fatalf("want %d binding and renewal requests, got %+v", count, sessionRequests)
+	}
+	if want := compatProcessHeartbeat(reg.ExecutionID, http.StatusConflict); sessionRequests[1] != want {
+		t.Fatalf("first wake heartbeat = %+v, want %+v", sessionRequests[1], want)
+	}
+	status := http.StatusOK
+	if changed {
+		status = http.StatusConflict
+	}
+	assertCompatProcessRegistration(t, sessionRequests[2], req, reg.Generation, status)
+	if !kimiLost {
+		want := compatProcessHeartbeat(reg.ExecutionID, http.StatusOK)
+		if changed {
+			// Antigravity discards the old binding and its next tick can only
+			// look up that tuple. It must not create a replacement session.
+			want = initial[0]
+			want.status = http.StatusConflict
+		}
+		if sessionRequests[3] != want {
+			t.Fatalf("next wake tick = %+v, want %+v", sessionRequests[3], want)
+		}
+	}
+	compatRequireHubBinding(t, h, req.Host, req.Client, reg, changed)
+	return ""
 }
 
 func compatSessionRequests(trace []compatExchange, attentionProbe compatExchange) []compatExchange {
