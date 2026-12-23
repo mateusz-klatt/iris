@@ -551,8 +551,8 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.Worktree == "" {
 		r.Worktree = r.Cwd
 	}
-	// Nothing is learned from a checkout that the token may not write to (ADR 051). The session can
-	// still have its place elsewhere: an agent's shell can stand in such a checkout.
+	// Nothing is learned from a checkout that the token may not write to (ADR 051), unless the session
+	// has its place there. It can have it elsewhere: an agent's shell can stand in such a checkout.
 	writable, err := t.writableCheckout(r)
 	if err != nil {
 		return nil, err
@@ -622,13 +622,11 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 			if root != "" && r.RootCommit != "" && root != r.RootCommit {
 				return nil, fail("conflict", "this active Execution belongs to another repository history; end the session or ask the owner to repair the split with iris admin merge")
 			}
-			if writable {
-				if err := t.rememberRepository(r, e.Repo); err != nil {
-					return nil, err
-				}
-				if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {
-					return nil, err
-				}
+			if err := t.rememberRepository(r, e.Repo); err != nil {
+				return nil, err
+			}
+			if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {
+				return nil, err
 			}
 		}
 		// A hook speaks for the client process that runs the session now. A session resumed in a

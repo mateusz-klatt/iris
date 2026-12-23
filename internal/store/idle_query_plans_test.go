@@ -102,7 +102,7 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 				{"attention count", pendingDeliveriesSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"pending mail and its identity", pendingMailSQL, []any{agent}, []string{"delivery_attention_recipient"}},
 				{"freed paths and their identity", freedPathsSQL, []any{agent, r.ExecutionID}, []string{"event_recipient_cursor"}},
-				{"event page", agentEventsSQL, []any{int64(0), agent, r.ExecutionID, 100}, []string{"event_recipient_cursor", "delivery_attention_recipient"}},
+				{"event page", fmt.Sprintf(agentEventsSQL, ""), []any{int64(0), agent, r.ExecutionID, 100}, []string{"event_recipient_cursor", "delivery_attention_recipient"}},
 			} {
 				details := queryPlan(t, s, query.sql, query.args...)
 				plan := strings.Join(details, "; ")

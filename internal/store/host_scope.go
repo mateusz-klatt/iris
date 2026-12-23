@@ -99,14 +99,10 @@ func (t *transaction) requireGroups(e execution, groups ...ClaimGroup) error {
 		return nil
 	}
 	for _, g := range groups {
-		r := g.checkout(e.Host)
-		if _, err := t.knownWorktree(&r); err != nil {
-			return err
-		}
-		if r.Worktree == "" || sameWorktree(r.Worktree, e.Worktree) {
+		if g.Worktree == "" || sameWorktree(g.Worktree, e.Worktree) {
 			continue
 		}
-		if err := t.requireCheckout(r); err != nil {
+		if err := t.requireCheckout(g.checkout(e.Host)); err != nil {
 			return err
 		}
 	}

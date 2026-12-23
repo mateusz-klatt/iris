@@ -74,6 +74,10 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(retryClockSchema); err != nil {
 		t.Fatal(err)
 	}
+	// A change of an account's access ends what its computers may no longer do (ADR 051).
+	if _, err = db.Exec(hostTokenBindingSchema + hostTokenOwnerSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}

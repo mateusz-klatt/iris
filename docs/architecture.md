@@ -1675,13 +1675,19 @@ policy. Restore-check reports that production exposure before the scratch rehear
 credentials. Scopes limit what the hub returns.
 They cannot limit what the assistant's model does with that data afterwards.
 
-The trust boundary is the OS user on a host; named host tokens (`HostToken.name`) let each host
-hold an independently revocable credential for audit and rate attribution, **not** cross-host
-isolation—the hub does not bind a bearer token's name to `Request.Host` or `Execution.host_id` on
-any session route (`sessions`, `bind`, `heartbeat`, `end`, `reconcile`, or `succeed`), so any valid
-owner or host token carries equal session authority across hosts (cross-host scoping would require a
-host-binding credential model). Any process running as that OS user, including a hook
-from a repository the user trusted, can read the bearer token and act as any Execution. Agents under one user
+The trust boundary is the OS user on a host. What such a user can reach depends on the kind of
+credential, never on the token's name, which only serves audit and rate limits:
+
+| Credential | Hosts | Repositories |
+|---|---|---|
+| The owner's, or a host token without a host (compatibility mode) | all | all |
+| A host token bound to a host ([ADR 040](adr/040-host-bound-tokens.md)) | its own | all |
+| A host token of an operator's account ([ADR 051](adr/051-account-scoped-host-tokens.md)) | its own | all |
+| A host token of a member's account (ADR 051) | its own | those that the account may use in the console, checked on each call |
+
+Any process running as that OS user, including a hook
+from a repository the user trusted, can read the bearer token and act as any Execution within
+those limits. Agents under one user
 are not isolated from each other, and Iris does not claim otherwise. Registration `source`,
 session and process identities, and succession proof fields (`prior_generation`, `prior_execution_id`)
 are self-declared evidence inside this shared bearer boundary: they prevent accidental races and stale
@@ -2453,9 +2459,8 @@ On `modernc.org/sqlite`, with real concurrency:
   not_found` before any mutation), succession creates or replays at most one live `G+1` child keyed
   by exact `(prior_generation, prior_execution_id)` from a lost, hook-registered, non-superseded
   predecessor strictly above `ended_through`, requiring matching process identity when supplied or
-  required by `single_session`. Like all session routes, `succeed` uses bearer authentication
-  without cross-host `HostToken.name`-to-`host` scoping (a valid host token can invoke `succeed` for
-  any host whose proof it presents; named tokens provide attribution only). Created children preserve
+  required by `single_session`. Like all session routes, `succeed` accepts a token without a host for
+  any host whose proof it presents, and a bound one for its own host only. Created children preserve
   repository context and start with zero claims and `hook_seen_ms = 0`. They keep the predecessor's
   mailbox when it is nonretired. From an eligible retired predecessor they get a fresh Agent in
   the same repository. Replay permits that mailbox difference only for the live exact-succession

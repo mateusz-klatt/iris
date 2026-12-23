@@ -288,6 +288,11 @@ func TestAMembersCheckoutPlacesNoOtherComputers(t *testing.T) {
 	if out := machineTestCall(t, h.s, h.home, "sessions", renamed); out["repository_id"] != h.repos["alpha"] {
 		t.Fatalf("the member's checkout moved: %v", out)
 	}
+	// The same directory by another path, such as a link, is the same place.
+	renamed.SessionID, renamed.Cwd, renamed.Worktree, renamed.CommonDir = "linked", "/link/alpha", "/link/alpha", "/link/alpha/.git"
+	if out := machineTestCall(t, h.s, h.home, "sessions", renamed); out["repository_id"] != h.repos["alpha"] {
+		t.Fatalf("the member's checkout has another repository by another path: %v", out)
+	}
 	for project, before := range known {
 		for _, alias := range aliasesOf(t, h.s, h.repos[project]) {
 			if !slices.Contains(before, alias) && !strings.Contains(alias, memberHost) {
@@ -308,6 +313,49 @@ func TestAMembersCheckoutPlacesNoOtherComputers(t *testing.T) {
 			t.Errorf("the first session in %s joined a member's repository", project)
 		}
 	}
+}
+
+// The owner can remove the names by which the hub knows a checkout. A session that stands there keeps
+// its repository and works on, and the hub learns from it again where the checkout lies, as from any
+// other session. Without one, a checkout that has no name is refused.
+func TestAMembersSessionOutlivesTheNamesOfItsCheckout(t *testing.T) {
+	own := projectCheckout(memberHost, "alpha")
+	g := ClaimGroup{Worktree: own.Worktree, WorktreeID: own.WorktreeID, CommonDir: own.CommonDir, RemoteURL: own.RemoteURL, RootCommit: own.RootCommit, Branch: own.Branch, Paths: []string{"a.go"}}
+	for operation, request := range map[string]func(Request) Request{
+		"sessions":    func(Request) Request { return own },
+		"touch_files": func(session Request) Request { return filesTouch(session, "own", g) },
+	} {
+		t.Run(operation, func(t *testing.T) {
+			h := newMemberHub(t)
+			session := h.open(t, "alpha")
+			execAll(t, h.s, "DELETE FROM RepositoryAlias WHERE repository_id='"+h.repos["alpha"]+"'")
+			another := own
+			another.SessionID = "another"
+			h.refuses(t, "sessions", another)
+			machineTestCall(t, h.s, h.home, operation, request(session))
+			if out := machineTestCall(t, h.s, h.home, "sessions", another); out["repository_id"] != h.repos["alpha"] {
+				t.Fatalf("the checkout has another repository now: %v", out)
+			}
+			for _, alias := range aliasesOf(t, h.s, h.repos["alpha"]) {
+				if !strings.Contains(alias, memberHost) {
+					t.Errorf("the hub learned %q", alias)
+				}
+			}
+		})
+	}
+}
+
+// An operation without a rule for a member's token is closed to it, and open to the owner's.
+func TestAMembersTokenGetsNoOperationWithoutARule(t *testing.T) {
+	h := newMemberHub(t)
+	own := h.open(t, "alpha")
+	machineTestCall(t, h.s, h.home, "history", own)
+	delete(memberOperations, "history")
+	defer func() { memberOperations["history"] = true }()
+	_, err := h.s.CallAuthorized(t.Context(), h.home, "history", own)
+	machineTestError(t, err, "forbidden", "")
+	call(t, h.s, "history", own)
+	machineTestCall(t, h.s, machineTestPrincipal(t, h.s, "office", "office"), "history", h.office["alpha"])
 }
 
 func TestAMembersMailGoesOnlyWhereTheMemberMayWrite(t *testing.T) {

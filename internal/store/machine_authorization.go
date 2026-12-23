@@ -28,6 +28,20 @@ func hostMismatch() error {
 	return bindingRefusal("host_mismatch", "This credential cannot act for this host. Run iris doctor and use the host's owner-issued token.")
 }
 
+// memberOperations are the operations that keep to a member's repositories, by the checks below and in
+// their own code (ADR 051). A member's token gets no other one. So a new operation stays closed to it
+// until its author has decided what a member's computer may see and change there.
+var memberOperations = map[string]bool{
+	"status": true, "hooks_seen": true, "ui_doctor_put": true,
+	"sessions": true, "sessions_outside": true, "succeed": true, "bind": true, "heartbeat": true, "end": true,
+	"check": true, "reconcile": true, "reconcile_scoped": true, "touch": true, "touch_files": true,
+	"claim": true, "claim_files": true, "claim_batch": true, "release": true,
+	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
+	"messages": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
+	"read_body": true, "read_message_body": true, "history": true, "thread": true,
+	"events": true, "validate": true, "monitor_cursor": true, "agents": true, "claims": true, "agent_presence": true,
+}
+
 func (t *transaction) authorizeMachine(p Principal, operation string, r Request) error {
 	if len(p.SessionDigest) != 0 {
 		return fail("forbidden", "mixed machine and console credentials")
@@ -67,6 +81,9 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		}
 		t.boundHost = credential.host
 		if credential.member != "" {
+			if !memberOperations[operation] {
+				return fail("forbidden", "a member's host token does not authorize this operation")
+			}
 			if t.scope, err = t.memberScope(credential.member, credential.host); err != nil {
 				return err
 			}

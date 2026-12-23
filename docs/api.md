@@ -1690,9 +1690,10 @@ and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used
 `host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
 `denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
 The token itself is available only in the creation response.
-`DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name.
-A revoked name can be added again with a fresh secret. The legacy file token is
-rotated through its file rather than this API.
+`DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name. For a
+[personal token](#personal-host-tokens) it also ends the computer's sessions and claims.
+A revoked name can be added again with a fresh secret, and then belongs to nobody. The legacy file
+token is rotated through its file rather than this API.
 
 `PUT /v1/tokens/{name}/observation-host` assigns an owner-verified comparison host to an active
 legacy label in compatibility mode. Send `{"host_id":"workstation"}` to set it or
@@ -1710,6 +1711,34 @@ label or secret. An invalid or revoked credential gets the generic `401 unauthor
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
+
+### Personal host tokens
+
+A host token can belong to a console account
+([ADR 051](adr/051-account-scoped-host-tokens.md)). It is always bound to a host, works only while
+the account is enabled, and is refused on every owner route. One of an `operator` reaches every
+repository, like any bound token. One of a `member` reaches what the member may use in the console,
+and its host's own sessions outside git. Each call checks the grants that hold at that moment:
+
+| Call | Needs |
+|---|---|
+| Registering a session, checking a commit, claiming in another checkout | `rw` on the checkout's repository |
+| Any call that names an Execution | `rw` on that Execution's repository |
+| Sending mail | also `rw` on the repository of each recipient |
+| Reading mail and replying to it | also `ro` or `rw` on the repository that the message came from |
+| `GET /v1/agents`, `GET /v1/claims` | `ro` or `rw` on each repository that is listed |
+
+- **Missing `rw`** gives `403 forbidden`, `this host token cannot access this repository`. A checkout
+  that belongs to no repository on the hub gets the same answer, because a member's computer can't
+  create one. Nothing about a refused checkout is stored.
+- **A recipient, a message or a repository to list** without a grant gets the `not_found` of one that
+  doesn't exist. No count or wake-up includes mail that the member can't read.
+- **A hook in such a checkout**, for example a submodule, keeps a session that stands in an `rw`
+  repository where it is.
+
+When the member loses `rw` on a repository, the sessions and claims there end at once, and those
+sessions are told `lost`. When the account is disabled, or an operator becomes a member, all its
+tokens are revoked for good. A new password leaves them as they are.
 
 ## Remote connector clients
 

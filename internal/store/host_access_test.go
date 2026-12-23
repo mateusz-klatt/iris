@@ -96,9 +96,16 @@ func TestLosingWriteAccessEndsTheWorkThere(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newMemberHub(t)
 			alpha, beta, outside := h.work(t)
+			sent := call(t, h.s, "messages", sendTo(h.office["beta"], "news", "text", storedExecution(t, h.s, beta.ExecutionID).Name))
+			machineTestCall(t, h.s, h.home, "inbox", beta)
 			h.access(t, "member", false, left)
 			if a, b, o := h.state(t, alpha), h.state(t, beta), h.state(t, outside); a != "active" || b != "lost" || o != "active" {
 				t.Fatalf("sessions: alpha %s, beta %s, outside git %s", a, b, o)
+			}
+			// As after any loss, mail that the session fetched and didn't acknowledge goes to its
+			// agent's next one.
+			if n := count(t, h.s, "SELECT COUNT(*) FROM Delivery WHERE id=? AND execution_id IS NULL AND attention=1", firstDelivery(sent)["id"]); n != 1 {
+				t.Fatal("the mail that the lost session fetched is lost too")
 			}
 			// In beta only the owner's claim is left, also of those that the session in alpha held.
 			if a, b := h.liveClaims(t, "alpha"), h.liveClaims(t, "beta"); a != 1 || b != 1 {
