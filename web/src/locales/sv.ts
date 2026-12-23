@@ -422,7 +422,7 @@ const translation = {
     expired: "Den här begäran har gått ut eller redan besvarats. Börja om från assistenten.",
     failed: "Iris kunde inte nå hubben. Försök igen.",
     badCallback: "Ditt svar har registrerats, men hubben returnerade en returadress som inte är https, så Iris öppnade den inte. Börja om från assistenten.",
-    unusableCallback: "Den här webbläsaren kan inte öppna den adressen, så du kan inte godkänna. Be hubbens ägare att kontrollera assistentens returadress.",
+    unusableCallback: "Den här webbläsaren kan inte öppna den adressen, så du kan inte godkänna. Om du själv har lagt till assistenten kontrollerar du dess returadress. Annars ber du hubbens ägare att kontrollera den.",
     openConsole: "Öppna konsolen",
     disabled: "Anslutningar är avstängda på den här hubben. Ägaren kan slå på dem med {{command}}.",
   },
