@@ -899,6 +899,24 @@ func TestLiveInvocationsHaveNoTrustBypass(t *testing.T) {
 	}
 }
 
+// The plan is what the operator saw and agreed to, so its model is the one the client gets.
+func TestLiveRunStartsTheClientOnThePlansModel(t *testing.T) {
+	var got []string
+	res := RunLive(t.Context(), LiveOptions{
+		Timeout: time.Minute,
+		Run: func(_ context.Context, _ string, _ []string, _ string, args []string) ([]byte, error) {
+			got = args
+			return nil, nil
+		},
+	}, LivePlan{Client: integrate.Claude, Binary: "claude", Model: "operator-model"})
+	if i := slices.Index(got, "--model"); i < 0 || got[i+1] != "operator-model" || slices.Contains(got, liveClients[integrate.Claude].model) {
+		t.Fatalf("the client was started with %q", got)
+	}
+	if text := FormatLive([]LiveResult{res}); !strings.HasPrefix(text, "claude (claude, model operator-model): ") {
+		t.Fatalf("the report names another model: %s", text)
+	}
+}
+
 func TestAntigravityLivePlanUsesCurrentModel(t *testing.T) {
 	layout := integrate.Layout{LookPath: func(name string) (string, error) {
 		return "/bin/" + name, nil

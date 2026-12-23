@@ -1879,7 +1879,8 @@ stderr; a test builds iris and checks all of them on each operating system in CI
 that model edits through the client's file editing tool. Codex uses `gpt-6.1-terra`, which used
 `apply_patch` in 8 of 8 runs. `gpt-6-luna` wrote the scratch file through Code Mode's `js` tool
 in every measured run, and no pre-edit hook sees that, so the check would fail for a reason
-unrelated to Iris. It is
+unrelated to Iris. `--model` beside `--client` names another model for that client, for an
+installation that allows only certain ones. A live run is
 billable, so it is opt-in: it names each client, binary and model first and asks, unless `--yes`
 is given. Without `--client`, a client that still needs a person, such as Codex before its
 hooks are reviewed in `/hooks`, is skipped with that reason: no trust is bypassed, and a run whose hook cannot fire

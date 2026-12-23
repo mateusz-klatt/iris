@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -30,17 +31,22 @@ type liveRunner func(context.Context, doctor.LiveOptions, doctor.LivePlan) docto
 func runDoctorIO(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, live liveRunner) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	liveFlag := fs.Bool("live", false, "run each client headless on its cheapest model in a scratch repository (billable)")
+	liveFlag := fs.Bool("live", false, "run each client headless on a cheap model in a scratch repository (billable)")
 	yes := fs.Bool("yes", false, "with --live, do not ask before spending")
 	timeout := fs.Duration("timeout", 0, "with --live, the limit for each client (default 3m)")
 	only := fs.String("client", "", "with --live, run only this client")
+	model := fs.String("model", "", "with --live and --client, the model that client runs on")
 	hub := fs.String("hub-url", "", "hub base URL")
 	bundle := fs.Bool("bundle", false, "print a diagnostic bundle with no secret in it, to paste where others read it")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || (*bundle && *liveFlag) {
-		_, _ = fmt.Fprintln(stderr, "usage: iris doctor [--hub-url url] [--bundle | --live [--client name] [--yes] [--timeout d]]")
+	// An empty name is refused too: it may be a variable that was never set, and the default it would
+	// fall back to may be a model that the operator must not use.
+	modelNamed := false
+	fs.Visit(func(f *flag.Flag) { modelNamed = modelNamed || f.Name == "model" })
+	if fs.NArg() != 0 || (*bundle && *liveFlag) || (modelNamed && (!*liveFlag || *only == "" || *model == "")) {
+		_, _ = fmt.Fprintln(stderr, "usage: iris doctor [--hub-url url] [--bundle | --live [--client name [--model name]] [--yes] [--timeout d]]")
 		return 2
 	}
 	offline, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -61,6 +67,9 @@ func runDoctorIO(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	}
 	_, _ = fmt.Fprintln(stdout, "With --live, exit status reflects live results and hub/token/end-marker health; offline client grades are reported separately.")
 	plans, skipped := doctor.LivePlans(integrate.Layout{}, res.Report.Clients, *only)
+	for i := range plans {
+		plans[i].Model = cmp.Or(*model, plans[i].Model)
+	}
 	code := liveStage(ctx, plans, skipped, *yes, *timeout, stdin, stdout, stderr, live)
 	if !res.HubUp || !res.TokenOK || res.Report.CurrentDamagedEndMarkers > 0 || res.Report.EndMarkerScanIncomplete {
 		return 1
