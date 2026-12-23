@@ -241,6 +241,11 @@ func TestToolsReachTheirRoutes(t *testing.T) {
 	}{
 		{"peers", nil, "GET", "/v1/agents?execution_id=ex&repository_id=rp", "", nil},
 		{"peers", map[string]any{"all": true}, "GET", "/v1/agents?all=1&execution_id=ex&repository_id=rp", "", nil},
+		{"peers", map[string]any{"state": "live"}, "GET", "/v1/agents/page?before=&execution_id=ex&limit=0&name=&name_prefix=&repository_id=rp&state=live", "", nil},
+		{"peers", map[string]any{"name": "a"}, "GET", "/v1/agents/page?before=&execution_id=ex&limit=0&name=a&name_prefix=&repository_id=rp&state=", "", nil},
+		{"peers", map[string]any{"name_prefix": "a-"}, "GET", "/v1/agents/page?before=&execution_id=ex&limit=0&name=&name_prefix=a-&repository_id=rp&state=", "", nil},
+		{"peers", map[string]any{"limit": 5}, "GET", "/v1/agents/page?before=&execution_id=ex&limit=5&name=&name_prefix=&repository_id=rp&state=", "", nil},
+		{"peers", map[string]any{"all": true, "before": "c"}, "GET", "/v1/agents/page?all=1&before=c&execution_id=ex&limit=0&name=&name_prefix=&repository_id=rp&state=", "", nil},
 		{"claims", nil, "GET", "/v1/claims?execution_id=ex&repository_id=rp", "", nil},
 		{"inbox", nil, "GET", "/v1/inbox?execution_id=ex&receipt=1", "", nil},
 		{"inbox", map[string]any{"limit": 5}, "GET", "/v1/inbox?execution_id=ex&limit=5&receipt=1", "", nil},
@@ -323,6 +328,29 @@ func TestHubErrorsCarryTheRetryKeyForMutations(t *testing.T) {
 	}
 	out, failed = use(t, connect(t, f), "peers", nil)
 	if !failed || out["error"].(map[string]any)["code"] != "conflict" {
+		t.Fatal(out)
+	}
+}
+
+// An older hub would ignore the filters on the old route and list every agent as a match. So the
+// tool asks on the new one, and says what to do when the hub does not have it.
+func TestPeersFiltersAreRefusedOnAnOlderHub(t *testing.T) {
+	f := &fakeHub{status: http.StatusNotFound, reply: `{"error":{"code":"not_found","message":"unknown API route"}}`}
+	out, failed := use(t, connect(t, f), "peers", map[string]any{"state": "live"})
+	failure, _ := out["error"].(map[string]any)
+	message, _ := failure["message"].(string)
+	if !failed || failure["code"] != "unsupported" || !strings.Contains(message, "hub is older") || !strings.Contains(message, "call peers without state") {
+		t.Fatal(out)
+	}
+	if len(f.calls) != 1 || !strings.HasPrefix(f.last(t).path, "/v1/agents/page?") {
+		t.Fatalf("the refusal was not the only answer: %v", f.calls)
+	}
+	// Any other error keeps its own words, and so does the same error of another route.
+	gone := &fakeHub{status: http.StatusConflict, reply: `{"error":{"code":"lost","message":"gone"}}`}
+	if out, failed := use(t, connect(t, gone), "peers", map[string]any{"state": "live"}); !failed || out["error"].(map[string]any)["code"] != "lost" {
+		t.Fatal(out)
+	}
+	if out, failed := use(t, connect(t, f), "peers", nil); !failed || out["error"].(map[string]any)["code"] != "not_found" {
 		t.Fatal(out)
 	}
 }

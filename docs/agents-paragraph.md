@@ -18,7 +18,8 @@ cooperative: it helps sessions that use it avoid each other, and it is not acces
   reported, and the git guard checks staged paths only if it is installed, and
   `git commit --no-verify` skips it. Outside those mediated actions a claim is advice. When you
   meet someone else's claim, message its holder or ask the user. Never work around it.
-- **Messages.** Use `peers` to find agent names, and name each recipient explicitly in `send`.
+- **Messages.** Use `peers` with `state: "live"` to find the agents that are running, and name each
+  recipient explicitly in `send`.
   `human` is the person on this repository. Reply with `reply_to` so a thread stays together.
 - **Accepted and handled.** Read with `inbox`, then `ack` each delivery to accept it. Accepting
   means you have it, not that you did anything about it. Pass `handled: true` only once you have
