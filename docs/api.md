@@ -1717,7 +1717,15 @@ Only the bearer configured on the hub may manage them; a named host bearer gets 
 The OAuth endpoints, the consent API and the MCP endpoint are below.
 `iris connector [--owner-token-file PATH] client add --name NAME --redirect-uri URI
 [--redirect-uri URI]... [--auth-method client_secret_basic|client_secret_post]`, `client list` and
-`client remove ID` call the routes below. `add` prints the client ID and secret once.
+`client remove ID` call the routes below. `add` prints the client ID and secret once. `list` prints
+one line for each client: its ID, name, method and live grants, `shared` or `owner=<account>`, and
+its callbacks.
+
+A client belongs to one console account or is shared. Any person may approve a shared client, and
+every client registered here is shared. If a client has an `owner_account_id`, only that account
+can approve it, and to every other person it is unknown
+([ADR 050](adr/050-self-service-connector-clients.md)). While its owner is disabled or has no role,
+the hub refuses the client everywhere.
 
 `POST /v1/connector/clients` takes
 `{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
@@ -1728,6 +1736,8 @@ the words. A name stored before this check keeps working, and the console sets e
 with `<bdi>` anyway. Each of the 1–8 redirect URIs is an absolute `https` URI with a
 host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
+A new URI may not contain control characters or Unicode direction controls either, because
+`client list` prints it to a terminal. One stored before this check keeps working.
 The port is at most 65535 and not one that browsers
 [block](https://fetch.spec.whatwg.org/#port-blocking). Only an IPv6 address without a zone is in
 brackets. A host whose last label is a number is an IPv4 address of four decimal numbers: the hub
@@ -1737,15 +1747,16 @@ Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
 when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
 response, as 64 base64url characters. The database stores only its SHA-256 digest. Invalid input
-returns `400 bad_request`.
+returns `400 bad_request`, whose `details.field` is `name`, `redirect_uri` or `auth_method`.
 
 `GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
 `auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
-still hold a live access token, refresh token or unused code. Cleanup runs in retention batches,
+still hold a live access token, refresh token or unused code. `owner_account_id` is present only if
+the client belongs to a person. Cleanup runs in retention batches,
 separately from listings and credential requests. The response never contains a secret or its digest. A stored row the hub cannot read fails
 the request rather than being skipped.
 
-`DELETE /v1/connector/clients/{id}` removes the client and every grant it holds, with their codes
+`DELETE /v1/connector/clients/{id}` removes the client, shared or a person's own, and every grant it holds, with their codes
 and tokens. Its authorization requests still in a browser are refused from then on. The response is `{"removed":"<id>"}`. An unknown
 ID returns `404 not_found`.
 
