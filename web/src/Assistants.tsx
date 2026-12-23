@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "./api";
 import { getSession, listAssistants, revokeAssistant, type AccountSession, type ConnectedAssistant } from "./accountApi";
+import { focusLost } from "./focusLost";
 import { formatWhen } from "./i18n";
 import { Isolated } from "./SharedAuthor";
 import "./account.css";
@@ -94,7 +95,7 @@ export default function Assistants({ session, onSignedOut }: { session: AccountS
     }
     if (!mounted.current) return;
     // The button that had focus goes with its row. A person who has moved on keeps their place.
-    if (document.activeElement === document.body || card.current!.contains(document.activeElement)) heading.current!.focus();
+    if (focusLost(card.current!) || card.current!.contains(document.activeElement)) heading.current!.focus();
     setBusy(false);
     setAsking("");
     // Only the hub knows what is left: the person may have approved the assistant again elsewhere.

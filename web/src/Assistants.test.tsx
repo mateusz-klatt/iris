@@ -281,6 +281,25 @@ it("leaves focus where the person moved it during a disconnection", async () => 
   elsewhere.remove();
 });
 
+it("moves focus from the page around the card to its heading after a disconnection", async () => {
+  grants(claude);
+  let finish: () => void = () => undefined;
+  server.use(http.post("*/v1/ui/connector/revoke", async () => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    return HttpResponse.json({});
+  }));
+  const { user, container } = setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  // Safari focuses no button that is clicked, but what is around it.
+  container.tabIndex = -1;
+  act(() => container.focus());
+  grants();
+  await act(async () => finish());
+  expect(await screen.findByText(/is no longer connected/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Connected assistants" })).toHaveFocus();
+});
+
 it("does not sign out the person who left the page during the session check", async () => {
   grants(claude);
   revocations(403);
