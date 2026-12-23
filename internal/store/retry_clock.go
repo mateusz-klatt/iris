@@ -47,10 +47,9 @@ func (t *transaction) retryNow() int64 {
 }
 
 // saveClocks saves the retry clock and the connector clock, so a restart keeps the time that they
-// counted. A saved value never goes down.
+// counted. A start resumes from the saved value or a later one, so that value never goes down.
 func (t *transaction) saveClocks() error {
-	now := t.retryNow()
-	if _, err := t.execQuiet("UPDATE RetryClock SET saved_ms=? WHERE id=1 AND saved_ms<?", now, now); err != nil {
+	if _, err := t.execQuiet("UPDATE RetryClock SET saved_ms=? WHERE id=1", t.retryNow()); err != nil {
 		return err
 	}
 	_, err := t.persistConnectorClock()

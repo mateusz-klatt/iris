@@ -150,7 +150,8 @@ func TestARepeatAfterRestartsOnAWrongClockSendsNothing(t *testing.T) {
 }
 
 // A hub from before migration 044 judged a connector's record by the connector clock, which keeps a
-// jump that was corrected later. The upgrade takes every record for new instead.
+// jump that was corrected later. The upgrade takes every record for new instead, so each of them goes
+// after another day of running time.
 func TestARepeatAcrossTheUpgradeSendsNothing(t *testing.T) {
 	r := newRepeater(t)
 	first := r.sendAll(t, "once")
@@ -163,6 +164,11 @@ func TestARepeatAcrossTheUpgradeSendsNothing(t *testing.T) {
 	r.crash(t)
 	sweep(t, r.s)
 	r.repeated(t, "once", first)
+	r.clock.advance(operationHorizon + time.Millisecond)
+	sweep(t, r.s)
+	if n := r.records(t); n != 0 {
+		t.Fatal("records from before the upgrade left a day after it:", n)
+	}
 }
 
 func TestAfterACrashTheRetryClockIsNotBehindItsRecords(t *testing.T) {
