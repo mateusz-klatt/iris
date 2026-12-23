@@ -55,8 +55,9 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		// operator merge. Their stable Execution determines local read scope.
 		// The fleet directory (agents with all) checks that Execution only for a
 		// host-bound credential; an owner or legacy token keeps the earlier
-		// behaviour and never answers lost there (ADR 040 compatibility).
-		if (operation == "claims" || (operation == "agents" && (!r.All || t.boundHost != ""))) && r.ExecutionID != "" {
+		// behaviour and never answers lost there (ADR 040 compatibility). Its
+		// filtered form is newer than that rule and always checks it.
+		if (operation == "claims" || operation == "agents_page" || (operation == "agents" && (!r.All || t.boundHost != ""))) && r.ExecutionID != "" {
 			e, err := t.live(r.ExecutionID, r.Generation)
 			if err != nil {
 				return err
@@ -177,6 +178,8 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 				v, err = t.agents(r.RepositoryID)
 			}
 			out = map[string]any{"agents": v}
+		case "agents_page":
+			out, err = t.peersPage(r)
 		case "agent_presence":
 			out, err = t.setOwnPresence(r)
 		case "ui_presence":

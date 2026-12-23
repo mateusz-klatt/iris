@@ -257,6 +257,12 @@ func TestPeersClaimsAndConflictsLeadWithFleetNotice(t *testing.T) {
 		t.Fatalf("expected agents across repositories: %#v", gotPeersAll)
 	}
 
+	// 2b. peers with a filter has the notice too, and its rows are those of the whole list.
+	gotLive := assertLeadingFleetNotice(t, "live peers", callA("peers", map[string]any{"all": true, "state": "live"}), false)
+	if live := gotLive["agents"].([]any); len(live) != len(wantPeersAll["agents"].([]any)) || live[0].(map[string]any)["state"] != "active" || gotLive["next"] != nil {
+		t.Fatalf("peers(all=true, state=live): %#v", gotLive)
+	}
+
 	// 3. claims (includes superproject conflict.go and own submodule claim with repository_id)
 	qClaims := url.Values{"execution_id": {regA.ExecutionID}, "repository_id": {regA.RepositoryID}}
 	wantClaims := hubGet("/v1/claims?" + qClaims.Encode())
