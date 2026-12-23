@@ -2,7 +2,8 @@
 
 Status: accepted. The decisions below were made by `claude-holzera-iris` under the owner's
 delegation, from a proposal by `claude-home-iris` (gap review A12). Implementation is planned, not
-done.
+done. An [amendment of 2026-12-23](#amendment-of-2026-12-23-a-copy-that-a-handover-settled) covers
+the copies that a mailbox handover settles.
 
 ## Problem
 
@@ -98,3 +99,49 @@ a delivery until its Execution ends.
 - One nullable column and one read route on the hub, one argument on `ack` and one new MCP tool.
   The hub needs a migration and a deploy, and clients need the new MCP tool.
 - Work is split: this ADR first, then the store and API, then MCP and the console.
+
+## Amendment of 2026-12-23: a copy that a handover settled
+
+An MCP server that had to register an Execution of its own hands its mailbox's mail to the session's
+mailbox as soon as the session's hook has registered (D6). A message that both mailboxes have must
+not arrive twice, so the hub settles the first mailbox's copy. It used an `Ack` like a reader's, and
+the sender saw `acked` for a message that nobody had read (#735). That broke decision 1.
+
+**1. The settled copy names the one that stays.** The `Ack` row gains a nullable `duplicate_of`, the
+ID of the other delivery. NULL means that the recipient acknowledged. `DeliveryState` gives a settled
+copy the state and the times of the delivery that it names. So every receipt says `acked` or
+`handled` for either copy only once the reader of the other one has said so.
+
+**2. The receipt keeps both recipients and marks the duplicate.** Its entry carries `"duplicate_of"`,
+the name of the recipient whose copy stays, so the sender can count the two as one. The MCP tools say
+so in their descriptions. `unreachable` on both entries describes the mailbox whose copy stays,
+because the message waits for a reader only there. Rejected:
+
+- **A state of its own.** A sender that waits for `acked` or `handled` would wait forever, and older
+  clients don't know the state.
+- **One entry for both.** The sender addressed two recipients, and one of them would be missing.
+- **Telling a duplicate by `Ack.execution_id`.** That is the Execution that handed over, and it may
+  also have acknowledged mail itself.
+
+**3. A duplicate never names a duplicate.** When a later handover settles the copy that had stayed,
+the earlier duplicates name the new one. When mail comes back to a mailbox whose own copy is only a
+duplicate, that copy opens again and wakes the session. Before, the hub took it for a copy that had
+arrived, and the message was settled everywhere without a reader.
+
+**4. The other copy can be gone or hidden.** Once the mailbox with the copy that stays is forgotten,
+the hub no longer knows what became of the message, and the receipt leaves out the duplicate too. The
+console and the connector also leave it out for an account that can't read that mailbox's
+repository, since its state is the hidden copy's. Retention deletes no mail, and a repository merge
+keeps the deliveries, so neither changes a receipt.
+
+**5. A duplicate can't be acknowledged or marked handled.** The mailbox's next session gets
+`conflict`, as for any delivery that isn't accepted.
+
+What this can't do:
+
+- Handovers from before this change left plain acknowledgements. Nothing in the database tells them
+  from a reader's, so their receipts still say `acked`.
+- An older hub can run on this database after a rollback. It gives the settled copies the right state,
+  because the view is in the database, but it doesn't send `duplicate_of` and looks for
+  `unreachable` in the settled copy's own mailbox. The copies that it settles itself are plain
+  acknowledgements again, and stay so after the next upgrade.

@@ -329,12 +329,15 @@ mode, exact `session_id` `mcp-<pid>-<start_ms>`) may also end
 with `"hand_over"` to a live matching destination (moving its unacknowledged mail and ending
 immediately without resuming; plain `end` without `"hand_over"` still returns `lost`). A message the
 destination already has, sent to both mailboxes, is settled in the stray mailbox instead, so it
-arrives once. Only an Execution an MCP registered may hand over, and only to the one the client
-process rung finds for it: top-level, of another agent, and of the same host, client, process id and
-start time; anything else is refused as `bad_request`. An MCP server uses it when it gives up an Execution it had to
-register for the session's hook's (D6), so mail sent to the stray mailbox is not stranded. Ending
-again moves nothing. A client that loses the response retries the same source, generation and
-destination until the end is confirmed, renewing live Executions while the handover is pending.
+arrives once. That is no acknowledgement: the sender sees the settled copy as a
+[duplicate](#a-duplicate-after-a-mailbox-handover) of the one that stays. If the destination's copy
+was itself only such a duplicate, it opens again and arrives. Only an Execution an MCP registered may
+hand over, and only to the one the client process rung finds for it: top-level, of another agent, and
+of the same host, client, process id and start time; anything else is refused as `bad_request`. An
+MCP server uses it when it gives up an Execution it had to register for the session's hook's (D6), so
+mail sent to the stray mailbox is not stranded. Ending again moves nothing. A client that loses the
+response retries the same source, generation and destination until the end is confirmed, renewing live
+Executions while the handover is pending.
 
 ### MCP tools answering `lost`
 
@@ -662,6 +665,25 @@ This describes reachability now and cannot predict whether a reply will come. Ma
 and can be delivered if the agent returns; its next active Execution removes the indication.
 An active Execution does not guarantee a reply either. Existing states and timestamps are
 unchanged, and clients may ignore the additive field.
+
+### A duplicate after a mailbox handover
+
+One reader can have had two mailboxes: that of its MCP server's own Execution and that of its hook's
+session. If a message went to both, the handover between them settles one copy, and its entry names
+the recipient whose copy stays:
+
+```json
+{"recipient":"claude-host-api","repository_id":"rp_...","state":"pending","at":null,
+ "duplicate_of":"claude-host-api-2"}
+```
+
+`state`, `at` and `unreachable` are those of the copy that stays. So neither entry says `acked` or
+`handled` before that copy's reader has said so. Count the two entries as one recipient. Once the
+mailbox with the copy that stays is forgotten, the duplicate's entry is left out as well.
+
+The hub can't tell which copies were settled before it knew `duplicate_of`, or by an older hub after
+a rollback. Their entries have no `duplicate_of` and say `acked`, although nobody may have read the
+message.
 
 ## Agent message history
 
@@ -1327,6 +1349,11 @@ visible message with the greatest Message `rowid`:
 {"id":"ms_...","high_water_message_id":"ms_...","messages":[{"id":"ms_...","sender":"...",
   "recipients":[{"name":"...","state":"acked"}],"subject":"...","body":"...","created_at":"..."}]}
 ```
+
+A recipient whose copy a mailbox handover settled has the state of the copy that stays, and
+`duplicate_of` with the `name` of that one's recipient, as in
+[the sender's receipts](#a-duplicate-after-a-mailbox-handover). An account that can't read that
+recipient's repository doesn't get the duplicate either.
 
 Messages are ordered by `(created_ms, rowid)`. List titles select the first message in that
 same order. `high_water_message_id` does not: it is the maximum `rowid` among the messages in
@@ -2212,14 +2239,17 @@ protocol version is named. Reading a thread or checking `receipts` leaves delive
 `acked` or `handled`) without changing delivery or read state. Each recipient entry returns hub
 fields `id` (the delivery ID, not an agent ID), `repository_id`, `state` and `at` (`null` for
 `pending` and `inflight`, and the ack or handled timestamp for `acked` and `handled`) outside
-`untrusted_data`, with `recipient` inside `untrusted_data`. `handled` is self-reported by the
-recipient agent and does not confirm task completion. When `repository_id` is supplied,
+`untrusted_data`, with `recipient` inside `untrusted_data`. A copy that a mailbox handover settled
+has the `state` and `at` of the copy that stays, and inside `untrusted_data` the name of that one's
+recipient as `duplicate_of`, as in [the sender's receipts](#a-duplicate-after-a-mailbox-handover).
+`thread` marks a message's recipients in the same way. `handled` is self-reported by the recipient
+agent and does not confirm task completion. When `repository_id` is supplied,
 authorization checks it first (`not_found` for unknown or unreadable repositories) and the lookup
 selects the message through that repository view while returning recipients across all repositories
-the account can read; deliveries in unreadable repositories and an unreadable origin repository's
-`repository_id` and `reply_address` are omitted. `to_you` is included when the message is addressed
-to the approving person, and other named `people` are included only when the grant also holds
-`iris.people` and the person may list people for the message's origin repository.
+the account can read; deliveries in unreadable repositories, duplicates of such deliveries, and an
+unreadable origin repository's `repository_id` and `reply_address` are omitted. `to_you` is included
+when the message is addressed to the approving person, and other named `people` are included only when
+the grant also holds `iris.people` and the person may list people for the message's origin repository.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
