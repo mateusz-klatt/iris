@@ -232,36 +232,62 @@ func TestAMembersGroupsCannotLeadEachOtherToALostRepository(t *testing.T) {
 	}
 }
 
-// A repeated call is answered for the repository that its saved answer names. The checkout in the call
-// can lead to the session's own path by then, so the check of that checkout says nothing about it.
+// A repeated call is answered from its saved answer, which names repositories. The checkout in the call
+// can lead to the session's own path by then, so the check of that checkout says nothing about them.
 func TestAMembersRepeatedCallShowsNothingOfALostRepository(t *testing.T) {
 	h := newMemberHub(t)
 	h.grant(t, "beta", "rw")
 	own := h.open(t, "alpha")
 	h.open(t, "beta")
 	execAll(t, h.s, "UPDATE Repository SET auto_claim_scope='worktree' WHERE id='"+h.repos["beta"]+"'")
-	call(t, h.s, "claim", claimRequest(h.office["beta"], "theirs", "theirs.go", "exact"))
-	group := projectGroup("beta")
-	group.CommonDir, group.Paths = "", []string{"held.go"}
-	conflicting := group
-	conflicting.Paths = []string{"theirs.go"}
-	granted, denied := filesTouch(own, "granted", group), filesTouch(own, "denied", conflicting)
-	for want, r := range map[string]Request{"allow": granted, "deny": denied} {
-		if out := machineTestCall(t, h.s, h.home, "touch_files", r); out["action"] != want {
+	for _, project := range []string{"alpha", "beta"} {
+		call(t, h.s, "claim", claimRequest(h.office[project], "theirs", "theirs.go", "exact"))
+	}
+	group := func(project, path string) ClaimGroup {
+		g := projectGroup(project)
+		// The hub leaves the common_dir of a checkout that it knows out of what it compares. A repeated
+		// call that names one counts as another request once its worktree ID leads elsewhere.
+		g.CommonDir, g.Paths = "", []string{path}
+		return g
+	}
+	saved := []Request{
+		filesTouch(own, "granted", group("beta", "held.go")),
+		filesTouch(own, "denied", group("beta", "theirs.go")),
+		// This one's conflict is in alpha. Beta has a path that takes no claim.
+		filesTouch(own, "ignored", group("alpha", "theirs.go"), group("beta", "node_modules/a.js")),
+	}
+	for i, want := range []string{"allow", "deny", "deny"} {
+		if out := machineTestCall(t, h.s, h.home, "touch_files", saved[i]); out["action"] != want {
 			t.Fatalf("got %v, want %s", out, want)
 		}
 	}
 	h.access(t, "member", false, map[string]string{"alpha": "rw"})
 	call(t, h.s, "touch", touchRequest(h.office["beta"], "held", "held.go"))
-	h.refuses(t, "touch_files", granted)
-	h.refuses(t, "touch_files", denied)
+	refused := func() {
+		t.Helper()
+		for _, r := range saved {
+			h.refuses(t, "touch_files", r)
+		}
+	}
+	refused()
+	// The key of an earlier call doesn't tell which repositories the hub has.
+	for _, project := range []string{"beta", "gamma", "delta"} {
+		h.refuses(t, "touch_files", filesTouch(own, "granted", group(project, "other.go")))
+	}
 	// Two calls about the session's own path give it the worktree ID of the lost checkout.
 	h.forgetRoot(t, "alpha")
-	renamed := ClaimGroup{Worktree: "/src/alpha", WorktreeID: group.WorktreeID, Paths: []string{"a.go"}}
+	beta := group("beta", "")
+	renamed := ClaimGroup{Worktree: "/src/alpha", WorktreeID: beta.WorktreeID, Paths: []string{"a.go"}}
 	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "first", renamed))
-	renamed.RemoteURL, renamed.RootCommit = group.RemoteURL, group.RootCommit
+	renamed.RemoteURL, renamed.RootCommit = beta.RemoteURL, beta.RootCommit
 	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "second", renamed))
-	h.refuses(t, "touch_files", granted)
+	refused()
+	// A saved conflict that doesn't say where it is could be anywhere. Other tokens still get it.
+	execAll(t, h.s, "UPDATE Operation SET result_json=json_remove(result_json,'$.conflicts[0].repository_id') WHERE key='touch_files:denied'")
+	refused()
+	if out := call(t, h.s, "touch_files", saved[1]); out["action"] != "deny" {
+		t.Fatalf("the saved refusal is gone: %v", out)
+	}
 }
 
 // Whatever names a session is refused once the member may not write to its repository.
