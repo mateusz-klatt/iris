@@ -428,13 +428,24 @@ func (t *transaction) overview() (map[string]any, error) {
 	if t.connectorTruncated(out, len(recent), recentVisibleMailLimit) {
 		recent = recent[:recentVisibleMailLimit]
 	}
-	if t.connector != nil {
+	// A message's row number also counts the mail between two rows that the caller may not see. Only
+	// an operator keeps it, for a page still open from before visible_mail (ADR 048).
+	if t.connector != nil || (t.console != nil && t.console.Role != "operator") {
 		for _, mail := range recent {
 			delete(mail, "seq")
 		}
 	}
 	if len(recent) > 0 {
 		out["recent_mail"] = recent
+	}
+	// The account's own count of arrivals, which its watch sends too. What it rose by since the last
+	// overview is how many of the first messages above are new.
+	if t.console != nil && t.connector == nil {
+		var visible int64
+		if err = t.row("SELECT visible_mail FROM ConsoleRevision WHERE account_id=?", t.console.ID).Scan(&visible); err != nil {
+			return nil, err
+		}
+		out["visible_mail"] = visible
 	}
 	byID := map[string]map[string]any{}
 	for _, mail := range recent {
@@ -463,7 +474,7 @@ func (t *transaction) recentMailVisibleSQL() (string, []any) {
 
 // recentVisibleMailQuery picks the newest visible rowids first, then joins
 // those rows. Joining before the limit read every message, including its body,
-// and sorted that scan. seq is Message.rowid. The human mailbox has no
+// and sorted that scan. seq is Message.rowid, which overview keeps from members. The human mailbox has no
 // sender_id: its agent id is not a tone key. Subject and body are never selected.
 func recentVisibleMailQuery(senderScope, visible string) string {
 	return `SELECT m.id,m.thread_id,m.rowid,` + mailAgentLabel + `,CASE WHEN a.client<>'human' AND ` + senderScope + ` THEN a.id ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.label ELSE '' END,CASE WHEN ` + senderScope + ` THEN a.tone ELSE '' END FROM (SELECT picked.id FROM Message picked WHERE ` + visible + ` ORDER BY picked.rowid DESC LIMIT ?) chosen JOIN Message m ON m.id=chosen.id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id`
