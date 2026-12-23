@@ -559,6 +559,39 @@ test("a person adds an assistant, copies what it needs and closes the secret for
   await fitsScreen(page);
 });
 
+test("the secret of a new assistant stays readable in its place while the console cannot refresh", async ({ page }) => {
+  const state = await installAccounts(page);
+  state.connectors = { connectors: true, connector_self_register: true, connector_mcp_url: mcpURL };
+  await page.clock.install();
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
+  const card = page.getByRole("region", { name: "Assistants you added", exact: true });
+  await card.getByLabel("Callback URL", { exact: true }).fill(" https://chatgpt.com/connector/oauth/a-callback ");
+  await card.getByLabel("Current password", { exact: true }).fill("existing password");
+  await page.keyboard.press("Enter");
+  const credentials = card.getByRole("group", { name: "ChatGPT was added", exact: true });
+  await expect(credentials).toBeFocused();
+  expect(state.mutations.at(-1)!.body).toMatchObject({ redirect_uri: "https://chatgpt.com/connector/oauth/a-callback" });
+  const place = async () => {
+    const { x, width } = (await credentials.boundingBox())!;
+    return { x, width };
+  };
+  const before = await place();
+  await page.route("**/v1/ui/overview", (route) => route.fulfill({ status: 503 }));
+  // The console refreshes on its own every 30 seconds.
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole("alert")).toContainText("Iris could not load this view.");
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(credentials.getByText(clientSecret)).toBeVisible();
+  await expect(credentials).toBeFocused();
+  expect(await place()).toEqual(before);
+  await fitsScreen(page);
+  await page.unroute("**/v1/ui/overview");
+  await page.getByRole("alert").getByRole("button").click();
+  await expect(page.getByRole("navigation")).toBeVisible();
+  await expect(credentials.getByText(clientSecret)).toBeVisible();
+});
+
 test("a person removes an assistant they added after confirming, and its connection goes with it", async ({ page }) => {
   const state = await installAccounts(page);
   state.assistants = [connected("cg_first", "Claude", ["iris.read"])];
