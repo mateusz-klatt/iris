@@ -158,7 +158,7 @@ func TestALostHeartbeatDropsTheBindingAndKeepsRunning(t *testing.T) {
 		resolver.Maintain(ctx, "shim", time.Millisecond, func() bool { return true }, func() { t.Error("a lost generation stopped the process") })
 		close(done)
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(hangLimit)
 	for !resolver.Lost() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}

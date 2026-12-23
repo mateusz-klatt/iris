@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
@@ -34,7 +33,7 @@ func TestRenewPrimaryRefusesReplacementBeforeOrDuringHeartbeat(t *testing.T) {
 				}
 			}}
 			r := tickResolver(h.client(), "claude", nil, proc.Ancestor{})
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
 			defer cancel()
 			resolve := func(execution string) Bound {
 				t.Helper()
