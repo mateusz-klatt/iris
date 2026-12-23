@@ -9,9 +9,12 @@ VERSION ?= dev
 
 # The CI tools under .github are outside ./... (GITHUB_TOOLS, below), so their tests are named:
 # CI's check-all job tests some of them before it runs check-all, and this tests them all.
+#
+# internal/store can need more than Go's default of ten minutes for a package when the computer is
+# busy. CI allows twenty minutes too.
 test:
 	$(GO) vet ./...
-	CGO_ENABLED=0 $(GO) test ./...
+	CGO_ENABLED=0 $(GO) test -timeout 20m ./...
 	CGO_ENABLED=0 $(GO) test $(GITHUB_TOOLS)
 
 race:
@@ -66,7 +69,7 @@ endif
 	touch internal/webui/dist/.keep
 
 cov:
-	CGO_ENABLED=0 $(GO) test -coverprofile=coverage.out ./...
+	CGO_ENABLED=0 $(GO) test -timeout 20m -coverprofile=coverage.out ./...
 
 # Every statement is covered. There is no threshold to negotiate, and the gate counts
 # statements: a percentage rounds 10306 of 10309 to 100.0%.

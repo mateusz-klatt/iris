@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/display"
 )
 
@@ -49,12 +48,7 @@ func unclaimedNotice(c Client, skipped map[string]string) string {
 // pass for a second entry, a line of its own or the end of a client's reminder tag. The name is not
 // redacted: it goes only to the model that wrote it, and "c:notes@2x.md" must stay recognizable.
 func noticeName(path string) string {
-	const mark = "…"
-	name := display.Inline(path)
-	if budget.Encoded(name) > maxNoticeNameBytes {
-		name = budget.Cut(name, maxNoticeNameBytes-budget.Encoded(mark)) + mark
-	}
-	quoted, _ := json.Marshal(name) // a string is always JSON encodable
+	quoted, _ := json.Marshal(display.InlineShort(path, maxNoticeNameBytes)) // a string is always JSON encodable
 	return string(quoted)
 }
 

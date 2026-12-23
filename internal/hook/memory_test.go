@@ -22,9 +22,32 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
+// newFileMemory returns a memory whose lock clock moves only while the memory itself pauses. So a
+// busy computer cannot use up the 50 ms that a hook has for the sessions lock and for each rename,
+// and a wait for a lock that somebody holds still ends (#788).
 func newFileMemory(t *testing.T) fileMemory {
 	t.Helper()
-	return fileMemory{dir: filepath.Join(t.TempDir(), "sessions"), now: time.Now, restrict: config.OwnerOnly}
+	var mu sync.Mutex
+	clock := time.Now()
+	read := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	return fileMemory{
+		dir: filepath.Join(t.TempDir(), "sessions"), now: time.Now, restrict: config.OwnerOnly,
+		mono: read,
+		pause: func(d time.Duration) {
+			// Pauses at the same time move the clock once.
+			end := read().Add(d)
+			time.Sleep(d)
+			mu.Lock()
+			defer mu.Unlock()
+			if end.After(clock) {
+				clock = end
+			}
+		},
+	}
 }
 
 // Recall inspects the on-disk generation without refreshing it.

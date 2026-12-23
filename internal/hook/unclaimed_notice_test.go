@@ -194,3 +194,17 @@ func runNoticePatch(t *testing.T, h Hub, paths ...string) Output {
 		after:    never, logAfter: never,
 	}.Run()
 }
+
+// A name is cut between two characters of the path, so no escape is left half written.
+func TestNoticeNameIsCutBetweenCharacters(t *testing.T) {
+	for lead := range 9 {
+		start := strings.Repeat("a", maxNoticeNameBytes-len("…")-lead)
+		want := start + "…"
+		if lead > 6 { // an escape takes seven bytes inside the quotes
+			want = start + `\\u007f` + strings.Repeat("t", lead-7) + "…"
+		}
+		if got := noticeName(start + "\x7f" + strings.Repeat("t", maxNoticeNameBytes)); got != `"`+want+`"` {
+			t.Errorf("%d bytes before the limit the name ends in %s, want %s", lead, got[len(got)-16:], want[len(want)-16:])
+		}
+	}
+}

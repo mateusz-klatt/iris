@@ -110,7 +110,7 @@ func (t *transaction) explicitBatch(r Request) (map[string]any, error) {
 			return err
 		}
 		if prefix != "" {
-			rest, ok := checkoutPath(p, prefix, worktree)
+			rest, ok := checkoutPath(p, spec.Kind, prefix, worktree)
 			if !ok {
 				return fail("bad_request", "the path does not lie in its checkout")
 			}

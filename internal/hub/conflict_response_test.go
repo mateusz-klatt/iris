@@ -114,3 +114,18 @@ func TestAllowedTouchFitsTheClientRead(t *testing.T) {
 		})
 	}
 }
+
+// A message names paths that are already escaped onto one line. Where its limit falls inside such an
+// escape, the cut leaves out all of it.
+func TestALongConflictMessageIsCutBetweenCharacters(t *testing.T) {
+	for lead := range 9 {
+		start := strings.Repeat("a", 4096-len("…")-lead)
+		want := start + "…"
+		if lead > 6 { // an escape takes seven bytes on the wire
+			want = start + `\u007f` + strings.Repeat("t", lead-7) + "…"
+		}
+		if got := boundConflictMessage(start + `\u007f` + strings.Repeat("t", 128<<10)); got != want {
+			t.Errorf("%d bytes before the limit the message ends in %q, want %q", lead, got[len(got)-16:], want[len(want)-16:])
+		}
+	}
+}

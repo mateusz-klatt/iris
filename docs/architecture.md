@@ -213,10 +213,15 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    when omitted or unrecognized), and a `git status` aborted at its stdout cap records the fixed
    reason `git status output exceeds cap` rather than a bare child exit error (`*exec.ExitError`).
    In a Windows directory whose path has a name ending in a dot or a space, Iris doesn't start
-   `git`, because Git for Windows fails there or answers for the directory without that ending
-   (#768). The log then says `git cannot work in a Windows directory whose path has a name ending in
-   a dot or a space`, and no shell change there is claimed. Edits are, because Iris finds the
-   checkout of an edited file without git.
+   `git`, because Git for Windows fails there or answers for the directory without that ending,
+   whether `core.protectNTFS` is on or off (#768). The log then says `git cannot work in a Windows
+   directory whose path has a name ending in a dot or a space`, and no shell change there is
+   claimed. Edits are, because Iris finds the checkout of an edited file without git. Three gaps
+   stay with such names. A start directory that itself ends in the dot or space means the directory
+   without that ending, because Windows reads it that way. An edit below `C:\outer\child `, from a
+   session in another checkout, names the checkout `C:\outer` as `\\?\C:\outer`. And a repository
+   without a remote whose main checkout has such a name counts as two, because its linked worktrees
+   name the common directory without `\\?\`, so claims in the one and in the others don't meet.
    The hook records each distinct edit path it cannot claim on the route it uses as `unusable
    edit path` or `edit path outside worktree`. For the first kind, Claude Code and Codex also get a
    short notice in the allowed edit's context, naming at most three paths, on every such edit
