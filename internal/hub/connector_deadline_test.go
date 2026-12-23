@@ -25,8 +25,15 @@ const shortWriteTime = time.Millisecond + connectorGrace
 
 func shortWrites(h *Hub) { h.mcpDeadline = shortWriteTime - connectorGrace }
 
-// unreadReplies is more than a connection can hold between its two ends.
-var unreadReplies [64 << 20]byte
+// fill writes to a client that does not read until no more fits and the write fails. One large write
+// is not enough: Windows takes a write of any size when nothing is waiting to be sent.
+func fill(w io.Writer) (err error) {
+	chunk := make([]byte, 1<<20)
+	for err == nil {
+		_, err = w.Write(chunk)
+	}
+	return err
+}
 
 // hubConn is the hub's end of a client's TCP connection. It records the write deadlines that the
 // hub sets. Once stalled, whatever the hub writes waits behind more data than the connection can
@@ -76,7 +83,7 @@ func (c *hubConn) Write(p []byte) (int, error) {
 		return c.TCPConn.Write(p)
 	}
 	c.begun <- string(p)
-	_, err := c.TCPConn.Write(unreadReplies[:])
+	err := fill(c.TCPConn)
 	c.ended <- err
 	return 0, err
 }
@@ -119,6 +126,21 @@ func serveConnector(t *testing.T, h *Hub, protocol string) *httptest.Server {
 		server.Close()
 	})
 	return server
+}
+
+// requestTo is a request for the client of server. A body is sent once the hub has asked for it.
+func requestTo(t *testing.T, server *httptest.Server, method, path string, credentials http.Header, body io.Reader) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Host = "iris.example"
+	if body != nil {
+		r.Header = credentials.Clone()
+		r.Header.Set("Expect", "100-continue")
+	}
+	return r
 }
 
 // connectorPeer is a client's HTTP/1.1 connection to the hub, seen from both ends.
@@ -216,26 +238,39 @@ func TestConnectorRepliesToAStalledClientEndOnTheDeadline(t *testing.T) {
 	}
 }
 
+// A client that sends requests on one connection and never reads fills it with the hub's own replies.
+// The hub then closes the connection. Small buffers make the replies to these requests enough.
+func TestConnectorClientThatNeverReadsLosesItsConnection(t *testing.T) {
+	h, _ := connectorSetup(t)
+	shortWrites(h)
+	c := dialConnector(t, serveConnector(t, h, "HTTP/1.1"))
+	_ = c.Conn.(*net.TCPConn).SetReadBuffer(4096)
+	_ = c.hub.SetWriteBuffer(4096)
+	go func() {
+		_, _ = io.WriteString(c, strings.Repeat("GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: iris.example\r\n\r\n", 5000))
+	}()
+	within(t, c.hub.closed, "the hub kept a connection whose client never reads")
+}
+
 // Over HTTP/2 a client can hold up one reply on a healthy connection when it takes no more data for
 // that stream. /mcp/large stands in for a reply that does not fit into what the client takes.
 func TestConnectorReplyToAStalledStreamEndsOnTheDeadline(t *testing.T) {
 	h, _ := connectorSetup(t)
 	shortWrites(h)
-	ended := make(chan error, 1)
+	ended := make(chan struct{})
 	h.mux.HandleFunc("GET /mcp/large", func(w http.ResponseWriter, _ *http.Request) {
-		_, err := w.Write(unreadReplies[:])
-		ended <- err
+		_ = fill(w)
+		close(ended)
 	})
 	server := serveConnector(t, h, "HTTP/2.0")
-	request := httptest.NewRequest("GET", server.URL+"/mcp/large", nil)
-	request.RequestURI, request.Host = "", "iris.example"
-	response, err := server.Client().Do(request)
+	response, err := server.Client().Do(requestTo(t, server, "GET", "/mcp/large", nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	if err := within(t, ended, "the write went on past its deadline"); err == nil || response.Proto != "HTTP/2.0" {
-		t.Errorf("the client took a reply over %s that it never read", response.Proto)
+	within(t, ended, "the write went on past its deadline")
+	if _, err := io.Copy(io.Discard, response.Body); err == nil || response.Proto != "HTTP/2.0" {
+		t.Errorf("the reply over %s was cut off, but the client took it for a complete one", response.Proto)
 	}
 }
 
@@ -299,11 +334,10 @@ func TestConnectorSlowWorkIsStillAnswered(t *testing.T) {
 			_, _ = io.WriteString(upload, form[1:])
 			_ = upload.Close()
 		}()
-		refreshing := httptest.NewRequest("POST", server.URL+"/mcp/token", body)
-		refreshing.Header = basicAuth(clientID, secret)
-		refreshing.Header.Set("Expect", "100-continue")
-		for _, r := range []*http.Request{refreshing, httptest.NewRequest("GET", server.URL+"/mcp/work", nil)} {
-			r.RequestURI, r.Host = "", "iris.example"
+		for _, r := range []*http.Request{
+			requestTo(t, server, "POST", "/mcp/token", basicAuth(clientID, secret), body),
+			requestTo(t, server, "GET", "/mcp/work", nil, nil),
+		} {
 			answers.Go(func() {
 				response, err := server.Client().Do(r)
 				if err != nil {
@@ -318,7 +352,10 @@ func TestConnectorSlowWorkIsStillAnswered(t *testing.T) {
 			})
 		}
 	}
-	t.Cleanup(finish)
+	t.Cleanup(func() {
+		finish()
+		answers.Wait()
+	})
 	for range 4 {
 		within(t, reached, "a request never reached the hub")
 	}
@@ -357,14 +394,7 @@ func TestConnectorLateBodyStillGetsItsReply(t *testing.T) {
 					_, _ = io.WriteString(upload, tc.body[1:])
 					_ = upload.Close()
 				}()
-				r, err := http.NewRequestWithContext(t.Context(), "POST", server.URL+"/mcp/revoke", body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				r.Host = "iris.example"
-				r.Header = basicAuth(client.ID, secret)
-				r.Header.Set("Expect", "100-continue")
-				response, err := server.Client().Do(r)
+				response, err := server.Client().Do(requestTo(t, server, "POST", "/mcp/revoke", basicAuth(client.ID, secret), body))
 				if err != nil {
 					t.Fatalf("no reply after a late body: %v", err)
 				}
@@ -398,6 +428,9 @@ func TestConnectorWriteDeadlineCoversOnlyItsReply(t *testing.T) {
 		}
 	}
 	deadlines := c.hub.started()
+	if len(deadlines) == 0 {
+		t.Fatal("the hub sent two connector replies without a write deadline")
+	}
 	time.Sleep(time.Until(deadlines[len(deadlines)-1]) + 100*time.Millisecond)
 	c.ask(t, http.StatusOK, "GET /v1/status HTTP/1.1\r\nHost: iris.example\r\n\r\n")
 	c.ask(t, http.StatusOK, "GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: iris.example\r\n\r\n")

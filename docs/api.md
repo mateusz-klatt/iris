@@ -1779,9 +1779,10 @@ including one for the bare `/.well-known`, comes before the access log and is ne
 counted. The lines omit request paths, query strings, headers and bodies.
 A connector refusal sent before the whole body is read, including a `413`, carries
 `Connection: close`, and the hub closes the connection without reading the rest.
-On these paths a reply has 31 seconds to be written, counted from its start and not from the
-request. Over HTTP/1.1 the interim `100 Continue` has 31 seconds as well. A client that does not
-read it in that time loses the connection, and the request spends no code or token.
+A reply has 31 seconds to be written, counted from its start and not from the request. `/mcp` has
+its own limits, described below. Over HTTP/1.1 the interim `100 Continue` has 31 seconds as well. A
+client that does not read it in that time loses the connection, and the request spends no code or
+token.
 OAuth errors use the RFC 6749 shape
 `{"error":"...","error_description":"..."}`. That includes what the hub refuses before routing
 these paths: a Host outside the allow-list is `401 invalid_request`, an exhausted rate window is
