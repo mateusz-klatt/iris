@@ -6,7 +6,9 @@ import (
 )
 
 // The overview gives each agent its own unread count and reads deliveries once for all of
-// them. Counted per agent, every overview read the whole Delivery table once for each agent.
+// them. Counted per agent, every overview read the whole Delivery table once for each agent. The one
+// read takes the ids from their index, in the order of Ack's index. Any other order reads the row of
+// every delivery and jumps about in both tables (#778).
 func TestOverviewCountsUnreadMailWithOneReadOfDeliveries(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, joinedA := session(t, s, 1)
@@ -52,6 +54,9 @@ func TestOverviewCountsUnreadMailWithOneReadOfDeliveries(t *testing.T) {
 			continue
 		}
 		reads++
+		if text != "SCAN d USING COVERING INDEX sqlite_autoindex_Delivery_1" {
+			t.Errorf("deliveries are not read by id from the index alone: %s", text)
+		}
 		for up := parent[id]; up != 0; up = parent[up] {
 			if strings.HasPrefix(detail[up], "CORRELATED") {
 				t.Errorf("deliveries are read once for each agent: %v", detail)

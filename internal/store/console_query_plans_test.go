@@ -323,3 +323,86 @@ func TestThreadsSplitPreservesVariantsTitlesParticipantsAuthorsUnreadAndCursor(t
 		t.Fatalf("expected empty search result, got %+v", empty)
 	}
 }
+
+// The participant filter shows a reader the threads of one participant's own mail, sent or received,
+// and reads nothing but that mail. Reading every message and every delivery first made the console's
+// default view, mail with "human", take a third of a second (#778).
+func TestTheParticipantFilterReadsOnlyThatParticipantsMail(t *testing.T) {
+	tr := &sqlTracer{}
+	s, err := openDatabase(t.TempDir()+"/participant.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	a, aOut := thirdReadRepository(t, s, "readable")
+	b, bOut := thirdReadRepository(t, s, "other")
+	aRepo, bRepo := aOut["repository_id"].(string), bOut["repository_id"].(string)
+	send := func(op string, r Request) string { return call(t, s, op, r)["thread_id"].(string) }
+	threads := map[string]string{
+		send("messages", sendTo(a, "to-human", "needle", "human")):                                                                "a to its human",
+		send("messages", sendTo(a, "to-other-human", "needle", "human:"+bRepo)):                                                   "a to b's human",
+		send("messages", sendTo(b, "to-first-human", "needle", "human:"+aRepo)):                                                   "b to a's human",
+		send("messages", sendTo(b, "to-own-human", "needle", "human")):                                                            "b to its human",
+		send("messages", sendTo(a, "agents", "needle", agentName(bOut))):                                                          "a to b",
+		send("ui_messages", Request{RepositoryID: aRepo, Key: "from-human", To: []string{agentName(aOut)}, Body: "needle"}):       "a's human to a",
+		send("ui_messages", Request{RepositoryID: bRepo, Key: "from-other-human", To: []string{agentName(bOut)}, Body: "needle"}): "b's human to b",
+	}
+	operator := createTestConsoleAccount(t, s, "Operator", "operator")
+	member := createTestConsoleAccount(t, s, "Member", "member")
+	giveReadGrant(t, s, member, aRepo, "ro")
+
+	for _, c := range []struct {
+		reader ConsoleAccount
+		agent  string
+		want   []string
+	}{
+		{operator, "human", []string{"a to b's human", "a to its human", "a's human to a", "b to a's human", "b to its human", "b's human to b"}},
+		{operator, agentName(bOut), []string{"a to b", "b to a's human", "b to its human", "b's human to b"}},
+		// The member reads the message from a to b's human, but not that b's human received it.
+		{member, "human", []string{"a to its human", "a's human to a", "b to a's human"}},
+		{member, agentName(aOut), []string{"a to b", "a to b's human", "a to its human", "a's human to a"}},
+	} {
+		principal := readConsolePrincipal(t, s, c.reader)
+		for name, read := range map[string]struct {
+			op, list, thread string
+			request          Request
+		}{
+			"threads":  {"ui_threads", "threads", "id", Request{Agent: c.agent}},
+			"search":   {"ui_threads", "threads", "id", Request{Agent: c.agent, Q: "needle", Sort: "relevance"}},
+			"messages": {"ui_message_search", "results", "thread_id", Request{Agent: c.agent, Q: "needle"}},
+		} {
+			tr.reset(true)
+			page := accountRead(t, s, principal, read.op, read.request)
+			statements := tr.snapshot()
+			tr.reset(false)
+			var got []string
+			for _, row := range page[read.list].([]map[string]any) {
+				got = append(got, threads[row[read.thread].(string)])
+			}
+			if slices.Sort(got); !slices.Equal(got, c.want) {
+				t.Errorf("%s of %s for the %s = %q, want %q", name, c.agent, c.reader.Role, got, c.want)
+			}
+			filtered := 0
+			for _, st := range statements {
+				if !strings.Contains(st.SQL, "m.thread_id IN (SELECT mm.thread_id") {
+					continue
+				}
+				filtered++
+				plan := strings.Join(consoleExplainLines(t, s.db, st.SQL, st.Args), "\n")
+				for _, whole := range []string{"SCAN mm", "SCAN d", "SCAN e"} {
+					if strings.Contains(plan, whole) {
+						t.Errorf("%s of %s for the %s reads a whole table:\n%s", name, c.agent, c.reader.Role, plan)
+					}
+				}
+				for _, own := range []string{"execution_agent (agent_id=?)", "(sender_execution_id=?)", "(recipient_agent_id=?)"} {
+					if !strings.Contains(plan, own) {
+						t.Errorf("%s of %s for the %s does not start at the participant, no %s:\n%s", name, c.agent, c.reader.Role, own, plan)
+					}
+				}
+			}
+			if filtered != 1 {
+				t.Errorf("%s of %s for the %s ran the filter %d times", name, c.agent, c.reader.Role, filtered)
+			}
+		}
+	}
+}
