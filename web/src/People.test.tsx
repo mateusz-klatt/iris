@@ -718,9 +718,13 @@ describe("marking mail to you read", () => {
     setConsoleCsrf("another-person-csrf");
     const shown = hub.shown;
     const refreshed = overviews;
-    await act(async () => {
-      for (const { respond } of reads.values()) respond(HttpResponse.json({ read: 1 }));
-    });
+    // The page looks at each answer once. It does the rest without waiting for anything, so before the next task.
+    let taken = 0;
+    for (const { respond } of reads.values()) {
+      respond(Object.defineProperty(HttpResponse.json({ read: 1 }), "ok", { get: () => { taken++; return true; } }));
+    }
+    await waitFor(() => expect(taken).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(overviews).toBe(refreshed);
     expect(hub.shown).toBe(shown);
     expect(screen.queryByRole("alert")).toBeNull();
