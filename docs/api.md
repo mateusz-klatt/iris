@@ -774,7 +774,8 @@ If `after` is older than the log keeps, it returns `{"reset":true,"high_water":2
 client must take a snapshot. The response includes `snapshot` with live `claims` and
 `unread` count captured in the same transaction as `high_water`. Optional `stream` detects
 a changed stream identity. Optional `consumer_id` persists a monotonic cursor; lower
-`after` values never move that stored cursor backwards. These parameters also apply to
+`after` values never move that stored cursor backwards. A read answered with a `reset` stores
+nothing, because its position is not in the log. These parameters also apply to
 watch; a reset frame instructs the consumer to fetch the events snapshot.
 
 `GET /v1/watch?execution_id=...&after=123` upgrades to a WebSocket. Authentication is the bearer
@@ -825,9 +826,12 @@ The cost is possible duplicate wakes, not only one:
 
 That is the price of never losing a wake.
 
-A monitor whose cursor has expired, or whose stream has changed, gets a reset with a snapshot. That
-snapshot counts mail only. A `claim_available` lost that way, pruned or from before a restore, is
-not announced. Its path may have been taken again since, and the claims tool shows who holds what.
+A monitor gets a reset with a snapshot when its cursor has expired, when its stream has changed, or
+when its cursor is ahead of the log because the hub was restored from a copy without the restore
+marker (ADR 006). It follows the log from the snapshot's `high_water` and saves its cursor from there
+on, also where that is below the cursor it saved before. The snapshot counts mail only. A
+`claim_available` lost that way, pruned or from before a restore, is not announced. Its path may have
+been taken again since, and the claims tool shows who holds what.
 
 `POST /v1/wake-tickets` takes `{"execution_id":"...","generation":1}`, and returns
 `{"url":"ws://...","protocols":["iris.wake","<ticket>"],"expires_at":"..."}`.
