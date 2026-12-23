@@ -243,17 +243,18 @@ function resolveReplySuggestion(messages: ThreadMessage[], member: boolean, agen
   };
 }
 
-// unreadCountForOperator counts deliveries to the operator not yet acknowledged.
-function unreadCountForOperator(detail: ThreadDetail): number {
-  return detail.messages.reduce(
-    (sum, message) => sum + message.recipients.filter((recipient) => recipient.name === operatorName && recipient.state !== "acked" && recipient.state !== "handled").length,
-    0,
-  );
+// unreadDeliveriesToOperator counts a message's deliveries to the operator not yet acknowledged.
+function unreadDeliveriesToOperator(message: ThreadMessage): number {
+  return message.recipients.filter((recipient) => recipient.name === operatorName && recipient.state !== "acked" && recipient.state !== "handled").length;
 }
 
-// unreadForOperator is whether a thread holds mail to the operator not yet acknowledged.
-function unreadForOperator(detail: ThreadDetail): boolean {
-  return unreadCountForOperator(detail) > 0;
+function unreadCountForOperator(detail: ThreadDetail): number {
+  return detail.messages.reduce((sum, message) => sum + unreadDeliveriesToOperator(message), 0);
+}
+
+// unreadForOperator is the messages of a shown thread that hold mail to the operator not yet acknowledged.
+function unreadForOperator(detail: ThreadDetail): string[] {
+  return detail.messages.filter((message) => unreadDeliveriesToOperator(message) > 0).map((message) => message.id);
 }
 
 function edited(draft: Draft, change: Partial<Draft>): Draft {
@@ -559,7 +560,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [threadLoadError, setThreadLoadError] = useState(false);
   const [readReloadKey, setReadReloadKey] = useState<string | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
-  const [acknowledgedRead, setAcknowledgedRead] = useState<{ key: string; highWater: string } | null>(null);
+  const [acknowledgedRead, setAcknowledgedRead] = useState<{ key: string; messageIds: Set<string> } | null>(null);
   const openingGeneration = useRef(0);
   const readerTitle = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
@@ -852,9 +853,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     // Only a committed, visible snapshot consumes this opening's authorization.
     // Refresh responses received while hidden may replace it before the tab resumes.
     readRequestedFor.current = null;
-    const shared = !member && unreadForOperator(rendered.detail);
+    const shared = member ? [] : unreadForOperator(rendered.detail);
     const named = unreadToYou(rendered.detail, rendered.repositoryId);
-    if (!shared && named.length === 0) {
+    if (shared.length === 0 && named.length === 0) {
       return null;
     }
     // A response belongs to the opening that sent it. A later opening, including another
@@ -867,7 +868,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
       setReadReloadKey(refused ? currentKey : null);
     };
-    const reading = !shared ? Promise.resolve(0) : readThread(rendered.opening.id, rendered.repositoryId, highWater)
+    const reading = shared.length === 0 ? Promise.resolve(0) : readThread(rendered.opening.id, rendered.repositoryId, highWater, shared)
       .then((read) => {
         applyRead(false);
         return read;
@@ -879,7 +880,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         }
         return 0;
       });
-    // Mail that names this person is marked by the messages shown, apart from the shared mail.
+    // Mail that names this person is marked apart from the shared mail.
     const readingToYou = named.length === 0 ? 0 : readToYou(rendered.opening.id, rendered.repositoryId, named).catch(() => 0);
     return Promise.all([reading, readingToYou]).then(([read, readNamed]) => {
       if (!deferReload && read + readNamed > 0) {
@@ -1466,7 +1467,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setThreadLoadError(false);
         // A passive refresh cannot authorize another read or clear this opening's
         // reload hint. An old hub omits the snapshot watermark; never acknowledge it.
-        if (!openedThread.restored && !member && unreadForOperator(detail) && highWater === "") {
+        if (!openedThread.restored && !member && unreadForOperator(detail).length > 0 && highWater === "") {
           setReadReloadKey(openingKey(openedThread));
         }
         // Refresh an untouched suggestion together with loaded detail, retaining edited drafts (A14).
@@ -1781,8 +1782,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     const currentThread = thread!;
     const key = openingKey(currentOpening);
     const highWater = currentThread.high_water_message_id ?? "";
-    // Shared mail is acknowledged up to a watermark. Mail to the reader is marked by the messages
-    // shown, so it needs none.
+    // Shared mail is acknowledged with the snapshot's watermark. Mail to the reader needs none.
     const shared = unreadCount > 0 && !alreadyAcknowledged;
     if (shared && highWater === "") {
       setReadReloadKey(key);
@@ -1794,7 +1794,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     setFormError("");
     // The two reads are independent: one that fails does not keep the other from being marked.
     // Both start now, under this session, so that neither can go out under the next one.
-    const sharedRead = shared && highWater !== "" ? readThread(currentOpening.id, repositoryId, highWater) : null;
+    const sharedRead = shared && highWater !== "" ? readThread(currentOpening.id, repositoryId, highWater, unreadShared) : null;
     const namedRead = unreadNamed.length > 0 ? readToYou(currentOpening.id, repositoryId, unreadNamed) : Promise.resolve(0);
     const [sharedResult, namedResult] = await Promise.allSettled([sharedRead ?? Promise.resolve(0), namedRead]);
     // A session that ended meanwhile owns nothing here any more: no refresh, no message.
@@ -1807,7 +1807,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       if (sharedResult.status === "fulfilled") {
         read += sharedResult.value;
         setReadReloadKey(null);
-        setAcknowledgedRead({ key, highWater });
+        setAcknowledgedRead({ key, messageIds: new Set(unreadShared) });
       } else if (sharedResult.reason instanceof ApiError && (sharedResult.reason.status === 400 || sharedResult.reason.status === 404)) {
         setReadReloadKey(key);
       } else {
@@ -1839,12 +1839,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
   };
   const unreadCount = thread === null || member ? 0 : unreadCountForOperator(thread);
+  const unreadShared = thread === null || member ? [] : unreadForOperator(thread);
   const unreadNamed = thread === null ? [] : unreadToYou(thread, repositoryId);
-  const threadHighWater = thread?.high_water_message_id ?? "";
+  // A read covers the messages it named. Mail a merge adds to the thread has the same watermark.
   const alreadyAcknowledged = openedThread !== null
     && acknowledgedRead?.key === openingKey(openedThread)
-    && acknowledgedRead.highWater === threadHighWater
-    && threadHighWater !== "";
+    && unreadShared.every((id) => acknowledgedRead.messageIds.has(id));
   const showMarkAsRead = openedThread?.restored === true && ((unreadCount > 0 && !alreadyAcknowledged) || unreadNamed.length > 0);
   const readerStatus = threadLoadError ? t("operator.loadError") : t("message.loading");
   const title = activeView === "messages" ? t(toYou ? "people.mail" : mailScope === "mine" ? "console.myMessages" : "console.allActivity")

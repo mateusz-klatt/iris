@@ -218,7 +218,7 @@ it("acknowledges the opening when a watch refresh recovers its failed request", 
   act(() => onFrame?.({ cursor: 2, kind: "changed" }));
   expect(await screen.findByText(arrived.body)).toBeVisible();
   await waitFor(() => expect(reads()).toHaveLength(1));
-  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_reply" });
+  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_reply", message_ids: ["ms_root", "ms_reply"] });
 
   await user.click(row);
   await waitFor(() => expect(reads()).toHaveLength(2));
@@ -263,7 +263,7 @@ it("keeps opening authorization when a refresh supersedes a failing request", as
   finishRefresh();
   expect(await screen.findByText(arrived.body)).toBeVisible();
   await waitFor(() => expect(reads()).toHaveLength(1));
-  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_reply" });
+  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_reply", message_ids: ["ms_root", "ms_reply"] });
 
   await user.click(row);
   await waitFor(() => expect(reads()).toHaveLength(2));
@@ -416,7 +416,7 @@ it("sends exactly one read for an explicit visible open under StrictMode and non
   await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
   expect(await screen.findByText("All checks passed.")).toBeVisible();
   expect(reads()).toHaveLength(1);
-  await waitFor(() => expect(readBodies).toEqual([{ repository_id: "", last_message_id: "ms_root" }]));
+  await waitFor(() => expect(readBodies).toEqual([{ repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] }]));
 
   messages = [...messages, { ...firstMessage, id: "ms_reply", body: "New rollout details." }];
   act(() => onFrame?.({ cursor: 2, kind: "changed" }));
@@ -535,7 +535,7 @@ it("defers the original opening watermark while an overview error hides the read
   await user.click(within(error).getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Fresh detail after retry.")).toBeVisible();
   await waitFor(() => expect(reads()).toHaveLength(1));
-  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_root" });
+  expect(JSON.parse(String(reads()[0]![1]!.body))).toEqual({ repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] });
 });
 
 it.each(["visible", "hidden"] as const)("reads newly arrived mail once when reopening the selected row while %s", async (visibility) => {
@@ -1491,7 +1491,7 @@ describe("console view URL routing", () => {
     readStatus = 200;
     await user.click(markButton);
     await waitFor(() => expect(reader.queryByRole("button", { name: "Mark as read" })).toBeNull());
-    expect(reads.at(-1)).toEqual({ id: "ms_root", body: { repository_id: "", last_message_id: "ms_root" } });
+    expect(reads.at(-1)).toEqual({ id: "ms_root", body: { repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] } });
     expect(await screen.findByRole("button", { name: /^My messages\s*0$/ })).toBeVisible();
     first.unmount();
 
@@ -1526,6 +1526,42 @@ describe("console view URL routing", () => {
     window.history.forward();
     await hashIs("#/messages");
     await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it("leaves unread the mail a merge adds to a shown thread until that mail is shown", async () => {
+    const user = userEvent.setup();
+    const shown = { ...threadDetail.messages[0]!, recipients: [{ name: "human", state: "pending" }] };
+    // The source repository's older message, which this view could not see before the merge.
+    const added = { ...shown, id: "ms_merged", body: "From the merged repository." };
+    let messages = [shown];
+    const reads: { path: string; ids?: string[] }[] = [];
+    server.use(
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages })),
+      // The hub marks the messages named, and without names everything up to the watermark.
+      http.post("*/v1/ui/threads/:id/read/:message", async ({ request }) => {
+        const { message_ids: ids } = await request.json() as { message_ids?: string[] };
+        reads.push({ path: new URL(request.url).pathname, ids });
+        const marked = messages.filter((message) => message.recipients[0]!.state === "pending" && (ids === undefined || ids.includes(message.id)));
+        messages = messages.map((message) => marked.includes(message) ? { ...message, recipients: [{ name: "human", state: "acked" }] } : message);
+        return HttpResponse.json({ read: marked.length });
+      }),
+    );
+    window.history.replaceState(null, "", "#/messages/thread/ms_root?repository_id=rp_iris");
+    render(<App connect={() => () => {}} />);
+    const reader = within(await screen.findByRole("article", { name: "Rollout check" }));
+    const mark = await reader.findByRole("button", { name: "Mark as read" });
+
+    // The merge happens while the console still shows what it loaded.
+    messages = [added, shown];
+    await user.click(mark);
+    expect(await reader.findByText("From the merged repository.")).toBeVisible();
+    expect(reader.getByText("1 unread")).toBeVisible();
+    // The watermark is the same as before, and the added message is on the screen now.
+    await user.click(reader.getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(reader.queryByRole("button", { name: "Mark as read" })).toBeNull());
+    expect(reader.queryByText("1 unread")).toBeNull();
+    const path = "/v1/ui/threads/ms_root/read/ms_root";
+    expect(reads).toEqual([{ path, ids: ["ms_root"] }, { path, ids: ["ms_merged"] }]);
   });
 
   it.each([undefined, ""])("shows reload hint when clicking Mark as read on an address-loaded thread without watermark (%s)", async (highWater) => {

@@ -1295,13 +1295,20 @@ this response. After a wall-clock step back, the last displayed message can have
 `rowid` than one shown above it.
 
 `POST /v1/ui/threads/{id}/read/{message_id}` acknowledges through the message id in the path.
-The body is `{"repository_id":"..."}`. The path id is the watermark; a `last_message_id` in the body
-does not replace it. An unknown thread, or an unknown, foreign or hidden id, returns `not_found` and
-acknowledges nothing, when it is so from the start. The hub then acknowledges human deliveries whose
-Message `rowid` is no greater than that message's `rowid`: the selected repository's deliveries, or
-every repository's when `repository_id` is empty. This insertion-order bound keeps later commits
-unread even when their wall-clock timestamps or random ids sort before the watermark. It returns
-`{"read": n}`.
+The body is `{"repository_id":"...","message_ids":["ms_..."]}`. The path id is the watermark; a
+`last_message_id` in the body does not replace it. An unknown thread, or an unknown, foreign or hidden
+id in the path, returns `not_found` and acknowledges nothing, when it is so from the start. The hub
+then acknowledges human deliveries whose Message `rowid` is no greater than that message's `rowid`:
+the selected repository's deliveries, or every repository's when `repository_id` is empty. This
+insertion-order bound keeps later commits unread even when their wall-clock timestamps or random ids
+sort before the watermark. It returns `{"read": n}`.
+
+`message_ids` holds 1 to 100 IDs of messages that were shown, and only those are acknowledged. The
+watermark alone cannot tell what was shown: a merge of two repositories can bring the source's mail
+below it, into a thread that a console already shows for the destination. An ID that is not in the
+thread and view, or is above the watermark, is ignored, and the answer does not say which. Without the
+field, as a console opened before it sends the request, the hub acknowledges everything up to the
+watermark. A hub from before the field ignores it and does that too.
 
 The hub works through a long thread in batches, each in its own transaction, so that other writers
 get their turn. A call that fails after the first batch, also with `not_found` because the message or
@@ -1313,7 +1320,8 @@ one call.
 
 The console sends this request only for an explicit, visible open whose detail response included
 a non-empty `high_water_message_id`, and that id is the path segment. A snapshot that omits the
-field is not acknowledged; the console asks the operator to reload. v0.1.13 does not have this route.
+field is not acknowledged; the console asks the operator to reload. The request names the messages of
+that response with unread operator mail, up to 100 at a time. v0.1.13 does not have this route.
 Its handler returns `not_found` (`unknown console route`) before any acknowledgement. That hub's
 `POST /v1/ui/threads/{id}/read` acknowledges every visible human delivery in the thread and
 ignores `last_message_id`: its decoder accepts unknown fields, and its read takes no watermark.
@@ -1323,7 +1331,7 @@ The current console does not call that route.
 thread is still `not_found` and acknowledges nothing. When the thread exists, omitting
 `last_message_id` returns `bad_request` and acknowledges nothing. The error tells the operator
 to reload the console, because a tab opened before this requirement has no watermark. A supplied
-`last_message_id` uses the same `rowid` bound as the path form.
+`last_message_id` uses the same `rowid` bound as the path form, and `message_ids` narrows it the same way.
 
 A passive refresh does not advance that high-water mark or authorize another read. Mail
 committed after that snapshot stays unread until the next explicit open. There is no way to mark

@@ -2230,8 +2230,12 @@ with the greatest Message `rowid`, not the last message in display order. It pos
 a path segment, `POST /v1/ui/threads/{id}/read/{message_id}`. The hub requires that message to
 belong to the thread and be visible in the requested view, then acknowledges human deliveries
 whose Message `rowid` is no greater than its `rowid`. This insertion-order bound excludes later
-commits even if their wall-clock timestamps or random ids sort earlier. Thread detail orders
-messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
+commits even if their wall-clock timestamps or random ids sort earlier. The console also names the
+messages of that response with unread operator mail, and the hub acknowledges only those. The
+watermark alone cannot tell what was shown: a merge can bring the source repository's mail below it,
+in a thread the console already shows for the destination, and that mail stays unread until it is
+shown. A console opened before this names none and acknowledges up to its watermark. Thread detail
+orders messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
 The snapshot's high water is that response's maximum `rowid`, so a wall-clock step back does
 not leave a message from the snapshot unread. A snapshot that omits `high_water_message_id` is
 not acknowledged; the console asks the operator to reload and keeps that hint for the opening
