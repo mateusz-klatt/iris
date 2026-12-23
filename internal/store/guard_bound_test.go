@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/budget"
+	"github.com/mateusz-klatt/iris/internal/display"
 )
 
 // The client's read stops at 1 MiB and a larger body becomes an error, which
@@ -114,6 +115,32 @@ func TestConflictTextNamesTheHolderOfAHugePath(t *testing.T) {
 	}
 }
 
+// A message counts a name as it is written there. Wherever the limit falls in an escape, the cut
+// leaves out all of it. A name that needs no escape is cut where a row's field is, even one whose
+// own text reads like an escape.
+func TestAMessageCutsANameBetweenCharacters(t *testing.T) {
+	for _, char := range []string{"\x7f", "\n", "\u0085", "\u202e", "\U000e0001", "ż", "<", "\xff", `\u007f`} {
+		written := display.Inline(char)
+		for lead := range 8 {
+			start := strings.Repeat("a", lead)
+			name := start + strings.Repeat(char, guardStringBudget)
+			want := boundGuardText(name)
+			if written != char {
+				fits := (guardStringBudget - budget.Encoded("…") - lead) / budget.Encoded(written)
+				want = start + strings.Repeat(written, fits) + "…"
+			}
+			if got := inlineShort(name); got != want {
+				t.Errorf("%q after %d letters came out as %q, want %q", char, lead, got, want)
+			}
+		}
+	}
+	for _, name := range []string{strings.Repeat("a", guardStringBudget), strings.Repeat("a", guardStringBudget-7) + "\x7f"} {
+		if got := inlineShort(name); got != display.Inline(name) {
+			t.Errorf("a name that takes the whole limit came out as %q", got)
+		}
+	}
+}
+
 func TestAdvisoryMessageCountsTheOverlapsItDoesNotDescribe(t *testing.T) {
 	rows := make([]map[string]any, maxNamedOverlaps+3)
 	for i := range rows {
@@ -183,6 +210,59 @@ func TestShellRouteBoundsALongListOfExemptPaths(t *testing.T) {
 	}
 	if taken != n {
 		t.Fatalf("claimed %d of %d paths in full", taken, n)
+	}
+}
+
+// The combined route puts a session's lists beside the overlaps, and a client drops an answer over
+// 1 MiB whole (#773). Every name here is full of DEL, which costs the most: one byte of a row's
+// limit, but seven in the message. No registration names a holder that way, so the test does.
+func TestCombinedShellAnswerWorstCaseFitsTheClientRead(t *testing.T) {
+	const clientRead = 1 << 20
+	s, _, _ := testStore(t)
+	name := strings.Repeat("\x7f", 3*guardStringBudget)
+	shell := func(id, directory, kind string, changed ...string) map[string]any {
+		status := map[string]string{}
+		for _, first := range changed {
+			for i := range guardConflictLimit + 5 {
+				status[first+name+fmt.Sprint(i)] = " M"
+			}
+		}
+		return call(t, s, "reconcile", Request{
+			Client: "codex", SessionID: id, Host: name, Cwd: "/" + id + name, Worktree: "/" + id + name, WorktreeID: directory,
+			RemoteURL: scopeRemote, RootCommit: "root", Branch: name, Source: "hook", SuccessionProof: true, Kind: kind, Status: status,
+		})
+	}
+	// A checkout without a key makes automatic claims that conflict. With another key, they are
+	// advisories.
+	unkeyed := shell("unkeyed", "", "before")["session"].(map[string]any)
+	setScope(t, s, unkeyed["repository_id"].(string), "worktree")
+	shell("unkeyed", "", "after", "a")
+	shell("keyed", "dev:1", "before")
+	shell("keyed", "dev:1", "after", "b")
+	shell("caller", "dev:2", "before")
+	if _, err := s.db.Exec("UPDATE Agent SET name=?||id", name); err != nil {
+		t.Fatal(err)
+	}
+	// The case of a letter makes two spellings of one path, and the message names both.
+	out := shell("caller", "dev:2", "after", "A", "B", `\`)
+	caller := out["session"].(map[string]any)
+	if out["conflicts_truncated"] != true || out["advisories_truncated"] != true || out["unchecked_truncated"] != true ||
+		out["claimed_omitted"] == nil || caller["claims_omitted"] == nil {
+		t.Fatal("a list is not at its limit")
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists, _ := json.Marshal([]any{caller["peers"], caller["claims"]})
+	message := budget.Encoded(out["message"].(string))
+	t.Logf("the answer takes %d bytes, %d of them session lists and %d the message", len(raw), len(lists), message)
+	if len(raw) >= clientRead {
+		t.Errorf("a client reads %d bytes and drops this answer of %d", clientRead, len(raw))
+	}
+	// The conflict takes six names and each overlap described takes four. The rest is fixed text.
+	if names := 6 + 4*maxNamedOverlaps; message > names*guardStringBudget+4<<10 {
+		t.Errorf("a message with %d names takes %d bytes", names, message)
 	}
 }
 

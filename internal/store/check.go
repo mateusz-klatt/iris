@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/mateusz-klatt/iris/internal/budget"
-	"github.com/mateusz-klatt/iris/internal/display"
 )
 
 func (t *transaction) check(r Request) (map[string]any, error) {
@@ -180,11 +179,11 @@ func (t *transaction) shellClaim(shell, scope, incomingKey string, c claim) (ski
 
 // where says which checkout holds a claim, so the person refused knows where to ask: the
 // holder's branch, when it is on one, its worktree and its host. Each value is the holder's
-// own and is escaped onto one line, as heldBy's are.
+// own, so it is escaped onto one line and cut short, as heldBy's are.
 func where(c map[string]any) string {
-	place := fmt.Sprintf("worktree %s on %s", display.Inline(fmt.Sprint(c["worktree"])), display.Inline(fmt.Sprint(c["host"])))
+	place := fmt.Sprintf("worktree %s on %s", inlineShort(c["worktree"]), inlineShort(c["host"]))
 	if b := fmt.Sprint(c["branch"]); b != "" {
-		place = "branch " + display.Inline(b) + ", " + place
+		place = "branch " + inlineShort(b) + ", " + place
 	}
 	return "(" + place + ")"
 }
