@@ -62,6 +62,9 @@ type Hub struct {
 	connectorSend bool
 	// connectorPeople lets connectors that send name people (iris serve --connector-people).
 	connectorPeople bool
+	// connectorSelfRegister lets a signed-in person register a client of their own in the console
+	// (iris serve --connector-self-register).
+	connectorSelfRegister bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across

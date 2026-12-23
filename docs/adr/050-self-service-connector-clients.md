@@ -1,7 +1,7 @@
 # ADR 050: A signed-in person adds their own remote MCP connector client
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #794. Amends
-[ADR 045](045-remote-mcp-connector.md). Slice 1 of the [rollout](#rollout) is built.
+[ADR 045](045-remote-mcp-connector.md). Slices 1 and 2 of the [rollout](#rollout) are built.
 
 ## Context
 
@@ -251,6 +251,12 @@ treat personal clients as hub-wide shared clients that any account could approve
 - **Shared password attempt budget.** Verifying `current_password` shares `passwordRate` (5 per
   15 minutes per account) with login and password change. Adding more than five clients in 15
   minutes hits `429` until the window resets.
+- **A client registered under an old password survives a password change.** The change ends every
+  connection but keeps the clients, so that nobody has to set up each assistant again. Someone who
+  knew the old password can have registered a client of their own and kept its secret. It can do
+  nothing until the person approves it, but approving asks for no password. The person could take it
+  for one of theirs, or someone could approve it at their unlocked browser. So the console asks the
+  person after a password change to remove every assistant that they don't recognise.
 - **Restoring a backup taken before a client was removed.** Restore wipes grants but keeps
   `ConnectorClient` rows from the backup. A client removed after the backup reappears in a restore
   (without grants); a person who removed a client because its secret leaked should check their list

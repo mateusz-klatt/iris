@@ -232,7 +232,12 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		if err != nil {
 			writeError(w, err)
 		} else {
-			writeJSON(w, map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token), "connectors": h.connectors})
+			session := map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token),
+				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration()}
+			if h.connectors {
+				session["connector_mcp_url"] = h.connectorIssuer()
+			}
+			writeJSON(w, session)
 		}
 	case "POST /v1/ui/password":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
@@ -267,6 +272,17 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		}
 	case "POST /v1/ui/connector/revoke":
 		h.connectorRevokeOwn(w, r, p)
+	case "GET /v1/ui/connector/clients":
+		clients, err := h.store.OwnConnectorClients(r.Context(), p)
+		if err != nil {
+			writeError(w, err)
+		} else {
+			writeJSON(w, map[string]any{"clients": clients})
+		}
+	case "POST /v1/ui/connector/clients":
+		h.connectorAddOwn(w, r, p)
+	case "POST /v1/ui/connector/clients/remove":
+		h.connectorRemoveOwn(w, r, p)
 	case "GET /v1/ui/watch":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
 		if err != nil {
@@ -385,16 +401,7 @@ func (h *Hub) consolePassword(w http.ResponseWriter, r *http.Request, p store.Pr
 		writeError(w, &store.Error{Code: "bad_request", Message: "new password must contain at least 15 code points and at most 1024 UTF-8 bytes"})
 		return
 	}
-	if !h.console.passwordRate(w, h.now(), account.Username) {
-		return
-	}
-	good, err := h.console.verify(input.Current, account.PasswordHash)
-	if errors.Is(err, consoleauth.ErrBusy) {
-		rateLimited(w, 1)
-		return
-	}
-	if err != nil || !good {
-		consoleFailure(w)
+	if !h.consoleCurrentPassword(w, account, input.Current) {
 		return
 	}
 	hash, err := h.console.create(input.New)
@@ -412,6 +419,25 @@ func (h *Hub) consolePassword(w http.ResponseWriter, r *http.Request, p store.Pr
 	}
 	h.consoleSetCookie(w, r, consoleCookieName, "", -1)
 	writeJSON(w, map[string]any{"login_required": true})
+}
+
+// consoleCurrentPassword checks the signed-in account's own password, for an action that a browser
+// session alone must not allow. It answers a refusal itself. A wrong password is a 401 that leaves
+// the session signed in, and counts against the same limit as a failed sign-in.
+func (h *Hub) consoleCurrentPassword(w http.ResponseWriter, account store.ConsoleAccount, password string) bool {
+	if !h.console.passwordRate(w, h.now(), account.Username) {
+		return false
+	}
+	good, err := h.console.verify(password, account.PasswordHash)
+	if errors.Is(err, consoleauth.ErrBusy) {
+		rateLimited(w, 1)
+		return false
+	}
+	if err != nil || !good {
+		consoleFailure(w)
+		return false
+	}
+	return true
 }
 func (h *Hub) consoleProfile(w http.ResponseWriter, r *http.Request, p store.Principal) {
 	var input struct {
