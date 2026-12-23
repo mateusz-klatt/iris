@@ -114,6 +114,11 @@ func (t *transaction) replayGroupedTouch(e execution, cached map[string]any) (ma
 func (t *transaction) checkTouchReplay(e execution, repo, path, promised string, formerlyScoped, needsClaim bool, replay *touchReplay) error {
 	p := replay.repos[repo]
 	if p == nil {
+		// A saved answer names its repository itself, and the checkout in the repeated call can lead
+		// elsewhere by now. So a member's token needs access to the one whose claims are read here.
+		if err := t.scope.requireWrite(repo); err != nil {
+			return err
+		}
 		p = &replayRepository{}
 		err := t.row("SELECT case_policy,conflict_action,auto_claim_scope FROM Repository WHERE id=?", repo).Scan(&p.policy, &p.action, &p.scope)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

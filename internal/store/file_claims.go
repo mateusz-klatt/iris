@@ -289,6 +289,11 @@ func (t *transaction) fileRepository(e execution, g ClaimGroup) (string, string,
 		return e.Repo, shown, t.rememberRepository(r, e.Repo)
 	}
 	repo, ambiguous, err := t.resolveRepository(r)
+	if err == nil {
+		// requireGroups asked before the call placed anything. A group before this one can have
+		// stored another path for this worktree ID since.
+		err = t.scope.requireWrite(repo)
+	}
 	if err != nil || (repo == "" && ambiguous) {
 		return "", "", err
 	}
