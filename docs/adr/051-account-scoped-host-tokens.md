@@ -111,6 +111,10 @@ live `ConsoleRepositoryAccess` grants inside the operation's store transaction:
 | `token-scope`, `hooks_seen`, `ui_doctor_put` | Bound to `t.boundHost` as in ADR 040. |
 | Owner routes (`forget`, `merge`, `merge_outside`, `contact`, `unalias`, `policy`, `/v1/tokens`, `/v1/connector/clients`) | Refused (`403 forbidden`), for operator-owned host tokens too. |
 
+An operation that has no row here is refused for a member's token (`403 forbidden`). So a route that
+is added later stays closed to members until this table and the store get a rule for it. A test goes
+through every machine route and fails for one without a rule.
+
 #### Repository lookup and new repositories (anti-squatting)
 
 When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_files`,

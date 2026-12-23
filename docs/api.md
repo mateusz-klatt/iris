@@ -1747,7 +1747,11 @@ and its host's own sessions outside git. Each call checks the grants that hold a
 | Any call that names an Execution | `rw` on that Execution's repository |
 | Sending mail | also `rw` on the repository of each recipient |
 | Reading mail and replying to it | also `ro` or `rw` on the repository that the message came from |
-| `GET /v1/agents`, `GET /v1/claims` | `ro` or `rw` on each repository that is listed |
+| `GET /v1/agents`, `GET /v1/agents/page`, `GET /v1/claims` | `ro` or `rw` on each repository that is listed |
+
+`GET /v1/status`, `GET /v1/token-scope`, `GET /v1/hooks/seen` and `PUT /v1/ui/doctor` work as for any
+bound token. Every other call is refused with `403 forbidden`, `a member's host token does not
+authorize this operation`.
 
 - **Missing `rw`** gives `403 forbidden`, `this host token cannot access this repository`. A checkout
   that belongs to no repository on the hub gets the same answer, because a member's computer can't
