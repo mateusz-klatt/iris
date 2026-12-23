@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mateusz-klatt/iris/internal/display"
+	"github.com/mateusz-klatt/iris/internal/gitinfo"
 )
 
 // ClaimGroup is the paths of one tool call that lie in one checkout, relative to that
@@ -617,14 +618,13 @@ func sameWorktree(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
-// win32Path drops the trailing dots and spaces that Win32 removes from each name of a path. A name
-// made only of them is left alone, as Win32 does not reduce it to nothing.
-func win32Path(p string) string {
-	parts := strings.Split(p, "/")
-	for i, part := range parts {
-		if t := strings.TrimRight(part, ". "); t != "" {
-			parts[i] = t
-		}
+// checkoutPath is an explicit claim's path inside its checkout: the part of p, which is relative to
+// the session's repository, below the checkout's place there (ADR 033). In a Windows checkout the
+// names first lose the dots and spaces that Windows strips, by the rule that the hook's paths and
+// the prefix already follow, so that both name one file alike.
+func checkoutPath(p, prefix, worktree string) (string, bool) {
+	if windowsDisplay(worktree) {
+		p = strings.Join(gitinfo.WindowsNames(strings.Split(p, "/"), false), "/")
 	}
-	return strings.Join(parts, "/")
+	return strings.CutPrefix(p, prefix+"/")
 }

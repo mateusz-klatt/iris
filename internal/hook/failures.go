@@ -139,7 +139,7 @@ var fixedFailures = []string{
 	"hub request failed: too_large (" + hubclient.LimitClaim + ")",
 	"hub request failed: too_large (" + hubclient.LimitRequestBody + ")",
 	"hub request failed: too_large (unknown)",
-	failHubRedirect, failHubTooLarge, failHubNoExecution, failHubNoAction, failStatusTooLarge,
+	failHubRedirect, failHubTooLarge, failHubNoExecution, failHubNoAction, failStatusTooLarge, gitinfo.ErrGitRoot.Error(),
 	hubclient.ErrInvalidHostID.Error(), failHostBindingRequired, failHostMismatch, failExecutionUnavailable,
 }
 
@@ -394,6 +394,7 @@ func failureText(err error) string {
 		{hubclient.ErrNoExecution, failHubNoExecution},
 		{hubclient.ErrNoAction, failHubNoAction},
 		{gitinfo.ErrStatusTooLarge, failStatusTooLarge},
+		{gitinfo.ErrGitRoot, gitinfo.ErrGitRoot.Error()},
 	} {
 		if errors.Is(err, known.err) {
 			return known.text

@@ -14,7 +14,6 @@ import (
 	"github.com/mateusz-klatt/iris/internal/display"
 	"github.com/mateusz-klatt/iris/internal/gitinfo"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
-	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
 // rename and hostname are replaced in tests. Neither can be made to fail through
@@ -29,9 +28,7 @@ func hookPath(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := proc.OnPath(ctx, "git", "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-	cmd.Dir = repo.Worktree
-	out, err := cmd.Output()
+	out, err := gitinfo.Command(ctx, repo.Worktree, "rev-parse", "--path-format=absolute", "--git-path", "hooks").Output()
 	if err != nil {
 		return "", fmt.Errorf("find Git hooks directory: %w", err)
 	}
@@ -384,9 +381,7 @@ func AdvisoryText(items []hubclient.Advisory, total *int, truncated bool) string
 // submodule is listed even when the configuration ignores it, because Git commits it all the same.
 func staged(ctx context.Context, worktree string, commit ...string) ([]string, error) {
 	args := append(append([]string{"diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"}, commit...), "--")
-	cmd := proc.OnPath(ctx, "git", args...)
-	cmd.Dir = worktree
-	out, err := cmd.Output()
+	out, err := gitinfo.Command(ctx, worktree, args...).Output()
 	if err != nil {
 		return nil, err
 	}

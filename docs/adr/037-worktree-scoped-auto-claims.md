@@ -219,8 +219,9 @@ of an opted-in repository, not only to a coordinator's delegates.
    reducing the filesystem root. For comparison and legacy fallback, Windows drive-letter and UNC
    paths (`C:\repo` and `\\server\share\repo`) both use forward slashes and ADR 003's Unicode
    canonical caseless rule, `NFD(cases.Fold(NFD(path)))`, not ASCII-only folding. Drive letters are
-   upper-case, the UNC server and share remain part of the root, and Win32 trailing dots and spaces
-   are removed from each component. The stored display path retains its canonical
+   upper-case, the UNC server and share remain part of the root, and each component loses the
+   trailing dots and spaces that Win32 strips at its place in the path (ADR 003), so a space in the
+   middle of a path stays. The stored display path retains its canonical
    spelling rather than the folded comparison spelling. POSIX paths retain case. On macOS,
    WorktreeID, rather than unconditional case folding, makes path spellings on a case-insensitive
    volume share an identity; case-sensitive volumes exist there too.

@@ -624,19 +624,25 @@ func TestAnExplicitClaimInASubmoduleLiesInItsRepository(t *testing.T) {
 }
 
 // On a Windows checkout, an explicit claim's names lose the trailing dots and spaces Windows strips,
-// as the hook's paths do, so the two meet; a POSIX checkout keeps such names as they are.
+// as the hook's paths do, so the two meet. Windows keeps a space in the middle of a path, so there it
+// belongs to the name. A POSIX checkout keeps such names as they are.
 func TestAnExplicitClaimInAWindowsCheckoutFoldsWin32Names(t *testing.T) {
 	s, _, _ := testStore(t)
 	out := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: "win", Cwd: `C:\snapper`, Worktree: `C:\snapper`, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook"})
 	win := Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
-	sub := ClaimGroup{Worktree: `C:\snapper\frontend`, RemoteURL: frontendRemote, RootCommit: "frontend-root", Prefix: "frontend"}
-	for path, want := range map[string]string{"frontend./src./x.ts": "src/x.ts", "frontend/src /y.ts": "src/y.ts"} {
-		r := claimRequest(win, "win-"+path, path, "exact")
-		r.Checkout = &sub
+	for _, c := range []struct{ worktree, prefix, path, want string }{
+		{`C:\snapper\frontend`, "frontend", "frontend./src./x.ts", "src/x.ts"},
+		{`C:\snapper\frontend`, "frontend", "frontend/src /y.ts. ", "src /y.ts"},
+		{`C:\snapper\frontend`, "frontend", "frontend/.../b.", ".../b"},
+		{`\\?\C:\snapper\frontend `, "frontend ", "frontend /src./v.ts", "src/v.ts"},
+		{`\\server\snapper\frontend`, "frontend", "frontend./src./u.ts", "src/u.ts"},
+	} {
+		r := claimRequest(win, "win-"+c.worktree+c.path, c.path, "exact")
+		r.Checkout = &ClaimGroup{Worktree: c.worktree, RemoteURL: frontendRemote, RootCommit: "frontend-root", Prefix: c.prefix}
 		fence := call(t, s, "claim_files", r)["fence"]
 		var stored string
-		if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", fence).Scan(&stored); err != nil || stored != want {
-			t.Fatalf("%q stored as %q, want %q, %v", path, stored, want, err)
+		if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", fence).Scan(&stored); err != nil || stored != c.want {
+			t.Fatalf("%q in %s stored as %q, want %q, %v", c.path, c.worktree, stored, c.want, err)
 		}
 	}
 	parent, _ := register(t, s, "parent", "/src/snapper", superRemote, "snapper-root")
@@ -648,8 +654,5 @@ func TestAnExplicitClaimInAWindowsCheckoutFoldsWin32Names(t *testing.T) {
 	var stored string
 	if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", fence).Scan(&stored); err != nil || stored != "src./z.ts" {
 		t.Fatalf("a POSIX name was folded to %q, %v", stored, err)
-	}
-	if got := win32Path("a/.../b."); got != "a/.../b" {
-		t.Fatalf("win32Path: %q", got)
 	}
 }
