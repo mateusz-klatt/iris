@@ -41,12 +41,15 @@ var checkoutPrefix = regexp.MustCompile(`^checkout:` + quotedCheckoutField + `:(
 func cleanRepositoryAlias(alias string) string {
 	prefix := checkoutPrefix.FindString(alias)
 	field := alias[len(prefix):]
-	if strings.HasPrefix(field, `"literal:`) {
-		literal, _ := strconv.Unquote(field) // a damaged quoted field supplies no remote
-		remote := strings.TrimPrefix(literal, "literal:")
-		return prefix + strconv.Quote("literal:"+gitinfo.StripRemoteCredentials(remote))
+	if !strings.HasPrefix(field, `"literal:`) && !strings.HasPrefix(field, `"remote:`) {
+		return alias
 	}
-	return alias
+	value, _ := strconv.Unquote(field) // a damaged quoted field supplies no remote
+	kind, remote, _ := strings.Cut(value, ":")
+	if remote = gitinfo.StripRemoteCredentials(remote); remote == "" {
+		kind = "literal" // as checkoutRepositoryAlias records an absent remote
+	}
+	return prefix + strconv.Quote(kind+":"+remote)
 }
 
 // cleanStoredRemotes runs before startup commits or opens for requests. The
@@ -65,9 +68,13 @@ func (t *transaction) cleanStoredRemotes() error {
 		clean       func(string) string
 	}
 	fields := []remoteField{
-		{`SELECT rowid,alias FROM RepositoryAlias WHERE alias GLOB 'checkout:*"literal:*@*"'`,
+		{"SELECT rowid,alias FROM RepositoryAlias WHERE alias GLOB 'checkout:*'",
 			"UPDATE OR REPLACE RepositoryAlias SET alias=? WHERE rowid=?", cleanRepositoryAlias},
-		{"SELECT rowid,remote_url FROM WorktreeAlias WHERE instr(remote_url,'@')>0",
+		// A shared alias is a host and a path, which hold no userinfo. One that cleaning changes
+		// was made from a remote that now counts as absent, and an absent remote has no such alias.
+		{"SELECT rowid,substr(alias,8) FROM RepositoryAlias WHERE alias GLOB 'remote:*'",
+			"DELETE FROM RepositoryAlias WHERE rowid=?2", gitinfo.StripRemoteCredentials},
+		{"SELECT rowid,remote_url FROM WorktreeAlias",
 			"UPDATE WorktreeAlias SET remote_url=? WHERE rowid=?", gitinfo.StripRemoteCredentials},
 	}
 	if len(renamed) > 0 {
