@@ -260,15 +260,15 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 // receipts is what the sender of message may see of it: each recipient's name, repository
 // and delivery state, and when it was acked or said handled (ADR 005). No subject or body.
 // Undelivered mail flags a non-human recipient with no active Execution, as in delivery problems.
-// Any Execution of the sending agent may ask; to anyone else the message does not exist.
+// Any Execution of the sending agent may ask; to anyone else the message does not exist. It lies in
+// that agent's own repository, so a member's token needs no further check (ADR 051).
 func (t *transaction) receipts(r Request, message string) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
 	if err != nil {
 		return nil, err
 	}
-	visible, args := t.scope.sql("m.repository_id", false)
 	var sender, account, username, display, correspondence, connector string
-	if err = t.row("SELECT x.agent_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Message m JOIN Execution x ON x.id=m.sender_execution_id WHERE m.id=? AND "+visible, append([]any{message}, args...)...).Scan(&sender, &account, &username, &display, &correspondence, &connector); err != nil {
+	if err = t.row("SELECT x.agent_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'') FROM Message m JOIN Execution x ON x.id=m.sender_execution_id WHERE m.id=?", message).Scan(&sender, &account, &username, &display, &correspondence, &connector); err != nil {
 		return nil, missing(err, "unknown message")
 	}
 	if sender != e.AgentID {
