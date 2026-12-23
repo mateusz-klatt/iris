@@ -15,7 +15,9 @@ const (
 	// MaxOwnHostTokens bounds what one account has at a time: its active tokens and the codes that
 	// can still become one.
 	MaxOwnHostTokens = 10
-	// HostEnrollmentLifetime is how long a code works, on the connector clock.
+	// HostEnrollmentLifetime is how long a code works, on the connector clock. If the hub crashes and
+	// its wall clock is set back before the next start, a code can get up to that time again (ADR 045,
+	// Clock rollback).
 	HostEnrollmentLifetime = 5 * time.Minute
 
 	maxHostLabel = 64
@@ -56,8 +58,8 @@ func ValidateHostLabel(label string) error {
 	return nil
 }
 
-// hostName is a random name for a computer or its token: the prefix and 64 bits in hex.
-func hostName(prefix string) string { return id(prefix)[:len(prefix)+16] }
+// shortID is id with 64 random bits instead of 128. People read these in lists and commands.
+func shortID(prefix string) string { return id(prefix)[:len(prefix)+16] }
 
 // CreateHostEnrollment makes a code with which the signed-in person adds one computer. The code
 // exists nowhere else: only its SHA-256 digest is stored. before is the account whose password the
@@ -67,7 +69,7 @@ func (s *Store) CreateHostEnrollment(ctx context.Context, p Principal, before Co
 		return HostEnrollment{}, "", err
 	}
 	code, digest := connectorToken()
-	e := HostEnrollment{ID: id("he_"), HostID: hostName("h_"), Label: label}
+	e := HostEnrollment{ID: id("he_"), HostID: shortID("h_"), Label: label}
 	err := s.transact(ctx, func(t *transaction) error {
 		account, err := t.connectorPerson(p)
 		if err != nil {
@@ -93,7 +95,7 @@ func (s *Store) CreateHostEnrollment(ctx context.Context, p Principal, before Co
 				Details: map[string]any{"limit": "host_token_limit"}}
 		}
 		if _, err = t.execQuiet("INSERT INTO HostEnrollment(id,digest,owner_account_id,host_id,token_name,label,created_ms,expires_ms) VALUES(?,?,?,?,?,?,?,?)",
-			e.ID, digest, account.ID, e.HostID, hostName("ht_"), label, e.CreatedMS, e.ExpiresMS); err != nil {
+			e.ID, digest, account.ID, e.HostID, shortID("ht_"), label, e.CreatedMS, e.ExpiresMS); err != nil {
 			return err
 		}
 		return t.consoleAction(account.ID, account.ID, "host_enroll_create")
@@ -230,8 +232,8 @@ func (s *Store) RevokeOwnHost(ctx context.Context, p Principal, name string) (di
 	return digest, nil
 }
 
-// CancelHostEnrollment deletes one of the signed-in person's codes that no computer has used. A used
-// code is unknown, so nobody takes a computer that has its token for one that never got it.
+// CancelHostEnrollment deletes one of the signed-in person's codes that no computer has used, expired
+// or not. A used one is unknown: an answer that it was cancelled would hide the computer it added.
 func (s *Store) CancelHostEnrollment(ctx context.Context, p Principal, enrollmentID string) error {
 	return s.transact(ctx, func(t *transaction) error {
 		account, err := t.connectorPerson(p)

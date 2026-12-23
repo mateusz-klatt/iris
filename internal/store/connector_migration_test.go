@@ -122,6 +122,7 @@ INSERT INTO ConnectorRefresh(digest,grant_id,created_ms,expires_ms,spent_ms)
 		{expiredConnectorBatch("ConnectorCode"), "connector_code_expiry", []any{now, connectorSweepBatch}},
 		{expiredConnectorBatch("ConnectorRequestUsed"), "connector_request_used_expiry", []any{now, connectorSweepBatch}},
 		{expiredConnectorBatch("ConnectorAccessHistory"), "connector_access_history_expiry", []any{now, connectorSweepBatch}},
+		{expiredConnectorBatch("HostEnrollment"), "host_enrollment_expiry", []any{now, connectorSweepBatch}},
 		{"SELECT COUNT(*) FROM ConnectorClient WHERE owner_account_id=?", "connector_client_owner", []any{f.account.ID}},
 	} {
 		rows, err := f.s.db.Query("EXPLAIN QUERY PLAN "+probe.sql, probe.args...)
