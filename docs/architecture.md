@@ -2251,8 +2251,13 @@ that browser session. These controls do not change the startup gate; use the
 owner setup and restart procedure in ADR 020 and the console runbook.
 
 The account overview describes each visible repository with `console_access`:
-`ro` or `rw`. Member compose/reply requires a selected writable origin, explicit
-Agent IDs in writable repositories and a parent in the scoped thread. Members
+`ro` or `rw`. A member who may write in any repository can start a message without
+choosing one first. It starts in the repository the mailbox shows if they may write
+there, otherwise in the first one where they may, and the mailbox stays as it is. A
+reply goes from the repository the mailbox shows, or from its parent's when it shows
+all of them. The form is there only if the member may write in that one, so a parent
+whose repository they can't see needs a chosen repository. Both take explicit Agent
+IDs in writable repositories, and a reply a parent in the scoped thread. Members
 never call the shared read/ACK action and have no revoke/diagnostics/admin
 controls. These controls describe current capabilities; every request remains
 subject to store authorization. Messages show immutable person attribution
