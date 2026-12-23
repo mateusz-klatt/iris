@@ -108,6 +108,8 @@ func listTokenCommand(ctx context.Context, client *hubclient.Client, stdout io.W
 			HostID         string `json:"host_id"`
 			LastUse        *int64 `json:"last_used_ms"`
 			LastMachineUse *int64 `json:"last_machine_use_ms"`
+			OwnerAccountID string `json:"owner_account_id"`
+			Label          string `json:"label"`
 		} `json:"tokens"`
 	}
 	if err := client.Do(ctx, "GET", "/v1/tokens", nil, &out); err != nil {
@@ -137,6 +139,10 @@ func listTokenCommand(ctx context.Context, client *hubclient.Client, stdout io.W
 		}
 		if token.LastMachineUse != nil {
 			_, _ = fmt.Fprintf(stdout, "\tlast_machine_use=%s", tokenUseTime(token.LastMachineUse))
+		}
+		if token.OwnerAccountID != "" {
+			// The account's person chose the label, so it is quoted like the host ID.
+			_, _ = fmt.Fprintf(stdout, "\towner=%s\tlabel=%s", token.OwnerAccountID, strconv.QuoteToASCII(token.Label))
 		}
 		_, _ = fmt.Fprintln(stdout)
 	}

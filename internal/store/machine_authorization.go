@@ -28,6 +28,20 @@ func hostMismatch() error {
 	return bindingRefusal("host_mismatch", "This credential cannot act for this host. Run iris doctor and use the host's owner-issued token.")
 }
 
+// memberOperations are the operations that keep to a member's repositories, by the checks below and in
+// their own code (ADR 051). A member's token gets no other one. So a new operation stays closed to it
+// until its author has decided what a member's computer may see and change there.
+var memberOperations = map[string]bool{
+	"status": true, "hooks_seen": true, "ui_doctor_put": true,
+	"sessions": true, "sessions_outside": true, "succeed": true, "bind": true, "heartbeat": true, "end": true,
+	"check": true, "reconcile": true, "reconcile_scoped": true, "touch": true, "touch_files": true,
+	"claim": true, "claim_files": true, "claim_batch": true, "release": true,
+	"delegate_invite": true, "delegate_accept": true, "delegate_release": true,
+	"messages": true, "inbox": true, "inbox_receipt": true, "ack": true, "receipts": true,
+	"read_body": true, "read_message_body": true, "history": true, "thread": true,
+	"events": true, "validate": true, "monitor_cursor": true, "agents": true, "agents_page": true, "claims": true, "agent_presence": true,
+}
+
 func (t *transaction) authorizeMachine(p Principal, operation string, r Request) error {
 	if len(p.SessionDigest) != 0 {
 		return fail("forbidden", "mixed machine and console credentials")
@@ -52,7 +66,7 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 		selectsClient, actor = needsHost, r.ExecutionID
 	case "heartbeat", "end", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release",
 		"delegate_invite", "delegate_accept", "delegate_release", "messages", "inbox", "inbox_receipt", "ack",
-		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "claims", "agent_presence":
+		"receipts", "read_body", "read_message_body", "history", "thread", "events", "validate", "monitor_cursor", "agents", "agents_page", "claims", "agent_presence":
 		actor = r.ExecutionID
 	default:
 		return fail("forbidden", "machine credentials do not authorize this operation")
@@ -66,6 +80,14 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 			return err
 		}
 		t.boundHost = credential.host
+		if credential.member != "" {
+			if !memberOperations[operation] {
+				return fail("forbidden", "a member's host token does not authorize this operation")
+			}
+			if t.scope, err = t.memberScope(credential.member, credential.host); err != nil {
+				return err
+			}
+		}
 	} else if t.s.hostTokensEnforced && operation != "status" {
 		return hostBindingRequired()
 	}
@@ -102,6 +124,12 @@ func (t *transaction) authorizeMachine(p Principal, operation string, r Request)
 	if operation == "messages" {
 		return fail("bad_request", "execution id is required")
 	}
+	switch operation {
+	case "agents", "agents_page", "claims":
+		if r.RepositoryID != "" && !t.scope.reads(r.RepositoryID) {
+			return fail("not_found", "unknown repository")
+		}
+	}
 	return nil
 }
 
@@ -114,33 +142,48 @@ func (t *transaction) activeTokenHost(digest []byte) (string, error) {
 
 type hostTokenBinding struct {
 	name, host, observationHost string
+	// member is the account that owns the token, when its repository grants limit the token.
+	member string
 }
 
+// activeTokenBinding answers only for a token that works now: an account's token stops with the
+// account, and is always bound to a host (ADR 051).
 func (t *transaction) activeTokenBinding(digest []byte) (hostTokenBinding, error) {
 	if len(digest) != sha256.Size {
 		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
 	var host, observation sql.NullString
-	var name string
-	if err := t.row("SELECT name,host_id,observation_host_id FROM HostToken WHERE digest=? AND revoked_ms IS NULL", digest).Scan(&name, &host, &observation); err != nil {
+	var name, owner, role string
+	if err := t.row(`SELECT h.name,h.host_id,h.observation_host_id,COALESCE(h.owner_account_id,''),COALESCE(a.role,'')
+ FROM HostToken h LEFT JOIN ConsoleAccount a ON a.id=h.owner_account_id AND a.disabled=0
+ WHERE h.digest=? AND h.revoked_ms IS NULL`, digest).Scan(&name, &host, &observation, &owner, &role); err != nil {
 		return hostTokenBinding{}, absent(err, "unauthorized", invalidMachineToken)
 	}
-	if (host.Valid && !config.ValidHostID(host.String)) || (!host.Valid && t.s.hostTokensEnforced) {
+	if (host.Valid && !config.ValidHostID(host.String)) || (!host.Valid && (t.s.hostTokensEnforced || owner != "")) {
 		return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
 	}
-	return hostTokenBinding{name: name, host: host.String, observationHost: observation.String}, nil
+	binding := hostTokenBinding{name: name, host: host.String, observationHost: observation.String}
+	if owner != "" && role != "operator" {
+		if role != "member" {
+			return hostTokenBinding{}, fail("unauthorized", invalidMachineToken)
+		}
+		binding.member = owner
+	}
+	return binding, nil
 }
 
 func (t *transaction) authorizeMachineActor(id string) error {
-	var exists bool
 	if t.boundHost != "" {
-		if err := t.row("SELECT EXISTS(SELECT 1 FROM Execution WHERE id=? AND host_id=? AND client<>'human')", id, t.boundHost).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
+		var repo, state string
+		err := t.row("SELECT repository_id,state FROM Execution WHERE id=? AND host_id=? AND client<>'human'", id, t.boundHost).Scan(&repo, &state)
+		if errors.Is(err, sql.ErrNoRows) {
 			return bindingRefusal("execution_unavailable", "Execution unavailable to this credential. Run iris doctor and check the session binding.")
 		}
-		return nil
+		// One that is no longer active is refused as lost later, so its client registers again.
+		if err != nil || state != "active" {
+			return err
+		}
+		return t.scope.requireWrite(repo)
 	}
 	var host, client string
 	if err := t.row("SELECT host_id,client FROM Execution WHERE id=?", id).Scan(&host, &client); errors.Is(err, sql.ErrNoRows) {

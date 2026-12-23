@@ -108,7 +108,7 @@ func TestOpenLatestSchemaLeavesTablesUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemaThrough32(t, db)
-	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + "COMMIT;"); err != nil {
+	if _, err := db.Exec("BEGIN;\n" + mailboxRetentionSchema + hostTokenBindingSchema + correspondenceLabelSchema + agentPresenceSchema + visibleMailSchema + connectorSchema + connectorOAuthSchema + connectorRetentionSchema + connectorSenderSchema + personDeliverySchema + connectorRetryTimeSchema + retryClockSchema + connectorOwnerSchema + hostTokenOwnerSchema + "COMMIT;"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(firstRetryClockSQL, 0); err != nil {

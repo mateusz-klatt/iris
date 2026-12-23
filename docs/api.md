@@ -719,7 +719,24 @@ restore forgotten messages or freeze a changing conversation (ADR 011).
 
 ## Peers and status
 
-`GET /v1/agents?repository_id=...` lists agents and their current state.
+`GET /v1/agents?repository_id=...` lists agents and their current state, and with `all=1` those of
+every repository. It returns every agent that the hub still keeps, so the answer grows with the hub's
+age.
+
+`GET /v1/agents/page` takes the same parameters and lists only the agents that match, a page at a time:
+
+| Parameter | Lists |
+|---|---|
+| `state` | `live`: agents whose latest Execution is active. `inactive`: all others. `ended`, `lost` and `offline` are kinds of inactive, and `offline` means that the hub has no Execution of the agent |
+| `name` | the agent with exactly this name |
+| `name_prefix` | agents whose name begins with this text, taken literally |
+| `limit` | this many agents in a page, 50 by default and 100 at most |
+| `before` | the next page. Pass the `next` of the page before and the same other parameters. A cursor of another list is `bad_request` |
+
+Live agents come first, then the most recently seen, then by name. A row has the same fields as in the
+whole list, and the repository's human inbox is left out. The last page has no `next`. An
+`execution_id` is checked for every token here, also with `all=1`. A hub up to 1.1 doesn't have this
+route and answers `404 not_found`, "unknown API route".
 
 `GET /v1/hooks/seen?host=...` says, for each client on that host, when its hooks last reached the
 hub: `{"clients":{"codex":"2026-11-07T21:00:00Z"}}`. A hook counts when it registers a session,
@@ -747,9 +764,9 @@ snapshot.
 
 The bearer-authenticated GET routes listed below accept `generation` in the query and reject
 malformed or negative values. A positive value is checked by `GET /v1/events`,
-`GET /v1/watch` and `GET /v1/messages/{id}/status`, and by `GET /v1/claims` and `GET /v1/agents`
-when they name `execution_id` (but not `GET /v1/agents` with `all=1`, except for a host-bound
-token, ADR 040); if it is stale, the hub answers `lost`.
+`GET /v1/watch` and `GET /v1/messages/{id}/status`, and by `GET /v1/claims`, `GET /v1/agents` and
+`GET /v1/agents/page` when they name `execution_id` (but not `GET /v1/agents` with `all=1`, except
+for a host-bound token, ADR 040); if it is stale, the hub answers `lost`.
 
 The following reads check Execution liveness but ignore a valid `generation`:
 `GET /v1/inbox`, `GET /v1/messages/history`, `GET /v1/threads/{id}`,
@@ -879,7 +896,7 @@ hooks to different hubs.
 | Tool | Does |
 |---|---|
 | `whoami` | Own agent, Execution, repository, binding rung |
-| `peers` | Who else is working here |
+| `peers` | Who else is working here. `state`, `name`, `name_prefix`, `before` and `limit` list only some agents, in pages, as `GET /v1/agents/page` does. Without them the list holds every agent the hub keeps. A hub up to 1.1 can't filter, and the tool then answers `unsupported` instead of listing everything |
 | `send` | Send a message |
 | `inbox` | Fetch messages |
 | `ack` | Acknowledge a delivery; with `handled`, say it was acted on |
@@ -918,8 +935,8 @@ text differently:
   keeps its `code`, `message` and `details` beside the leading `notice`. If the claim operation
   reports a conflict, `details` includes `key` and `hub_details`. A conflict during binding
   precedes the operation and carries no claim retry key.
-  The hub's HTTP answers (`GET /v1/agents`, `GET /v1/claims` and `POST /v1/claims*`) do not add
-  this `notice`.
+  The hub's HTTP answers (`GET /v1/agents`, `GET /v1/agents/page`, `GET /v1/claims` and
+  `POST /v1/claims*`) do not add this `notice`.
 - **Remote connector.** Each successful tool result leads with a top-level `notice` and puts all
   externally supplied text inside `untrusted_data`. Generated IDs and structural fields stay
   outside it. Argument and operation refusals return only error text.
@@ -1732,10 +1749,15 @@ duplicate returns `conflict`.
 and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used_ms`, `requests`,
 `host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
 `denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
+The token of a computer that a person added themselves
+([ADR 051](adr/051-account-scoped-host-tokens.md)) also has `owner_account_id`, the console account
+it belongs to, and `label`, what the person calls the computer. All other entries leave both out.
+`iris token list` ends the line of such a token with `owner=<account>` and `label="<label>"`.
 The token itself is available only in the creation response.
-`DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name.
-A revoked name can be added again with a fresh secret. The legacy file token is
-rotated through its file rather than this API.
+`DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name. For a
+[personal token](#personal-host-tokens) it also ends the computer's sessions and claims.
+A revoked name can be added again with a fresh secret, and then belongs to nobody. The legacy file
+token is rotated through its file rather than this API.
 
 `PUT /v1/tokens/{name}/observation-host` assigns an owner-verified comparison host to an active
 legacy label in compatibility mode. Send `{"host_id":"workstation"}` to set it or
@@ -1753,6 +1775,38 @@ label or secret. An invalid or revoked credential gets the generic `401 unauthor
 An Execution in a host's context of sessions outside git takes no claim: `POST /v1/claims/touch`,
 `/v1/claims/touch/files`, `/v1/claims`, `/v1/claims/files`, `/v1/claims/batch` and every shell reconciliation answer
 `outside_git` (HTTP 400), before any replay, wait or conflict. Release and end stay open (ADR 034).
+
+### Personal host tokens
+
+A host token can belong to a console account
+([ADR 051](adr/051-account-scoped-host-tokens.md)). It is always bound to a host, works only while
+the account is enabled, and is refused on every owner route. One of an `operator` reaches every
+repository, like any bound token. One of a `member` reaches what the member may use in the console,
+and its host's own sessions outside git. Each call checks the grants that hold at that moment:
+
+| Call | Needs |
+|---|---|
+| Registering a session, checking a commit, claiming in another checkout | `rw` on the checkout's repository |
+| Any call that names an Execution | `rw` on that Execution's repository |
+| Sending mail | also `rw` on the repository of each recipient |
+| Reading mail and replying to it | also `ro` or `rw` on the repository that the message came from |
+| `GET /v1/agents`, `GET /v1/agents/page`, `GET /v1/claims` | `ro` or `rw` on each repository that is listed |
+
+`GET /v1/status`, `GET /v1/token-scope`, `GET /v1/hooks/seen` and `PUT /v1/ui/doctor` work as for any
+bound token. Every other call is refused with `403 forbidden`, `a member's host token does not
+authorize this operation`.
+
+- **Missing `rw`** gives `403 forbidden`, `this host token cannot access this repository`. A checkout
+  that belongs to no repository on the hub gets the same answer, because a member's computer can't
+  create one. Nothing about a refused checkout is stored.
+- **A recipient, a message or a repository to list** without a grant gets the `not_found` of one that
+  doesn't exist. No count or wake-up includes mail that the member can't read.
+- **A hook in such a checkout**, for example a submodule, keeps a session that stands in an `rw`
+  repository where it is.
+
+When the member loses `rw` on a repository, the sessions and claims there end at once, and those
+sessions are told `lost`. When the account is disabled, or an operator becomes a member, all its
+tokens are revoked for good. A new password leaves them as they are.
 
 ## Remote connector clients
 

@@ -55,8 +55,9 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		// operator merge. Their stable Execution determines local read scope.
 		// The fleet directory (agents with all) checks that Execution only for a
 		// host-bound credential; an owner or legacy token keeps the earlier
-		// behaviour and never answers lost there (ADR 040 compatibility).
-		if (operation == "claims" || (operation == "agents" && (!r.All || t.boundHost != ""))) && r.ExecutionID != "" {
+		// behaviour and never answers lost there (ADR 040 compatibility). Its
+		// filtered form is newer than that rule and always checks it.
+		if (operation == "claims" || operation == "agents_page" || (operation == "agents" && (!r.All || t.boundHost != ""))) && r.ExecutionID != "" {
 			e, err := t.live(r.ExecutionID, r.Generation)
 			if err != nil {
 				return err
@@ -177,6 +178,8 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 				v, err = t.agents(r.RepositoryID)
 			}
 			out = map[string]any{"agents": v}
+		case "agents_page":
+			out, err = t.peersPage(r)
 		case "agent_presence":
 			out, err = t.setOwnPresence(r)
 		case "ui_presence":
@@ -292,8 +295,19 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 const pendingDeliveriesSQL = `SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)`
 
 func (t *transaction) pendingDeliveries(agent string) (int, error) {
+	return t.countMail(pendingDeliveriesSQL, agent)
+}
+
+// unreadMail counts the agent's mail that nobody has acknowledged.
+func (t *transaction) unreadMail(agent string) (int, error) {
+	return t.countMail("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", agent)
+}
+
+// countMail runs a count on Delivery over the mail that the token may see.
+func (t *transaction) countMail(query string, args ...any) (int, error) {
+	visible, more := t.scope.mail()
 	var n int
-	err := t.row(pendingDeliveriesSQL, agent).Scan(&n)
+	err := t.row(query+visible, append(args, more...)...).Scan(&n)
 	return n, err
 }
 
@@ -335,7 +349,9 @@ func (t *transaction) monitorCursor(r Request) (map[string]any, error) {
 	// than the bound keeps the reset and the newest event: the reset wakes the session anyway.
 	var pending, stale int
 	var oldest sql.NullInt64
-	if err = t.row(pendingReplaySQL, t.s.clock.Now().Add(-waitLimit).UnixMilli(), e.AgentID).Scan(&pending, &stale, &oldest); err != nil {
+	visible, args := t.scope.mail()
+	args = append([]any{t.s.clock.Now().Add(-waitLimit).UnixMilli(), e.AgentID}, args...)
+	if err = t.row(pendingReplaySQL+visible, args...).Scan(&pending, &stale, &oldest); err != nil {
 		return nil, err
 	}
 	if from >= cursor || stale > 0 {
@@ -474,7 +490,9 @@ func rewindBlocked(scope, key, worktreeKey string, cs []claim) bool {
 	return false
 }
 
-const agentEventsSQL = `SELECT seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)) FROM Event WHERE seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY seq LIMIT ?`
+// agentEventsSQL takes the condition of hostScope.mail at its one %s: mail that the token may not
+// see needs no attention either.
+const agentEventsSQL = `SELECT seq,kind,kind='inbox_changed' AND object_id NOT IN (SELECT id FROM Delivery WHERE attention=1 AND id NOT IN (SELECT delivery_id FROM Ack)%s) FROM Event WHERE seq>? AND agent_id=? AND (execution_id IS NULL OR execution_id=?) ORDER BY seq LIMIT ?`
 
 func (t *transaction) events(r Request) (map[string]any, error) {
 	e, err := t.live(r.ExecutionID, r.Generation)
@@ -500,15 +518,17 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		var unread int
-		if err = t.row("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", e.AgentID).Scan(&unread); err != nil {
+		unread, err := t.unreadMail(e.AgentID)
+		if err != nil {
 			return nil, err
 		}
 		out["reset"] = true
 		out["snapshot"] = map[string]any{"claims": claims, "unread": unread}
 	} else {
 		// A delivery that is no longer waiting was already seen, so its event needs no attention.
-		rows, err := t.rows(agentEventsSQL, r.After, e.AgentID, e.ID, boundedLimit(r.Limit, 100, 1000))
+		visible, args := t.scope.mail()
+		args = append(args, r.After, e.AgentID, e.ID, boundedLimit(r.Limit, 100, 1000))
+		rows, err := t.rows(fmt.Sprintf(agentEventsSQL, visible), args...)
 		if err != nil {
 			return nil, err
 		}
