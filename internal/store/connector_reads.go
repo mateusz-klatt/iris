@@ -158,6 +158,7 @@ func (t *transaction) consoleAgents(r Request) (map[string]any, error) {
 		name: []string{"ui-agents", t.console.ID, r.RepositoryID},
 		live: connectorLiveSQL, liveArgs: liveArgs,
 		visible: visible, visibleArgs: visibleArgs,
+		seen: lastSeenSQL,
 	})
 	if err != nil {
 		return nil, err

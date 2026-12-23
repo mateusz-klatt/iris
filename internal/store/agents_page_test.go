@@ -71,7 +71,7 @@ func TestPeersPageKeepsTheAgentsThatMatch(t *testing.T) {
 	if len(rows[false]) != 7 {
 		t.Fatalf("unfiltered list: %v", rows[false])
 	}
-	everyone := []string{"api-live", "web-live", "web-ended", "api-ended", "api-lost", "api-offline"}
+	everyone := []string{"api-live", "web-live", "api-ended", "api-lost", "api-offline", "web-ended"}
 	for name, tc := range map[string]struct {
 		ask  Request
 		want []string
@@ -79,7 +79,7 @@ func TestPeersPageKeepsTheAgentsThatMatch(t *testing.T) {
 		"only a limit":              {Request{RepositoryID: repo, Limit: 100}, everyone},
 		"live":                      {Request{RepositoryID: repo, AgentState: "live"}, everyone[:2]},
 		"inactive":                  {Request{RepositoryID: repo, AgentState: "inactive"}, everyone[2:]},
-		"ended":                     {Request{RepositoryID: repo, AgentState: "ended"}, []string{"web-ended", "api-ended"}},
+		"ended":                     {Request{RepositoryID: repo, AgentState: "ended"}, []string{"api-ended", "web-ended"}},
 		"lost":                      {Request{RepositoryID: repo, AgentState: "lost"}, []string{"api-lost"}},
 		"offline":                   {Request{RepositoryID: repo, AgentState: "offline"}, []string{"api-offline"}},
 		"exact name":                {Request{RepositoryID: repo, Agent: "api-ended"}, []string{"api-ended"}},
@@ -89,7 +89,7 @@ func TestPeersPageKeepsTheAgentsThatMatch(t *testing.T) {
 		"retired":                   {Request{RepositoryID: repo, Agent: "api-retired"}, []string{}},
 		"name elsewhere":            {Request{RepositoryID: repo, Agent: "api-elsewhere"}, []string{}},
 		"another repository":        {Request{RepositoryID: elsewhere, Limit: 9}, []string{"api-elsewhere"}},
-		"every repository":          {Request{RepositoryID: repo, All: true, AgentState: "live"}, []string{"api-live", "web-live", "api-elsewhere"}},
+		"every repository":          {Request{RepositoryID: repo, All: true, AgentState: "live"}, []string{"api-elsewhere", "api-live", "web-live"}},
 		"no repository and not all": {Request{Limit: 9}, []string{}},
 		// The Execution knows its repository better than a client that cached another id.
 		"the session's repository": {Request{ExecutionID: asks.ExecutionID, Generation: asks.Generation, RepositoryID: elsewhere, AgentState: "live"}, everyone[:2]},
@@ -118,11 +118,11 @@ func TestPeersPagesFollowOneList(t *testing.T) {
 	ask := Request{RepositoryID: repo, Limit: 4}
 	first := call(t, s, "agents_page", ask)
 	next, _ := first["next"].(string)
-	if got := peerNames(first); !slices.Equal(got, []string{"api-live", "web-live", "web-ended", "api-ended"}) || next == "" {
+	if got := peerNames(first); !slices.Equal(got, []string{"api-live", "web-live", "api-ended", "api-lost"}) || next == "" {
 		t.Fatalf("first page %v, next %q", got, next)
 	}
 	ask.Before = next
-	if last := call(t, s, "agents_page", ask); !slices.Equal(peerNames(last), []string{"api-lost", "api-offline"}) || last["next"] != nil {
+	if last := call(t, s, "agents_page", ask); !slices.Equal(peerNames(last), []string{"api-offline", "web-ended"}) || last["next"] != nil {
 		t.Fatalf("last page %v", last)
 	}
 	for name, other := range map[string]Request{
@@ -137,6 +137,34 @@ func TestPeersPagesFollowOneList(t *testing.T) {
 	}
 }
 
+// Agents renew their leases all the time, and that moves none of them to another page. Nor does the
+// cursor tell that it happened: anyone may page through every agent, and a row shows no time (ADR 004).
+func TestAHeartbeatChangesNoPageOfPeers(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		s, clock, asks, repo, _ := peersHub(t)
+		ask := Request{RepositoryID: repo, All: all, AgentState: "live", Limit: 1}
+		want := peerNames(call(t, s, "agents_page", Request{RepositoryID: repo, All: all, AgentState: "live"}))
+		before := call(t, s, "agents_page", ask)
+		got := peerNames(before)
+		for next := before["next"]; next != nil; {
+			clock.advance(time.Second)
+			call(t, s, "heartbeat", Request{ExecutionID: asks.ExecutionID, Generation: asks.Generation, Source: "shim"})
+			if again := call(t, s, "agents_page", ask); !reflect.DeepEqual(again, before) {
+				t.Fatalf("all=%t: a heartbeat changed the page %v to %v", all, before, again)
+			}
+			if _, err := s.db.Exec("UPDATE Execution SET last_seen_ms=? WHERE state='active'", clock.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			ask.Before = next.(string)
+			before = call(t, s, "agents_page", ask)
+			got, next = append(got, peerNames(before)...), before["next"]
+		}
+		if len(want) < 2 || !slices.Equal(got, want) {
+			t.Errorf("all=%t: the pages have %v, the whole list %v", all, got, want)
+		}
+	}
+}
+
 // Expiry runs before the list is read, so a session that stopped renewing its lease is not live.
 func TestPeersPageDoesNotCallALapsedSessionLive(t *testing.T) {
 	s, clock, _, repo, _ := peersHub(t)
@@ -144,7 +172,7 @@ func TestPeersPageDoesNotCallALapsedSessionLive(t *testing.T) {
 	if live := peerNames(call(t, s, "agents_page", Request{RepositoryID: repo, AgentState: "live"})); len(live) != 0 {
 		t.Fatalf("lapsed sessions are listed as live: %v", live)
 	}
-	if lost := peerNames(call(t, s, "agents_page", Request{RepositoryID: repo, AgentState: "lost"})); !slices.Equal(lost, []string{"api-live", "web-live", "api-lost"}) {
+	if lost := peerNames(call(t, s, "agents_page", Request{RepositoryID: repo, AgentState: "lost"})); !slices.Equal(lost, []string{"api-live", "api-lost", "web-live"}) {
 		t.Fatalf("lost: %v", lost)
 	}
 }

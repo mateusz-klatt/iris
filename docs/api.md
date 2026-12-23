@@ -761,8 +761,9 @@ age.
 | `limit` | this many agents in a page, 50 by default and 100 at most |
 | `before` | the next page. Pass the `next` of the page before and the same other parameters. A cursor of another list is `bad_request` |
 
-Live agents come first, then the most recently seen, then by name. A row has the same fields as in the
-whole list, and the repository's human inbox is left out. The last page has no `next`. An
+Live agents come first, and both groups are in the order of names. The pages are no snapshot: an agent
+whose session starts or ends between two calls can be missing or be listed twice. A row has the same
+fields as in the whole list, and the repository's human inbox is left out. The last page has no `next`. An
 `execution_id` is checked for every token here, also with `all=1`. A hub up to 1.1 doesn't have this
 route and answers `404 not_found`, "unknown API route".
 
