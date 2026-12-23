@@ -460,29 +460,41 @@ func TestUnaliasRepeatsNoCredential(t *testing.T) {
 	s, _, _ := testStore(t)
 	_, repo := register(t, s, "one", "/work/a@corp", "", "")
 	const paths = `checkout:"other":"/work/a@corp":"C:/work/a@corp/.git":`
+	// An alias that can't be repeated is named by its number in the request.
+	const malformed = "checkout:(malformed, alias %d)"
 	var typed, want []string
-	for _, alias := range []struct{ typed, shown string }{
+	for i, alias := range []struct{ typed, shown string }{
 		// Paths and addresses are repeated as they are, also with an @.
 		{"local", "local"},
 		{"local:other:/work/a@corp", "local:other:/work/a@corp"},
 		{"gitdir:other:C:/work/a@corp/.git", "gitdir:other:C:/work/a@corp/.git"},
 		{"local:other://server/share/a@corp", "local:other://server/share/a@corp"},
+		// Windows names a share like this when it reaches the server over HTTPS or another port.
+		{"local:other://server@SSL/DavWWWRoot/a@corp", "local:other://server@SSL/DavWWWRoot/a@corp"},
+		{"gitdir:me@laptop://server@ssl@8443/share/.git", "gitdir:me@laptop://server@ssl@8443/share/.git"},
+		{"local:other://server@8080", "local:other://server@8080"},
 		{"remote:forge.example:8443/team/repo@old", "remote:forge.example:8443/team/repo@old"},
 		{paths + `"literal:https://forge/at@sign.git"`, paths + `"literal:https://forge/at@sign.git"`},
 		{paths + `"remote:forge.example/repo@old"`, paths + `"remote:forge.example/repo@old"`},
+		{`checkout:"me@laptop":"/work/one":"//server@SSL/share/.git":"literal:"`, `checkout:"me@laptop":"/work/one":"//server@SSL/share/.git":"literal:"`},
 		{"remote:" + oldPrivateRemote + "/repo.git", "remote:" + cleanPrivateRemote + "/repo.git"},
 		{"local:" + oldPrivateRemote, "local:" + cleanPrivateRemote},
+		{"local:https://login@forge.example/repo.git", "local:https://forge.example/repo.git"},
+		{"local:other://server@SSL/" + oldPrivateRemote, "local:"},
 		{"gitdir:other:" + oldPrivateRemote, "gitdir:"},
 		{"root:" + fakeRemoteAuth + "@forge", "root:"},
 		{oldPrivateRemote + "/repo.git", cleanPrivateRemote + "/repo.git"},
-		{"checkout:broken", "checkout:(malformed)"},
-		{"checkout:broken:" + oldPrivateRemote, "checkout:(malformed)"},
-		{"checkout:broken:ext::sshpass -p fake-pass ssh forge", "checkout:(malformed)"},
-		{paths + oldPrivateRemote, "checkout:(malformed)"},
-		{paths + `"` + fakeRemoteAuth + `@forge"`, "checkout:(malformed)"},
-		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, "checkout:(malformed)"},
-		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, "checkout:(malformed)"},
+		{"checkout:broken", malformed},
+		{"checkout:broken:" + oldPrivateRemote, malformed},
+		{"checkout:broken:ext::sshpass -p fake-pass ssh forge", malformed},
+		{paths + oldPrivateRemote, malformed},
+		{paths + `"` + fakeRemoteAuth + `@forge"`, malformed},
+		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, malformed},
+		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, malformed},
 	} {
+		if alias.shown == malformed {
+			alias.shown = fmt.Sprintf(malformed, i+1)
+		}
 		typed, want = append(typed, alias.typed), append(want, alias.shown)
 	}
 	unalias := func(answer string, dryRun bool) {
