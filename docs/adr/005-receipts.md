@@ -132,9 +132,11 @@ nobody had read this one.
 
 **4. The other copy can be gone or hidden.** Once the mailbox with the copy that stays is forgotten,
 the hub no longer knows what became of the message, and the receipt leaves out the duplicate too. The
-console and the connector also leave it out for an account that can't read that mailbox's
-repository, since its state is the hidden copy's. Retention deletes no mail, and a repository merge
-keeps the deliveries, so neither changes a receipt.
+console, the connector and the computers of a member ([ADR 051](051-account-scoped-host-tokens.md))
+also leave it out for an account that can't read that mailbox's repository, since its state is the
+hidden copy's. They leave out the mailbox itself as well. A handover can take mail to a recipient that
+its sender didn't choose, so the original decision 4 doesn't cover its name. Retention deletes no
+mail, and a repository merge keeps the deliveries, so neither changes a receipt.
 
 **5. A duplicate can't be acknowledged or marked handled.** The mailbox's next session gets
 `conflict`, as for any delivery that isn't accepted.
@@ -143,7 +145,8 @@ What this can't do:
 
 - Handovers from before this change left plain acknowledgements. Nothing in the database tells them
   from a reader's, so their receipts still say `acked`.
-- An older hub can run on this database after a rollback. It gives the settled copies the right state,
-  because the view is in the database, but it doesn't send `duplicate_of` and looks for
+- An older hub must not run on this database: it would give a member's computer the whole hub
+  ([ADR 051](051-account-scoped-host-tokens.md)). One that does gives the settled copies the right
+  state, because the view is in the database, but it doesn't send `duplicate_of` and looks for
   `unreachable` in the settled copy's own mailbox. The copies that it settles itself are plain
   acknowledgements again, and stay so after the next upgrade.

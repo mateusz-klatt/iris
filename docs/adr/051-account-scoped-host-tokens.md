@@ -110,7 +110,7 @@ live `ConsoleRepositoryAccess` grants inside the operation's store transaction:
 | `sessions_outside` | Allowed for the token's own `outside:<boundHost>` context only. |
 | `messages` (send) | **`rw`** on the sending Execution's repository (or own `outside:<boundHost>`) **and `rw`** on every recipient's repository (`agent`, `human`, `human:<repo>`, `repo:<id\|name>`). Any recipient in an inaccessible or `ro`-only repository is refused as `not_found`, never revealing whether it exists. If `reply_to` is supplied, the replied-to message's repository must grant **`ro` or `rw`** (or be own `outside:<boundHost>`); otherwise refused as `not_found`, never leaking whether a hidden message ID exists. |
 | `agents` (including `all=true` and `iris doctor`'s `GET /v1/agents`), `agents_page` (`GET /v1/agents/page`, #820), `claims` | **`ro` or `rw`** on each listed or requested repository, plus own `outside:<boundHost>` — never exposing any other host's `outside:<other>` context. A direct request for an ungranted `repository_id` returns `404 not_found`. |
-| `inbox`, `inbox_receipt`, `ack`, `receipts`, `read_body`, `read_message_body`, `history`, `thread` | Visible only for messages and threads whose repository currently grants **`ro` or `rw`** to the account (plus own `outside:<boundHost>`), so revoking a repository grant immediately hides cross-repository history from that repository too. |
+| `inbox`, `inbox_receipt`, `ack`, `receipts`, `read_body`, `read_message_body`, `history`, `thread` | Visible only for messages and threads whose repository currently grants **`ro` or `rw`** to the account (plus own `outside:<boundHost>`), so revoking a repository grant immediately hides cross-repository history from that repository too. `receipts` leaves out a recipient in any other repository, as the console does. |
 | `status` | Keeps ADR 040's non-owner projection (version, stream id, boot epoch; no counts or database size). |
 | `token-scope`, `hooks_seen`, `ui_doctor_put` | Bound to `t.boundHost` as in ADR 040. |
 | Owner routes (`forget`, `merge`, `merge_outside`, `contact`, `unalias`, `policy`, `/v1/tokens`, `/v1/connector/clients`) | Refused (`403 forbidden`), for operator-owned host tokens too. |
@@ -303,9 +303,10 @@ All revocation effects commit in the same store transaction as the account chang
   repository.
 - **A member's computer can tell when such mail arrives.** Its stream gets an `inbox_read` frame, which
   says nothing about the mail and wakes nobody.
-- **A sender keeps its receipts.** An agent of a member can still ask what became of mail that it sent
-  before the member lost access to the recipient's repository. It sees the recipient's name, the state
-  of the delivery and whether that agent has a live session, but no message.
+- **A sender can lose a receipt.** An agent of a member can ask what became of its mail only while the
+  member can read the recipient's repository. That ends with the access. It also ends when the
+  recipient's MCP server hands its mail to a session in a repository that the member can't read
+  ([ADR 005](005-receipts.md)). The recipient is then missing from the answer, which doesn't say so.
 - **A claim can show a name that the member can't write to.** A session can hold claims in a second
   repository (ADR 033). Whoever may read that one sees the holder's name, but can send mail to it only
   with `rw` on the holder's own repository.

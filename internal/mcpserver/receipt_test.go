@@ -39,6 +39,7 @@ func TestReceiptDescriptionExplainsCurrentReachabilityAndItsLimits(t *testing.T)
 			"console can read their mail without a live Execution",
 			"duplicate_of marks a copy that a mailbox handover settled",
 			"Count the two as one recipient",
+			"a repository that the member can't read is left out, so the list can be empty",
 		} {
 			if !strings.Contains(tool.Description, meaning) {
 				t.Fatalf("receipts description does not explain %q: %s", meaning, tool.Description)
