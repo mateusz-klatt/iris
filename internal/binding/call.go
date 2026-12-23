@@ -96,7 +96,26 @@ func (r *Resolver) Note(session string) {
 // every call and uses no call's id. If it names one, the process is in id mode: it binds only by
 // the id a call names, never through a handle or the client process, and it registers, adopts and
 // hands over nothing.
+//
+// On a busy computer the session's files may not be read in time. The call then binds again, for up
+// to Patience, as an agent that repeated it would.
 func (r *Resolver) ResolveCall(ctx context.Context, handle, session, thread string) (Bound, bool, error) {
+	start := time.Now()
+	for delay := 50 * time.Millisecond; ; delay *= 2 {
+		b, primary, err := r.resolveCall(ctx, handle, session, thread)
+		if !errors.Is(err, errEvidenceTimeout) || time.Since(start)+delay > r.Patience {
+			return b, primary, err
+		}
+		select {
+		case <-ctx.Done():
+			return b, primary, err
+		case <-time.After(delay):
+		}
+	}
+}
+
+// resolveCall is one attempt of ResolveCall.
+func (r *Resolver) resolveCall(ctx context.Context, handle, session, thread string) (Bound, bool, error) {
 	if err := r.localBindingError(); err != nil {
 		return Bound{}, false, err
 	}
