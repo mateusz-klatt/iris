@@ -113,13 +113,19 @@ function signInAsMember() {
 }
 
 // A changed permission has a status line of its own.
+/** Moves the clock past every gap between two tones. A further tone then plays at once, so a test can hear it. */
+function passToneGaps() {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+}
+
 const alert = () => document.querySelector('[role="status"][aria-live="polite"]')?.textContent ?? null;
 
 describe("an alert names a message that is new and still unread", () => {
-  it("does not name an older sender when another tab read the new mail first", async () => {
+  it.each([0, 32])("does not name an older sender when another tab read the new mail first, with %i messages in between", async (between) => {
     const play = listen();
     hub.store("ms_older", "olga", { toYou: "unread" });
     hub.store("ms_old", "otto", { toYou: "unread" });
+    for (let index = 0; index < between; index++) hub.store(`ms_before_${index}`, "codex-peer");
     await open();
     hub.arrive("ms_new", "anna", { toYou: "unread" });
     // The other tab read the newest mail that this page knew too, so an even older one is the newest now.
@@ -193,22 +199,26 @@ describe("an alert names a message that is new and still unread", () => {
 });
 
 describe("an alert whose message was read", () => {
-  it("passes on to the other new message without a sound, and goes with the last one", async () => {
+  it.each([
+    { kind: "shared", both: "codex-peer wrote, 2 new", other: "claude-host wrote", left: "My messages1" },
+    { kind: "toYou", both: "To you: codex-peer wrote", other: "To you: claude-host wrote", left: "Mail to you1" },
+  ] as const)("passes on to the other new message without a sound, and goes with the last one ($kind)", async ({ kind, both, other, left }) => {
     const play = listen();
-    hub.store("ms_old", "otto", { shared: "unread" });
+    hub.store("ms_old", "otto", { [kind]: "unread" });
     await open();
-    hub.arrive("ms_first", "claude-host", { shared: "unread" });
-    hub.arrive("ms_second", "codex-peer", { shared: "unread" });
+    hub.arrive("ms_first", "claude-host", { [kind]: "unread" });
+    hub.arrive("ms_second", "codex-peer", { [kind]: "unread" });
     await refresh();
-    expect(alert()).toBe("codex-peer wrote, 2 newOpen the conversation");
+    expect(alert()).toBe(`${both}Open the conversation`);
     expect(play).toHaveBeenCalledTimes(1);
 
-    hub.read("shared", "ms_second");
+    passToneGaps();
+    hub.read(kind, "ms_second");
     await refresh("changed");
-    expect(alert()).toBe("claude-host wroteOpen the conversation");
-    hub.read("shared", "ms_first");
+    expect(alert()).toBe(`${other}Open the conversation`);
+    hub.read(kind, "ms_first");
     await refresh("changed");
-    expect(screen.getByRole("button", { name: "My messages1" })).toBeVisible();
+    expect(screen.getByRole("button", { name: left })).toBeVisible();
     expect(alert()).toBeNull();
     expect(play).toHaveBeenCalledTimes(1);
   });
@@ -270,6 +280,7 @@ describe("an alert whose message was read", () => {
     await open();
     hub.arrive("ms_new", "claude-host", { shared: "unread" });
     await refresh();
+    passToneGaps();
     hub.arrive("ms_seen", "anna", { shared: "unread", toYou: "read" });
     await refresh();
     expect(document.body.dataset.humanUnread).toBe("2");
@@ -287,18 +298,23 @@ describe("an alert whose message was read", () => {
     hub.store("ms_old", "otto", { shared: "unread" });
     await open();
     const late = { ...hub.overview() };
+    hub.arrive("ms_first", "codex-peer", { shared: "unread" });
     hub.arrive("ms_new", "claude-host", { shared: "unread" });
     await refresh();
-    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
 
     server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...late, claims: hub.overview().claims }), { once: true }));
     await refresh();
     expect(document.body.dataset.humanUnread).toBe("1");
-    expect(alert()).toBe("claude-host wroteOpen the conversation");
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+    passToneGaps();
     await refresh();
-    expect(document.body.dataset.humanUnread).toBe("2");
-    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(document.body.dataset.humanUnread).toBe("3");
+    expect(alert()).toBe("claude-host wrote, 2 newOpen the conversation");
+    // The late answer listed neither of them, but the page still knows the other one.
+    hub.read("shared", "ms_new");
+    await refresh("changed");
+    expect(alert()).toBe("codex-peer wroteOpen the conversation");
     expect(play).toHaveBeenCalledTimes(1);
   });
 });
@@ -333,8 +349,10 @@ describe("more new messages than an overview lists", () => {
     await waitFor(() => expect(play.mock.calls).toEqual([["chime"]]));
 
     // It says nothing more about the same mail, and names the next that is new.
+    passToneGaps();
     await refresh("changed");
     expect(alert()).toBe("To you: New mail arrivedNew mail arrived");
+    expect(play).toHaveBeenCalledTimes(1);
     hub.arrive("ms_new", "claude-host", { shared: "unread" });
     await refresh();
     expect(alert()).toBe("To you: New mail arrivedclaude-host wroteOpen the conversation");

@@ -49,7 +49,8 @@ export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMai
   const rise = count - heard.last.visible_mail;
   const known = new Set([...before, ...heard.before]);
   const fresh = recent.slice(0, Math.max(0, rise)).filter(({ id }) => !known.has(id));
-  const arrivals = recent
+  // An answer that comes late does not list the newest of them.
+  const arrivals = rise < 0 ? heard.arrivals : recent
     .filter((mail) => !mail.to_you?.read_at && (fresh.includes(mail) || heard.arrivals.includes(mail.id)))
     .map(({ id }) => id);
   const seen = recent.filter((mail) => mail.to_you?.read_at).map(({ id }) => id);
@@ -133,7 +134,8 @@ function followNewest<Alert extends { id?: string }>(alert: Alert | null, id: st
 
 /**
  * The alerts after an overview. Each one names the newest unread message of its kind that arrived
- * while the page was open, and goes when that is read, here or elsewhere. One message alerts once.
+ * while the page was open, and goes when that is read, here or elsewhere. One message has one alert
+ * at a time: its shared one can follow when the personal alert moves on to a newer message.
  */
 export function nextAlerts(alerts: MailAlerts, overview: Overview, unread: NewUnread): MailAlerts {
   const { newest_mail: mail, newest_to_you: toYou } = overview;
