@@ -245,6 +245,43 @@ describe("an alert whose message was read", () => {
     expect(alert()).toBeNull();
   });
 
+  it("does not come for the shared copy of mail that the reader has read elsewhere as their own", async () => {
+    const play = listen();
+    signInAsMember();
+    await open();
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "read" });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+
+    // The overview names only the newest shared message, so nobody can say whose the other one is.
+    hub.arrive("ms_other", "claude-host", { shared: "unread" });
+    hub.arrive("ms_newer", "anna", { shared: "unread", toYou: "read" });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("3");
+    expect(alert()).toBe("New mail arrived");
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("stays when the shared copy of mail comes that the reader has read elsewhere", async () => {
+    const play = listen();
+    signInAsMember();
+    await open();
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    await refresh();
+    hub.arrive("ms_seen", "anna", { shared: "unread", toYou: "read" });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    // A grant that raises the number brings nothing new either.
+    for (const id of ["ms_revealed_1", "ms_revealed_2"]) hub.mail.push({ id, sender: "otto", shared: "unread", toYou: undefined, mailboxes: 1 });
+    await refresh("changed");
+    expect(document.body.dataset.humanUnread).toBe("4");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
   it("stays through an answer that comes late, and is not repeated after it", async () => {
     const play = listen();
     hub.store("ms_old", "otto", { shared: "unread" });

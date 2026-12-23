@@ -24,6 +24,8 @@ export interface MailNews {
   /** The messages that the last two overviews named. */
   known: Set<string | undefined>;
   arrivals: string[];
+  /** The listed messages that the reader has read as their own. Their shared copy can still be unread. */
+  seen: string[];
 }
 
 function namedMail({ recent_mail: recent = [], newest_mail: shared, newest_to_you: toYou }: Overview) {
@@ -50,15 +52,17 @@ export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMai
   const arrivals = recent
     .filter((mail) => !mail.to_you?.read_at && (fresh.includes(mail) || heard.arrivals.includes(mail.id)))
     .map(({ id }) => id);
-  return [{ last: overview, before, arrivals }, { last: heard.last, rise, fresh, more: rise > recent.length, known, arrivals }];
+  const seen = recent.filter((mail) => mail.to_you?.read_at).map(({ id }) => id);
+  return [{ last: overview, before, arrivals }, { last: heard.last, rise, fresh, more: rise > recent.length, known, arrivals, seen }];
 }
 
 /**
  * What the newest unread message of a kind is to the page: new since the last overview, one that
  * arrived earlier while the page was open, or old. `unsure` can be new or old, so an alert for it
- * names nobody.
+ * names nobody. The reader has `seen` a shared message as their own: it needs no alert, and says
+ * nothing about the message that an alert names.
  */
-export type Novelty = "new" | "unsure" | "arrived" | "old";
+export type Novelty = "new" | "unsure" | "arrived" | "seen" | "old";
 
 export interface NewUnread {
   shared: Novelty;
@@ -73,17 +77,22 @@ export interface NewUnread {
  * Whether the newest unread message of each kind is new. Another tab can read the message that has
  * just arrived first, and an old one is then the newest unread.
  */
-export function newUnread({ last, rise, fresh, more, known, arrivals }: MailNews, overview: Overview, member: boolean): NewUnread {
+export function newUnread({ last, rise, fresh, more, known, arrivals, seen }: MailNews, overview: Overview, member: boolean): NewUnread {
   // A repository that a member has just got can show old unread mail.
   const granted = member && overview.repositories.some(({ id }) => last.repositories.every((repository) => repository.id !== id));
   const judge = (id: string | undefined, unread: number, unreadBefore: number): Novelty => {
     if (id === undefined) {
       return "old";
     }
+    const isFresh = fresh.some((mail) => mail.id === id);
+    if (seen.includes(id)) {
+      // If the number rose by more than this one message, other mail came with it.
+      return isFresh && unread - unreadBefore > 1 ? "unsure" : "seen";
+    }
     if (known.has(id)) {
       return arrivals.includes(id) ? "arrived" : "old";
     }
-    if (fresh.some((mail) => mail.id === id)) {
+    if (isFresh) {
       return "new";
     }
     if (!more) {
@@ -116,7 +125,7 @@ function followNewest<Alert extends { id?: string }>(alert: Alert | null, id: st
   if (announces(novelty)) {
     return raise();
   }
-  if (!clears || alert?.id === id) {
+  if (!clears || novelty === "seen" || alert?.id === id) {
     return alert;
   }
   return novelty === "arrived" ? raise() : null;
