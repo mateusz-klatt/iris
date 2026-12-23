@@ -687,6 +687,10 @@ the recipient whose copy stays:
 `handled` before that copy's reader has said so. Count the two entries as one recipient. Once the
 mailbox with the copy that stays is forgotten, the duplicate's entry is left out as well.
 
+A later handover can open the settled copy again. Its entry then has no `duplicate_of` and goes back
+to `pending`, also from `acked` or `handled`, because nobody had read that copy. The other recipient
+keeps its state.
+
 The hub can't tell which copies were settled before it knew `duplicate_of`, or by an older hub after
 a rollback. Their entries have no `duplicate_of` and say `acked`, although nobody may have read the
 message.
