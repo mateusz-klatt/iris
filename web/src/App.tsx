@@ -76,7 +76,18 @@ import Account from "./Account";
 import AccessPanel from "./access";
 import { AgentPresenceForm } from "./AgentPresenceForm";
 import { AgentName, MailArrival } from "./AgentName";
-import { mailArrivalTone, recentMailTone, toneSenderKey } from "./mailArrival";
+import {
+  announces,
+  hearMail,
+  mailArrivalTone,
+  newUnread,
+  nextAlerts,
+  recentMailTone,
+  toneSenderKey,
+  type HeardMail,
+  type MailAlerts,
+  type NewUnread,
+} from "./mailArrival";
 import { emptyToneThrottle, planTones } from "./toneThrottle";
 import { recordName } from "./recordName";
 import { Isolated, SharedAuthor } from "./SharedAuthor";
@@ -526,9 +537,10 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [fleetAnnouncement, setFleetAnnouncement] = useState("");
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
-  /** What every-message sound took into account last: the count, and the mail that this overview and the
-   * one before it listed. Null before its baseline. */
-  const heardMail = useRef<{ count: number | undefined; listed: string[]; before: string[] } | null>(null);
+  /** What every-message sound took into account last. Null before its baseline. */
+  const heardMail = useRef<HeardMail | null>(null);
+  /** What the alerts took into account last. Null before the first overview. */
+  const alertedMail = useRef<HeardMail | null>(null);
   const soundBaselineFrom = useRef(0);
   const toneState = useRef(emptyToneThrottle());
   const toneTimers = useRef(new Set<number>());
@@ -537,14 +549,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   // pairs an overview with the order of a newer one that has landed but is not rendered yet.
   const [shown, setShown] = useState<{ overview: Overview; order: number } | null>(null);
   const overview = shown?.overview ?? null;
-  const [mailAlerts, setMailAlerts] = useState<{
-    shared: { id?: string; sender: string; label?: string; count: number; threadId?: string } | null;
-    personal: { id: string; person: string; connector: string | undefined; threadId: string; repositoryId: string } | null;
-  }>({ shared: null, personal: null });
+  const [mailAlerts, setMailAlerts] = useState<MailAlerts>({ shared: null, personal: null });
   const previousMailAlerts = useRef(mailAlerts);
   const { shared: arrival, personal: toYouArrival } = mailAlerts;
-  // The first overview request that can show mail a mail_to_you frame announced. The count alone
-  // cannot say that mail arrived: regaining access to a repository raises it too.
+  // With an older hub, the first overview request that can show mail a mail_to_you frame announced. The
+  // unread number cannot say that mail arrived: regaining access to a repository raises it too.
   const toYouFrom = useRef<number | null>(null);
   const [doctor, setDoctor] = useState<DoctorReports | null>(null);
   const [revision, setRevision] = useState(0);
@@ -767,52 +776,36 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     if (announced) {
       toYouFrom.current = null;
     }
-    const newestToYou = announced ? overview.newest_to_you : undefined;
-    const previous = previousMailAlerts.current;
-    let personal = previous.personal;
-    let shared = previous.shared;
-    if (newestToYou !== undefined) {
-      personal = {
-        id: newestToYou.id,
-        person: newestToYou.sender_display_name || newestToYou.sender_username,
-        connector: newestToYou.sender_connector,
-        threadId: newestToYou.thread_id,
-        repositoryId: newestToYou.repository_id,
-      };
-    }
+    const [heard, news] = hearMail(alertedMail.current, overview);
+    alertedMail.current = heard;
     const previousUnread = Number(document.body.dataset.humanUnread ?? "-1");
-    const arrived = previousUnread >= 0 ? overview.human_unread - previousUnread : 0;
-    const newestMail = overview.newest_mail;
-    if (arrived > 0) {
-      shared = {
-        id: newestMail?.id,
-        sender: newestMail?.sender ?? "",
-        label: newestMail?.label,
-        count: arrived,
-        threadId: newestMail?.thread_id,
-      };
-    }
-    if (shared?.count === 1 && shared.id !== undefined && shared.id === personal?.id) {
-      shared = null;
-    }
-    if (shared !== previous.shared || personal !== previous.personal) {
-      const alerts = { shared, personal };
+    const rise = previousUnread >= 0 ? overview.human_unread - previousUnread : 0;
+    document.body.dataset.humanUnread = String(overview.human_unread);
+    const { newest_mail: newestMail, newest_to_you: newestToYou } = overview;
+    // Without the hub's count, a frame says that mail to the reader came, and a higher unread number
+    // that shared mail did.
+    const unread: NewUnread = news === null
+      ? { shared: rise > 0 ? "new" : "old", toYou: announced && newestToYou !== undefined ? "new" : "old", count: rise, clears: false }
+      : newUnread(news, overview, member);
+    const previous = previousMailAlerts.current;
+    const alerts = nextAlerts(previous, overview, unread);
+    if (alerts.shared !== previous.shared || alerts.personal !== previous.personal) {
       previousMailAlerts.current = alerts;
       setMailAlerts(alerts);
     }
-    document.body.dataset.humanUnread = String(overview.human_unread);
 
     // Every-message sound needs the hub's count of visible mail. A hub without it can still
     // sound for addressed mail after the baseline.
     const mode = inboxSoundRef.current;
     const addressTones = mode === "mine" || (mode === "all" && heardMail.current !== null && overview.visible_mail === undefined);
-    if (addressTones && newestToYou !== undefined && newestToYou.id !== previous.shared?.id) {
-      scheduleTones([{ sender: newestToYou.sender_account_id, tone: "chime" }]);
+    if (addressTones && announces(unread.toYou) && newestToYou!.id !== previous.shared?.id) {
+      scheduleTones([{ sender: unread.toYou === "new" ? newestToYou!.sender_account_id : "", tone: "chime" }]);
     }
     // A shared alert can count several messages, but it supplies only one message for sound.
     // The personal alert can already have supplied that message, in this overview or an earlier one.
-    if (arrived > 0 && (newestMail?.id === undefined || newestMail.id !== personal?.id)) {
-      const tone = mailArrivalTone(newestMail, overview.agents);
+    if (announces(unread.shared) && (newestMail?.id === undefined || newestMail.id !== alerts.personal?.id)) {
+      const named = unread.shared === "new" ? newestMail : undefined;
+      const tone = mailArrivalTone(named, overview.agents);
       if (mode === "off") {
         try {
           playNotificationTone(tone);
@@ -820,34 +813,25 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
           // A missing audio device never blocks the refresh.
         }
       } else if (addressTones) {
-        const named = overview.newest_to_you;
-        const account = named?.id === newestMail?.id ? named?.sender_account_id : undefined;
-        const sender = account ?? newestMail?.sender ?? "";
-        scheduleTones([{ sender, tone }]);
+        const account = newestToYou?.id === newestMail?.id ? newestToYou?.sender_account_id : undefined;
+        scheduleTones([{ sender: account ?? named?.sender ?? "", tone }]);
       }
     }
-  }, [shown, scheduleTones]);
+  }, [member, shown, scheduleTones]);
 
   useEffect(() => {
     if (shown === null || shown.order < soundBaselineFrom.current) {
       return;
     }
     const { overview } = shown;
-    const count = overview.visible_mail;
-    const recent = overview.recent_mail ?? [];
     // The first overview is the baseline. So is the first one with a count after one without, which
     // only an older hub sends.
-    const heard = heardMail.current;
-    heardMail.current = { count, listed: recent.map((item) => item.id), before: heard?.listed ?? [] };
-    if (count === undefined || heard?.count === undefined || count <= heard.count || inboxSoundRef.current !== "all") {
+    const [heard, news] = hearMail(heardMail.current, overview);
+    heardMail.current = heard;
+    if (news === null || inboxSoundRef.current !== "all") {
       return;
     }
-    // Only so many of the newest are arrivals. Older mail that a new grant reveals counts as none. Mail
-    // that was listed already is none either: an answer that comes late lowers the count for a moment,
-    // and an older message takes the place of one that `iris admin forget` removed.
-    const known = new Set([...heard.listed, ...heard.before]);
-    const fresh = recent.slice(0, count - heard.count).filter((item) => !known.has(item.id)).reverse();
-    scheduleTones(fresh.map((item) => ({
+    scheduleTones([...news.fresh].reverse().map((item) => ({
       sender: toneSenderKey(item),
       tone: recentMailTone(item, overview.agents),
     })));
@@ -1923,7 +1907,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.person} count={1} author={toYouArrival.connector
                 ? <SharedAuthor person={toYouArrival.person} sender={toYouArrival.connector} locale={undefined} />
                 : <bdi>{toYouArrival.person}</bdi>} /></p>
-              <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
+              {toYouArrival.threadId ? <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(toYouArrival.threadId!, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button> : null}
             </>}
             {arrival === null ? null : <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>}
             {arrival?.threadId ? <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}

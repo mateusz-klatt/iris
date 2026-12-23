@@ -75,6 +75,8 @@ export interface RecentMail {
   sender_id?: string;
   label?: string;
   tone?: string;
+  /** Present when the message names the reader; read_at is null while it is unread. */
+  to_you?: { read_at: string | null };
 }
 
 /** A console account that mail can name (ADR 046). */

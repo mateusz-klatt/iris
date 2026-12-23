@@ -1,0 +1,355 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "./App";
+import type { Overview, WatchFrame } from "./api";
+import * as sounds from "./notificationSound";
+import { soundPreferenceKey } from "./notificationSound";
+import { operatorSession, server, sessionOverview } from "./test/server";
+import { toneGlobalGapMs } from "./toneThrottle";
+
+type Mark = "unread" | "read" | undefined;
+interface Mail { id: string; sender: string; shared: Mark; toYou: Mark; mailboxes: number }
+
+/**
+ * A hub that counts visible mail (ADR 048). It works out each answer from its messages, so the
+ * fields always fit together as they do in one transaction of the real one.
+ */
+class CountingHub {
+  mail: Mail[] = [];
+  count = 0;
+  /** Shown as the number of claims, so that a test can wait until the page shows this answer. */
+  answers = 0;
+  repositories = sessionOverview.repositories;
+
+  /** Stores a message. The newest is first, as in the overview. */
+  store(id: string, sender: string, { shared, toYou, mailboxes = 1 }: { shared?: Mark; toYou?: Mark; mailboxes?: number } = {}) {
+    this.mail.unshift({ id, sender, shared, toYou, mailboxes });
+  }
+
+  /** A message that arrives while the account can see it. */
+  arrive(...message: Parameters<CountingHub["store"]>) {
+    this.store(...message);
+    this.count++;
+  }
+
+  arriveMany(number: number, prefix: string) {
+    for (let index = 0; index < number; index++) this.arrive(`${prefix}_${index}`, "codex-peer");
+  }
+
+  /** Somebody reads the messages in another tab, or on another computer. */
+  read(kind: "shared" | "toYou", ...ids: string[]) {
+    for (const mail of this.mail) if (ids.includes(mail.id)) mail[kind] = "read";
+  }
+
+  overview(): Overview {
+    const shared = this.mail.filter((mail) => mail.shared === "unread");
+    const toYou = this.mail.filter((mail) => mail.toYou === "unread");
+    const newest = toYou[0];
+    return {
+      ...sessionOverview,
+      repositories: this.repositories,
+      claims: Array.from({ length: this.answers }, (_, fence) => ({ ...sessionOverview.claims[0]!, fence })),
+      human_unread: shared.reduce((sum, mail) => sum + mail.mailboxes, 0),
+      newest_mail: shared[0] && { id: shared[0].id, thread_id: "ms_root", sender: shared[0].sender },
+      unread_to_you: toYou.length,
+      newest_to_you: newest && {
+        id: newest.id, thread_id: "ms_root", repository_id: "rp_iris",
+        sender_account_id: `ca_${newest.sender}`, sender_username: newest.sender, sender_display_name: "",
+      },
+      visible_mail: this.count,
+      recent_mail: this.mail.slice(0, 32).map(({ id, sender, toYou: mark }) => ({
+        id, thread_id: "ms_root", sender,
+        ...(mark === undefined ? {} : { to_you: { read_at: mark === "read" ? "2026-12-23T10:00:00Z" : null } }),
+      })),
+    };
+  }
+}
+
+let hub: CountingHub;
+let onFrame: (frame: WatchFrame) => void;
+
+beforeEach(() => {
+  delete document.body.dataset.humanUnread;
+  hub = new CountingHub();
+  server.use(
+    http.get("*/v1/ui/overview", () => HttpResponse.json(hub.overview())),
+    http.get("*/v1/ui/people", () => HttpResponse.json({ people: [] })),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.localStorage.removeItem(soundPreferenceKey);
+});
+
+/** Waits until the page has shown the hub's present answer and worked out its alerts. */
+async function settled() {
+  await within(screen.getByRole("navigation")).findByRole("button", { name: `Claims${hub.answers}` });
+  await act(async () => { await Promise.resolve(); });
+}
+
+async function open() {
+  render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+  await screen.findByRole("button", { name: /Rollout check/ });
+  await settled();
+}
+
+async function refresh(kind = "person_mail") {
+  hub.answers++;
+  act(() => onFrame({ cursor: hub.answers, kind }));
+  await settled();
+}
+
+function listen(mode = "mine") {
+  window.localStorage.setItem(soundPreferenceKey, mode);
+  return vi.spyOn(sounds, "playNotificationTone").mockImplementation(() => {});
+}
+
+function signInAsMember() {
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...operatorSession, account: { ...operatorSession.account, role: "member" } })));
+}
+
+// A changed permission has a status line of its own.
+const alert = () => document.querySelector('[role="status"][aria-live="polite"]')?.textContent ?? null;
+
+describe("an alert names a message that is new and still unread", () => {
+  it("does not name an older sender when another tab read the new mail first", async () => {
+    const play = listen();
+    hub.store("ms_older", "olga", { toYou: "unread" });
+    hub.store("ms_old", "otto", { toYou: "unread" });
+    await open();
+    hub.arrive("ms_new", "anna", { toYou: "unread" });
+    // The other tab read the newest mail that this page knew too, so an even older one is the newest now.
+    hub.read("toYou", "ms_new", "ms_old");
+    await refresh("mail_to_you");
+    expect(screen.getByRole("button", { name: "Mail to you1" })).toBeVisible();
+    expect(alert()).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("names the newest one still unread when several arrive and another tab read the last", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { toYou: "unread" });
+    await open();
+    hub.arrive("ms_first", "anna", { toYou: "unread" });
+    hub.arrive("ms_second", "bob", { toYou: "unread" });
+    hub.read("toYou", "ms_second");
+    await refresh("mail_to_you");
+    expect(alert()).toBe("To you: anna wroteOpen the conversation");
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("alerts for shared mail although as much old mail was read meanwhile", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    hub.read("shared", "ms_old");
+    await refresh();
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces no old mail that a new grant reveals, and only the new one beside it", async () => {
+    const play = listen();
+    signInAsMember();
+    hub.store("ms_known", "codex-peer");
+    await open();
+    hub.mail.push({ id: "ms_revealed_1", sender: "otto", shared: "unread", toYou: undefined, mailboxes: 1 });
+    hub.mail.push({ id: "ms_revealed_2", sender: "olga", shared: "unread", toYou: undefined, mailboxes: 1 });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+
+    hub.mail.push({ id: "ms_revealed_3", sender: "otto", shared: "unread", toYou: undefined, mailboxes: 1 });
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    await refresh();
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("alerts for mail to the reader that arrived while no frame could say so", async () => {
+    listen();
+    await open();
+    hub.arrive("ms_new", "anna", { toYou: "unread" });
+    await refresh("changed");
+    expect(alert()).toBe("To you: anna wroteOpen the conversation");
+  });
+
+  it("alerts once for a message to the reader and to two shared mailboxes", async () => {
+    const play = listen();
+    await open();
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "unread", mailboxes: 2 });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBe("To you: anna wroteOpen the conversation");
+    await act(() => new Promise((resolve) => setTimeout(resolve, toneGlobalGapMs + 100)));
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an alert whose message was read", () => {
+  it("passes on to the other new message without a sound, and goes with the last one", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    hub.arrive("ms_first", "claude-host", { shared: "unread" });
+    hub.arrive("ms_second", "codex-peer", { shared: "unread" });
+    await refresh();
+    expect(alert()).toBe("codex-peer wrote, 2 newOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+
+    hub.read("shared", "ms_second");
+    await refresh("changed");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    hub.read("shared", "ms_first");
+    await refresh("changed");
+    expect(screen.getByRole("button", { name: "My messages1" })).toBeVisible();
+    expect(alert()).toBeNull();
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes when the reader opens the conversation", async () => {
+    server.use(
+      http.post("*/v1/ui/threads/:id/read-to-you", () => {
+        hub.read("toYou", "ms_root");
+        return HttpResponse.json({ read: 1 });
+      }),
+      http.get("*/v1/ui/threads/ms_root", () => HttpResponse.json({
+        id: "ms_root", high_water_message_id: "ms_root",
+        messages: [{ id: "ms_root", sender: "human", repository_id: "rp_iris", recipients: [], to_you: { read_at: null }, subject: "Lunch", body: "At noon?", created_at: "2026-12-23T10:00:00Z" }],
+      })),
+    );
+    await open();
+    hub.arrive("ms_root", "anna", { toYou: "unread" });
+    await refresh("mail_to_you");
+    await userEvent.setup().click(within(screen.getByRole("status")).getByRole("button", { name: "Open the conversation" }));
+    expect(await screen.findByRole("heading", { name: "Lunch" })).toBeVisible();
+    await waitFor(() => expect(alert()).toBeNull());
+  });
+
+  it("does not come back as shared mail once the reader has read it as their own", async () => {
+    signInAsMember();
+    await open();
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "unread" });
+    await refresh();
+    expect(alert()).toBe("To you: anna wroteOpen the conversation");
+    // A member's read leaves the shared mailbox as it is.
+    hub.read("toYou", "ms_new");
+    await refresh("changed");
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBeNull();
+  });
+
+  it("stays through an answer that comes late, and is not repeated after it", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    const late = { ...hub.overview() };
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    await refresh();
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...late, claims: hub.overview().claims }), { once: true }));
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("more new messages than an overview lists", () => {
+  it("names the newest unread one while the unread number shows that it is new", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread", toYou: "unread" });
+    await open();
+    hub.arrive("ms_shared_1", "codex-peer", { shared: "unread" });
+    hub.arrive("ms_shared_2", "claude-host", { shared: "unread" });
+    hub.arrive("ms_own", "anna", { toYou: "unread" });
+    hub.arriveMany(40, "ms_others");
+    await refresh("changed");
+    expect(alert()).toBe("To you: anna wroteOpen the conversationclaude-host wrote, 2 newOpen the conversation");
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+  });
+
+  it("names nobody where the message can be old, and offers no conversation", async () => {
+    const play = listen();
+    for (const kind of ["shared", "toYou"] as const) {
+      for (const age of [1, 2, 3]) hub.store(`ms_${kind}_${age}`, "otto", { [kind]: "unread" });
+    }
+    // So the page has not seen which old mail is unread, only the newest of it.
+    for (let index = 0; index < 32; index++) hub.store(`ms_before_${index}`, "codex-peer");
+    await open();
+    hub.arriveMany(40, "ms_others");
+    hub.read("shared", "ms_shared_3");
+    hub.read("toYou", "ms_toYou_3");
+    await refresh("changed");
+    expect(alert()).toBe("To you: New mail arrivedNew mail arrived");
+    await waitFor(() => expect(play.mock.calls).toEqual([["chime"]]));
+
+    // It says nothing more about the same mail, and names the next that is new.
+    await refresh("changed");
+    expect(alert()).toBe("To you: New mail arrivedNew mail arrived");
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    await refresh();
+    expect(alert()).toBe("To you: New mail arrivedclaude-host wroteOpen the conversation");
+  });
+
+  it("announces nothing while the newest unread message is the one that the page knew", async () => {
+    hub.store("ms_old", "otto", { shared: "unread", toYou: "unread" });
+    for (let index = 0; index < 32; index++) hub.store(`ms_before_${index}`, "codex-peer");
+    await open();
+    hub.arriveMany(40, "ms_others");
+    await refresh("changed");
+    expect(alert()).toBeNull();
+  });
+
+  it("names nobody to a member who has just got another repository", async () => {
+    signInAsMember();
+    await open();
+    hub.repositories = [...hub.repositories, { id: "rp_granted", name: "granted", aliases: [], console_access: "ro" }];
+    hub.store("ms_revealed", "otto", { shared: "unread" });
+    hub.arriveMany(40, "ms_others");
+    await refresh("changed");
+    expect(alert()).toBe("New mail arrived");
+  });
+
+  it("still names the sender to an operator when a repository is added", async () => {
+    await open();
+    hub.repositories = [...hub.repositories, { id: "rp_added", name: "added", aliases: [], console_access: "rw" }];
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    hub.arriveMany(40, "ms_others");
+    await refresh("changed");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+  });
+});
+
+describe("a hub that does not count visible mail", () => {
+  it("alerts as before, and a frame from before a rollback announces nothing then", async () => {
+    hub.store("ms_old", "otto", { toYou: "unread" });
+    await open();
+    hub.arrive("ms_new", "anna", { toYou: "unread" });
+    hub.read("toYou", "ms_new");
+    await refresh("mail_to_you");
+    expect(alert()).toBeNull();
+
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...hub.overview(), visible_mail: undefined })));
+    await refresh("changed");
+    expect(alert()).toBeNull();
+    hub.arrive("ms_shared", "claude-host", { shared: "unread" });
+    await refresh("changed");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    // The alert stays after its message was read, because this hub's answer is not compared with the last.
+    hub.read("shared", "ms_shared");
+    await refresh("changed");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+  });
+});
