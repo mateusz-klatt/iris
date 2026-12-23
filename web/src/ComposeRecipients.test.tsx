@@ -61,8 +61,12 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   const compose = within(document.getElementById("compose")!);
   const subject = compose.getByRole("textbox", { name: "Subject" });
   const message = compose.getByRole("textbox", { name: "Message" });
-  await user.type(subject, "Release notes");
-  await user.type(message, "Ready for review.");
+  // Each keystroke and each single selection draws all 101 agents again. A paste and one press of
+  // "Select all shown" reach the same state without the wait.
+  await user.click(subject);
+  await user.paste("Release notes");
+  await user.click(message);
+  await user.paste("Ready for review.");
   expect(compose.getByRole("group", { name: "Recipients" })).toHaveAccessibleDescription("Selected 0 (maximum 100)");
   expect(compose.getByRole("button", { name: "Review" })).toBeDisabled();
 
@@ -72,9 +76,10 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   await user.click(compose.getByRole("button", { name: "Review" }));
   expect(compose.getByRole("heading", { name: "Check before sending" })).toBeVisible();
 
-  for (const option of options.slice(1, 100)) {
-    fireEvent.click(option);
-  }
+  const extra = options[100]!;
+  await user.click(compose.getByRole("button", { name: "Select all shown" }));
+  await user.click(extra);
+  expect(options.map((option) => (option as HTMLInputElement).checked)).toEqual(agents.map((_, index) => index < 100));
   const count = compose.getByText("Selected 100 (maximum 100)");
   expect(count).toBeVisible();
   expect(count).toHaveAttribute("aria-live", "polite");
@@ -83,7 +88,6 @@ it("reviews and sends only within the hub's recipient limit without losing the d
   await user.click(compose.getByRole("button", { name: "Review" }));
   expect(compose.getByRole("button", { name: "Send" })).toBeEnabled();
 
-  const extra = options[100]!;
   await user.click(extra);
   expect(compose.getByText("Selected 101 (maximum 100)")).toBe(count);
   expect(compose.getByRole("alert")).toBe(count);
@@ -123,8 +127,10 @@ it("selects all shown recipients, warns past 100 without adding human, and state
   render(<App connect={() => () => {}} />);
   await user.click(await screen.findByRole("button", { name: "+ New message" }));
   const compose = within(document.getElementById("compose")!);
-  await user.type(compose.getByRole("textbox", { name: "Subject" }), "Rebase notice");
-  await user.type(compose.getByRole("textbox", { name: "Message" }), "Please rebase.");
+  await user.click(compose.getByRole("textbox", { name: "Subject" }));
+  await user.paste("Rebase notice");
+  await user.click(compose.getByRole("textbox", { name: "Message" }));
+  await user.paste("Please rebase.");
 
   await user.click(compose.getByRole("button", { name: "Select all shown" }));
   expect(compose.getByRole("checkbox", { name: /^human/ })).not.toBeChecked();
