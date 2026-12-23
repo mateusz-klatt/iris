@@ -1720,7 +1720,9 @@ and text-free wake frames.
 - **Owner token.** The hub's own token file is the owner credential. Only it may create, list or
   revoke host tokens, merge repositories, or remove records with `iris admin forget`;
   a host token gets `forbidden`.
-  Otherwise a host could mint itself more tokens or lock other hosts out.
+  Otherwise a host could mint itself more tokens or lock other hosts out. With
+  `--host-self-register`, a person signed in to the console can also add and remove computers of their
+  own ([ADR 051](adr/051-account-scoped-host-tokens.md)).
 - **Network.** Bind to loopback by default, and see D1 for remote hubs. Check `Host` on every
   route. Validate a supplied `Origin` against the request's origin on console and machine
   routes. OAuth discovery, authorization, token and revocation skip that check while
@@ -1774,12 +1776,15 @@ iris setup
 `iris setup` detects clients and shows one screen: the hub URL, with a non-local hub entered here,
 and the exact files it will write. It asks once, then installs the user service (launchd,
 `systemd --user` or HKCU Run), gets this computer a token from a new local hub
-([ADR 040](adr/040-host-bound-tokens.md#local-hub-setup)), integrates the clients, waits briefly for a
-restarted local hub to answer, and runs `iris doctor`. It ends with
+([ADR 040](adr/040-host-bound-tokens.md#local-hub-setup)), integrates the clients, waits up to 15 seconds
+for a restarted local hub to answer, and runs `iris doctor`. It ends with
 the steps only a human can do, such as Codex's `/hooks` review, and reports `Iris inactive on
 <client>` for each one left undone, so that a green finish is never false. `iris integrate
 <client>` and `iris integrate --remove` do the parts separately; `iris integrate` also ends with
 the client's step that only a human can do.
+`iris setup --enroll` adds the computer to a hub that already runs
+([ADR 051](adr/051-account-scoped-host-tokens.md)). It asks for a code from the console, saves the
+host ID and the token that the hub answers, and installs no service.
 Running `iris service install` (or local `iris setup`) over a running managed service replaces the
 service definition and restarts the hub with the new binary and flags, causing a short
 interruption. On Linux, `install` refuses a unit file without Iris's marker before changing or

@@ -65,6 +65,9 @@ type Hub struct {
 	// connectorSelfRegister lets a signed-in person register a client of their own in the console
 	// (iris serve --connector-self-register).
 	connectorSelfRegister bool
+	// hostSelfRegister lets a signed-in person add a computer of their own in the console (iris serve
+	// --host-self-register).
+	hostSelfRegister bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
 	// connectorUnlimited logs once that the connector's write deadlines cannot be set.
@@ -220,8 +223,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var p principal
 	retry := 0
+	enroll := h.enrollRequest(r)
 	if connector {
 		retry = h.sharedRate("oauth")
+	} else if enroll {
+		retry = h.sharedRate("enroll")
 	} else {
 		p = h.authenticate(r)
 		h.logPrincipal(r, p)
@@ -277,6 +283,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.reject(w, r, "Origin is not allowed")
 			return
 		}
+	}
+	if enroll {
+		h.hostEnroll(w, r)
+		return
 	}
 	if !connector && h.serveConsole(w, r) {
 		return

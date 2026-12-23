@@ -299,20 +299,19 @@ func setupServiceSettings(listen, clientTokenFile, database string) (setupServic
 }
 
 // newServiceOwner chooses the owner's token file for a service that isn't installed yet, and whether
-// its hub starts enforced (ADR 040). Only a hub that is new in every respect does, with a new
-// owner.token. If the hub has run before, the client's token can be the only one that opens its
-// database, so the service shares that file. An owner.token of an earlier service is used again.
+// its hub starts enforced (ADR 040). Only a new hub does: it has no database, and the client has no
+// token for it. If the hub has run before, the client's token can be the only one that opens its
+// database, so the service shares that file. An owner.token that is there is used again. It can be
+// from a first start that failed, so it alone doesn't make the hub an old one.
 func newServiceOwner(clientTokenFile, database string) (string, bool) {
 	cfg, _ := config.Default() // the caller has just found service.json in the same directory
-	if filepath.Base(cfg.TokenFile) == config.OwnerTokenName {
-		return cfg.TokenFile, false
-	}
 	owner := filepath.Join(filepath.Dir(cfg.TokenFile), config.OwnerTokenName)
 	_, err := os.Lstat(first(database, cfg.Database))
-	if !errors.Is(err, os.ErrNotExist) || !tokenMissing(clientTokenFile) || sameFile(owner, clientTokenFile) {
-		return clientTokenFile, false
+	isNew := errors.Is(err, os.ErrNotExist) && tokenMissing(clientTokenFile) && !sameFile(owner, clientTokenFile)
+	if isNew || cfg.TokenFile == owner {
+		return owner, isNew
 	}
-	return owner, true
+	return clientTokenFile, false
 }
 
 // installUserServiceSettings takes a resolved command while the caller holds

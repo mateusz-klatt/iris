@@ -1011,6 +1011,30 @@ the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webro
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in
 [connectors.md](connectors.md).
 
+## Computers that people add
+
+Only the owner issues host tokens, unless the hub runs with `--host-self-register`
+([ADR 051](adr/051-account-scoped-host-tokens.md)). With it, every enabled account can add up to ten
+computers of its own with `iris setup --enroll`
+([join-hub.md](join-hub.md#adding-your-own-computer)). It needs an active console. Decide first whether
+you want what follows from it:
+
+- **A member's computer** works only in the repositories where the member has `rw`. Take that away, or
+  disable the account, and its sessions and claims there end at once.
+- **An operator's computer** works in every repository, like a token from the owner. A member who
+  becomes an operator takes their computers along.
+- **A stolen console password** is enough to add a computer. Changing the password later doesn't remove
+  it, so look at the account's computers too: `iris token list` shows them with `owner=<account>`, and
+  `iris token revoke` removes them.
+
+The switch controls new computers only. Without it the existing ones keep working. Creating a code,
+using it and removing a computer are in the console's audit table (`ConsoleAction`), without the code.
+The proxy rules below already pass `/v1/enroll` to the hub.
+
+Hubs older than this feature ignore the owner of a token, so on them a member's computer reaches every
+repository. Never put an older image on a database that has such tokens: use the
+[rollback with a backup restore](compatibility.md#rollback-in-release-notes).
+
 ## Replacing an existing vhost
 
 Do not replace a working vhost with `deploy/apache-iris.conf`. That file is a reference for a new

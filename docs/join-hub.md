@@ -30,6 +30,35 @@ the owner's credential, which lets every computer that has it act for all the ot
 The steps below copy `<host-id>.token` from that computer and give setup the same ID. Delete the copy
 there afterwards.
 
+If you have an account in the hub's console, you may not need the owner: see
+[adding your own computer](#adding-your-own-computer).
+
+## Adding your own computer
+
+On a hub that runs with [`--host-self-register`](deploy.md#computers-that-people-add), a person with a
+console account adds their computer with a code, and no token has to be copied. The console has no page
+for it yet, so for now a code comes only from [the console's API](api.md#a-persons-own-computers).
+Install Iris as below, without the steps for the token, and run:
+
+```bash
+iris setup --hub https://<hub> --enroll
+```
+
+Setup shows what it will change and asks for the code from the console. The code works once, for five
+minutes. The hub answers it with the computer's host ID and its token, and setup saves both. Then it
+integrates the clients and runs `iris doctor`, as usual. Three things are different from a token of the
+hub's owner:
+
+- As a `member` you work only in the repositories where the console gives you `rw`, and you can't
+  create one. In any other checkout hooks allow the edits and claim nothing, and `iris doctor` says why.
+- The hub chooses the host ID. A computer that already works with a hub gets a new one, so handle its
+  mail first and start fresh sessions afterwards. Setup reminds you.
+- The new token replaces the one that is in the token file. Setup refuses if that is the owner's token
+  of a hub that Iris installed on this computer.
+
+If the hub refuses the code, make a new one. If it says that it adds no computers with a code, ask its
+owner. To remove a computer, use the console, or ask the owner to run `iris token revoke`.
+
 ## Linux and WSL
 
 ```bash
