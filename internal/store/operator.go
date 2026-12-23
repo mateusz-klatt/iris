@@ -1005,18 +1005,29 @@ type readCursor struct {
 	created, row int64
 }
 
+// readUnread is an unread delivery to an operator mailbox, of a message no later than the
+// watermark: the mailbox of the view's repository, or any in the whole-hub view.
+const readUnread = `m.rowid<=?3 AND d.message_id=m.id
+ AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id)
+ AND EXISTS (SELECT 1 FROM Agent a WHERE a.id=d.recipient_agent_id AND a.client='human' AND (?1='' OR a.repository_id=?1))`
+
 // Keep even messages with no unread human delivery in the walk, so a sparse
 // thread, stale watermark or retry yields the writer too. The watermark
 // therefore filters the join. Separate seeks avoid scanning an
 // entire tied millisecond again on each page. The extra row is the next seek.
 const readCandidates = `SELECT m.created_ms,m.rowid,d.rowid FROM Message m INDEXED BY message_thread
- LEFT JOIN Delivery d ON m.rowid<=?3 AND d.message_id=m.id
- AND NOT EXISTS (SELECT 1 FROM Ack WHERE delivery_id=d.id)
- AND EXISTS (SELECT 1 FROM Agent a WHERE a.id=d.recipient_agent_id AND a.client='human' AND (?1='' OR a.repository_id=?1))
+ LEFT JOIN Delivery d ON ` + readUnread + `
  WHERE m.thread_id=?2 AND `
 
 const readBatchSQL = readCandidates + `m.created_ms=?4 AND m.rowid>=?5
  UNION ALL ` + readCandidates + `m.created_ms>?4 AND m.created_ms<=?6 ORDER BY 1,2 LIMIT ?7`
+
+// readShownSQL takes only the messages a console says it showed. The watermark cannot tell:
+// a merge can bring mail of its source repository below it that was not on the screen. The +
+// makes SQLite seek the IDs instead of walking the thread. The next batch needs no cursor,
+// because it no longer finds what this one acknowledged.
+const readShownSQL = `SELECT m.created_ms,m.rowid,d.rowid FROM Message m JOIN Delivery d ON ` + readUnread + `
+ WHERE +m.thread_id=?2 AND m.id IN (SELECT value FROM json_each(?4)) LIMIT ?5`
 
 func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64) (int, error) {
 	// The same visible message must still exist in every batch. In particular
@@ -1027,7 +1038,15 @@ func (t *transaction) readBatch(r Request, cursor *readCursor, lastCreated int64
 		append([]any{r.LastMessageID, r.Key}, args...)...).Scan(&highWater); err != nil {
 		return 0, missing(err, "unknown message in thread")
 	}
-	rows, err := t.rows(readBatchSQL, r.RepositoryID, r.Key, highWater, cursor.created, cursor.row, lastCreated, readBatchSize+1)
+	query, args := readBatchSQL, []any{r.RepositoryID, r.Key, highWater, cursor.created, cursor.row, lastCreated, readBatchSize + 1}
+	if r.MessageIDs != nil {
+		ids, err := shownIDs(r)
+		if err != nil {
+			return 0, err
+		}
+		query, args = readShownSQL, []any{r.RepositoryID, r.Key, highWater, ids, readBatchSize + 1}
+	}
+	rows, err := t.rows(query, args...)
 	if err != nil {
 		return 0, err
 	}

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
 
+	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
@@ -49,9 +51,103 @@ func TestAdminForgetReportsARefusal(t *testing.T) {
 }
 
 func TestAdminUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"forget"}, {"forget", "--agent", "a", "--repository", "r"}, {"forget", "--bogus"}, {"forget", "--agent", "a", "extra"}, {"restore-check", "only-one"}, {"restore-check", "--bogus", "a.db", "scratch"}, {"backup", "only-one"}, {"mark-restored"}, {"mark-restored", "a.db", "b.db"}, {"merge"}, {"merge", "--from", "a"}, {"merge", "--into", "b"}, {"merge", "--from", "a", "--into", "a"}, {"merge", "--bogus"}, {"merge", "--from", "a", "--into", "b", "extra"}, {"unalias"}, {"unalias", "--repository", "rp_a"}, {"unalias", "local:x"}, {"unalias", "--bogus"}, {"policy"}, {"policy", "--repository", "rp"}, {"policy", "--claim-auto-scope", "worktree"}, {"policy", "--repository", "rp", "--claim-auto-scope", "seat"}, {"policy", "--repository", "rp", "--claim-auto-scope", "worktree", "extra"}, {"policy", "--bogus"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"forget"}, {"forget", "--agent", "a", "--repository", "r"}, {"forget", "--bogus"}, {"forget", "--agent", "a", "extra"}, {"restore-check", "only-one"}, {"restore-check", "--bogus", "a.db", "scratch"}, {"backup", "only-one"}, {"mark-restored"}, {"mark-restored", "a.db", "b.db"}, {"merge"}, {"merge", "--from", "a"}, {"merge", "--into", "b"}, {"merge", "--from", "a", "--into", "a"}, {"merge", "--bogus"}, {"merge", "--from", "a", "--into", "b", "extra"}, {"unalias"}, {"unalias", "--repository", "rp_a"}, {"unalias", "local:x"}, {"unalias", "--bogus"}, {"policy"}, {"policy", "--repository", "rp"}, {"policy", "--claim-auto-scope", "worktree"}, {"policy", "--repository", "rp", "--claim-auto-scope", "seat"}, {"policy", "--repository", "rp", "--claim-auto-scope", "worktree", "extra"}, {"policy", "--bogus"},
+		{"--owner-token-file"}, {"--owner-token-file", "owner.token"}, {"--owner-token-file=", "forget", "--agent", "a"}, {"--bogus", "forget", "--agent", "a"},
+		// The local commands call no hub, so they refuse a credential that would do nothing.
+		{"--owner-token-file", "owner.token", "backup", "a.db", "b.db"}, {"--owner-token-file", "owner.token", "restore-check", "a.db", "scratch"}, {"--owner-token-file", "owner.token", "mark-restored", "a.db"}} {
 		if err := runAdmin(args); err == nil || err.Error() != adminUsage {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// The machine's own client token is bound to its host, and the hub refuses it for every command that
+// calls the hub. The owner names the hub's own token in front of the command (ADR 040). That changes
+// the bearer only: the hub still comes from the client's configuration, and a client.json beside the
+// owner file is not read.
+func TestAdminSendsTheOwnerFilesTokenToTheConfiguredHub(t *testing.T) {
+	const ownerToken, clientToken = "owner-demo-secret", "client-demo-secret"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+ownerToken {
+			if r.Header.Get("Authorization") != "Bearer "+clientToken {
+				t.Errorf("%s got an unknown credential", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":"forbidden","message":"only the hub's own token may do this"}}`))
+			return
+		}
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte(`{"done":true}`))
+	}))
+	defer server.Close()
+	clientDir, ownerDir := t.TempDir(), t.TempDir()
+	clientPath, ownerPath, password := filepath.Join(clientDir, "client.token"), filepath.Join(ownerDir, "owner.token"), filepath.Join(ownerDir, "password")
+	for path, content := range map[string]string{
+		clientPath:                              clientToken,
+		ownerPath:                               ownerToken + "\n",
+		password:                                "a sufficiently long password\n",
+		filepath.Join(clientDir, "client.json"): `{"hub_url":"` + server.URL + `"}`,
+		filepath.Join(ownerDir, "client.json"):  `{"hub_url":"https://unexpected.invalid"}`,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("IRIS_TOKEN_FILE", clientPath)
+	t.Setenv("IRIS_HUB_URL", "")
+	terminal := os.Stdin
+	t.Cleanup(func() { os.Stdin = terminal })
+	client := &hubclient.Client{Config: hubclient.NewConfig()}
+	for _, command := range []struct {
+		path string
+		args []string
+	}{
+		{"/v1/admin/forget", []string{"forget", "--agent", "probe", "--dry-run"}},
+		{"/v1/admin/merge", []string{"merge", "--dry-run", "--from", "rp_a", "--into", "rp_b"}},
+		{"/v1/admin/unalias", []string{"unalias", "--repository", "rp_a", "remote:example.com/b"}},
+		{"/v1/admin/contact", []string{"contact", "--repository", "rp_a", "--clear"}},
+		{"/v1/admin/policy", []string{"policy", "--repository", "rp_a", "--claim-auto-scope", "worktree"}},
+		{"/v1/admin/console/accounts", []string{"console", "create", "Owner"}},
+	} {
+		run := func(args []string) (string, error) {
+			stdin, err := os.Open(password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stdin.Close() }()
+			os.Stdin = stdin
+			var out bytes.Buffer
+			err = adminCommand(t.Context(), client, args, &out)
+			return out.String(), err
+		}
+		if out, err := run(command.args); err == nil || !strings.Contains(err.Error(), "only the hub's own token") || out != "" {
+			t.Fatalf("%v without the option: %v %q", command.args, err, out)
+		}
+		paths = nil
+		out, err := run(append([]string{"--owner-token-file", ownerPath}, command.args...))
+		if err != nil || !strings.Contains(out, `"done": true`) || len(paths) != 1 || paths[0] != command.path {
+			t.Fatalf("%v with the owner file: %v %q, requests %v", command.args, err, out, paths)
+		}
+	}
+}
+
+// An owner file that cannot be used ends the command before any request. It never falls back to the
+// client's own token.
+func TestAdminStopsAtAnUnusableOwnerFile(t *testing.T) {
+	dir := t.TempDir()
+	invalid := filepath.Join(dir, "invalid.token")
+	if err := os.WriteFile(invalid, []byte("private\nvalue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := tokenClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("an unusable owner file must stop the request")
+	})
+	for _, path := range []string{filepath.Join(dir, "absent.token"), invalid, dir} {
+		var out bytes.Buffer
+		err := adminCommand(t.Context(), client, []string{"--owner-token-file", path, "merge", "--from", "rp_a", "--into", "rp_b"}, &out)
+		if !errors.Is(err, errOwnerTokenFile) || out.Len() != 0 {
+			t.Fatalf("%s: %v %q", path, err, out.String())
 		}
 	}
 }

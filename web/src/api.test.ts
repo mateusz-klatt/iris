@@ -38,16 +38,30 @@ describe("thread acknowledgement", () => {
       headers: { "Content-Type": "application/json" },
     })));
     vi.stubGlobal("fetch", fetch);
-    await expect(readThread("ms_first", "rp_1", "ms_water")).resolves.toBe(1);
+    await expect(readThread("ms_first", "rp_1", "ms_water", ["ms_first", "ms_water"])).resolves.toBe(1);
+    expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(String(url)).toContain("/v1/ui/threads/ms_first/read/ms_water");
-    expect(JSON.parse(String(init?.body))).toEqual({ repository_id: "rp_1", last_message_id: "ms_water" });
+    expect(JSON.parse(String(init?.body))).toEqual({ repository_id: "rp_1", last_message_id: "ms_water", message_ids: ["ms_first", "ms_water"] });
+  });
+
+  it("names a hundred shown messages at a time under the same watermark", async () => {
+    const ids = Array.from({ length: 201 }, (_, index) => `ms_${index}`);
+    const named: string[][] = [];
+    server.use(http.post("*/v1/ui/threads/ms_0/read/ms_200", async ({ request }) => {
+      const body = await request.json() as { message_ids: string[] };
+      named.push(body.message_ids);
+      return HttpResponse.json({ read: body.message_ids.length });
+    }));
+    await expect(readThread("ms_0", "", "ms_200", ids)).resolves.toBe(201);
+    expect(named.map((part) => part.length)).toEqual([100, 100, 1]);
+    expect(named.flat()).toEqual(ids);
   });
 
   it("does not post a read without a watermark", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal("fetch", fetch);
-    await expect(readThread("ms_first", "", "")).rejects.toMatchObject({ status: 400 });
+    await expect(readThread("ms_first", "", "", ["ms_first"])).rejects.toMatchObject({ status: 400 });
     expect(fetch).not.toHaveBeenCalled();
   });
 });
@@ -112,7 +126,7 @@ describe("operator watch", () => {
       ? new Promise<Response>((resolve) => { finish = () => resolve(response); })
       : Promise.resolve(response));
     vi.stubGlobal("fetch", fetch);
-    const pending = (stage === "read acknowledgement JSON" ? readThread("ms_first", "", "ms_first") : listThreads({})).catch((error: unknown) => error);
+    const pending = (stage === "read acknowledgement JSON" ? readThread("ms_first", "", "ms_first", ["ms_first"]) : listThreads({})).catch((error: unknown) => error);
     await vi.waitFor(() => expect(stage === "fetch" ? fetch : json).toHaveBeenCalledOnce());
     setConsoleCsrf("iris-second-csrf");
     finish();

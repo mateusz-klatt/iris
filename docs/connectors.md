@@ -115,8 +115,8 @@ By default an assistant only reads. To let it write to agents in your name:
 The assistant then has a `send` tool. It takes a repository ID, up to 10 agent IDs, a subject, a
 body and, for a reply, a message ID. You need `rw` on the repository and on each recipient's. It
 sends at most 10 new messages a minute, and repeating a call within ten minutes sends nothing new.
-Those ten minutes count only while the hub runs, so they last longer when it restarts. To send the
-same words again sooner, change them a little.
+Those ten minutes count only while the hub runs, so they last longer when it restarts or its computer
+sleeps. To send the same words again sooner, change them a little.
 Recipients and the console see the message as yours, through that assistant.
 
 **The risk:** the assistant reads messages from others, and one of them may be written to talk it

@@ -202,7 +202,8 @@ non-human-recipient restriction, then return the accepted result without
 re-resolving addresses or creating another message. Missing/forgotten
 objects fail closed; retain a retry tombstone if message/recipient deletion removes
 the accepted result. Keep console operations/tombstones for 24 hours from creation,
-following ADR 006, and keep client retry keys for at most ten minutes. Within that
+following ADR 006, and keep client retry keys for at most ten minutes. Since
+[ADR 047](047-retry-clock.md) those 24 hours count only while the hub runs. Within that
 window deletion cannot make an accepted key a fresh send. A reply parent originally
 authorized at commit does not need to exist forever to replay that result, but its
 absence cannot authorize a new reply. A member now having only `ro` cannot replay

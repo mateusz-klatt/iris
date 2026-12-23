@@ -207,6 +207,110 @@ func TestReadHighWaterRequiresAMessageVisibleInTheRepositoryView(t *testing.T) {
 	}
 }
 
+// A merge can bring mail of the source repository into a thread that the destination's console
+// already shows, below the watermark of that snapshot. The read names what was on the screen, so
+// that mail stays unread until it is shown.
+func TestAReadLeavesUnreadTheMailAMergeBroughtBelowTheWatermark(t *testing.T) {
+	s, _, irisOut, sample, sampleOut := crossRepo(t)
+	from, into := sampleOut["repository_id"].(string), irisOut["repository_id"].(string)
+	source := call(t, s, "messages", sendTo(sample, "own", "for the source's operator", "human"))
+	reply := sendTo(sample, "forward", "for the destination's operator", "human:"+into)
+	reply.ReplyTo = source["message_id"].(string)
+	forwarded := call(t, s, "messages", reply)
+	sourceID, forwardedID := source["message_id"].(string), forwarded["message_id"].(string)
+
+	// open is what a console does with a thread: it loads the view, and later names the unread
+	// messages of that snapshot.
+	open := func() (Request, map[string]string) {
+		t.Helper()
+		r := Request{Key: source["thread_id"].(string), RepositoryID: into}
+		detail := call(t, s, "ui_thread", r)
+		r.LastMessageID = detail["high_water_message_id"].(string)
+		states := map[string]string{}
+		for _, message := range detail["messages"].([]map[string]any) {
+			id, state := message["id"].(string), message["recipients"].([]map[string]any)[0]["state"].(string)
+			if states[id] = state; state != "acked" {
+				r.MessageIDs = append(r.MessageIDs, id)
+			}
+		}
+		return r, states
+	}
+	shown, states := open()
+	if len(states) != 1 || !slices.Equal(shown.MessageIDs, []string{forwardedID}) {
+		t.Fatalf("the destination shows %v before the merge, want only %s", states, forwardedID)
+	}
+	call(t, s, "merge", mergeRequest(from, into, false))
+	if out := call(t, s, "ui_read", shown); out["read"] != 1 {
+		t.Errorf("reading the one message shown marked %v", out["read"])
+	}
+	next, states := open()
+	if next.LastMessageID != shown.LastMessageID || states[forwardedID] != "acked" || states[sourceID] != "pending" {
+		t.Fatalf("after the read %v below %s, want %s read and %s unread", states, next.LastMessageID, forwardedID, sourceID)
+	}
+	if out := call(t, s, "ui_read", next); out["read"] != 1 {
+		t.Fatalf("the merged message is on the screen now, but reading it marked %v", out["read"])
+	}
+	if unread := call(t, s, "ui_overview", Request{})["human_unread"]; unread != 0 {
+		t.Fatalf("%v messages stay unread", unread)
+	}
+}
+
+// The IDs of a read narrow what its thread, view and watermark allow, and never widen it.
+func TestAReadOfNamedMessagesStaysWithinItsThreadViewAndWatermark(t *testing.T) {
+	s, _, irisOut, sample, _ := crossRepo(t)
+	irisRepo := irisOut["repository_id"].(string)
+	send := func(key, replyTo string, to ...string) string {
+		r := sendTo(sample, key, key, to...)
+		r.ReplyTo = replyTo
+		return call(t, s, "messages", r)["message_id"].(string)
+	}
+	elsewhere := send("elsewhere", "", "human")
+	first := send("first", "", "human", "human:"+irisRepo)
+	second := send("second", first, "human")
+	later := send("later", second, "human")
+	unread := func() int { return call(t, s, "ui_overview", Request{})["human_unread"].(int) }
+	if unread() != 5 {
+		t.Fatalf("%d deliveries are unread, want 5", unread())
+	}
+	for _, step := range []struct {
+		name, repo, watermark string
+		ids                   []string
+		read                  int
+	}{
+		{"above the watermark", "", second, []string{later}, 0},
+		{"in another thread, and unknown", "", second, []string{elsewhere, "ms_unknown"}, 0},
+		{"one repository's half of a message", irisRepo, first, []string{first, first}, 1},
+		{"the other repository's half", irisRepo, first, []string{first}, 0},
+		{"that half in the whole hub", "", second, []string{first}, 1},
+		{"already read", "", second, []string{first}, 0},
+	} {
+		before := unread()
+		out := call(t, s, "ui_read", Request{Key: first, RepositoryID: step.repo, LastMessageID: step.watermark, MessageIDs: step.ids})
+		if out["read"] != step.read || unread() != before-step.read {
+			t.Errorf("%s: marked %v, unread %d of %d, want %d marked", step.name, out["read"], unread(), before, step.read)
+		}
+	}
+	for _, refused := range []struct {
+		code string
+		r    Request
+	}{
+		// An empty list names nothing. It must not stand for the whole thread.
+		{"bad_request", Request{Key: first, LastMessageID: second, MessageIDs: []string{}}},
+		{"bad_request", Request{Key: first, LastMessageID: second, MessageIDs: slices.Repeat([]string{second}, shownMessages+1)}},
+		{"bad_request", Request{Key: first, MessageIDs: []string{second}}},
+		{"not_found", Request{Key: first, LastMessageID: elsewhere, MessageIDs: []string{second}}},
+		{"not_found", Request{Key: "ms_none", LastMessageID: second, MessageIDs: []string{second}}},
+	} {
+		refusedWith(t, s, "ui_read", refused.r, refused.code)
+	}
+	if unread() != 3 {
+		t.Fatalf("%d deliveries are unread after the refusals, want 3", unread())
+	}
+	if out := call(t, s, "ui_read", Request{Key: first, LastMessageID: second, MessageIDs: slices.Repeat([]string{second}, shownMessages)}); out["read"] != 1 {
+		t.Fatalf("a read with %d IDs marked %v", shownMessages, out["read"])
+	}
+}
+
 func TestEmptyWatermarkAcknowledgesNothing(t *testing.T) {
 	s, _, _ := testStore(t)
 	sender, _ := session(t, s, 1)
