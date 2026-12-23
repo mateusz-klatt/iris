@@ -962,7 +962,9 @@ which answer `200`. A sampled refusal line ends with `suppressed=N`, the
 refusals left out since the previous one, so a refusal flood shows in the log without filling it.
 Every other connector response logs one line, bounded only by the rate windows. The hub caps MCP
 requests at four concurrent response slots, three per account, from the body read to the last
-write, and applies a write deadline to every reply. The startup and hourly retention sweeps prune
+write, and applies a write deadline to every connector reply. It cannot apply one to a reply that
+Go's HTTP server sends before the hub sees the request, such as `400` for a malformed header or
+`431` for one that is too large. The startup and hourly retention sweeps prune
 connector history in short transactions of up to 256 rows per table, repeating while a batch is
 full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub
 runs, so a wall clock that steps back revives nothing. Each connector write and cleanup persists

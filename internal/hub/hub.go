@@ -156,8 +156,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A connector refusal before the body is read closes the connection without reading it
 	// (abandonUnreadBody). /mcp and the body read below take this over.
 	unread := connector
+	var response *connectorAccessResponse
 	if connector {
 		w.Header().Set("Connection", "close")
+		response = &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
+		w = response
 	}
 	defer func() {
 		if unread {
@@ -175,8 +178,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if connector {
-		response := &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK}
-		w = response
 		method, route := r.Method, connectorRouteLabel(r.URL.EscapedPath())
 		switch method {
 		case http.MethodGet, http.MethodHead, http.MethodPost:
@@ -209,7 +210,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.EscapedPath() == connectorResourcePath && host == h.publicURL.Host && r.URL.RawQuery == "" && !r.URL.ForceQuery {
-			unread = false // connectorMCP decides when it reads the body
+			unread = false         // connectorMCP decides when it reads the body
+			response.writeTime = 0 // and sets its own write deadlines
 			h.connectorMCP(w, r)
 			return
 		}
@@ -241,6 +243,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		socketScheme, socketHost = "wss", h.publicURL.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+socketScheme+"://"+socketHost+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	if connector && r.ProtoMajor == 1 {
+		// Reading the body makes net/http write the interim reply to Expect: 100-continue, and a
+		// client that does not read can hold that up too. HTTP/2 needs no deadline here: its interim
+		// reply never holds the handler, and a deadline that passes resets the stream, even one whose
+		// body is still arriving.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(response.writeTime))
+	}
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
 		return // a connector's body is still unread, in whole or in part
@@ -248,6 +257,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if connector {
 		unread = false
 		w.Header().Del("Connection")
+		// No write deadline runs while the hub works on the request. The reply starts its own.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
