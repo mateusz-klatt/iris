@@ -973,19 +973,20 @@ func (t *transaction) handOver(from execution, to string) error {
 	}
 	// A message sent to both mailboxes is already the destination's: the stray copy is settled
 	// rather than moved onto it, which the one-delivery-per-recipient rule forbids.
-	rows, err := t.rows("SELECT id,attempt,EXISTS(SELECT 1 FROM Delivery o WHERE o.message_id=d.message_id AND o.recipient_agent_id=?) FROM Delivery d WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", dst.AgentID, from.AgentID)
+	rows, err := t.rows(`SELECT d.id,d.message_id,COALESCE(o.id,''),EXISTS(SELECT 1 FROM Ack WHERE delivery_id=o.id AND duplicate_of IS NOT NULL)
+ FROM Delivery d LEFT JOIN Delivery o ON o.message_id=d.message_id AND o.recipient_agent_id=?
+ WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack)`, dst.AgentID, from.AgentID)
 	if err != nil {
 		return err
 	}
 	type stray struct {
-		id      string
-		attempt int64
-		dup     bool
+		id, message, kept string
+		settled           bool
 	}
 	var all []stray
 	for rows.Next() {
 		var d stray
-		rows.Scan(&d.id, &d.attempt, &d.dup)
+		rows.Scan(&d.id, &d.message, &d.kept, &d.settled)
 		all = append(all, d)
 	}
 	err = rows.Err()
@@ -993,23 +994,48 @@ func (t *transaction) handOver(from execution, to string) error {
 	if err != nil {
 		return err
 	}
-	now := t.s.clock.Now().UnixMilli()
 	for _, d := range all {
-		if d.dup {
-			// An acknowledgement names an attempt above zero; settling counts as one.
-			attempt := max(d.attempt, 1)
-			if _, err = t.exec("UPDATE Delivery SET execution_id=?,attempt=?,attention=0,receipt_due_ms=NULL WHERE id=?", from.ID, attempt, d.id); err != nil {
+		arrives := d.id
+		if d.kept != "" {
+			if err = t.settleDuplicate(d.id, d.message, d.kept, from.ID); err != nil {
 				return err
 			}
-			if _, err = t.exec("INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms) VALUES(?,?,?,?)", d.id, from.ID, attempt, now); err != nil {
+			if !d.settled {
+				continue
+			}
+			// An earlier handover had settled the destination's copy too, for one in another
+			// mailbox. Nobody has acknowledged that copy, so it opens again and arrives now.
+			// Without this the message would be settled everywhere and read nowhere.
+			if _, err = t.exec("DELETE FROM Ack WHERE delivery_id=?", d.kept); err != nil {
 				return err
 			}
-			continue
+			arrives = d.kept
 		}
-		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, d.id); err != nil {
+		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, arrives); err != nil {
 			return err
 		}
-		if err = t.event(dst.AgentID, "", "inbox_changed", d.id); err != nil {
+		if err = t.event(dst.AgentID, "", "inbox_changed", arrives); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleDuplicate settles a mailbox's copy of a message whose reader has the message in another
+// delivery, kept. Nobody acknowledged that copy, so its Ack names kept, and a receipt gives both
+// the state of kept (ADR 005). A copy that an earlier handover settled for this one now names kept
+// too, so a duplicate never names another duplicate.
+func (t *transaction) settleDuplicate(delivery, message, kept, execution string) error {
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		// An Ack names an attempt above zero, and settling counts as one.
+		{"UPDATE Delivery SET execution_id=?,attempt=MAX(attempt,1),attention=0,receipt_due_ms=NULL WHERE id=?", []any{execution, delivery}},
+		{"INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms,duplicate_of) SELECT id,execution_id,attempt,?,? FROM Delivery WHERE id=?", []any{t.s.clock.Now().UnixMilli(), kept, delivery}},
+		{"UPDATE Ack SET duplicate_of=? WHERE duplicate_of=? AND delivery_id IN (SELECT id FROM Delivery WHERE message_id=?)", []any{kept, delivery, message}},
+	} {
+		if _, err := t.exec(q.sql, q.args...); err != nil {
 			return err
 		}
 	}

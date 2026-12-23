@@ -15,19 +15,21 @@ func (t *transaction) consoleReceipts(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, missing(err, "unknown message")
 	}
-	recipientScope, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
-	rows, err := t.rows(`SELECT d.id,`+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms)
- FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name,d.id`, append([]any{r.Key}, recipientArgs...)...)
+	recipientScope, recipientArgs := t.recipientVisibleSQL()
+	rows, err := t.rows(`SELECT d.id,`+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),`+duplicateOfLabel+`
+ FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name,d.id`, append([]any{r.Key}, recipientArgs...)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	recipients := []map[string]any{}
 	for rows.Next() {
-		var delivery, name, repository, state string
+		var delivery, name, repository, state, duplicateOf string
 		var at sql.NullInt64
-		rows.Scan(&delivery, &name, &repository, &state, &at)
-		recipients = append(recipients, map[string]any{"id": delivery, "recipient": name, "repository_id": repository, "state": state, "at": timestamp(at)})
+		rows.Scan(&delivery, &name, &repository, &state, &at, &duplicateOf)
+		recipient := map[string]any{"id": delivery, "recipient": name, "repository_id": repository, "state": state, "at": timestamp(at)}
+		putText(recipient, "duplicate_of", duplicateOf)
+		recipients = append(recipients, recipient)
 	}
 	out := map[string]any{"message_id": r.Key, "recipients": recipients}
 	messageAttribution(account, username, display, correspondence, connector, out)

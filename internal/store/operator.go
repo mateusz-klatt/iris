@@ -906,7 +906,7 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 	} else {
 		out["high_water_message_id"] = highWaterID
 	}
-	recipientScope, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
+	recipientScope, recipientArgs := t.recipientVisibleSQL()
 	for _, m := range messages {
 		recipients := []map[string]any{}
 		recipientLabelScope, recipientLabelArgs := t.repositoryVisibleSQL("a.repository_id")
@@ -914,16 +914,17 @@ func (t *transaction) thread(r Request) (map[string]any, error) {
 		recipientQueryArgs = append(recipientQueryArgs, m["id"])
 		recipientQueryArgs = append(recipientQueryArgs, recipientArgs...)
 		// Sends already limit a message to 100 recipients, so this is a complete list.
-		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
+		rows, err = t.rows(`SELECT `+mailAgentLabel+`,CASE WHEN `+recipientLabelScope+` THEN a.label ELSE '' END,d.state,`+duplicateOfLabel+` FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? AND `+recipientScope+` ORDER BY a.name`, recipientQueryArgs...)
 		if err != nil {
 			return nil, err
 		}
 		defer func(rows *queryRows) { _ = rows.Close() }(rows)
 		for rows.Next() {
-			var name, label, state string
-			rows.Scan(&name, &label, &state)
+			var name, label, state, duplicateOf string
+			rows.Scan(&name, &label, &state, &duplicateOf)
 			recipient := map[string]any{"name": name, "state": state}
 			putText(recipient, "label", label)
+			putText(recipient, "duplicate_of", duplicateOf)
 			recipients = append(recipients, recipient)
 		}
 		err = rows.Err()

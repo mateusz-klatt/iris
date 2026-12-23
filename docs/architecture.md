@@ -495,6 +495,8 @@ messaging still works, for example in an untrusted folder. It needs a session it
 or as a single-session process. If the hook registers later, the shim's heartbeat finds the
 hook's Execution for the same client process, moves to it and ends its own, handing over the
 mail its stray mailbox received meanwhile, so a slow hook cannot leave the session split either.
+A message that both mailboxes have arrives once: the hub settles the stray copy as a duplicate of the
+other one, and the sender's receipts show it with that one's state (ADR 005).
 With `IRIS_EPHEMERAL=1` in the shim's environment (D14), fallback registration skips checkout
 discovery and uses the host's outside-git context, just as the hook does. The opted-in fallback
 requires the outside route. The legacy fallback that creates a folder project (ADR 034) still
@@ -1259,8 +1261,11 @@ Changes from the reference schema:
    renewed deadline.
 4. A Delivery keeps four separate facts. `attempt` guards acknowledgements: each fetch raises it,
    and an acknowledgement must name the current one. `execution_id` is the Execution processing
-   it. `attention` says the recipient still needs a wake. An `Ack` row means it is settled. A new
-   delivery needs attention, and a fetch clears it. When the Execution that fetched it is no
+   it. `attention` says the recipient still needs a wake. An `Ack` row means it is settled: by the
+   recipient's acknowledgement, or by a mailbox handover that found the message in both mailboxes
+   (D6). In the second case nobody has acknowledged the delivery, and the row's `duplicate_of` names
+   the one that stays. If the message is later handed back to that mailbox, its copy opens again. A
+   new delivery needs attention, and a fetch clears it. When the Execution that fetched it is no
    longer active, the delivery is freed, needs attention again, and one `inbox_changed` event
    wakes the recipient: the mail was fetched, but nobody may have read it (gap review A10). A
    delivery also keeps `attention_seq`, the cursor of the newest `inbox_changed` event for it. A
@@ -1281,7 +1286,11 @@ Changes from the reference schema:
    handled recipients omit the field. Human recipients also omit it because the console can read
    their mail without a live Execution. This is computed when asked and changes no delivery state or
    timestamp. It describes now, cannot predict a reply, and leaves mail queued for a returning
-   agent. A recovering Execution remains active until its recovery deadline, as above.
+   agent. A recovering Execution remains active until its recovery deadline, as above. A copy that a
+   handover settled has the state, the time and the reachability of the copy that stays, and names
+   that one's recipient in `duplicate_of`, so no receipt says `acked` before a reader does. Copies
+   settled before the column existed, or by an older hub after a rollback, can't be told from
+   acknowledged ones.
 5. **Read-only console connection outside the writer lock.** Console read operations
    (`ui_overview`, `ui_deliveries`, `ui_threads`, `ui_thread`, `ui_message_search`,
    `ui_doctor_get`, `ui_events`, `ui_receipts`, console session lookups, and account listing) run

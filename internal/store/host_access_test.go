@@ -307,7 +307,7 @@ func TestARestoredCopyHasNoEnrollmentCodes(t *testing.T) {
 // A token from before the migration keeps the whole hub, and one with an owner can't lose it.
 func TestHostTokenOwnerMigrationKeepsTokensOnTheWholeHub(t *testing.T) {
 	h := newMemberHub(t)
-	execAll(t, h.s, removeHostTokenOwnerSchema, "PRAGMA user_version=45")
+	execAll(t, h.s, removeDuplicateCopySchema, removeHostTokenOwnerSchema, "PRAGMA user_version=45")
 	if err := h.s.Close(); err != nil {
 		t.Fatal(err)
 	}

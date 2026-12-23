@@ -252,5 +252,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 47 {
+		if _, err := t.exec(duplicateCopySchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

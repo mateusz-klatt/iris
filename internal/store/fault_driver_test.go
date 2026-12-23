@@ -389,6 +389,13 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				both := a
 				both.Key, both.To, both.Body = "handover-both", []string{stray["agent"].(map[string]any)["name"].(string), hook["agent"].(map[string]any)["name"].(string)}, "to both"
 				call(t, s, "messages", both)
+				// And one that comes back to a copy which an earlier handover settled, so it opens again.
+				back := both
+				back.Key, back.Body = "handover-back", "back again"
+				if _, err := s.db.Exec("INSERT INTO Ack(delivery_id,execution_id,attempt,acked_ms,duplicate_of) SELECT o.id,?,1,1,d.id FROM Delivery o JOIN Delivery d ON d.message_id=o.message_id AND d.id<>o.id WHERE o.message_id=? AND o.recipient_agent_id=?",
+					hook["execution_id"], call(t, s, "messages", back)["message_id"], hook["agent"].(map[string]any)["id"]); err != nil {
+					t.Fatal(err)
+				}
 				r = Request{ExecutionID: stray["execution_id"].(string), Generation: stray["generation"].(int64), HandOver: hook["execution_id"].(string)}
 			case "reconcile-session":
 				// The combined form: the session registers and reconciles in one transaction.
