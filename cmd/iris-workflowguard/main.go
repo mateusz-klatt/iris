@@ -1,6 +1,7 @@
 // Command iris-workflowguard checks the release and proof workflows: that each runs only where and
 // when it should, uses only reviewed actions, and keeps every signing secret inside the one step
-// that needs it. For ci.yml it checks that its concurrency cannot cancel a run on main. Each check
+// that needs it. For ci.yml it checks that its concurrency cannot cancel a run on main, and that no
+// workflow exists that has no check here. Each check
 // first passes the real files, then rejects every mutation in its list, so a check that stopped
 // noticing a weakened workflow fails too.
 //
@@ -75,6 +76,18 @@ type guard struct{ err error }
 func (g *guard) need(ok bool, format string, args ...any) {
 	if g.err == nil && !ok {
 		g.err = fmt.Errorf(format, args...)
+	}
+}
+
+// oneGroup checks that no concurrency group exists in a workflow besides the one at its top, which
+// each caller checks itself. A group belongs to the whole repository, so a job that names the group
+// of a release could cancel that release, or take its place in the queue.
+func (g *guard) oneGroup(workflow any) {
+	jobs := at(workflow, "jobs")
+	g.need(!anyKey(jobs, func(k string) bool { return k == "concurrency" }), "no job may have a concurrency group of its own")
+	for _, job := range keys(jobs) {
+		_, called := fields(at(jobs, job))["uses"]
+		g.need(!called, "job %s must not call a reusable workflow: its concurrency is not checked here", job)
 	}
 }
 

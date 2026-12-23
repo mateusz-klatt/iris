@@ -34,11 +34,7 @@ func checkSigningProof(proof any) error {
 	g := &guard{}
 	g.need(equal(keys(at(proof, "on")), []string{"workflow_dispatch"}), "the signing proof must run only by hand")
 	g.need(equal(at(proof, "concurrency"), map[string]any{"group": "certum-signing", "cancel-in-progress": false, "queue": "max"}), "the signing proof must queue on certum-signing, never cancel a running release or drop a waiting one")
-	g.need(!anyKey(at(proof, "jobs"), func(k string) bool { return k == "concurrency" }), "no signing proof job may have a concurrency group of its own")
-	for _, job := range keys(at(proof, "jobs")) {
-		_, called := fields(at(proof, "jobs", job))["uses"]
-		g.need(!called, "signing proof job %s must not call a reusable workflow: its concurrency is not checked here", job)
-	}
+	g.oneGroup(proof)
 	outside := clone(proof)
 	sign := at(outside, "jobs", "sign")
 	delete(fields(at(outside, "jobs")), "sign")

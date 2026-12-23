@@ -50,11 +50,7 @@ func SessionText(s hubclient.SessionResponse, notes ...string) string {
 		writePeers(&mid, &budget, s)
 		writeLines(&mid, &budget, "Claims", claimLines(s.Claims))
 	}
-	out := head.String() + mid.String() + contextTail
-	if len(out) > contextLimit {
-		return out[:contextLimit]
-	}
-	return out
+	return display.Cut(head.String()+mid.String()+contextTail, contextLimit)
 }
 
 const (

@@ -53,3 +53,20 @@ func TestSessionContextKeepsEveryForeignValueOnOneLine(t *testing.T) {
 		t.Fatalf("foreign values were not kept on one line:\n%s", text)
 	}
 }
+
+// Only a very long handle or name makes the text too long. It is then cut between two characters.
+func TestSessionTextIsCutBetweenCharacters(t *testing.T) {
+	const before = "Iris handle: "
+	for char, written := range map[string]string{"\x7f": `\u007f`, "ż": "ż"} {
+		for lead := range len(written) + 2 {
+			start := strings.Repeat("h", contextLimit-len(before)-lead)
+			want := before + start
+			if lead >= len(written) {
+				want += written + strings.Repeat("t", lead-len(written))
+			}
+			if got := SessionText(hubclient.SessionResponse{Handle: start + char + strings.Repeat("t", contextLimit)}); got != want {
+				t.Errorf("%q %d bytes before the limit: the text ends in %q, want %q", char, lead, got[len(got)-12:], want[len(want)-12:])
+			}
+		}
+	}
+}

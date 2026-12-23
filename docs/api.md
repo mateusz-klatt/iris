@@ -407,10 +407,16 @@ The hub may shorten an unusually long first conflict or message to keep the deci
 `granted`, `ignored`, `unclaimed` and `advisories` each keep their first rows within 64 KiB,
 for an allowed edit too. `granted_omitted`, `ignored_omitted`, `unclaimed_omitted` and
 `advisories_omitted` count the rest and appear only when something was left out. Every grant
-stands whether or not it is listed. A message shortens a conflict's path and holder to 256 bytes
-each inside a JSON string, escaped control characters included, and describes at most 20
-advisories. The same conflict budget applies to explicit claim refusals, where the count appears
-inside `error.details`.
+stands whether or not it is listed. A message describes at most 20 advisories. It shortens these
+values to 256 bytes each inside a JSON string, escaped control characters included:
+
+- the path, claimed path and holder of a conflict,
+- in the answer to a guard check or a shell reconcile also the branch, worktree and host of that
+  conflict,
+- the path, holder, worktree and branch in an advisory.
+
+The same conflict budget applies to explicit claim refusals, where the count appears inside
+`error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
