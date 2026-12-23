@@ -1,0 +1,150 @@
+package store
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+)
+
+// agentList is whose list of agents a page belongs to. The remote connector and the peers tool read
+// the same query and differ only in this and in what they show of a row.
+type agentList struct {
+	// name tells this list from every other one, so that a cursor serves only the list it came from.
+	name []string
+	// live is the condition on an agent's latest Execution e that makes the agent live.
+	live     string
+	liveArgs []any
+	// visible is the condition on Agent a that keeps the agents the reader may see.
+	visible     string
+	visibleArgs []any
+}
+
+// listedAgent is one row of a page. live is 1 or 0, as the cursor keeps it.
+type listedAgent struct {
+	id, name, client, host, repo, repoName, worktree, branch, state, label, tone string
+	seen, hookSeen, watchSeen                                                    int64
+	live                                                                         int
+}
+
+type agentsCursor struct {
+	Version int      `json:"v"`
+	Scope   [32]byte `json:"s"`
+	Live    int      `json:"l"`
+	SeenMS  int64    `json:"t"`
+	Name    string   `json:"n"`
+	ID      string   `json:"i"`
+}
+
+// prefixUpperBound returns the smallest string strictly greater than every
+// string beginning with prefix in SQLite's BINARY collation. Valid UTF-8
+// never contains 0xff, so ok is false only for all-0xff raw byte strings.
+func prefixUpperBound(prefix string) (string, bool) {
+	b := []byte(prefix)
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] < 0xff {
+			b[i]++
+			return string(b[:i+1]), true
+		}
+	}
+	return "", false
+}
+
+// agentsPage lists agents with exact/prefix name and state filters applied before keyset cursor
+// paging: live ones first, then the most recently seen, then by name. It touches no Message,
+// Delivery or Claim row. next is empty on the last page.
+func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent, next string, err error) {
+	where := "1=1"
+	var whereArgs []any
+	switch r.AgentState {
+	case "":
+	case "live":
+		where = "live=1"
+	case "inactive":
+		where = "live=0"
+	case "lost", "ended", "offline":
+		where, whereArgs = "state=?", []any{r.AgentState}
+	default:
+		return nil, "", fail("bad_request", "invalid agent state filter: use live, inactive, lost, ended or offline")
+	}
+
+	scope, _ := json.Marshal(append(slices.Clone(list.name), r.Agent, r.AgentPrefix, r.AgentState))
+	cursor := agentsCursor{Version: 1, Scope: sha256.Sum256(scope)}
+	if r.Before != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(r.Before)
+		var decoded agentsCursor
+		if err != nil || json.Unmarshal(raw, &decoded) != nil ||
+			decoded.Version != cursor.Version || decoded.Scope != cursor.Scope ||
+			(decoded.Live != 0 && decoded.Live != 1) || decoded.SeenMS < 0 ||
+			decoded.Name == "" || decoded.ID == "" {
+			return nil, "", fail("bad_request", "invalid agents cursor or changed scope")
+		}
+		where += " AND (live<? OR (live=? AND (last_seen_ms<? OR (last_seen_ms=? AND (name>? OR (name=? AND id>?))))))"
+		whereArgs = append(whereArgs, decoded.Live, decoded.Live, decoded.SeenMS, decoded.SeenMS, decoded.Name, decoded.Name, decoded.ID)
+	}
+
+	matched := overviewAgentFilterSQL + list.visible
+	args := slices.Concat(list.liveArgs, list.visibleArgs)
+	if r.Agent != "" {
+		matched += " AND a.name=?"
+		args = append(args, r.Agent)
+	}
+	if r.AgentPrefix != "" {
+		matched += " AND a.name>=?"
+		args = append(args, r.AgentPrefix)
+		if upper, ok := prefixUpperBound(r.AgentPrefix); ok {
+			matched += " AND a.name<?"
+			args = append(args, upper)
+		}
+	}
+
+	limit := boundedLimit(r.Limit, 50, 100)
+	args = append(append(args, whereArgs...), limit+1)
+	rows, err := t.rows(`WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,COALESCE(p.name,'') AS repository,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,COALESCE(e.last_seen_ms,0) AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,CASE WHEN (`+list.live+`) THEN 1 ELSE 0 END AS live FROM Agent a`+overviewLatestExecutionSQL+` LEFT JOIN Repository p ON p.id=a.repository_id WHERE `+matched+`)
+ SELECT id,name,client,host,repository_id,repository,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,live FROM matched WHERE `+where+` ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if len(page) == limit {
+			raw, _ := json.Marshal(cursor)
+			next = base64.RawURLEncoding.EncodeToString(raw)
+			break
+		}
+		var a listedAgent
+		rows.Scan(&a.id, &a.name, &a.client, &a.host, &a.repo, &a.repoName, &a.worktree, &a.branch, &a.state, &a.seen, &a.hookSeen, &a.watchSeen, &a.label, &a.tone, &a.live)
+		page = append(page, a)
+		cursor.Live, cursor.SeenMS, cursor.Name, cursor.ID = a.live, a.seen, a.name, a.id
+	}
+	return page, next, rows.Err()
+}
+
+// peersPage is the filtered form of agents and everyAgent, and shows the same fields of a row
+// (ADR 004). Unlike agents it leaves out the repository's human inbox, which is no peer. Expiry has
+// run in this transaction, so here an agent is live exactly when its latest Execution is active.
+func (t *transaction) peersPage(r Request) (map[string]any, error) {
+	list := agentList{name: []string{"peers", r.RepositoryID}, live: "e.state='active'", visible: "a.repository_id=?", visibleArgs: []any{r.RepositoryID}}
+	if r.All {
+		list.name, list.visible, list.visibleArgs = []string{"all peers"}, "1=1", nil
+	}
+	page, next, err := t.agentsPage(r, list)
+	if err != nil {
+		return nil, err
+	}
+	agents := []map[string]any{}
+	for _, a := range page {
+		agent := map[string]any{"id": a.id, "name": a.name, "client": a.client, "state": a.state}
+		if r.All {
+			agent["repository_id"], agent["repository"] = a.repo, a.repoName
+		} else {
+			agent["worktree"], agent["branch"] = a.worktree, a.branch
+		}
+		agents = append(agents, agent)
+	}
+	out := map[string]any{"agents": agents}
+	if next != "" {
+		out["next"] = next
+	}
+	return out, nil
+}
