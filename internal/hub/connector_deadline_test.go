@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,10 +21,58 @@ import (
 	"time"
 )
 
-// shortWriteTime is how long a connector reply may take to be written once shortWrites is called.
-const shortWriteTime = time.Millisecond + connectorGrace
+// shortWrites lets a write deadline pass after little more than a second. It is only for a client
+// that doesn't read. A busy computer can need longer than that for a reply that a client waits for.
+func shortWrites(h *Hub) { h.mcpDeadline = time.Millisecond }
 
-func shortWrites(h *Hub) { h.mcpDeadline = shortWriteTime - connectorGrace }
+// deadlineLog serves the hub and notes the write deadlines that it sets for each request. So a test
+// can tell from which moment a reply's deadline counts, without waiting for one to pass.
+type deadlineLog struct {
+	*Hub
+	working chan struct{}       // the hub has read a request and works on it
+	replies chan *loggedRequest // the hub has written its reply
+}
+
+func logDeadlines(h *Hub) *deadlineLog {
+	return &deadlineLog{Hub: h, working: make(chan struct{}, 8), replies: make(chan *loggedRequest, 8)}
+}
+
+func (l *deadlineLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	request := &loggedRequest{ResponseWriter: w, name: r.Proto + " " + r.URL.Path, working: l.working}
+	l.Hub.ServeHTTP(request, r)
+	l.replies <- request
+}
+
+type loggedRequest struct {
+	http.ResponseWriter
+	name      string
+	working   chan<- struct{}
+	deadlines []time.Time // in their order. The zero time ends the one before
+}
+
+func (r *loggedRequest) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	if deadline.IsZero() {
+		r.working <- struct{}{}
+	}
+	return http.NewResponseController(r.ResponseWriter).SetWriteDeadline(deadline)
+}
+
+func (r *loggedRequest) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// startedAfter checks that the reply's whole write time came after moment. It returns the deadlines
+// that the hub set before that one.
+func (r *loggedRequest) startedAfter(t *testing.T, h *Hub, moment time.Time) (earlier []time.Time) {
+	t.Helper()
+	if len(r.deadlines) == 0 {
+		t.Fatalf("%s: the hub replied without a write deadline", r.name)
+	}
+	last := len(r.deadlines) - 1
+	if from := r.deadlines[last].Add(-h.connectorDeadline() - connectorGrace); from.Before(moment) {
+		t.Errorf("%s: the reply's deadline counts from %v too early", r.name, moment.Sub(from))
+	}
+	return r.deadlines[:last]
+}
 
 // fill writes to a client that does not read until no more fits and the write fails. One large write
 // is not enough: Windows takes a write of any size when nothing is waiting to be sent.
@@ -105,7 +154,7 @@ func (l *hubListener) Accept() (net.Conn, error) {
 
 // serveConnector serves h on a real TCP port, over HTTP/2 with TLS or over plain HTTP/1.1. Its
 // client sends the body of a request with Expect: 100-continue only when the hub asks for it.
-func serveConnector(t *testing.T, h *Hub, protocol string) *httptest.Server {
+func serveConnector(t *testing.T, h http.Handler, protocol string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewUnstartedServer(h)
 	server.Listener = &hubListener{Listener: server.Listener, accepted: make(chan *hubConn, 32)}
@@ -120,7 +169,7 @@ func serveConnector(t *testing.T, h *Hub, protocol string) *httptest.Server {
 	} else {
 		server.Start()
 	}
-	server.Client().Transport.(*http.Transport).ExpectContinueTimeout = 20 * time.Second
+	server.Client().Transport.(*http.Transport).ExpectContinueTimeout = time.Minute
 	t.Cleanup(func() {
 		server.CloseClientConnections() // a failed test can leave a request behind
 		server.Close()
@@ -157,7 +206,7 @@ func dialConnector(t *testing.T, server *httptest.Server) *connectorPeer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	_ = conn.SetDeadline(time.Now().Add(time.Minute))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
 	return &connectorPeer{Conn: conn, reader: bufio.NewReader(conn), hub: <-server.Listener.(*hubListener).accepted}
 }
 
@@ -188,7 +237,7 @@ func within[T any](t *testing.T, c <-chan T, missing string) (value T) {
 	t.Helper()
 	select {
 	case value = <-c:
-	case <-time.After(20 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal(missing)
 	}
 	return value
@@ -200,7 +249,6 @@ func within[T any](t *testing.T, c <-chan T, missing string) (value T) {
 func TestConnectorRepliesToAStalledClientEndOnTheDeadline(t *testing.T) {
 	h, _ := connectorSetup(t)
 	client, _ := addConnectorClient(t, h, connectorCallback, "")
-	shortWrites(h)
 	server := serveConnector(t, h, "HTTP/1.1")
 	badResponseType := authorizeQuery(client.ID, func(q url.Values) { q.Set("response_type", "token") })
 	const overQuota = "over quota"
@@ -215,10 +263,14 @@ func TestConnectorRepliesToAStalledClientEndOnTheDeadline(t *testing.T) {
 		{"method on /mcp", "GET /mcp HTTP/1.1\r\nHost: iris.example\r\n\r\n", "405"},
 		{overQuota, "GET /mcp?x=1 HTTP/1.1\r\nHost: iris.example\r\n\r\n", "429"},
 	}
-	stalled := make([]*hubConn, len(cases))
+	clients := make([]*connectorPeer, len(cases))
+	for i := range cases {
+		clients[i] = dialConnector(t, server)
+		clients[i].ask(t, http.StatusNotFound, "GET /mcp/unknown HTTP/1.1\r\nHost: iris.example\r\n\r\n")
+	}
+	shortWrites(h)
 	for i, tc := range cases {
-		c := dialConnector(t, server)
-		c.ask(t, http.StatusNotFound, "GET /mcp/unknown HTTP/1.1\r\nHost: iris.example\r\n\r\n")
+		c := clients[i]
 		if tc.name == overQuota {
 			for h.sharedRate("oauth") == 0 { // spend the window
 			}
@@ -228,18 +280,73 @@ func TestConnectorRepliesToAStalledClientEndOnTheDeadline(t *testing.T) {
 		if got := within(t, c.hub.begun, tc.name+": the hub wrote nothing"); !strings.HasPrefix(got, "HTTP/1.1 "+tc.reply+" ") {
 			t.Errorf("%s: the hub wrote %q, want a %s", tc.name, got, tc.reply)
 		}
-		stalled[i] = c.hub
 	}
 	for i, tc := range cases {
-		if err := within(t, stalled[i].ended, tc.name+": the write went on past its deadline"); !errors.Is(err, os.ErrDeadlineExceeded) {
+		stalled := clients[i].hub
+		if err := within(t, stalled.ended, tc.name+": the write went on past its deadline"); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Errorf("%s: the write ended with %v, want a passed deadline", tc.name, err)
 		}
-		within(t, stalled[i].closed, tc.name+": the hub kept the connection")
+		within(t, stalled.closed, tc.name+": the hub kept the connection")
+	}
+}
+
+// writerWithDeadline answers SetWriteDeadline with err.
+type writerWithDeadline struct {
+	http.ResponseWriter
+	err error
+}
+
+func (w writerWithDeadline) SetWriteDeadline(time.Time) error { return w.err }
+
+// If a wrapper hides the deadlines of the server's writer, no connector reply has one. The log says
+// so once. It says nothing for a client that has gone, nor for the writers of net/http.
+func TestConnectorLogsOnceThatItsRepliesHaveNoDeadline(t *testing.T) {
+	const line = "connector replies have no write deadline"
+	const metadata = "/.well-known/oauth-protected-resource"
+	logged := func(h *Hub) *bytes.Buffer {
+		var logs bytes.Buffer
+		h.Log = log.New(&logs, "", 0)
+		return &logs
+	}
+	for _, path := range []string{metadata, "/mcp", "/mcp/%00"} {
+		h, _ := connectorSetup(t)
+		logs := logged(h)
+		ask := func(w http.ResponseWriter) {
+			r := httptest.NewRequest("GET", "http://iris.example"+path, nil)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			h.ServeHTTP(w, r)
+		}
+		ask(writerWithDeadline{httptest.NewRecorder(), nil})
+		ask(writerWithDeadline{httptest.NewRecorder(), net.ErrClosed})
+		if strings.Contains(logs.String(), line) {
+			t.Errorf("%s: the log blames the writer for a client that has gone:\n%s", path, logs)
+		}
+		for range 3 {
+			ask(struct{ http.ResponseWriter }{httptest.NewRecorder()})
+		}
+		if got := strings.Count(logs.String(), line); got != 1 {
+			t.Errorf("%s: the log says %d times that replies have no deadline, want once:\n%s", path, got, logs)
+		}
+	}
+	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		h, _ := connectorSetup(t)
+		logs := logged(h)
+		server := serveConnector(t, h, protocol)
+		response, err := server.Client().Do(requestTo(t, server, "GET", metadata, nil, nil))
+		if err != nil || response.Proto != protocol || response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %v, %v", protocol, response, err)
+		}
+		_ = response.Body.Close()
+		server.Close() // ends the goroutines that write to the log
+		if strings.Contains(logs.String(), line) {
+			t.Errorf("%s: Go's own writer has deadlines, but the log says otherwise:\n%s", protocol, logs)
+		}
 	}
 }
 
 // A client that sends requests on one connection and never reads fills it with the hub's own replies.
-// The hub then closes the connection. Small buffers make the replies to these requests enough.
+// The hub then closes the connection. Small buffers are full sooner, where the system keeps to them.
+// Elsewhere the client goes on until they are.
 func TestConnectorClientThatNeverReadsLosesItsConnection(t *testing.T) {
 	h, _ := connectorSetup(t)
 	shortWrites(h)
@@ -247,7 +354,11 @@ func TestConnectorClientThatNeverReadsLosesItsConnection(t *testing.T) {
 	_ = c.Conn.(*net.TCPConn).SetReadBuffer(4096)
 	_ = c.hub.SetWriteBuffer(4096)
 	go func() {
-		_, _ = io.WriteString(c, strings.Repeat("GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: iris.example\r\n\r\n", 5000))
+		requests := strings.Repeat("GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: iris.example\r\n\r\n", 100)
+		var err error
+		for err == nil { // ends with the connection
+			_, err = io.WriteString(c, requests)
+		}
 	}()
 	within(t, c.hub.closed, "the hub kept a connection whose client never reads")
 }
@@ -264,13 +375,16 @@ func TestConnectorReplyToAStalledStreamEndsOnTheDeadline(t *testing.T) {
 	})
 	server := serveConnector(t, h, "HTTP/2.0")
 	response, err := server.Client().Do(requestTo(t, server, "GET", "/mcp/large", nil, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = response.Body.Close() }()
 	within(t, ended, "the write went on past its deadline")
-	if _, err := io.Copy(io.Discard, response.Body); err == nil || response.Proto != "HTTP/2.0" {
-		t.Errorf("the reply over %s was cut off, but the client took it for a complete one", response.Proto)
+	if err == nil { // on a busy computer the deadline can pass before the header is out
+		defer func() { _ = response.Body.Close() }()
+		if response.Proto != "HTTP/2.0" {
+			t.Errorf("the reply came over %s", response.Proto)
+		}
+		_, err = io.Copy(io.Discard, response.Body)
+	}
+	if err == nil {
+		t.Error("the reply was cut off, but the client took it for a complete one")
 	}
 }
 
@@ -305,40 +419,22 @@ func TestConnectorUnsentInterimReplySpendsNoToken(t *testing.T) {
 func TestConnectorSlowWorkIsStillAnswered(t *testing.T) {
 	h, file := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")
-	shortWrites(h)
-	reached, locked, release := make(chan struct{}, 4), make(chan struct{}), make(chan struct{})
+	release := make(chan struct{})
 	h.mux.HandleFunc("GET /mcp/work", func(w http.ResponseWriter, _ *http.Request) {
-		reached <- struct{}{}
 		<-release
 		writeJSON(w, map[string]string{"refresh_token": "none"})
 	})
-	busy, err := sql.Open("sqlite", file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	busy.SetMaxOpenConns(1)
-	finish := sync.OnceFunc(func() {
-		_ = busy.Close() // ends its transaction
-		close(release)
-	})
-	var answers sync.WaitGroup
+	log := logDeadlines(h)
+	var requests []func()
 	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
 		_, refresh, clientID, secret := connectorAccessToken(t, h, "Person")
-		server := serveConnector(t, h, protocol)
+		server := serveConnector(t, log, protocol)
 		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {connectorIssuer}}.Encode()
-		body, upload := io.Pipe()
-		go func() {
-			_, _ = io.WriteString(upload, form[:1]) // returns once the hub has asked for the body
-			reached <- struct{}{}
-			<-locked
-			_, _ = io.WriteString(upload, form[1:])
-			_ = upload.Close()
-		}()
 		for _, r := range []*http.Request{
-			requestTo(t, server, "POST", "/mcp/token", basicAuth(clientID, secret), body),
+			requestTo(t, server, "POST", "/mcp/token", basicAuth(clientID, secret), strings.NewReader(form)),
 			requestTo(t, server, "GET", "/mcp/work", nil, nil),
 		} {
-			answers.Go(func() {
+			requests = append(requests, func() {
 				response, err := server.Client().Do(r)
 				if err != nil {
 					t.Errorf("%s over %s got no answer: %v", r.URL.Path, protocol, err)
@@ -352,31 +448,44 @@ func TestConnectorSlowWorkIsStillAnswered(t *testing.T) {
 			})
 		}
 	}
+	busy, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy.SetMaxOpenConns(1)
+	finish := sync.OnceFunc(func() {
+		_ = busy.Close() // ends its transaction
+		close(release)
+	})
+	var answers sync.WaitGroup
 	t.Cleanup(func() {
 		finish()
 		answers.Wait()
 	})
-	for range 4 {
-		within(t, reached, "a request never reached the hub")
-	}
 	if _, err := busy.Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	close(locked)
-	// A deadline that started with a request or with the end of its body passes meanwhile.
-	time.Sleep(shortWriteTime + 200*time.Millisecond)
+	for _, request := range requests {
+		answers.Go(request)
+	}
+	for range requests {
+		within(t, log.working, "the hub never worked on a request without a write deadline")
+	}
+	released := time.Now()
 	finish()
 	answers.Wait()
+	for range requests {
+		within(t, log.replies, "a reply is missing").startedAfter(t, h, released)
+	}
 }
 
 // A body may take longer than the interim reply's deadline. The answer or the refusal that follows
-// it is still sent over HTTP/1.1, and over HTTP/2 the stream is not reset while the body arrives.
+// it has its own. Over HTTP/2 a deadline that passes resets the stream, so none may run while the
+// body arrives.
 func TestConnectorLateBodyStillGetsItsReply(t *testing.T) {
 	h, _ := connectorSetup(t)
 	client, secret := addConnectorClient(t, h, connectorCallback, "")
-	shortWrites(h)
 	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
-		server := serveConnector(t, h, protocol)
 		for _, tc := range []struct {
 			name, body string
 			status     int
@@ -385,12 +494,14 @@ func TestConnectorLateBodyStillGetsItsReply(t *testing.T) {
 			{"refusal", strings.Repeat("x", 64<<10+1), http.StatusRequestEntityTooLarge},
 		} {
 			t.Run(protocol+" "+tc.name, func(t *testing.T) {
-				t.Parallel()
+				log := logDeadlines(h)
+				server := serveConnector(t, log, protocol)
 				body, upload := io.Pipe()
+				resumed := make(chan time.Time, 1)
 				go func() {
 					// The client sends the first byte once the hub has asked for the body.
 					_, _ = io.WriteString(upload, tc.body[:1])
-					time.Sleep(shortWriteTime + 200*time.Millisecond)
+					resumed <- time.Now()
 					_, _ = io.WriteString(upload, tc.body[1:])
 					_ = upload.Close()
 				}()
@@ -402,6 +513,11 @@ func TestConnectorLateBodyStillGetsItsReply(t *testing.T) {
 				if _, err := io.Copy(io.Discard, response.Body); err != nil || response.StatusCode != tc.status || response.Proto != protocol {
 					t.Errorf("got %d over %s, %v; want %d", response.StatusCode, response.Proto, err, tc.status)
 				}
+				for _, deadline := range within(t, log.replies, "the reply is missing").startedAfter(t, h, <-resumed) {
+					if protocol == "HTTP/2.0" && !deadline.IsZero() {
+						t.Error("a write deadline ran while the body arrived")
+					}
+				}
 			})
 		}
 	}
@@ -411,7 +527,6 @@ func TestConnectorLateBodyStillGetsItsReply(t *testing.T) {
 // body, and the deadline of one reply does not reach the next request.
 func TestConnectorWriteDeadlineCoversOnlyItsReply(t *testing.T) {
 	h, _ := connectorSetup(t)
-	shortWrites(h)
 	c := dialConnector(t, serveConnector(t, h, "HTTP/1.1"))
 	atWork := make(chan time.Time, 2)
 	h.mux.HandleFunc("/mcp/work", func(w http.ResponseWriter, _ *http.Request) {
@@ -427,13 +542,15 @@ func TestConnectorWriteDeadlineCoversOnlyItsReply(t *testing.T) {
 			t.Errorf("%.20q: a write deadline was running during the work", request)
 		}
 	}
-	deadlines := c.hub.started()
-	if len(deadlines) == 0 {
-		t.Fatal("the hub sent two connector replies without a write deadline")
+	if len(c.hub.started()) == 0 {
+		t.Error("the hub sent two connector replies without a write deadline")
 	}
-	time.Sleep(time.Until(deadlines[len(deadlines)-1]) + 100*time.Millisecond)
+	// Other routes set no deadline and clear none. They rely on net/http, which ends the one of a
+	// reply once it is written.
 	c.ask(t, http.StatusOK, "GET /v1/status HTTP/1.1\r\nHost: iris.example\r\n\r\n")
-	c.ask(t, http.StatusOK, "GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: iris.example\r\n\r\n")
+	if !c.hub.running().IsZero() {
+		t.Error("the deadline of a connector's reply reaches a request on another route")
+	}
 }
 
 // /mcp sets its own write deadlines: 31 seconds from the request, then 32 seconds from its body. The

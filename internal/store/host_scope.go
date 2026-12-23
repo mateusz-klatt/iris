@@ -96,10 +96,16 @@ func (t *transaction) requireCheckout(r Request) error {
 }
 
 // requireGroups refuses a call that names such a checkout before the call answers or learns anything
-// about any of them. The Execution's own worktree belongs to its repository, which was checked. What
-// counts is the worktree that the call will act on: a group can name the Execution's path with the
-// worktree ID of another checkout. A group without a worktree is malformed, and the call says so
-// itself.
+// about any of them. So a repository that the hub doesn't know gets the same answer as one where the
+// access has ended, also under a key that was used before.
+//
+// It can't see what the call itself changes, nor what a saved answer names. So fileRepository,
+// checkTouchReplay and repeatRefusal ask again about the repositories that they use, and a refusal
+// there undoes the whole call.
+//
+// The Execution's own worktree belongs to its repository, which was checked. What counts is the
+// worktree that the call will act on: a group can name the Execution's path with the worktree ID of
+// another checkout. A group without a worktree is malformed, and the call says so itself.
 func (t *transaction) requireGroups(e execution, groups ...ClaimGroup) error {
 	if t.scope == nil {
 		return nil

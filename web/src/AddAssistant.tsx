@@ -91,7 +91,8 @@ export default function AddAssistant({ session, serverURL, onIssued, onUnsure, o
     setSaving(true);
     setRefusal(null);
     try {
-      const { client, client_secret: secret } = await addOwnAssistant({ ...values, current_password: password });
+      // A copied address often brings a space along, and no callback URL can begin or end with one.
+      const { client, client_secret: secret } = await addOwnAssistant({ ...values, redirect_uri: values.redirect_uri.trim(), current_password: password });
       onIssued({ serverURL, client, secret });
     } catch (error) {
       if (!mounted.current) return;
@@ -113,8 +114,10 @@ export default function AddAssistant({ session, serverURL, onIssued, onUnsure, o
     id: `iris-add-${field}`, name: field, required: true, disabled: saving,
     "aria-invalid": refused(field), "aria-describedby": `iris-add-${field}-note`,
   });
-  /** What a field is for, or why the hub refused what is in it. In a right-to-left text, https:// needs its own direction. */
-  const note = (field: string, hint = "") => <small id={`iris-add-${field}-note`} data-state={refused(field) ? "error" : undefined}>{refused(field) ? <Isolated values={{ https: "https://" }} text={(slots) => t(refusal!.text, slots)} /> : hint}</small>;
+  // In a right-to-left text, https:// needs its own direction.
+  const reason = refusal === null ? null : <Isolated values={{ https: "https://" }} text={(slots) => t(refusal.text, slots)} />;
+  /** What a field is for, or why the hub refused what is in it. */
+  const note = (field: string, hint = "") => <small id={`iris-add-${field}-note`} data-state={refused(field) ? "error" : undefined}>{refused(field) ? reason : hint}</small>;
 
   return <form ref={form} className="settings-form iris-add" aria-labelledby="iris-add-heading" onChange={() => setRefusal(null)} onSubmit={(event) => void add(event)}>
     <h3 id="iris-add-heading">{t("ownAssistants.addTitle")}</h3>
@@ -146,6 +149,7 @@ export default function AddAssistant({ session, serverURL, onIssued, onUnsure, o
     <input {...control("current_password")} type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
     {note("current_password", t("ownAssistants.passHint"))}
     <button ref={submit} type="submit" className="primary-button" disabled={saving}>{t(saving ? "ownAssistants.adding" : "ownAssistants.add")}</button>
-    <p className="form-status" data-state="error" role="status">{refusal === null || refusal.field !== undefined ? "" : t(refusal.text)}</p>
+    {/* This line says a refused field's reason too: a person who has left the form hears nothing of its note. */}
+    <p className="form-status" data-state="error" role="status">{reason}</p>
   </form>;
 }

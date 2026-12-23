@@ -65,8 +65,13 @@ type Hub struct {
 	// connectorSelfRegister lets a signed-in person register a client of their own in the console
 	// (iris serve --connector-self-register).
 	connectorSelfRegister bool
+	// hostSelfRegister lets a signed-in person add a computer of their own in the console (iris serve
+	// --host-self-register).
+	hostSelfRegister bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
+	// connectorUnlimited logs once that the connector's write deadlines cannot be set.
+	connectorUnlimited sync.Once
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across
 	// store calls, so the connector never waits for it here.
 	connectorMu              sync.Mutex
@@ -159,7 +164,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var response *connectorAccessResponse
 	if connector {
 		w.Header().Set("Connection", "close")
-		response = &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
+		response = &connectorAccessResponse{ResponseWriter: w, hub: h, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
 		w = response
 	}
 	defer func() {
@@ -218,8 +223,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var p principal
 	retry := 0
+	enroll := h.enrollRequest(r)
 	if connector {
 		retry = h.sharedRate("oauth")
+	} else if enroll {
+		retry = h.sharedRate("enroll")
 	} else {
 		p = h.authenticate(r)
 		h.logPrincipal(r, p)
@@ -245,10 +253,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+socketScheme+"://"+socketHost+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	if connector && r.ProtoMajor == 1 {
 		// Reading the body makes net/http write the interim reply to Expect: 100-continue, and a
-		// client that does not read can hold that up too. HTTP/2 needs no deadline here: its interim
-		// reply never holds the handler, and a deadline that passes resets the stream, even one whose
-		// body is still arriving.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(response.writeTime))
+		// client that does not read can hold that up too. When it cannot be written, net/http cancels
+		// the request's context, so the store call that follows fails and spends no token. That call
+		// has to keep this context. HTTP/2 needs no deadline here: its interim reply never holds the
+		// handler, and a deadline that passes resets the stream, even one whose body is still arriving.
+		h.setWriteDeadline(w, time.Now().Add(response.writeTime))
 	}
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
@@ -258,7 +267,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		unread = false
 		w.Header().Del("Connection")
 		// No write deadline runs while the hub works on the request. The reply starts its own.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		h.setWriteDeadline(w, time.Time{})
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
@@ -274,6 +283,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.reject(w, r, "Origin is not allowed")
 			return
 		}
+	}
+	if enroll {
+		h.hostEnroll(w, r)
+		return
 	}
 	if !connector && h.serveConsole(w, r) {
 		return

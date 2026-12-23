@@ -76,7 +76,7 @@ func (f *connectorFixture) lists(t *testing.T, hosts []OwnHost, pending []HostEn
 func (f *connectorFixture) refused(t *testing.T, ctx context.Context, name, code string) {
 	t.Helper()
 	host, token, err := f.s.RedeemHostEnrollment(ctx, code)
-	want := &Error{Code: "unauthorized", Message: "unknown or expired enrollment code", Details: map[string]any{}}
+	want := &Error{Code: "unauthorized", Message: "unknown or expired enrollment code", Details: map[string]any{"reason": "enrollment_code"}}
 	if !reflect.DeepEqual(err, error(want)) || host != "" || token != "" {
 		t.Fatalf("%s: the computer gets host %q, a token of %d bytes and %v", name, host, len(token), err)
 	}

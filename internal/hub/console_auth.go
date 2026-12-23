@@ -233,9 +233,12 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 			writeError(w, err)
 		} else {
 			session := map[string]any{"account": info.Account, "created_ms": info.CreatedMS, "expires_ms": info.ExpiresMS, "csrf": h.console.csrf("session-csrf", token),
-				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration()}
+				"connectors": h.connectors, "connector_self_register": h.connectorSelfRegistration(), "host_self_register": h.hostSelfRegister}
 			if h.connectors {
 				session["connector_mcp_url"] = h.connectorIssuer()
+			}
+			if address := h.hubURL(); address != "" {
+				session["hub_url"] = address
 			}
 			writeJSON(w, session)
 		}
@@ -283,6 +286,12 @@ func (h *Hub) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 		h.connectorAddOwn(w, r, p)
 	case "POST /v1/ui/connector/clients/remove":
 		h.connectorRemoveOwn(w, r, p)
+	case "GET /v1/ui/hosts":
+		h.hostList(w, r, p)
+	case "POST /v1/ui/hosts/enroll":
+		h.hostAdd(w, r, p)
+	case "POST /v1/ui/hosts/revoke":
+		h.hostRemove(w, r, p)
 	case "GET /v1/ui/watch":
 		account, err := h.store.ConsoleSessionAccount(r.Context(), digest)
 		if err != nil {

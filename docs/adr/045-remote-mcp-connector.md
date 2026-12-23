@@ -262,6 +262,8 @@ The hub is both the authorization server and the protected resource.
   the request, because a refresh that waited for a busy database has already spent the old token,
   and only its reply carries the new one. Over HTTP/1.1 the interim `100 Continue` has 31 seconds
   as well. If it cannot be sent, no later reply can, so the request ends before any OAuth work.
+  Go's own HTTP server can set these deadlines. If a later change put a writer around it that can't,
+  the hub would log that once.
 
 ### Login and consent
 
@@ -360,6 +362,9 @@ Restore-check reports that production exposure before preparing the scratch rehe
 - Go's HTTP server answers some requests itself, before the hub sees them: a malformed request, a
   header over the size limit, or an `Expect` other than `100-continue`. These replies have no write
   deadline, so a client that does not read can still hold such a connection.
+- Only the connector's paths have the write deadline. On every other route of the same listener, for
+  example `GET /v1/status` or a request with a `Host` that is not allowed, a client that does not read
+  can still hold its connection without any credentials.
 - The write deadline limits how long one reply can hold a connection. It does not limit how many
   connections a client opens.
 - A client that does not take the whole reply within 31 seconds loses it, even one that carries new

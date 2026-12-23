@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 	"unicode"
@@ -152,7 +154,11 @@ func (t *transaction) pendingEnrollment(digest []byte, now int64) (hostEnrollmen
 	err := t.row(`SELECT e.owner_account_id,e.host_id,e.token_name,e.label
  FROM HostEnrollment e JOIN ConsoleAccount a ON a.id=e.owner_account_id
  WHERE e.digest=?1 AND `+pendingEnrollmentSQL+` AND `+connectorAccountEligibleSQL, digest, now).Scan(&e.owner, &e.host, &e.name, &e.label)
-	return e, absent(err, "unauthorized", "unknown or expired enrollment code")
+	if errors.Is(err, sql.ErrNoRows) {
+		// A hub without this route answers unauthorized too, so the reason says that the code was refused.
+		return e, &Error{Code: "unauthorized", Message: "unknown or expired enrollment code", Details: map[string]any{"reason": "enrollment_code"}}
+	}
+	return e, err
 }
 
 // OwnHosts lists the computers that the signed-in person has added, and the codes that a computer

@@ -83,15 +83,18 @@ func TestCompatM2fLiveMatrix(t *testing.T) {
 				{name: "M2 toggled OFF", session: "m2f-toggle", on: true, toggle: true},
 			} {
 				t.Run(mode.name, func(t *testing.T) {
-					trace := newCompatTrace(t, hub)
-					cfgDir := compatWakeConfig(t, hub, trace.url, mode.on)
-					token := filepath.Join(cfgDir, "hub.token")
+					var (
+						trace   *compatTrace
+						cfgDir  string
+						runHook compatM2fRun
+						reg     hubclient.SessionResponse
+					)
 					getenv := func(key string) string {
 						switch key {
 						case "IRIS_HUB_URL":
 							return trace.url
 						case "IRIS_TOKEN_FILE":
-							return token
+							return filepath.Join(cfgDir, "hub.token")
 						case "CLAUDE_CODE_SESSION_ID":
 							return mode.session
 						default:
@@ -99,10 +102,19 @@ func TestCompatM2fLiveMatrix(t *testing.T) {
 						}
 					}
 					evidenceTime := time.Now()
-					sessions := NewTestSessions(token, func() time.Time { return evidenceTime }, nil)
-					cfg := (hubclient.EnvConfig{Getenv: getenv}).Load()
-					runHook := compatM2fHook(t, mode, old, repo, cfgDir, host, hookAncestor, getenv, sessions, cfg)
-					reg := compatM2fHooks(t, name, mode, repo, host, seed, sessions, runHook, trace)
+					var sessions *Sessions
+					var cfg hubclient.Resolved
+					// Each attempt starts with an empty configuration directory, because a late hook may
+					// have saved the generation that the next one then sends.
+					compattest.InTime(t, func() (late string) {
+						trace = newCompatTrace(t, hub)
+						cfgDir = compatWakeConfig(t, hub, trace.url, mode.on)
+						sessions = NewTestSessions(getenv("IRIS_TOKEN_FILE"), func() time.Time { return evidenceTime }, nil)
+						cfg = (hubclient.EnvConfig{Getenv: getenv}).Load()
+						runHook = compatM2fHook(t, mode, old, repo, cfgDir, host, hookAncestor, getenv, sessions, cfg, trace)
+						reg, late = compatM2fHooks(t, name, mode, repo, host, seed, sessions, runHook, trace)
+						return late
+					})
 					hooks := trace.snapshot()
 					assertReplayRegistrationParent(t, "matrix SessionStart", hooks[:1], ancestor)
 					start := len(hooks)
@@ -143,19 +155,30 @@ func TestCompatM2fLiveMatrix(t *testing.T) {
 	}
 }
 
+// compatM2fRun runs the hook for an event with this input. late describes a hook that reached one of its
+// own time limits, which only the real one of v0.1.15 has here.
+type compatM2fRun func(event, input string, h Hub) (out Output, late string)
+
 func compatM2fHook(t *testing.T, mode compatM2fMode, old, repo, cfgDir, host string, ancestor func() (proc.Ancestor, error),
-	getenv func(string) string, sessions *Sessions, cfg hubclient.Resolved,
-) func(string, string, Hub) Output {
+	getenv func(string) string, sessions *Sessions, cfg hubclient.Resolved, trace *compatTrace,
+) compatM2fRun {
 	t.Helper()
-	return func(event, input string, h Hub) Output {
+	return func(event, input string, h Hub) (Output, string) {
 		if mode.old {
-			var out, stderr bytes.Buffer
+			offset := len(trace.settledSnapshot())
+			var stdout, stderr bytes.Buffer
 			cmd := compatClaudeCommand(t.Context(), old, repo, cfgDir, mode.session, "hook", "--client", shimClient, "--event", event)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(input), &out, &stderr
-			if err := cmd.Run(); err != nil {
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(input), &stdout, &stderr
+			run, err := compattest.RunHook(cmd, filepath.Join(cfgDir, "hub.token"))
+			if err != nil {
 				t.Fatalf("v0.1.15 %s: %v\n%s", event, err, &stderr)
 			}
-			return Output{Stdout: out.Bytes(), Stderr: stderr.Bytes()}
+			out, late := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, ""
+			// Each of the two hooks sends one request.
+			if sent := trace.settledSnapshot()[offset:]; run.Late(len(sent) != 1 || trace.clientCanceled(offset)) {
+				late = fmt.Sprintf("the %s hook of v0.1.15 ran for %v, sent %+v and logged %q", event, run.Took, sent, run.Logged)
+			}
+			return out, late
 		}
 		if h == nil {
 			h = compatClient(getenv, nil)
@@ -174,16 +197,19 @@ func compatM2fHook(t *testing.T, mode compatM2fMode, old, repo, cfgDir, host str
 				return context.WithCancel(ctx)
 			},
 			after: never, logAfter: never,
-		}.Run()
+		}.Run(), ""
 	}
 }
 
 func compatM2fHooks(t *testing.T, name string, mode compatM2fMode, repo, host string,
-	seed *hubclient.Client, sessions *Sessions, run func(string, string, Hub) Output, trace *compatTrace,
-) hubclient.SessionResponse {
+	seed *hubclient.Client, sessions *Sessions, run compatM2fRun, trace *compatTrace,
+) (reg hubclient.SessionResponse, late string) {
 	t.Helper()
 	input := fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"SessionStart"}`, mode.session, repo)
-	out := run("SessionStart", input, nil)
+	out, late := run("SessionStart", input, nil)
+	if late != "" {
+		return reg, late
+	}
 	if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Iris handle:") {
 		t.Fatalf("ordinary hook registration: exit=%d out=%s stderr=%s", out.Exit, out.Stdout, out.Stderr)
 	}
@@ -193,7 +219,10 @@ func compatM2fHooks(t *testing.T, name string, mode compatM2fMode, repo, host st
 	}
 	combined := mode.session + "-shell"
 	input = fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo ok"}}`, combined, repo)
-	assertAllow(t, ClientClaude, run("PreToolUse", input, nil))
+	if out, late = run("PreToolUse", input, nil); late != "" {
+		return reg, late
+	}
+	assertAllow(t, ClientClaude, out)
 	got := trace.snapshot()
 	if len(got) != 2 || got[0].uri != "/v1/sessions" || got[0].status != http.StatusOK ||
 		got[1].uri != "/v1/shell/reconcile" || got[1].status != http.StatusOK {
@@ -229,18 +258,19 @@ func compatM2fHooks(t *testing.T, name string, mode compatM2fMode, repo, host st
 				return ""
 			}
 		}, nil)
-		assertAllow(t, ClientClaude, run("PreToolUse", input, compatSplitWrapper{c: splitClient}))
+		out, _ = run("PreToolUse", input, compatSplitWrapper{c: splitClient})
+		assertAllow(t, ClientClaude, out)
 		got = trace.snapshot()[2:]
 		if len(got) != 2 || got[0].uri != "/v1/sessions" || got[0].status != http.StatusOK ||
 			got[1].uri != "/v1/shell/reconcile" || got[1].status != http.StatusOK || sessions.memory.Recall(shimClient, combined) != 1 {
 			t.Fatalf("M1 split registration and reconcile: %+v", got)
 		}
 	}
-	return hubclient.SessionResponse{ExecutionID: bound.ExecutionID, Generation: bound.Generation}
+	return hubclient.SessionResponse{ExecutionID: bound.ExecutionID, Generation: bound.Generation}, ""
 }
 
 func compatM2fOptedShim(t *testing.T, mode compatM2fMode, name, hubDir, repo string, cfg hubclient.Resolved,
-	sessions *Sessions, resolver *binding.Resolver, reg hubclient.SessionResponse, trace *compatTrace, runHook func(string, string, Hub) Output,
+	sessions *Sessions, resolver *binding.Resolver, reg hubclient.SessionResponse, trace *compatTrace, runHook compatM2fRun,
 ) {
 	t.Helper()
 	// Resolver and hook keep the same configuration path when the owner writes
@@ -283,7 +313,7 @@ func compatM2fOptedShim(t *testing.T, mode compatM2fMode, name, hubDir, repo str
 		want := []compatExchange{{http.MethodPost, heartbeat, `{"generation":1,"source":"shim"}`, http.StatusOK}}
 		compatM2fSameTraffic(t, "first heartbeat after disabling succession", want, got)
 		input := fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":"SessionStart"}`, mode.session, repo)
-		out := runHook("SessionStart", input, nil)
+		out, _ := runHook("SessionStart", input, nil)
 		if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Iris handle:") {
 			t.Fatalf("hook after disabling succession: %+v", out)
 		}

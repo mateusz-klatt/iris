@@ -101,7 +101,8 @@ it("does not let a person approve a callback the browser cannot open", async () 
   expect(await screen.findByText(`Your answer goes to ${uri}.`)).toBeVisible();
   const approve = screen.getByRole("button", { name: "Approve" });
   expect(approve).toBeDisabled();
-  expect(approve).toHaveAccessibleDescription(/^This browser cannot open that address, so you cannot approve\./);
+  // Iris can't tell the page whose client this is, so the text names both who could have added it.
+  expect(approve).toHaveAccessibleDescription("This browser cannot open that address, so you cannot approve. If you added the assistant yourself, check its return address. If not, ask the hub’s owner to check it.");
   expect(screen.getByRole("alert")).toHaveTextContent("This browser cannot open that address");
   await user.click(approve);
   expect(decisions).toEqual([]);

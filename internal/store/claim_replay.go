@@ -79,7 +79,7 @@ func (t *transaction) replayPlainTouch(e execution, cached map[string]any) (map[
 
 func (t *transaction) replayGroupedTouch(e execution, cached map[string]any) (map[string]any, error) {
 	if cached["action"] != "allow" {
-		return cached, nil
+		return t.repeatRefusal(cached)
 	}
 	replay := touchReplay{repos: make(map[string]*replayRepository)}
 	for _, g := range cached["granted"].([]any) {
@@ -108,12 +108,34 @@ func (t *transaction) replayGroupedTouch(e execution, cached map[string]any) (ma
 	return replay.result(e, cached)
 }
 
+// repeatRefusal gives a saved refusal of a grouped touch again. It names holders and repositories as
+// they were, so a member's token gets it only while it may write to each repository in it. An entry
+// that names none could be about any of them.
+func (t *transaction) repeatRefusal(cached map[string]any) (map[string]any, error) {
+	for _, list := range []string{"conflicts", "ignored"} {
+		entries, _ := cached[list].([]any)
+		for _, entry := range entries {
+			named, _ := entry.(map[string]any)
+			repo, _ := named["repository_id"].(string)
+			if err := t.scope.requireWrite(repo); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return cached, nil
+}
+
 // checkTouchReplay records whether the session still holds the path. For a
 // scoped replay it also finds current overlaps that were previously exempt or
 // took the path after the original claim was revoked.
 func (t *transaction) checkTouchReplay(e execution, repo, path, promised string, formerlyScoped, needsClaim bool, replay *touchReplay) error {
 	p := replay.repos[repo]
 	if p == nil {
+		// A saved answer names its repository itself, and the checkout in the repeated call can lead
+		// elsewhere by now. So a member's token needs access to the one whose claims are read here.
+		if err := t.scope.requireWrite(repo); err != nil {
+			return err
+		}
 		p = &replayRepository{}
 		err := t.row("SELECT case_policy,conflict_action,auto_claim_scope FROM Repository WHERE id=?", repo).Scan(&p.policy, &p.action, &p.scope)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

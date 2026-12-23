@@ -674,14 +674,20 @@ credential in an encoded URL inside another address stays, and so does a secret 
 comment.
 
 On startup the hub cleans checkout aliases, recorded worktree remotes, repository
-names and names in cached grouped-claim refusals in one transaction, and removes a shared
-`remote:` alias that an older version made from a remote that is now absent. A name with an `@` stays
-when the repository's own recorded folders or credential-free remote paths are evidence for
-it. For unexplained names, including custom and historical names, startup keeps only the part
+names and names in cached grouped-claim refusals in one transaction. It removes a shared
+`remote:` alias whose own text shows that an older version made it from a remote that is now absent. One
+that reads like an ordinary address stays, for example `forge.example/team/repo` from
+`ext::helper git@forge.example:team/repo`. Then the old checkout alias, which names that address, no
+longer matches either. If Iris also can't tell the checkout by its folder, it can get a new repository.
+
+A name with an `@` stays when the repository's own recorded folders or credential-free remote paths
+are evidence for it. For unexplained names, including custom and historical names, startup keeps only the part
 after the last `@` because a name from a pathless URL could have included a credential.
 A checkout of a private remote that its client registered without a worktree ID leaves no such
 evidence, so its name can be shortened too. Only the displayed name changes. A name without an
-`@` stays, also when an older version took it from an `ext::` command.
+`@` stays, also when an older version took it from an `ext::` command. Such a name can contain the
+secret itself, and the console and refusals show it. So if a checkout ever had an `ext::` remote with
+a secret, change that secret.
 Startup updates a cached refusal only when the text uses the former name of a repository
 renamed during that start, in a wording that this version recognises. Any other refusal stays until
 the retention sweep drops its idempotency record, after a day of the hub's running time.
@@ -1004,6 +1010,30 @@ The existing proxy rules already pass `/mcp` and `/.well-known/` to the hub. Che
 the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webroot) answers
 `/.well-known/oauth-*` first. Setting up a client in each assistant is in
 [connectors.md](connectors.md).
+
+## Computers that people add
+
+Only the owner issues host tokens, unless the hub runs with `--host-self-register`
+([ADR 051](adr/051-account-scoped-host-tokens.md)). With it, every enabled account can add up to ten
+computers of its own with `iris setup --enroll`
+([join-hub.md](join-hub.md#adding-your-own-computer)). It needs an active console. Decide first whether
+you want what follows from it:
+
+- **A member's computer** works only in the repositories where the member has `rw`. Take that away, or
+  disable the account, and its sessions and claims there end at once.
+- **An operator's computer** works in every repository, like a token from the owner. A member who
+  becomes an operator takes their computers along.
+- **A stolen console password** is enough to add a computer. Changing the password later doesn't remove
+  it, so look at the account's computers too: `iris token list` shows them with `owner=<account>`, and
+  `iris token revoke` removes them.
+
+The switch controls new computers only. Without it the existing ones keep working. Creating a code,
+using it and removing a computer are in the console's audit table (`ConsoleAction`), without the code.
+The proxy rules below already pass `/v1/enroll` to the hub.
+
+Hubs older than this feature ignore the owner of a token, so on them a member's computer reaches every
+repository. Never put an older image on a database that has such tokens: use the
+[rollback with a backup restore](compatibility.md#rollback-in-release-notes).
 
 ## Replacing an existing vhost
 

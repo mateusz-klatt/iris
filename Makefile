@@ -17,9 +17,11 @@ test:
 	CGO_ENABLED=0 $(GO) test -timeout 20m ./...
 	CGO_ENABLED=0 $(GO) test $(GITHUB_TOOLS)
 
+# The detector leaves out the modernc.org packages, which are SQLite as Go code: it spent most of its
+# time there. So it finds no race inside SQLite, and none on memory of Iris that SQLite reads, such as
+# the bytes of an argument. It watches Iris and every other package. CI runs this target too.
 race:
-	# Exhaustive SQLite rollback sweeps need more time under race instrumentation.
-	CGO_ENABLED=1 $(GO) test -race -timeout=45m ./...
+	CGO_ENABLED=1 $(GO) test -race -gcflags='modernc.org/...=-race=false' -timeout=45m ./...
 
 compat:
 	$(GO) vet -tags compat ./...

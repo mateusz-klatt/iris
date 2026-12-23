@@ -78,17 +78,22 @@ func setup(args []string, env setupEnv) int {
 	fs.StringVar(&hubFlag, "hub", "", "hub base URL")
 	clientsFlag := fs.String("clients", "", "comma-separated clients to integrate (default: all detected)")
 	hostIDFlag := fs.String("host-id", "", "logical host ID to save in client.json as host_id (ADR 040)")
+	enroll := fs.Bool("enroll", false, "add this computer to a running hub with a code from its console (ADR 051)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url] [--clients list] [--host-id id]")
+		_, _ = fmt.Fprintln(env.errw, "usage: iris setup [--yes] [--hub-url url] [--clients list] [--host-id id | --enroll]")
 		return 2
 	}
 	hostIDGiven := false
 	fs.Visit(func(f *flag.Flag) { hostIDGiven = hostIDGiven || f.Name == "host-id" })
 	if hostIDGiven && !config.ValidHostID(*hostIDFlag) {
 		_, _ = fmt.Fprintln(env.errw, "invalid --host-id: use 1 to 255 bytes of UTF-8 with no whitespace, control character, /, \\ or :, and not operator or unknown")
+		return 2
+	}
+	if hostIDGiven && *enroll {
+		_, _ = fmt.Fprintln(env.errw, "use --enroll without --host-id: the hub chooses the host ID of a computer that it adds")
 		return 2
 	}
 	resolved := env.config().Load()
@@ -112,6 +117,19 @@ func setup(args []string, env setupEnv) int {
 		if config.CheckListen(listen) != nil {
 			_, _ = fmt.Fprintln(env.errw, errSetupHubPort)
 			return 2
+		}
+	}
+	if *enroll {
+		// The hub that made the code already runs. A loopback address can be the end of a tunnel to it.
+		local = false
+		plan, err := setupServiceSettings("", tokenFile, "")
+		if err != nil {
+			_, _ = fmt.Fprintf(env.errw, "service: %v\n", err)
+			return 1
+		}
+		if plan.installed && sameFile(plan.settings.TokenFile, tokenFile) {
+			printSharedOwnerToken(env.errw, tokenFile)
+			return 1
 		}
 	}
 	layout := env.layout
@@ -162,6 +180,8 @@ func setup(args []string, env setupEnv) int {
 		localService = settings
 		serviceCommand = serveCommand(localService.settings, layout.OS())
 		_, _ = fmt.Fprintf(env.out, "Service: %s\n", serviceCommand)
+	} else if *enroll {
+		_, _ = fmt.Fprintln(env.out, "Service: none, because this hub already runs")
 	} else {
 		_, _ = fmt.Fprintln(env.out, "Service: remote hub, local service skipped")
 	}
@@ -181,10 +201,14 @@ func setup(args []string, env setupEnv) int {
 	configured, _ := resolved.EffectiveHost(func() (string, error) { return "", nil })
 	current, _ := resolved.EffectiveHost(env.hostname)
 	host := first(*hostIDFlag, current)
-	if localService.enroll {
-		_, _ = fmt.Fprintf(env.out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
-			localService.settings.TokenFile, tokenFile, terminal(host))
-		printReplacedHostID(env.out, configured, host)
+	if *enroll {
+		printEnrollPlan(env.out, tokenFile, terminal(current), resolved.HubURL(), hubURL)
+	} else if localService.enroll {
+		if !config.ValidHostID(host) {
+			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
+			return 1
+		}
+		printLocalTokenPlan(env.out, localService, tokenFile, configured, current, host)
 	} else if hostIDGiven {
 		printHostIDPlan(env.out, configured, current, *hostIDFlag)
 		if local && sameFile(localService.settings.TokenFile, tokenFile) {
@@ -194,7 +218,7 @@ func setup(args []string, env setupEnv) int {
 	if override := strings.TrimSpace(env.getenv("IRIS_HUB_URL")); override != "" && !sameHub(override, hubURL) {
 		_, _ = fmt.Fprintf(env.out, "IRIS_HUB_URL is set to %s and overrides this hub for every command that sees it. Unset it to use %s.\n", hubclient.RedactURL(override), hubclient.RedactURL(hubURL))
 	}
-	if !local && tokenMissing(tokenFile) {
+	if !local && !*enroll && tokenMissing(tokenFile) {
 		_, _ = fmt.Fprintf(env.out, "Place the hub bearer token in %s (setup cannot fetch it).\n", tokenFile)
 	}
 	reader := bufio.NewReader(env.in)
@@ -231,17 +255,27 @@ func setup(args []string, env setupEnv) int {
 		}
 	}
 	if localService.enroll {
-		if !config.ValidHostID(host) {
-			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
+		// Nothing is installed yet. Afterwards this computer could not use the hub without its token.
+		if err := checkTokenFile(tokenFile); err != nil {
+			_, _ = fmt.Fprintln(env.errw, err)
 			return 1
 		}
 		// The token works only for this ID, so a new name of the computer must not change the ID.
 		update.HostID = host
 	}
 	var saveErr error
-	if *yes {
+	switch {
+	case *enroll:
+		var code string
+		if code, saveErr = askForCode(env.out, reader, tokenFile); saveErr == nil && !*yes && !resolved.Preview().Current(configFile) {
+			saveErr = hubclient.ErrPreviewChanged
+		}
+		if saveErr == nil {
+			saveErr = enrollComputer(env.out, code, configFile, update, configured)
+		}
+	case *yes:
 		saveErr = hubclient.UpdateConfig(configFile, update)
-	} else {
+	default:
 		saveErr = hubclient.UpdateConfigIfPreviewed(configFile, update, resolved.Preview())
 	}
 	if errors.Is(saveErr, hubclient.ErrPreviewChanged) {
@@ -351,10 +385,11 @@ func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
-// waitForLocalHub polls a restarted local hub briefly before doctor runs.
-// systemd and launchd return once the new process starts, before it binds its listener.
+// waitForLocalHub waits for a hub that the service manager has just started. systemd and launchd
+// return once the new process starts, before it binds its listener. On a busy computer a first start
+// took more than six seconds, and without the hub setup cannot get this computer its token.
 func waitForLocalHub(ctx context.Context, listen string) {
-	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for !localHubReady(waitCtx, listen) {
 		select {
@@ -403,8 +438,25 @@ func printHostIDPlan(out io.Writer, configured, current, proposed string) {
 	}
 	printReplacedHostID(out, configured, proposed)
 	if current != proposed {
-		_, _ = fmt.Fprintln(out, "Have the matching token ready before saving. Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart.")
-		_, _ = fmt.Fprintln(out, "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session.")
+		_, _ = fmt.Fprintf(out, "Have the matching token ready before saving. %s\n%s\n", newHostIDStarts, oldHostIDEnds)
+	}
+}
+
+// Advice for a computer that has worked with a hub under another host ID.
+const (
+	newHostIDStarts = "Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart."
+	oldHostIDEnds   = "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session."
+)
+
+// printLocalTokenPlan names the two token files of a local hub that gives its own computer a token.
+// newServiceOwner turns host tokens on for a new hub only. Any other can have mail and sessions of this
+// computer under the ID that its clients use now.
+func printLocalTokenPlan(out io.Writer, plan setupServicePlan, tokenFile, configured, current, host string) {
+	_, _ = fmt.Fprintf(out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
+		plan.settings.TokenFile, tokenFile, terminal(host))
+	printReplacedHostID(out, configured, host)
+	if isNew := !plan.installed && plan.settings.RequireHostTokens; !isNew && current != host {
+		_, _ = fmt.Fprintf(out, "%s\n%s\n", newHostIDStarts, oldHostIDEnds)
 	}
 }
 

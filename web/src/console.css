@@ -99,6 +99,8 @@
 }
 
 .operator-console .console-content {
+  /* The sidebar goes while a refresh has failed. The page then keeps its column. */
+  grid-column: 2;
   width: 100%;
   max-width: none;
   min-width: 0;

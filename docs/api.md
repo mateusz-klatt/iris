@@ -1069,10 +1069,13 @@ key and do not change the process's startup gate.
   only its domain-separated HMAC digest under the independent console key.
   Sessions have a twelve-hour absolute lifetime across restarts and at most
   sixteen active sessions per account. `GET /v1/ui/session` returns the current account,
-  session-bound CSRF token, `connectors` (whether `--connectors` is on) and
+  session-bound CSRF token, `connectors` (whether `--connectors` is on),
   `connector_self_register` (whether the person can register
-  [an assistant of their own](#a-persons-own-clients)), never a password record or session secret.
-  With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant.
+  [an assistant of their own](#a-persons-own-clients)) and `host_self_register` (whether they can add
+  [a computer of their own](#a-persons-own-computers)), never a password record or session secret.
+  With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant. With
+  `--public-url` it has `hub_url`, the address that computers use. Without it, that is the address of
+  the console itself.
 - Every account mutation requires exact origin and CSRF, including logout,
   password/profile/access changes, sends, shared read/ACK and claim revocation.
   The token belongs in the request header and UI memory, never a URL or browser
@@ -1552,18 +1555,43 @@ overview requested after the switch, so older mail does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
-causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
-overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
-such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
-the socket was down. When a shared alert counts one message and its `newest_mail.id` matches
-the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
-when the shared count is higher, the IDs differ or an older hub omits the shared message ID.
+causes. A console that does not know the kind ignores it. This one refetches the
+overview as it does for `person_mail`.
+
+The console alerts for `newest_mail` and for `newest_to_you`, each only if that message is new. It is new
+if it is among the rows of `recent_mail` that the rise of `visible_mail` counts as new. A frame only
+starts the refetch, so mail that arrived while the socket was down alerts too. Older mail doesn't: neither
+when it is the newest unread because the new message was read elsewhere first, nor when a grant reveals it.
+
+- **How many:** a shared alert says how many messages came, by the rise of `human_unread`. That is too few
+  when older mail was read meanwhile, and can be too many when a new grant revealed older mail too.
+- **More than `recent_mail` lists:** a message outside the list counts as new if the unread number of its kind
+  hasn't fallen and a member has got no new repository. Otherwise it can be old, and the alert says that
+  mail arrived, without a name or a conversation.
+- **When it goes:** once its message is read, here or elsewhere. If another message that arrived while the
+  page was open is then the newest unread, and still in `recent_mail`, the alert changes to that one without a tone.
+- **Read as the reader's own:** a shared message whose row has a `to_you.read_at` brings no alert. When it
+  is the newest unread one, the overview doesn't name the other unread ones:
+  - If `human_unread` counts only this one, every shared alert goes.
+  - If other new mail came with it, that can be for the shared address too. The alert then says that mail
+    arrived, without a name or a conversation. That can be one alert too many.
+  - Otherwise an alert for another message stays, even if that message was read meanwhile.
+- **One message, one alert:** when a shared alert counts one message and its `newest_mail.id` matches
+  the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
+  when the shared count is higher or the IDs differ. When the personal alert moves on to a newer message,
+  the shared one can follow without a tone.
+- **An older hub without `visible_mail`:** a personal alert follows a `mail_to_you` frame and a shared one
+  a rise of `human_unread`. Both name the newest unread message, which can be an old one, and stay after it
+  was read. Without `newest_mail.id` both alerts stay for one message.
+
+When a message arrives between the same two overviews as a change of access, an alert can name a still newer
+message that the change revealed ([ADR 048](adr/048-hidden-mail-signals.md)).
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
 mail addressed to the person is the default, and a value of `on` saved by the earlier switch
-means that. Mail addressed to the person plays the sender's tone or the derived default when
-`human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
+means that. Mail addressed to the person sounds with its alert: shared mail with the sender's tone or the
+derived default, and mail naming the reader with a chime. A shared and personal arrival with
 the same message ID are eligible for one tone. Every visible message queues tones for the senders
 of new `recent_mail` rows, one tone per sender in each refresh. From a hub that sends no
 `visible_mail`, only addressed mail sounds. The tone is the sender's chosen
@@ -1838,13 +1866,59 @@ authorize this operation`.
   that belongs to no repository on the hub gets the same answer, because a member's computer can't
   create one. Nothing about a refused checkout is stored.
 - **A recipient, a message or a repository to list** without a grant gets the `not_found` of one that
-  doesn't exist. No count or wake-up includes mail that the member can't read.
+  doesn't exist. No count includes mail that the member can't read. A stream does send a frame when such
+  mail arrives, but as `inbox_read`, which wakes nobody.
 - **A hook in such a checkout**, for example a submodule, keeps a session that stands in an `rw`
-  repository where it is.
+  repository where it is. The edit is allowed, nothing is claimed, and `iris doctor` shows the refusal.
 
 When the member loses `rw` on a repository, the sessions and claims there end at once, and those
 sessions are told `lost`. When the account is disabled, or an operator becomes a member, all its
-tokens are revoked for good. A new password leaves them as they are.
+tokens are revoked for good. When a member becomes an operator, the tokens stay, and they reach every
+repository from then on. A new password leaves them as they are.
+
+### A person's own computers
+
+`iris serve --host-self-register` lets a signed-in person add their own computers. The console makes a
+code, and `iris setup --enroll` on the computer sends it and gets a
+[personal host token](#personal-host-tokens). The console never sees the token.
+
+The routes under `/v1/ui/` need a signed-in session and concern that person's own computers only. A
+`POST` needs the session CSRF token and the exact console `Origin`.
+
+- `GET /v1/ui/hosts` returns `{"hosts":[...],"enrollments":[...]}`, both oldest first. A host has
+  `name`, `label`, `host_id`, `created_ms`, `last_used_ms` and `requests`. An enrollment is a code
+  that a computer can still use, without the code itself: `enrollment_id`, `host_id`, `label`,
+  `created_ms` and `expires_ms`.
+- `POST /v1/ui/hosts/enroll` takes `{"label":"Kitchen laptop","current_password":"..."}` and returns
+  the enrollment with its `code`, and `hub_url` as the session has it. The label has 1 to 64 bytes of
+  printable UTF-8 without direction controls or surrounding spaces. The hub chooses the host ID and
+  the token's name. The code is in this response only. It works once, for five minutes, and stops
+  working when the account is disabled, changes its password or loses the operator role.
+- `POST /v1/ui/hosts/revoke` takes `{"name":"ht_..."}` for a computer or `{"enrollment_id":"he_..."}`
+  for a code, and returns `{}`. Removing a computer ends its sessions, its claims and its open
+  streams at once. One that belongs to someone else or to nobody is `404 not_found`, like an unknown
+  one.
+
+A new code is refused with:
+
+| Status | When |
+|---|---|
+| `400 bad_request` | the label is not allowed: `details.field` is `label`. This is checked before the password and costs no password attempt |
+| `401 unauthorized` | the password is wrong, and the session stays signed in; or the session has ended |
+| `404 not_found` | self-registration is off |
+| `409 conflict` | the person already has ten computers and open codes together: `details.limit` is `host_token_limit` |
+| `429 rate_limited` | the limits on password attempts, which sign-in and password changes share, or on password work. `Retry-After` says when to try again |
+
+`POST /v1/enroll` takes `{"code":"..."}` and returns `{"host_id":"h_...","token":"..."}` once. It needs
+no bearer token and reads none. A request with a console cookie is `403 forbidden`. Any code that
+doesn't work gets `401 unauthorized` with `details.reason:"enrollment_code"`, whether it is unknown,
+used, cancelled or expired. A computer that loses the answer needs a new code, and the person removes
+the computer that the lost answer added. These requests have a rate limit of their own
+(`--address-rate`).
+
+Without `--host-self-register` there are no new codes, and `POST /v1/enroll` answers like any unknown
+path: `401 unauthorized` without that reason if the request has no token. Existing computers keep
+working, and a person can still list and remove theirs.
 
 ## Remote connector clients
 
@@ -2338,12 +2412,12 @@ envelope are not inputs to this value.
 `"dry_run":true` to report without removing. It removes those exact alias mappings from that
 repository and no other's mapping of the same alias. The response names `removed`, the aliases
 the repository held, and `absent`, the ones it did not. Both lists leave out a credential that is
-part of an alias, so an entry can differ from the alias in the request. `checkout:(malformed)`
-stands for a `checkout:` alias that does not have the form that Iris writes, or that has a
-credential in place of a path. Only the owner token may call it.
-`iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response; a lone
-`-` reads the aliases from standard input, one a line (ADR 032). The `outside:<host>` marker of a
-host's context is refused with `conflict` (ADR 034).
+part of an alias, so an entry can differ from the alias in the request.
+`checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:` alias that
+does not have the form that Iris writes, or that has a credential in place of a path. Only the owner
+token may call it. `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the
+response; a lone `-` reads the aliases from standard input, one a line, and empty lines don't count
+(ADR 032). The `outside:<host>` marker of a host's context is refused with `conflict` (ADR 034).
 
 ## Moving folder projects
 
@@ -2386,13 +2460,14 @@ bearer revocation does not revoke them. The retired browser cookie has no author
 Request quotas are in-memory fixed one-minute windows. A valid bearer token is
 limited only by its credential digest; anonymous traffic cannot consume that quota.
 Outside the connector routes, requests without a valid bearer token, including failed
-authentication, share one anonymous bucket. Connector OAuth has its own bucket.
+authentication, share one anonymous bucket. Connector OAuth has its own bucket, and so has
+`POST /v1/enroll` with `--host-self-register`.
 TCP peer addresses and forwarded headers never
 identify anonymous clients, so a loopback reverse proxy cannot cause an anonymous
 flood to lock out authenticated agents.
 
 `serve --token-rate` defaults to 6000 requests per minute per credential;
-`--address-rate` sets the limit for each of the anonymous and OAuth buckets
+`--address-rate` sets the limit for each of the anonymous, OAuth and enrollment buckets
 (default 12000 per minute per bucket). `--token-websockets` defaults to 100
 concurrent sockets per credential. Zero selects the default; negatives are rejected.
 These defaults support approximately 50 sessions sharing a host. Wake-ticket

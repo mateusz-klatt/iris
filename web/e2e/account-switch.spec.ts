@@ -78,8 +78,12 @@ for (const view of ["compose", "access"] as const) test(`a second tab's login cl
     }
   });
   await context.addInitScript(() => localStorage.setItem("iris.uiLocale", "en"));
+  await context.clock.install();
   await Promise.all([page.goto("/"), secondTab.goto("/")]);
   for (const tab of [page, secondTab]) await expect(tab.locator(".iris-login")).toBeVisible();
+  // Time stands still in both tabs from here on. The first one refreshes on its own every 30 seconds, so in a
+  // slow run it would notice the other login before the test sends the frame that should tell it.
+  await context.clock.pauseAt(Date.now() + 60_000);
   const signIn = async (tab: Page, username: string) => {
     await tab.locator("#iris-username").fill(username);
     await tab.locator("#iris-password").fill("existing account password");
@@ -123,10 +127,13 @@ for (const view of ["compose", "access"] as const) test(`a second tab's login cl
       if (document.querySelector(".account-identity")?.textContent === "First person" && document.body.textContent?.includes("Second-only conversation")) state.irisMixedAccounts = true;
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
+  const answers = Promise.all(["/v1/ui/overview", "/v1/ui/doctor"].map((path) => page.waitForResponse((response) => new URL(response.url()).pathname === path)));
   firstSocket.send(JSON.stringify({ cursor: 2, kind: "changed" }));
-  await expect.poll(async () => page.evaluate(() => document.querySelector(".iris-login") !== null || (window as Window & { irisMixedAccounts?: boolean }).irisMixedAccounts === true)).toBe(true);
-  expect(await page.evaluate(() => (window as Window & { irisMixedAccounts?: boolean }).irisMixedAccounts)).toBe(false);
+  // A frame causes a refresh ten seconds after the last one at the earliest.
+  await context.clock.fastForward(10_000);
+  expect((await answers).map((answer) => answer.status())).toEqual([401, 401]);
   await expect(page.locator(".iris-login")).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { irisMixedAccounts?: boolean }).irisMixedAccounts)).toBe(false);
   await expect(page.locator(".account-identity")).toHaveCount(0);
   await expect(page.locator("#compose")).toHaveCount(0);
   await expect(page.locator("#iris-access-panel")).toHaveCount(0);
@@ -134,7 +141,8 @@ for (const view of ["compose", "access"] as const) test(`a second tab's login cl
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   expect(await page.evaluate(() => localStorage.getItem("iris.uiLocale"))).toBeNull();
   await expect.poll(() => closed.has(firstSocket)).toBe(true);
-  expect(reads.at(-1)).toEqual({ cookie: "second-session", csrf: "iris-first-csrf", status: 401 });
+  // No refresh follows, not even after the longest pause between two of them.
+  await context.clock.fastForward(150_000);
   await expect(secondTab.locator(".account-identity")).toHaveText("Second person");
   await expect(secondTab.getByRole("navigation").getByRole("button", { name: "Access", exact: true })).toHaveCount(0);
   await signIn(page, "second-person");
@@ -144,6 +152,7 @@ for (const view of ["compose", "access"] as const) test(`a second tab's login cl
   await expect(page.locator(".thread-reader textarea")).toHaveValue("");
   await page.locator(".compose-action").click();
   await expect(page.locator("#compose textarea")).toHaveValue("");
+  expect(reads.filter(({ cookie, csrf }) => cookie === "second-session" && csrf !== "iris-second-csrf")).toEqual([{ cookie: "second-session", csrf: "iris-first-csrf", status: 401 }]);
   expect(directoryReads).toEqual(view === "access" ? ["ca_first"] : []);
   expect(errors).toEqual([]);
 });

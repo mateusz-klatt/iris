@@ -48,6 +48,11 @@ func connectorSetup(t *testing.T, configure ...func(*Hub)) (*Hub, string) {
 	return h, file
 }
 
+// deadlineRecorder takes a write deadline, as the writers of net/http do.
+type deadlineRecorder struct{ *httptest.ResponseRecorder }
+
+func (deadlineRecorder) SetWriteDeadline(time.Time) error { return nil }
+
 // connectorCall sends a request through the hub's trusted loopback proxy.
 func connectorCall(h *Hub, method, target, body string, header http.Header, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://iris.example"+target, strings.NewReader(body))
@@ -62,7 +67,7 @@ func connectorCall(h *Hub, method, target, body string, header http.Header, cook
 		}
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	h.ServeHTTP(deadlineRecorder{w}, r)
 	return w
 }
 
@@ -433,7 +438,7 @@ func TestConnectorAccessLogBoundsRefusedFloods(t *testing.T) {
 	for range 24 {
 		r := httptest.NewRequest("GET", "http://wrong.example"+discovery, nil)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(deadlineRecorder{w}, r)
 		// The Host refusal uses the RFC 6749 5.2 shape like every other connector refusal.
 		if w.Code != http.StatusUnauthorized || w.Header().Get("Content-Type") != "application/json" ||
 			!reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
@@ -480,7 +485,7 @@ func TestConnectorAccessLogSamplesEveryRefusalPath(t *testing.T) {
 	for range 24 {
 		r := httptest.NewRequest("GET", "http://wrong.example/.well-known", nil)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(deadlineRecorder{w}, r)
 		if w.Code != http.StatusUnauthorized || !reflect.DeepEqual(connectorJSON(t, w), map[string]any{"error": "invalid_request", "error_description": "Host is not allowed"}) {
 			t.Fatalf("the discovery root with a wrong Host returned %d %q, want a 401 OAuth refusal", w.Code, w.Body.String())
 		}

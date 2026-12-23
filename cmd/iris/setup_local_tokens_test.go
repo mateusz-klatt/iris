@@ -203,19 +203,24 @@ func TestOnlyANewLocalHubGetsAnOwnerFile(t *testing.T) {
 		client  string
 		owner   string
 		enroll  bool
+		isNew   bool
 	}{
-		{"database without tokens", func(t *testing.T, _, _ string) { usedHub(t) }, "hub.token", "hub.token", false},
-		{"client token", func(t *testing.T, _, client string) { sharedToken(t, client) }, "hub.token", "hub.token", false},
-		{"client on the owner's path", func(*testing.T, string, string) {}, "owner.token", "owner.token", false},
+		{"nothing", func(*testing.T, string, string) {}, "hub.token", "owner.token", true, true},
+		{"owner file of a first start that failed", func(t *testing.T, dir, _ string) {
+			sharedToken(t, filepath.Join(dir, "owner.token"))
+		}, "hub.token", "owner.token", true, true},
+		{"database without tokens", func(t *testing.T, _, _ string) { usedHub(t) }, "hub.token", "hub.token", false, false},
+		{"client token", func(t *testing.T, _, client string) { sharedToken(t, client) }, "hub.token", "hub.token", false, false},
+		{"client on the owner's path", func(*testing.T, string, string) {}, "owner.token", "owner.token", false, false},
 		{"owner file of an earlier service", func(t *testing.T, dir, client string) {
 			usedHub(t)
 			sharedToken(t, client)
 			sharedToken(t, filepath.Join(dir, "owner.token"))
-		}, "hub.token", "owner.token", false},
+		}, "hub.token", "owner.token", false, false},
 		{"owner file and no client token", func(t *testing.T, dir, _ string) {
 			usedHub(t)
 			sharedToken(t, filepath.Join(dir, "owner.token"))
-		}, "hub.token", "owner.token", true},
+		}, "hub.token", "owner.token", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serviceSandbox(t)
@@ -223,7 +228,7 @@ func TestOnlyANewLocalHubGetsAnOwnerFile(t *testing.T) {
 			client := filepath.Join(dir, tc.client)
 			tc.prepare(t, dir, client)
 			plan, err := setupServiceSettings("", client, "")
-			if err != nil || plan.settings.TokenFile != filepath.Join(dir, tc.owner) || plan.settings.RequireHostTokens || plan.enroll != tc.enroll {
+			if err != nil || plan.settings.TokenFile != filepath.Join(dir, tc.owner) || plan.settings.RequireHostTokens != tc.isNew || plan.enroll != tc.enroll {
 				t.Fatalf("setup plans %+v (%v)", plan, err)
 			}
 		})
@@ -247,21 +252,92 @@ func TestSetupSaysWhenThisComputerGetsNoToken(t *testing.T) {
 			t.Fatalf("setup left a client token: %v", err)
 		}
 	})
-	t.Run("token that cannot be saved", func(t *testing.T) {
+	t.Run("token that can no longer be saved", func(t *testing.T) {
 		serviceSandbox(t)
 		managedHub(t)
-		dir := configDir(t)
-		client := filepath.Join(dir, "hub.token")
-		// A link to nothing holds no token, and setup must not write through it.
-		if err := os.Symlink(filepath.Join(dir, "elsewhere"), client); err != nil {
-			t.Skip("this account cannot create a symbolic link")
-		}
+		client := filepath.Join(configDir(t), "hub.token")
 		var out bytes.Buffer
-		if code := setup([]string{"--yes", "--hub", "http://" + freeAddress(t)}, localSetup(&out, client)); code != 1 ||
+		env := localSetup(&out, client)
+		env.waitHub = func(ctx context.Context, listen string) {
+			waitForLocalHub(ctx, listen)
+			_ = os.Mkdir(client, 0o700)
+		}
+		if code := setup([]string{"--yes", "--hub", "http://" + freeAddress(t)}, env); code != 1 ||
 			!strings.Contains(out.String(), "token must be a regular file\n"+advice) {
 			t.Fatalf("setup returned %d:\n%s", code, out.String())
 		}
 	})
+}
+
+// Every later run would fail in the same way, with a hub that refuses this computer.
+func TestSetupInstallsNoHubWhoseTokenItCannotSave(t *testing.T) {
+	for name, occupy := range map[string]func(path string) error{
+		"directory": func(path string) error { return os.Mkdir(path, 0o700) },
+		// It holds no token, and setup must not write through it.
+		"link to nothing": func(path string) error { return os.Symlink(path+".elsewhere", path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			serviceSandbox(t)
+			client := filepath.Join(configDir(t), "hub.token")
+			if err := occupy(client); err != nil {
+				t.Skipf("this account cannot create a %s", name)
+			}
+			var out bytes.Buffer
+			env := localSetup(&out, client)
+			env.installService = func(serviceSettings) error {
+				t.Error("setup installed the service")
+				return nil
+			}
+			if code := setup([]string{"--yes", "--hub", "http://" + freeAddress(t)}, env); code != 1 ||
+				!strings.Contains(out.String(), "cannot be saved in "+client+": token must be a regular file\nNothing changed. ") {
+				t.Fatalf("setup returned %d:\n%s", code, out.String())
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(client), "client.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("setup wrote client.json: %v", err)
+			}
+		})
+	}
+}
+
+// Mail and sessions of this computer can be under its old ID at a hub that has run before, not at a new one.
+func TestSetupExplainsANewHostIDAtAHubThatHasRun(t *testing.T) {
+	for _, tc := range []struct {
+		name, host string
+		prepare    func(t *testing.T, dir string)
+		explains   bool
+	}{
+		{"new hub", "workstation", func(*testing.T, string) {}, false},
+		{"hub without its service", "workstation", func(t *testing.T, dir string) {
+			usedHub(t)
+			sharedToken(t, filepath.Join(dir, "owner.token"))
+		}, true},
+		{"installed hub", "workstation", func(t *testing.T, dir string) {
+			if err := saveServiceSettings(serviceSettings{
+				Listen: "127.0.0.1:9983", TokenFile: filepath.Join(dir, "owner.token"), RequireHostTokens: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"installed hub and the same ID", "desk", func(t *testing.T, dir string) {
+			if err := saveServiceSettings(serviceSettings{Listen: "127.0.0.1:9983", TokenFile: filepath.Join(dir, "owner.token")}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serviceSandbox(t)
+			dir := configDir(t)
+			tc.prepare(t, dir)
+			var out bytes.Buffer
+			env := localSetup(&out, filepath.Join(dir, "hub.token"))
+			env.in = strings.NewReader("n\n")
+			code := setup([]string{"--hub", "http://127.0.0.1:9983", "--host-id", tc.host}, env)
+			if text := out.String(); code != 0 || !strings.Contains(text, "for host ID "+tc.host+")\n") ||
+				strings.Contains(text, newHostIDStarts+"\n"+oldHostIDEnds+"\n") != tc.explains {
+				t.Fatalf("setup returned %d:\n%s", code, text)
+			}
+		})
+	}
 }
 
 // IRIS_HUB_URL can name another hub than the one that setup installs.
@@ -298,11 +374,14 @@ func TestSetupRefusesANameThatCannotBeAHostID(t *testing.T) {
 			var out bytes.Buffer
 			env := localSetup(&out, client)
 			env.hostname = hostname
+			env.in = strings.NewReader("y\n")
 			env.installService = func(serviceSettings) error {
 				t.Error("setup installed the service")
 				return nil
 			}
-			if code := setup([]string{"--yes", "--hub", "http://127.0.0.1:9983"}, env); code != 1 || !strings.Contains(out.String(), "--host-id ID") {
+			// Nobody has to confirm a plan that cannot work.
+			if code := setup([]string{"--hub", "http://127.0.0.1:9983"}, env); code != 1 ||
+				!strings.Contains(out.String(), "--host-id ID") || strings.Contains(out.String(), "Proceed?") {
 				t.Fatalf("setup returned %d:\n%s", code, out.String())
 			}
 			if _, err := os.Lstat(filepath.Join(filepath.Dir(client), "client.json")); !errors.Is(err, os.ErrNotExist) {

@@ -51,8 +51,9 @@ func TestShimPublicationGuardOffKeepsV0115Bytes(t *testing.T) {
 		Hub: &hubclient.Client{Config: config}, Client: "codex", Host: "h", CWD: dir, Getenv: getenv,
 		ParentAlive: func() bool { return true },
 		SuccessionEnabled: func(ctx context.Context) bool {
-			// Only the guard under the sessions lock has the short hold deadline.
-			if deadline, ok := ctx.Deadline(); sawSucceed.Load() && ok && deadline.Before(frozen.Add(time.Second)) {
+			// Only the guard under the sessions lock has the short hold deadline. It counts from this
+			// call, so it stays short after a slow start.
+			if deadline, ok := ctx.Deadline(); sawSucceed.Load() && ok && time.Until(deadline) < time.Second {
 				guardOff.Store(true)
 				return false
 			}

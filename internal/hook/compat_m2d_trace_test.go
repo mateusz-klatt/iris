@@ -102,6 +102,7 @@ func newCompatTraceWithGates(t *testing.T, h *liveCompatHub, releaseBind <-chan 
 				res.Body = io.NopCloser(bytes.NewReader(body))
 			}
 			trace.mu.Lock()
+			at := len(trace.exchange)
 			trace.exchange = append(trace.exchange, record)
 			trace.faults = append(trace.faults, fault)
 			close(trace.changed)
@@ -114,6 +115,10 @@ func newCompatTraceWithGates(t *testing.T, h *liveCompatHub, releaseBind <-chan 
 				select {
 				case <-releaseBind:
 				case <-req.Context().Done():
+					// The hub has answered, but the client gave up before this reply reached it.
+					trace.mu.Lock()
+					trace.exchange[at].status, trace.faults[at] = 0, req.Context().Err()
+					trace.mu.Unlock()
 				}
 			}
 			return res, err
