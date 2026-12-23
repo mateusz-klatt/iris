@@ -1224,7 +1224,7 @@ func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	if _, err := f.s.CallAuthorized(t.Context(), reader, "ui_message_search", Request{Q: "nothing"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []string{"ui_messages", "ui_receipts", "ui_deliveries", "ui_events", "ui_read", "ui_accounts", "messages", "claim"} {
+	for _, operation := range []string{"ui_messages", "ui_deliveries", "ui_events", "ui_read", "ui_accounts", "messages", "claim"} {
 		_, err := f.s.CallAuthorized(t.Context(), reader, operation, Request{})
 		consoleError(t, err, "insufficient_scope")
 	}
@@ -1242,10 +1242,19 @@ func TestConnectorPrincipalUsesTheConsoleMatrixWithinItsScopes(t *testing.T) {
 	if messages, _ := thread["messages"].([]map[string]any); len(messages) != 1 || messages[0]["body"] != "from the person" || messages[0]["sender_account_id"] != f.account.ID {
 		t.Fatalf("thread %v", thread)
 	}
+	receipts, err := f.s.CallAuthorized(t.Context(), reader, "ui_receipts", Request{Key: sent["message_id"].(string), RepositoryID: f.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recs, _ := receipts["recipients"].([]map[string]any); len(recs) != 1 || recs[0]["state"] != "pending" || recs[0]["at"] != nil || receipts["sender_account_id"] != f.account.ID {
+		t.Fatalf("receipts %v", receipts)
+	}
 	// The account's own repository grants still decide what a connector can reach.
 	_, err = f.s.CallAuthorized(t.Context(), reader, "ui_threads", Request{RepositoryID: "rp_unknown"})
 	consoleError(t, err, "not_found")
 	_, err = f.s.CallAuthorized(t.Context(), reader, "ui_thread", Request{Key: sent["thread_id"].(string), RepositoryID: "rp_unknown"})
+	consoleError(t, err, "not_found")
+	_, err = f.s.CallAuthorized(t.Context(), reader, "ui_receipts", Request{Key: sent["message_id"].(string), RepositoryID: "rp_unknown"})
 	consoleError(t, err, "not_found")
 	for _, p := range []Principal{
 		{Kind: ConnectorPrincipal},

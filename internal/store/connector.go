@@ -1214,7 +1214,7 @@ func (s *Store) AuthenticateConnectorToken(ctx context.Context, token, resource 
 // connectorOperation is the console operation matrix a connector's scopes allow.
 func connectorOperation(scopes, operation string) bool {
 	switch operation {
-	case "ui_overview", "ui_threads", "ui_thread", "ui_message_search", "ui_agents", "ui_agent", "ui_claims":
+	case "ui_overview", "ui_threads", "ui_thread", "ui_message_search", "ui_receipts", "ui_agents", "ui_agent", "ui_claims":
 		return scopeHas(scopes, ConnectorScopeRead)
 	case "ui_messages":
 		return scopeHas(scopes, ConnectorScopeSend)

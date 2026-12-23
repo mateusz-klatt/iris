@@ -75,6 +75,7 @@ The first slice is read-only. Slice 4 adds `send`, behind its own scope and flag
 | `claims` | `iris.read` | `ui_claims` (filtered, cursor-paged live claims without global fences) |
 | `threads` | `iris.read` | `ui_threads` |
 | `thread` | `iris.read` | `ui_thread` |
+| `receipts` | `iris.read` | `ui_receipts` (per-recipient delivery states without changing delivery or read state) |
 | `search` | `iris.read` | `ui_message_search` |
 | `send` | `iris.send` | `ui_messages`, needs `rw` on the repository |
 

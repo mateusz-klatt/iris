@@ -119,7 +119,7 @@ func TestAConnectorReadsItsOwnPersonsMailAndNoOtherPeople(t *testing.T) {
 	other := createTestConsoleAccount(t, f.s, "Olga", "operator")
 	sent := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "k", People: []string{f.account.ID, other.ID}, Subject: "s", Body: "needle"})
 	elsewhere := consoleCall(t, f.s, f.person, "ui_mail", Request{RepositoryID: f.repo, Key: "other", People: []string{other.ID}, Subject: "s", Body: "needle"})
-	for operation, r := range map[string]Request{"ui_thread": {Key: sent["thread_id"].(string)}, "ui_threads": {}, "ui_message_search": {Q: "needle"}, "ui_overview": {}} {
+	for operation, r := range map[string]Request{"ui_thread": {Key: sent["thread_id"].(string)}, "ui_threads": {}, "ui_receipts": {Key: sent["message_id"].(string)}, "ui_message_search": {Q: "needle"}, "ui_overview": {}} {
 		out, err := f.s.CallAuthorized(t.Context(), p, operation, r)
 		if err != nil {
 			t.Fatal(operation, err)
@@ -141,10 +141,8 @@ func TestAConnectorReadsItsOwnPersonsMailAndNoOtherPeople(t *testing.T) {
 	if text := fmt.Sprint(listed); strings.Contains(text, other.ID) || strings.Contains(text, "people:") {
 		t.Fatalf("the filter tells a connector about other people: %s", text)
 	}
-	for _, operation := range []string{"ui_receipts", "ui_read_to_you"} {
-		_, err := f.s.CallAuthorized(t.Context(), p, operation, Request{Key: sent["thread_id"].(string), MessageIDs: []string{sent["message_id"].(string)}})
-		consoleError(t, err, "insufficient_scope")
-	}
+	_, err = f.s.CallAuthorized(t.Context(), p, "ui_read_to_you", Request{Key: sent["thread_id"].(string), MessageIDs: []string{sent["message_id"].(string)}})
+	consoleError(t, err, "insufficient_scope")
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM PersonDelivery WHERE read_ms IS NOT NULL"); n != 0 {
 		t.Fatal("a connector's read marked personal mail")
 	}

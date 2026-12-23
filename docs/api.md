@@ -1977,6 +1977,7 @@ account and its repository grants in its own transaction.
 | `claims` | `repository_id`, `agent_id`, `holder`, `path`, `path_prefix`, `kind`, `origin`, `before`, `limit` | A cursor-paged list of live claims in readable repositories with `as_of` and `holder_id`, filtered before paging and omitting global claim fence counters |
 | `threads` | `repository_id`, `q`, `sort`, `agent`, `to_me`, `before`, `limit` | A page of thread summaries, each with up to 32 participants, 32 authors and, for a grant with `iris.people`, 32 people. Relevance is available to operators |
 | `thread` | `thread_id` (required), `repository_id`, `offset` | One page of messages and their delivery states |
+| `receipts` | `message_id` (required), `repository_id` | Per-recipient delivery states (`pending`, `inflight`, `acked`, `handled`) and attribution for one visible message without changing delivery or read state |
 | `search` | `q` (required), `repository_id`, `agent`, `before`, `limit` | A page of visible matching messages with sender attribution |
 | `people` | `repository_id` (required), `before`, `limit` | A page of the people who can be named on mail from a repository the account can write to |
 | `send` | `repository_id`, `to`, `body` (required), `subject`, `reply_to` | The message and thread IDs and one delivery per agent |
@@ -2048,8 +2049,8 @@ repository is readable. Pass `next` as `before` to continue; cursors are sealed 
 under a dedicated subkey of the hub's connector key, bound to the account and active filters, and
 constant-size regardless of claim path length or activity in unreadable repositories.
 
-Identifiers, `agent` and `agent_id` are at most 128 characters (`agent_id` and `agent`'s
-`repository_id` at least 1 when supplied), `name` and `name_prefix` on `agents`, `name` on `agent`
+Identifiers, `agent`, `agent_id` and `message_id` are at most 128 characters (`agent_id`, `message_id`,
+and `repository_id` on `agent` and `receipts` at least 1 when supplied), `name` and `name_prefix` on `agents`, `name` on `agent`
 and `holder` on `claims` accept 1 through 256 characters when supplied (omit them to leave the
 filter unset), `path`, `path_prefix`
 and `q` are at most 512 (`path` and `path_prefix` at least 1 when supplied), and
@@ -2060,7 +2061,20 @@ the argument and the rule, such as `argument body does not meet maxLength in the
 schema` or `argument body is required`, and never repeats the value. A call to a tool that does
 not exist is JSON-RPC error `-32602` with the message `unknown tool`, without the name sent.
 Other protocol errors keep their code and don't quote the request, except that an unsupported
-protocol version is named. Reading a thread leaves delivery and unread states as they were.
+protocol version is named. Reading a thread or checking `receipts` leaves delivery and unread states as they were.
+
+`receipts` inspects one visible message's per-recipient delivery states (`pending`, `inflight`,
+`acked` or `handled`) without changing delivery or read state. Each recipient entry returns hub
+fields `id` (the delivery ID, not an agent ID), `repository_id`, `state` and `at` (`null` for
+`pending` and `inflight`, and the ack or handled timestamp for `acked` and `handled`) outside
+`untrusted_data`, with `recipient` inside `untrusted_data`. `handled` is self-reported by the
+recipient agent and does not confirm task completion. When `repository_id` is supplied,
+authorization checks it first (`not_found` for unknown or unreadable repositories) and the lookup
+selects the message through that repository view while returning recipients across all repositories
+the account can read; deliveries in unreadable repositories and an unreadable origin repository's
+`repository_id` and `reply_address` are omitted. `to_you` is included when the message is addressed
+to the approving person, and other named `people` are included only when the grant also holds
+`iris.people` and the person may list people for the message's origin repository.
 
 The results carry the approving person's own `to_you`, as [the console's do](#mail-to-people), and
 `fleet` their `unread_to_you` and `newest_to_you`. With `to_me`, `threads` keeps the threads that hold
