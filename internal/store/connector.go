@@ -690,7 +690,8 @@ func (s *Store) sweepConnectors(ctx context.Context) error {
 
 // sweepConnectorBatch persists the connector clock and prunes one batch per table. It reports
 // whether any batch was full. A grant with remaining credentials is left for a later batch, so
-// a delete cannot cascade through an arbitrarily large history.
+// a delete cannot cascade through an arbitrarily large history. The codes that add a person's
+// computer live on the same clock and go with the rest, used or not (ADR 051).
 func (t *transaction) sweepConnectorBatch() (bool, error) {
 	// The floor commits with the removals, so after a restart a wall-clock rollback can make
 	// neither an already decided request nor a pruned chain's expired credentials usable again.
@@ -700,7 +701,7 @@ func (t *transaction) sweepConnectorBatch() (bool, error) {
 	}
 	batch := t.s.connectorSweepBatch
 	backlog := false
-	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory"} {
+	for _, table := range []string{"ConnectorRequestUsed", "ConnectorCode", "ConnectorRefresh", "ConnectorAccessHistory", "HostEnrollment"} {
 		result, err := t.execQuiet(expiredConnectorBatch(table), now, batch)
 		if err != nil {
 			return false, err
