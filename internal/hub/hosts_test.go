@@ -177,7 +177,8 @@ func TestAPersonAddsAComputerWithACode(t *testing.T) {
 }
 
 // Removing a computer ends what it has open at once: a stream with its token, a stream with a wake
-// ticket, and a ticket that it hasn't used. This hub has no public URL, so the console names no address.
+// ticket, and a ticket that it hasn't used. What the person's other computer has open goes on. This hub
+// has no public URL, so the console names no address.
 func TestRemovingAComputerClosesItsStreams(t *testing.T) {
 	h, server, _ := consoleSetup(t)
 	h.EnableHostSelfRegister()
@@ -185,10 +186,6 @@ func TestRemovingAComputerClosesItsStreams(t *testing.T) {
 	b := consoleSignIn(t, h, server.URL, "Person")
 	if session := consoleJSON(t, consoleDo(t, h, server.URL, "GET", "/v1/ui/session", nil, b, 200)); session["hub_url"] != nil {
 		t.Fatalf("the hub names %v without --public-url", session["hub_url"])
-	}
-	created := consoleJSON(t, consoleDo(t, h, server.URL, "POST", addHostPath, map[string]any{"label": "Desk", "current_password": consoleTestPassword}, b, 200))
-	if _, named := created["hub_url"]; named {
-		t.Fatalf("the hub names %v without --public-url", created["hub_url"])
 	}
 	call := func(path string, header http.Header, body string, status int) map[string]any {
 		t.Helper()
@@ -208,8 +205,18 @@ func TestRemovingAComputerClosesItsStreams(t *testing.T) {
 		}
 		return consoleJSON(t, w)
 	}
-	token := call(enrollPath, http.Header{}, `{"code":"`+created["code"].(string)+`"}`, 200)["token"].(string)
-	session := call("/v1/sessions", bearer(token), `{"client":"codex","session_id":"s","host":"`+created["host_id"].(string)+`","cwd":"/work","worktree":"/work","common_dir":"/work/.git"}`, 200)
+	type computer struct{ host, token, execution string }
+	add := func() computer {
+		t.Helper()
+		created := consoleJSON(t, consoleDo(t, h, server.URL, "POST", addHostPath, map[string]any{"label": "Desk", "current_password": consoleTestPassword}, b, 200))
+		if _, named := created["hub_url"]; named {
+			t.Fatalf("the hub names %v without --public-url", created["hub_url"])
+		}
+		c := computer{host: created["host_id"].(string)}
+		c.token = call(enrollPath, http.Header{}, `{"code":"`+created["code"].(string)+`"}`, 200)["token"].(string)
+		c.execution = call("/v1/sessions", bearer(c.token), `{"client":"codex","session_id":"s","host":"`+c.host+`","cwd":"/work","worktree":"/work","common_dir":"/work/.git"}`, 200)["execution_id"].(string)
+		return c
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	open := func(endpoint string, protocols []string, header http.Header) *websocket.Conn {
@@ -221,25 +228,34 @@ func TestRemovingAComputerClosesItsStreams(t *testing.T) {
 		t.Cleanup(func() { _ = conn.CloseNow() })
 		return conn
 	}
-	ticket := func() (string, []string) {
+	ticket := func(c computer) (string, []string) {
 		t.Helper()
-		out := call("/v1/wake-tickets", bearer(token), `{"execution_id":"`+session["execution_id"].(string)+`","generation":1}`, 200)
+		out := call("/v1/wake-tickets", bearer(c.token), `{"execution_id":"`+c.execution+`","generation":1}`, 200)
 		protocols := out["protocols"].([]any)
 		return out["url"].(string), []string{protocols[0].(string), protocols[1].(string)}
 	}
-	streams := []*websocket.Conn{open(watchURL(server, session["execution_id"], 0), []string{"iris.v1"}, bearer(token))}
-	endpoint, protocols := ticket()
-	streams = append(streams, open(endpoint, protocols, nil))
-	endpoint, protocols = ticket()
-
-	hosts := consoleJSON(t, consoleDo(t, h, server.URL, "GET", ownHostsPath, nil, b, 200))["hosts"].([]any)
-	consoleDo(t, h, server.URL, "POST", removeHostPath, map[string]any{"name": hosts[0].(map[string]any)["name"]}, b, 200)
-	for i, conn := range streams {
-		var err error
+	// ends reads a stream until it ends or the time is up.
+	ends := func(ctx context.Context, conn *websocket.Conn) (err error) {
 		for err == nil {
 			_, _, err = conn.Read(ctx)
 		}
-		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		return err
+	}
+	removed, other := add(), add()
+	streams := []*websocket.Conn{open(watchURL(server, removed.execution, 0), []string{"iris.v1"}, bearer(removed.token))}
+	endpoint, protocols := ticket(removed)
+	streams = append(streams, open(endpoint, protocols, nil))
+	endpoint, protocols = ticket(removed)
+	otherStream := open(watchURL(server, other.execution, 0), []string{"iris.v1"}, bearer(other.token))
+	otherEndpoint, otherProtocols := ticket(other)
+
+	for _, host := range consoleJSON(t, consoleDo(t, h, server.URL, "GET", ownHostsPath, nil, b, 200))["hosts"].([]any) {
+		if row := host.(map[string]any); row["host_id"] == removed.host {
+			consoleDo(t, h, server.URL, "POST", removeHostPath, map[string]any{"name": row["name"]}, b, 200)
+		}
+	}
+	for i, conn := range streams {
+		if err := ends(ctx, conn); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 			t.Errorf("stream %d ends with %v", i, err)
 		}
 	}
@@ -247,10 +263,16 @@ func TestRemovingAComputerClosesItsStreams(t *testing.T) {
 		_ = conn.CloseNow()
 		t.Error("a ticket of the removed computer opens a stream")
 	}
+	open(otherEndpoint, otherProtocols, nil)
+	brief, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer stop()
+	if err := ends(brief, otherStream); websocket.CloseStatus(err) != -1 {
+		t.Errorf("the stream of the other computer ends with %v", err)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, held := range h.tickets {
-		if held.principal.digest == tokenDigest(token) {
+		if held.principal.digest == tokenDigest(removed.token) {
 			t.Error("the hub keeps a ticket of the removed computer")
 		}
 	}
