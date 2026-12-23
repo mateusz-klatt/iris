@@ -90,10 +90,28 @@ func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) 
 // refusal answered below 400, such as an OAuth error redirected to the callback, so the access
 // log samples it with the other refusals. A tool can set it from the SDK's goroutine, so it is
 // atomic.
+//
+// It also limits how long a reply may take to be written. The server has no write timeout, and
+// earlier replies can have filled the send buffer of a reused connection, so without a deadline a
+// client that does not read holds the connection's goroutine for as long as it likes.
 type connectorAccessResponse struct {
 	http.ResponseWriter
 	status  int
 	refused atomic.Bool
+	// writeTime starts the write deadline when the reply starts. It is zero once the reply has
+	// started, and for /mcp, which sets its own deadlines.
+	writeTime time.Duration
+}
+
+// startReply starts the write deadline with the first write of the reply. An earlier start would
+// count the time the request took: a refresh that waited for a busy store has already spent the
+// old token, and only this reply carries the new one. net/http ends the deadline after the reply.
+// The net/http writers support deadlines; in-memory writers may omit them.
+func (w *connectorAccessResponse) startReply() {
+	if w.writeTime > 0 {
+		_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(w.writeTime))
+		w.writeTime = 0
+	}
 }
 
 // markConnectorRefusal records that w answers a refusal whatever its HTTP status.
@@ -104,8 +122,14 @@ func markConnectorRefusal(w http.ResponseWriter) {
 }
 
 func (w *connectorAccessResponse) WriteHeader(status int) {
+	w.startReply()
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *connectorAccessResponse) Write(p []byte) (int, error) {
+	w.startReply()
+	return w.ResponseWriter.Write(p)
 }
 
 func (w *connectorAccessResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
