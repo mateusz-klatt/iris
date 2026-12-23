@@ -163,17 +163,17 @@ func TestSweepKeepsCrossRepositoryReferencesAndOutstandingRetries(t *testing.T) 
 	retentionWrite(t, s, `INSERT INTO Claim(execution_id,repository_id,kind,path,path_key,origin,boot_epoch)
  VALUES(?,'claim-target','exact','foreign','foreign','explicit',?)`, worker.ExecutionID, s.epoch)
 	retentionWrite(t, s, "INSERT INTO Waiter(execution_id,repository_id,path_key,kind,expires_ms) VALUES(?,'wait-target','foreign','exact',?)", worker.ExecutionID, now+60_000)
-	retentionWrite(t, s, `INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms)
- VALUES(?,'touch_files:outstanding',zeroblob(32),'{"ignored":[{"repository_id":"touch-target","path":"node_modules/a"}]}',?),
- (?, 'agent-retry',zeroblob(32),'{}',?), (?, 'malformed-retry',zeroblob(32),'{',?)`, workerAgent, now, machinePrincipal, now, workerAgent, now)
+	retentionWrite(t, s, `INSERT INTO Operation(principal_agent_id,key,request_hash,result_json,created_ms,retry_ms)
+ VALUES(?,'touch_files:outstanding',zeroblob(32),'{"ignored":[{"repository_id":"touch-target","path":"node_modules/a"}]}',?,?),
+ (?, 'agent-retry',zeroblob(32),'{}',?,?), (?, 'malformed-retry',zeroblob(32),'{',?,?)`, workerAgent, now, retryTime(s), machinePrincipal, now, retryTime(s), workerAgent, now, retryTime(s))
 	accepted := acceptedConsoleSend(t, s, account, "console-retry", consoleMessageRequest{
 		RepositoryID: home["repository_id"].(string), To: []string{workerAgent.(string)}, Body: "accepted delivery",
 	})
 	// Isolate retry metadata from the retained delivery's own foreign keys.
 	retentionWrite(t, s, `UPDATE ConsoleOperation SET origin_repository_id='console-origin',recipient_ids_json=json_array(?,?),
  result_json=json_set(result_json,'$.deliveries[0].repository_id','console-result') WHERE message_id=?`, workerAgent, consoleRecipient, accepted.MessageID)
-	retentionWrite(t, s, `INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms,tombstone)
- VALUES(?,'invalidated-retry',zeroblob(32),'console-origin',json_array(?),?,1)`, account.ID, invalidatedRecipient, now)
+	retentionWrite(t, s, `INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms,retry_ms,tombstone)
+ VALUES(?,'invalidated-retry',zeroblob(32),'console-origin',json_array(?),?,?,1)`, account.ID, invalidatedRecipient, now, retryTime(s))
 	if got := sweep(t, s); got["agents"] != 3 || got["repositories"] != 0 || got["operations"] != 0 {
 		t.Fatal("a remaining dependency did not protect its record", got)
 	}

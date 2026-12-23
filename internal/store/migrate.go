@@ -234,5 +234,13 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < 44 {
+		if _, err := t.exec(retryClockSchema); err != nil {
+			return err
+		}
+		if _, err := t.execQuiet(firstRetryClockSQL, now().UnixMilli()); err != nil {
+			return err
+		}
+	}
 	return nil
 }

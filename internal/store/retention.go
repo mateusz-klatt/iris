@@ -8,7 +8,8 @@ import (
 )
 
 // Retention horizons (ADR 006). A client keeps a retry key for at most ten minutes, so a day of
-// idempotency records always covers a retry.
+// idempotency records always covers a retry. That day is one of the retry clock (ADR 047), so a
+// wall clock that jumps cannot end it early. The other horizons are wall time.
 const (
 	eventHorizon     = 7 * 24 * time.Hour
 	eventSettled     = time.Hour
@@ -16,15 +17,12 @@ const (
 	finishedHorizon  = 30 * 24 * time.Hour
 )
 
-// expireConnectorRetries deletes connector retry records a day old on the connector clock, which
-// their lookup uses, so a wall clock that was behind when one was stored cannot drop it early.
-const expireConnectorRetries = `DELETE FROM ConsoleOperation INDEXED BY console_operation_connector_time
- WHERE ` + connectorKeyIn + ` AND ` + connectorKeyAt + `<? AND key GLOB ?`
-
-// expireConsoleRetries deletes the other retry records of the console, by the wall clock. A key
-// with a time after the connector clock is one of those: a send persists that clock, so only a
-// console, before the namespace was reserved, or a hub older than that stored it.
-const expireConsoleRetries = `DELETE FROM ConsoleOperation WHERE created_ms<? AND (key NOT GLOB ? OR ` + connectorKeyAt + `>?)`
+// The deletions of the retry records a day old, of agents and of console accounts, whose connectors
+// are included.
+const (
+	expireOperations        = `DELETE FROM Operation WHERE retry_ms<?`
+	expireConsoleOperations = `DELETE FROM ConsoleOperation WHERE retry_ms<?`
+)
 
 const retireAgents = `UPDATE Agent SET retired_ms=?1
  WHERE retired_ms IS NULL AND client<>'human' AND latest_terminal_state='ended' AND latest_terminal_ms<=?2
@@ -63,15 +61,14 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 	err := s.transact(ctx, func(t *transaction) error {
 		now := t.s.clock.Now()
 		ms := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
-		connectorNow := t.connectorNow()
+		retryCutoff := t.retryNow() - operationHorizon.Milliseconds()
 		steps := []struct {
 			name, query string
 			args        []any
 		}{
 			{"events", `DELETE FROM Event WHERE created_ms<? OR (created_ms<? AND seq<=(SELECT MIN(c.seq) FROM Cursor c JOIN Execution e ON e.id=c.execution_id WHERE e.state='active'))`, []any{ms(eventHorizon), ms(eventSettled)}},
-			{"operations", `DELETE FROM Operation WHERE created_ms<?`, []any{ms(operationHorizon)}},
-			{"operations", expireConsoleRetries, []any{ms(operationHorizon), connectorKeyGlob, connectorNow}},
-			{"operations", expireConnectorRetries, []any{connectorNow - operationHorizon.Milliseconds(), connectorKeyGlob}},
+			{"operations", expireOperations, []any{retryCutoff}},
+			{"operations", expireConsoleOperations, []any{retryCutoff}},
 			{"claims", `DELETE FROM Claim WHERE COALESCE(revoked_ms,expires_ms)<?`, []any{ms(finishedHorizon)}},
 		}
 		for _, step := range steps {
@@ -81,14 +78,11 @@ func (s *Store) Sweep(ctx context.Context) (map[string]int64, error) {
 			}
 			n, _ := res.RowsAffected() // modernc's sqlite always reports it
 			removed[step.name] += n
-			// The connector clock that made these records old enough is persisted in the
-			// transaction that deletes them. Otherwise a stop before the connector cleanup below
-			// could restart the clock behind them, and an identical retry would send again.
-			if step.query == expireConnectorRetries && n > 0 {
-				if _, err = t.persistConnectorClock(); err != nil {
-					return err
-				}
-			}
+		}
+		// Each sweep saves the clocks, so a crash loses about an hour of counted time at most. The
+		// save commits with the deletions: a clock that cannot be saved deletes nothing either.
+		if err := t.saveClocks(); err != nil {
+			return err
 		}
 		// An Execution is history while mail or another Execution names it, so it stays.
 		const gone = `SELECT id FROM Execution x WHERE x.state<>'active' AND x.last_seen_ms<?

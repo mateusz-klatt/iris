@@ -1598,6 +1598,15 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if operation == "sweep" {
+					// The redeemed codes expire, so the connector batch has rows to remove. The sweep
+					// saves its clocks in an earlier transaction, which is no partial state. Saved
+					// here, they do not change again.
+					f.clock.advance(ConnectorCodeLifetime)
+					if err := f.s.SaveClocks(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
 				return f, func() error {
 					var err error
 					switch operation {
@@ -1640,8 +1649,6 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 					case "disable":
 						_, err = f.s.ReplaceConsoleAccess(t.Context(), f.account.ID, current.EditRevision, "member", true, nil)
 					case "sweep":
-						// The redeemed codes expire, so the connector batch has rows to remove.
-						f.clock.advance(ConnectorCodeLifetime)
 						_, err = f.s.Sweep(t.Context())
 					}
 					return err

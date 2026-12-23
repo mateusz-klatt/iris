@@ -120,20 +120,23 @@ func TestConnectorRetryWithinTenMinutesSendsOnce(t *testing.T) {
 	}
 }
 
-// Only the wall clock steps back, as a correction does; monotonic time goes on. The window then
-// ends by the connector clock: on the wall clock the first call would still be recent.
-func TestConnectorRetrySendsOnceAfterTheClockStepsBack(t *testing.T) {
-	f := newConnectorFixture(t)
-	p := f.sender(t, 1)
-	first := f.send(t, p, f.mail("once"))
-	f.clock.wall = f.clock.wall.Add(-time.Hour)
-	f.clock.advance(connectorSendWindow - time.Minute)
-	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
-		t.Fatal("a retry after the wall clock stepped back sent again")
-	}
-	f.clock.advance(time.Minute)
-	if again := f.send(t, p, f.mail("once")); again["message_id"] == first["message_id"] {
-		t.Fatal("the retry window followed the wall clock")
+// The window is ten minutes of running time (ADR 047), wherever the wall clock jumps in between. A
+// call exactly ten minutes after the first is still a retry.
+func TestConnectorSendsTheSameWordsAgainAfterTenMinutes(t *testing.T) {
+	for _, jump := range []time.Duration{-time.Hour, 0, time.Hour} {
+		t.Run(jump.String(), func(t *testing.T) {
+			r := newRepeater(t)
+			first := r.connectorSend(t, "daily")
+			r.jump(jump)
+			r.clock.advance(connectorSendWindow)
+			if again := r.connectorSend(t, "daily"); again != first {
+				t.Fatal("a retry within ten minutes sent again")
+			}
+			r.clock.advance(time.Millisecond)
+			if again := r.connectorSend(t, "daily"); again == first {
+				t.Fatal("the same words more than ten minutes later were taken for a retry")
+			}
+		})
 	}
 }
 
@@ -168,72 +171,18 @@ func TestConnectorSendRefusedByTheAccountCostsTheGrantNothing(t *testing.T) {
 	f.sendRefused(t, p, f.mail("one too many"), "rate_limited")
 }
 
-// A wall clock a day behind when the message was sent, then corrected, does not drop the retry
-// record early: it ages by the connector clock that its lookup uses.
-func TestConnectorRetryRecordAgesByTheConnectorClock(t *testing.T) {
-	f := newConnectorFixture(t)
-	p := f.sender(t, 1)
-	f.clock.wall = f.clock.wall.Add(-operationHorizon - time.Hour)
-	first := f.send(t, p, f.mail("once"))
-	f.clock.wall = f.clock.wall.Add(operationHorizon + time.Hour)
-	f.clock.advance(time.Minute)
-	sweep := func() {
-		t.Helper()
-		if _, err := f.s.Sweep(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sweep()
-	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
-		t.Fatal("the retry record went by the wall clock")
-	}
-	f.clock.advance(operationHorizon)
-	sweep()
-	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation"); n != 0 {
-		t.Fatal("a retry record outlived its day", n)
-	}
-}
-
-// The connector clock ran a day past a send while the wall clock stayed behind. A sweep that
-// stops before it can persist that clock deletes no retry record, so a restart that resumes the
-// clock from its floor still answers an identical retry with the first result.
-func TestASweepThatStopsKeepsTheRetryRecordsItsClockWouldDrop(t *testing.T) {
-	f := newConnectorFixture(t)
-	p := f.sender(t, 1)
-	first := f.send(t, p, f.mail("once"))
-	f.clock.tick += (operationHorizon + time.Minute).Milliseconds()
-	if _, err := f.s.db.Exec("CREATE TRIGGER no_floor BEFORE UPDATE ON ConnectorRequestExpiry BEGIN SELECT RAISE(ABORT,'stopped'); END"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.Sweep(t.Context()); err == nil || !strings.Contains(err.Error(), "stopped") {
-		t.Fatal("the sweep did not stop", err)
-	}
-	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM ConsoleOperation"); n != 1 {
-		t.Fatal("the sweep deleted retry records without persisting its clock", n)
-	}
-	if _, err := f.s.db.Exec("DROP TRIGGER no_floor"); err != nil {
-		t.Fatal(err)
-	}
-	f.rollBack(t, 0)
-	f.s.EnableConnectorSend()
-	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
-		t.Fatal("an identical retry sent again")
-	}
-}
-
 // The retry lookup seeks one request's keys and the count seeks the last minute, so neither walks
-// the rest of the day's records while it holds the writer. The sweep seeks its old ones too.
+// the rest of the day's records while it holds the writer. The same words are a new message only
+// every ten minutes, so the lookup reads and sorts 144 records of a day at most.
 func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 	f := newConnectorFixture(t)
 	for _, q := range []struct {
 		sql, plan string
 		args      []any
 	}{
-		{connectorRetrySQL, "SEARCH ConsoleOperation USING COVERING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", ""}},
+		{connectorRetrySQL, "SEARCH ConsoleOperation USING INDEX sqlite_autoindex_ConsoleOperation_1 (account_id=? AND key>? AND key<?)", []any{"", "", "", "", 0}},
 		// The account comes first, so no other account's records are in the range.
-		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_account (account_id=? AND <expr>>?)", []any{"", 0, ""}},
-		{expireConnectorRetries, "SEARCH ConsoleOperation USING INDEX console_operation_connector_time (<expr><?)", []any{0, ""}},
-		{expireConsoleRetries, "SEARCH ConsoleOperation USING INDEX console_operation_created (created_ms<?)", []any{0, "", 0}},
+		{connectorRecentSQL, "SEARCH ConsoleOperation USING INDEX console_operation_connector_retry (account_id=? AND retry_ms>?)", []any{"", 0, ""}},
 	} {
 		if plan := consoleExplainLines(t, f.s.db, q.sql, q.args); !slices.Contains(plan, q.plan) || slices.ContainsFunc(plan, func(line string) bool { return strings.HasPrefix(line, "SCAN ConsoleOperation") }) {
 			t.Errorf("%s\nplan %q\nwant %q", q.sql, plan, q.plan)
@@ -241,26 +190,24 @@ func TestConnectorSendQueriesSeekOnlyTheRecordsTheyNeed(t *testing.T) {
 	}
 }
 
-// Migration 043 only adds indexes, so it takes in the records that v0.12.0 and v0.13.0 stored
-// before it, and the grant's count starts with them. Those hubs did not persist the connector
-// clock with a send, so after the upgrade their records can be ahead of the resumed clock.
-func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
-	for _, ahead := range []time.Duration{0, 5 * time.Second} {
-		t.Run(ahead.String(), func(t *testing.T) {
+// An upgrade counts what an older hub sent as sent at the start, so the grant's minute begins there.
+// It takes a key from an hour ago the same way as one ahead of the clock, which a hub before v0.15.0
+// could store.
+func TestConnectorRecordsFromBeforeTheUpgradeCount(t *testing.T) {
+	for _, at := range []time.Duration{-time.Hour, 0, 5 * time.Second} {
+		t.Run(at.String(), func(t *testing.T) {
 			f := newConnectorFixture(t)
 			p := f.sender(t, 1)
-			if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42"); err != nil {
-				t.Fatal(err)
-			}
+			retentionWrite(t, f.s, removeRetryClockSchema+"DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42")
 			grant := f.grant(t)
 			for i := range connectorSendLimit {
 				request := f.fingerprint(fmt.Sprint("before ", i))
-				f.plant(t, oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().Add(ahead).UnixMilli())), request[:])
+				f.plant(t, oldConnectorKey(grant, request[:], fmt.Sprintf("%020d", f.clock.Now().Add(at).UnixMilli())), request[:])
 			}
 			f.rollBack(t, 0)
 			f.s.EnableConnectorSend()
 			f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
-			f.clock.advance(ahead + time.Minute)
+			f.clock.advance(time.Minute)
 			f.send(t, p, f.mail("a minute later"))
 		})
 	}
@@ -270,10 +217,10 @@ func TestConnectorRecordsFromBeforeTheIndexCount(t *testing.T) {
 func TestConnectorSendFailsWhenItsLimitCannotBeCounted(t *testing.T) {
 	f := newConnectorFixture(t)
 	p := f.sender(t, 1)
-	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_account"); err != nil {
+	if _, err := f.s.db.Exec("DROP INDEX console_operation_connector_retry"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "console_operation_connector_account") {
+	if _, err := f.s.CallAuthorized(t.Context(), p, "ui_messages", f.mail("x")); err == nil || !strings.Contains(err.Error(), "console_operation_connector_retry") {
 		t.Fatal("sent without knowing the count", err)
 	}
 	// The account's own limits are checked first, so a send past one does not read the count.
@@ -314,13 +261,14 @@ func TestConcurrentConnectorSendsShareTheLastPlace(t *testing.T) {
 }
 
 // A console could store a key of the connector's shape before the namespace was reserved. However
-// far ahead its time is, the sweep ages it like any other console key, by the wall clock.
+// far ahead its time is, the record ages like any other, from the first start that dates it.
 func TestSweepDropsAConsoleKeyWithATimeInTheFuture(t *testing.T) {
 	f := newConnectorFixture(t)
 	request := f.fingerprint("typed by hand")
 	for _, at := range []string{"99999999999999999999", fmt.Sprintf("%020d", f.clock.Now().Add(365*24*time.Hour).UnixMilli()), "9999999999999999999x"} {
 		f.plant(t, oldConnectorKey("console", request[:], at), request[:])
 	}
+	f.rollBack(t, 0)
 	for _, step := range []struct {
 		after time.Duration
 		left  int
@@ -354,6 +302,7 @@ func TestConnectorRetryKeysAreTheStoresOwn(t *testing.T) {
 		other := f.fingerprint(fmt.Sprint("other ", i))
 		f.plant(t, oldConnectorKey(grant, []byte(fmt.Sprint("console ", i)), fmt.Sprintf("%020d", f.clock.Now().UnixMilli()+int64(i))), other[:])
 	}
+	f.crash(t) // the start dates them, so they are recent enough to be retried and counted
 	f.send(t, p, f.mail("planted"))
 	if n := rowCount(t, f.s, "SELECT COUNT(*) FROM Message"); n != 1 {
 		t.Fatal("messages", n)
@@ -373,7 +322,8 @@ func (f *connectorFixture) fingerprint(body string) [32]byte {
 	return consoleFingerprint("send", consoleMessageRequest{RepositoryID: f.repo, To: []string{f.agent}, Subject: "from an assistant", Body: body})
 }
 
-// plant stores a retry record with no message behind it, as a sweep or deletion leaves one.
+// plant stores a retry record with no message behind it, as a sweep or deletion leaves one. Like an
+// older hub it gives the record no retry time, so only the next start makes it count.
 func (f *connectorFixture) plant(t *testing.T, key string, hash []byte) {
 	t.Helper()
 	if _, err := f.s.db.Exec(`INSERT INTO ConsoleOperation(account_id,key,request_hash,origin_repository_id,recipient_ids_json,created_ms,tombstone)
@@ -401,16 +351,16 @@ func TestConnectorSendReadsTheRecordsOfAnotherHubVersion(t *testing.T) {
 		t.Fatal("the send's key is not in the layout older hubs read")
 	}
 	f.clock.advance(time.Minute)
-	f.rollBack(t, 0)
-	f.s.EnableConnectorSend()
+	f.stop(t, 0)
 	if again := f.send(t, p, f.mail("once")); again["message_id"] != first["message_id"] {
 		t.Fatal("a retry after a restart sent again")
 	}
-	// Nine sends an older hub stored in the last minute leave room for one.
+	// The next start counts nine sends that an older hub stored, which leave room for one.
 	for i := range connectorSendLimit - 1 {
 		other := f.fingerprint(fmt.Sprint("before ", i))
 		f.plant(t, oldConnectorKey(grant, other[:], fmt.Sprintf("%020d", f.clock.Now().UnixMilli()-int64(i))), other[:])
 	}
+	f.crash(t)
 	f.send(t, p, f.mail("the tenth"))
 	f.sendRefused(t, p, f.mail("the eleventh"), "rate_limited")
 }
@@ -520,16 +470,6 @@ func TestConnectorPastItsLimitLeavesThePersonTheirs(t *testing.T) {
 	r := f.mail("typed by hand")
 	r.Key = "console"
 	consoleCall(t, f.s, f.person, "ui_messages", r)
-}
-
-func TestConnectorSendsTheSameWordsAgainAfterTenMinutes(t *testing.T) {
-	f := newConnectorFixture(t)
-	p := f.sender(t, 1)
-	first := f.send(t, p, f.mail("daily"))
-	f.clock.advance(connectorSendWindow)
-	if again := f.send(t, p, f.mail("daily")); again["message_id"] == first["message_id"] {
-		t.Fatal("the same words ten minutes later were taken for a retry")
-	}
 }
 
 func TestConnectorSendTakesOnlyExplicitAgentIDs(t *testing.T) {
