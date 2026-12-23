@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	}
 	// These children inherit the parent's temporary home and can exit or be
 	// killed inside a test, before m.Run returns. Only the parent owns cleanup.
-	if os.Getenv("IRIS_TEST_MCP_CHILD") == "1" || os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" {
+	if os.Getenv("IRIS_TEST_MCP_CHILD") == "1" || os.Getenv("IRIS_TEST_HOOK_CHILD") == "1" || os.Getenv("IRIS_CMD_INTEGRATE_AGY_HELPER") == "1" {
 		restore := config.SetPinnedForTest(filepath.Join(os.Getenv("HOME"), "pinned-iris"))
 		code := m.Run()
 		restore()
