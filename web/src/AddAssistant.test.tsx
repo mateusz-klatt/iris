@@ -66,6 +66,8 @@ function held() {
 const form = () => within(screen.getByRole("form", { name: "Add an assistant" }));
 const field = (label: string) => form().getByLabelText<HTMLInputElement>(label);
 const submit = () => form().getByRole("button", { name: /^Add/ });
+/** The form's own status line. Copying the server URL has another one. */
+const status = () => form().getAllByRole("status").at(-1)!;
 const panel = (client: string) => screen.findByRole("group", { name: `${client} was added` });
 
 /** Fills in what a person has to enter for ChatGPT, and sends it. */
@@ -355,6 +357,7 @@ it.each([
   await waitFor(() => expect(field(label)).toHaveFocus());
   expect(field(label)).toBeInvalid();
   expect(field(label)).toHaveAccessibleDescription(text);
+  expect(status()).toHaveTextContent(text);
   for (const other of ["Name in Iris", "Callback URL", "Token authentication method", "Current password"]) {
     if (other !== label) expect(field(other)).toBeValid();
   }
@@ -364,6 +367,7 @@ it.each([
   else await user.type(field(label), "x");
   expect(field(label)).toBeValid();
   expect(field(label)).not.toHaveAccessibleDescription(text);
+  expect(status()).toBeEmptyDOMElement();
 });
 
 it("gives https:// its own direction, because a right-to-left text would move its slashes", async () => {
@@ -371,7 +375,8 @@ it("gives https:// its own direction, because a right-to-left text would move it
   refuse(400, "redirect_uri");
   const { user } = setup();
   await send(user);
-  expect((await form().findByText(/^Iris cannot use this address/)).querySelector("bdi")).toHaveTextContent("https://");
+  const texts = await form().findAllByText(/^Iris cannot use this address/);
+  expect(texts.map((text) => text.querySelector("bdi")?.textContent)).toEqual(["https://", "https://"]);
 });
 
 it.each([
@@ -464,7 +469,7 @@ it.each([
   expect(submit()).toHaveFocus();
 });
 
-it("leaves focus where the person moved it while the hub answered", async () => {
+it("announces a refused field and leaves focus where the person moved it while the hub answered", async () => {
   const answer = held();
   const { user } = setup();
   const elsewhere = document.body.appendChild(document.createElement("input"));
@@ -472,6 +477,7 @@ it("leaves focus where the person moved it while the hub answered", async () => 
   elsewhere.focus();
   await answer(HttpResponse.json({ error: { details: { field: "name" } } }, { status: 400 }));
   expect(field("Name in Iris")).toBeInvalid();
+  expect(status()).toHaveTextContent("Iris cannot use this name.");
   expect(elsewhere).toHaveFocus();
   elsewhere.remove();
 });
