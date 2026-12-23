@@ -459,6 +459,9 @@ func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
 func TestUnaliasRepeatsNoCredential(t *testing.T) {
 	s, _, _ := testStore(t)
 	_, repo := register(t, s, "one", "/work/a@corp", "", "")
+	for _, host := range []string{"other", "me@laptop"} {
+		call(t, s, "sessions", Request{Client: "codex", Host: host, SessionID: host, Cwd: "/work/two", Worktree: "/work/two", CommonDir: "/work/two/.git"})
+	}
 	const paths = `checkout:"other":"/work/a@corp":"C:/work/a@corp/.git":`
 	// An alias that can't be repeated is named by its number in the request.
 	const malformed = "checkout:(malformed, alias %d)"
@@ -473,13 +476,25 @@ func TestUnaliasRepeatsNoCredential(t *testing.T) {
 		{"local:other://server@SSL/DavWWWRoot/a@corp", "local:other://server@SSL/DavWWWRoot/a@corp"},
 		{"gitdir:me@laptop://server@ssl@8443/share/.git", "gitdir:me@laptop://server@ssl@8443/share/.git"},
 		{"local:other://server@8080", "local:other://server@8080"},
+		// Behind a host that the hub doesn't know, the server can be a login name.
+		{"local:stranger://server@SSL/DavWWWRoot/a@corp", "local:stranger://SSL/DavWWWRoot/a@corp"},
 		{"remote:forge.example:8443/team/repo@old", "remote:forge.example:8443/team/repo@old"},
 		{paths + `"literal:https://forge/at@sign.git"`, paths + `"literal:https://forge/at@sign.git"`},
 		{paths + `"remote:forge.example/repo@old"`, paths + `"remote:forge.example/repo@old"`},
 		{`checkout:"me@laptop":"/work/one":"//server@SSL/share/.git":"literal:"`, `checkout:"me@laptop":"/work/one":"//server@SSL/share/.git":"literal:"`},
 		{"remote:" + oldPrivateRemote + "/repo.git", "remote:" + cleanPrivateRemote + "/repo.git"},
 		{"local:" + oldPrivateRemote, "local:" + cleanPrivateRemote},
-		{"local:https://login@forge.example/repo.git", "local:https://forge.example/repo.git"},
+		// An address in place of a path can end like the name of a share.
+		{"local:https://fake-token@forge.example/repo.git", "local:https://forge.example/repo.git"},
+		{"local:https://fake-token@ssl/team/repo.git", "local:https://ssl/team/repo.git"},
+		{"gitdir:HTTP://fake-token@SSL@8443/repo.git", "gitdir:HTTP://8443/repo.git"},
+		{"local:sftp://fake-token@8443/repo.git", "local:sftp://8443/repo.git"},
+		{"local: https://fake-token@ssl/team/repo.git", "local:https://ssl/team/repo.git"},
+		{`local:"https://fake-token@ssl/team/repo.git"`, "local:"},
+		{"local:url=https://fake-token@8443/repo.git", "local:"},
+		{"local:other://fake-token@forge.example/repo.git", "local:other://forge.example/repo.git"},
+		{"remote:other://fake-token@ssl/team/repo.git", "remote:other://ssl/team/repo.git"},
+		{"root:other://fake-token@8443/repo.git", "root:other://8443/repo.git"},
 		{"local:other://server@SSL/" + oldPrivateRemote, "local:"},
 		{"gitdir:other:" + oldPrivateRemote, "gitdir:"},
 		{"root:" + fakeRemoteAuth + "@forge", "root:"},
@@ -490,6 +505,7 @@ func TestUnaliasRepeatsNoCredential(t *testing.T) {
 		{paths + oldPrivateRemote, malformed},
 		{paths + `"` + fakeRemoteAuth + `@forge"`, malformed},
 		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, malformed},
+		{`checkout:"fake-user\:fake-token@forge":"/work/one":"":"literal:"`, malformed},
 		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, malformed},
 	} {
 		if alias.shown == malformed {
