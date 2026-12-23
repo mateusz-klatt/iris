@@ -2416,9 +2416,11 @@ part of an alias, so an entry can differ from the alias in the request. A share 
 like `//server@SSL/share` looks the same as one: the server is shown only if the hub has an agent of
 that host. `checkout:(malformed, alias 3)` stands for the third alias of the request: a `checkout:`
 alias that does not have the form that Iris writes, that has an escaped character in its host ID, or
-that has a credential in place of a path. Only the owner token may call it. `iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the
-response; a lone `-` reads the aliases from standard input, one a line, and empty lines don't count
-(ADR 032). The `outside:<host>` marker of a host's context is refused with `conflict` (ADR 034).
+that has a credential in place of a path. The `outside:<host>` marker of a host's context is refused
+with `conflict` (ADR 034). Only the owner token may call this route.
+
+`iris admin unalias --repository <id> [--dry-run] (<alias>... | -)` prints the response. A lone `-`
+reads the aliases from standard input, one a line, and empty lines don't count (ADR 032).
 
 ## Moving folder projects
 
