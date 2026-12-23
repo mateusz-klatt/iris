@@ -138,24 +138,12 @@ func (h *Hub) tokenRoutes() {
 		if !h.ownerOnly(w, r) {
 			return
 		}
-		h.mu.Lock()
-		digest, err := h.store.RevokeToken(r.Context(), r.PathValue("name"))
-		if err == nil {
-			for conn := range h.sockets[digest] {
-				go func() { _ = conn.Close(websocket.StatusPolicyViolation, "bearer token revoked") }()
-			}
-			for key, t := range h.tickets {
-				if t.principal.digest == digest {
-					delete(h.tickets, key)
-				}
-			}
-		}
-		h.mu.Unlock()
-		if err != nil {
+		name := r.PathValue("name")
+		if err := h.endToken(func() (string, error) { return h.store.RevokeToken(r.Context(), name) }); err != nil {
 			writeError(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"revoked": r.PathValue("name")})
+		writeJSON(w, map[string]any{"revoked": name})
 	})
 }
 

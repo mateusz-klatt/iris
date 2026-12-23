@@ -16,7 +16,7 @@ type Limits struct{ TokenPerMinute, AddressPerMinute, WebSockets int }
 func RateLimitFlags(flags *flag.FlagSet) *Limits {
 	limits := &Limits{}
 	flags.IntVar(&limits.TokenPerMinute, "token-rate", 6000, "requests per minute per bearer token")
-	flags.IntVar(&limits.AddressPerMinute, "address-rate", 12000, "requests per minute in each of the anonymous and connector OAuth buckets (forwarded headers ignored)")
+	flags.IntVar(&limits.AddressPerMinute, "address-rate", 12000, "requests per minute in each of the anonymous, connector OAuth and computer enrollment buckets (forwarded headers ignored)")
 	flags.IntVar(&limits.WebSockets, "token-websockets", 100, "concurrent WebSockets per bearer token")
 	return limits
 }
@@ -44,7 +44,7 @@ func (h *Hub) allowRate(key string, limit int) (retry int) {
 	if !now.Before(bucket.start.Add(time.Minute)) {
 		bucket = window{start: now}
 	}
-	// Bound credential cardinality. Anonymous and OAuth traffic each use one fixed key.
+	// Bound credential cardinality. Anonymous, OAuth and enrollment traffic each use one fixed key.
 	if bucket.count == 0 && len(h.rates) >= 10000 {
 		for k, b := range h.rates {
 			if !now.Before(b.start.Add(time.Minute)) {

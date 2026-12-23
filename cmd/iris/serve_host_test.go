@@ -600,6 +600,20 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			}
 		})
 	}
+	// A person may add a computer of their own only with --host-self-register (ADR 051).
+	for _, on := range []bool{false, true} {
+		t.Run(map[bool]string{false: "host-self-register-off", true: "host-self-register-on"}[on], func(t *testing.T) {
+			args := append([]string{"--public-url", "https://iris.example"}, openConsole(t)...)
+			if on {
+				args = append(args, "--host-self-register")
+			}
+			addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", args...)
+			defer shutdown()
+			if session := signedInSession(t, client, addr, "iris.example"); session["host_self_register"] != on || session["hub_url"] != "https://iris.example" {
+				t.Fatalf("self-registration %t: the console is told %v at %v", on, session["host_self_register"], session["hub_url"])
+			}
+		})
+	}
 	for _, people := range []bool{false, true} {
 		t.Run(map[bool]string{false: "connector-send-on", true: "connector-people-on"}[people], func(t *testing.T) {
 			args := []string{"--public-url", "https://iris.example", "--connectors", "--connector-send"}
