@@ -148,7 +148,8 @@ func planHas(plan []string, steps ...string) bool {
 }
 
 // Every reader's list of delivery problems comes from the messages that people sent in the window.
-// Looking up all the deliveries of the hub first took a quarter of a second (#778).
+// Looking up all the deliveries of the hub first took a quarter of a second. The list starts at the
+// people's mailboxes, because a hub has far more sessions than mailboxes (#778).
 func TestDeliveryProblemsReadOnlyWhatPeopleSentInTheWindow(t *testing.T) {
 	tr := &sqlTracer{}
 	s, err := openDatabase(t.TempDir()+"/deliveries.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
@@ -215,7 +216,8 @@ func TestDeliveryProblemsReadOnlyWhatPeopleSentInTheWindow(t *testing.T) {
 			}
 			lists++
 			if plan := consoleExplainLines(t, s.db, st.SQL, st.Args); !planHas(plan,
-				"SCAN e",
+				"SCAN p",
+				"SEARCH e USING INDEX execution_agent (agent_id=?)",
 				"SEARCH m USING INDEX message_sender_created (sender_execution_id=? AND created_ms>?)",
 				"SEARCH d USING INDEX sqlite_autoindex_Delivery_2 (message_id=?)",
 				"SEARCH Ack USING COVERING INDEX sqlite_autoindex_Ack_1 (delivery_id=?)") {

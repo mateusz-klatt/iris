@@ -71,6 +71,8 @@ func (t *transaction) validateConsoleThreadParticipant(agent string) error {
 // this view. The whole thread remains eligible even if another envelope is
 // the search hit. CROSS JOIN makes SQLite start at the participant and read only
 // its own mail. Left to choose, it read every message and every delivery (#778).
+// The list of mailboxes asks for access once for each of them. As a condition of
+// the join, SQLite asked again for every delivery.
 func (t *transaction) consoleThreadParticipant(repo, agent string) (string, []any) {
 	participant := "a.name=? OR a.id=?"
 	participantArgs := []any{agent, agent}
@@ -81,12 +83,12 @@ func (t *transaction) consoleThreadParticipant(repo, agent string) (string, []an
 	visible, visibleArgs := t.consoleMatchIn("mm", repo)
 	recipient, recipientArgs := t.repositoryVisibleSQL("a.repository_id")
 	q := `m.thread_id IN (SELECT mm.thread_id FROM Agent a CROSS JOIN Execution e ON e.agent_id=a.id CROSS JOIN Message mm ON mm.sender_execution_id=e.id WHERE (` + participant + `) AND ` + visible +
-		` UNION SELECT mm.thread_id FROM Agent a CROSS JOIN Delivery d ON d.recipient_agent_id=a.id CROSS JOIN Message mm ON mm.id=d.message_id WHERE (` + participant + `) AND ` + visible + ` AND ` + recipient + `)`
+		` UNION SELECT mm.thread_id FROM Delivery d CROSS JOIN Message mm ON mm.id=d.message_id WHERE d.recipient_agent_id IN (SELECT a.id FROM Agent a WHERE (` + participant + `) AND ` + recipient + `) AND ` + visible + `)`
 	args := append([]any{}, participantArgs...)
 	args = append(args, visibleArgs...)
 	args = append(args, participantArgs...)
-	args = append(args, visibleArgs...)
 	args = append(args, recipientArgs...)
+	args = append(args, visibleArgs...)
 	return q, args
 }
 
