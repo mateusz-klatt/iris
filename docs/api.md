@@ -1706,6 +1706,10 @@ duplicate returns `conflict`.
 and `tokens`. Each entry includes `name`, `created_ms`, `revoked_ms`, `last_used_ms`, `requests`,
 `host_id`, `observation_host_id`, `last_machine_use_ms`, `observed_mismatch_ms` and
 `denied_mismatch_ms`. The time fields use epoch milliseconds. Unset values are `null`.
+The token of a computer that a person added themselves
+([ADR 051](adr/051-account-scoped-host-tokens.md)) also has `owner_account_id`, the console account
+it belongs to, and `label`, what the person calls the computer. All other entries leave both out.
+`iris token list` ends the line of such a token with `owner=<account>` and `label="<label>"`.
 The token itself is available only in the creation response.
 `DELETE /v1/tokens/{name}` revokes immediately and is idempotent for an existing name. For a
 [personal token](#personal-host-tokens) it also ends the computer's sessions and claims.
