@@ -96,7 +96,9 @@ The run is preserved at
 - `results.json` SHA-256: `80b7a39c32545c3de196081844b80dff84a439b18fa02a9104b338deb63b994b`.
 - `manifest.json` identifies the binary, scratch paths and isolation limits.
 - Per-case command, hook-trust, hook-payload, provider and hub-API logs join the evidence above.
-- The scratch homes retain their actual rollouts, Iris observations and wake journals.
+- `scratch-homes.tar.xz`, beside `runs/`, holds the scratch homes of all three runs with their
+  actual rollouts, Iris observations and wake journals, but without the copies of Codex. SHA-256:
+  `cb318b9b18754e18556b5af7351524fa4317f78cabe236f150811439990f2d6e`.
 
 The same implementation passed all six local Linux gates: `make test`, `make race`, `make cov`,
 `make cov-check`, `make check-all` and `make fixtures`. Strict coverage was 11669/11669 statements.
@@ -118,7 +120,7 @@ cleanup errors; this was a harness readiness assumption, not an observed Iris wa
 All managed commands were joined and the descendant scans were empty. A separate recorded
 cleanup verified each surviving fixture updater link, its exact path-derived target and lock,
 UID, type, device/inode identity, refused connection and unlocked lock before removing those
-six specific paths. The scratch data remain intact; the run evidence is at `runs/run-02/`,
+six specific paths. The scratch data are in the archive above; the run evidence is at `runs/run-02/`,
 including `post-failure-owned-socket-cleanup.json`. A later revision must collect both links,
 preserve partial positive identities, and require a complete live inventory after warm-up
 before sending its message. This failed preparation supplies no socket-trigger acceptance.
@@ -174,8 +176,8 @@ The default/custom observer log hashes are
 `708fcf42677060a64cb7a3f8b0a8e1bcb4fb4ab978f9b066187849f0aa6fe655`.
 The compact `coordinator-evidence.json` records the joins without prompts or tokens, SHA-256
 `d40a8834f241de791a51b36a85183cad19b48e9e1bfeba0bb3e35cda0af57055`.
-All these paths are relative to the operational root named above. The scratch homes are
-under `/home/klattm/iw3-1681796353` and remain preserved.
+All these paths are relative to the operational root named above. The scratch homes were
+under `/home/klattm/iw3-1681796353` and are in the same archive.
 
 The observer is a lossless external measurement tool, not Iris application code. Its timestamps
 describe upstream frame/read completion before forwarding, not client receipt. Synchronous

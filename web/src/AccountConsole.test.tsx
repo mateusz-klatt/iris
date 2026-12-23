@@ -189,7 +189,9 @@ describe("named console", () => {
     const reply = within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!);
     await user.type(reply.getByRole("textbox", { name: "Message" }), "An answer");
     await user.click(reply.getByRole("button", { name: "Review" }));
-    await user.click(within(reply.getByRole("region", { name: "Check before sending" })).getByRole("button", { name: "Reply" }));
+    const review = within(reply.getByRole("region", { name: "Check before sending" }));
+    expect(review.getByText("claude-host (ag_claude)")).toBeVisible();
+    await user.click(review.getByRole("button", { name: "Reply" }));
     await waitFor(() => expect(sent).toMatchObject([{ to: ["ag_claude"], repository_id: "rp_iris", reply_to: "ms_root", body: "An answer" }]));
 
     await user.click(screen.getByRole("button", { name: "+ New message" }));
