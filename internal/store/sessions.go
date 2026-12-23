@@ -973,15 +973,20 @@ func (t *transaction) handOver(from execution, to string) error {
 	}
 	// A message sent to both mailboxes is already the destination's: the stray copy is settled
 	// rather than moved onto it, which the one-delivery-per-recipient rule forbids.
-	rows, err := t.rows("SELECT d.id,d.message_id,COALESCE(o.id,'') FROM Delivery d LEFT JOIN Delivery o ON o.message_id=d.message_id AND o.recipient_agent_id=? WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack)", dst.AgentID, from.AgentID)
+	rows, err := t.rows(`SELECT d.id,d.message_id,COALESCE(o.id,''),EXISTS(SELECT 1 FROM Ack WHERE delivery_id=o.id AND duplicate_of IS NOT NULL)
+ FROM Delivery d LEFT JOIN Delivery o ON o.message_id=d.message_id AND o.recipient_agent_id=?
+ WHERE d.recipient_agent_id=? AND d.id NOT IN (SELECT delivery_id FROM Ack)`, dst.AgentID, from.AgentID)
 	if err != nil {
 		return err
 	}
-	type stray struct{ id, message, kept string }
+	type stray struct {
+		id, message, kept string
+		settled           bool
+	}
 	var all []stray
 	for rows.Next() {
 		var d stray
-		rows.Scan(&d.id, &d.message, &d.kept)
+		rows.Scan(&d.id, &d.message, &d.kept, &d.settled)
 		all = append(all, d)
 	}
 	err = rows.Err()
@@ -990,16 +995,26 @@ func (t *transaction) handOver(from execution, to string) error {
 		return err
 	}
 	for _, d := range all {
+		arrives := d.id
 		if d.kept != "" {
 			if err = t.settleDuplicate(d.id, d.message, d.kept, from.ID); err != nil {
 				return err
 			}
-			continue
+			if !d.settled {
+				continue
+			}
+			// An earlier handover had settled the destination's copy too, for one in another
+			// mailbox. Nobody has acknowledged that copy, so it opens again and arrives now.
+			// Without this the message would be settled everywhere and read nowhere.
+			if _, err = t.exec("DELETE FROM Ack WHERE delivery_id=?", d.kept); err != nil {
+				return err
+			}
+			arrives = d.kept
 		}
-		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, d.id); err != nil {
+		if _, err = t.exec("UPDATE Delivery SET recipient_agent_id=?,execution_id=NULL,attention=1,receipt_due_ms=NULL WHERE id=?", dst.AgentID, arrives); err != nil {
 			return err
 		}
-		if err = t.event(dst.AgentID, "", "inbox_changed", d.id); err != nil {
+		if err = t.event(dst.AgentID, "", "inbox_changed", arrives); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 )
 
 // An MCP that had to register an Execution of its own, because the session's hook had not
@@ -83,4 +84,35 @@ func TestAMessageInBothMailboxesIsHandedOverOnce(t *testing.T) {
 	if len(got) != 2 || subjects["to both"] != 1 || subjects["stray only"] != 1 {
 		t.Fatalf("the hook's inbox: %v", subjects)
 	}
+}
+
+// Two mailboxes have a message, and the first hands over to the second. If later sessions have the
+// two the other way round, the second hands over to the first, whose copy is already settled. Nobody
+// has read the message yet, so that copy opens again: the session is woken and gets it once.
+func TestAHandoverBackToASettledCopyDeliversTheMessage(t *testing.T) {
+	s, clock, _ := testStore(t)
+	sender, _ := session(t, s, 9)
+	first, one := mcpFallback(t, s, 1001)
+	second, two := hookSession(t, s, 1001)
+	message := call(t, s, "messages", sendTo(sender, "both", "b", one, two))["message_id"].(string)
+	handOverTo(t, s, first, second)
+	call(t, s, "end", second)
+	// The next process's MCP server finds the first mailbox taken, and its hook finds it free again.
+	other, takesOne := hookSession(t, s, 1002)
+	fallback, takesTwo := mcpFallback(t, s, 1003)
+	call(t, s, "end", other)
+	hook, takesOneAgain := hookSession(t, s, 1003)
+	if takesOne != one || takesTwo != two || takesOneAgain != one {
+		t.Fatalf("the later sessions have the mailboxes %s, %s and %s", takesOne, takesTwo, takesOneAgain)
+	}
+	handOverTo(t, s, fallback, hook)
+	expectReceipt(t, s, sender, message, "claude-host-w: pending", "claude-host-w-2: pending")
+	if unread := attentionOf(t, s, hook)["unread"]; unread != 1 {
+		t.Fatalf("the session is asked to read %v deliveries, want 1", unread)
+	}
+	if got := ackOnly(t, s, hook); got.Key != deliveryTo(t, s, message, one) {
+		t.Fatalf("the session read %s, which is not its copy of the message", got.Key)
+	}
+	acked := ": acked at " + clock.Now().UTC().Format(time.RFC3339Nano)
+	expectReceipt(t, s, sender, message, "claude-host-w"+acked, "claude-host-w-2"+acked)
 }
