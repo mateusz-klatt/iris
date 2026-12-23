@@ -449,8 +449,8 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   const [session, setSession] = useState<AccountSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
-  // Whether the hub lets assistants connect, as the session that ended had said. An older hub does not say.
-  const [assistantsConnect, setAssistantsConnect] = useState(false);
+  // Whether people can add assistants to the hub, as the session that ended had said. An older hub does not say.
+  const [canAddAssistants, setCanAddAssistants] = useState(false);
   // A connector consent link is read once. The page keeps the request in memory and removes
   // it from the address bar, so it is not in history or a copied link (ADR 045).
   const [connectRequest, setConnectRequest] = useState(() => connectRequestFromHash(window.location.hash));
@@ -458,11 +458,11 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
     if (connectRequest !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }, [connectRequest]);
   const sessionGeneration = useRef(0);
-  const signedOut = useCallback((changed = false, connectors = false) => {
+  const signedOut = useCallback((changed = false, selfRegister = false) => {
     sessionGeneration.current++;
     clearAccountSession();
     setPasswordChanged(changed);
-    setAssistantsConnect(connectors);
+    setCanAddAssistants(selfRegister);
     clearUiLocale();
     delete document.body.dataset.humanUnread;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
@@ -495,10 +495,10 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
       setSession((current) => current!.account.id === next.account.id ? next : current);
     }
   }, [currentGeneration]);
-  const connectors = session?.connectors;
+  const selfRegister = session?.connector_self_register;
   const endSession = useCallback((changed?: boolean) => {
-    if (currentGeneration === sessionGeneration.current) signedOut(changed, connectors);
-  }, [connectors, currentGeneration, signedOut]);
+    if (currentGeneration === sessionGeneration.current) signedOut(changed, selfRegister);
+  }, [selfRegister, currentGeneration, signedOut]);
   if (session !== null && connectRequest !== null) {
     return <Connect request={connectRequest} session={session} onDone={() => setConnectRequest(null)} />;
   }
@@ -508,7 +508,7 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   if (authentication === "login") return <main>{passwordChanged ? <div className="iris-login-notice readonly-notice" role="status">
     <p>{t("account.passSaved")}</p>
     {/* The change ends every connection, but the assistants stay (ADR 050), also one that someone else added. */}
-    {assistantsConnect ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
+    {canAddAssistants ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
   </div> : null}<Login onLogin={setSession} /></main>;
   return <main className="content"><p role={authentication === "loading" ? "status" : "alert"}>{t(authentication === "error" ? "accountUi.sessionError" : authentication === "closed" ? "accountUi.consoleClosed" : "accountUi.sessionLoading")}</p>
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;
