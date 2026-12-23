@@ -88,11 +88,21 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 			if err := tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
+			// A member's token sees only the mail of its repositories. That condition must not make the
+			// hub read all of their mail (#795).
+			visible, scope := hostScope{repo: true}.mail()
+			member := func(before ...any) []any { return append(before, scope...) }
+			waiting := []string{"delivery_attention_recipient", "Message EXISTS USING INDEX sqlite_autoindex_Message_1 (id=?)"}
 			for _, query := range []struct {
 				name, sql string
 				args      []any
 				indexes   []string
 			}{
+				{"a member's attention count", pendingDeliveriesSQL + visible, member(agent), waiting},
+				{"a member's pending mail", pendingMailSQL + visible, member(agent), waiting},
+				{"a member's mail to replay", pendingReplaySQL + visible, member(int64(1), agent), waiting},
+				{"a member's event page", fmt.Sprintf(agentEventsSQL, visible), append(member(), int64(0), agent, r.ExecutionID, 100), append(waiting, "event_recipient_cursor")},
+				{"a member's repositories", memberScopeSQL, []any{"account", "outside:host"}, []string{"RepositoryAlias USING COVERING INDEX sqlite_autoindex_RepositoryAlias_1 (alias>? AND alias<?)"}},
 				{"stall credit", creditStallSQL, []any{clock.Tick(), stallStepMS, stallCapMS, s.epoch, clock.Tick() - 10000, clock.Tick(), stallCapMS, clock.Tick()}, []string{"execution_active_deadline"}},
 				{"execution expiry", expireExecutionsSQL, []any{clock.Now().UnixMilli(), s.epoch, clock.Tick()}, []string{"execution_active_deadline"}},
 				{"claim expiry", expiredClaimsSQL, []any{clock.Now().UnixMilli()}, []string{"claim_unrevoked_execution"}},
@@ -113,8 +123,8 @@ func TestIdleCoordinationPlansAvoidScanningHistoricalRows(t *testing.T) {
 					}
 				}
 				for _, detail := range details {
-					if detail == "SCAN Execution" || detail == "SCAN Delivery" || detail == "SCAN c" {
-						t.Errorf("%s scans history: %s", query.name, plan)
+					if detail == "SCAN Execution" || detail == "SCAN Delivery" || detail == "SCAN c" || strings.HasPrefix(detail, "SCAN Message") || strings.Contains(detail, "retention_message_origin") {
+						t.Errorf("%s reads history: %s", query.name, plan)
 					}
 				}
 			}

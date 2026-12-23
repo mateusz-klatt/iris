@@ -164,6 +164,41 @@ func TestAMembersComputerWorksOnlyWhereTheMemberMayWrite(t *testing.T) {
 	machineTestError(t, err, "bad_request", "")
 }
 
+// The hub knows a checkout by its worktree ID and acts on the path that it stored for it. A call that
+// names the session's own path with the ID of a checkout where access has ended is still about that
+// checkout. It gets no claim there, and doesn't learn who else holds the file.
+func TestAMembersComputerCannotReachALostCheckoutUnderItsOwnPath(t *testing.T) {
+	h := newMemberHub(t)
+	h.grant(t, "beta", "rw")
+	own := h.open(t, "alpha")
+	h.open(t, "beta")
+	call(t, h.s, "touch", touchRequest(h.office["beta"], "held", "held.go"))
+	disguised := projectGroup("beta")
+	disguised.Worktree = projectCheckout(memberHost, "alpha").Worktree
+	touch, batch, claim := disguised, disguised, disguised
+	touch.Paths = []string{"held.go", "free.go"}
+	batch.Claims = []ClaimSpec{{Path: "held.go", Kind: "exact"}, {Path: "free.go", Kind: "exact"}}
+	claim.Prefix = "sub"
+	file := claimRequest(own, "claim", "sub/free.go", "exact")
+	file.Checkout = &claim
+	for _, mode := range []string{"ro", ""} {
+		if mode == "" {
+			h.access(t, "member", false, map[string]string{"alpha": "rw"})
+		} else {
+			h.grant(t, "beta", mode)
+		}
+		h.refuses(t, "touch_files", filesTouch(own, "touch", touch))
+		h.refuses(t, "claim_batch", batchRequest(own, "batch", nil, batch))
+		h.refuses(t, "claim_files", file)
+	}
+	// With access again, the same call works in beta. So the refusals were about the access.
+	h.access(t, "member", false, map[string]string{"alpha": "rw", "beta": "rw"})
+	machineTestCall(t, h.s, h.home, "claim_files", file)
+	if n := rowCount(t, h.s, "SELECT COUNT(*) FROM Claim WHERE repository_id=? AND path='free.go' AND revoked_ms IS NULL", h.repos["beta"]); n != 1 {
+		t.Errorf("%d claims in beta, want 1", n)
+	}
+}
+
 // Whatever names a session is refused once the member may not write to its repository.
 func TestAMembersSessionNeedsWriteAccessForEveryCall(t *testing.T) {
 	h := newMemberHub(t)
