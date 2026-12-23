@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -26,43 +25,7 @@ func compatBuildWakeDriver(t *testing.T, root string, ref compatHistoricalRef) s
 
 func compatBuildPackageDriver(t *testing.T, root string, ref compatHistoricalRef, pkg, driver string) string {
 	t.Helper()
-	source := filepath.Join(pkg, driver)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, filepath.Base(pkg)+".test")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	args := []string{"test", "-c", "-tags", "compat", "-modcacherw", "-buildvcs=false", "-o", bin}
-	buildDir := root
-	if ref.Commit != "" {
-		wt, remove := compatHistoricalWorktree(t, root, ref)
-		defer remove()
-		// Go discovers the package under the physical working directory.
-		// Match that path even when TMPDIR uses an alias such as macOS /var.
-		var err error
-		buildDir, err = filepath.EvalSymlinks(wt)
-		if err != nil {
-			t.Fatalf("resolve historical worktree: %v", err)
-		}
-		overlay, err := json.Marshal(map[string]map[string]string{
-			"Replace": {filepath.Join(buildDir, source): filepath.Join(root, source)},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		file := filepath.Join(dir, "overlay.json")
-		if err := os.WriteFile(file, overlay, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		args = append(args, "-overlay", file)
-	}
-	cmd := exec.Command("go", append(args, "./"+pkg)...)
-	cmd.Dir = buildDir
-	cmd.Env = compatGoEnv()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build %s driver %s: %v\n%s", pkg, ref.Name, err, out)
-	}
-	return bin
+	return compattest.BuildPackageDriver(t, root, ref, pkg, driver)
 }
 
 func compatWakeConfig(t *testing.T, hub *liveCompatHub, proxyURL string, opted bool) string {
