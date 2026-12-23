@@ -30,8 +30,8 @@ func printEnrollPlan(out io.Writer, tokenFile, current string) {
 // computer can see and a shell keeps. The code works once, so it is asked for only when the token
 // that it brings can be saved.
 func askForCode(out io.Writer, reader *bufio.Reader, tokenFile string) (string, error) {
-	if err := config.CheckTokenFile(tokenFile); err != nil {
-		return "", fmt.Errorf("the token cannot be saved in %s: %w", tokenFile, err)
+	if err := checkTokenFile(tokenFile); err != nil {
+		return "", err
 	}
 	_, _ = fmt.Fprint(out, "Code from your Account page in the hub's console: ")
 	line, _ := reader.ReadString('\n')
@@ -40,6 +40,15 @@ func askForCode(out io.Writer, reader *bufio.Reader, tokenFile string) (string, 
 		return "", errors.New("no code, so nothing changed")
 	}
 	return code, nil
+}
+
+// checkTokenFile reports why the token that the hub is about to give could not be saved in path. Setup
+// asks before it changes anything.
+func checkTokenFile(path string) error {
+	if err := config.CheckTokenFile(path); err != nil {
+		return fmt.Errorf("the token cannot be saved in %s: %w\nNothing changed. Run iris setup again when a file can be saved there", path, err)
+	}
+	return nil
 }
 
 // codeTarget is the hub that gets the code. This computer has no token for it yet, and a token that it

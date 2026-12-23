@@ -313,14 +313,16 @@ user.
 
 **As built, 2026-12-23 ([#719](https://github.com/mateusz-klatt/iris/issues/719)).**
 
-- A local hub is new when no service is installed and there is no database, no client token and no
-  `owner.token`. Anything else can be left from a hub whose database opens only with the shared
-  file, so setup changes nothing there. If there is an `owner.token`, the service uses it again.
+- A local hub is new when no service is installed and there is no database and no client token.
+  Either can be left from a hub whose database opens only with the shared file, so setup changes
+  nothing there. If there is an `owner.token`, the service uses it again. A first start that failed
+  can leave one, so the hub is still new if that is all there is.
 - Setup gets this computer a token whenever the client's token file is missing and the owner's is
-  another file. If it cannot, it says so and exits with 1, and the next run tries again.
+  another file. It first checks that the token can be saved there, and changes nothing if not. If it
+  gets no token, it says so and exits with 1, and the next run tries again.
 - Setup saves the host ID that the token is bound to in `client.json`, because a new name of the
   computer would otherwise change the ID and lock the computer out. A name that cannot be a host ID
-  is refused before the first write, and `--host-id` replaces it.
+  is refused before setup asks for a confirmation, and `--host-id` replaces it.
 - Each token gets a new label, `setup-` and eight random characters, instead of a fixed one that
   setup revokes and issues again. A second client profile on this computer can use the token of an
   earlier run, and revoking that would stop its sessions. The owner sees the unused ones in

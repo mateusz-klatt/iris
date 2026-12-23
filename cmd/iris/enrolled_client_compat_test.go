@@ -4,15 +4,16 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/mateusz-klatt/iris/internal/compattest"
 	"github.com/mateusz-klatt/iris/internal/config"
-	"github.com/mateusz-klatt/iris/internal/hook"
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 	"github.com/mateusz-klatt/iris/internal/store"
 )
@@ -85,14 +86,22 @@ func TestCompatEnrolledClient(t *testing.T) {
 	member.exercise(t)
 
 	other := newCutoverClient(t, old, gitPath, live.address, "elsewhere", computer.HostID, computer.Token)
-	if out := other.hook(t, "SessionStart", ""); cutoverHandle.MatchString(out) {
-		t.Fatalf("a session starts in a repository that the member can't use: %s", out)
-	}
-	other.hook(t, "PreToolUse", "file.txt")
-	// Iris 1.0.0 logs the refusal without its code.
-	failures, err := hook.ReadRecentFailures(other.token, 2)
-	if err != nil || len(failures) != 2 || failures[0].Error != "hub request failed" || failures[1].Error != failures[0].Error {
-		t.Fatalf("the failure log says %+v: %v", failures, err)
+	for _, call := range []struct{ event, file string }{{"SessionStart", ""}, {"PreToolUse", "file.txt"}} {
+		compattest.InTime(t, func() string {
+			out, run := other.hook(t, call.event, call.file)
+			if cutoverHandle.MatchString(out) {
+				t.Fatalf("a session starts in a repository that the member can't use: %s", out)
+			}
+			// Iris 1.0.0 logs the refusal without its code.
+			if slices.Equal(run.Logged, []string{"hub request failed"}) {
+				return ""
+			}
+			what := fmt.Sprintf("%s ran for %v and logged %q, want one refused request", call.event, run.Took, run.Logged)
+			if !run.Late(true) {
+				t.Fatal(what)
+			}
+			return what
+		})
 	}
 	if after := repositories(); len(after) != 1 {
 		t.Fatalf("the refused hooks left the repositories %v", after)

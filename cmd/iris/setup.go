@@ -204,9 +204,11 @@ func setup(args []string, env setupEnv) int {
 	if *enroll {
 		printEnrollPlan(env.out, tokenFile, terminal(current))
 	} else if localService.enroll {
-		_, _ = fmt.Fprintf(env.out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
-			localService.settings.TokenFile, tokenFile, terminal(host))
-		printReplacedHostID(env.out, configured, host)
+		if !config.ValidHostID(host) {
+			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
+			return 1
+		}
+		printLocalTokenPlan(env.out, localService, tokenFile, configured, current, host)
 	} else if hostIDGiven {
 		printHostIDPlan(env.out, configured, current, *hostIDFlag)
 		if local && sameFile(localService.settings.TokenFile, tokenFile) {
@@ -253,8 +255,9 @@ func setup(args []string, env setupEnv) int {
 		}
 	}
 	if localService.enroll {
-		if !config.ValidHostID(host) {
-			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
+		// Nothing is installed yet. Afterwards this computer could not use the hub without its token.
+		if err := checkTokenFile(tokenFile); err != nil {
+			_, _ = fmt.Fprintln(env.errw, err)
 			return 1
 		}
 		// The token works only for this ID, so a new name of the computer must not change the ID.
@@ -382,10 +385,11 @@ func sameHub(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
-// waitForLocalHub polls a restarted local hub briefly before doctor runs.
-// systemd and launchd return once the new process starts, before it binds its listener.
+// waitForLocalHub waits for a hub that the service manager has just started. systemd and launchd
+// return once the new process starts, before it binds its listener. On a busy computer a first start
+// took more than six seconds, and without the hub setup cannot get this computer its token.
 func waitForLocalHub(ctx context.Context, listen string) {
-	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for !localHubReady(waitCtx, listen) {
 		select {
@@ -443,6 +447,18 @@ const (
 	newHostIDStarts = "Hooks use the new ID on the next invocation. Running iris mcp and iris watch switch IDs when they restart."
 	oldHostIDEnds   = "Handle this host's mail before saving, and start fresh client sessions afterwards. A session resumed across the change keeps any session proof it saved under the old ID, and the hub then refuses its hooks unless the new ID already has that session at the same or a later generation. One that saved none registers under the new ID as a new session."
 )
+
+// printLocalTokenPlan names the two token files of a local hub that gives its own computer a token.
+// newServiceOwner turns host tokens on for a new hub only. Any other can have mail and sessions of this
+// computer under the ID that its clients use now.
+func printLocalTokenPlan(out io.Writer, plan setupServicePlan, tokenFile, configured, current, host string) {
+	_, _ = fmt.Fprintf(out, "Owner token: %s\nThis computer's token: %s (from the hub, for host ID %s)\n",
+		plan.settings.TokenFile, tokenFile, terminal(host))
+	printReplacedHostID(out, configured, host)
+	if isNew := !plan.installed && plan.settings.RequireHostTokens; !isNew && current != host {
+		_, _ = fmt.Fprintf(out, "%s\n%s\n", newHostIDStarts, oldHostIDEnds)
+	}
+}
 
 func printReplacedHostID(out io.Writer, configured, proposed string) {
 	if configured != "" && configured != proposed {
