@@ -17,6 +17,7 @@ func TestRepeatedEditsCarryTheirOwnCallID(t *testing.T) {
 		files  []string
 	}{
 		{ClientClaude, []string{"claude/PreToolUse-write-repeat-1-2.1.346.json", "claude/PreToolUse-write-repeat-2-2.1.346.json", "claude/PreToolUse-write-repeat-3-2.1.346.json"}},
+		{ClientClaude, []string{"claude/PreToolUse-write-repeat-1-2.1.357.json", "claude/PreToolUse-write-repeat-2-2.1.357.json", "claude/PreToolUse-write-repeat-3-2.1.357.json"}},
 		{ClientCodex, []string{"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json", "codex/PreToolUse-apply_patch-repeat-2-0.177.3.json", "codex/PreToolUse-apply_patch-repeat-3-0.177.3.json"}},
 		{ClientCodex, []string{"codex/PreToolUse-apply_patch-shell-1-0.177.3.json", "codex/PreToolUse-apply_patch-shell-2-0.177.3.json"}},
 	} {

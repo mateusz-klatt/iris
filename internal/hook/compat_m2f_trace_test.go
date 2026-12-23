@@ -79,15 +79,15 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 152, 93)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 155, 99)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if reviewedBranchEntries != 19 {
-		t.Errorf("checked %d #480 claim group branch entries, want 19", reviewedBranchEntries)
+	if reviewedBranchEntries != 22 {
+		t.Errorf("checked %d #480 claim group branch entries, want 22", reviewedBranchEntries)
 	}
 	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
 }
@@ -310,6 +310,9 @@ var replayFixtureRequests = map[string]int{
 	"claude/PreToolUse-write-repeat-1-2.1.346.json":      2,
 	"claude/PreToolUse-write-repeat-2-2.1.346.json":      2,
 	"claude/PreToolUse-write-repeat-3-2.1.346.json":      2,
+	"claude/PreToolUse-write-repeat-1-2.1.357.json":      2,
+	"claude/PreToolUse-write-repeat-2-2.1.357.json":      2,
+	"claude/PreToolUse-write-repeat-3-2.1.357.json":      2,
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": 2,
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  2,
@@ -522,6 +525,9 @@ var replay480BranchEntries = map[string]struct{}{
 	"claude/PreToolUse-write-repeat-1-2.1.346.json":      {},
 	"claude/PreToolUse-write-repeat-2-2.1.346.json":      {},
 	"claude/PreToolUse-write-repeat-3-2.1.346.json":      {},
+	"claude/PreToolUse-write-repeat-1-2.1.357.json":      {},
+	"claude/PreToolUse-write-repeat-2-2.1.357.json":      {},
+	"claude/PreToolUse-write-repeat-3-2.1.357.json":      {},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-repeat-2-0.177.3.json": {},
 	"codex/PreToolUse-apply_patch-shell-1-0.177.3.json":  {},

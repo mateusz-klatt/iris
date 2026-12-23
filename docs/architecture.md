@@ -280,9 +280,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    This is safe only where no two calls in a conversation share an ID. If two did, an identical
    later edit would be taken for a retry of the first, and get `lost` once that claim had ended. The
    `PreToolUse-*-repeat-*` and `-shell-*` captures show a new ID for each repeat, from Claude Code
-   2.1.346 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID, or a
-   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed,
-   not a promise by either vendor. So the denial needs all four:
+   2.1.346 and 2.1.357 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a
+   random UUID, or a bare version 7 UUID for a patch that Codex takes out of a shell command). That is
+   what was observed, not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
    - the ID comes from `tool_use_id`, and no other ID field disagrees;
