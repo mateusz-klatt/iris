@@ -245,9 +245,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' "+socketScheme+"://"+socketHost+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	if connector && r.ProtoMajor == 1 {
 		// Reading the body makes net/http write the interim reply to Expect: 100-continue, and a
-		// client that does not read can hold that up too. HTTP/2 needs no deadline here: its interim
-		// reply never holds the handler, and a deadline that passes resets the stream, even one whose
-		// body is still arriving.
+		// client that does not read can hold that up too. When it cannot be written, net/http cancels
+		// the request's context, so the store call that follows fails and spends no token. That call
+		// has to keep this context. HTTP/2 needs no deadline here: its interim reply never holds the
+		// handler, and a deadline that passes resets the stream, even one whose body is still arriving.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(response.writeTime))
 	}
 	body, ok := h.readRequestBody(w, r, refuse)

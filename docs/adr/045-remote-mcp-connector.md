@@ -360,6 +360,9 @@ Restore-check reports that production exposure before preparing the scratch rehe
 - Go's HTTP server answers some requests itself, before the hub sees them: a malformed request, a
   header over the size limit, or an `Expect` other than `100-continue`. These replies have no write
   deadline, so a client that does not read can still hold such a connection.
+- Only the connector's paths have the write deadline. On every other route of the same listener, for
+  example `GET /v1/status` or a request with a `Host` that is not allowed, a client that does not read
+  can still hold its connection without any credentials.
 - The write deadline limits how long one reply can hold a connection. It does not limit how many
   connections a client opens.
 - A client that does not take the whole reply within 31 seconds loses it, even one that carries new

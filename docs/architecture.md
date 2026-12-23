@@ -1483,9 +1483,9 @@ keeps no text of a remote that it recorded as absent, so a checkout whose remote
 fail to match its own record.
 
 Startup cleans stored remote fields and repository names in the same transaction, without
-changing the schema version. It removes a `remote:` alias made from a remote that is now absent. A
-repository name can contain an `@` from a folder or remote
-path. Startup keeps that name when the repository's own stored paths support it. The hub
+changing the schema version. It removes a `remote:` alias whose own text shows that it came from a
+remote that is now absent. A repository name can contain an `@` from a folder or remote path.
+Startup keeps that name when the repository's own stored paths support it. The hub
 updates a cached refusal only when it can match the former name to the repository it renamed
 in that start. Duplicate alias spellings in one repository coalesce. An alias
 shared by distinct repositories remains ambiguous under the normal resolution rules. Existing

@@ -282,6 +282,10 @@ All revocation effects commit in the same store transaction as the account chang
 - **A claim can show a name that the member can't write to.** A session can hold claims in a second
   repository (ADR 033). Whoever may read that one sees the holder's name, but can send mail to it only
   with `rw` on the holder's own repository.
+- **A member can confuse the hub about their own computer.** A request that names one directory and the
+  remote of another repository, in which the member may write, adds that directory of that host to the
+  repository. A later request from the directory can then be ambiguous. Other computers are not
+  concerned.
 
 ## Alternatives
 

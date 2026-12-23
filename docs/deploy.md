@@ -674,14 +674,20 @@ credential in an encoded URL inside another address stays, and so does a secret 
 comment.
 
 On startup the hub cleans checkout aliases, recorded worktree remotes, repository
-names and names in cached grouped-claim refusals in one transaction, and removes a shared
-`remote:` alias that an older version made from a remote that is now absent. A name with an `@` stays
-when the repository's own recorded folders or credential-free remote paths are evidence for
-it. For unexplained names, including custom and historical names, startup keeps only the part
+names and names in cached grouped-claim refusals in one transaction. It removes a shared
+`remote:` alias whose own text shows that an older version made it from a remote that is now absent. One
+that reads like an ordinary address stays, for example `forge.example/team/repo` from
+`ext::helper git@forge.example:team/repo`. Then the old checkout alias, which names that address, no
+longer matches either. If Iris also can't tell the checkout by its folder, it can get a new repository.
+
+A name with an `@` stays when the repository's own recorded folders or credential-free remote paths
+are evidence for it. For unexplained names, including custom and historical names, startup keeps only the part
 after the last `@` because a name from a pathless URL could have included a credential.
 A checkout of a private remote that its client registered without a worktree ID leaves no such
 evidence, so its name can be shortened too. Only the displayed name changes. A name without an
-`@` stays, also when an older version took it from an `ext::` command.
+`@` stays, also when an older version took it from an `ext::` command. Such a name can contain the
+secret itself, and the console and refusals show it. So if a checkout ever had an `ext::` remote with
+a secret, change that secret.
 Startup updates a cached refusal only when the text uses the former name of a repository
 renamed during that start, in a wording that this version recognises. Any other refusal stays until
 the retention sweep drops its idempotency record, after a day of the hub's running time.
