@@ -185,10 +185,11 @@ func TestSetupExplainsTheCutoverOnlyWhenTheHostIDChanges(t *testing.T) {
 	}
 }
 
-// IRIS_TOKEN_FILE can be relative, while the service plan is absolute. On a fresh install neither
-// file exists, so only their absolute paths show that both are one file.
+// IRIS_TOKEN_FILE can be relative, while the service plan is absolute. The token file of this hub is
+// gone, so only the absolute paths show that the service and the client name one file.
 func TestSetupWarnsAboutASharedOwnerTokenAtARelativePath(t *testing.T) {
 	serviceSandbox(t)
+	usedHub(t)
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
 	code := setup([]string{"--hub", "http://127.0.0.1:9983", "--host-id", "desk"}, setupEnv{

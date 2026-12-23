@@ -317,7 +317,7 @@ func TestSetupRejectsBadInputAndSurvivesEachFailure(t *testing.T) {
 		return setupEnv{
 			out: &out, errw: &out,
 			getenv:         func(string) string { return "" },
-			tokenFile:      filepath.Join(t.TempDir(), "hub.token"),
+			tokenFile:      sharedToken(t, filepath.Join(t.TempDir(), "hub.token")),
 			detect:         func(func(string) (string, error)) []string { return nil },
 			installService: func(serviceSettings) error { return nil },
 			runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
@@ -435,7 +435,7 @@ func TestSetupUsesTheRealServiceBuilderWhenNoneIsInjected(t *testing.T) {
 	var out bytes.Buffer
 	env := setupEnv{
 		out: &out, errw: &out,
-		tokenFile: filepath.Join(t.TempDir(), "hub.token"),
+		tokenFile: sharedToken(t, filepath.Join(t.TempDir(), "hub.token")),
 		detect:    func(func(string) (string, error)) []string { return nil },
 		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
 			return doctor.Result{HubUp: true, TokenOK: true}, nil

@@ -48,8 +48,9 @@ If #480 lands, explicitly allow its `POST /v1/claims/delegates/{invite,accept,re
 
 Under the database path lock, read `PRAGMA user_version` and inspect `main.sqlite_schema` for any user table or other user-defined object before `exec(schema)`. Use the read-only startup preflight, including any WAL, before opening for writes. Version zero with user objects refuses startup before DDL, policy or recovery writes. Version zero with no user objects starts enforced. Recognized versioned databases without policy start in compatibility unless the enforcement floor applies, even with zero named tokens. At the pinned base, `exec(schema)` runs before the version read, and the base DDL does not set that version. [store/store.go:276–308](../internal/store/store.go#L276-L308), [store/store.go:547–574](../internal/store/store.go#L547-L574), [001.sql:1–61](../internal/store/migrations/001.sql#L1-L61), [SQLite `user_version`](https://www.sqlite.org/pragma.html#pragma_user_version), [SQLite schema table](https://www.sqlite.org/schematab.html).
 
-**As built, 2026-12-12.** A new, empty database starts in compatibility mode unless
-`--require-host-tokens` or the enforcement marker requires enforcement. [ADR 040 explains
+**As built, 2026-12-23.** A new, empty database starts in compatibility mode unless
+`--require-host-tokens` or the enforcement marker requires enforcement. `iris setup` passes the
+flag for a new local hub. [ADR 040 explains
 why](adr/040-host-bound-tokens.md#migration-and-operation).
 
 Backfill `HostToken.host_id` as NULL for every existing row and preserve digest, usage and revocation. The file owner needs no token row. Apply the durable enforcement floor before recovery or serving. Separate owner and client files and preserve the pinned client path. Keep list/revoke compatible. Once the new issuer and setup ship, the old `POST /v1/tokens` returns `400 bad_request` with `A host ID is required. Use iris token add --host-id ID NAME.` An older hub refuses the new mint route without issuance. [ADR 040 migration and operation](adr/040-host-bound-tokens.md#migration-and-operation), [ADR 040 enforcement and restore](adr/040-host-bound-tokens.md#enforcement-and-restore), [store/store.go:459–505](../internal/store/store.go#L459-L505).

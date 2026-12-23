@@ -252,7 +252,7 @@ func TestSetupLoopbackInstallsService(t *testing.T) {
 		runDoctor: func(context.Context, doctor.Options) (doctor.Result, error) {
 			return doctor.Result{HubUp: true, TokenOK: true}, nil
 		},
-		tokenFile: filepath.Join(t.TempDir(), "hub.token"),
+		tokenFile: sharedToken(t, filepath.Join(t.TempDir(), "hub.token")),
 		layout: integrate.Layout{
 			Home:   t.TempDir(),
 			Getenv: func(string) string { return "" },
@@ -344,7 +344,7 @@ func TestSetupServiceFailureEndsWithNextStep(t *testing.T) {
 	serviceSandbox(t)
 	for _, installErr := range []error{errors.New("access denied"), nil} {
 		var out bytes.Buffer
-		tokenFile := filepath.Join(t.TempDir(), "hub.token")
+		tokenFile := sharedToken(t, filepath.Join(t.TempDir(), "hub.token"))
 		var installed serviceSettings
 		code := setup([]string{"--yes"}, setupEnv{
 			out: &out, errw: &out, getenv: func(string) string { return "" }, tokenFile: tokenFile,
@@ -377,7 +377,7 @@ func TestSetupUsesTheInstalledOwnerInThePreviewAndRecoveryCommand(t *testing.T) 
 	if err := saveServiceSettings(saved); err != nil {
 		t.Fatal(err)
 	}
-	clientPath := filepath.Join(dir, "client.token")
+	clientPath := sharedToken(t, filepath.Join(dir, "client.token"))
 	var out bytes.Buffer
 	code := setup([]string{"--yes", "--hub", "http://" + saved.Listen}, setupEnv{
 		out: &out, errw: &out, getenv: func(string) string { return "" }, tokenFile: clientPath,
@@ -499,7 +499,7 @@ func TestSetupRechecksTheServiceSettingsAfterPreview(t *testing.T) {
 				}
 				next.Listen = "127.0.0.1:9984"
 			}
-			tokenPath := filepath.Join(dir, "client.token")
+			tokenPath := sharedToken(t, filepath.Join(dir, "client.token"))
 			getenv := func(string) string { return "" }
 			clientEnv := hubclient.EnvConfig{Getenv: getenv, DefaultTokenFile: tokenPath}
 			configFile := clientEnv.Load().ConfigFile
@@ -1114,7 +1114,7 @@ func TestSetupWaitsForRestartedLocalHubBeforeDoctor(t *testing.T) {
 	defer srv.Close()
 
 	home := t.TempDir()
-	token := filepath.Join(home, "hub.token")
+	token := sharedToken(t, filepath.Join(home, "hub.token"))
 	cfgPath := filepath.Join(home, "client.json")
 	var steps []string
 	hostService = func(_, _ string, _ []string) service.Manager {
