@@ -131,8 +131,8 @@ project, "whether one works in the snapper-frontend checkout or in the submodule
    - The path is sent as the session gave it, relative to its repository, with the checkout's
      place in the session's worktree as its prefix. The hub validates it as it does any explicit
      claim's, then takes the prefix off; a path that does not lie below it is refused. In a
-     Windows checkout, one with a drive letter, its names first lose the trailing dots and spaces
-     Windows strips, as the hook's paths do. Aliases
+     Windows checkout, one on a drive or a network share, with or without `\\?\`, its names first
+     lose the trailing dots and spaces Windows strips, as the hook's paths do (ADR 003). Aliases
      such as `./frontend/src` are placed like `frontend/src`. A path that leaves the worktree, `.`
      for the whole repository, or one with a backslash or a drive goes on the plain route
      unchanged, where the hub judges it as it always has.
