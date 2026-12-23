@@ -2210,7 +2210,8 @@ candidate never takes a lookup slot. Requests for one grant take turns: one at a
 one of two read-only SQLite lookups, each with a one-second deadline. A request waits up to 200 ms
 within the request's deadline for both its grant's turn and a lookup slot, so parallel tool calls
 on one grant wait for each other instead of failing. A wait that has ended never starts a lookup.
-An exhausted window or slot wait returns `429 temporarily_unavailable` with `Retry-After`.
+An exhausted window, a slot wait that runs out, or a lookup that misses its deadline because other
+reads hold every connection to the database returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
 
