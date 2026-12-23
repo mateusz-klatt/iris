@@ -130,6 +130,33 @@ test("mail alerts pair by message ID across watch refreshes", async ({ page }) =
   await expect(alert).toContainText("codex-peer wrote");
   await expect(alert).toContainText("To you: Anna wrote");
   await expect(open).toHaveCount(2);
+
+  // The notice is a box of its own above the heading, and each sentence has its button beside it,
+  // or right below it on a phone.
+  const box = (await alert.boundingBox())!;
+  const heading = (await page.getByRole("heading", { name: "My messages" }).boundingBox())!;
+  expect(heading.y - (box.y + box.height)).toBeGreaterThanOrEqual(16);
+  await expect(alert).toHaveCSS("border-top-style", "solid");
+  let end = box.y;
+  for (const index of [0, 1]) {
+    const sentence = (await alert.locator("p").nth(index).boundingBox())!;
+    const button = (await open.nth(index).boundingBox())!;
+    for (const part of [sentence, button]) {
+      expect(part.x).toBeGreaterThan(box.x);
+      expect(part.x + part.width).toBeLessThan(box.x + box.width);
+      expect(part.y).toBeGreaterThan(end);
+      expect(part.y + part.height).toBeLessThan(box.y + box.height);
+    }
+    if (page.viewportSize()!.width > 700) {
+      expect(button.x).toBeGreaterThanOrEqual(sentence.x + sentence.width);
+      expect(Math.abs(button.y + button.height / 2 - (sentence.y + sentence.height / 2))).toBeLessThanOrEqual(1);
+    } else {
+      expect(button.y).toBeGreaterThanOrEqual(sentence.y + sentence.height);
+    }
+    end = button.y + button.height;
+    await expect(open.nth(index)).toHaveCSS("border-top-color", "rgb(63, 58, 117)");
+    await expect(open.nth(index)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  }
 });
 
 test("delivery rows keep their subject and time inside the screen without button chrome", async ({ page }) => {
@@ -140,6 +167,12 @@ test("delivery rows keep their subject and time inside the screen without button
     subject,
     created_at: "2026-11-08T09:00:00Z",
     recipients: [{ name: "claude-home-iris-latency-20261107-224019", state: "pending", reason: "unreachable", execution: "lost" }],
+  }, {
+    id: "ms_second",
+    thread_id: "ms_second",
+    subject: "Second message",
+    created_at: "2026-11-08T08:00:00Z",
+    recipients: [{ name: "codex-desk", state: "pending", reason: "waiting", execution: "active" }],
   }]);
   await page.route("**/v1/ui/threads/ms_delivery", (route) => route.fulfill({ json: {
     id: "ms_delivery",
@@ -148,7 +181,7 @@ test("delivery rows keep their subject and time inside the screen without button
   await page.goto("/");
   await page.getByRole("navigation").getByRole("button", { name: /^My messages/ }).click();
   await page.getByRole("region", { name: "Delivery problems" }).locator("summary").click();
-  const row = page.getByRole("region", { name: "Delivery problems" }).getByRole("button");
+  const row = page.getByRole("region", { name: "Delivery problems" }).getByRole("button").first();
   await expect(row).toBeVisible();
   await expect(row).toHaveAccessibleName(new RegExp(`Open thread: ${subject}$`));
 
@@ -169,13 +202,24 @@ test("delivery rows keep their subject and time inside the screen without button
   await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(row).toHaveCSS("border-top-style", "none");
   await expect(row).toHaveCSS("border-right-style", "none");
-  await expect(row).toHaveCSS("border-bottom-style", "solid");
-  await expect(row).toHaveCSS("border-bottom-width", "1px");
-  await expect(row).toHaveCSS("border-bottom-color", "rgb(217, 219, 234)");
+  await expect(row).toHaveCSS("border-bottom-style", "none");
   await expect(row).toHaveCSS("border-left-style", "none");
   await expect(row).toHaveCSS("text-align", "start");
   await row.hover();
   await expect(row).toHaveCSS("background-color", "rgb(250, 250, 254)");
+
+  // The line between two messages runs below the recipients of the first one, not above them.
+  const items = page.locator("#delivery-problems .message-list > li");
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toHaveCSS("border-bottom-style", "solid");
+  await expect(items.first()).toHaveCSS("border-bottom-width", "1px");
+  await expect(items.first()).toHaveCSS("border-bottom-color", "rgb(217, 219, 234)");
+  await expect(items.last()).toHaveCSS("border-bottom-style", "none");
+  const first = (await items.first().boundingBox())!;
+  const recipient = (await items.first().getByText("no live session (lost)").boundingBox())!;
+  expect(recipient.y).toBeGreaterThanOrEqual(rowBounds.y + rowBounds.height);
+  expect(recipient.y + recipient.height).toBeLessThan(first.y + first.height);
+  expect((await items.last().boundingBox())!.y).toBeGreaterThanOrEqual(first.y + first.height);
 
   // Establish keyboard modality before focus; macOS WebKit's Tab order depends on OS settings.
   await page.keyboard.press("Tab");
@@ -396,6 +440,15 @@ test("mailbox navigation opens the reader, returns focus, and separates team act
   await expect(title).toHaveText(myThread.subject);
   await expect(title).toBeFocused();
   await expect(page.getByText("Please review the local inbox preview.", { exact: true })).toBeVisible();
+  // The reader's text buttons have no frame or grey face of the browser's own.
+  for (const button of [
+    page.getByRole("button", { name: "Copy thread link", exact: true }),
+    page.getByRole("button", { name: /^Copy message link/ }).first(),
+  ]) {
+    await expect(button).toHaveCSS("border-top-style", "none");
+    await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
   if ((page.viewportSize()?.width ?? 0) < 700) {
     await expect(page.locator(".mailbox-list")).toBeHidden();
     await expect(page.locator(".mail-filters")).toBeHidden();

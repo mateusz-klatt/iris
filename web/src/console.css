@@ -461,6 +461,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  font-size: 0.82rem;
 }
 
 .operator-console .thread-unread-state {
@@ -507,6 +508,10 @@
 .operator-console .thread-reader .thread-message[data-linked-message="yes"] {
   outline: 2px solid var(--console-accent);
   scroll-margin-block-start: var(--console-header-height);
+}
+
+.operator-console .thread-reader .back-link {
+  margin-block-end: 0;
 }
 
 .operator-console .thread-reader .thread-message > header .back-link {
@@ -743,6 +748,25 @@
   background: #f2faf5;
 }
 
+/* New mail: who wrote, and the button that opens it at the end of the same row. */
+.operator-console .mail-arrival {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 0.7rem 1rem;
+  background: var(--console-accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.operator-console .mail-arrival > p {
+  grid-column: 1;
+  margin: 0;
+}
+
 .operator-console .console-view > .panel {
   margin-bottom: 1.25rem;
 }
@@ -870,6 +894,14 @@
 }
 
 @media (max-width: 700px) {
+  .operator-console .mail-arrival {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .operator-console .mail-arrival > .secondary-button {
+    justify-self: start;
+  }
+
   .operator-console .topbar {
     /* Relative keeps the bar in normal flow on a narrow screen. */
     position: relative;
