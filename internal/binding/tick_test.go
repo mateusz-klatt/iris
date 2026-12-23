@@ -542,7 +542,7 @@ func TestAHeartbeatAfterALookupStillDecides(t *testing.T) {
 func parkedOnLock(t *testing.T, fn string) {
 	t.Helper()
 	buf := make([]byte, 1<<20)
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangLimit); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		n := runtime.Stack(buf, true)
 		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
 			if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, fn) {
@@ -556,7 +556,7 @@ func parkedOnLock(t *testing.T, fn string) {
 // asked waits until the hub was asked line at least n times.
 func (h *tickHub) asked(t *testing.T, line string, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); h.count(line) < n; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangLimit); h.count(line) < n; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the hub was not asked %q %d times: %q", line, n, h.snapshot())
 		}

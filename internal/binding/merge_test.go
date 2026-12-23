@@ -57,7 +57,7 @@ func TestBoundResolverFollowsRepositoryMerge(t *testing.T) {
 					close(done)
 				}()
 				defer func() { stop(); <-done }()
-				deadline := time.Now().Add(time.Second)
+				deadline := time.Now().Add(hangLimit)
 				for {
 					r.mu.Lock()
 					after = r.bound

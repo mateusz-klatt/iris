@@ -304,7 +304,7 @@ func TestMaintainStopsWithItsContext(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("kept running")
 	}
 }
@@ -350,7 +350,7 @@ func TestMaintainSurvivesAnUnboundTickAndAHubFailure(t *testing.T) {
 	for range 2 {
 		select {
 		case <-ticks:
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Fatal("no heartbeat after a failure")
 		}
 	}

@@ -232,7 +232,7 @@ func TestAntigravityWakeMaintainBindsRenewsAndStopsWithoutRenewingOnClear(t *tes
 		})
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangLimit)
 	for time.Now().Before(deadline) {
 		if target, ok := r.Primary(); ok && target.SessionID == conv {
 			break
@@ -246,7 +246,7 @@ func TestAntigravityWakeMaintainBindsRenewsAndStopsWithoutRenewingOnClear(t *tes
 	alive.Store(false)
 	select {
 	case <-stopped:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("Maintain did not stop promptly when alive became false")
 	}
 }
@@ -300,7 +300,7 @@ func TestAntigravityWakeMaintainDoesNotHeartbeatWhenStaleDuringLookup(t *testing
 
 	select {
 	case <-stopped:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("Maintain did not stop when session went stale during /v1/bind")
 	}
 	if binds.Load() == 0 {
