@@ -1040,57 +1040,84 @@ func (b *blockingBody) Read(p []byte) (int, error) {
 	return b.body.Read(p)
 }
 
-func TestConnectorMCPSlowBodiesHoldOnlyTheGrantsSlots(t *testing.T) {
+// One person's assistants share that person's response slots. Slow requests spread over two
+// connections leave a slot for other people, and a finished request gives its slot back.
+func TestConnectorMCPSlowBodiesHoldOnlyThePersonsSlots(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")
-	access, _, _, _ := connectorAccessToken(t, h, "Person")
-	other, _, _, _ := connectorAccessToken(t, h, "Person")
+	consoleAccount(t, h, "Colleague", "member")
+	var connections [2]string
+	for i := range connections {
+		connections[i], _, _, _ = connectorAccessToken(t, h, "Person")
+	}
+	colleague, _, _, _ := connectorAccessToken(t, h, "Colleague")
 	list := mcpRequest("tools/list", 1, nil)
-	release := make(chan struct{})
-	var requests sync.WaitGroup
-	defer func() {
-		close(release)
-		requests.Wait()
-	}()
-	statuses := make(chan int, connectorResponsesPerGrant)
-	for range connectorResponsesPerGrant {
-		body := &blockingBody{reading: make(chan struct{}), release: release, body: strings.NewReader(list)}
+	request := func(token string) (*blockingBody, *http.Request) {
+		body := &blockingBody{reading: make(chan struct{}), release: make(chan struct{}), body: strings.NewReader(list)}
 		r := httptest.NewRequest("POST", connectorIssuer, body)
-		r.Header = mcpHeader(access)
-		requests.Go(func() {
-			w := httptest.NewRecorder()
+		r.Header = mcpHeader(token)
+		return body, r
+	}
+	// hold starts a request whose body arrives only when finish is called.
+	hold := func(token string) (finish func() int) {
+		body, r := request(token)
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
 			h.ServeHTTP(w, r)
-			statuses <- w.Code
+		}()
+		finish = sync.OnceValue(func() int {
+			close(body.release)
+			<-done
+			return w.Code
 		})
+		t.Cleanup(func() { finish() })
 		select {
 		case <-body.reading:
 		case <-time.After(3 * time.Second):
 			t.Fatal("a slow body was never read")
 		}
+		return finish
 	}
-	// The flooding grant's next request is refused before its body is read.
-	body := &blockingBody{reading: make(chan struct{}), release: release, body: strings.NewReader(list)}
-	r := httptest.NewRequest("POST", connectorIssuer, body)
-	r.Header = mcpHeader(access)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	select {
-	case <-body.reading:
-		t.Error("a grant read a body beyond its response slots")
-	default:
+	var slow []func() int
+	for i := range connectorResponsesPerAccount {
+		slow = append(slow, hold(connections[i%len(connections)]))
 	}
-	if w.Code != http.StatusTooManyRequests {
-		t.Errorf("a grant holding every slot of its own got %d, want 429", w.Code)
+	// The next request of either connection is refused before its body is read.
+	for i, token := range connections {
+		body, r := request(token)
+		close(body.release)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		select {
+		case <-body.reading:
+			t.Errorf("connection %d read a body beyond the person's response slots", i)
+		default:
+		}
+		if w.Code != http.StatusTooManyRequests {
+			t.Errorf("connection %d got %d while the person held every slot of theirs, want 429", i, w.Code)
+		}
 	}
-	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(other)); w.Code != http.StatusOK {
-		t.Errorf("another grant got %d while slow bodies held the first grant's slots", w.Code)
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(colleague)); w.Code != http.StatusOK {
+		t.Errorf("another person got %d while slow bodies held the first person's slots", w.Code)
 	}
-	close(release)
-	release = make(chan struct{})
-	for range connectorResponsesPerGrant {
-		if code := <-statuses; code != http.StatusOK {
+	// The slot of the first connection's request goes to whichever connection asks next.
+	if code := slow[0](); code != http.StatusOK {
+		t.Errorf("a slow body that arrived got %d", code)
+	}
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(connections[1])); w.Code != http.StatusOK {
+		t.Errorf("the person's other connection got %d after a slot became free", w.Code)
+	}
+	for _, finish := range slow[1:] {
+		if code := finish(); code != http.StatusOK {
 			t.Errorf("a slow body that arrived got %d", code)
 		}
+	}
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
+	if h.mcpResponses != 0 || len(h.mcpResponsesByAccount) != 0 {
+		t.Errorf("after the last reply the hub still counts %d slots and %v by account", h.mcpResponses, h.mcpResponsesByAccount)
 	}
 }
 

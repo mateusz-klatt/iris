@@ -136,12 +136,12 @@ func (h *Hub) connectorMCP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The grant's response slot covers the body read and every reply after it.
-	if !h.reserveConnectorResponse(identity.GrantID) {
+	// The account's response slot covers the body read and every reply after it.
+	if !h.reserveConnectorResponse(identity.Account.ID) {
 		connectorRateLimited(w, 1)
 		return
 	}
-	defer h.releaseConnectorResponse(identity.GrantID)
+	defer h.releaseConnectorResponse(identity.Account.ID)
 	body, ok := h.readRequestBody(w, r, writeOAuthRefusal)
 	if !ok {
 		return
@@ -272,9 +272,9 @@ func (h *Hub) leaveConnectorAuthGate(grantID string, gate *connectorAuthGate) {
 const (
 	connectorResponseLimit = 4 << 20
 	connectorResponses     = 4
-	// Leave a slot for another grant even while two tools and a protocol reply
-	// from the first grant are holding their buffers.
-	connectorResponsesPerGrant = connectorResponses - 1
+	// One person's assistants share these slots, however many of them there are, so one person
+	// alone never holds every slot.
+	connectorResponsesPerAccount = connectorResponses - 1
 	// A tool result carries both structured JSON and a JSON string containing it.
 	// Leave room for the JSON-RPC envelope and a request-sized ID.
 	connectorToolTextLimit = connectorResponseLimit/2 - (64 << 10)
@@ -360,7 +360,7 @@ func (m connectorRPC) valid() bool {
 
 // connectorMessage validates one complete, unambiguous request or notification before
 // dispatch. The same parsed method controls stream refusal and the tools/list rewrite. The
-// caller holds the grant's response slot and has read the body within the server's read
+// caller holds a response slot and has read the body within the server's read
 // timeout. The deadlines start here, so a slow upload takes nothing from the tool. The tool's
 // own deadline comes first, then the dispatch ends a grace later, so the tool can return its
 // error, and the write deadline another grace later, so the reply can be sent.
@@ -398,24 +398,24 @@ func (h *Hub) connectorMessage(w http.ResponseWriter, r *http.Request, body []by
 	_, _ = w.Write(out)
 }
 
-func (h *Hub) reserveConnectorResponse(grantID string) bool {
+func (h *Hub) reserveConnectorResponse(accountID string) bool {
 	h.connectorMu.Lock()
 	defer h.connectorMu.Unlock()
-	if h.mcpResponses >= connectorResponses || h.mcpResponsesByGrant[grantID] >= connectorResponsesPerGrant {
+	if h.mcpResponses >= connectorResponses || h.mcpResponsesByAccount[accountID] >= connectorResponsesPerAccount {
 		return false
 	}
 	h.mcpResponses++
-	h.mcpResponsesByGrant[grantID]++
+	h.mcpResponsesByAccount[accountID]++
 	return true
 }
 
-func (h *Hub) releaseConnectorResponse(grantID string) {
+func (h *Hub) releaseConnectorResponse(accountID string) {
 	h.connectorMu.Lock()
 	defer h.connectorMu.Unlock()
 	h.mcpResponses--
-	h.mcpResponsesByGrant[grantID]--
-	if h.mcpResponsesByGrant[grantID] == 0 {
-		delete(h.mcpResponsesByGrant, grantID)
+	h.mcpResponsesByAccount[accountID]--
+	if h.mcpResponsesByAccount[accountID] == 0 {
+		delete(h.mcpResponsesByAccount, accountID)
 	}
 }
 

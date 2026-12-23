@@ -1,0 +1,21 @@
+{
+  "session_id": "2bd9e759-4a4c-4d19-b95c-dbebb3d6b814",
+  "transcript_path": "/home/user/.claude/projects/-workspace-project/2bd9e759-4a4c-4d19-b95c-dbebb3d6b814.jsonl",
+  "cwd": "/workspace/project",
+  "prompt_id": "ed09ffbb-99b0-491f-890b-1213740e329a",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/workspace/project/same.txt",
+    "content": "hello\n"
+  },
+  "tool_use_id": "toolu_0141A3gHn6U8fHBF9CUuUGWF"
+}

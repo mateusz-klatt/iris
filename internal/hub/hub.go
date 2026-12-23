@@ -77,7 +77,7 @@ type Hub struct {
 	mcpAuthWait              time.Duration
 	mcpAuthSlots             chan struct{}
 	mcpResponses             int
-	mcpResponsesByGrant      map[string]int
+	mcpResponsesByAccount    map[string]int
 	mcpAuthenticating        map[string]*connectorAuthGate
 	mcpToolCounts            map[string]int
 	monitors                 map[string]bool

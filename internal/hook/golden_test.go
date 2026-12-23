@@ -347,6 +347,18 @@ var fixtureWant = map[string]decoded{
 		kind: KindPreTool, session: "e5a2ab09-52fb-41cd-babf-7d69af345341", cwd: proj,
 		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01XeK6WyvbyU8gNJ6Yu4DE4b",
 	},
+	"claude/PreToolUse-write-repeat-1-2.1.357.json": {
+		kind: KindPreTool, session: "2bd9e759-4a4c-4d19-b95c-dbebb3d6b814", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01WEL1Df4cYTwpRTtBGhzRBq",
+	},
+	"claude/PreToolUse-write-repeat-2-2.1.357.json": {
+		kind: KindPreTool, session: "2bd9e759-4a4c-4d19-b95c-dbebb3d6b814", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_0141A3gHn6U8fHBF9CUuUGWF",
+	},
+	"claude/PreToolUse-write-repeat-3-2.1.357.json": {
+		kind: KindPreTool, session: "2bd9e759-4a4c-4d19-b95c-dbebb3d6b814", cwd: proj,
+		tool: "Write", class: ClassEdit, paths: []string{"/workspace/project/same.txt"}, call: "toolu_01915c7VTS9ZhjTDx1NkcSM9",
+	},
 	"codex/PreToolUse-apply_patch-repeat-1-0.177.3.json": {
 		kind: KindPreTool, session: "01a26a0d-920d-7d02-b18a-a3b596a365f4", cwd: proj,
 		tool: "apply_patch", class: ClassEdit, paths: []string{"same.txt"}, call: "exec-e1dd04b3-fcb5-432d-a73e-699c2129a301",
