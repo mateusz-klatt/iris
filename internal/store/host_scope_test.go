@@ -88,6 +88,13 @@ func (h *memberHub) grant(t *testing.T, project, mode string) {
 	grantNamed(t, h.s, h.member, h.repos[project], mode)
 }
 
+// forgetRoot makes project a repository that only members' computers have opened. Their tokens never
+// teach the hub a root commit.
+func (h *memberHub) forgetRoot(t *testing.T, project string) {
+	t.Helper()
+	execAll(t, h.s, "UPDATE Repository SET root_commit='' WHERE id='"+h.repos[project]+"'")
+}
+
 // refuses checks that the member's computer gets the one refusal for a repository it can't write to,
 // and that the hub stored nothing.
 func (h *memberHub) refuses(t *testing.T, operation string, r Request) {
@@ -197,6 +204,64 @@ func TestAMembersComputerCannotReachALostCheckoutUnderItsOwnPath(t *testing.T) {
 	if n := rowCount(t, h.s, "SELECT COUNT(*) FROM Claim WHERE repository_id=? AND path='free.go' AND revoked_ms IS NULL", h.repos["beta"]); n != 1 {
 		t.Errorf("%d claims in beta, want 1", n)
 	}
+}
+
+// The groups of a call are placed one after another, and the first can store the path that the hub then
+// takes for the second one's worktree ID. So what counts is the repository that each group ends up in.
+func TestAMembersGroupsCannotLeadEachOtherToALostRepository(t *testing.T) {
+	h := newMemberHub(t)
+	h.grant(t, "beta", "rw")
+	own := h.open(t, "alpha")
+	h.open(t, "beta")
+	call(t, h.s, "touch", touchRequest(h.office["beta"], "held", "held.go"))
+	h.access(t, "member", false, map[string]string{"alpha": "rw"})
+	h.forgetRoot(t, "alpha")
+	first := ClaimGroup{Worktree: "/src/elsewhere", WorktreeID: "1:new", CommonDir: "/src/alpha/.git", RootCommit: "root-beta"}
+	second := ClaimGroup{Worktree: "/src/alpha", WorktreeID: "1:new", CommonDir: "/src/beta/.git", RootCommit: "root-beta"}
+	touches, batches := []ClaimGroup{first, second}, []ClaimGroup{first, second}
+	touches[0].Paths, touches[1].Paths = []string{"a.go"}, []string{"held.go", "free.go"}
+	batches[0].Claims, batches[1].Claims = []ClaimSpec{{Path: "b.go", Kind: "exact"}}, []ClaimSpec{{Path: "held.go", Kind: "exact"}, {Path: "free.go", Kind: "exact"}}
+	h.refuses(t, "touch_files", filesTouch(own, "touch", touches...))
+	h.refuses(t, "claim_batch", batchRequest(own, "batch", nil, batches...))
+	// With access again, the second group does lead to beta.
+	h.access(t, "member", false, map[string]string{"alpha": "rw", "beta": "rw"})
+	touches[1].Paths = []string{"free.go"}
+	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "touch", touches...))
+	if n := rowCount(t, h.s, "SELECT COUNT(*) FROM Claim WHERE repository_id=? AND path='free.go' AND revoked_ms IS NULL", h.repos["beta"]); n != 1 {
+		t.Errorf("%d claims in beta, want 1", n)
+	}
+}
+
+// A repeated call is answered for the repository that its saved answer names. The checkout in the call
+// can lead to the session's own path by then, so the check of that checkout says nothing about it.
+func TestAMembersRepeatedCallShowsNothingOfALostRepository(t *testing.T) {
+	h := newMemberHub(t)
+	h.grant(t, "beta", "rw")
+	own := h.open(t, "alpha")
+	h.open(t, "beta")
+	execAll(t, h.s, "UPDATE Repository SET auto_claim_scope='worktree' WHERE id='"+h.repos["beta"]+"'")
+	call(t, h.s, "claim", claimRequest(h.office["beta"], "theirs", "theirs.go", "exact"))
+	group := projectGroup("beta")
+	group.CommonDir, group.Paths = "", []string{"held.go"}
+	conflicting := group
+	conflicting.Paths = []string{"theirs.go"}
+	granted, denied := filesTouch(own, "granted", group), filesTouch(own, "denied", conflicting)
+	for want, r := range map[string]Request{"allow": granted, "deny": denied} {
+		if out := machineTestCall(t, h.s, h.home, "touch_files", r); out["action"] != want {
+			t.Fatalf("got %v, want %s", out, want)
+		}
+	}
+	h.access(t, "member", false, map[string]string{"alpha": "rw"})
+	call(t, h.s, "touch", touchRequest(h.office["beta"], "held", "held.go"))
+	h.refuses(t, "touch_files", granted)
+	h.refuses(t, "touch_files", denied)
+	// Two calls about the session's own path give it the worktree ID of the lost checkout.
+	h.forgetRoot(t, "alpha")
+	renamed := ClaimGroup{Worktree: "/src/alpha", WorktreeID: group.WorktreeID, Paths: []string{"a.go"}}
+	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "first", renamed))
+	renamed.RemoteURL, renamed.RootCommit = group.RemoteURL, group.RootCommit
+	machineTestCall(t, h.s, h.home, "touch_files", filesTouch(own, "second", renamed))
+	h.refuses(t, "touch_files", granted)
 }
 
 // Whatever names a session is refused once the member may not write to its repository.

@@ -123,6 +123,11 @@ When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_
 1. First resolve against all existing repositories on the hub (by remote URL, root commit and
    worktree alias), **before** any write — including before `canonicalWorktree`, `ensureWorktreeKey`
    and `observeBranch` (`internal/store/sessions.go:534-545`, `internal/store/claims.go:548`).
+   That is not enough for two kinds of call, so the store asks again about the repository whose
+   claims it is about to use. A refusal there undoes the whole call:
+   - **Several checkouts in one call.** The first can change where the second one leads.
+   - **A repeated call.** Its saved answer names a repository, and the checkout can lead elsewhere
+     by then.
 2. If it matches an existing repository `R`:
    - If the member holds `rw` on `R`, proceed normally (including worktree/branch observation and
      alias learning).
