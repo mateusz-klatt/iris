@@ -630,6 +630,39 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 	}
 }
 
+// The codes for --host-self-register come from the console. A hub with a closed one says that it adds no
+// computers, and starts: its first account is made on a running hub.
+func TestServeSaysThatAClosedConsoleGivesNoCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args func(t *testing.T) []string
+		want bool
+	}{
+		{"closed", func(*testing.T) []string { return []string{"--host-self-register"} }, true},
+		{"closed without the switch", func(*testing.T) []string { return nil }, false},
+		{"open", func(t *testing.T) []string { return append(openConsole(t), "--host-self-register") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range []string{"HOME", "USERPROFILE", "AppData", "XDG_CONFIG_HOME"} {
+				t.Setenv(name, dir)
+			}
+			// The hub starts, and stops at once.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			original := serveContext
+			serveContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+			t.Cleanup(func() { serveContext = original })
+			args := append([]string{"serve", "--listen", "127.0.0.1:0", "--db", filepath.Join(dir, "hub.db"), "--token-file", filepath.Join(dir, "hub.token")}, tc.args(t)...)
+			var err error
+			_, logs := capture(t, func() { err = run(args) })
+			if err != nil || !strings.Contains(logs, "Iris listening on ") || strings.Contains(logs, "Iris: --host-self-register adds no computers while the console is closed") != tc.want {
+				t.Errorf("serve returned %v, and the warning is wanted: %t\n%s", err, tc.want, logs)
+			}
+		})
+	}
+}
+
 func TestServeRejectsNonLoopbackEphemeralWithoutTLS(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)

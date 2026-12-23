@@ -227,19 +227,22 @@ func TestARefusedCodeChangesNothing(t *testing.T) {
 	realHub := func(selfRegister bool) func(t *testing.T) string {
 		return func(t *testing.T) string { return newEnrollHub(t, selfRegister).address }
 	}
-	const noSwitch, noAnswer, badAnswer = "this hub adds no computers with a code at this address", "the hub gave no usable answer: ", "the hub did not answer with a host ID and a token"
+	const noSwitch, noAnswer = "this hub adds no computers with a code at this address", "the hub gave no usable answer: "
+	// The hub may have used the code. HUB stands for its address.
+	const lost = "\nIf your Account page lists this computer, remove it there. Then run iris setup --hub HUB --enroll with a new code"
+	const badAnswer = "the hub did not answer with a host ID and a token, so nothing changed here" + lost
 	for _, tc := range []struct {
 		name   string
 		hub    func(t *testing.T) string
 		answer http.HandlerFunc
 		want   string
 	}{
-		{name: "a wrong code", hub: realHub(true), want: "the hub does not accept this code. A code works once and for five minutes"},
+		{name: "a wrong code", hub: realHub(true), want: "the hub does not accept this code. A code works once and for five minutes: make a new one on your Account page.\nIf setup sent this code before and failed, that page can list a computer that nobody uses: remove it there"},
 		{name: "a hub without the switch", hub: realHub(false), want: noSwitch},
 		{name: "an unknown path", answer: refuse(404, envelope("not_found")), want: noSwitch},
-		{name: "too many codes", answer: refuse(429, envelope("rate_limited")), want: "Run iris setup again in a minute, with the same code"},
+		{name: "too many codes", answer: refuse(429, envelope("rate_limited")), want: "Run iris setup --hub HUB --enroll again in a minute, with the same code"},
 		{name: "another refusal", answer: refuse(400, envelope("bad_request")), want: "the hub refused the request, so nothing changed"},
-		{name: "a proxy without its hub", answer: refuse(502, code), want: noAnswer + "hub /v1/enroll: 502 Bad Gateway\nIf your Account page lists this computer, remove it there."},
+		{name: "a proxy without its hub", answer: refuse(502, code), want: noAnswer + "hub /v1/enroll: 502 Bad Gateway" + lost},
 		{name: "a redirect", want: noAnswer, answer: func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://elsewhere.example/"+code, http.StatusTemporaryRedirect)
 		}},
@@ -266,9 +269,11 @@ func TestARefusedCodeChangesNothing(t *testing.T) {
 				}
 			}
 			var out bytes.Buffer
-			status := setup([]string{"--yes", "--hub", tc.hub(t), "--enroll"}, enrollSetup(t, &out, tokenFile, code+"\n"))
-			if text := out.String(); status != 1 || !strings.Contains(text, tc.want) || strings.Contains(text, code) || strings.Contains(text, "repeats") {
-				t.Errorf("setup returned %d, want 1 with %q:\n%s", status, tc.want, text)
+			hub := tc.hub(t)
+			status := setup([]string{"--yes", "--hub", hub, "--enroll"}, enrollSetup(t, &out, tokenFile, code+"\n"))
+			want := strings.ReplaceAll(tc.want, "HUB", hub)
+			if text := out.String(); status != 1 || !strings.Contains(text, want) || strings.Contains(text, code) || strings.Contains(text, "repeats") {
+				t.Errorf("setup returned %d, want 1 with %q:\n%s", status, want, text)
 			}
 			if !unchanged() {
 				t.Error("the computer's files changed")
@@ -291,7 +296,7 @@ func TestSetupKeepsACodeThatItCannotUse(t *testing.T) {
 		{name: "a host ID of the person's own", args: []string{"--host-id", "desk"}, input: "code\n", status: 2, want: "use --enroll without --host-id"},
 		{name: "no code", input: "\n", status: 1, want: "no code, so nothing changed", asks: true},
 		{name: "the end of the input", status: 1, want: "no code, so nothing changed", asks: true},
-		{name: "a directory in the token's place", input: "code\n", status: 1, want: "the token cannot be saved in ",
+		{name: "a directory in the token's place", input: "code\n", status: 1, want: "token must be a regular file\nNothing changed. Run iris setup --hub HUB --enroll again when a file can be saved there",
 			prepare: func(t *testing.T, dir string) {
 				if err := os.Mkdir(filepath.Join(dir, "hub.token"), 0o700); err != nil {
 					t.Fatal(err)
@@ -321,8 +326,9 @@ func TestSetupKeepsACodeThatItCannotUse(t *testing.T) {
 			var out bytes.Buffer
 			args := append([]string{"--yes", "--hub", server.URL, "--enroll"}, tc.args...)
 			status := setup(args, enrollSetup(t, &out, filepath.Join(dir, "hub.token"), tc.input))
-			if text := out.String(); status != tc.status || !strings.Contains(text, tc.want) || strings.Contains(text, "Code from your Account page") != tc.asks {
-				t.Errorf("setup returned %d, want %d with %q:\n%s", status, tc.status, tc.want, text)
+			want := strings.ReplaceAll(tc.want, "HUB", server.URL)
+			if text := out.String(); status != tc.status || !strings.Contains(text, want) || strings.Contains(text, "Code from your Account page") != tc.asks {
+				t.Errorf("setup returned %d, want %d with %q:\n%s", status, tc.status, want, text)
 			}
 		})
 	}
@@ -359,7 +365,7 @@ func TestSetupSendsNoCodeAfterClientJSONChanged(t *testing.T) {
 				return copy(p, tc.answer), nil
 			})
 			status := setup(append(tc.flags, "--hub", server.URL, "--enroll"), env)
-			if stopped := strings.Contains(out.String(), "client.json changed while setup was waiting"); status != 1 || sent.Load() != tc.sent || stopped != tc.stopped {
+			if stopped := strings.Contains(out.String(), "client.json changed while setup was waiting for confirmation. Run iris setup --hub "+server.URL+" --enroll again to"); status != 1 || sent.Load() != tc.sent || stopped != tc.stopped {
 				t.Fatalf("setup returned %d, and the code is sent: %t\n%s", status, sent.Load(), out.String())
 			}
 		})
@@ -392,7 +398,7 @@ func TestSetupSaysThatTheTokenIsLost(t *testing.T) {
 			t.Cleanup(server.Close)
 			var out bytes.Buffer
 			status := setup([]string{"--yes", "--hub", server.URL, "--enroll"}, enrollSetup(t, &out, tokenFile, "code\n"))
-			for _, want := range []string{"the hub added this computer, but its token could not be saved: ", "Remove the computer on your Account page"} {
+			for _, want := range []string{"the hub added this computer, but its token could not be saved: ", "\nRemove the computer on your Account page, and run iris setup --hub " + server.URL + " --enroll with a new code"} {
 				if text := out.String(); status != 1 || !strings.Contains(text, want) || strings.Contains(text, "new-secret") {
 					t.Errorf("setup returned %d, want 1 with %q:\n%s", status, want, text)
 				}

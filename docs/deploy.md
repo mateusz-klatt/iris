@@ -1016,8 +1016,9 @@ the edge (Cloudflare rules, another `/.well-known/` alias such as the ACME webro
 Only the owner issues host tokens, unless the hub runs with `--host-self-register`
 ([ADR 051](adr/051-account-scoped-host-tokens.md)). With it, every enabled account can add up to ten
 computers of its own with `iris setup --enroll`
-([join-hub.md](join-hub.md#adding-your-own-computer)). It needs an active console. Decide first whether
-you want what follows from it:
+([join-hub.md](join-hub.md#adding-your-own-computer)). The codes come from the console. While that is
+closed, the hub runs as usual, says so in its log at the start, and adds no computers. Decide first
+whether you want what follows from the switch:
 
 - **A member's computer** works only in the repositories where the member has `rw`. Take that away, or
   disable the account, and its sessions and claims there end at once.
