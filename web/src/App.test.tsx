@@ -493,7 +493,7 @@ describe("Iris operator console", () => {
     await screen.findByRole("article", { name: "Rollout check" });
     await waitFor(() => expect(reads).toHaveLength(1));
     expect(reads[0]?.url).toContain("/v1/ui/threads/ms_root/read/ms_root");
-    expect(reads[0]?.body).toEqual({ repository_id: "", last_message_id: "ms_root" });
+    expect(reads[0]?.body).toEqual({ repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] });
     await user.click(screen.getByRole("button", { name: "Back to threads" }));
     await screen.findByText("Choose a conversation");
     await user.click(await screen.findByRole("button", { name: /Rollout check/ }));
@@ -532,7 +532,7 @@ describe("Iris operator console", () => {
     expect(await screen.findByText("Shown last after the clock moved forward.")).toBeVisible();
     await waitFor(() => expect(reads).toEqual([{
       url: "/v1/ui/threads/ms_root/read/ms_inserted",
-      body: { repository_id: "", last_message_id: "ms_inserted" },
+      body: { repository_id: "", last_message_id: "ms_inserted", message_ids: ["ms_inserted", "ms_displayed"] },
     }]));
   }, 40000);
 

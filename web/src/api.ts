@@ -389,38 +389,39 @@ export function getThread(id: string, repositoryId = "", signal?: AbortSignal): 
 }
 
 /**
- * Acknowledges operator mail through lastMessageId, the snapshot's insertion-order high water.
+ * Acknowledges operator mail among the messages shown, through lastMessageId, the snapshot's
+ * insertion-order high water, and returns how many deliveries it marked. A hub from before
+ * message_ids ignores them and marks everything up to that message.
  * The id is a path segment. v0.1.13 only acknowledges `POST .../read` and ignores a body watermark,
  * so that hub rejects this route. An empty id is not sent.
  */
-export async function readThread(id: string, repositoryId = "", lastMessageId: string, signal?: AbortSignal): Promise<number> {
+export async function readThread(id: string, repositoryId: string, lastMessageId: string, messageIds: string[]): Promise<number> {
   if (lastMessageId === "") {
     throw new ApiError(400);
   }
-  const token = consoleCsrf;
-  const response = await request(`/v1/ui/threads/${encodeURIComponent(id)}/read/${encodeURIComponent(lastMessageId)}`, {
-    method: "POST",
-    signal,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repository_id: repositoryId, last_message_id: lastMessageId }),
-  });
-  const out = (await response.json()) as { read: number };
-  requireConsoleSession(token);
-  return out.read;
+  return readShown(
+    `/v1/ui/threads/${encodeURIComponent(id)}/read/${encodeURIComponent(lastMessageId)}`,
+    { repository_id: repositoryId, last_message_id: lastMessageId },
+    messageIds,
+  );
 }
-
-// The most messages one read-to-you request may name.
-const readToYouMessages = 100;
 
 /** Marks read the reader's own mail among the messages shown, and returns how many it marked. */
 export async function readToYou(id: string, repositoryId: string, messageIds: string[]): Promise<number> {
+  return readShown(`/v1/ui/threads/${encodeURIComponent(id)}/read-to-you`, { repository_id: repositoryId }, messageIds);
+}
+
+// The most messages one read request may name.
+const readMessages = 100;
+
+async function readShown(path: string, body: Record<string, string>, messageIds: string[]): Promise<number> {
   const token = consoleCsrf;
   let read = 0;
-  for (let start = 0; start < messageIds.length; start += readToYouMessages) {
-    const response = await request(`/v1/ui/threads/${encodeURIComponent(id)}/read-to-you`, {
+  for (let start = 0; start < messageIds.length; start += readMessages) {
+    const response = await request(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repository_id: repositoryId, message_ids: messageIds.slice(start, start + readToYouMessages) }),
+      body: JSON.stringify({ ...body, message_ids: messageIds.slice(start, start + readMessages) }),
     });
     read += ((await response.json()) as { read: number }).read;
     requireConsoleSession(token);

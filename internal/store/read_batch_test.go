@@ -174,6 +174,52 @@ func TestSharedReadSeeksWithinTiedTimestamps(t *testing.T) {
 	}
 }
 
+// A read of named messages starts at their IDs and reads only their deliveries. A long thread
+// or a hub with much mail costs it no more.
+func TestAReadOfNamedMessagesReadsOnlyTheirDeliveries(t *testing.T) {
+	s, _, _ := testStore(t)
+	plan := consoleExplainLines(t, s.db, readShownSQL,
+		[]any{"repo", "thread", 100, `["ms_one"]`, readBatchSize + 1})
+	if !planHas(plan,
+		"SEARCH m USING INDEX sqlite_autoindex_Message_1 (id=?)",
+		"SEARCH d USING INDEX sqlite_autoindex_Delivery_2 (message_id=?)") {
+		t.Fatalf("read must seek the messages named, then their deliveries:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// Messages to several operators can hold more deliveries than one transaction takes.
+func TestAReadOfNamedMessagesReleasesTheWriterBetweenBatches(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, r := sharedThread(t, s, shownMessages)
+	r.RepositoryID = ""
+	for _, name := range []string{"second", "third"} {
+		_, other := thirdReadRepository(t, s, name)
+		repo := other["repository_id"].(string)
+		reply := sendTo(sender, name, "opens the mailbox", "human:"+repo)
+		reply.ReplyTo = r.LastMessageID
+		call(t, s, "messages", reply)
+		if _, err := s.db.Exec(`INSERT INTO Delivery(id,message_id,recipient_agent_id,attention)
+ SELECT 'dl_'||?1||id,id,'human_'||?1,1 FROM Message WHERE thread_id=?2 AND body='unread'`, repo, r.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 2; i <= shownMessages; i++ {
+		r.MessageIDs = append(r.MessageIDs, fmt.Sprintf("ms_batch_%d", i))
+	}
+	shown := 3 * len(r.MessageIDs)
+	var counts []int
+	ctx := WithLockObserver(t.Context(), func(_, _ time.Duration) {
+		counts = append(counts, rowCount(t, s, "SELECT COUNT(*) FROM Ack"))
+	})
+	out, err := s.Call(ctx, "ui_read", r)
+	if err != nil || out["read"] != shown || len(counts) != 2 || counts[0] != readBatchSize || counts[1] != shown {
+		t.Fatalf("read %v, %v with %v acknowledged after each commit, want %d and %d", out, err, counts, readBatchSize, shown)
+	}
+	if got := rowCount(t, s, "SELECT COUNT(*) FROM DeliveryState WHERE state='pending'"); got != 3 {
+		t.Fatalf("%d deliveries are unread, want the three that no ID named", got)
+	}
+}
+
 // A client that goes away as a batch commits must neither stop nor hide that commit.
 func TestSharedReadFinishesACommitThatItsClientNoLongerWaitsFor(t *testing.T) {
 	s, _, file := testStore(t)

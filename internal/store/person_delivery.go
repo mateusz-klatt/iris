@@ -308,8 +308,17 @@ const readToYouSQL = `UPDATE PersonDelivery AS pd SET read_ms=?1
  WHERE pd.account_id=?2 AND +pd.read_ms IS NULL AND pd.message_id IN (SELECT value FROM json_each(?3)) AND +pd.thread_id=?4
  AND EXISTS(SELECT 1 FROM Message m JOIN ConsoleAccount a ON a.id=?2 AND ` + nameableSQL + ` WHERE m.id=pd.message_id AND (?5='' OR m.repository_id=?5))`
 
-// readToYouMessages bounds the messages one action marks read.
-const readToYouMessages = 100
+// shownMessages bounds the messages one action marks read.
+const shownMessages = 100
+
+// shownIDs are the messages a console showed and marks read, as json_each takes them.
+func shownIDs(r Request) (string, error) {
+	if len(r.MessageIDs) == 0 || len(r.MessageIDs) > shownMessages {
+		return "", fail("bad_request", "provide 1 to 100 message_ids")
+	}
+	ids, _ := json.Marshal(r.MessageIDs) // strings always encode
+	return string(ids), nil
+}
 
 // readToYou marks read the person's own mail among the messages their console showed, in one
 // thread and repository view. It names each message, because no position in a thread says what
@@ -318,11 +327,11 @@ const readToYouMessages = 100
 // not the person's to mark changes nothing, and is not pointed out. Nothing else marks this
 // mail: not reading it, not readThread and not a connector.
 func (t *transaction) readToYou(r Request) (map[string]any, error) {
-	if len(r.MessageIDs) == 0 || len(r.MessageIDs) > readToYouMessages {
-		return nil, fail("bad_request", "provide 1 to 100 message_ids")
+	ids, err := shownIDs(r)
+	if err != nil {
+		return nil, err
 	}
-	ids, _ := json.Marshal(r.MessageIDs) // strings always encode
-	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, string(ids), r.Key, r.RepositoryID)
+	result, err := t.exec(readToYouSQL, t.s.clock.Now().UnixMilli(), t.console.ID, ids, r.Key, r.RepositoryID)
 	if err != nil {
 		return nil, err
 	}
