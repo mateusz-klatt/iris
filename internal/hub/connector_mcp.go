@@ -224,12 +224,17 @@ func (h *Hub) connectorAuthenticate(w http.ResponseWriter, ctx context.Context, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	identity, err := h.store.AuthenticateConnectorToken(ctx, token, resource)
+	identity, err := h.mcpLookup(ctx, token, resource)
 	if err != nil {
 		var domain *store.Error
-		if errors.As(err, &domain) {
+		switch {
+		case errors.As(err, &domain):
 			h.connectorUnauthorized(w, invalidToken)
-		} else {
+		case errors.Is(err, context.DeadlineExceeded):
+			// Reads for the console and for other assistants can hold every read connection for
+			// longer than a lookup may take. Nothing is broken, so the assistant can try again.
+			connectorRateLimited(w, 1)
+		default:
 			oauthError(w, http.StatusInternalServerError, "server_error", "the access token could not be checked")
 		}
 		return store.ConnectorIdentity{}, false

@@ -1450,6 +1450,27 @@ func TestConnectorMCPAuthWaitRespectsCancellationAndRevocation(t *testing.T) {
 	}
 }
 
+// The store gives this error when no read connection becomes free in time
+// (TestConnectorTokenCheckWithoutAReadConnectionEndsWithTheDeadline).
+func TestConnectorMCPTokenCheckThatRunsOutOfTimeAsksForARetry(t *testing.T) {
+	h, _ := connectorSetup(t)
+	consoleAccount(t, h, "Person", "member")
+	access, _, _, _ := connectorAccessToken(t, h, "Person")
+	list := mcpRequest("tools/list", 1, nil)
+	lookup := h.mcpLookup
+	h.mcpLookup = func(context.Context, string, string) (store.ConnectorIdentity, error) {
+		return store.ConnectorIdentity{}, fmt.Errorf("read: %w", context.DeadlineExceeded)
+	}
+	w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access))
+	if w.Code != http.StatusTooManyRequests || connectorJSON(t, w)["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") != "1" {
+		t.Errorf("a check that ran out of time got %d, Retry-After %q: %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	h.mcpLookup = lookup
+	if w := connectorCall(h, "POST", "/mcp", list, mcpHeader(access)); w.Code != http.StatusOK {
+		t.Errorf("the same token got %d when a connection was free again: %s", w.Code, w.Body)
+	}
+}
+
 func TestConnectorMCPRateWindowAndFailures(t *testing.T) {
 	h, _ := connectorSetup(t)
 	consoleAccount(t, h, "Person", "member")

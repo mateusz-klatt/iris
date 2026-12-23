@@ -81,6 +81,7 @@ type Hub struct {
 	mcpDeadline              time.Duration
 	mcpAuthWait              time.Duration
 	mcpAuthSlots             chan struct{}
+	mcpLookup                func(ctx context.Context, token, resource string) (store.ConnectorIdentity, error)
 	mcpResponses             int
 	mcpResponsesByAccount    map[string]int
 	mcpAuthenticating        map[string]*connectorAuthGate

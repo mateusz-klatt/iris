@@ -73,6 +73,7 @@ func (h *Hub) EnableConnectors() error {
 	h.store.RetainConnectorAccess(h.connectorIssuer())
 	h.mcpAuthWait = connectorAuthWait
 	h.mcpAuthSlots = make(chan struct{}, 2)
+	h.mcpLookup = h.store.AuthenticateConnectorToken
 	h.mcpResponsesByAccount = make(map[string]int)
 	h.mcpAuthenticating = make(map[string]*connectorAuthGate)
 	h.mcpToolCounts = make(map[string]int)
