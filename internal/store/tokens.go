@@ -46,7 +46,7 @@ func (s *Store) addToken(ctx context.Context, name, host string) (string, error)
 ON CONFLICT(name) DO UPDATE SET
  digest=excluded.digest,created_ms=excluded.created_ms,host_id=excluded.host_id,
  revoked_ms=NULL,last_used_ms=NULL,requests=0,observation_host_id=NULL,legacy_use_ms=NULL,
- observed_mismatch_ms=NULL,denied_mismatch_ms=NULL
+ observed_mismatch_ms=NULL,denied_mismatch_ms=NULL,owner_account_id=NULL,label=NULL
 WHERE HostToken.revoked_ms IS NOT NULL`, name, digest[:], s.clock.Now().UnixMilli(), host)
 		if err != nil {
 			return err
@@ -162,10 +162,14 @@ FROM HostToken WHERE digest=? AND revoked_ms IS NULL`, p.CredentialDigest).Scan(
 	return out, nil
 }
 
+// RevokeToken ends a credential. One that belongs to an account takes its computer's sessions and
+// claims with it, because no other token is bound to that host (ADR 051).
 func (s *Store) RevokeToken(ctx context.Context, name string) (string, error) {
 	var digest []byte
 	err := s.transact(ctx, func(t *transaction) error {
-		err := t.row("SELECT digest FROM HostToken WHERE name=?", name).Scan(&digest)
+		var host string
+		var owned bool
+		err := t.row("SELECT digest,COALESCE(host_id,''),owner_account_id IS NOT NULL FROM HostToken WHERE name=?", name).Scan(&digest, &host, &owned)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail("not_found", "unknown token name")
 		}
@@ -173,7 +177,10 @@ func (s *Store) RevokeToken(ctx context.Context, name string) (string, error) {
 			return err
 		}
 		_, err = t.exec("UPDATE HostToken SET revoked_ms=COALESCE(revoked_ms,?) WHERE name=?", s.clock.Now().UnixMilli(), name)
-		return err
+		if err != nil || !owned {
+			return err
+		}
+		return t.endHostSessions(host, hostScope{})
 	})
 	return base64.RawURLEncoding.EncodeToString(digest), err
 }
