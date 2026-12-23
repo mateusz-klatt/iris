@@ -28,3 +28,7 @@ var removeConnectorSenderSchema string
 
 // removePersonDeliverySchema undoes the mail-to-a-person migration (ADR 046) and, before it, 044.
 var removePersonDeliverySchema = removeRetryClockSchema + "DROP TABLE PersonDelivery; ALTER TABLE ConsoleRevision DROP COLUMN mail_to_you;"
+
+// removeConnectorOwnerSchema undoes only the migration for personal connector clients (ADR 050). A
+// fixture that rewinds to a version from 39 on needs it: migration 039 makes the table anew.
+const removeConnectorOwnerSchema = "DROP INDEX connector_client_owner; ALTER TABLE ConnectorClient DROP COLUMN owner_account_id;"

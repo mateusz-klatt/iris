@@ -40,6 +40,8 @@ const (
 	ConnectorRefreshInterval = 5 * time.Minute
 	// MaxConnectorRedirects bounds one client's registered redirect URIs.
 	MaxConnectorRedirects = 8
+	// MaxOwnConnectorClients bounds the clients one person registers for themselves (ADR 050).
+	MaxOwnConnectorClients = 10
 	// ConnectorResourcePath identifies the issuer and protected resource on the public origin.
 	ConnectorResourcePath = "/mcp"
 	// MaxConnectorOriginBytes bounds both the configured public URL and its normalized origin.
@@ -71,14 +73,18 @@ var (
 	pkceVerifier  = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 )
 
-// ConnectorClient is a pre-registered confidential client. Its secret is never part of it.
+// ConnectorClient is a registered confidential client. Its secret is never part of it. A client
+// without an OwnerAccountID is shared: the hub's owner registered it, and every person can approve
+// it. Any other client is personal: a person registered it, and only their account can use it
+// (ADR 050).
 type ConnectorClient struct {
-	ID           string   `json:"client_id"`
-	Name         string   `json:"name"`
-	AuthMethod   string   `json:"auth_method"`
-	RedirectURIs []string `json:"redirect_uris"`
-	CreatedMS    int64    `json:"created_ms"`
-	Grants       int      `json:"grants"`
+	ID             string   `json:"client_id"`
+	OwnerAccountID string   `json:"owner_account_id,omitempty"`
+	Name           string   `json:"name"`
+	AuthMethod     string   `json:"auth_method"`
+	RedirectURIs   []string `json:"redirect_uris"`
+	CreatedMS      int64    `json:"created_ms"`
+	Grants         int      `json:"grants"`
 }
 
 // ConnectorClientAuth is what the transport saw: the client's ID and secret, and how the
@@ -265,25 +271,35 @@ func browserAuthority(u *url.URL) bool {
 // numericHost matches a host whose last label browsers read as a number, decimal or hexadecimal.
 var numericHost = regexp.MustCompile(`(^|\.)([0-9]+|0[xX][0-9a-fA-F]*)$`)
 
-func validateConnectorClient(name string, redirects []string, method string) error {
+// ValidateConnectorClient checks what a new client is registered with. The details of a refusal
+// name the field at fault, so that a form can mark it.
+func ValidateConnectorClient(name string, redirects []string, method string) error {
+	refuse := func(field, message string) error {
+		return &Error{Code: "bad_request", Message: message, Details: map[string]any{"field": field}}
+	}
+	directs := func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }
 	// The console shows the name inside a sentence about the person, so a direction control in it
 	// could reorder that sentence. The console isolates the name too, for names stored before this.
-	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name ||
-		strings.IndexFunc(name, func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }) >= 0 {
-		return fail("bad_request", "client name must be 1-128 bytes of printable UTF-8 without direction controls or surrounding spaces")
+	if name == "" || !connectorText(name, maxConnectorName) || strings.TrimSpace(name) != name || strings.IndexFunc(name, directs) >= 0 {
+		return refuse("name", "client name must be 1-128 bytes of printable UTF-8 without direction controls or surrounding spaces")
 	}
 	if method != ConnectorSecretBasic && method != ConnectorSecretPost {
-		return fail("bad_request", "auth method must be client_secret_basic or client_secret_post")
+		return refuse("auth_method", "auth method must be client_secret_basic or client_secret_post")
 	}
 	if len(redirects) == 0 || len(redirects) > MaxConnectorRedirects {
-		return fail("bad_request", "a client needs 1-8 redirect URIs")
+		return refuse("redirect_uri", "a client needs 1-8 redirect URIs")
 	}
 	for i, uri := range redirects {
 		if !validRedirectURI(uri) {
-			return fail("bad_request", "a redirect URI must be an HTTPS URI with a host and port a browser accepts and no userinfo, fragment or reserved OAuth query keys")
+			return refuse("redirect_uri", "a redirect URI must be an HTTPS URI with a host and port a browser accepts and no userinfo, fragment or reserved OAuth query keys")
+		}
+		// Any person may choose this URI, and `iris connector client list` writes it to the terminal
+		// of the hub's owner, which could obey a control character in it.
+		if strings.IndexFunc(uri, func(r rune) bool { return unicode.IsControl(r) || directs(r) }) >= 0 {
+			return refuse("redirect_uri", "a redirect URI must not contain control or direction characters")
 		}
 		if slices.Contains(redirects[:i], uri) {
-			return fail("bad_request", "a redirect URI is listed twice")
+			return refuse("redirect_uri", "a redirect URI is listed twice")
 		}
 	}
 	return nil
@@ -344,22 +360,59 @@ func scopesWithout(scopes string, without []string) string {
 
 func scopeHas(scopes, scope string) bool { return slices.Contains(strings.Split(scopes, " "), scope) }
 
-// AddConnectorClient registers a confidential client and returns its secret, which exists
+// AddConnectorClient registers a shared confidential client and returns its secret, which exists
 // nowhere else: only its SHA-256 digest is stored. An empty method is client_secret_basic.
 func (s *Store) AddConnectorClient(ctx context.Context, name string, redirects []string, method string) (ConnectorClient, string, error) {
 	if method == "" {
 		method = ConnectorSecretBasic
 	}
-	if err := validateConnectorClient(name, redirects, method); err != nil {
+	return s.addConnectorClient(ctx, name, redirects, method, func(*transaction) (string, error) { return "", nil })
+}
+
+// AddOwnConnectorClient registers a personal client of the signed-in person and returns its secret,
+// as AddConnectorClient does. before is the account whose password the transport has just verified:
+// its password or access changing since then refuses the registration.
+func (s *Store) AddOwnConnectorClient(ctx context.Context, p Principal, before ConsoleAccount, name, redirectURI, method string) (ConnectorClient, string, error) {
+	return s.addConnectorClient(ctx, name, []string{redirectURI}, method, func(t *transaction) (string, error) {
+		account, err := t.connectorPerson(p)
+		if err != nil {
+			return "", err
+		}
+		if account.ID != before.ID {
+			return "", fail("forbidden", "only the current account may register its own client")
+		}
+		if _, err = t.consoleSnapshot(before); err != nil {
+			return "", err
+		}
+		var registered int
+		if err = t.row("SELECT COUNT(*) FROM ConnectorClient WHERE owner_account_id=?", account.ID).Scan(&registered); err != nil {
+			return "", err
+		}
+		if registered >= MaxOwnConnectorClients {
+			return "", &Error{Code: "conflict", Message: "this account has as many clients as it may register; remove one first",
+				Details: map[string]any{"limit": "connector_client_limit"}}
+		}
+		return account.ID, t.consoleAction(account.ID, account.ID, "connector_client_add")
+	})
+}
+
+// addConnectorClient registers a client for the account that owner names in the same transaction,
+// or a shared one if it names none.
+func (s *Store) addConnectorClient(ctx context.Context, name string, redirects []string, method string, owner func(*transaction) (string, error)) (ConnectorClient, string, error) {
+	if err := ValidateConnectorClient(name, redirects, method); err != nil {
 		return ConnectorClient{}, "", err
 	}
 	secret, digest := connectorSecret()
-	client := ConnectorClient{ID: id("cc_"), Name: name, AuthMethod: method, RedirectURIs: slices.Clone(redirects), Grants: 0}
+	client := ConnectorClient{ID: id("cc_"), Name: name, AuthMethod: method, RedirectURIs: slices.Clone(redirects)}
 	uris, _ := json.Marshal(client.RedirectURIs) // a []string of valid UTF-8 always encodes
 	err := s.transact(ctx, func(t *transaction) error {
+		var err error
+		if client.OwnerAccountID, err = owner(t); err != nil {
+			return err
+		}
 		client.CreatedMS = t.s.clock.Now().UnixMilli()
-		_, err := t.execQuiet("INSERT INTO ConnectorClient(id,name,secret_digest,auth_method,redirect_uris,created_ms) VALUES(?,?,?,?,?,?)",
-			client.ID, client.Name, digest, client.AuthMethod, string(uris), client.CreatedMS)
+		_, err = t.execQuiet("INSERT INTO ConnectorClient(id,name,secret_digest,auth_method,redirect_uris,created_ms,owner_account_id) VALUES(?,?,?,?,?,?,NULLIF(?,''))",
+			client.ID, client.Name, digest, client.AuthMethod, string(uris), client.CreatedMS, client.OwnerAccountID)
 		return err
 	})
 	if err != nil {
@@ -368,30 +421,58 @@ func (s *Store) AddConnectorClient(ctx context.Context, name string, redirects [
 	return client, secret, nil
 }
 
-// ListConnectorClients lists every client with its number of grants that still hold a live
-// credential. No secret is read. A row that cannot be read fails the whole list.
+// ListConnectorClients lists every client, shared and personal, for the hub's owner.
 func (s *Store) ListConnectorClients(ctx context.Context) ([]ConnectorClient, error) {
-	clients := []ConnectorClient{}
+	var clients []ConnectorClient
+	err := s.readTransact(ctx, func(t *transaction) (err error) {
+		clients, err = t.connectorClients("TRUE")
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return clients, nil
+}
+
+// OwnConnectorClients lists the signed-in person's personal clients.
+func (s *Store) OwnConnectorClients(ctx context.Context, p Principal) ([]ConnectorClient, error) {
+	var clients []ConnectorClient
 	err := s.readTransact(ctx, func(t *transaction) error {
-		rows, err := t.rows(`SELECT c.id,c.name,c.auth_method,c.redirect_uris,c.created_ms,
- (SELECT COUNT(*) FROM ConnectorGrant g WHERE g.client_id=c.id AND `+liveConnectorGrant+`)
- FROM ConnectorClient c ORDER BY c.created_ms,c.id`, t.connectorNow())
+		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var c ConnectorClient
-			var uris string
-			rows.Scan(&c.ID, &c.Name, &c.AuthMethod, &uris, &c.CreatedMS, &c.Grants)
-			if err := decodeRedirects(uris, &c); err != nil {
-				return err
-			}
-			clients = append(clients, c)
-		}
-		return rows.Err()
+		clients, err = t.connectorClients("c.owner_account_id=?2", account.ID)
+		return err
 	})
 	if err != nil {
+		return nil, err
+	}
+	return clients, nil
+}
+
+// connectorClients lists the clients c that where selects, each with its number of grants that
+// still hold a live credential. No secret is read. A row that cannot be read fails the whole
+// list. The arguments of where start at ?2.
+func (t *transaction) connectorClients(where string, args ...any) ([]ConnectorClient, error) {
+	rows, err := t.rows(`SELECT c.id,COALESCE(c.owner_account_id,''),c.name,c.auth_method,c.redirect_uris,c.created_ms,
+ (SELECT COUNT(*) FROM ConnectorGrant g WHERE g.client_id=c.id AND `+liveConnectorGrant+`)
+ FROM ConnectorClient c WHERE `+where+` ORDER BY c.created_ms,c.id`, append([]any{t.connectorNow()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	clients := []ConnectorClient{}
+	for rows.Next() {
+		var c ConnectorClient
+		var uris string
+		rows.Scan(&c.ID, &c.OwnerAccountID, &c.Name, &c.AuthMethod, &uris, &c.CreatedMS, &c.Grants)
+		if err := decodeRedirects(uris, &c); err != nil {
+			return nil, err
+		}
+		clients = append(clients, c)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return clients, nil
@@ -406,22 +487,48 @@ func decodeRedirects(uris string, c *ConnectorClient) error {
 	return nil
 }
 
-// RemoveConnectorClient removes a client with every grant it holds. A signed request of the
-// client is refused from then on, because each use looks the client up again.
+// RemoveConnectorClient removes any client, shared or personal, for the hub's owner.
 func (s *Store) RemoveConnectorClient(ctx context.Context, clientID string) error {
+	return s.transact(ctx, func(t *transaction) error { return t.removeConnectorClient(clientID) })
+}
+
+// RemoveOwnConnectorClient removes one of the signed-in person's personal clients. A shared client
+// and anyone else's are unknown to them.
+func (s *Store) RemoveOwnConnectorClient(ctx context.Context, p Principal, clientID string) error {
 	return s.transact(ctx, func(t *transaction) error {
-		if err := t.revokeConnectorGrants("client_id=?", clientID); err != nil {
-			return err
-		}
-		result, err := t.execQuiet("DELETE FROM ConnectorClient WHERE id=?", clientID)
+		account, err := t.connectorPerson(p)
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return fail("not_found", "unknown connector client")
+		var known bool
+		if err = t.row("SELECT 1 FROM ConnectorClient WHERE id=? AND owner_account_id=?", clientID, account.ID).Scan(&known); err != nil {
+			return missing(err, "unknown connector client")
 		}
-		return nil
+		if err = t.removeConnectorClient(clientID); err != nil {
+			return err
+		}
+		return t.consoleAction(account.ID, account.ID, "connector_client_remove")
 	})
+}
+
+// removeConnectorClient removes a client with every grant it holds. A signed request of the client
+// is refused from then on, because each use looks the client up again.
+func (t *transaction) removeConnectorClient(clientID string) error {
+	// A revocation persists the connector clock like every connector write.
+	if _, err := t.persistConnectorClock(); err != nil {
+		return err
+	}
+	if err := t.revokeConnectorGrants("client_id=?", clientID); err != nil {
+		return err
+	}
+	result, err := t.execQuiet("DELETE FROM ConnectorClient WHERE id=?", clientID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return fail("not_found", "unknown connector client")
+	}
+	return nil
 }
 
 // revokeConnectorGrants deletes the grants that where selects, with their codes and refresh
@@ -471,20 +578,25 @@ func (t *transaction) revokeConnectorGrantAudited(grant, account, action string)
 // snapshot starts, without migrating or scrubbing the copy. Migration 039 removes
 // every grant from an older snapshot. The snapshot's connector clock floor applies, as it
 // would on the hub: from schema 40 the stored one, and in schema 39 the one migration 040
-// would compute.
+// would compute. Only a snapshot from connectorOwnerVersion on can hold a personal client.
 func CountCopiedConnectorGrants(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	var version, count int
 	if err := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); err != nil || version < 39 {
 		return 0, err
 	}
-	var err error
-	if version == 39 {
-		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromProven, now.UnixMilli()).Scan(&count)
-	} else {
-		err = db.QueryRowContext(ctx, countLiveConnectorGrantsFromStored, now.UnixMilli()).Scan(&count)
+	query := countLiveConnectorGrantsFromStored
+	switch {
+	case version == 39:
+		query = countLiveConnectorGrantsFromProven
+	case version >= connectorOwnerVersion:
+		query += connectorGrantClientEligible
 	}
+	err := db.QueryRowContext(ctx, query, now.UnixMilli()).Scan(&count)
 	return count, err
 }
+
+// connectorOwnerVersion is the schema that added ConnectorClient.owner_account_id (ADR 050).
+const connectorOwnerVersion = 45
 
 const (
 	// liveConnectorGrant selects grants that hold a credential still live at ?1.
@@ -516,6 +628,10 @@ const (
 
 	countLiveConnectorGrantsFromStored = "WITH floor(ms) AS (" + storedConnectorFloor + ")" + countLiveConnectorGrants
 	countLiveConnectorGrantsFromProven = "WITH floor(ms) AS (" + provenConnectorFloor + ")" + countLiveConnectorGrants
+
+	// connectorGrantClientEligible narrows a query on grants g to those whose client may act for
+	// their account.
+	connectorGrantClientEligible = ` AND EXISTS(SELECT 1 FROM ConnectorClient c WHERE c.id=g.client_id AND ` + connectorClientForGrantSQL + `)`
 )
 
 const (
@@ -655,10 +771,14 @@ DELETE FROM ConnectorKey;`
 // runs it with newConnectorKey, so the authorization endpoint itself never writes.
 const ensureConnectorKeySQL = "INSERT OR IGNORE INTO ConnectorKey(id,key) VALUES(1,?)"
 
+// connectorClient finds a client that can be used now. A personal client is unknown while its
+// owner's account may not use connectors.
 func (t *transaction) connectorClient(clientID string) (ConnectorClient, error) {
 	var c ConnectorClient
 	var uris string
-	err := t.row("SELECT id,name,auth_method,redirect_uris,created_ms FROM ConnectorClient WHERE id=?", clientID).Scan(&c.ID, &c.Name, &c.AuthMethod, &uris, &c.CreatedMS)
+	err := t.row(`SELECT c.id,COALESCE(c.owner_account_id,''),c.name,c.auth_method,c.redirect_uris,c.created_ms
+ FROM ConnectorClient c LEFT JOIN ConsoleAccount a ON a.id=c.owner_account_id WHERE c.id=? AND `+connectorClientUsableSQL, clientID).
+		Scan(&c.ID, &c.OwnerAccountID, &c.Name, &c.AuthMethod, &uris, &c.CreatedMS)
 	if err != nil {
 		return c, absent(err, "invalid_client", "unknown connector client")
 	}
@@ -779,10 +899,11 @@ func (t *transaction) connectorPerson(p Principal) (ConsoleAccount, error) {
 
 // connectorRequest verifies a signed request in constant time and returns it with its client.
 // A value that is malformed, signed under another key or before the last restart, expired or
-// already decided is unknown.
+// already decided is unknown. So is a request of a personal client to any account but its owner's:
+// that account learns nothing about the client and cannot spend the owner's request.
 // The client and its redirect URI are looked up again, so removing a client or a redirect URI
 // refuses its requests at once.
-func (t *transaction) connectorRequest(value, resource string) (connectorRequest, ConnectorClient, error) {
+func (t *transaction) connectorRequest(account ConsoleAccount, value, resource string) (connectorRequest, ConnectorClient, error) {
 	var r connectorRequest
 	key, floor, err := t.connectorKey()
 	if err != nil {
@@ -802,6 +923,9 @@ func (t *transaction) connectorRequest(value, resource string) (connectorRequest
 		return r, ConnectorClient{}, fail("not_found", "unknown or expired connector request")
 	}
 	client, err := t.connectorRedirect(r.ClientID, r.RedirectURI)
+	if err == nil && client.OwnerAccountID != "" && client.OwnerAccountID != account.ID {
+		return connectorRequest{}, ConnectorClient{}, fail("not_found", "unknown or expired connector request")
+	}
 	return r, client, err
 }
 
@@ -809,10 +933,11 @@ func (t *transaction) connectorRequest(value, resource string) (connectorRequest
 func (s *Store) ConnectorConsentRequest(ctx context.Context, resource string, p Principal, request string) (ConnectorConsent, error) {
 	var consent ConnectorConsent
 	err := s.readTransact(ctx, func(t *transaction) error {
-		if _, err := t.connectorPerson(p); err != nil {
+		account, err := t.connectorPerson(p)
+		if err != nil {
 			return err
 		}
-		r, client, err := t.connectorRequest(request, resource)
+		r, client, err := t.connectorRequest(account, request, resource)
 		consent = ConnectorConsent{
 			ClientName:  client.Name,
 			Scopes:      strings.Split(r.Scopes, " "),
@@ -852,7 +977,7 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 		if err != nil {
 			return err
 		}
-		r, client, err := t.connectorRequest(request, resource)
+		r, client, err := t.connectorRequest(account, request, resource)
 		if err != nil {
 			return err
 		}
@@ -889,16 +1014,19 @@ func (s *Store) decideConnectorRequest(ctx context.Context, resource string, p P
 
 // authenticateConnectorClient compares the digest of the presented secret with the stored
 // one in constant time. An unknown client is compared against a digest no secret has, so it
-// costs the same lookup and comparison as a known one.
+// costs the same lookup and comparison as a known one. The owner of a personal client is checked
+// only after that comparison.
 func (t *transaction) authenticateConnectorClient(auth ConnectorClientAuth) error {
 	stored := make([]byte, sha256.Size)
 	var method string
-	err := t.row("SELECT secret_digest,auth_method FROM ConnectorClient WHERE id=?", auth.ID).Scan(&stored, &method)
+	var usable bool
+	err := t.row(`SELECT c.secret_digest,c.auth_method,`+connectorClientUsableSQL+`
+ FROM ConnectorClient c LEFT JOIN ConsoleAccount a ON a.id=c.owner_account_id WHERE c.id=?`, auth.ID).Scan(&stored, &method, &usable)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	match := subtle.ConstantTimeCompare(connectorDigest(auth.Secret), stored) == 1
-	if err != nil || !match || method != auth.Method {
+	if err != nil || !match || !usable || method != auth.Method {
 		return fail("invalid_client", "client authentication failed")
 	}
 	return nil
@@ -1016,9 +1144,9 @@ type connectorCodeRow struct {
 // unknown code.
 func (t *transaction) connectorCode(digest []byte, clientID string, now int64) (connectorCodeRow, error) {
 	var c connectorCodeRow
-	err := t.row(`SELECT c.grant_id,g.account_id,c.redirect_uri,c.code_challenge,c.used_ms,g.scopes,g.resource
- FROM ConnectorCode c JOIN ConnectorGrant g ON g.id=c.grant_id JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE c.digest=? AND c.expires_ms>? AND g.client_id=? AND `+connectorAccountEligibleSQL, digest, now, clientID).Scan(&c.grant, &c.account, &c.redirect, &c.challenge, &c.used, &c.scopes, &c.resource)
+	err := t.row(`SELECT o.grant_id,g.account_id,o.redirect_uri,o.code_challenge,o.used_ms,g.scopes,g.resource
+ FROM ConnectorCode o JOIN ConnectorGrant g ON g.id=o.grant_id`+connectorGrantPartiesSQL+`
+ WHERE o.digest=? AND o.expires_ms>? AND g.client_id=? AND `+connectorGrantEligibleSQL, digest, now, clientID).Scan(&c.grant, &c.account, &c.redirect, &c.challenge, &c.used, &c.scopes, &c.resource)
 	return c, absent(err, "invalid_grant", "unknown or expired authorization code")
 }
 
@@ -1071,8 +1199,8 @@ func (t *transaction) connectorRefresh(digest []byte, clientID, configuredResour
 	var r connectorRefreshRow
 	var spent sql.NullInt64
 	err := t.row(`SELECT r.grant_id,g.account_id,r.expires_ms,r.spent_ms,g.scopes,g.resource
- FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id JOIN ConsoleAccount a ON a.id=g.account_id
- WHERE r.digest=? AND r.expires_ms>? AND g.client_id=? AND `+connectorAccountEligibleSQL, digest, now, clientID).Scan(&r.grant, &r.account, &r.expires, &spent, &r.scopes, &r.resource)
+ FROM ConnectorRefresh r JOIN ConnectorGrant g ON g.id=r.grant_id`+connectorGrantPartiesSQL+`
+ WHERE r.digest=? AND r.expires_ms>? AND g.client_id=? AND `+connectorGrantEligibleSQL, digest, now, clientID).Scan(&r.grant, &r.account, &r.expires, &spent, &r.scopes, &r.resource)
 	if err != nil {
 		return r, absent(err, "invalid_grant", "unknown or expired refresh token")
 	}
@@ -1171,15 +1299,27 @@ type connectorAccess struct {
 	account                           ConsoleAccount
 }
 
-const connectorAccountEligibleSQL = "a.disabled=0 AND a.role IN ('operator','member')"
+const (
+	connectorAccountEligibleSQL = "a.disabled=0 AND a.role IN ('operator','member')"
+	// connectorClientUsableSQL holds for a shared client c, and for a personal one while the account
+	// a of its owner may use connectors.
+	connectorClientUsableSQL = "(c.owner_account_id IS NULL OR (" + connectorAccountEligibleSQL + "))"
+	// connectorClientForGrantSQL holds when the client c of a grant g is shared or belongs to the
+	// grant's own account. Consent never makes another grant. Every use checks it again.
+	connectorClientForGrantSQL = "(c.owner_account_id IS NULL OR c.owner_account_id=g.account_id)"
+	// connectorGrantPartiesSQL joins a grant g to its client c and its account a, and
+	// connectorGrantEligibleSQL holds while the client may act for that account.
+	connectorGrantPartiesSQL  = " JOIN ConnectorClient c ON c.id=g.client_id JOIN ConsoleAccount a ON a.id=g.account_id"
+	connectorGrantEligibleSQL = connectorAccountEligibleSQL + " AND " + connectorClientForGrantSQL
+)
 
 // connectorAccess resolves an access token to its grant and account as they are now. An
 // expired token, a revoked grant and a disabled account are all unauthorized.
 func (t *transaction) connectorAccess(digest []byte, resource string) (connectorAccess, error) {
 	var a connectorAccess
 	var account string
-	err := t.row(`SELECT g.id,g.client_id,c.name,g.access_scopes,g.account_id FROM ConnectorGrant g JOIN ConsoleAccount a ON a.id=g.account_id
- JOIN ConnectorClient c ON c.id=g.client_id WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND `+connectorAccountEligibleSQL,
+	err := t.row(`SELECT g.id,g.client_id,c.name,g.access_scopes,g.account_id FROM ConnectorGrant g`+connectorGrantPartiesSQL+`
+ WHERE g.access_digest=? AND g.access_expires_ms>? AND g.resource=? AND `+connectorGrantEligibleSQL,
 		digest, t.connectorNow(), resource).Scan(&a.grant, &a.client, &a.clientName, &a.scopes, &account)
 	if err != nil {
 		return a, absent(err, "unauthorized", "the connector access token is not valid")

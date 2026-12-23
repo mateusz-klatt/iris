@@ -1579,7 +1579,7 @@ func TestConnectorAdmissionLoadFailurePreservesIssuedCredentials(t *testing.T) {
 // A storage failure at any boundary of a connector operation leaves no partial credential,
 // and the retry succeeds.
 func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, operation := range []string{"add", "list", "remove", "request", "consent", "approve", "deny", "exchange", "exchange-offline", "refresh",
+	for _, operation := range []string{"add", "add-own", "list", "list-own-clients", "remove", "remove-own", "request", "consent", "approve", "deny", "exchange", "exchange-offline", "refresh",
 		"revoke", "revoke-unknown", "authenticate", "call", "list-grants", "revoke-grant", "list-own", "revoke-own", "disable", "sweep"} {
 		t.Run(operation, func(t *testing.T) {
 			err := sweepConnectorFaults(t, func(t *testing.T) (*connectorFixture, func() error) {
@@ -1594,10 +1594,9 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				current, err := f.s.GetConsoleAccount(t.Context(), f.account.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				current := f.current(t)
+				own := f.personal(t)
+				own.code(t, "iris.read", 6)
 				if operation == "sweep" {
 					// The redeemed codes expire, so the connector batch has rows to remove. The sweep
 					// saves its clocks in an earlier transaction, which is no partial state. Saved
@@ -1612,10 +1611,16 @@ func TestConnectorStorageFailuresRollBackAndRetry(t *testing.T) {
 					switch operation {
 					case "add":
 						_, _, err = f.s.AddConnectorClient(t.Context(), "Added", []string{connectorTestRedirect}, "")
+					case "add-own":
+						_, _, err = f.s.AddOwnConnectorClient(t.Context(), f.person, current, "Added", connectorTestRedirect, ConnectorSecretBasic)
 					case "list":
 						_, err = f.s.ListConnectorClients(t.Context())
+					case "list-own-clients":
+						_, err = f.s.OwnConnectorClients(t.Context(), f.person)
 					case "remove":
 						err = f.s.RemoveConnectorClient(t.Context(), f.client.ID)
+					case "remove-own":
+						err = f.s.RemoveOwnConnectorClient(t.Context(), f.person, own.client.ID)
 					case "request":
 						_, err = f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 5))
 					case "consent":
@@ -1911,7 +1916,7 @@ func TestCountCopiedConnectorGrantsFromSchema39(t *testing.T) {
 	f := newConnectorFixture(t)
 	f.tokens(t, "iris.read", 1)
 	f.legacyTwin(t, "iris.read offline_access", 2)
-	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
+	if _, err := f.s.db.Exec(removeConnectorOwnerSchema + removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
 PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
@@ -1933,7 +1938,7 @@ func TestCountCopiedConnectorGrantsFromSchema39OnAClockSetBack(t *testing.T) {
 	issued := f.clock.Now()
 	f.clock.advance(ConnectorAccessLifetime + time.Minute)
 	f.legacyTwin(t, "iris.read", 2)
-	if _, err := f.s.db.Exec(removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
+	if _, err := f.s.db.Exec(removeConnectorOwnerSchema + removeConnectorSenderSchema + `DROP TABLE ConnectorRequestExpiry;
 DROP INDEX connector_refresh_grant_spent;
 DROP INDEX connector_grant_expiry;
 PRAGMA user_version=39;` + removePersonDeliverySchema); err != nil {
@@ -1960,8 +1965,18 @@ func TestConnectorRefusesAStoredRedirectNoBrowserCanOpen(t *testing.T) {
 func TestConnectorListsRefuseRowsTheyCannotRead(t *testing.T) {
 	f := newConnectorFixture(t)
 	f.tokens(t, "iris.read", 1)
+	f.personal(t)
 	operator := newSessionAccount(t, f.s, "operator", "operator")
 	op := issueTestSession(t, f.s, operator, 9)
+	refuse := func() {
+		t.Helper()
+		if clients, err := f.s.ListConnectorClients(t.Context()); err == nil || clients != nil {
+			t.Fatalf("an unreadable client listed as %+v, %v", clients, err)
+		}
+		if clients, err := f.s.OwnConnectorClients(t.Context(), f.person); err == nil || clients != nil {
+			t.Fatalf("a person's unreadable client listed as %+v, %v", clients, err)
+		}
+	}
 	corrupt := func(query string) {
 		t.Helper()
 		if _, err := f.s.db.Exec(query); err != nil {
@@ -1974,18 +1989,14 @@ func TestConnectorListsRefuseRowsTheyCannotRead(t *testing.T) {
 	}
 	corrupt("UPDATE ConnectorGrant SET created_ms=1")
 	corrupt("UPDATE ConnectorClient SET redirect_uris='not json'")
-	if clients, err := f.s.ListConnectorClients(t.Context()); err == nil || clients != nil {
-		t.Fatalf("an unreadable client listed as %+v, %v", clients, err)
-	}
+	refuse()
 	// An authorization request fails as a storage error, not as an OAuth refusal a client sees.
 	_, err := f.s.RequestConnectorAuthorization(t.Context(), connectorTestResource, f.authorization("iris.read", 2))
 	if err == nil || errors.As(err, new(*Error)) {
 		t.Fatalf("an unreadable client gave %v", err)
 	}
 	corrupt("UPDATE ConnectorClient SET redirect_uris='[]',created_ms='later'")
-	if clients, err := f.s.ListConnectorClients(t.Context()); err == nil || clients != nil {
-		t.Fatalf("an unreadable client listed as %+v, %v", clients, err)
-	}
+	refuse()
 }
 
 // Two refreshes with one token race. The store serializes them: one rotates, and the other

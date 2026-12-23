@@ -1,7 +1,7 @@
 # ADR 050: A signed-in person adds their own remote MCP connector client
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #794. Amends
-[ADR 045](045-remote-mcp-connector.md). Not built.
+[ADR 045](045-remote-mcp-connector.md). Slice 1 of the [rollout](#rollout) is built.
 
 ## Context
 
@@ -99,7 +99,9 @@ single-element JSON array in `ConnectorClient.redirect_uris`.
 Any enabled account (operator or member) may supply any HTTPS callback URI that satisfies ADR 045's
 `validRedirectURI`: absolute `https://`, at most 2,048 bytes, a host and non-blocked port browsers
 accept, no userinfo, no fragment, and no query keys reserved for OAuth responses (`state`, `iss`,
-`code`, `error`, `error_description`, `error_uri`, checked after percent-decoding). Iris never
+`code`, `error`, `error_description`, `error_uri`, checked after percent-decoding). A new URI also
+has no control characters and no `Bidi_Control`: any person may now choose one, and
+`iris connector client list` prints it to the hub owner's terminal. Iris never
 fetches `redirect_uri` itself; only the browser navigates to it.
 
 Members are not restricted to a hardcoded list of assistant hostnames. ChatGPT and Gemini display
@@ -215,7 +217,7 @@ In the console UI (`web/src/`):
 
 ### 7. Migration and rollback
 
-The next free schema migration (noting that migration `044` is planned for [ADR 047](047-retry-clock.md) / #677) runs:
+Schema migration `045` (`044` is [ADR 047](047-retry-clock.md), #677) runs:
 
 ```sql
 ALTER TABLE ConnectorClient ADD COLUMN owner_account_id TEXT REFERENCES ConsoleAccount(id);
