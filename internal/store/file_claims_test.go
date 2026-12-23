@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -421,8 +422,9 @@ func TestTheSessionsOwnWorktreeMustStillBeItsHistory(t *testing.T) {
 	expectError(t, s, "touch_files", filesTouch(parent, "rewritten", rewritten), "conflict")
 }
 
-// A worktree is the session's own however its separators, a trailing slash or, with a drive
-// letter, its case are spelled; a POSIX path differing in case is another directory.
+// A worktree is the session's own however its separators, a trailing slash or, on Windows, its case
+// are spelled, on a drive or a network share, with or without \\?\. A POSIX path differing in case is
+// another directory, and so is a Windows root that differs in the dot or space at its end.
 func TestWorktreeSpellingsOfOneDirectoryAreTheSame(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -432,6 +434,11 @@ func TestWorktreeSpellingsOfOneDirectoryAreTheSame(t *testing.T) {
 		{"/src/app", "/src/app/", true},
 		{"/src/App", "/src/app", false},
 		{`C:\Repo`, `D:\Repo`, false},
+		{`\\server\share\Repo`, "//SERVER/share/repo/", true},
+		{`\\server\share\Repo`, `\\server\second\Repo`, false},
+		{`\\?\C:\outer\child `, `\\?\c:\Outer\child \`, true},
+		{`\\?\C:\outer\child `, `\\?\C:\outer\child.`, false},
+		{`\\?\C:\outer\child `, `C:\outer\child`, false},
 		{`/src/a\b`, "/src/a/b", false},
 	} {
 		if got := sameWorktree(c.a, c.b); got != c.same {
@@ -439,16 +446,19 @@ func TestWorktreeSpellingsOfOneDirectoryAreTheSame(t *testing.T) {
 		}
 	}
 	s, _, _ := testStore(t)
-	out := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: "win", Cwd: `C:\Repo`, Worktree: `C:\Repo`, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook"})
-	win := Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
-	snap := func(kind string, status map[string]string) map[string]any {
-		r := win
-		r.Kind, r.Status, r.Worktree = kind, status, "c:/repo"
-		return call(t, s, "reconcile", r)
-	}
-	snap("before", map[string]string{})
-	if got := snap("after", map[string]string{"main.go": " M"})["claimed"]; !reflect.DeepEqual(got, []string{"main.go"}) {
-		t.Fatalf("another spelling of the worktree claimed %v", got)
+	for i, c := range []struct{ registered, later string }{
+		{`C:\Repo`, "c:/repo"},
+		{`\\server\share\Repo`, "//SERVER/share/repo/"},
+	} {
+		out := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: c.registered, Cwd: c.registered, Worktree: c.registered, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook"})
+		snap := func(kind string, status map[string]string) any {
+			return call(t, s, "reconcile", Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64), Kind: kind, Status: status, Worktree: c.later})["claimed"]
+		}
+		snap("before", map[string]string{})
+		changed := fmt.Sprintf("main%d.go", i)
+		if got := snap("after", map[string]string{changed: " M"}); !reflect.DeepEqual(got, []string{changed}) {
+			t.Errorf("a session in %s claimed %v after a status from %s", c.registered, got, c.later)
+		}
 	}
 }
 
@@ -654,5 +664,39 @@ func TestAnExplicitClaimInAWindowsCheckoutFoldsWin32Names(t *testing.T) {
 	var stored string
 	if err := s.db.QueryRow("SELECT path FROM Claim WHERE fence=?", fence).Scan(&stored); err != nil || stored != "src./z.ts" {
 		t.Fatalf("a POSIX name was folded to %q, %v", stored, err)
+	}
+}
+
+// A prefix claim names a directory. Windows keeps a space or several dots at the end of a name that
+// has more names after it, so the claim keeps them too and meets the edits below that directory.
+func TestAPrefixClaimInAWindowsCheckoutKeepsItsDirectorysName(t *testing.T) {
+	s, _, _ := testStore(t)
+	start := func(session string) Request {
+		out := call(t, s, "sessions", Request{Client: "codex", Host: "host", SessionID: session, Cwd: `C:\snapper`, Worktree: `C:\snapper`, RemoteURL: superRemote, RootCommit: "snapper-root", Source: "hook"})
+		return Request{ExecutionID: out["execution_id"].(string), Generation: out["generation"].(int64)}
+	}
+	holder, editor := start("holder"), start("editor")
+	frontend := ClaimGroup{Worktree: `C:\snapper\frontend`, RemoteURL: frontendRemote, RootCommit: "frontend-root"}
+	for _, c := range []struct{ claimed, stored, edited string }{
+		{"frontend/src ", "src ", "src /x.ts"},
+		{"frontend/lib..", "lib..", "lib../x.ts"},
+		{"frontend/doc.", "doc", "doc/x.ts"},
+	} {
+		single := claimRequest(holder, "single "+c.claimed, c.claimed, "prefix")
+		checkout := frontend
+		checkout.Prefix = "frontend"
+		single.Checkout = &checkout
+		batched := checkout
+		batched.Claims = []ClaimSpec{{Kind: "prefix", Path: c.claimed}}
+		for route, request := range map[string]Request{"claim_files": single, "claim_batch": batchRequest(holder, "batch "+c.claimed, nil, batched)} {
+			call(t, s, route, request)
+			edit := frontend
+			edit.Paths = []string{c.edited}
+			conflicts := call(t, s, "touch_files", filesTouch(editor, route+c.edited, edit))["conflicts"].([]map[string]any)
+			if len(conflicts) != 1 || conflicts[0]["claimed_path"] != c.stored {
+				t.Errorf("%s of %q, then an edit of %q: conflicts %v, want one with %q", route, c.claimed, c.edited, conflicts, c.stored)
+			}
+			call(t, s, "release", Request{ExecutionID: holder.ExecutionID, Generation: holder.Generation, All: true})
+		}
 	}
 }

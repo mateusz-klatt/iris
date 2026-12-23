@@ -132,7 +132,9 @@ project, "whether one works in the snapper-frontend checkout or in the submodule
      place in the session's worktree as its prefix. The hub validates it as it does any explicit
      claim's, then takes the prefix off; a path that does not lie below it is refused. In a
      Windows checkout, one on a drive or a network share, with or without `\\?\`, its names first
-     lose the trailing dots and spaces Windows strips, as the hook's paths do (ADR 003). Aliases
+     lose the trailing dots and spaces Windows strips, as the hook's paths do (ADR 003). A prefix
+     names a directory, so its last name loses only what Windows strips from a name with more after
+     it, and the claim meets the edits below that directory (#768). Aliases
      such as `./frontend/src` are placed like `frontend/src`. A path that leaves the worktree, `.`
      for the whole repository, or one with a backslash or a drive goes on the plain route
      unchanged, where the hub judges it as it always has.
