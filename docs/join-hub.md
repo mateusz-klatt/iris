@@ -46,13 +46,15 @@ iris setup --hub https://<hub> --enroll
 
 Setup shows what it will change and asks for the code from the console. The code works once, for five
 minutes. The hub answers it with the computer's host ID and its token, and setup saves both. Then it
-integrates the clients and runs `iris doctor`, as usual. Three things are different from a token of the
+integrates the clients and runs `iris doctor`, as usual. Some things are different from a token of the
 hub's owner:
 
 - As a `member` you work only in the repositories where the console gives you `rw`, and you can't
   create one. In any other checkout hooks allow the edits and claim nothing, and `iris doctor` says why.
 - The hub chooses the host ID. A computer that already works with a hub gets a new one, so handle its
   mail first and start fresh sessions afterwards. Setup reminds you.
+- If the computer worked with another hub until now, stop every client before you run setup. Until it
+  restarts, a running `iris mcp` or `iris watch` sends the new token to the old hub.
 - The new token replaces the one that is in the token file. Setup refuses if that is the owner's token
   of a hub that Iris installed on this computer.
 

@@ -16,14 +16,19 @@ import (
 // iris setup --enroll adds this computer to a hub with a code from the console (ADR 051). A person makes
 // the code there. The hub answers it once with the computer's host ID and its token.
 
-// printEnrollPlan says what the code will change here. current is the host ID that clients use now.
-func printEnrollPlan(out io.Writer, tokenFile, current string) {
+// printEnrollPlan says what the code will change here. The clients use the hub at oldHub and the host ID
+// current now.
+func printEnrollPlan(out io.Writer, tokenFile, current, oldHub, newHub string) {
 	_, _ = fmt.Fprintf(out, "This computer's token: %s (from the hub, for a code, with a new host ID)\n", tokenFile)
 	if tokenMissing(tokenFile) {
 		return
 	}
 	_, _ = fmt.Fprintf(out, "It replaces the token that is there now. The new host ID replaces %s.\n%s\n%s\n",
 		first(current, "the one in use"), newHostIDStarts, oldHostIDEnds)
+	if !sameHub(oldHub, newHub) {
+		_, _ = fmt.Fprintf(out, "Stop every running client before you go on, because this hub replaces %s. Until it restarts, a running iris mcp or iris watch sends the new token to that address.\n",
+			hubclient.RedactURL(oldHub))
+	}
 }
 
 // askForCode reads the code from standard input, never from an argument, which other users of the
@@ -75,8 +80,9 @@ func enrollComputer(out io.Writer, code, configFile string, update hubclient.Fil
 		return errors.New("the hub did not answer with a host ID and a token, so nothing changed")
 	}
 	update.HostID = answer.HostID
-	// The settings go first. The other way round, the new token could go to the hub that the old
-	// settings name.
+	// The settings go first. The other way round, a client that starts in between would send the new
+	// token to the hub that the old settings name. One that runs already does so until it restarts,
+	// because it keeps the address and reads the token each time. So the plan asks to stop them.
 	err := hubclient.UpdateConfig(configFile, update)
 	if err == nil {
 		err = config.SaveToken(update.TokenFile, answer.Token)

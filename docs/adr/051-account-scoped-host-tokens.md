@@ -209,8 +209,13 @@ short-lived single-use code:
    integration and `iris doctor`.
    - The code works once. So before setup sends it, it checks that the token file can be replaced and
      that `client.json` is still the file that the person confirmed.
-   - It writes `client.json` first. The other way round, the new token could go to the hub that the
-     old settings name.
+   - It writes `client.json` first. The other way round, a client that starts in between would send the
+     new token to the hub that the old settings name.
+   - **The order doesn't protect a computer that moves from one hub to another.** There is one token
+     file for both. A running `iris mcp` or `iris watch` keeps the old address until it restarts but
+     reads the token each time, so it sends the new token to the old hub. Setup therefore asks the
+     person to stop every client first. And between the two writes, or if the token can't be saved, the
+     old token goes to the new hub. Only a token that is tied to its hub would end both.
    - It installs no service, also for a loopback address: the hub that made the code already runs, and
      the address can be the end of a tunnel.
    - It refuses if the hub's service on this computer reads its owner token from the same file. The new

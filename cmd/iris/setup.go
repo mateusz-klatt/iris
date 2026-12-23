@@ -202,7 +202,7 @@ func setup(args []string, env setupEnv) int {
 	current, _ := resolved.EffectiveHost(env.hostname)
 	host := first(*hostIDFlag, current)
 	if *enroll {
-		printEnrollPlan(env.out, tokenFile, terminal(current))
+		printEnrollPlan(env.out, tokenFile, terminal(current), resolved.HubURL(), hubURL)
 	} else if localService.enroll {
 		if !config.ValidHostID(host) {
 			_, _ = fmt.Fprintln(env.errw, "this computer's name cannot be its host ID: run iris setup again with --host-id ID")
