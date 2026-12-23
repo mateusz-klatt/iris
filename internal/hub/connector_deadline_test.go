@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -235,6 +236,60 @@ func TestConnectorRepliesToAStalledClientEndOnTheDeadline(t *testing.T) {
 			t.Errorf("%s: the write ended with %v, want a passed deadline", tc.name, err)
 		}
 		within(t, stalled[i].closed, tc.name+": the hub kept the connection")
+	}
+}
+
+// writerWithDeadline answers SetWriteDeadline with err.
+type writerWithDeadline struct {
+	http.ResponseWriter
+	err error
+}
+
+func (w writerWithDeadline) SetWriteDeadline(time.Time) error { return w.err }
+
+// If a wrapper hides the deadlines of the server's writer, no connector reply has one. The log says
+// so once. It says nothing for a client that has gone, nor for the writers of net/http.
+func TestConnectorLogsOnceThatItsRepliesHaveNoDeadline(t *testing.T) {
+	const line = "connector replies have no write deadline"
+	const metadata = "/.well-known/oauth-protected-resource"
+	logged := func(h *Hub) *bytes.Buffer {
+		var logs bytes.Buffer
+		h.Log = log.New(&logs, "", 0)
+		return &logs
+	}
+	for _, path := range []string{metadata, "/mcp", "/mcp/%00"} {
+		h, _ := connectorSetup(t)
+		logs := logged(h)
+		ask := func(w http.ResponseWriter) {
+			r := httptest.NewRequest("GET", "http://iris.example"+path, nil)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			h.ServeHTTP(w, r)
+		}
+		ask(writerWithDeadline{httptest.NewRecorder(), nil})
+		ask(writerWithDeadline{httptest.NewRecorder(), net.ErrClosed})
+		if strings.Contains(logs.String(), line) {
+			t.Errorf("%s: the log blames the writer for a client that has gone:\n%s", path, logs)
+		}
+		for range 3 {
+			ask(struct{ http.ResponseWriter }{httptest.NewRecorder()})
+		}
+		if got := strings.Count(logs.String(), line); got != 1 {
+			t.Errorf("%s: the log says %d times that replies have no deadline, want once:\n%s", path, got, logs)
+		}
+	}
+	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		h, _ := connectorSetup(t)
+		logs := logged(h)
+		server := serveConnector(t, h, protocol)
+		response, err := server.Client().Do(requestTo(t, server, "GET", metadata, nil, nil))
+		if err != nil || response.Proto != protocol || response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %v, %v", protocol, response, err)
+		}
+		_ = response.Body.Close()
+		server.Close() // ends the goroutines that write to the log
+		if strings.Contains(logs.String(), line) {
+			t.Errorf("%s: Go's own writer has deadlines, but the log says otherwise:\n%s", protocol, logs)
+		}
 	}
 }
 

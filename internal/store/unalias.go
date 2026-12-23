@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,7 +31,7 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 	}
 	removed, absent := []string{}, []string{}
 	seen := map[string]bool{}
-	for _, alias := range r.Aliases {
+	for i, alias := range r.Aliases {
 		alias = cleanRepositoryAlias(alias)
 		if seen[alias] {
 			continue
@@ -41,10 +42,10 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if held == 0 {
-			absent = append(absent, shownAlias(alias))
+			absent = append(absent, shownAlias(alias, i+1))
 			continue
 		}
-		removed = append(removed, shownAlias(alias))
+		removed = append(removed, shownAlias(alias, i+1))
 		if !r.DryRun {
 			if _, err := t.exec("DELETE FROM RepositoryAlias WHERE alias=? AND repository_id=?", alias, r.RepositoryID); err != nil {
 				return nil, err
@@ -55,19 +56,27 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 }
 
 // Only in the form that Iris writes is it clear where the paths end and the remote begins, which
-// cleanRepositoryAlias has cleaned.
-var ownCheckout = regexp.MustCompile(checkoutPrefix.String() + `"(?:literal|remote):`)
+// cleanRepositoryAlias has cleaned. A host ID can contain an @, but no colon.
+var ownCheckout = regexp.MustCompile(`^checkout:"(?:[^":\\]|\\.)*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
+
+// webDAVPort is what Windows puts after a server's name for a share that it reaches over HTTPS or
+// another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name.
+var webDAVPort = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
 
 // shownAlias repeats an alias without a credential that someone typed into it or that an older
-// version stored. Paths and addresses may contain an @.
-func shownAlias(alias string) string {
+// version stored. Paths and addresses may contain an @. An alias that can't be repeated is named by
+// its number in the request.
+func shownAlias(alias string, number int) string {
 	switch kind, value, _ := strings.Cut(alias, ":"); kind {
 	case "local", "gitdir", "root", "isolated", "remote":
+		if port := webDAVPort.FindStringSubmatchIndex(value); port != nil && !holdsCredential(value[:port[2]]+value[port[3]:]) {
+			return alias
+		}
 		return strings.TrimSuffix(alias, value) + gitinfo.StripRemoteCredentials(value)
 	case "checkout":
 		fields := ownCheckout.FindStringSubmatch(alias)
-		if fields == nil || slices.ContainsFunc(fields, holdsCredential) {
-			return "checkout:(malformed)"
+		if fields == nil || slices.ContainsFunc(fields[1:], holdsCredential) {
+			return fmt.Sprintf("checkout:(malformed, alias %d)", number)
 		}
 		return alias
 	}

@@ -101,6 +101,7 @@ func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) 
 // client that does not read holds the connection's goroutine for as long as it likes.
 type connectorAccessResponse struct {
 	http.ResponseWriter
+	hub     *Hub
 	status  int
 	refused atomic.Bool
 	// writeTime starts the write deadline when the reply starts. It is zero once the reply has
@@ -111,11 +112,21 @@ type connectorAccessResponse struct {
 // startReply starts the write deadline with the first write of the reply. An earlier start would
 // count the time the request took: a refresh that waited for a busy store has already spent the
 // old token, and only this reply carries the new one. net/http ends the deadline after the reply.
-// The net/http writers support deadlines; in-memory writers may omit them.
 func (w *connectorAccessResponse) startReply() {
 	if w.writeTime > 0 {
-		_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(w.writeTime))
+		w.hub.setWriteDeadline(w.ResponseWriter, time.Now().Add(w.writeTime))
 		w.writeTime = 0
+	}
+}
+
+// setWriteDeadline limits how long a client can hold up what the hub writes to it. The writers of
+// net/http can do that. A wrapper that hides it would end the limit without a word, so the first
+// time is logged. Any other error means that the connection is gone, which needs no limit.
+func (h *Hub) setWriteDeadline(w http.ResponseWriter, deadline time.Time) {
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); errors.Is(err, http.ErrNotSupported) {
+		h.connectorUnlimited.Do(func() {
+			h.logger().Print("connector replies have no write deadline: a client that does not read can hold its connection")
+		})
 	}
 }
 

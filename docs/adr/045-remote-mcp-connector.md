@@ -262,6 +262,8 @@ The hub is both the authorization server and the protected resource.
   the request, because a refresh that waited for a busy database has already spent the old token,
   and only its reply carries the new one. Over HTTP/1.1 the interim `100 Continue` has 31 seconds
   as well. If it cannot be sent, no later reply can, so the request ends before any OAuth work.
+  Go's own HTTP server can set these deadlines. If a later change put a writer around it that can't,
+  the hub would log that once.
 
 ### Login and consent
 

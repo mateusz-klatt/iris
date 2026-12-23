@@ -70,6 +70,8 @@ type Hub struct {
 	hostSelfRegister bool
 	// rateMu guards rates and nothing else.
 	rateMu sync.Mutex
+	// connectorUnlimited logs once that the connector's write deadlines cannot be set.
+	connectorUnlimited sync.Once
 	// connectorMu guards the connector's own bookkeeping below. Other routes hold mu across
 	// store calls, so the connector never waits for it here.
 	connectorMu              sync.Mutex
@@ -162,7 +164,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var response *connectorAccessResponse
 	if connector {
 		w.Header().Set("Connection", "close")
-		response = &connectorAccessResponse{ResponseWriter: w, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
+		response = &connectorAccessResponse{ResponseWriter: w, hub: h, status: http.StatusOK, writeTime: h.connectorDeadline() + connectorGrace}
 		w = response
 	}
 	defer func() {
@@ -255,7 +257,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the request's context, so the store call that follows fails and spends no token. That call
 		// has to keep this context. HTTP/2 needs no deadline here: its interim reply never holds the
 		// handler, and a deadline that passes resets the stream, even one whose body is still arriving.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(response.writeTime))
+		h.setWriteDeadline(w, time.Now().Add(response.writeTime))
 	}
 	body, ok := h.readRequestBody(w, r, refuse)
 	if !ok {
@@ -265,7 +267,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		unread = false
 		w.Header().Del("Connection")
 		// No write deadline runs while the hub works on the request. The reply starts its own.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		h.setWriteDeadline(w, time.Time{})
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The connector's OAuth routes are called server to server and by top-level navigation from
