@@ -17,12 +17,20 @@ func TestGitIsNotStartedWhereItCouldAnswerForAnotherCheckout(t *testing.T) {
 		`C:/outer/mid /repo`:           true,
 		`\\server\share\child `:        true,
 		`\\?\UNC\server\share\child. `: true,
+		`\\.\C:\outer\child `:          true,
+		`\\?\unc\server.\share\child.`: true,
 		`C:\`:                          false,
 		`C:\outer\.hidden\a b\c.d`:     false,
 		`\\?\C:\outer\child`:           false,
 		`\\server\share\child`:         false,
 		`/outer/child `:                false,
 		`/\outer/child.`:               false,
+		`relative/child `:              false,
+		// Only the volume has a dot at the end here, and it is no directory.
+		`\\.\C:\outer\child`:                      false,
+		`\\server.example.com.\share\child`:       false,
+		`\\?\UNC\server.example.com.\share\child`: false,
+		`\\server.`: false,
 	} {
 		if err := Command(t.Context(), root, "status").Err; errors.Is(err, ErrGitRoot) != refused {
 			t.Errorf("git in %q: %v, refused should be %v", root, err, refused)
