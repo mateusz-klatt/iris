@@ -307,6 +307,11 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		removeHostTokenOwner, err := os.ReadFile("../store/testdata/remove-host-token-owner.sql")
+		if err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
 		removeRetryClock, err := os.ReadFile("../store/testdata/remove-retry-clock.sql")
 		if err != nil {
 			_ = raw.Close()
@@ -344,7 +349,8 @@ func TestMixedVersionStage1bHubClientAndStoreMatrix(t *testing.T) {
 		}
 		for _, stmt := range []string{
 			// Remove newer schema before exercising the migration from 28.
-			// 044 and 041 are the newest, so they go before 037, 036 and 035.
+			// 046, 044 and 041 are the newest, so they go before 037, 036 and 035.
+			string(removeHostTokenOwner),
 			string(removeRetryClock),
 			string(removeConnectorSender),
 			string(removeVisible),

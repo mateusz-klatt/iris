@@ -1,7 +1,8 @@
 # ADR 051: Account-scoped host tokens and self-service computer enrollment
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #795. Extends
-[ADR 040](040-host-bound-tokens.md). Not built.
+[ADR 040](040-host-bound-tokens.md). The store is built. The routes, `iris setup --enroll` and the
+console page are not, so nobody can add a computer yet ([Rollout](#rollout)).
 
 ## Context
 
@@ -110,6 +111,10 @@ live `ConsoleRepositoryAccess` grants inside the operation's store transaction:
 | `token-scope`, `hooks_seen`, `ui_doctor_put` | Bound to `t.boundHost` as in ADR 040. |
 | Owner routes (`forget`, `merge`, `merge_outside`, `contact`, `unalias`, `policy`, `/v1/tokens`, `/v1/connector/clients`) | Refused (`403 forbidden`), for operator-owned host tokens too. |
 
+An operation that has no row here is refused for a member's token (`403 forbidden`). So a route that
+is added later stays closed to members until this table and the store get a rule for it. A test goes
+through every machine route and fails for one without a rule.
+
 #### Repository lookup and new repositories (anti-squatting)
 
 When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_files`,
@@ -143,6 +148,11 @@ When a member-owned host token resolves a checkout (`sessions`, `check`, `touch_
    ungranted or `ro` submodule `C`. `canonicalWorktree` and `observeBranch` run only when `r`'s
    checkout itself resolves to a repository where the member holds `rw`, so `C` experiences zero
    database writes.
+5. **What the hub learns from a member's checkout.** A checkout in an `rw` repository can have a
+   remote or a root commit that the hub doesn't know for that repository. The hub learns neither from
+   a member's token, only where the checkout lies on its own host. The remote and the root also place
+   the checkouts of other hosts. A member could otherwise name those of a project that nobody has
+   opened yet, and its first session on another computer would join the member's repository.
 
 ### 5. Delivery: short-lived single-use enrollment code (`iris setup --enroll`)
 
@@ -164,13 +174,16 @@ short-lived single-use code:
      digest in `HostEnrollment`), assigns `host_id` (`h_...`) and `token_name` (`ht_...`), sets
      expiry 5 minutes ahead on the hub's persisted nondecreasing floor (reusing ADR 045's
      `connectorNow` / `ConnectorRequestExpiry` monotonic floor — persisted on creation, redemption
-     and cleanup — so a wall-clock rollback cannot revive an expired enrollment code), records
+     and cleanup — so while the hub runs, a wall-clock rollback revives no expired code; if the hub
+     crashes and the clock is set back before the next start, a code can work for up to five minutes
+     again, see ADR 045, "Clock rollback"), records
      `ConsoleAction` (`host_enroll_create`, never logging the code), and returns
      `{"enrollment_id", "code", "host_id", "label", "expires_ms", "hub_url"}` once with
      `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 2. **Redeem enrollment (`POST /v1/enroll`).** Unauthenticated machine route (refuses console
    cookies, dedicated rate bucket separate from authenticated machine traffic, `Cache-Control:
    no-store`, `Referrer-Policy: no-referrer`). Accepts `{"code": "..."}`.
+   - Anyone can send a code, so a wrong one is refused by a read that doesn't wait for the writer.
    - Inside one write transaction, persists the monotonic clock floor, hashes `code`, finds an
      unspent (`used_ms IS NULL`), unexpired row in `HostEnrollment` (compared against the monotonic
      clock), rechecks that `owner_account_id` is still enabled (`disabled = 0` and
@@ -216,7 +229,8 @@ All revocation effects commit in the same store transaction as the account chang
   bound hosts — including ADR 033 cross-repository/submodule claims held by an Execution registered
   in another repository `A` — waking eligible waiters, and revokes wake tickets / closes active
   `/v1/watch` WebSockets for those lost Executions. The token remains valid for the member's
-  other `rw` repositories, while access and claims in `R` stop immediately.
+  other `rw` repositories, while access and claims in `R` stop immediately. A session there that
+  waited for a path in `R` waits no more, or it would be told of a path that it can't claim.
 - **Password change, owner recovery and console activation.** Delete pending `HostEnrollment` rows
   of the affected account(s). Existing enrolled `HostToken` rows stay active so routine password
   rotation does not force re-enrolling every workstation; the Account page lists every computer
@@ -254,6 +268,12 @@ All revocation effects commit in the same store transaction as the account chang
 - **Pre-existing repository identity leaks on refusal.** A `403 forbidden` on both "existing
   inaccessible repository" and "new repository refused for member" returns the same fixed error
   text so a member cannot probe whether a remote URL exists on the hub.
+- **Mail from a repository that the member can't read is never seen.** An agent there can still write
+  to the member's agent. The sender sees the message as pending until the member gets `ro` on that
+  repository.
+- **A claim can show a name that the member can't write to.** A session can hold claims in a second
+  repository (ADR 033). Whoever may read that one sees the holder's name, but can send mail to it only
+  with `rw` on the holder's own repository.
 
 ## Alternatives
 

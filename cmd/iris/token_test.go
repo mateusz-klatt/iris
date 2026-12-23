@@ -77,6 +77,26 @@ func TestTokenListShowsHostInventoryWithoutTerminalControls(t *testing.T) {
 	}
 }
 
+// Any person with a console account can choose a label, and it ends up in the owner's terminal.
+func TestTokenListShowsWhoseComputerATokenIsFor(t *testing.T) {
+	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"host_token_mode":"compatibility","tokens":[
+			{"name":"ht_0123456789abcdef","host_id":"h_0123456789abcdef","owner_account_id":"ca_1","label":"Zażółć\u009b2J\u202e"},
+			{"name":"server","host_id":"server"}
+		]}`)
+	})
+	var out bytes.Buffer
+	if err := tokenCommand(t.Context(), client, []string{"list"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "host_token_mode\t\"compatibility\"\nlegacy_owner_last_machine_use\tnever\n" +
+		"ht_0123456789abcdef\tactive\thost_id=\"h_0123456789abcdef\"\tlast_used=never\towner=ca_1\tlabel=\"Za\\u017c\\u00f3\\u0142\\u0107\\u009b2J\\u202e\"\n" +
+		"server\tactive\thost_id=\"server\"\tlast_used=never\n"
+	if out.String() != want {
+		t.Fatalf("inventory = %q, want %q", out.String(), want)
+	}
+}
+
 func TestTokenListWithOldHubLastUseAndNoMode(t *testing.T) {
 	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"tokens":[{"name":"legacy","last_used_ms":0}]}`)

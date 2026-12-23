@@ -14,6 +14,12 @@ import (
 const agentMessage = `(x.agent_id=? OR EXISTS (SELECT 1 FROM Delivery d WHERE d.message_id=m.id AND d.recipient_agent_id=?))`
 const historyFrom = ` FROM Message m JOIN Execution x ON x.id=m.sender_execution_id JOIN Agent a ON a.id=x.agent_id LEFT JOIN Repository r ON r.id=m.repository_id WHERE ` + agentMessage
 
+// agentMail is the FROM and WHERE of the messages that e's agent may read through this token.
+func (t *transaction) agentMail(e execution) (string, []any) {
+	visible, args := t.scope.sql("m.repository_id", false)
+	return historyFrom + " AND " + visible, append([]any{e.AgentID, e.AgentID}, args...)
+}
+
 type historyCursor struct {
 	Version int
 	Scope   [32]byte
@@ -38,21 +44,19 @@ func (t *transaction) agentHistory(r Request) (map[string]any, error) {
 		}
 		cursor = decoded
 	}
+	from, args := t.agentMail(e)
 	if r.Key != "" {
+		from, args = from+` AND m.thread_id=?`, append(args, r.Key)
 		var exists bool
-		if err := t.row(`SELECT EXISTS(SELECT 1`+historyFrom+` AND m.thread_id=?)`, e.AgentID, e.AgentID, r.Key).Scan(&exists); err != nil {
+		if err := t.row(`SELECT EXISTS(SELECT 1`+from+`)`, args...).Scan(&exists); err != nil {
 			return nil, err
 		}
 		if !exists {
 			return nil, fail("not_found", "unknown thread")
 		}
 	}
-	q := `SELECT m.id,m.thread_id,` + mailAgentLabel + `,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')` + historyFrom
-	args := []any{e.AgentID, e.AgentID, e.AgentID}
-	if r.Key != "" {
-		q += ` AND m.thread_id=?`
-		args = append(args, r.Key)
-	}
+	q := `SELECT m.id,m.thread_id,` + mailAgentLabel + `,m.subject,m.body,m.created_ms,m.repository_id,COALESCE(r.name,''),x.agent_id=?,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')` + from
+	args = append([]any{e.AgentID}, args...)
 	if match := literalMatch(r.Q); match != "" {
 		q += ` AND m.rowid IN (SELECT rowid FROM MessageSearch WHERE MessageSearch MATCH ?)`
 		args = append(args, match)
@@ -102,8 +106,9 @@ func (t *transaction) readMessageBody(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	from, args := t.agentMail(e)
 	var sender, body, repo, account, username, display, correspondence, connector string
-	err = t.row(`SELECT `+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')`+historyFrom+` AND m.id=?`, e.AgentID, e.AgentID, r.Key).Scan(&sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
+	err = t.row(`SELECT `+mailAgentLabel+`,m.body,m.repository_id,COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')`+from+` AND m.id=?`, append(args, r.Key)...).Scan(&sender, &body, &repo, &account, &username, &display, &correspondence, &connector)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fail("not_found", "unknown message")
 	}

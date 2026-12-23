@@ -97,6 +97,9 @@ func run(ctx context.Context, backup, scratch, listen string, opts Options, out 
 	default:
 		c.check(true, "an enforced destination (%s) can start this copy: no copied host credential is active", strings.Join(sources, ", "))
 	}
+	if !enforced && saved.personal > 0 {
+		c.line("warn %d of those credentials belong to computers that people added themselves (ADR 051). One that was removed after the backup works again. After the start, compare `iris token list` with the computers in use, and run `iris token revoke NAME` for the others.", saved.personal)
+	}
 	if marked {
 		c.line("the restore marker revokes every copied connector grant on the first successful startup")
 	} else {
@@ -343,35 +346,40 @@ func activeSessions(path string, at time.Time) (active, expired int, sample *ses
 }
 
 // policy is what the untouched snapshot says about its credentials: whether its saved policy
-// enforces host-bound ones, and how many copied ones are active and unbound.
+// enforces host-bound ones, and how many copied ones are active, unbound and an account's own.
 type policy struct {
-	enforced        bool
-	active, unbound int
+	enforced                  bool
+	active, unbound, personal int
 }
 
 // snapshotPolicy reads the snapshot's credentials before anything migrates it. Before migration
-// 034 a snapshot has no saved policy and binds no credential to a host.
+// 034 a snapshot has no saved policy and binds no credential to a host. Before 046 none belongs to
+// an account.
 func snapshotPolicy(path string) (policy, error) {
 	db, _ := sql.Open("sqlite", sqlitefile.URI(path)) // the driver only records the name; the query reports errors
 	defer func() { _ = db.Close() }()
 	var p policy
-	var tokens, bound, saved int
+	var tokens, bound, owned, saved int
 	err := db.QueryRow(`SELECT
  (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='HostToken'),
  (SELECT COUNT(*) FROM pragma_table_info('HostToken') WHERE name='host_id'),
- (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='HostTokenPolicy')`).Scan(&tokens, &bound, &saved)
+ (SELECT COUNT(*) FROM pragma_table_info('HostToken') WHERE name='owner_account_id'),
+ (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='HostTokenPolicy')`).Scan(&tokens, &bound, &owned, &saved)
 	if err != nil || tokens == 0 {
 		return p, err
 	}
-	unbound, mode := "1", "'compatibility'"
+	unbound, personal, mode := "1", "0", "'compatibility'"
 	if bound == 1 {
 		unbound = "host_id IS NULL"
+	}
+	if owned == 1 {
+		personal = "owner_account_id IS NOT NULL"
 	}
 	if saved == 1 {
 		mode = "(SELECT mode FROM HostTokenPolicy WHERE id=1)"
 	}
 	var saw sql.NullString
-	err = db.QueryRow("SELECT COUNT(*),COALESCE(SUM("+unbound+"),0),"+mode+" FROM HostToken WHERE revoked_ms IS NULL").Scan(&p.active, &p.unbound, &saw)
+	err = db.QueryRow("SELECT COUNT(*),COALESCE(SUM("+unbound+"),0),COALESCE(SUM("+personal+"),0),"+mode+" FROM HostToken WHERE revoked_ms IS NULL").Scan(&p.active, &p.unbound, &p.personal, &saw)
 	p.enforced = saw.String == "enforced"
 	return p, err
 }

@@ -232,7 +232,7 @@ func (t *transaction) replayCheckout(e execution, g ClaimGroup) (repo, key strin
 	if g.Worktree == "" {
 		return "", "", nil
 	}
-	r := Request{Host: e.Host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+	r := g.checkout(e.Host)
 	if g.WorktreeID != "" {
 		err = t.row(`SELECT a.worktree,COALESCE(w.worktree_key,'') FROM WorktreeAlias a
 			LEFT JOIN WorktreeIdentity w USING(host_id,worktree_id)

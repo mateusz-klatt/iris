@@ -75,6 +75,9 @@ func (s *Store) PrepareConsoleActivation(ctx context.Context, before ConsoleAcco
 		if err = t.revokeConnectorGrants("1=1"); err != nil {
 			return err
 		}
+		if err = t.dropEnrollments("1=1"); err != nil {
+			return err
+		}
 		if err = t.consoleOwnerAction(account.ID, "activation_verified"); err != nil {
 			return err
 		}

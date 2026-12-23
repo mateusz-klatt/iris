@@ -148,7 +148,9 @@ func (t *transaction) releaseDelegateClaims(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, absent(err, "forbidden", "the parent release credential or active delegation is required")
 	}
+	// The delegate can hold claims in repositories that a member's token may not write to.
+	writable, args := t.scope.sql("repository_id", true)
 	where := ` WHERE execution_id=? AND revoked_ms IS NULL AND origin='auto'
-		AND repository_id IN (SELECT id FROM Repository WHERE auto_claim_scope='worktree')`
-	return map[string]any{}, t.revokeClaims(delegateID, where, []any{delegateID})
+		AND repository_id IN (SELECT id FROM Repository WHERE auto_claim_scope='worktree') AND ` + writable
+	return map[string]any{}, t.revokeClaims(delegateID, where, append([]any{delegateID}, args...))
 }

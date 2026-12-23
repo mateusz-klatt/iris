@@ -288,6 +288,12 @@ func (t *transaction) replaceConsoleAccess(accountID string, expectedRevision in
 			return ConsoleAccount{}, err
 		}
 	}
+	// The account's computers stop wherever it may no longer write (ADR 051).
+	if role != "operator" || disabled {
+		if err = t.endHostAccess(accountID, disabled || before.Role == "operator"); err != nil {
+			return ConsoleAccount{}, err
+		}
+	}
 	t.notify = true
 	return t.consoleAccount("id", accountID)
 }

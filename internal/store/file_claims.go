@@ -29,6 +29,11 @@ type ClaimGroup struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
+// checkout is g's checkout on host, as a registration from there would describe it.
+func (g ClaimGroup) checkout(host string) Request {
+	return Request{Host: host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+}
+
 // pathPlan is one exact path a place will grant, with the checkout it was read
 // from. A duplicate whose checkouts do not agree has an empty location, so the
 // one repository-scoped claim does not wear the first checkout.
@@ -67,6 +72,9 @@ func (t *transaction) touchFiles(r Request) (map[string]any, error) {
 	}
 	if len(r.Groups) == 0 {
 		return nil, fail("bad_request", "at least one group is required")
+	}
+	if err = t.requireGroups(e, r.Groups...); err != nil {
+		return nil, err
 	}
 	key := "touch_files:" + r.ToolCallID
 	cached, found, err := t.cached(e, key, "touch_files", r)
@@ -261,7 +269,7 @@ func (t *transaction) fileRepository(e execution, g ClaimGroup) (string, string,
 	if g.Worktree == "" {
 		return "", "", fail("bad_request", "every group needs its worktree")
 	}
-	r := Request{Host: e.Host, Cwd: g.Worktree, Worktree: g.Worktree, WorktreeID: g.WorktreeID, CommonDir: g.CommonDir, RemoteURL: g.RemoteURL, RootCommit: g.RootCommit}
+	r := g.checkout(e.Host)
 	if err := t.canonicalWorktree(&r); err != nil {
 		return "", "", err
 	}

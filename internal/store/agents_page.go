@@ -126,7 +126,8 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 func (t *transaction) peersPage(r Request) (map[string]any, error) {
 	list := agentList{name: []string{"peers", r.RepositoryID}, live: "e.state='active'", visible: "a.repository_id=?", visibleArgs: []any{r.RepositoryID}}
 	if r.All {
-		list.name, list.visible, list.visibleArgs = []string{"all peers"}, "1=1", nil
+		list.name = []string{"all peers"}
+		list.visible, list.visibleArgs = t.scope.sql("a.repository_id", false)
 	}
 	page, next, err := t.agentsPage(r, list)
 	if err != nil {
