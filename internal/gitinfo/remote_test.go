@@ -2,6 +2,7 @@ package gitinfo
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,6 +21,10 @@ func TestReadRemoteOmitsCredentials(t *testing.T) {
 		{"relative path", "../repo.git", "../repo.git"},
 		{"at sign in URL path", "https://forge/at@sign.git", "https://forge/at@sign.git"},
 		{"scheme relative", "//" + "fake-user:fake-pass" + "@forge/repo.git", "//forge/repo.git"},
+		// Iris reads the whole line, also the comment that Git leaves out.
+		{"quoted with a comment", `"https://` + "fake-user:fake-pass" + `@forge/repo.git" # note`, ""},
+		{"credentials in the comment", "git@forge:team/repo.git # was https://" + "fake-user:fake-pass" + "@forge/repo.git", ""},
+		{"harmless comment", "git@forge:team/repo.git # see https://forge/team", "git@forge:team/repo.git # see https://forge/team"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -63,6 +68,28 @@ func TestStripRemoteCredentials(t *testing.T) {
 		"https://" + login + ":a?b@forge/repo.git":          "",
 		"https://" + login + ":a/b@forge/repo.git":          "",
 		"ext::" + login + ":" + secret + "@forge":           "",
+		// Without a login name, a repository's own @ reads like a password's.
+		"forge.example:repo@old.git":         "",
+		"git@forge.example:repo@old.git":     "git@forge.example:repo@old.git",
+		"ssh://forge.example/repo@old.git":   "ssh://forge.example/repo@old.git",
+		"my.helper::git@forge.example:a.git": "",
+		// The address of ext is a command, with or without an @.
+		"ext::sh -c " + secret + " %S repo.git":       "",
+		`"EXT::sshpass -p ` + secret + ` ssh" # note`: "",
+		"hg::ext::curl --user " + secret + " forge":   "",
+		"my-ext::https://forge/repo.git":              "my-ext::https://forge/repo.git",
+		// Another URL behind the address or behind other text can hold a credential of its own.
+		"my_helper::https://" + login + ":" + secret + "@forge/repo.git":     "",
+		"my.helper::https://" + login + ":" + secret + "@forge/repo.git":     "",
+		"my+helper::https://" + login + ":" + secret + "@forge/repo.git":     "",
+		"my.helper/:https://" + login + ":" + secret + "@forge/repo":         "", // as an alias spells it
+		"https://mirror/https://" + login + ":" + secret + "@forge/repo.git": "",
+		"ssh://git@forge/a.git # was https://" + login + "@forge/a.git":      "",
+		"/srv/repo.git # was https://" + login + "@forge/repo.git":           "",
+		"my.helper::https://forge/repo.git":                                  "my.helper::https://forge/repo.git",
+		"https://mirror/https://forge/repo.git":                              "https://mirror/https://forge/repo.git",
+		// The rest is judged like a remote that never had a userinfo.
+		"https://" + login + "@forge/repo.git # ask a@corp": "",
 	} {
 		if got := StripRemoteCredentials(raw); got != want {
 			t.Errorf("wrong spelling: got %q, want %q", got, want)
@@ -70,5 +97,36 @@ func TestStripRemoteCredentials(t *testing.T) {
 		if got := StripRemoteCredentials(want); got != want {
 			t.Errorf("%q changes when it is cleaned again: %q", want, got)
 		}
+	}
+}
+
+// Clients and the hub both clean, so a second pass must change nothing.
+func TestStripRemoteCredentialsInCombination(t *testing.T) {
+	const secret = "fake-pass"
+	before := []string{"", " ", `"`, "'", "url=", "x:", "hg::", "a::b::", "hg:: ", "a:: b::", "my_helper::", "my.helper::", "my+helper::", "ext::", "Ext::sh -c "}
+	address := []string{"https://fake-user:" + secret + "@forge.example", "HTTP://" + secret + "@forge", "ssh://git:" + secret + "@[::1]:22", "https://fake-user:" + secret + "/x@forge", "https://fake-user:" + secret + "?x@forge", "fake-user:" + secret + "@forge"}
+	after := []string{"", "/", "/repo.git", "/repo@old.git", ":repo.git", "/repo.git ", `/repo.git" # note`, "/repo.git ; ask a@corp", "/repo.git # see https://forge/x@y"}
+	for _, b := range before {
+		for _, a := range address {
+			for _, c := range after {
+				raw := b + a + c
+				clean := StripRemoteCredentials(raw)
+				if strings.Contains(clean, secret) {
+					t.Errorf("%q keeps its credential", raw)
+				}
+				if again := StripRemoteCredentials(clean); again != clean {
+					t.Errorf("%q changes when it is cleaned again: %q", clean, again)
+				}
+			}
+		}
+	}
+}
+
+// A hook parses whatever the configuration holds. If each helper cost another pass over the
+// rest, this would take longer than a test may run.
+func TestStripRemoteCredentialsReadsManyHelpersInOnePass(t *testing.T) {
+	raw := strings.Repeat("a::", 1<<20) + "@"
+	if StripRemoteCredentials(raw) != raw {
+		t.Error("an address without a credential changed")
 	}
 }

@@ -1474,12 +1474,17 @@ absence of a checkout, so its session is not taken for one outside git (ADR 034)
 
 Clients remove userinfo from discovered Git remotes before sending them. SSH URLs keep the login
 name and lose a password, and scp-style login names stay. Local paths and file URLs stay as they
-are. A remote whose credentials cannot be told from its address is treated as absent. The hub applies the same
+are. A remote whose credentials cannot be told from its address is treated as absent. So is an
+`ext::` address, which is a command that can hold a secret in any argument, and an address with
+another URL inside it and an `@` after that URL's `://`. The hub applies the same
 rules to incoming checkout metadata, including claim groups, so older clients can keep using
-their existing checkouts.
+their existing checkouts. A change to these rules can make more remotes absent, but not fewer. The hub
+keeps no text of a remote that it recorded as absent, so a checkout whose remote counts again can
+fail to match its own record.
 
 Startup cleans stored remote fields and repository names in the same transaction, without
-changing the schema version. A repository name can contain an `@` from a folder or remote
+changing the schema version. It removes a `remote:` alias made from a remote that is now absent. A
+repository name can contain an `@` from a folder or remote
 path. Startup keeps that name when the repository's own stored paths support it. The hub
 updates a cached refusal only when it can match the former name to the repository it renamed
 in that start. Duplicate alias spellings in one repository coalesce. An alias

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,9 +51,26 @@ func TestIncomingRemoteCredentialsAreDiscarded(t *testing.T) {
 	}))
 }
 
+// storedRemote is a client's remote, the form of it that an older hub stored in the checkout's
+// alias, and what a clean remote leaves of both.
+type storedRemote struct{ raw, field, clean string }
+
 func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
+	for name, old := range map[string]storedRemote{
+		"userinfo":                       {oldPrivateRemote, "literal:" + oldPrivateRemote, cleanPrivateRemote},
+		"command":                        {"ext::sshpass -p fake-pass ssh forge", "literal:ext::sshpass -p fake-pass ssh forge", ""},
+		"helper name with an underscore": {"my_helper::" + oldPrivateRemote, "literal:my_helper::" + oldPrivateRemote, ""},
+		"helper name as a host":          {"my.helper::" + oldPrivateRemote, "remote:my.helper/:" + oldPrivateRemote, ""},
+		"quoted with a comment":          {`"` + oldPrivateRemote + `" # note`, `literal:"` + oldPrivateRemote + `" # note`, ""},
+	} {
+		t.Run(name, func(t *testing.T) { cleansStoredRemote(t, old) })
+	}
+}
+
+func cleansStoredRemote(t *testing.T, old storedRemote) {
+	t.Helper()
 	s, clock, file := testStore(t)
-	r, first := unknownCheckout(t, s, cleanPrivateRemote)
+	r, first := unknownCheckout(t, s, old.clean)
 	r.WorktreeID = "directory"
 	r.Generation = first["generation"].(int64)
 	call(t, s, "sessions", r)
@@ -60,13 +78,16 @@ func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
 	holder := Request{ExecutionID: first["execution_id"].(string), Generation: r.Generation}
 	call(t, s, "claim", claimRequest(holder, "held", "held.go", "exact"))
 	// Reproduce what the old hub stored, including the name for a URL with no path.
+	clean := oldCheckoutAlias(r, old.clean)
+	dirty := strings.TrimSuffix(clean, strconv.Quote("literal:"+old.clean)) + strconv.Quote(old.field)
 	for _, q := range []struct {
 		sql  string
 		args []any
 	}{
-		{"UPDATE RepositoryAlias SET alias=? WHERE alias=? AND repository_id=?", []any{oldCheckoutAlias(r, oldPrivateRemote), oldCheckoutAlias(r, cleanPrivateRemote), repo}},
-		{"UPDATE WorktreeAlias SET remote_url=? WHERE host_id=? AND worktree_id=?", []any{oldPrivateRemote, r.Host, r.WorktreeID}},
-		{"UPDATE Repository SET name=? WHERE id=?", []any{"fake-pass@forge", repo}},
+		{"UPDATE RepositoryAlias SET alias=? WHERE alias=? AND repository_id=?", []any{dirty, clean, repo}},
+		{"INSERT INTO RepositoryAlias SELECT ?1,?2 WHERE ?1 GLOB 'remote:*'", []any{old.field, repo}},
+		{"UPDATE WorktreeAlias SET remote_url=? WHERE host_id=? AND worktree_id=?", []any{old.raw, r.Host, r.WorktreeID}},
+		{"UPDATE Repository SET name=? WHERE id=?", []any{fakeRemoteAuth + "@forge", repo}},
 	} {
 		if _, err := s.db.Exec(q.sql, q.args...); err != nil {
 			t.Fatal("could not seed legacy checkout metadata")
@@ -91,14 +112,21 @@ func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
 		if count(t, s, "PRAGMA user_version") != version {
 			t.Fatal("remote cleanup changed the database schema version")
 		}
-		if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias=? AND repository_id=?", oldCheckoutAlias(r, cleanPrivateRemote), repo) != 1 {
+		if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias=? AND repository_id=?", clean, repo) != 1 {
 			t.Fatal("startup lost the checkout's credential-free continuity")
+		}
+		if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE alias GLOB 'remote:*'") != 0 {
+			t.Fatal("startup kept a shared alias for a remote that counts as absent")
+		}
+		if count(t, s, `SELECT (SELECT COUNT(*) FROM RepositoryAlias WHERE instr(alias,'fake-')>0)
+			+(SELECT COUNT(*) FROM WorktreeAlias WHERE instr(remote_url,'fake-')>0)`) != 0 {
+			t.Fatal("startup left a credential in a stored remote")
 		}
 		if count(t, s, "SELECT COUNT(*) FROM Repository WHERE id=? AND name='forge'", repo) != 1 {
 			t.Fatal("startup did not clean the stored repository name")
 		}
 		assertCredentialFree(t, call(t, s, "ui_overview", Request{}))
-		for client, remote := range []string{oldPrivateRemote, cleanPrivateRemote} {
+		for client, remote := range []string{old.raw, old.clean} {
 			resume := r
 			resume.RemoteURL = remote
 			if got := call(t, s, "sessions", resume); got["execution_id"] != holder.ExecutionID || got["repository_id"] != repo {
@@ -109,7 +137,7 @@ func TestStartupCleansRemoteCredentialsAndKeepsCheckoutClaims(t *testing.T) {
 			guard.RemoteURL, guard.Paths = remote, []string{"held.go"}
 			call(t, s, "check", guard)
 			var path, stored string
-			if err := s.db.QueryRow("SELECT worktree,remote_url FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&path, &stored); err != nil || path != r.Worktree || stored != cleanPrivateRemote {
+			if err := s.db.QueryRow("SELECT worktree,remote_url FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&path, &stored); err != nil || path != r.Worktree || stored != old.clean {
 				t.Fatal("the alternate path displaced the canonical checkout")
 			}
 			contender := resume
@@ -207,9 +235,9 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE Operation SET result_json=json_set(result_json,'$.message',?) WHERE key=?", oldMessage, "touch_files:nested-refusal"); err != nil {
 		t.Fatal("could not seed a legacy cached refusal")
 	}
-	dirty := oldCheckoutAlias(r, oldPrivateRemote)
-	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", dirty, repo); err != nil {
-		t.Fatal("could not seed a legacy checkout alias")
+	dirty, shared := oldCheckoutAlias(r, oldPrivateRemote), "remote:my.helper/:"+oldPrivateRemote
+	if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?1,?3),(?2,?3)", dirty, shared, repo); err != nil {
+		t.Fatal("could not seed legacy aliases")
 	}
 	if _, err := s.db.Exec("UPDATE WorktreeAlias SET remote_url=?", oldPrivateRemote); err != nil {
 		t.Fatal("could not seed a legacy worktree alias")
@@ -230,6 +258,7 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 	for index, query := range trace {
 		switch {
 		case strings.HasPrefix(query, "UPDATE OR REPLACE RepositoryAlias SET alias="),
+			strings.HasPrefix(query, "DELETE FROM RepositoryAlias WHERE rowid="),
 			strings.HasPrefix(query, "UPDATE WorktreeAlias SET remote_url="),
 			strings.HasPrefix(query, "UPDATE Repository SET name="),
 			strings.HasPrefix(query, "UPDATE Operation SET result_json="):
@@ -251,12 +280,12 @@ func TestRemoteCleanupRollsBackOnWriteFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	var intact int
-	err = db.QueryRow(`SELECT (SELECT COUNT(*) FROM RepositoryAlias WHERE alias=?)
+	err = db.QueryRow(`SELECT (SELECT COUNT(*) FROM RepositoryAlias WHERE alias IN (?,?))
 	    +(SELECT COUNT(*) FROM WorktreeAlias WHERE remote_url=?)
 	    +(SELECT COUNT(*) FROM Repository WHERE name=?)
 	    +(SELECT COUNT(*) FROM Operation WHERE key='touch_files:nested-refusal' AND json_extract(result_json,'$.message')=?)`,
-		dirty, oldPrivateRemote, "fake-pass@forge", oldMessage).Scan(&intact)
-	if err != nil || intact != 4 || writes != 4 || reads != 2 {
+		dirty, shared, oldPrivateRemote, "fake-pass@forge", oldMessage).Scan(&intact)
+	if err != nil || intact != 5 || writes != 5 || reads != 2 {
 		t.Fatal("failed startup left partly cleaned metadata")
 	}
 }
@@ -430,15 +459,49 @@ func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
 func TestUnaliasRepeatsNoCredential(t *testing.T) {
 	s, _, _ := testStore(t)
 	_, repo := register(t, s, "one", "/work/a@corp", "", "")
-	out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: true, Aliases: []string{
-		"remote:" + oldPrivateRemote + "/repo.git",
-		"checkout:broken:" + oldPrivateRemote,
-		"local:other:/work/a@corp",
-		"checkout:broken",
-	}})
-	want := []string{"remote:" + cleanPrivateRemote + "/repo.git", "checkout:(malformed)", "local:other:/work/a@corp", "checkout:broken"}
-	if got := out["absent"].([]string); !slices.Equal(got, want) {
-		assertCredentialFree(t, out)
-		t.Fatalf("absent = %v, want %v", got, want)
+	const paths = `checkout:"other":"/work/a@corp":"C:/work/a@corp/.git":`
+	var typed, want []string
+	for _, alias := range []struct{ typed, shown string }{
+		// Paths and addresses are repeated as they are, also with an @.
+		{"local", "local"},
+		{"local:other:/work/a@corp", "local:other:/work/a@corp"},
+		{"gitdir:other:C:/work/a@corp/.git", "gitdir:other:C:/work/a@corp/.git"},
+		{"local:other://server/share/a@corp", "local:other://server/share/a@corp"},
+		{"remote:forge.example:8443/team/repo@old", "remote:forge.example:8443/team/repo@old"},
+		{paths + `"literal:https://forge/at@sign.git"`, paths + `"literal:https://forge/at@sign.git"`},
+		{paths + `"remote:forge.example/repo@old"`, paths + `"remote:forge.example/repo@old"`},
+		{"remote:" + oldPrivateRemote + "/repo.git", "remote:" + cleanPrivateRemote + "/repo.git"},
+		{"local:" + oldPrivateRemote, "local:" + cleanPrivateRemote},
+		{"gitdir:other:" + oldPrivateRemote, "gitdir:"},
+		{"root:" + fakeRemoteAuth + "@forge", "root:"},
+		{oldPrivateRemote + "/repo.git", cleanPrivateRemote + "/repo.git"},
+		{"checkout:broken", "checkout:(malformed)"},
+		{"checkout:broken:" + oldPrivateRemote, "checkout:(malformed)"},
+		{"checkout:broken:ext::sshpass -p fake-pass ssh forge", "checkout:(malformed)"},
+		{paths + oldPrivateRemote, "checkout:(malformed)"},
+		{paths + `"` + fakeRemoteAuth + `@forge"`, "checkout:(malformed)"},
+		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, "checkout:(malformed)"},
+		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, "checkout:(malformed)"},
+	} {
+		typed, want = append(typed, alias.typed), append(want, alias.shown)
+	}
+	unalias := func(answer string, dryRun bool) {
+		t.Helper()
+		out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: dryRun, Aliases: typed})
+		if got := out[answer].([]string); !slices.Equal(got, want) {
+			t.Fatalf("%s =\n%s\nwant\n%s", answer, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	unalias("absent", true)
+	own := count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE repository_id=?", repo)
+	for _, alias := range typed {
+		if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", alias, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unalias("removed", true)
+	unalias("removed", false)
+	if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE repository_id=?", repo) != own {
+		t.Fatal("unalias left an alias that it named as removed")
 	}
 }
