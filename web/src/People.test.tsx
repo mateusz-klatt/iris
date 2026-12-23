@@ -460,7 +460,7 @@ describe("replying to people", () => {
 
   it("offers a member people where they can write, and no reply elsewhere", async () => {
     signInAsMember();
-    hub.overview.repositories = [{ ...sessionOverview.repositories[0]!, console_access: "rw" }, { id: "rp_other", name: "other", aliases: [], console_access: "ro" }];
+    hub.overview.repositories = [{ id: "rp_other", name: "other", aliases: [], console_access: "ro" }, { ...sessionOverview.repositories[0]!, console_access: "rw" }];
     hub.thread.messages = [message({ ...fromAnna })];
     const user = userEvent.setup();
     open();
