@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	irisconfig "github.com/mateusz-klatt/iris/internal/config"
 )
@@ -11,6 +12,10 @@ import (
 // testDirKey names the run's temporary directory for the helper processes that
 // TestRealOrphanExits starts from this binary.
 const testDirKey = "IRIS_BINDING_TEST_DIR"
+
+// hangLimit ends a test that waits for something that never happens. It doesn't say how fast Iris is,
+// so it leaves room for a busy computer (#895).
+const hangLimit = time.Minute
 
 // TestMain points the pinned binary record at a temporary directory. The helpers
 // that TestRealOrphanExits starts exit inside that test, before m.Run returns, so

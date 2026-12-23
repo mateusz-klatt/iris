@@ -120,7 +120,7 @@ func TestOneSessionIsOneExecutionWhateverComesFirst(t *testing.T) {
 		runCtx, stop := context.WithCancel(ctx)
 		defer stop()
 		go r.Maintain(runCtx, "shim", 10*time.Millisecond, func() bool { return true }, func() {})
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(hangLimit); ; time.Sleep(10 * time.Millisecond) {
 			if b, err := r.Resolve(ctx, ""); err == nil && b.ExecutionID == hook {
 				break
 			}

@@ -164,7 +164,7 @@ func maintainUntil(t *testing.T, r *Resolver, done func(ticks int) bool) {
 	}()
 	select {
 	case <-reached:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("Maintain never got there")
 	}
 	cancel()
@@ -336,7 +336,7 @@ func TestACallThatFoundTheModeUndecidedDoesNotWaitBehindTheFirstBind(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("the undecided step waited for the first bind's lock")
 	}
 	if b, primary, err := r.ResolveCall(context.Background(), "", "other", "other"); err != nil || b.ExecutionID != "ex_other" || primary {

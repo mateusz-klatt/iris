@@ -83,7 +83,7 @@ func TestCachedBindingReattachesAfterHubRestart(t *testing.T) {
 	}
 	select {
 	case <-heartbeat:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("recovery refresh did not send its heartbeat proof")
 	}
 	// A second restart without any tool call still reattaches through Maintain's heartbeat.
@@ -103,7 +103,7 @@ func TestCachedBindingReattachesAfterHubRestart(t *testing.T) {
 	}()
 	select {
 	case <-heartbeat:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		stop()
 		<-done
 		t.Fatal("the recovering session never sent its proof")

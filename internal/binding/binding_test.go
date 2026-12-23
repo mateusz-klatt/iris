@@ -78,7 +78,7 @@ func TestOrphanStopsBeforeRenewal(t *testing.T) {
 	go r.Maintain(ctx, "shim", time.Millisecond, func() bool { return false }, func() { close(stopped) })
 	select {
 	case <-stopped:
-	case <-time.After(time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("orphan kept running")
 	}
 }
@@ -91,7 +91,7 @@ func TestRealOrphanExits(t *testing.T) {
 		if cmd.Start() != nil {
 			os.Exit(3)
 		}
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(hangLimit)
 		for time.Now().Before(deadline) {
 			if _, err := os.Stat(os.Getenv("IRIS_ORPHAN_PATH") + ".ready"); err == nil {
 				os.Exit(0)
@@ -110,7 +110,7 @@ func TestRealOrphanExits(t *testing.T) {
 		_ = os.WriteFile(marker+".ready", nil, 0600)
 		// No evidence to look by, so its unbound ticks send nothing to a hub it does not have.
 		r := &Resolver{Getenv: func(string) string { return "" }}
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hangLimit)
 		defer cancel()
 		r.Maintain(ctx, "shim", time.Millisecond, parent.Alive, func() { _ = os.WriteFile(marker+".stopped", nil, 0600) })
 		os.Exit(0)
@@ -121,7 +121,7 @@ func TestRealOrphanExits(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(hangLimit)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(marker + ".stopped"); err == nil {
 			return

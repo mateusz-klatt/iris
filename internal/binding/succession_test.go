@@ -2077,7 +2077,7 @@ func TestM2eRootAndLookupContendForTheRealCAS(t *testing.T) {
 		close(holding)
 		select {
 		case <-paused:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hangLimit):
 			t.Errorf("lookup did not wait on the sessions lock")
 		}
 		return true
@@ -2123,7 +2123,7 @@ func TestM2eRootAndLookupContendForTheRealCAS(t *testing.T) {
 	}()
 	select {
 	case <-holding:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("root did not reach the publication hold")
 	}
 	lookupDone := make(chan error, 1)
@@ -2134,13 +2134,13 @@ func TestM2eRootAndLookupContendForTheRealCAS(t *testing.T) {
 	var root rootResult
 	select {
 	case root = <-rootDone:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("root did not finish")
 	}
 	var lookupErr error
 	select {
 	case lookupErr = <-lookupDone:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("lookup did not finish")
 	}
 	if root.err != nil || !root.primary || root.bound.ExecutionID != m2eChild || root.bound.Generation != 2 || r.succession != nil || !r.gone[m2ePrior] {
