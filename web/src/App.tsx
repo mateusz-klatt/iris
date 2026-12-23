@@ -1910,15 +1910,15 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         ) : null}
       <main id="content" ref={mainContent} tabIndex={-1} className="content console-content" data-view={activeView}>
         {arrival === null && toYouArrival === null ? null : (
-          <div role="status" aria-live="polite">
+          <div className="mail-arrival" role="status" aria-live="polite">
             {toYouArrival === null ? null : <>
               <p>{t("people.toYou")}: <MailArrival sender={toYouArrival.person} count={1} author={toYouArrival.connector
                 ? <SharedAuthor person={toYouArrival.person} sender={toYouArrival.connector} locale={undefined} />
                 : <bdi>{toYouArrival.person}</bdi>} /></p>
-              <button type="button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
+              <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(toYouArrival.threadId, event.currentTarget, toYouArrival.repositoryId)}>{t("arrival.open")}</button>
             </>}
             {arrival === null ? null : <p><MailArrival sender={arrival.sender} label={arrival.label} count={arrival.count} /></p>}
-            {arrival?.threadId ? <button type="button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
+            {arrival?.threadId ? <button type="button" className="secondary-button" onClick={(event) => openArrivalThread(arrival.threadId!, event.currentTarget)}>{t("arrival.open")}</button> : null}
           </div>
         )}
         {phase === "loading" ? <p className="state-panel">{t("inbox.loading")}</p> : null}
