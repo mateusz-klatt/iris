@@ -672,18 +672,25 @@ Before the upgrade:
 
 To go back:
 
-1. Stop the hub, and keep the current database as a copy of its own.
-2. Compare the two databases for access that ended since the upgrade.
-3. Put the plain copy in place like the checked file of a [restore](#retention-and-restore-adr-006),
-   without the old `-wal` and `-shm` files.
-4. Start the previous image, and end that access again.
+1. Stop the hub, and back up the current database with `iris admin backup`. After a crash the last
+   changes can be only in `iris.db-wal`, and a copy of `iris.db` alone would miss them.
+2. Compare that backup with the plain copy for access that ended in between. The list below says what
+   to look for.
+3. Copy the plain copy over `iris.db`, remove the old `-wal` and `-shm` files, and set the owner and
+   mode as for a [restore](#retention-and-restore-adr-006). Nothing else from there applies:
+   `restore-check` fails on this copy, because its tokens still work. Don't run `mark-restored` on it.
+   The hub would refuse to start, or with `--require-host-tokens` every token would end.
+4. If step 2 found something, close the public address first. Then start the previous image, end that
+   access again, and open the address.
 
 What this way cannot do:
 
 - What was written after the copy is lost, as with every restore.
 - **Access that ended since the copy comes back:** revoked tokens, removed assistants, disabled
-  accounts, old passwords and signed-out sessions. That is why it is only for the time right after an
-  upgrade.
+  accounts, roles and repository permissions that were taken away, old passwords and signed-out
+  sessions. That is why it is only for the time right after an upgrade.
+  [ADR 040](adr/040-host-bound-tokens.md) asks for a marked restore for this reason. This way is the
+  one exception.
 - An assistant that renewed its access since the copy has to be connected again.
 - The copy has no restore marker, so the hub keeps its stream. New mail can then stay unannounced
   until newer mail arrives. The inbox and the counts show it.
