@@ -947,6 +947,11 @@ Connectors only read unless you also pass `--connector-send`, which lets each pe
 assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--connectors`.
 `--connector-people`, which needs `--connector-send`, adds people to whom they may write
 ([connectors.md](connectors.md#writing-to-people)).
+`--connector-self-register`, which needs `--connectors`, lets every person who can sign in add up to
+ten assistants of their own on the console's Account page, with any HTTPS callback
+([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
+Without it only the owner registers clients. Removing it stops new registrations and keeps the
+existing ones; `iris connector client list` shows whose each client is.
 Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.

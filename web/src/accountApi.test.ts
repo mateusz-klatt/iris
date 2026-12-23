@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api";
-import { changePassword, clearAccountSession, ConsoleClosedError, getSession, listAccounts, login, logout, updateAccess, updateProfile, type AccountSession } from "./accountApi";
+import { addOwnAssistant, changePassword, clearAccountSession, ConsoleClosedError, getSession, listAccounts, listOwnAssistants, login, logout, removeOwnAssistant, updateAccess, updateProfile, type AccountSession } from "./accountApi";
 import { server } from "./test/server";
 
 const session: AccountSession = {
@@ -54,6 +54,30 @@ describe("account browser API", () => {
     clearAccountSession();
     finish(new Response(JSON.stringify({ accounts: [], account: session.account })));
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("lists, adds and removes the person's own assistants with the session CSRF, and keeps the ID out of the path", async () => {
+    const client = { client_id: "cc_one", name: "Claude", auth_method: "client_secret_post", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"], created_ms: 1, grants: 2, owner_account_id: "ca_iris" };
+    const input = { name: "Claude", redirect_uri: "https://claude.ai/api/mcp/auth_callback", auth_method: "client_secret_post", current_password: "synthetic" };
+    const sent: unknown[] = [];
+    const record = async (request: Request) => {
+      sent.push([request.method, new URL(request.url).pathname, request.headers.get("X-Iris-CSRF"), request.method === "GET" ? null : await request.json()]);
+    };
+    server.use(
+      http.get("*/v1/ui/session", () => HttpResponse.json(session)),
+      http.get("*/v1/ui/connector/clients", async ({ request }) => { await record(request); return HttpResponse.json({ clients: [client] }); }),
+      http.post("*/v1/ui/connector/clients", async ({ request }) => { await record(request); return HttpResponse.json({ client, client_secret: "synthetic-secret" }); }),
+      http.post("*/v1/ui/connector/clients/remove", async ({ request }) => { await record(request); return HttpResponse.json({}); }),
+    );
+    await getSession();
+    expect(await listOwnAssistants()).toEqual([client]);
+    expect(await addOwnAssistant(input)).toEqual({ client, client_secret: "synthetic-secret" });
+    await removeOwnAssistant("cc_one");
+    expect(sent).toEqual([
+      ["GET", "/v1/ui/connector/clients", session.csrf, null],
+      ["POST", "/v1/ui/connector/clients", session.csrf, input],
+      ["POST", "/v1/ui/connector/clients/remove", session.csrf, { id: "cc_one" }],
+    ]);
   });
 
   it("discards an access snapshot if its caller aborts before the response is admitted", async () => {
