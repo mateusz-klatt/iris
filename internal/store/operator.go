@@ -501,8 +501,10 @@ func (t *transaction) recentVisibleMail(limit int) ([]map[string]any, error) {
 // newestPersonMailSQL is one unacked delivery to a human agent in a repository
 // the account may read. The caller appends that scope, then the order and limit.
 // The newest is the last stored, as in newestToYouSQL: the clock can step back,
-// and the console compares the two message IDs.
-const newestPersonMailSQL = `SELECT m.id,m.thread_id,` + mailAgentLabel + `,CASE WHEN a.repository_id=human.repository_id THEN a.label ELSE '' END,CASE WHEN a.repository_id=human.repository_id THEN a.tone ELSE '' END FROM Delivery d JOIN Agent human ON human.id=d.recipient_agent_id JOIN Message m ON m.id=d.message_id JOIN Execution e ON e.id=m.sender_execution_id JOIN Agent a ON a.id=e.agent_id WHERE human.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
+// and the console compares the two message IDs. CROSS JOIN makes SQLite start at the
+// people's mailboxes and read only their mail. Left to choose, it read every delivery
+// of the hub (#778).
+const newestPersonMailSQL = `SELECT m.id,m.thread_id,` + mailAgentLabel + `,CASE WHEN a.repository_id=human.repository_id THEN a.label ELSE '' END,CASE WHEN a.repository_id=human.repository_id THEN a.tone ELSE '' END FROM Agent human CROSS JOIN Delivery d ON d.recipient_agent_id=human.id CROSS JOIN Message m ON m.id=d.message_id CROSS JOIN Execution e ON e.id=m.sender_execution_id CROSS JOIN Agent a ON a.id=e.agent_id WHERE human.client='human' AND NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id) AND `
 
 func (t *transaction) newestPersonMail(scope string, args []any) (map[string]any, error) {
 	var id, threadID, sender, label, tone string
