@@ -258,6 +258,8 @@ test("password validation counts code points and UTF-8 bytes then ends all sessi
   await fitsScreen(page);
   await submit.click();
   await expect(page.getByRole("heading", { name: "Sign in to Iris" })).toBeVisible();
+  // The form and the notice above it fit the window, so there is nothing to scroll.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= document.documentElement.clientHeight)).toBe(true);
   expect(state.mutations.at(-1)).toMatchObject({ path: "/v1/ui/password", csrf, body: { current_password: "existing password", new_password: "😀".repeat(15) } });
 });
 

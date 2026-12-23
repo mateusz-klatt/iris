@@ -70,6 +70,8 @@ html {
 }
 
 body {
+  /* Keeps the top margin of the sign-in page inside. Outside, it made a page that fits scroll. */
+  display: flow-root;
   margin: 0;
   min-width: 320px;
   min-height: 100vh;

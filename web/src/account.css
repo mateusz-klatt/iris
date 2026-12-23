@@ -6,8 +6,9 @@
   overflow: visible;
 }
 
+/* The language button is above it. */
 .iris-login h1 {
-  margin-top: 0;
+  margin-top: 1rem;
 }
 
 /* As wide as the sign-in card below it, with the text on the same line as the card's. */
@@ -161,6 +162,11 @@
 .iris-assistant-list h3,
 .iris-assistant-list p {
   margin: 0 0 0.35rem;
+}
+
+/* The same room above the button or the question, whatever the details end with. */
+.iris-assistant-list h3 + div {
+  margin-bottom: 0.75rem;
 }
 
 .iris-assistant-list ul {
