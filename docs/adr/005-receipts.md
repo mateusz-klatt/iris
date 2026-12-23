@@ -145,7 +145,8 @@ What this can't do:
 
 - Handovers from before this change left plain acknowledgements. Nothing in the database tells them
   from a reader's, so their receipts still say `acked`.
-- An older hub can run on this database after a rollback. It gives the settled copies the right state,
-  because the view is in the database, but it doesn't send `duplicate_of` and looks for
+- An older hub must not run on this database: it would give a member's computer the whole hub
+  ([ADR 051](051-account-scoped-host-tokens.md)). One that does gives the settled copies the right
+  state, because the view is in the database, but it doesn't send `duplicate_of` and looks for
   `unreachable` in the settled copy's own mailbox. The copies that it settles itself are plain
   acknowledgements again, and stay so after the next upgrade.
