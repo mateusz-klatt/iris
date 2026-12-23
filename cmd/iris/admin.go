@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/store"
 )
 
-const adminUsage = "usage: iris admin forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin contact --repository <id> (<agent> | --clear)\n       iris admin policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check [--require-host-tokens] [--host-token-marker path] <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin console (create | reset | activate) <username> < password-file"
+const adminUsage = "usage: iris admin [--owner-token-file PATH] forget (--repository <id> | --agent <name>) [--dry-run]\n       iris admin [--owner-token-file PATH] merge [--outside] --from <id> --into <id> [--dry-run]\n       iris admin [--owner-token-file PATH] unalias --repository <id> [--dry-run] (<alias>... | - < alias-file)\n       iris admin [--owner-token-file PATH] contact --repository <id> (<agent> | --clear)\n       iris admin [--owner-token-file PATH] policy --repository <id> --claim-auto-scope repository|worktree\n       iris admin backup <hub database> <new backup file>\n       iris admin restore-check [--require-host-tokens] [--host-token-marker path] <backup file> <empty scratch directory>\n       iris admin mark-restored [--require-host-tokens] <restored hub database>\n       iris admin [--owner-token-file PATH] console (create | reset | activate) <username> < password-file"
 
 // adminStdin is what "iris admin unalias --repository <id> -" reads its aliases from.
 var adminStdin io.Reader = os.Stdin
@@ -31,8 +32,20 @@ func runAdmin(args []string) error {
 // adminCommand runs operator commands, which need the hub's own token, and prints
 // the hub's answer as JSON. forget prints what it removed, or with --dry-run what it
 // would remove. contact sets or clears who a repository's repo: mail reaches (ADR 004).
+// --owner-token-file, before the subcommand, names that token where the client's own is
+// bound to its host. The client's configuration still names the hub (ADR 040).
 func adminCommand(ctx context.Context, client *hubclient.Client, args []string, stdout io.Writer) error {
-	if len(args) == 0 {
+	flags := flag.NewFlagSet("admin", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	ownerPath := flags.String("owner-token-file", "", "existing owner credential file")
+	if err := flags.Parse(args); err != nil || flags.NArg() == 0 || (flags.NFlag() != 0 && *ownerPath == "") {
+		return errors.New(adminUsage)
+	}
+	client = withOwnerTokenFile(client, *ownerPath)
+	args = flags.Args()
+	// The local commands take their authority from the files they open and call no hub. They refuse
+	// an owner file rather than ignore it.
+	if *ownerPath != "" && slices.Contains([]string{"backup", "restore-check", "mark-restored"}, args[0]) {
 		return errors.New(adminUsage)
 	}
 	var route string

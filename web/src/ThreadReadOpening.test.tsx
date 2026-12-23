@@ -125,7 +125,7 @@ it.each([
 
   changeVisibility("visible");
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: rendered.high_water_message_id } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: rendered.high_water_message_id, message_ids: rendered.messages.map(({ id }) => id) } },
   ]));
   expect(view.renderedReads).toEqual([
     { watermark: rendered.high_water_message_id, text: expect.stringContaining("Original detail response."), visibility: "visible" },
@@ -158,6 +158,28 @@ it("acknowledges visible detail only after its reader commits, once per opening"
   expect(view.readCalls).toHaveBeenCalledTimes(1);
 });
 
+it("names the shown messages that hold unread operator mail, and no others", async () => {
+  const user = userEvent.setup({ delay: null });
+  const view = show();
+  await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+  await waitFor(() => expect(view.requests).toHaveLength(1));
+  const shown = (id: string, name: string, state: string) => ({ ...original.messages[0]!, id, recipients: [{ name, state }] });
+  await view.finish(0, {
+    id: "ms_root",
+    high_water_message_id: "ms_agent",
+    messages: [
+      shown("ms_acked", "human", "acked"),
+      shown("ms_pending", "human", "pending"),
+      shown("ms_handled", "human", "handled"),
+      shown("ms_inflight", "human", "inflight"),
+      shown("ms_agent", "claude-host", "pending"),
+    ],
+  });
+  await waitFor(() => expect(view.reads).toEqual([
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_agent", message_ids: ["ms_pending", "ms_inflight"] } },
+  ]));
+});
+
 it("acknowledges only the final snapshot when visible responses are batched into one render", async () => {
   const user = userEvent.setup({ delay: null });
   const view = show();
@@ -173,7 +195,7 @@ it("acknowledges only the final snapshot when visible responses are batched into
   expect(screen.getByText("Original detail response.")).toBeVisible();
   expect(screen.queryByText("Fresh detail response.")).toBeNull();
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_root" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] } },
   ]));
   expect(view.renderedReads).toEqual([
     { watermark: "ms_root", text: expect.stringContaining("Original detail response."), visibility: "visible" },
@@ -193,7 +215,7 @@ it.each(["original", "replacement"] as const)("acknowledges the first successful
   const expectedWatermark = first === "original" ? "ms_root" : "ms_new";
   await view.finish(firstIndex, firstIndex === 0 ? original : refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: expectedWatermark } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: expectedWatermark, message_ids: first === "original" ? ["ms_root"] : ["ms_new", "ms_root"] } },
   ]));
   await view.finish(1 - firstIndex, firstIndex === 0 ? refreshed : original);
   expect(screen.getByText("Fresh detail response.")).toBeVisible();
@@ -223,7 +245,7 @@ it("keeps opening authorization when an older request fails after a replacement 
   expect(screen.queryByRole("alert")).toBeNull();
   await view.finish(1, refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new", message_ids: ["ms_new", "ms_root"] } },
   ]));
 });
 
@@ -240,7 +262,7 @@ it("does not acknowledge a pending opening after the operator opens another thre
   expect(screen.queryByText("Original detail response.")).toBeNull();
   await view.finish(1, other);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_other", body: { repository_id: "", last_message_id: "ms_other" } },
+    { id: "ms_other", body: { repository_id: "", last_message_id: "ms_other", message_ids: ["ms_other"] } },
   ]));
   expect(screen.getByText("Other thread response.")).toBeVisible();
 });
@@ -263,7 +285,7 @@ it("does not let an earlier generation consume authorization when the same threa
   expect(screen.queryByText("Other thread response.")).toBeNull();
   await view.finish(2, refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new", message_ids: ["ms_new", "ms_root"] } },
   ]));
 });
 
@@ -295,7 +317,7 @@ it("retains authorization when tab resume refreshes a still-pending opening", as
   await waitFor(() => expect(view.requests).toHaveLength(2));
   await view.finish(1, refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new", message_ids: ["ms_new", "ms_root"] } },
   ]));
   await view.finish(0, original);
   expect(view.readCalls).toHaveBeenCalledTimes(1);
@@ -312,7 +334,7 @@ it("retains authorization after empty detail until a response supplies a high-wa
   await waitFor(() => expect(view.requests).toHaveLength(2));
   await view.finish(1, refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new", message_ids: ["ms_new", "ms_root"] } },
   ]));
 });
 
@@ -330,7 +352,7 @@ it.each([undefined, ""])("retains authorization when the opening first receives 
   expect(screen.getByRole("alert")).toHaveTextContent(englishTranslation.operator.readReload);
   await view.finish(1, refreshed);
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_new", message_ids: ["ms_new", "ms_root"] } },
   ]));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(view.readCalls).toHaveBeenCalledTimes(1);
@@ -359,7 +381,7 @@ it("defers a superseded opening response's watermark until overview recovery rev
   await waitFor(() => expect(view.requests).toHaveLength(3));
   expect(screen.getByText("Original detail response.")).toBeVisible();
   await waitFor(() => expect(view.reads).toEqual([
-    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_root" } },
+    { id: "ms_root", body: { repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] } },
   ]));
 
   await view.finish(1, refreshed);

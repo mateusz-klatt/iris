@@ -11,15 +11,24 @@ message and explicit-claim creation carry a client-chosen `key` (D9). Touch uses
 are idempotent by fence and delivery attempt respectively.
 
 Where the key comes from matters, because a key the caller first learns from a response is lost
-with that response. `iris mcp` uses the `key` a model passes. Without one, a send derives its key from
-the Execution and generation, the operation, the arguments exactly as sent and a ten-minute
-window, so a retry of the same call after an ambiguous outcome is deduplicated, while an
-identical message sent on purpose in a later window goes through. A retry that crosses a window
-boundary gets a new key. To send identical content twice within the window, pass a key. The web console makes one key when a draft starts, keeps it until the
-send succeeds and makes a new one when the draft is edited, and it sends one draft at a time.
-A claim without a key gets a fresh one, because the same claim after a release within the window
-must be a new claim, not the released one replayed. Every mutation's response and error carry
-the key used (gap review A9). Errors look like this:
+with that response. `iris mcp` uses the `key` a model passes. Without one, a send derives its key
+from the session, the operation, the arguments exactly as sent and a ten-minute window, so a retry
+of the same call after an ambiguous outcome is deduplicated, while an identical message sent on
+purpose in a later window goes through. A retry that crosses a window boundary gets a new key. To
+send identical content twice within the window, pass a key. If the hub does not name the session,
+the Execution and generation take its place. The web console makes one key when a draft starts,
+keeps it until the send succeeds and makes a new one when the draft is edited, and it sends one
+draft at a time. A claim without a key gets a fresh one, because the same claim after a release
+within the window must be a new claim, not the released one replayed. Every mutation's response and
+error carry the key used (gap review A9).
+
+A session can lose its lease between a send and its retry, and then has a new Execution and
+generation. `POST /v1/messages` still takes the same key with the same content as a retry, and
+answers with the first message. Another session of the same mailbox gets `key_reused`. The keys
+belong to the mailbox, so a session that comes back in another one, for example in another
+worktree, sends again. An older hub answers `key_reused` to a retry from a later generation.
+
+Errors look like this:
 
 ```json
 {"error":{"code":"conflict","message":"human readable","details":{}}}
@@ -774,7 +783,8 @@ If `after` is older than the log keeps, it returns `{"reset":true,"high_water":2
 client must take a snapshot. The response includes `snapshot` with live `claims` and
 `unread` count captured in the same transaction as `high_water`. Optional `stream` detects
 a changed stream identity. Optional `consumer_id` persists a monotonic cursor; lower
-`after` values never move that stored cursor backwards. These parameters also apply to
+`after` values never move that stored cursor backwards. A read answered with a `reset` stores
+nothing, because its position is not in the log. These parameters also apply to
 watch; a reset frame instructs the consumer to fetch the events snapshot.
 
 `GET /v1/watch?execution_id=...&after=123` upgrades to a WebSocket. Authentication is the bearer
@@ -825,9 +835,12 @@ The cost is possible duplicate wakes, not only one:
 
 That is the price of never losing a wake.
 
-A monitor whose cursor has expired, or whose stream has changed, gets a reset with a snapshot. That
-snapshot counts mail only. A `claim_available` lost that way, pruned or from before a restore, is
-not announced. Its path may have been taken again since, and the claims tool shows who holds what.
+A monitor gets a reset with a snapshot when its cursor has expired, when its stream has changed, or
+when its cursor is ahead of the log because the hub was restored from a copy without the restore
+marker (ADR 006). It follows the log from the snapshot's `high_water` and saves its cursor from there
+on, also where that is below the cursor it saved before. The snapshot counts mail only. A
+`claim_available` lost that way, pruned or from before a restore, is not announced. Its path may have
+been taken again since, and the claims tool shows who holds what.
 
 `POST /v1/wake-tickets` takes `{"execution_id":"...","generation":1}`, and returns
 `{"url":"ws://...","protocols":["iris.wake","<ticket>"],"expires_at":"..."}`.
@@ -977,8 +990,10 @@ browser namespace closed: requests return 401 with
 create/reset/activation remain available. No key is created by ordinary
 startup. An active console's unsigned session 401 shows the named login form;
 CSRF tokens stay in memory and each login retry obtains a fresh challenge.
-Only a missing console key sets the closed marker; an untrusted browser
-transport does not. The UI reports unavailability and directs the user to the owner.
+The closed marker describes the hub and not the request: a closed hub also sends
+it over an untrusted browser transport, and an open one refuses such a transport
+with a 401 without it. On the marker the UI reports unavailability and directs
+the user to the owner.
 
 `GET /v1/ui/accounts` returns `{ "accounts": [...] }` with each account's
 safe profile, role, disabled state, authentication/edit versions and `grants`.
@@ -1300,13 +1315,20 @@ this response. After a wall-clock step back, the last displayed message can have
 `rowid` than one shown above it.
 
 `POST /v1/ui/threads/{id}/read/{message_id}` acknowledges through the message id in the path.
-The body is `{"repository_id":"..."}`. The path id is the watermark; a `last_message_id` in the body
-does not replace it. An unknown thread, or an unknown, foreign or hidden id, returns `not_found` and
-acknowledges nothing, when it is so from the start. The hub then acknowledges human deliveries whose
-Message `rowid` is no greater than that message's `rowid`: the selected repository's deliveries, or
-every repository's when `repository_id` is empty. This insertion-order bound keeps later commits
-unread even when their wall-clock timestamps or random ids sort before the watermark. It returns
-`{"read": n}`.
+The body is `{"repository_id":"...","message_ids":["ms_..."]}`. The path id is the watermark; a
+`last_message_id` in the body does not replace it. An unknown thread, or an unknown, foreign or hidden
+id in the path, returns `not_found` and acknowledges nothing, when it is so from the start. The hub
+then acknowledges human deliveries whose Message `rowid` is no greater than that message's `rowid`:
+the selected repository's deliveries, or every repository's when `repository_id` is empty. This
+insertion-order bound keeps later commits unread even when their wall-clock timestamps or random ids
+sort before the watermark. It returns `{"read": n}`.
+
+`message_ids` holds 1 to 100 IDs of messages that were shown, and only those are acknowledged. The
+watermark alone cannot tell what was shown: a merge of two repositories can bring the source's mail
+below it, into a thread that a console already shows for the destination. An ID that is not in the
+thread and view, or is above the watermark, is ignored, and the answer does not say which. Without the
+field, as a console opened before it sends the request, the hub acknowledges everything up to the
+watermark. A hub from before the field ignores it and does that too.
 
 The hub works through a long thread in batches, each in its own transaction, so that other writers
 get their turn. A call that fails after the first batch, also with `not_found` because the message or
@@ -1318,7 +1340,8 @@ one call.
 
 The console sends this request only for an explicit, visible open whose detail response included
 a non-empty `high_water_message_id`, and that id is the path segment. A snapshot that omits the
-field is not acknowledged; the console asks the operator to reload. v0.1.13 does not have this route.
+field is not acknowledged; the console asks the operator to reload. The request names the messages of
+that response with unread operator mail, up to 100 at a time. v0.1.13 does not have this route.
 Its handler returns `not_found` (`unknown console route`) before any acknowledgement. That hub's
 `POST /v1/ui/threads/{id}/read` acknowledges every visible human delivery in the thread and
 ignores `last_message_id`: its decoder accepts unknown fields, and its read takes no watermark.
@@ -1328,7 +1351,7 @@ The current console does not call that route.
 thread is still `not_found` and acknowledges nothing. When the thread exists, omitting
 `last_message_id` returns `bad_request` and acknowledges nothing. The error tells the operator
 to reload the console, because a tab opened before this requirement has no watermark. A supplied
-`last_message_id` uses the same `rowid` bound as the path form.
+`last_message_id` uses the same `rowid` bound as the path form, and `message_ids` narrows it the same way.
 
 A passive refresh does not advance that high-water mark or authorize another read. Mail
 committed after that snapshot stays unread until the next explicit open. There is no way to mark
@@ -1674,6 +1697,14 @@ tokens and the owner bearer retain fleet-wide
 machine access. A bound token uses the same API with host-local actor authority. Discovery without
 an acting Execution and ordinary cross-host recipient addressing remain available under the
 existing rules.
+
+On a machine whose client uses a bound token, `--owner-token-file PATH` before the subcommand gives
+the owner bearer to `iris token`, to `iris connector` and to the `iris admin` commands that call the
+hub: `forget`, `merge`, `unalias`, `contact`, `policy` and `console`. It replaces the bearer only.
+The hub still comes from `IRIS_HUB_URL` or the client configuration. A file that cannot be read, or
+holds no usable token, stops the command before any request. Without the option these commands send
+the client's configured token. `iris admin backup`, `restore-check` and `mark-restored` work on
+local files, call no hub and refuse the option.
 
 `POST /v1/tokens/host` takes `{"name":"workstation-december","host_id":"workstation"}` and returns
 the name, host ID and new token. The host ID is case-sensitive and follows the
@@ -2110,10 +2141,10 @@ the first result, subject to the account's current rights. There is no key argum
 
 Both periods, and the 24 hours that a retry record lives, count only the time that the hub has been
 running ([ADR 047](adr/047-retry-clock.md)). A jump of the wall clock changes none of them. Time
-that the hub does not count makes them longer: while it is stopped, and after a crash also the time
-since its last sweep or record, about an hour at most. So the same words can be held back for longer than ten
-minutes after a restart, and the answer then names the first message. Different words always send
-a new one.
+that the hub does not count makes them longer: while it is stopped, while its computer sleeps on most
+systems, and after a crash also the time since its last sweep or record, about an hour at most if the
+sweeps succeed. So after a restart or a sleep the same words can be held back for longer than ten
+minutes, and the answer then names the first message. Different words always send a new one.
 
 Hubs from v0.12.0 on read each other's retry records, after an upgrade and after a rollback, for
 requests that their version supports and under the same check of current rights. A hub from before

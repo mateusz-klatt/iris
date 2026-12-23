@@ -937,8 +937,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   and every use rechecks that the account can read the message's current repository.
 - **Event**: the ordered log and outbox. **Cursor** per consumer. **Operation** for idempotent
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
-  different request returns 409. Console accounts and connectors have a table of their own for
-  this, `ConsoleOperation`.
+  different request returns 409. A send repeated by a later generation of the same session is the
+  same request. Console accounts and connectors have a table of their own for this,
+  `ConsoleOperation`.
 - **RetryClock**: the saved value of the clock that dates these retry records and decides their
   age ([ADR 047](adr/047-retry-clock.md)). It counts only the time that the hub has been running,
   so no jump of the wall clock makes a record older. A record lives for 24 hours of that time. Each
@@ -2185,10 +2186,12 @@ admission serializes with revocation, and access changes wake idle sockets to
 close. A previously admitted frame may already be in transit. The frontend
 distinguishes an ordinary signed-out named session from `X-Iris-Console-Mode:
 closed`, which is set only when the console key is missing. The frontend
-reports that sign-in is unavailable and asks the user to contact the owner. An
-untrusted browser transport does not set that marker. Browser authentication
-uses named accounts only. Account creation on a fresh hub or explicit owner
-activation prepares a key for the next process; neither hot-opens a console.
+reports that sign-in is unavailable and asks the user to contact the owner. The
+marker describes the hub and not the request: a closed hub also sends it over an
+untrusted browser transport, and an open one refuses such a transport without
+it. Browser authentication uses named accounts only. Account creation on a fresh
+hub or explicit owner activation prepares a key for the next process; neither
+hot-opens a console.
 
 The transferred account forms retain the owner's export provenance (ADR 014's
 inventory). Named-account locale choices are saved with profile revisions and
@@ -2228,8 +2231,12 @@ with the greatest Message `rowid`, not the last message in display order. It pos
 a path segment, `POST /v1/ui/threads/{id}/read/{message_id}`. The hub requires that message to
 belong to the thread and be visible in the requested view, then acknowledges human deliveries
 whose Message `rowid` is no greater than its `rowid`. This insertion-order bound excludes later
-commits even if their wall-clock timestamps or random ids sort earlier. Thread detail orders
-messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
+commits even if their wall-clock timestamps or random ids sort earlier. The console also names the
+messages of that response with unread operator mail, and the hub acknowledges only those. The
+watermark alone cannot tell what was shown: a merge can bring the source repository's mail below it,
+in a thread the console already shows for the destination, and that mail stays unread until it is
+shown. A console opened before this names none and acknowledges up to its watermark. Thread detail
+orders messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
 The snapshot's high water is that response's maximum `rowid`, so a wall-clock step back does
 not leave a message from the snapshot unread. A snapshot that omits `high_water_message_id` is
 not acknowledged; the console asks the operator to reload and keeps that hint for the opening
