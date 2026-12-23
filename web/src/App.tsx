@@ -410,7 +410,7 @@ function HostReport({ report }: { report: DoctorReport }) {
   );
 }
 
-// The shortest time between the starts of two refreshes that watch frames cause. A frame that
+// The shortest pause after a refresh before a watch frame can cause the next one. A frame that
 // finds no refresh running and an elapsed gap starts one at once; frames during a run or
 // inside the gap coalesce into a single follow-up when the window ends.
 // 10 s coalesces frames arriving every few seconds in an active fleet (such as claim touches
@@ -418,7 +418,15 @@ function HostReport({ report }: { report: DoctorReport }) {
 // view reasonably fresh; explicit actions (send, read, revoke, retry) reload immediately.
 const frameRefreshGap = 10_000;
 
-// Bounded fallback interval when no watch frames arrive on a visible tab.
+// After a slow refresh the pause is longer: four times what the refresh took, if that is more than
+// the gap. An open tab by itself then keeps the hub busy for at most a fifth of the time, and a
+// hub that is behind can catch up. The limit of two minutes bounds how old the view can get, and
+// only a refresh of more than half a minute reaches it.
+const restPerRefresh = 4;
+const longestRest = 120_000;
+
+// Bounded fallback interval when no watch frames arrive on a visible tab. After a slow refresh
+// the fallback waits for the longer pause too.
 // 30 s matches watchUi's maximum reconnect backoff (lastWatchDelay) and bounds staleness
 // across quiet hubs or stalled sockets without multiplying idle traffic across shared tabs.
 const fallbackRefreshInterval = 30_000;
@@ -578,6 +586,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const replyAgentsRef = useRef(replyAgents);
   replyAgentsRef.current = replyAgents;
   const postReadRefresh = useRef<(() => void) | null>(null);
+  // The latest load of the thread list. It never rejects.
+  const mailboxLoad = useRef<Promise<void>>(Promise.resolve());
   const repositoryIdRef = useRef(repositoryId);
   repositoryIdRef.current = repositoryId;
   const waiting = phase === "ready" && sessions.length === 0;
@@ -1142,8 +1152,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     let resuming = false;
     let resumeRefresh = false;
     let resumeReadPending = false;
-    let lastScheduledStarted = 0;
-    let currentStarted = 0;
+    // When the last refresh ended, whatever started it, and the longer pause if it was slow.
+    let ended = 0;
+    let rest = 0;
+    // When the last refresh ended that a frame or the fallback started. Only such a one opens the gap.
+    let lastScheduledEnded = 0;
     let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     let hidden = document.visibilityState === "hidden";
@@ -1158,19 +1171,21 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       fallbackTimer = setTimeout(() => {
         fallbackTimer = undefined;
         runRefresh(true, true);
-      }, fallbackRefreshInterval);
+      }, Math.max(fallbackRefreshInterval, rest));
     };
+
+    const earliestRefresh = (gapFrom: number) => Math.max(gapFrom + refreshGap, ended + rest);
 
     const scheduleCooldown = () => {
       if (cooldownTimer !== undefined) {
         return;
       }
-      const base = lastScheduledStarted !== 0 ? lastScheduledStarted : currentStarted;
+      const gapFrom = lastScheduledEnded !== 0 ? lastScheduledEnded : ended;
       cooldownTimer = setTimeout(() => {
         cooldownTimer = undefined;
         pending = false;
         runRefresh(true, true);
-      }, Math.max(0, base + refreshGap - Date.now()));
+      }, Math.max(0, earliestRefresh(gapFrom) - Date.now()));
     };
 
     // One refresh at a time. The first load is one too, so a frame during it waits for it.
@@ -1181,16 +1196,20 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       clearTimeout(cooldownTimer);
       cooldownTimer = undefined;
       running = true;
-      currentStarted = Date.now();
-      if (startsCooldown) {
-        lastScheduledStarted = currentStarted;
-      }
+      const started = Date.now();
       if (bumpThreads) {
         setThreadRevision((value) => value + 1);
       }
-      void reload().finally(() => {
+      // The thread list loads beside the overview, one opened page after another, and can take longer.
+      void reload().then(() => mailboxLoad.current).finally(() => {
         const ownedResume = resumeRefresh;
         running = false;
+        ended = Date.now();
+        const wanted = restPerRefresh * (ended - started);
+        rest = wanted > frameRefreshGap ? Math.min(wanted, longestRest) : 0;
+        if (startsCooldown) {
+          lastScheduledEnded = ended;
+        }
         if (ownedResume) {
           resumeRefresh = false;
           resuming = false;
@@ -1304,8 +1323,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         if (mailOverviewAt !== 0 && Date.now() - mailOverviewAt < refreshGap) {
           return;
         }
-        const mailElapsed = lastScheduledStarted === 0 ? refreshGap : Date.now() - lastScheduledStarted;
-        if (cooldownTimer !== undefined || mailElapsed < refreshGap) {
+        if (cooldownTimer !== undefined || Date.now() < earliestRefresh(lastScheduledEnded)) {
           pending = true;
           scheduleCooldown();
           return;
@@ -1325,8 +1343,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         pending = true;
         return;
       }
-      const elapsed = lastScheduledStarted === 0 ? refreshGap : Date.now() - lastScheduledStarted;
-      if (cooldownTimer !== undefined || elapsed < refreshGap) {
+      if (cooldownTimer !== undefined || Date.now() < earliestRefresh(lastScheduledEnded)) {
         pending = true;
         scheduleCooldown();
         return;
@@ -1386,7 +1403,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       }
       return { items, next: before, filters };
     };
-    void loadMailbox()
+    mailboxLoad.current = loadMailbox()
       .then((result) => {
         if (!ignore && result !== null) {
           if (effectiveSort === "relevance" && result.items.length > 0 && !result.items.some((item) => item.match !== undefined)) {

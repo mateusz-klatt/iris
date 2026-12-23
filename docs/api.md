@@ -1439,7 +1439,9 @@ carry no content. A `changed` frame means that something the account can read ch
 repositories, accounts, host reports, or a session that started, ended or changed its branch or
 state. A session's presence time alone sends none, so an agent's `last_seen` in the overview is as
 of the last refetch. The UI refetches on a `changed` frame, one refetch at a time. Frames that arrive during
-one ask for a single more, which starts when it ends and no sooner than ten seconds after it began.
+one ask for a single more, which starts no sooner than ten seconds after it ended. After a refetch that took
+more than 2.5 seconds the pause is four times as long as the refetch, and at most two minutes, so that a slow
+hub can catch up. What the person does in the console never waits for it.
 A `person_mail` frame means only that mail addressed to the person changed. Its cursor is that
 counter, not the revision, and it carries no message. The console refetches the overview alone for
 it, including while the tab is hidden, and does not wait for the ten-second gap. The full refetch

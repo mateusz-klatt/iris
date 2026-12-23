@@ -1040,6 +1040,107 @@ describe("console refresh scheduling", () => {
     }
   });
 
+  it.each([
+    { slow: "overview", took: 5_000, frames: true, rest: 20_000 },
+    { slow: "threads", took: 8_000, frames: true, rest: 32_000 },
+    { slow: "overview", took: 45_000, frames: true, rest: 120_000 },
+    { slow: "overview", took: 10_000, frames: false, rest: 40_000 },
+    { slow: "overview", took: 1_000, frames: true, rest: 10_000 },
+    { slow: "overview", took: 1_000, frames: false, rest: 30_000 },
+  ])("rests $rest ms after a refresh in which $slow took $took ms (frames: $frames)", async ({ slow, took, frames, rest }) => {
+    vi.useFakeTimers();
+    const starts: number[] = [];
+    const onRequest = ({ request }: { request: Request }) => {
+      if (new URL(request.url).pathname === "/v1/ui/overview") {
+        starts.push(Date.now());
+      }
+    };
+    server.events.on("request:start", onRequest);
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let slowNow = false;
+    const step = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+    };
+    try {
+      server.use(
+        http.get(`*/v1/ui/${slow}`, async () => {
+          if (slowNow) {
+            await new Promise((resolve) => setTimeout(resolve, took));
+          }
+          return HttpResponse.json(slow === "overview" ? sessionOverview : threadsPage);
+        }),
+      );
+      render(<App connect={(frame) => { onFrame = frame; return () => {}; }} />);
+      await flushFakeNetwork();
+      slowNow = true;
+      starts.length = 0;
+
+      // One slow refresh. With frames, one more arrives while it runs and one just after it.
+      act(() => onFrame?.({ cursor: 1, kind: "changed" }));
+      await step();
+      slowNow = false;
+      expect(starts).toHaveLength(1);
+      const started = starts[0]!;
+      if (frames) {
+        act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+      }
+      while (Date.now() < started + took + 1_000) {
+        await step();
+      }
+      if (frames) {
+        act(() => onFrame?.({ cursor: 3, kind: "changed" }));
+      }
+      while (starts.length < 2 && Date.now() < started + took + rest + 5_000) {
+        await step();
+      }
+      expect(starts).toHaveLength(2);
+      const pause = starts[1]! - started - took;
+      expect(pause).toBeGreaterThanOrEqual(rest);
+      expect(pause).toBeLessThan(rest + 500);
+    } finally {
+      server.events.removeListener("request:start", onRequest);
+    }
+  });
+
+  it("refreshes at once for a person's own action while a slow hub rests", async () => {
+    vi.useFakeTimers();
+    const tracker = trackRequests();
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    let took = 0;
+    try {
+      server.use(
+        http.get("*/v1/ui/overview", async () => {
+          await new Promise((resolve) => setTimeout(resolve, took));
+          return HttpResponse.json(sessionOverview);
+        }),
+        http.post("*/v1/ui/threads/:id/read/:message", () => HttpResponse.json({ read: 1 })),
+      );
+      render(<App connect={(frame) => { onFrame = frame; return () => {}; }} />);
+      await flushFakeNetwork();
+      took = 10_000;
+      act(() => onFrame?.({ cursor: 1, kind: "changed" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      tracker.reset();
+      took = 0;
+
+      // Frames wait: 5 of the 40 s have passed.
+      act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+      await flushFakeNetwork();
+      expect(tracker.snapshot()).toEqual({ overview: 0, doctor: 0, deliveries: 0, threads: 0, thread: 0 });
+
+      // Opening a thread marks it read, and that refreshes the overview without waiting.
+      fireEvent.click(screen.getByRole("button", { name: /Open thread: Rollout check/ }));
+      await flushFakeNetwork();
+      expect(tracker.snapshot()).toEqual({ overview: 1, doctor: 1, deliveries: 0, threads: 0, thread: 1 });
+    } finally {
+      tracker.stop();
+    }
+  });
+
   it("makes no requests after teardown across both deadlines and closed sockets", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeSocket);
