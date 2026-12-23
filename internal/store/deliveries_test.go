@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,36 +137,94 @@ func TestDeliveryProblemsCapCountsFilteredMessagesAndKeepsRecipients(t *testing.
 	}
 }
 
-// Delivery problems must filter out settled deliveries through Ack's covering index before
-// looking up Message rows; joining through DeliveryState scanned every historical message first.
-func TestDeliveryProblemsFilterAckedBeforeMessageLookup(t *testing.T) {
-	s, _, _ := testStore(t)
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+deliveriesSQL+"1=1 AND 1=1 AND 1=1 ORDER BY m.created_ms DESC,m.id,a.name", 0)
+// planHas is whether a query plan has these steps, in this order.
+func planHas(plan []string, steps ...string) bool {
+	for _, line := range plan {
+		if len(steps) > 0 && line == steps[0] {
+			steps = steps[1:]
+		}
+	}
+	return len(steps) == 0
+}
+
+// Every reader's list of delivery problems comes from the messages that people sent in the window.
+// Looking up all the deliveries of the hub first took a quarter of a second (#778).
+func TestDeliveryProblemsReadOnlyWhatPeopleSentInTheWindow(t *testing.T) {
+	tr := &sqlTracer{}
+	s, err := openDatabase(t.TempDir()+"/deliveries.db", newSyncFakeClock(time.Unix(1800000000, 0)), registerTraceDriver(tr))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = rows.Close() }()
-	var steps []string
-	ackIdx, msgIdx := -1, -1
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-			t.Fatal(err)
-		}
-		steps = append(steps, detail)
-		if strings.Contains(detail, "sqlite_autoindex_Ack_1") && ackIdx < 0 {
-			ackIdx = len(steps) - 1
-		}
-		if strings.Contains(detail, "SEARCH m ") && msgIdx < 0 {
-			msgIdx = len(steps) - 1
-		}
+	defer func() { _ = s.Close() }()
+	a, aOut := thirdReadRepository(t, s, "readable")
+	b, bOut := thirdReadRepository(t, s, "other")
+	aRepo, bRepo := aOut["repository_id"].(string), bOut["repository_id"].(string)
+	short := map[string]string{agentName(aOut): "a", agentName(bOut): "b"}
+	for _, m := range []struct {
+		subject, from string
+		to            []string
+	}{
+		{"a to a", aRepo, []string{agentName(aOut)}},
+		{"a to b", aRepo, []string{agentName(bOut)}},
+		{"a to both", aRepo, []string{agentName(aOut), agentName(bOut)}},
+		{"b to a", bRepo, []string{agentName(aOut)}},
+		{"b to b", bRepo, []string{agentName(bOut)}},
+	} {
+		call(t, s, "ui_messages", Request{RepositoryID: m.from, Key: m.subject, To: m.to, Subject: m.subject, Body: "b"})
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if ackIdx < 0 || msgIdx < 0 || ackIdx > msgIdx {
-		t.Fatalf("expected Ack filter before Message lookup, plan=%v", steps)
+	call(t, s, "messages", sendTo(a, "agents", "b", agentName(bOut)))
+	call(t, s, "end", a)
+	call(t, s, "end", b)
+	operator := createTestConsoleAccount(t, s, "Operator", "operator")
+	member := createTestConsoleAccount(t, s, "Member", "member")
+	giveReadGrant(t, s, member, aRepo, "ro")
+
+	for _, c := range []struct {
+		reader ConsoleAccount
+		repo   string
+		want   []string
+	}{
+		{operator, "", []string{"a to a: a", "a to b: b", "a to both: a b", "b to a: a", "b to b: b"}},
+		{operator, aRepo, []string{"a to a: a", "a to b: b", "a to both: a b", "b to a: a"}},
+		{operator, bRepo, []string{"a to b: b", "a to both: a b", "b to a: a", "b to b: b"}},
+		{member, "", []string{"a to a: a", "a to both: a", "b to a: a"}},
+		{member, aRepo, []string{"a to a: a", "a to both: a", "b to a: a"}},
+	} {
+		view := fmt.Sprintf("the %s in %q", c.reader.Role, c.repo)
+		principal := readConsolePrincipal(t, s, c.reader)
+		tr.reset(true)
+		out := accountRead(t, s, principal, "ui_deliveries", Request{RepositoryID: c.repo})
+		statements := tr.snapshot()
+		tr.reset(false)
+		var got []string
+		for _, m := range out["messages"].([]map[string]any) {
+			var names []string
+			for _, r := range m["recipients"].([]map[string]any) {
+				names = append(names, short[r["name"].(string)])
+			}
+			slices.Sort(names)
+			got = append(got, m["subject"].(string)+": "+strings.Join(names, " "))
+		}
+		if slices.Sort(got); !slices.Equal(got, c.want) {
+			t.Errorf("%s got %q, want %q", view, got, c.want)
+		}
+		lists := 0
+		for _, st := range statements {
+			if !strings.HasPrefix(st.SQL, deliveriesSQL) {
+				continue
+			}
+			lists++
+			if plan := consoleExplainLines(t, s.db, st.SQL, st.Args); !planHas(plan,
+				"SCAN e",
+				"SEARCH m USING INDEX message_sender_created (sender_execution_id=? AND created_ms>?)",
+				"SEARCH d USING INDEX sqlite_autoindex_Delivery_2 (message_id=?)",
+				"SEARCH Ack USING COVERING INDEX sqlite_autoindex_Ack_1 (delivery_id=?)") {
+				t.Errorf("%s does not start at what people sent:\n%s", view, strings.Join(plan, "\n"))
+			}
+		}
+		if lists != 1 {
+			t.Errorf("%s ran the list %d times", view, lists)
+		}
 	}
 }
 
