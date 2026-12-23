@@ -32,8 +32,9 @@ The tool `open_vote` sends the question.
 | `closes_in_minutes` | 5 to 10,080 (seven days), 1,440 (one day) if left out |
 | `choice` | the opener's own ballot, optional. The voters see it, so it works as a recommendation and can't be changed later |
 
-- **The voters** are the agents in `to`, and the opener if it gave its own `choice`. The list never changes. An
-  opener that only asks therefore doesn't hold the vote open.
+- **The voters** are the agents in `to`, and the opener if it gave its own `choice`. An opener that only asks
+  therefore doesn't hold the vote open. The list never changes, except when a mailbox is
+  [handed over](#handover-of-a-mailbox) or forgotten.
 - **One ballot for each agent,** not for each session. An agent in two sessions votes once.
 - **No people and no assistants.** The addresses `human`, `human:<id>` and `repo:<id>` are refused. A person
   decides by saying so, and a ballot of an assistant would look like the decision of the person it acts for.
@@ -50,7 +51,7 @@ The tool `vote` takes `vote_id`, `choice` (the option's number, from 1) and an o
 
 ### Closing
 
-A vote closes at its deadline, or earlier with the last missing ballot. After that, `vote` is refused with
+A vote closes at its deadline, or earlier when no ballot is missing any more. After that, `vote` is refused with
 `conflict`.
 
 The opener can't close it earlier. Otherwise a vote could end at the moment when its result suits the opener.
@@ -64,6 +65,15 @@ after a tie.
 
 **Iris counts and decides nothing.** There is no quorum and no majority rule. A result grants no permission,
 releases no claim, starts nothing and is never the approval of a person. The tools say so next to every result.
+
+### Handover of a mailbox
+
+An MCP server that starts before its session is known gets a temporary mailbox. When the session's own mailbox is
+there, the unread mail moves to it. The place in every open vote moves with it, as opener and as voter. Otherwise
+the agent that reads the question couldn't answer it, and the vote would wait until its deadline.
+
+If the session's own mailbox is a voter too, only one place is left: its own ballot if it has voted, otherwise the
+one of the temporary mailbox.
 
 ### Who sees what
 
@@ -94,6 +104,17 @@ releases no claim, starts nothing and is never the approval of a person. The too
 - `inbox`, `read` and `thread` add `vote_id`, the options and the deadline to a question, and the choice to a
   ballot. Options are text from another session, so they go inside `untrusted_data`.
 - `open_vote` and `vote` take a retry key like `send`. A repeated call neither asks nor counts twice.
+- Every session pays for the descriptions of the tools, so they stay short.
+
+For a computer that a person added ([ADR 051](051-account-scoped-host-tokens.md)), the rules of mail apply:
+
+| Route | Rule for that person's repositories |
+|---|---|
+| `POST /v1/votes` | as `messages`: `rw` on its own repository and on each voter's |
+| `POST /v1/votes/{id}/ballots` | as a reply: `rw` on the opener's repository |
+| `GET /v1/votes` | as `history` |
+
+With `ro` on the opener's repository, an agent there can read the question but not vote, and counts as missing.
 
 ### Storage
 
@@ -101,27 +122,32 @@ One migration with the next free number:
 
 ```sql
 CREATE TABLE Vote (
- message_id TEXT PRIMARY KEY REFERENCES Message(id),
+ message_id TEXT PRIMARY KEY REFERENCES Message(id) ON DELETE CASCADE,
+ opener_id TEXT NOT NULL REFERENCES Agent(id) ON DELETE CASCADE,
  options TEXT NOT NULL,
- closes_ms INTEGER NOT NULL,
- closed_ms INTEGER
+ closes_ms INTEGER NOT NULL
 );
+CREATE INDEX vote_opener ON Vote(opener_id);
 CREATE TABLE VoteBallot (
- vote_id TEXT NOT NULL REFERENCES Vote(message_id),
- agent_id TEXT NOT NULL REFERENCES Agent(id),
+ vote_id TEXT NOT NULL REFERENCES Vote(message_id) ON DELETE CASCADE,
+ agent_id TEXT NOT NULL REFERENCES Agent(id) ON DELETE CASCADE,
  choice INTEGER,
- reply_id TEXT REFERENCES Message(id),
+ reply_id TEXT REFERENCES Message(id) ON DELETE SET NULL,
  cast_ms INTEGER,
  PRIMARY KEY(vote_id, agent_id)
 );
+CREATE INDEX vote_ballot_agent ON VoteBallot(agent_id);
+CREATE INDEX vote_ballot_reply ON VoteBallot(reply_id) WHERE reply_id IS NOT NULL;
 ```
 
 - `vote_id` is the ID of the question's message. `VoteBallot` has a row for every voter from the start, and
   `choice` is `NULL` until that agent votes.
-- `closed_ms` is set by the last missing ballot. Otherwise a vote is closed when the hub's clock has passed
-  `closes_ms`. Nothing has to run at the deadline.
+- **No field says that a vote is closed.** It is closed when the hub's clock has passed `closes_ms` or no row is
+  without a choice. So nothing has to run at the deadline, and a voter that is forgotten doesn't hold a vote open.
+- `opener_id` starts as the sender of the question and changes only at a handover. Ballots go to this agent.
 - Votes stay as long as their messages, which Iris doesn't delete by age. `iris admin forget` removes them with
-  the message, the repository or the agent.
+  the message, the repository or the opener. `ON DELETE CASCADE` lets an older hub do that too.
+- The sweep keeps a retired agent as long as a vote names it. Otherwise it would delete the vote with the agent.
 
 ### Mixed versions and rollback
 
@@ -176,6 +202,11 @@ Look at this again when votes and `receipts` have been in use for a while.
 4. A voter that hasn't voted gets no choice of another voter from `votes`, `inbox`, `history`, `thread` or `read`,
    except the opener's.
 5. A person without access to a voter's repository gets `partial: true`, no name of that voter and no `leading`.
-6. `forget` of a voter, of the opener and of a repository leaves no row behind.
+6. `forget` of a voter, of the opener and of a repository leaves no row behind. A vote that waited only for the
+   forgotten voter is closed.
 7. An older client on a newer hub and a newer client on an older hub behave as written above.
 8. Text in a question, an option or a reason changes no count.
+9. A real handover: the session votes on a question that reached the temporary mailbox, also when both mailboxes were
+   voters, and the opener finds its vote and gets the ballots after its own handover.
+10. A computer that a person added can open, vote and list only within that person's repositories.
+11. The sweep deletes no agent that a vote names, not even an opener that got its vote by a handover and never had mail.
