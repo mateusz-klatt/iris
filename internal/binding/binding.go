@@ -105,6 +105,10 @@ type Resolver struct {
 	// before this process registers one of its own. The MCP often starts before SessionStart
 	// has registered the session, so registering at once would split it. New sets 15 s.
 	Grace time.Duration
+	// Patience is how long a tool call goes on binding while the session's files can't be read in
+	// time. Each attempt keeps the short limits that a hook needs, but a tool call has ten
+	// seconds. New sets 2 s.
+	Patience time.Duration
 	// since is when the first bind began; own says the binding is an Execution this process
 	// registered, which it gives up for the hook's once one appears.
 	since time.Time
@@ -157,7 +161,7 @@ type handover struct {
 func New(h *hubclient.Client, client string) *Resolver {
 	host, hostErr := h.EffectiveHost(nil)
 	cwd, _ := os.Getwd()
-	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second, hostError: hostErr}
+	return &Resolver{Hub: h, Client: client, Host: host, CWD: cwd, Getenv: os.Getenv, Ancestor: AncestorFor(client), Grace: 15 * time.Second, Patience: 2 * time.Second, hostError: hostErr}
 }
 
 // AncestorFor is the shim's ancestor walk for client. Cursor cross-loads Claude plugins only
@@ -911,6 +915,11 @@ func (r *Resolver) register(ctx context.Context, session string, a proc.Ancestor
 		return Bound{}, err
 	}
 	if err := r.admitHeld(ctx, b, false, opted, sessionproof.Snapshot{}); err != nil {
+		if errors.Is(err, errEvidenceTimeout) {
+			// The hub has it already. Whoever binds next checks it again, and must know it as this
+			// process's own to give it up for the hook's.
+			r.bound, r.own = b, true
+		}
 		return Bound{}, err
 	}
 	r.bound, r.own = b, true

@@ -671,9 +671,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     () => overview?.repositories.filter((repository) => repository.console_access === "rw") ?? [],
     [overview],
   );
-  const canSend = !member || writableRepositories.some((repository) => repository.id === repositoryId);
-  const composeRepository = compose.origin ?? repositoryId;
-  const composeCanSend = !member || writableRepositories.some((repository) => repository.id === composeRepository);
+  const mayWriteIn = (id: string) => !member || writableRepositories.some((repository) => repository.id === id);
+  // A member may look at every repository, or at one where they only read. A new message then starts in
+  // the first one where they write.
+  const composeRepository = compose.origin ?? (mayWriteIn(repositoryId) ? repositoryId : writableRepositories[0]?.id ?? "");
+  const composeCanSend = mayWriteIn(composeRepository);
   const editCompose = (change: Partial<Draft>) => setCompose(edited(compose, { origin: composeRepository, ...change }));
   const canCompose: boolean | null = !member ? true : overview === null ? null : writableRepositories.length > 0;
   const outsideScopes = Object.fromEntries((overview?.repositories ?? []).filter((repository) => repository.kind === "outside").map((repository) => [repository.id, recordName(repository, t)]));
@@ -683,10 +685,12 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
   // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
   const hubNamesPeople = overview?.unread_to_you !== undefined;
-  // A reply from the view of every repository that names people is sent from its parent's.
+  // A reply from the view of every repository is sent from its parent's if it names people or a member
+  // writes it. The hub needs a repository for both.
   const replyRepository = repositoryId !== "" ? repositoryId : thread?.messages.find((message) => message.id === reply.replyTo)?.repository_id ?? "";
+  const canReply = mayWriteIn(replyRepository);
   const peopleRepository = !hubNamesPeople ? "" : activeView === "compose" ? composeCanSend ? composeRepository : ""
-    : canSend && activeView === "messages" && thread !== null ? replyRepository : "";
+    : canReply && activeView === "messages" && thread !== null ? replyRepository : "";
   const { people, failed: peopleFailed } = usePeople(peopleRepository, threadRevision);
   // An address for mail to you on a hub without it opens the ordinary mailbox.
   useEffect(() => {
@@ -699,7 +703,8 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const nameable = (ids: readonly string[]) => ids.every((id) => people?.some((person) => person.id === id));
   const peopleNamed = (ids: readonly string[]) => (people ?? []).filter((person) => ids.includes(person.id));
   const composeFrom = sendingFrom(compose, composeRepository);
-  const replyFrom = sendingFrom(reply, reply.people.length > 0 ? replyRepository : repositoryId);
+  const replyOrigin = member || reply.people.length > 0 ? replyRepository : repositoryId;
+  const replyFrom = sendingFrom(reply, replyOrigin);
   const composeSendable = composeCanSend && sendable(compose, composeRecipients) && validRecipients(composeRecipients) && nameable(compose.people);
   const replyVisible = !member || thread?.messages.some((message) => message.id === reply.replyTo) === true;
   // Keep the draft while a reopen loads, but require fresh detail to review or send it.
@@ -1010,9 +1015,6 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
         setMailScope("mine");
         window.history.replaceState(null, "", routeToHash("messages", "mine", mailFiltersRef.current({ mailScope: "mine" })));
         return;
-      }
-      if (member && !writableRepositories.some((repository) => repository.id === repositoryId)) {
-        setRepositoryId(writableRepositories[0]!.id);
       }
       // A member's draft from a repository they can no longer write to moves, as a new send.
       if (member && compose.origin !== undefined && !writableRepositories.some((repository) => repository.id === compose.origin)) {
@@ -1885,7 +1887,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
       <div className="console-workspace">
         {phase === "ready" && overview !== null ? (
           <aside className="console-sidebar">
-            {canSend ? <button type="button" className="primary-button compose-action" onClick={() => chooseView("compose")}>+ {t("operator.compose")}</button> : null}
+            {canCompose ? <button type="button" className="primary-button compose-action" onClick={() => chooseView("compose")}>+ {t("operator.compose")}</button> : null}
             <nav className="console-nav" aria-label={t("navigation")}>
               <button type="button" className="console-nav-item" aria-current={activeView === "messages" && mailScope === "mine" && !toYou ? "page" : undefined} onClick={() => openMailbox("mine")}>
                 {t(member ? "accountUi.messages" : "console.myMessages")}<span className="nav-count">{overview.human_unread}</span>
@@ -2109,7 +2111,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       <MessageBody body={message.body} />
                     </article>
                   ))}
-                  {thread.messages.length > 0 && canSend && replyVisible ? <form
+                  {thread.messages.length > 0 && canReply && replyVisible ? <form
                     className="search-form"
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -2144,7 +2146,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                       sending={sending}
                       sendLabel={t("operator.reply")}
                       onSend={() =>
-                        void submit(reply, reply.people.length > 0 ? replyRepository : repositoryId, setReply, (sent) => {
+                        void submit(reply, replyOrigin, setReply, (sent) => {
                           // Only this send's unchanged draft is finished. A different thread,
                           // or words typed while sending, must survive its completion.
                           const cleared = { ...edited(sent, { body: "" }), offered: true };
@@ -2277,7 +2279,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
               />
 
             </div>
-            {canSend ? <section id="compose" hidden={activeView !== "compose"} className="panel console-view" aria-labelledby="compose-title">
+            {canCompose ? <section id="compose" hidden={activeView !== "compose"} className="panel console-view" aria-labelledby="compose-title">
               <div className="panel-heading">
                 <h2 id="compose-title">{t("operator.compose")}</h2>
               </div>

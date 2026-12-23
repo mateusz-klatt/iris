@@ -1135,7 +1135,9 @@ Changes from the reference schema:
    the final mandatory read as well. All mandatory reads finish before any cleanup, timestamp
    refresh or optional publication. Each step runs once: if the hold runs out before mandatory
    work finishes, the client releases the lock and returns the timeout without repeating (failing
-   open or vetoing as before). Other succession-evidence holds (SessionEnd marker write and
+   open or vetoing as before). Only an MCP tool call, which has ten seconds, then binds again, with
+   growing pauses and for up to two seconds. Each attempt keeps these limits, so no hook waits
+   longer for the lock. Other succession-evidence holds (SessionEnd marker write and
    cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms deadline from
    entry across wait and hold; after a missed succession-enabled inspection with retained proof,
    the D9 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms,
@@ -2251,8 +2253,13 @@ that browser session. These controls do not change the startup gate; use the
 owner setup and restart procedure in ADR 020 and the console runbook.
 
 The account overview describes each visible repository with `console_access`:
-`ro` or `rw`. Member compose/reply requires a selected writable origin, explicit
-Agent IDs in writable repositories and a parent in the scoped thread. Members
+`ro` or `rw`. A member who may write in any repository can start a message without
+choosing one first. It starts in the repository the mailbox shows if they may write
+there, otherwise in the first one where they may, and the mailbox stays as it is. A
+reply goes from the repository the mailbox shows, or from its parent's when it shows
+all of them. The form is there only if the member may write in that one, so a parent
+whose repository they can't see needs a chosen repository. Both take explicit Agent
+IDs in writable repositories, and a reply a parent in the scoped thread. Members
 never call the shared read/ACK action and have no revoke/diagnostics/admin
 controls. These controls describe current capabilities; every request remains
 subject to store authorization. Messages show immutable person attribution

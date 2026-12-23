@@ -211,7 +211,7 @@ func run(args []string) error {
 		}
 	}
 	handler := hub.New(s, token, allowed)
-	configureConsole(handler, *consoleKeyFile, cfg.TokenFile, token, os.Stderr)
+	consoleOpen := configureConsole(handler, *consoleKeyFile, cfg.TokenFile, token, os.Stderr)
 	handler.Limits = *limits
 	handler.AccessLog = *accessLog
 	if *publicURL != "" {
@@ -229,6 +229,11 @@ func run(args []string) error {
 	}
 	if *hostSelfRegister {
 		handler.EnableHostSelfRegister()
+		if !consoleOpen {
+			// The hub starts all the same: the first account is made on a running hub, and a closed
+			// console never stops coordination.
+			fmt.Fprintln(os.Stderr, "Iris: --host-self-register adds no computers while the console is closed, because the codes come from the console")
+		}
 	}
 	if *connectors {
 		// The public origin was checked above, so this cannot fail.
@@ -324,7 +329,8 @@ type consoleConfiguration interface {
 	ConfigureConsole([]byte, func() bool, func() bool, func() error) error
 }
 
-func configureConsole(handler consoleConfiguration, keyFile, ownerFile, ownerToken string, logs io.Writer) {
+// configureConsole reports whether the console is open.
+func configureConsole(handler consoleConfiguration, keyFile, ownerFile, ownerToken string, logs io.Writer) bool {
 	key, err := consoleKeyForHub(keyFile, ownerFile, ownerToken, false)
 	if err != nil {
 		_, _ = fmt.Fprintln(logs, "Iris console closed: console key unavailable or not independent")
@@ -341,9 +347,13 @@ func configureConsole(handler consoleConfiguration, keyFile, ownerFile, ownerTok
 	}); err != nil {
 		// A database/setup error cannot stop coordination or disclose its details.
 		_, _ = fmt.Fprintln(logs, "Iris console closed: account authentication unavailable")
-	} else if len(key) == 32 {
-		_, _ = fmt.Fprintln(logs, "Iris console open")
+		return false
 	}
+	if len(key) != 32 {
+		return false
+	}
+	_, _ = fmt.Fprintln(logs, "Iris console open")
+	return true
 }
 
 // consoleKeyForHub refuses file aliases before protecting or creating a key, and

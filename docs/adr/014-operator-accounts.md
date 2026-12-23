@@ -631,3 +631,14 @@ to a body, and the label never decides authority, execution or priority. MCP
 copies it into `untrusted_data` with the other person labels. The console shows
 it where those labels are shown and edits the account preference with the same
 locale list the store already accepts.
+
+## Amendment (#880)
+
+Step 5 of the plan showed compose and reply to a member only for a selected `rw`
+repository. The mailbox starts with all repositories, so a person with one `rw`
+repository saw neither after signing in and took the console for read-only.
+
+A member can now start a message as soon as any repository is `rw` for them, and the
+reply form goes by the repository of the message that is answered. What the store
+checks is unchanged: a member's message names an origin with `rw`, and a reply's
+parent must be visible there.

@@ -58,8 +58,10 @@ hub's owner:
 - The new token replaces the one that is in the token file. Setup refuses if that is the owner's token
   of a hub that Iris installed on this computer.
 
-If the hub refuses the code, make a new one. If it says that it adds no computers with a code, ask its
-owner. To remove a computer, use the console, or ask the owner to run `iris token revoke`.
+If the hub refuses the code, make a new one. If setup failed after it sent the code, your account can
+list a computer that nobody uses: remove it, because it counts against your ten. If the hub says that
+it adds no computers with a code, ask its owner. To remove a computer, use the console, or ask the
+owner to run `iris token revoke`.
 
 ## Linux and WSL
 

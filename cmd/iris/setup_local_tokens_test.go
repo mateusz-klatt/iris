@@ -289,7 +289,7 @@ func TestSetupInstallsNoHubWhoseTokenItCannotSave(t *testing.T) {
 				return nil
 			}
 			if code := setup([]string{"--yes", "--hub", "http://" + freeAddress(t)}, env); code != 1 ||
-				!strings.Contains(out.String(), "cannot be saved in "+client+": token must be a regular file\nNothing changed. ") {
+				!strings.Contains(out.String(), "cannot be saved in "+client+": token must be a regular file\nNothing changed. Run iris setup again when") {
 				t.Fatalf("setup returned %d:\n%s", code, out.String())
 			}
 			if _, err := os.Lstat(filepath.Join(filepath.Dir(client), "client.json")); !errors.Is(err, os.ErrNotExist) {

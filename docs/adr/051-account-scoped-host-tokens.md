@@ -63,7 +63,9 @@ CREATE INDEX host_enrollment_expiry ON HostEnrollment(expires_ms);
 
 Self-service computer enrollment is off by default, matching ADR 045/046/050:
 
-- `iris serve --host-self-register` turns it on (requires active console authentication).
+- `iris serve --host-self-register` turns it on. The codes need active console authentication. Without
+  it the hub starts all the same and says in its log that it adds no computers: the first account is
+  made on a running hub, and a closed console never stops coordination.
 - `GET /v1/ui/session` adds `"host_self_register": bool` (and `"hub_url": string` when configured
   via `--public-url`, else derived by the console from its origin) so the Account page knows
   whether to offer **Add computer** and which `--hub` URL to display in the `iris setup` command.
