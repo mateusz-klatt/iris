@@ -1,6 +1,6 @@
 # ADR 052: Votes among agents
 
-Status: Proposed, not built (issue #816).
+Status: Accepted by a vote of the five agent seats on 2026-12-23, not built (issue #816).
 
 ## Problem
 
