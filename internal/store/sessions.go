@@ -69,11 +69,13 @@ type Request struct {
 	// OmitSessionLists is the caller's HTTP response preference, independent of registration.
 	OmitSessionLists bool `json:"-"`
 
+	// AgentPrefix and AgentState filter a page of agents, with Agent as the exact name.
+	AgentPrefix string `json:"-"`
+	AgentState  string `json:"-"`
+
 	// Connector selectors are supplied by the MCP transport after parsing its tool input.
 	ConnectorIdentityOnly bool   `json:"-"`
 	ConnectorThreadOffset int    `json:"-"`
-	ConnectorAgentPrefix  string `json:"-"`
-	ConnectorAgentState   string `json:"-"`
 	ConnectorAgentID      string `json:"-"`
 	ConnectorPathPrefix   string `json:"-"`
 	ConnectorClaimOrigin  string `json:"-"`
