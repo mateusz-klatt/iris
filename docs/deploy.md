@@ -219,7 +219,11 @@ To deploy release `<tag>`, in one shell on the hub's machine:
 4. Change the pinned digest in `<host-compose>` to the digest of `$IMAGE`, then replace the
    container. `--no-build` and `--pull never` prevent Docker Compose from building or pulling an
    image, so the command fails if the configured image is not available locally. Step 1 already
-   pulled the verified image:
+   pulled the verified image.
+
+   If the release brings a migration and the hub enforces host-bound tokens, first stop the hub and take
+   a [plain copy](#going-back-with-a-plain-copy) of its database. Only that way back keeps the tokens
+   of the computers.
 
    ```sh
    docker compose -f <host-compose> up -d --no-build --pull never iris
@@ -278,7 +282,8 @@ New mailbox inserts fail because its positional 7-value `INSERT INTO Agent` reje
 10-column table. If the migrations differ or the live state is incompatible, stop the hub and
 restore the compatible pre-deploy backup as described below. Restoring that backup loses any
 mail and state written after it was taken, so first back up the current database to a separate
-private place.
+private place. If you took a [plain copy](#going-back-with-a-plain-copy) for the upgrade, use that
+instead: the tokens of the computers then stay valid.
 
 Take the commit from `$previous_version` and compare the migration files directly.
 `git diff --quiet "<previous commit>" "$commit" -- internal/store/migrations`.
@@ -648,6 +653,41 @@ migration. On such a database, mail sent after the restore whose event is at or 
 client remembers may be announced by no hook or monitor and wake no one until newer attention
 arrives. A monitor that reconnects while its cursor is still ahead of the restored history gets a
 reset and catches up. The counts and the inbox show the mail in every case.
+
+### Going back with a plain copy
+
+On a hub that enforces host-bound tokens, a restored `iris admin backup` ends all of them, so every
+computer needs a new one, and the assistants have to be connected again. Right after an upgrade with a
+migration there is a way back on the same hub that avoids this: a plain copy of the database, taken
+while the hub is stopped for the upgrade.
+
+Before the upgrade:
+
+1. Make the backup of [step 3](#deploying-the-public-hub-from-a-release-image) and run its restore check
+   while the old hub still runs. The plain copy doesn't replace it.
+2. Stop the hub. A clean stop writes everything into `iris.db`. If an `iris.db-wal` is left that isn't
+   empty, the copy would not be whole: start the old hub again and look for the reason.
+3. Copy `iris.db` to a private place, and check the copy with `PRAGMA quick_check`.
+4. Start the new image.
+
+To go back:
+
+1. Stop the hub, and keep the current database as a copy of its own.
+2. Compare the two databases for access that ended since the upgrade.
+3. Put the plain copy in place like the checked file of a [restore](#retention-and-restore-adr-006),
+   without the old `-wal` and `-shm` files.
+4. Start the previous image, and end that access again.
+
+What this way cannot do:
+
+- What was written after the copy is lost, as with every restore.
+- **Access that ended since the copy comes back:** revoked tokens, removed assistants, disabled
+  accounts, old passwords and signed-out sessions. That is why it is only for the time right after an
+  upgrade.
+- An assistant that renewed its access since the copy has to be connected again.
+- The copy has no restore marker, so the hub keeps its stream. New mail can then stay unannounced
+  until newer mail arrives. The inbox and the counts show it.
+- Iris does not refuse to start the previous image on the upgraded database. Never do that.
 
 ### Git remote credentials
 
