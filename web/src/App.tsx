@@ -682,6 +682,11 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const recipientAgents = member ? sessions.filter((agent) => writableRepositories.some((repository) => repository.id === agent.repository_id)) : sessions;
   const composeRecipients = recipientsOf(compose.to);
   const replyRecipients = recipientsOf(reply.to);
+  // A review shows an agent chosen by its ID with its name.
+  const namedRecipients = (ids: readonly string[]) => ids.map((id) => {
+    const agent = sessions.find((entry) => entry.id === id);
+    return agent ? `${agent.name} (${id})` : id;
+  });
   const validRecipients = (ids: readonly string[]) => ids.every((id) => (!member && id === "human") || recipientAgents.some((agent) => agent.id === id));
   // Absent on a hub that knows no mail to people, such as one rolled back under an open tab.
   const hubNamesPeople = overview?.unread_to_you !== undefined;
@@ -2136,7 +2141,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                     <p>{t("markdown.byteCount", { count: byteLength(reply.body), maximum: maximumBodyBytes })}</p>
                     <DraftReview
                       review={replyReview}
-                      recipients={replyRecipients}
+                      recipients={namedRecipients(replyRecipients)}
                       people={peopleNamed(reply.people)}
                       from={replyFrom === "" ? undefined : repositoryName(overview, replyFrom, t)}
                       subject={reply.subject}
@@ -2310,10 +2315,7 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
                 <p>{t("markdown.byteCount", { count: byteLength(compose.body), maximum: maximumBodyBytes })}</p>
                 <DraftReview
                   review={composeReview}
-                  recipients={composeRecipients.map((id) => {
-                    const agent = sessions.find((entry) => entry.id === id);
-                    return agent ? `${agent.name} (${id})` : id;
-                  })}
+                  recipients={namedRecipients(composeRecipients)}
                   people={peopleNamed(compose.people)}
                   from={composeFrom === "" ? t("console.automaticRepository") : repositoryName(overview, composeFrom, t)}
                   subject={compose.subject}
