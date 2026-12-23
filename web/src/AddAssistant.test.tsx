@@ -143,6 +143,19 @@ it.each([
   expect(credentials.getByText("Token authentication method").parentElement).toHaveTextContent(values.auth_method);
 });
 
+it("takes the spaces around a copied callback URL away, and changes nothing else", async () => {
+  const { asked } = hub();
+  const { user } = setup();
+  await user.selectOptions(field("Assistant"), "Other");
+  await user.type(field("Name in Iris"), " Notes ");
+  await user.click(field("Callback URL"));
+  await user.paste(`\u00a0${callback}?for=two words \t`);
+  await user.type(field("Current password"), ` ${password} `);
+  await user.click(submit());
+  await waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0]!.body).toMatchObject({ name: " Notes ", redirect_uri: `${callback}?for=two words`, current_password: ` ${password} ` });
+});
+
 it("asks for every field, and leaves the other rules to the hub", async () => {
   const { asked } = hub();
   const { user } = setup();

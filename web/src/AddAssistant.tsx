@@ -91,7 +91,8 @@ export default function AddAssistant({ session, serverURL, onIssued, onUnsure, o
     setSaving(true);
     setRefusal(null);
     try {
-      const { client, client_secret: secret } = await addOwnAssistant({ ...values, current_password: password });
+      // A copied address often brings a space along, and no callback URL can begin or end with one.
+      const { client, client_secret: secret } = await addOwnAssistant({ ...values, redirect_uri: values.redirect_uri.trim(), current_password: password });
       onIssued({ serverURL, client, secret });
     } catch (error) {
       if (!mounted.current) return;
