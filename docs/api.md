@@ -1561,15 +1561,19 @@ starts the refetch, so mail that arrived while the socket was down alerts too. O
 when it is the newest unread because the new message was read elsewhere first, nor when a grant reveals it.
 
 - **How many:** a shared alert says how many messages came, by the rise of `human_unread`. That is too few
-  when older mail was read meanwhile.
+  when older mail was read meanwhile, and can be too many when a new grant revealed older mail too.
 - **More than `recent_mail` lists:** a message outside the list counts as new if the unread number of its kind
   hasn't fallen and a member has got no new repository. Otherwise it can be old, and the alert says that
   mail arrived, without a name or a conversation.
 - **When it goes:** once its message is read, here or elsewhere. If another message that arrived while the
   page was open is then the newest unread, and still in `recent_mail`, the alert changes to that one without a tone.
+- **Read as the reader's own:** a shared message whose row has a `to_you.read_at` brings no alert, and leaves
+  one for another message as it is. If `human_unread` rose by more than one, other mail came with it, and the
+  alert says that mail arrived, without a name or a conversation.
 - **One message, one alert:** when a shared alert counts one message and its `newest_mail.id` matches
   the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
-  when the shared count is higher or the IDs differ.
+  when the shared count is higher or the IDs differ. When the personal alert moves on to a newer message,
+  the shared one can follow without a tone.
 - **An older hub without `visible_mail`:** a personal alert follows a `mail_to_you` frame and a shared one
   a rise of `human_unread`. Both name the newest unread message, which can be an old one, and stay after it
   was read. Without `newest_mail.id` both alerts stay for one message.
