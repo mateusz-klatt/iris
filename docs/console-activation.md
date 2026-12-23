@@ -110,7 +110,8 @@ Do not let saved client configuration select a different hub.
    ```
 
    `reset` replaces the password, makes that account an enabled operator,
-   deletes its repository grants and revokes all its sessions. It changes
+   deletes its repository grants and revokes all its sessions, the assistants
+   that it connected and the tokens of its own computers. It changes
    authority. Record any intended role, disabled state and grants before a
    recovery reset, and restore and read them back in the access editor before
    handing out the new password. It does not recover a lost owner credential

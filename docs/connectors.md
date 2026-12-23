@@ -41,6 +41,10 @@ On a hub with `--connector-self-register`:
 Only you can approve an assistant that you added. You can have ten. **Assistants you added** on the
 same page lists them, and removing one disconnects it at once.
 
+Your account has five password attempts in 15 minutes. Adding an assistant uses one, also when the
+password is right, and so do signing in and changing the password. When they are used up, wait for the
+15 minutes to end.
+
 Changing your password disconnects your assistants but keeps them in this list, so you only approve
 them again. Remove any that you don't recognise: someone who knew the old password could have added
 it.

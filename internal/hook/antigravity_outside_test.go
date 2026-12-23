@@ -148,6 +148,7 @@ func TestAntigravityEmptyOrMissingWorkspaceRegistersOutsideAndNeverClaims(t *tes
 				ShellDeadline: time.Hour,
 				after:         never,
 				logAfter:      never,
+				lockClock:     stands,
 			}
 			if !tc.useDefaultGetwd {
 				// Return an uncleaned valid absolute path pointing inside a real git repo to verify
@@ -304,8 +305,9 @@ func TestAntigravityPrefersWorkspacePathOverProcessDir(t *testing.T) {
 			t.Error("Getwd should not be called when workspacePaths provides a path")
 			return "", errors.New("unexpected getwd")
 		},
-		after:    never,
-		logAfter: never,
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	msg := decodeAntigravitySystemMessage(t, out)
 	if !strings.Contains(msg, "antigravity-host-ws") || called != 1 || got.CWD != wsDir {
@@ -330,8 +332,9 @@ func TestAntigravityCanaryWithEmptyWorkspaceReachesNoHub(t *testing.T) {
 			t.Error("Getwd should not be called for doctor canary")
 			return "", errors.New("unexpected getwd")
 		},
-		after:    never,
-		logAfter: never,
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if out.Exit != 0 || string(out.Stdout) != "{}\n" || called != 0 {
 		t.Fatalf("canary output exit=%d stdout=%q called=%d", out.Exit, out.Stdout, called)
@@ -417,6 +420,7 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 				Getwd:      tc.getwd,
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}).Run()
 			assertAllow(t, ClientAntigravity, out)
 			if hubCalls != tc.wantHubCall {
@@ -449,10 +453,11 @@ func TestAntigravityOutsideProcessDirAndHubErrorsFailOpen(t *testing.T) {
 			t.Error("unexpected hub call")
 			return hubclient.SessionResponse{}, nil
 		}},
-		Find:     notRepo,
-		Getwd:    func() (string, error) { return "", errors.New("secret /private/path") },
-		after:    never,
-		logAfter: never,
+		Find:      notRepo,
+		Getwd:     func() (string, error) { return "", errors.New("secret /private/path") },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	assertAllow(t, ClientAntigravity, out)
 	if failures, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10); err != nil || len(failures) != 1 || failures[0].Error != "dependency failure (*errors.errorString)" {

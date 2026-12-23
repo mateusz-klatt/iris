@@ -49,8 +49,9 @@ func grokRun(t *testing.T, env func(string) string, anc func() (proc.Ancestor, e
 		Find: func(string) (gitinfo.Repo, error) {
 			return gitinfo.Find(root)
 		},
-		after:    never,
-		logAfter: never,
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 }
 
@@ -155,6 +156,7 @@ func TestGrokSessionFileIsSkippedUnlessTheSessionJoined(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}.Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "systemMessage") {
 		t.Fatalf("outside a repo: %#v", out)
@@ -465,6 +467,7 @@ func TestGrokStopAsksUntilAMonitorExists(t *testing.T) {
 				Ancestor:   grokProcess,
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			if calls != 0 {
 				t.Fatalf("Stop called the hub %d times", calls)
@@ -487,7 +490,7 @@ func TestGrokStopFollowsTheLocalWakeMarker(t *testing.T) {
 	body := `{"session_id":"s","cwd":"/definitely/not/a/repo","reason":"end_turn","backgroundTasks":[]}`
 	run := func(env func(string) string) Output {
 		t.Helper()
-		return Runner{ClientName: "grok", EventName: "Stop", Stdin: strings.NewReader(body), Getenv: env, Ancestor: grokProcess, after: never, logAfter: never}.Run()
+		return Runner{ClientName: "grok", EventName: "Stop", Stdin: strings.NewReader(body), Getenv: env, Ancestor: grokProcess, after: never, logAfter: never, lockClock: stands}.Run()
 	}
 	home := t.TempDir()
 	off := filepath.Join(home, "off")

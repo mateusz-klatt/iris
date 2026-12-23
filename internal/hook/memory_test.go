@@ -474,7 +474,7 @@ func TestRepeatedRefusalObservationNamesTheEndMarker(t *testing.T) {
 	h := &recoveryHub{generation: 1}
 	out := Runner{
 		ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(writePayload(root, "s", "a.go")),
-		Hub: h, Getenv: getenv, after: never, logAfter: never,
+		Hub: h, Getenv: getenv, after: never, logAfter: never, lockClock: stands,
 	}.Run()
 	assertAllow(t, ClientClaude, out)
 	if h.touched != 0 || len(h.sent) != 1 || h.sent[0] != 4 {
@@ -1024,7 +1024,7 @@ func TestTheRecoveryWindowNeverAllowsAnUnclaimedEdit(t *testing.T) {
 	}
 	hook := func(event, payload string) string {
 		client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: env}}
-		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: client, Getenv: env, after: never, logAfter: never}.Run()
+		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: client, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 		return string(out.Stdout)
 	}
 	allowed := func(out string) bool { return !strings.Contains(out, `"permissionDecision"`) }

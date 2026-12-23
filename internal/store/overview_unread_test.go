@@ -66,4 +66,11 @@ func TestOverviewCountsUnreadMailWithOneReadOfDeliveries(t *testing.T) {
 	if reads != 1 {
 		t.Errorf("deliveries are read %d times in the plan: %v", reads, detail)
 	}
+	// Ack is asked first, so only the row of an unread delivery is read.
+	if plan := consoleExplainLines(t, s.db, overviewAgentsSQL+"1=1 ORDER BY a.name", nil); !planHas(plan,
+		"SCAN d USING COVERING INDEX sqlite_autoindex_Delivery_1",
+		"SEARCH Ack USING COVERING INDEX sqlite_autoindex_Ack_1 (delivery_id=?)",
+		"SEARCH r USING INDEX sqlite_autoindex_Delivery_1 (id=?)") {
+		t.Errorf("the row of a delivery is read before it is known to be unread:\n%s", strings.Join(plan, "\n"))
+	}
 }

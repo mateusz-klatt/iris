@@ -200,7 +200,7 @@ func TestPruneDuringARefusedRegistrationKeepsItsGenerationProof(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := reviewRestoredHook(t, route, false)
-			m := sessionsFor(h.getenv)
+			m := pinnedSessions(h.getenv)
 			path := m.name("claude", "s1")
 			idle := time.Now().Add(-memoryAge - time.Hour)
 			if err := os.Chtimes(path, idle, idle); err != nil {
@@ -223,14 +223,14 @@ func TestPruneDuringARefusedRegistrationKeepsItsGenerationProof(t *testing.T) {
 					t.Errorf("prune: %v", err)
 					return err
 				}
-				gen, present, err := NewSessions(h.getenv("IRIS_TOKEN_FILE")).RecallGeneration("claude", "s1")
+				gen, present, err := NewTestSessions(h.getenv("IRIS_TOKEN_FILE"), stands, nil).RecallGeneration("claude", "s1")
 				if err != nil || present == test.absent || (present && gen != 3) {
 					t.Errorf("proof during registration after prune = G%d, present %t, %v", gen, present, err)
 				}
 				return nil
 			})
 			out := runReviewHook(h, route)
-			gen, present, err := NewSessions(h.getenv("IRIS_TOKEN_FILE")).RecallGeneration("claude", "s1")
+			gen, present, err := NewTestSessions(h.getenv("IRIS_TOKEN_FILE"), stands, nil).RecallGeneration("claude", "s1")
 			if err != nil || !present || gen != 3 {
 				t.Errorf("proof after refusal = G%d, present %t, %v", gen, present, err)
 			}
@@ -533,6 +533,8 @@ func TestSessionEndThatCannotRecordTheMarkerKeepsProofAndNamesIt(t *testing.T) {
 			runner := h.runner("SessionEnd", payload, client)
 			if tc.failWrite {
 				runner.Memory = mem
+			} else {
+				runner.lockClock = nil // The other case holds the lock until the hook gives up.
 			}
 			ran := runner.Run()
 			finish()

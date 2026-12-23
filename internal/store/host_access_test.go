@@ -172,6 +172,14 @@ func TestAnAccountThatEndsTakesItsComputersAlong(t *testing.T) {
 		"disabled":              {"member", func(t *testing.T, h *memberHub) { h.access(t, "member", true, both) }},
 		"without a role":        {"member", func(t *testing.T, h *memberHub) { h.access(t, "none", true, nil) }},
 		"no longer an operator": {"operator", func(t *testing.T, h *memberHub) { h.access(t, "member", false, both) }},
+		// Whoever took the password that is replaced here may have added the computer.
+		"recovered by the owner": {"member", func(t *testing.T, h *memberHub) {
+			recovered, err := h.s.RecoverConsoleOperator(t.Context(), h.member, consoleOtherArgonTestHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.member = recovered
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newMemberHub(t)
@@ -232,7 +240,7 @@ func TestRevokingATokenEndsOnlyAPersonalComputersWork(t *testing.T) {
 }
 
 // A code was asked for with a password, by an account. When either changes, the code ends. The
-// computers that are already there stay.
+// computers that are already there stay, also when the owner recovers another account.
 func TestAnEnrollmentCodeEndsWithThePasswordThatAskedForIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(t *testing.T, h *memberHub, operator ConsoleAccount) error

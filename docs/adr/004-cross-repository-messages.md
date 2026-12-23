@@ -51,8 +51,8 @@ agent's name, repository and state, with nothing beyond what `peers` shows today
 this repository.
 
 A caller can also list only the agents with a given state or name, in pages (#820). A row still shows
-nothing more. The order does: live agents come first, then the most recently seen. The cursor for the
-next page isn't encrypted either, so it tells when the last agent of the page was seen.
+nothing more. Live agents come first, then the order is by name, so neither the order nor the cursor
+for the next page tells when an agent was last seen. A heartbeat moves no agent to another page either.
 
 **6. Threads.** Each message keeps the repository of its sender. `thread_id` is stable across the
 hub. A caller may reply to a message only if it wrote or received it. Recipients stay explicit, and

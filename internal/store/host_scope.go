@@ -7,12 +7,15 @@ import "encoding/json"
 // write there. Nil sets no limit, as for every other credential.
 type hostScope map[string]bool
 
+// memberScopeSQL runs for every call of a member's computer. Only the start of an alias has an index.
+const memberScopeSQL = `SELECT repository_id,mode='rw' FROM ConsoleRepositoryAccess WHERE account_id=? AND mode IN ('ro','rw')
+ AND repository_id NOT IN (SELECT repository_id FROM RepositoryAlias WHERE alias GLOB 'outside:*')
+ UNION ALL SELECT repository_id,1 FROM RepositoryAlias WHERE alias=?`
+
 // memberScope is what the member's computer host reaches. Another host's sessions outside git stay
 // out of it, whatever the grants say.
 func (t *transaction) memberScope(member, host string) (hostScope, error) {
-	rows, err := t.rows(`SELECT repository_id,mode='rw' FROM ConsoleRepositoryAccess g WHERE account_id=? AND mode IN ('ro','rw')
- AND NOT EXISTS (SELECT 1 FROM RepositoryAlias o WHERE o.repository_id=g.repository_id AND substr(o.alias,1,8)='outside:')
- UNION ALL SELECT repository_id,1 FROM RepositoryAlias WHERE alias=?`, member, outsideAlias(host))
+	rows, err := t.rows(memberScopeSQL, member, outsideAlias(host))
 	if err != nil {
 		return nil, err
 	}
@@ -60,13 +63,14 @@ func (s hostScope) sql(column string, write bool) (string, []any) {
 
 // mail ends a query on Delivery with the condition that the token may see its message. What counts
 // mail and what shows it use the same condition, or a session would wake for mail that its inbox
-// doesn't have.
+// doesn't have. It looks at the message of each delivery that the query has found. As a list of the
+// visible messages, SQLite would start there and read all mail of the member's repositories.
 func (s hostScope) mail() (string, []any) {
 	if s == nil {
 		return "", nil
 	}
-	visible, args := s.sql("repository_id", false)
-	return " AND message_id IN (SELECT id FROM Message WHERE " + visible + ")", args
+	visible, args := s.sql("Message.repository_id", false)
+	return " AND EXISTS (SELECT 1 FROM Message WHERE Message.id=Delivery.message_id AND " + visible + ")", args
 }
 
 // writableCheckout is whether r's checkout lies in a repository that the token may write to. One that
@@ -92,17 +96,23 @@ func (t *transaction) requireCheckout(r Request) error {
 }
 
 // requireGroups refuses a call that names such a checkout before the call answers or learns anything
-// about any of them. The Execution's own worktree belongs to its repository, which was checked. A
-// group without a worktree is malformed, and the call says so itself.
+// about any of them. The Execution's own worktree belongs to its repository, which was checked. What
+// counts is the worktree that the call will act on: a group can name the Execution's path with the
+// worktree ID of another checkout. A group without a worktree is malformed, and the call says so
+// itself.
 func (t *transaction) requireGroups(e execution, groups ...ClaimGroup) error {
 	if t.scope == nil {
 		return nil
 	}
 	for _, g := range groups {
-		if g.Worktree == "" || sameWorktree(g.Worktree, e.Worktree) {
+		r := g.checkout(e.Host)
+		if _, err := t.knownWorktree(&r); err != nil {
+			return err
+		}
+		if r.Worktree == "" || sameWorktree(r.Worktree, e.Worktree) {
 			continue
 		}
-		if err := t.requireCheckout(g.checkout(e.Host)); err != nil {
+		if err := t.requireCheckout(r); err != nil {
 			return err
 		}
 	}

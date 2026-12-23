@@ -273,6 +273,7 @@ func TestReconcileSkippedObservationSanitizesReason(t *testing.T) {
 		ShellDeadline: time.Minute,
 		after:         never,
 		logAfter:      never,
+		lockClock:     stands,
 	}.Run()
 	if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Shell edit detected.") {
 		t.Fatalf("unexpected hook output: %#v", out)
@@ -324,6 +325,7 @@ func TestShellReserveAllowsFollowUpEditsAndLogsObservation(t *testing.T) {
 			ShellDeadline: time.Minute,
 			after:         never,
 			logAfter:      never,
+			lockClock:     stands,
 		}.Run()
 	}
 
@@ -427,6 +429,7 @@ func TestShellReconcileFirstSnapshotOnlyUnusableStillClaimsLaterChange(t *testin
 			ShellDeadline: time.Minute,
 			after:         never,
 			logAfter:      never,
+			lockClock:     stands,
 		}.Run()
 	}
 

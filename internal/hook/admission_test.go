@@ -637,6 +637,14 @@ func pinnedSessions(getenv func(string) string) fileMemory {
 	return m
 }
 
+// patientMemory waits for the lock of the session files as long as another hook holds it. With a
+// pause of its own, the wait is counted on the clock that stands still, on Windows too.
+func patientMemory(getenv func(string) string) fileMemory {
+	m := pinnedSessions(getenv)
+	m.pause = time.Sleep
+	return m
+}
+
 func TestFreshRegistrationLockContentionWatchdogAndSettleON(t *testing.T) {
 	t.Run("fresh registration lock contention hits min(ctxDeadline, 50ms) and records silent", func(t *testing.T) {
 		root := gitRepo(t)

@@ -18,7 +18,7 @@ func TestAnUnknownToolIsObservedForDoctor(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := failureEnv(t)
-	out := Runner{ClientName: "copilot", EventName: "preToolUse", Stdin: strings.NewReader(string(payload)), Getenv: env, after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "copilot", EventName: "preToolUse", Stdin: strings.NewReader(string(payload)), Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	if out.Exit != 0 {
 		t.Fatal(out)
 	}
@@ -117,7 +117,7 @@ func TestACrossLoadIsObservedForDoctor(t *testing.T) {
 		return ""
 	}
 	body := fmt.Sprintf(`{"session_id":"s1","cwd":%q,"tool_name":"Write","tool_input":{"file_path":"a.go"}}`, root)
-	Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(body), Getenv: env, Hub: &countingHub{fn: func() {}}, after: never, logAfter: never}.Run()
+	Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(body), Getenv: env, Hub: &countingHub{fn: func() {}}, after: never, logAfter: never, lockClock: stands}.Run()
 	got := observedOnly(t, token)
 	if !got.Observed() || got.Error != "cross-load: ran in a session of antigravity" || got.Client != "claude" {
 		t.Fatalf("%+v", got)

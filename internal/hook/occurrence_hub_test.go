@@ -65,7 +65,7 @@ func TestOnlyACallWithItsOwnIDIsDeniedOnARefusedClaim(t *testing.T) {
 			env := failureEnv(t)
 			out := Runner{
 				ClientName: tc.client, EventName: tc.event, Stdin: strings.NewReader(tc.payload), Getenv: env,
-				Hub: &refusingTouch{recoveryHub{generation: 1}, &hubclient.Error{Code: tc.code}}, after: never, logAfter: never,
+				Hub: &refusingTouch{recoveryHub{generation: 1}, &hubclient.Error{Code: tc.code}}, after: never, logAfter: never, lockClock: stands,
 			}.Run()
 			if tc.reason == "" {
 				assertAllow(t, Client(tc.client), out)
@@ -180,7 +180,9 @@ func TestAGenuineRetryGetsItsStoredAnswer(t *testing.T) {
 	for i := range outs {
 		wg.Go(func() {
 			client := &hubclient.Client{Config: hubclient.EnvConfig{Getenv: h.getenv}}
-			outs[i] = string(h.runner("PreToolUse", mine, client).Run().Stdout)
+			r := h.runner("PreToolUse", mine, client)
+			r.Memory = patientMemory(h.getenv)
+			outs[i] = string(r.Run().Stdout)
 		})
 	}
 	wg.Wait()

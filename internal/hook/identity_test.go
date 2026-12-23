@@ -56,7 +56,7 @@ func TestANoteIsSaidOnlyForANewerIdentity(t *testing.T) {
 		t.Helper()
 		*now = at
 		event, payload := promptPayload(ClientClaude, root)
-		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 		if out.Exit != 0 {
 			t.Fatalf("exit %d: %s", out.Exit, out.Stderr)
 		}
@@ -134,10 +134,10 @@ func TestAReplayedTouchCannotPassForARestore(t *testing.T) {
 	cached := hubclient.Attention{Unread: 1, HighWater: 160, Identity: hubclient.Identity{Known: true, Pending: true, Stream: testStream, Cursor: 100}}
 	hub := attentionTouchHub{attentionHub: attentionHub{now: ptr(pending(200, 2, 0)), calls: &calls}, touchAt: &cached}
 	prompt := `{"session_id":"s1","cwd":` + quote(root) + `,"hook_event_name":"UserPromptSubmit","prompt":"go"}`
-	if out := (Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: strings.NewReader(prompt), Hub: hub, Getenv: env, after: never, logAfter: never}).Run(); !strings.Contains(string(out.Stdout), "2 unread messages") {
+	if out := (Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: strings.NewReader(prompt), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}).Run(); !strings.Contains(string(out.Stdout), "2 unread messages") {
 		t.Fatalf("the newer identity was not said: %s", out.Stdout)
 	}
-	out := Runner{ClientName: "codex", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientCodex, root)), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "codex", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientCodex, root)), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	if strings.Contains(string(out.Stdout), "Iris:") {
 		t.Fatalf("a replayed answer was taken for a restore: %s", out.Stdout)
 	}
@@ -431,7 +431,7 @@ func TestTheContextAndAMonitorCountAsInTheCounts(t *testing.T) {
 	hub := attentionHub{now: now, calls: &calls}
 	run := func(event, payload string, at hubclient.Attention) string {
 		*now = at
-		return string(Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run().Stdout)
+		return string(Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run().Stdout)
 	}
 	start := `{"session_id":"s","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`
 	run("SessionStart", start, pending(100, 4, 0))
@@ -491,7 +491,7 @@ func TestAToldStateThatCannotBeWrittenSaysNothing(t *testing.T) {
 	}
 	calls := 0
 	event, payload := promptPayload(ClientClaude, root)
-	out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: attentionHub{now: ptr(pending(100, 1, 0)), calls: &calls}, Getenv: env, after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: attentionHub{now: ptr(pending(100, 1, 0)), calls: &calls}, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	if strings.Contains(string(out.Stdout), "Iris:") {
 		t.Fatalf("said what it could not remember: %s", out.Stdout)
 	}
@@ -615,7 +615,7 @@ func TestAQueuedTurnConsumesItsWakeWithTheHubDown(t *testing.T) {
 	writeWake(t, m, "codex", session, wakeFile(prompt, 0))
 	before := wakeOf(t, m, session)
 	out := Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(payload), Hub: scriptHub{regErr: context.DeadlineExceeded},
-		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/workspace/project"}, nil }, Getenv: env, after: never, logAfter: never}.Run()
+		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/workspace/project"}, nil }, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	if out.Exit != 0 {
 		t.Fatalf("exit %d", out.Exit)
 	}
@@ -663,7 +663,7 @@ func TestOnlyTheWakesOwnPromptConsumesIt(t *testing.T) {
 		env := failureEnv(t)
 		m := sessionsFor(env)
 		writeWake(t, m, "codex", session, wakeFile(prompt, 0))
-		Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(body), Hub: scriptHub{regErr: context.DeadlineExceeded}, Getenv: env, after: never, logAfter: never}.Run()
+		Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(body), Hub: scriptHub{regErr: context.DeadlineExceeded}, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 		if newestAttempt(wakeOf(t, m, session))["consumed_ms"] != nil {
 			t.Fatalf("%s consumed the wake", name)
 		}
@@ -722,7 +722,7 @@ func TestACodexPromptWithoutSessionFilesStillAsksTheHub(t *testing.T) {
 	payload, _, _ := queued(t)
 	calls := 0
 	out := Runner{ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(payload), Hub: attentionHub{now: ptr(pending(1, 1, 0)), calls: &calls},
-		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/workspace/project"}, nil }, after: never, logAfter: never}.Run()
+		Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/workspace/project"}, nil }, after: never, logAfter: never, lockClock: stands}.Run()
 	if out.Exit != 0 || calls != 1 || strings.Contains(string(out.Stdout), "Iris:") {
 		t.Fatalf("exit %d, %d calls: %s", out.Exit, calls, out.Stdout)
 	}

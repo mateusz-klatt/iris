@@ -251,6 +251,9 @@ treat personal clients as hub-wide shared clients that any account could approve
 - **Shared password attempt budget.** Verifying `current_password` shares `passwordRate` (5 per
   15 minutes per account) with login and password change. Adding more than five clients in 15
   minutes hits `429` until the window resets.
+- **A saved password weakens the re-check.** The form names its fields for password managers. Where
+  the browser has the Iris password saved, someone at an unlocked browser may pass the check without
+  knowing the password. This was found by reading and not tried in the browsers.
 - **A client registered under an old password survives a password change.** The change ends every
   connection but keeps the clients, so that nobody has to set up each assistant again. Someone who
   knew the old password can have registered a client of their own and kept its secret. It can do

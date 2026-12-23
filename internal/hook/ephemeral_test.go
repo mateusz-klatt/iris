@@ -93,7 +93,7 @@ func TestEphemeralOffKeepsHubRequestsByteIdentical(t *testing.T) {
 						Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 							return map[string]string{"a.go": "working"}, nil
 						},
-						after: never, logAfter: never, ShellDeadline: time.Hour,
+						after: never, logAfter: never, lockClock: stands, ShellDeadline: time.Hour,
 					}
 					if tc.client == ClientCursor {
 						r.Ancestor = cursorAncestor

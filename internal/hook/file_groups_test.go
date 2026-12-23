@@ -136,7 +136,7 @@ func TestAnEditIsTouchedByCheckoutOnlyWhereTheHubTakesIt(t *testing.T) {
 	}
 	getenv := failureEnv(t)
 	run := func(hub fileHub, path string) Output {
-		return Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(edit(path)), Hub: hub, Getenv: getenv, after: never, logAfter: never}.Run()
+		return Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(edit(path)), Hub: hub, Getenv: getenv, after: never, logAfter: never, lockClock: stands}.Run()
 	}
 	var files []hubclient.TouchFilesRequest
 	var plain []hubclient.TouchRequest
@@ -196,8 +196,9 @@ func TestGroupedEditWithNoUsablePathsDoesNotTouch(t *testing.T) {
 			t.Errorf("unexpected checkout discovery in %q", dir)
 			return gitinfo.Repo{}, gitinfo.ErrNotRepo
 		},
-		after:    never,
-		logAfter: never,
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 	assertAllowNaming(t, out, "frontend/c:/x")
 	if len(files) != 0 || len(plain) != 0 {

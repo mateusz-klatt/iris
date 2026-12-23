@@ -93,10 +93,11 @@ func TestUnidentifiedAgentHookAssignsNoClient(t *testing.T) {
 					}
 					return tc.extra[key]
 				},
-				Ancestor: ancestor,
-				Hub:      &countingHub{fn: func() { calls++ }},
-				after:    never,
-				logAfter: never,
+				Ancestor:  ancestor,
+				Hub:       &countingHub{fn: func() { calls++ }},
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}.Run()
 			assertAllow(t, tc.allow, out)
 			if calls != 0 {
@@ -163,9 +164,10 @@ func TestGrokAgentAliasCrossLoadedClaudeHook(t *testing.T) {
 				Ancestor: func() (proc.Ancestor, error) {
 					return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: "agent", Exe: tc.exe}, nil
 				},
-				Hub:      &countingHub{fn: func() { calls++ }},
-				after:    never,
-				logAfter: never,
+				Hub:       &countingHub{fn: func() { calls++ }},
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}.Run()
 			assertAllow(t, ClientGrok, out)
 			if calls != 0 {
@@ -194,8 +196,9 @@ func TestNativeClaudeUnderGrokWrapperContactsHub(t *testing.T) {
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: 43, StartMS: 8, Name: "grok-wrapper", Exe: "/usr/local/bin/grok-wrapper"}, nil
 		},
-		Hub:   denyHub{calls: &calls},
-		after: never,
+		Hub:       denyHub{calls: &calls},
+		after:     never,
+		lockClock: stands,
 	}.Run()
 	if calls == 0 || !denied(ClientClaude, out) {
 		t.Fatalf("native Claude under grok-wrapper skipped hub check: calls %d, output %+v", calls, out)

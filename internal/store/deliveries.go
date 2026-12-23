@@ -16,18 +16,20 @@ const deliveryWait = 15 * time.Minute
 const deliveryMessageLimit = 200
 
 // deliveriesSQL lists unacked human-sent deliveries in the last deliveryWindow. CROSS JOIN makes
-// SQLite start at the people's Executions and read only what they sent in that window. Left to
-// choose, it looked up every delivery of the hub in Ack (#778). NOT EXISTS uses Ack's covering
-// primary key and avoids NOT IN's NULL hazard on SQLite rowid primary keys.
+// SQLite start at the people's mailboxes, whose Executions are always a person's too, and read only
+// what they sent in that window. Left to choose, it looked up every delivery of the hub in Ack
+// (#778). That was faster only for a hub where people write more than about a quarter of all mail
+// within the window. NOT EXISTS uses Ack's covering primary key and avoids NOT IN's NULL hazard on
+// SQLite rowid primary keys.
 const deliveriesSQL = `SELECT m.id,m.thread_id,m.subject,m.created_ms,a.name,
  CASE WHEN d.execution_id IS NULL THEN 'pending' ELSE 'inflight' END,
  COALESCE((SELECT x.state FROM Execution x WHERE x.agent_id=a.id ORDER BY x.rowid DESC LIMIT 1),'none'),
  EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),
  COALESCE(m.sender_account_id,''),COALESCE(m.sender_username,''),COALESCE(m.sender_display_name,''),COALESCE(m.sender_correspondence_locale,''),COALESCE(m.sender_connector,'')
- FROM Execution e CROSS JOIN Message m ON m.sender_execution_id=e.id
+ FROM Agent p CROSS JOIN Execution e ON e.agent_id=p.id CROSS JOIN Message m ON m.sender_execution_id=e.id
  CROSS JOIN Delivery d ON d.message_id=m.id CROSS JOIN Agent a ON a.id=d.recipient_agent_id
  WHERE NOT EXISTS (SELECT 1 FROM Ack WHERE Ack.delivery_id=d.id)
- AND e.client='human' AND a.client<>'human' AND m.created_ms>=?
+ AND p.client='human' AND a.client<>'human' AND m.created_ms>=?
  AND `
 
 // deliveries lists the human's messages of the last deliveryWindow with a delivery in trouble:

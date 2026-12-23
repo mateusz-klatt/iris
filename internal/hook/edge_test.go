@@ -72,8 +72,17 @@ func waitForFailure(t *testing.T, token string) Failure {
 // bounds a real hang. A test about a deadline fires it explicitly instead.
 func never(time.Duration) <-chan time.Time { return nil }
 
+// stands is never's counterpart for the lock of the session files. A hook has 50 ms for that lock,
+// and a slow machine can spend them in a test that is not about them. This clock does not move, so
+// they do not end. A test that holds the lock against the hook needs the real clock: elsewhere than
+// on Windows the hook would wait forever. On Windows the system itself times the wait for a lock
+// that another hook holds, so a test that runs several hooks at once needs patientMemory.
+func stands() time.Time { return testsStarted }
+
+var testsStarted = time.Now()
+
 func run(hub Hub, event, payload string, env func(string) string) Output {
-	return Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+	return Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 }
 
 func TestSessionStartWithoutTheHubFailsOpenAndIsRecorded(t *testing.T) {
@@ -160,7 +169,8 @@ func TestCrossLoadAppliesWhenThePayloadCannotBeDecoded(t *testing.T) {
 			}
 			return ""
 		},
-		after: never,
+		after:     never,
+		lockClock: stands,
 	}.Run()
 	// Grok's allow, not Antigravity's, because Grok is the real runner.
 	if string(out.Stdout) != "{}\n" {
@@ -169,7 +179,7 @@ func TestCrossLoadAppliesWhenThePayloadCannotBeDecoded(t *testing.T) {
 }
 
 func TestRunWithoutStdinFailsOpen(t *testing.T) {
-	out := Runner{ClientName: "cursor", Getenv: failureEnv(t), after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "cursor", Getenv: failureEnv(t), after: never, logAfter: never, lockClock: stands}.Run()
 	assertAllow(t, ClientCursor, out)
 }
 

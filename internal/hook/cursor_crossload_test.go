@@ -50,10 +50,11 @@ func TestCursorCrossLoadOverridesInheritedClaudeSession(t *testing.T) {
 						}
 						return values[key]
 					},
-					Ancestor: func() (proc.Ancestor, error) { return tc.ancestor, nil },
-					Hub:      &countingHub{fn: func() { calls++ }},
-					after:    never,
-					logAfter: never,
+					Ancestor:  func() (proc.Ancestor, error) { return tc.ancestor, nil },
+					Hub:       &countingHub{fn: func() { calls++ }},
+					after:     never,
+					logAfter:  never,
+					lockClock: stands,
 				}.Run()
 				assertAllow(t, ClientClaude, out)
 				if calls != 0 {
@@ -87,9 +88,10 @@ func TestNativeClaudeSessionWithSessionVariableStillRegisters(t *testing.T) {
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: 43, StartMS: 8, Name: "claude"}, nil
 		},
-		Hub:      scriptHub{sess: &registered},
-		after:    never,
-		logAfter: never,
+		Hub:       scriptHub{sess: &registered},
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 	if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Iris handle: ex") {
 		t.Fatalf("native Claude SessionStart: %+v", out)
@@ -114,8 +116,9 @@ func TestCursorMarkersDoNotDisplaceANativeClaudeHook(t *testing.T) {
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: 43, StartMS: 8, Name: "claude"}, nil
 		},
-		Hub:   denyHub{calls: &calls},
-		after: never,
+		Hub:       denyHub{calls: &calls},
+		after:     never,
+		lockClock: stands,
 	}.Run()
 	if calls == 0 || !denied(ClientClaude, out) {
 		t.Fatalf("native Claude was displaced: calls %d, output %+v", calls, out)
@@ -191,9 +194,10 @@ func TestCursorCrossLoadedClaudePluginCapture(t *testing.T) {
 				Ancestor: func() (proc.Ancestor, error) {
 					return proc.Ancestor{PID: 42, StartMS: 7, Name: "cursor-agent"}, nil
 				},
-				Hub:      &countingHub{fn: func() { calls++ }},
-				after:    never,
-				logAfter: never,
+				Hub:       &countingHub{fn: func() { calls++ }},
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}.Run()
 			assertAllow(t, ClientClaude, out)
 			if calls != 0 {
@@ -245,9 +249,10 @@ func TestCursorCrossLoadedClaudeSettingsOnWindows(t *testing.T) {
 					lookups++
 					return gitinfo.Repo{}, gitinfo.ErrNotRepo
 				},
-				Hub:      &countingHub{fn: func() { calls++ }},
-				after:    never,
-				logAfter: never,
+				Hub:       &countingHub{fn: func() { calls++ }},
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}.Run()
 			if out.Exit != 0 || string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 {
 				t.Fatalf("cross-loaded hook output %+v", out)
