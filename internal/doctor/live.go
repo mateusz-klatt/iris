@@ -33,7 +33,9 @@ import (
 type LivePlan struct {
 	Client string
 	Binary string
-	Model  string
+	// Model is the one the client is started with. LivePlans fills in doctor's own choice, and an
+	// operator may name another.
+	Model string
 	// Requires is the original readiness step for an explicitly selected
 	// needs_human client. Doctor has not confirmed that the step is complete.
 	Requires string
@@ -93,7 +95,7 @@ var removeLiveDir = os.RemoveAll
 const scratchFile = "scratch.txt"
 
 // liveClient is how one client runs headless. Models are the cheapest ones
-// named in the client reports; an empty model leaves the client's default.
+// named in the client reports that can pass, unless the operator names one.
 // No flag bypasses workspace trust: a client that refuses an untrusted
 // directory says so, which is what the user needs to know.
 type liveClient struct {
@@ -306,8 +308,7 @@ func RunLive(ctx context.Context, opt LiveOptions, plan LivePlan) (res LiveResul
 		env = setEnv(env, "CURSOR_DATA_DIR", filepath.Join(repo, cursorDataDir))
 		env = setEnv(env, "CURSOR_CONFIG_DIR", configDir)
 	}
-	model := spec.model
-	args := spec.args(model, livePrompt(nonce, cursorServerName))
+	args := spec.args(plan.Model, livePrompt(nonce, cursorServerName))
 	run := opt.Run
 	if run == nil {
 		run = execLive

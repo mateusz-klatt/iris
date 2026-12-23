@@ -58,7 +58,7 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 	}
 	t.Setenv("IRIS_TOKEN_FILE", token)
 	for _, tc := range []struct {
-		name, client                        string
+		name, client, model                 string
 		live, grades, codexSlow, pass       bool
 		hubUp, tokenOK                      bool
 		damagedMarker, incompleteMarkerScan bool
@@ -68,6 +68,7 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 		{name: "all selected live clients pass despite grades", live: true, grades: true, pass: true, hubUp: true, tokenOK: true},
 		{name: "explicit needs human with slow history warns of original step", live: true, client: integrate.Codex, codexSlow: true, pass: true, hubUp: true, tokenOK: true},
 		{name: "explicit needs human with silent history warns of original step", live: true, client: integrate.Codex, grades: true, codexSlow: true, pass: true, hubUp: true, tokenOK: true},
+		{name: "selected live client runs on the operator's model", live: true, client: integrate.Grok, model: "operator-model", pass: true, hubUp: true, tokenOK: true},
 		{name: "live failure with healthy offline grades", live: true, client: integrate.Grok, hubUp: true, tokenOK: true, want: 1},
 		{name: "hub failure despite live pass", live: true, client: integrate.Grok, pass: true, tokenOK: true, want: 1},
 		{name: "token failure despite live pass", live: true, client: integrate.Grok, pass: true, hubUp: true, want: 1},
@@ -128,6 +129,14 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 			if tc.client != "" {
 				args = append(args, "--client", tc.client)
 			}
+			wantModel := map[string]string{integrate.Codex: "gpt-6.1-terra"}[tc.client]
+			if wantModel == "" {
+				wantModel = "grok-4.7-build-fast"
+			}
+			if tc.model != "" {
+				args = append(args, "--model", tc.model)
+				wantModel = tc.model
+			}
 			ran := 0
 			live := func(_ context.Context, _ doctor.LiveOptions, p doctor.LivePlan) doctor.LiveResult {
 				ran++
@@ -135,7 +144,7 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 				if wantClient == "" {
 					wantClient = integrate.Grok
 				}
-				if p.Client != wantClient || filepath.Dir(p.Binary) != binDir {
+				if p.Client != wantClient || p.Model != wantModel || filepath.Dir(p.Binary) != binDir {
 					t.Fatalf("unexpected live client: %+v", p)
 				}
 				return doctor.LiveResult{LivePlan: p, HookFired: true, ClaimReached: true, ToolsAnswered: true, FileEdited: tc.pass}
@@ -147,6 +156,9 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 			wantRan := 0
 			if tc.live {
 				wantRan = 1
+				if !strings.Contains(errOut.String(), ", model "+wantModel+"\n") || !strings.Contains(out.String(), ", model "+wantModel+"): ") {
+					t.Fatalf("the plan and the result must name the model %s:\n%s\n%s", wantModel, out.String(), errOut.String())
+				}
 			}
 			if ran != wantRan || !strings.Contains(out.String(), "grok\tok\t") {
 				t.Fatalf("ran %d, want %d\n%s\n%s", ran, wantRan, out.String(), errOut.String())
@@ -165,6 +177,27 @@ func TestDoctorLiveExitReflectsLiveResults(t *testing.T) {
 				t.Fatalf("live exit semantics explained = %v, live = %v:\n%s", explained, tc.live, out.String())
 			}
 		})
+	}
+}
+
+// A model name belongs to one client. Where it could not apply, or is empty, doctor stops before the
+// offline checks rather than spend on the default, which the operator may have to avoid.
+func TestDoctorRefusesAModelItWouldNotUse(t *testing.T) {
+	never := func(context.Context, doctor.LiveOptions, doctor.LivePlan) doctor.LiveResult {
+		t.Fatal("live ran")
+		return doctor.LiveResult{}
+	}
+	for _, args := range [][]string{
+		{"--model", "m"},
+		{"--client", integrate.Claude, "--model", "m"},
+		{"--live", "--yes", "--model", "m"},
+		{"--live", "--yes", "--client", integrate.Claude, "--model", ""},
+	} {
+		var out, errOut bytes.Buffer
+		code := runDoctorIO(t.Context(), append([]string{"--hub-url", "http://127.0.0.1:1"}, args...), strings.NewReader(""), &out, &errOut, never)
+		if code != 2 || out.Len() != 0 || !strings.HasPrefix(errOut.String(), "usage: iris doctor ") {
+			t.Errorf("%q: exit %d\n%s\n%s", args, code, out.String(), errOut.String())
+		}
 	}
 }
 

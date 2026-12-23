@@ -287,7 +287,10 @@ regardless of their slow or silent history. Selecting a `needs_human` client exp
 confirm. If its hook does not fire, the report repeats that warning; doctor has not verified
 the step. An unconfigured client or a readiness result reporting a missing binary is still
 refused even with `--client`. Doctor asks before running billable client sessions unless `--yes`
-is given. The offline grades remain in the
+is given. It names each client's model first. That model is a cheap one of doctor's choice; to use
+another, for example because only certain models are allowed, add `--model <model>` beside
+`--client <client>`, as that client spells it. Doctor passes the name on unchecked and reports the
+model it asked for, not the one that answered. The offline grades remain in the
 output, but the live command exits 0 when at least one selected client runs, all live checks
 pass and the configured hub and token are usable. It exits 1 for a failed live check, an
 unusable hub or token, no eligible client or a declined run. Other clients' offline grades
