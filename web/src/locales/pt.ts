@@ -356,7 +356,7 @@ const translation = {
     title: "Assistentes que adicionou",
     hint: "Cada um tem o seu próprio ID de cliente e segredo de cliente. Só a sua conta o pode ligar.",
     review: "Continuam registados quando altera a palavra-passe. Remova os que não reconhece.",
-    passwordChanged: "Os assistentes que adicionou continuam registados. Depois de iniciar sessão, abra {{account}} e remova os que não reconhece.",
+    passChanged: "Os assistentes que adicionou continuam registados. Depois de iniciar sessão, abra {{account}} e remova os que não reconhece.",
     loading: "A carregar os assistentes que adicionou…",
     loadFailed: "O Iris não conseguiu carregar os assistentes que adicionou.",
     empty: "Não tem assistentes adicionados.",

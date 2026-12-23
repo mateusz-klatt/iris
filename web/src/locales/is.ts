@@ -356,7 +356,7 @@ const translation = {
     title: "Aðstoðarmenn sem þú bættir við",
     hint: "Hver hefur sitt eigið auðkenni biðlara og leynilykil biðlara. Aðeins þú getur tengt hann.",
     review: "Þeir haldast skráðir þegar þú breytir lykilorðinu. Fjarlægðu þá sem þú kannast ekki við.",
-    passwordChanged: "Aðstoðarmenn sem þú bættir við haldast skráðir. Þegar þú hefur skráð þig inn skaltu opna síðuna {{account}} og fjarlægja þá sem þú kannast ekki við.",
+    passChanged: "Aðstoðarmenn sem þú bættir við haldast skráðir. Þegar þú hefur skráð þig inn skaltu opna síðuna {{account}} og fjarlægja þá sem þú kannast ekki við.",
     loading: "Hleð aðstoðarmönnunum sem þú bættir við…",
     loadFailed: "Iris gat ekki hlaðið aðstoðarmönnunum sem þú bættir við.",
     empty: "Engum aðstoðarmanni hefur verið bætt við.",

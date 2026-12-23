@@ -497,7 +497,7 @@ export function App({ connect = watchUi, refreshGap = frameRefreshGap }: { conne
   if (authentication === "login") return <main>{passwordChanged ? <div className="iris-login-notice readonly-notice" role="status">
     <p>{t("account.passSaved")}</p>
     {/* The change ends every connection, but the assistants stay (ADR 050), also one that someone else added. */}
-    {assistantsConnect ? <p>{t("ownAssistants.passwordChanged", { account: t("accountUi.account") })}</p> : null}
+    {assistantsConnect ? <p>{t("ownAssistants.passChanged", { account: t("accountUi.account") })}</p> : null}
   </div> : null}<Login onLogin={setSession} /></main>;
   return <main className="content"><p role={authentication === "loading" ? "status" : "alert"}>{t(authentication === "error" ? "accountUi.sessionError" : authentication === "closed" ? "accountUi.consoleClosed" : "accountUi.sessionLoading")}</p>
     {authentication !== "loading" ? <button type="button" onClick={() => { setAuthentication("loading"); setAttempt((value) => value + 1); }}>{t("accountUi.retry")}</button> : null}</main>;

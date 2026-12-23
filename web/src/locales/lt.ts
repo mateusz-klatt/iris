@@ -356,7 +356,7 @@ const translation = {
     title: "Jūsų pridėti asistentai",
     hint: "Kiekvienas turi savo kliento ID ir slaptąjį kliento raktą. Prijungti jį galite tik jūs.",
     review: "Pakeitus slaptažodį jie lieka užregistruoti. Pašalinkite tuos, kurių neatpažįstate.",
-    passwordChanged: "Jūsų pridėti asistentai lieka užregistruoti. Prisijungę atidarykite puslapį „{{account}}“ ir pašalinkite tuos, kurių neatpažįstate.",
+    passChanged: "Jūsų pridėti asistentai lieka užregistruoti. Prisijungę atidarykite puslapį „{{account}}“ ir pašalinkite tuos, kurių neatpažįstate.",
     loading: "Įkeliami jūsų pridėti asistentai…",
     loadFailed: "Iris nepavyko įkelti jūsų pridėtų asistentų.",
     empty: "Neturite pridėtų asistentų.",

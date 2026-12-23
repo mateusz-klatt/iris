@@ -356,7 +356,7 @@ const translation = {
     title: "Asisten yang Anda tambahkan",
     hint: "Masing-masing memiliki ID klien dan rahasia klien sendiri, dan hanya Anda yang dapat menghubungkannya.",
     review: "Asisten tetap terdaftar saat Anda mengubah kata sandi. Hapus asisten yang tidak Anda kenali.",
-    passwordChanged: "Asisten yang Anda tambahkan tetap terdaftar. Setelah masuk, buka {{account}} dan hapus asisten yang tidak Anda kenali.",
+    passChanged: "Asisten yang Anda tambahkan tetap terdaftar. Setelah masuk, buka {{account}} dan hapus asisten yang tidak Anda kenali.",
     loading: "Memuat asisten yang Anda tambahkan…",
     loadFailed: "Iris tidak dapat memuat asisten yang Anda tambahkan.",
     empty: "Anda tidak memiliki asisten yang ditambahkan.",

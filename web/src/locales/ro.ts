@@ -356,7 +356,7 @@ const translation = {
     title: "Asistenți pe care i-ați adăugat",
     hint: "Fiecare are propriul ID de client și propriul secret de client. Numai dvs. îl puteți conecta.",
     review: "Rămân înregistrați când schimbați parola. Eliminați-i pe cei pe care nu îi recunoașteți.",
-    passwordChanged: "Asistenții pe care i-ați adăugat rămân înregistrați. După conectare, deschideți pagina {{account}} și eliminați-i pe cei pe care nu îi recunoașteți.",
+    passChanged: "Asistenții pe care i-ați adăugat rămân înregistrați. După conectare, deschideți pagina {{account}} și eliminați-i pe cei pe care nu îi recunoașteți.",
     loading: "Se încarcă asistenții pe care i-ați adăugat…",
     loadFailed: "Iris nu a putut încărca asistenții pe care i-ați adăugat.",
     empty: "Nu aveți asistenți adăugați.",

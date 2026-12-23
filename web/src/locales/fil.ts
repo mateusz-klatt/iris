@@ -356,7 +356,7 @@ const translation = {
     title: "Mga assistant na idinagdag mo",
     hint: "May sariling client ID at client secret ang bawat isa, at ikaw lang ang makakapagkonekta nito.",
     review: "Mananatiling nakarehistro ang mga ito kapag pinalitan mo ang password mo. Alisin ang mga hindi mo nakikilala.",
-    passwordChanged: "Mananatiling nakarehistro ang mga assistant na idinagdag mo. Pagkatapos mag-sign in, buksan ang {{account}} at alisin ang mga hindi mo nakikilala.",
+    passChanged: "Mananatiling nakarehistro ang mga assistant na idinagdag mo. Pagkatapos mag-sign in, buksan ang {{account}} at alisin ang mga hindi mo nakikilala.",
     loading: "Nilo-load ang mga assistant na idinagdag mo…",
     loadFailed: "Hindi na-load ng Iris ang mga assistant na idinagdag mo.",
     empty: "Wala kang idinagdag na assistant.",

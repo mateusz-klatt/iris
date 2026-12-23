@@ -356,7 +356,7 @@ const translation = {
     title: "Asystenci dodani przez Ciebie",
     hint: "Każdy ma własny identyfikator i klucz tajny klienta. Tylko Ty możesz go połączyć.",
     review: "Pozostają zarejestrowani także po zmianie hasła. Usuń tych, których nie rozpoznajesz.",
-    passwordChanged: "Asystenci dodani przez Ciebie pozostają zarejestrowani. Po zalogowaniu otwórz {{account}} i usuń tych, których nie rozpoznajesz.",
+    passChanged: "Asystenci dodani przez Ciebie pozostają zarejestrowani. Po zalogowaniu otwórz {{account}} i usuń tych, których nie rozpoznajesz.",
     loading: "Wczytywanie dodanych asystentów…",
     loadFailed: "Iris nie może wczytać dodanych przez Ciebie asystentów.",
     empty: "Nie masz dodanych asystentów.",

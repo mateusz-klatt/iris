@@ -356,7 +356,7 @@ const translation = {
     title: "Jūsu pievienotie asistenti",
     hint: "Katram ir savs klienta ID un klienta slepenā atslēga. Savienot to varat tikai jūs.",
     review: "Pēc paroles maiņas tie paliek reģistrēti. Noņemiet tos, kurus neatpazīstat.",
-    passwordChanged: "Jūsu pievienotie asistenti paliek reģistrēti. Pēc pierakstīšanās atveriet lapu „{{account}}” un noņemiet tos, kurus neatpazīstat.",
+    passChanged: "Jūsu pievienotie asistenti paliek reģistrēti. Pēc pierakstīšanās atveriet lapu „{{account}}” un noņemiet tos, kurus neatpazīstat.",
     loading: "Ielādē jūsu pievienotos asistentus…",
     loadFailed: "Iris nevarēja ielādēt jūsu pievienotos asistentus.",
     empty: "Jums nav pievienotu asistentu.",

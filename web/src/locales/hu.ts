@@ -356,7 +356,7 @@ const translation = {
     title: "Az ön által hozzáadott asszisztensek",
     hint: "Mindegyiknek saját ügyfél-azonosítója és ügyféltitka van. Csak ön csatlakoztathatja őket.",
     review: "A jelszó módosítása után is regisztrálva maradnak. Távolítsa el azokat, amelyeket nem ismer fel.",
-    passwordChanged: "Az ön által hozzáadott asszisztensek regisztrálva maradnak. Bejelentkezés után nyissa meg a {{account}} oldalt, és távolítsa el azokat, amelyeket nem ismer fel.",
+    passChanged: "Az ön által hozzáadott asszisztensek regisztrálva maradnak. Bejelentkezés után nyissa meg a {{account}} oldalt, és távolítsa el azokat, amelyeket nem ismer fel.",
     loading: "Az ön által hozzáadott asszisztensek betöltése…",
     loadFailed: "Az Iris nem tudta betölteni az ön által hozzáadott asszisztenseket.",
     empty: "Nincs hozzáadott asszisztense.",

@@ -356,7 +356,7 @@ const translation = {
     title: "Assistenter som du har lagt till",
     hint: "Varje assistent har ett eget klient-ID och en egen klienthemlighet. Bara du kan ansluta den.",
     review: "De förblir registrerade när du byter lösenord. Ta bort dem som du inte känner igen.",
-    passwordChanged: "Assistenter som du har lagt till förblir registrerade. När du har loggat in öppnar du {{account}} och tar bort dem som du inte känner igen.",
+    passChanged: "Assistenter som du har lagt till förblir registrerade. När du har loggat in öppnar du {{account}} och tar bort dem som du inte känner igen.",
     loading: "Läser in assistenterna som du har lagt till…",
     loadFailed: "Iris kunde inte läsa in assistenterna som du har lagt till.",
     empty: "Du har inga tillagda assistenter.",

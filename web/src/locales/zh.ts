@@ -356,7 +356,7 @@ const translation = {
     title: "你添加的助手",
     hint: "每个助手都有自己的客户端 ID 和客户端密钥，只有你可以连接它。",
     review: "更改密码后，这些助手仍保持注册状态。请移除你不认识的助手。",
-    passwordChanged: "你添加的助手仍保持注册状态。登录后，请打开“{{account}}”，移除你不认识的助手。",
+    passChanged: "你添加的助手仍保持注册状态。登录后，请打开“{{account}}”，移除你不认识的助手。",
     loading: "正在加载你添加的助手…",
     loadFailed: "Iris 无法加载你添加的助手。",
     empty: "没有你添加的助手。",

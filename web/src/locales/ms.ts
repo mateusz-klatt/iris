@@ -356,7 +356,7 @@ const translation = {
     title: "Pembantu yang anda tambah",
     hint: "Setiap satu mempunyai ID klien dan rahsia klien sendiri, dan hanya anda boleh menyambungkannya.",
     review: "Pembantu kekal berdaftar apabila anda menukar kata laluan. Alih keluar pembantu yang anda tidak kenali.",
-    passwordChanged: "Pembantu yang anda tambah kekal berdaftar. Selepas log masuk, buka {{account}} dan alih keluar pembantu yang anda tidak kenali.",
+    passChanged: "Pembantu yang anda tambah kekal berdaftar. Selepas log masuk, buka {{account}} dan alih keluar pembantu yang anda tidak kenali.",
     loading: "Memuatkan pembantu yang anda tambah…",
     loadFailed: "Iris tidak dapat memuatkan pembantu yang anda tambah.",
     empty: "Tiada pembantu yang anda tambah.",

@@ -356,7 +356,7 @@ const translation = {
     title: "Assistenten die u hebt toegevoegd",
     hint: "Elke assistent heeft een eigen client-ID en clientgeheim. Alleen u kunt hem verbinden.",
     review: "Ze blijven geregistreerd als u uw wachtwoord wijzigt. Verwijder assistenten die u niet herkent.",
-    passwordChanged: "Assistenten die u hebt toegevoegd, blijven geregistreerd. Open na het inloggen {{account}} en verwijder assistenten die u niet herkent.",
+    passChanged: "Assistenten die u hebt toegevoegd, blijven geregistreerd. Open na het inloggen {{account}} en verwijder assistenten die u niet herkent.",
     loading: "Toegevoegde assistenten laden…",
     loadFailed: "Iris kon de assistenten die u hebt toegevoegd niet laden.",
     empty: "U hebt geen toegevoegde assistenten.",
