@@ -126,7 +126,9 @@ because the message waits for a reader only there. Rejected:
 **3. A duplicate never names a duplicate.** When a later handover settles the copy that had stayed,
 the earlier duplicates name the new one. When mail comes back to a mailbox whose own copy is only a
 duplicate, that copy opens again and wakes the session. Before, the hub took it for a copy that had
-arrived, and the message was settled everywhere without a reader.
+arrived, and the message was settled everywhere without a reader. So a sender can see one recipient go
+back from `handled` to `pending`. The earlier state was that of the other copy, which keeps it, and
+nobody had read this one.
 
 **4. The other copy can be gone or hidden.** Once the mailbox with the copy that stays is forgotten,
 the hub no longer knows what became of the message, and the receipt leaves out the duplicate too. The
