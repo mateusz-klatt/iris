@@ -174,13 +174,16 @@ short-lived single-use code:
      digest in `HostEnrollment`), assigns `host_id` (`h_...`) and `token_name` (`ht_...`), sets
      expiry 5 minutes ahead on the hub's persisted nondecreasing floor (reusing ADR 045's
      `connectorNow` / `ConnectorRequestExpiry` monotonic floor — persisted on creation, redemption
-     and cleanup — so a wall-clock rollback cannot revive an expired enrollment code), records
+     and cleanup — so while the hub runs, a wall-clock rollback revives no expired code; if the hub
+     crashes and the clock is set back before the next start, a code can work for up to five minutes
+     again, see ADR 045, "Clock rollback"), records
      `ConsoleAction` (`host_enroll_create`, never logging the code), and returns
      `{"enrollment_id", "code", "host_id", "label", "expires_ms", "hub_url"}` once with
      `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 2. **Redeem enrollment (`POST /v1/enroll`).** Unauthenticated machine route (refuses console
    cookies, dedicated rate bucket separate from authenticated machine traffic, `Cache-Control:
    no-store`, `Referrer-Policy: no-referrer`). Accepts `{"code": "..."}`.
+   - Anyone can send a code, so a wrong one is refused by a read that doesn't wait for the writer.
    - Inside one write transaction, persists the monotonic clock floor, hashes `code`, finds an
      unspent (`used_ms IS NULL`), unexpired row in `HostEnrollment` (compared against the monotonic
      clock), rechecks that `owner_account_id` is still enabled (`disabled = 0` and
