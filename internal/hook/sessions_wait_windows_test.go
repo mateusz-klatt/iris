@@ -17,9 +17,18 @@ import (
 
 const windowsSessionsWaitTestBudget = 5 * time.Second
 
-func holdWindowsSessionsLock(t *testing.T) (fileMemory, func()) {
+// newWaitingMemory has the computer's clock and no pause of its own, so it waits for the sessions
+// lock the way a hook does.
+func newWaitingMemory(t *testing.T) fileMemory {
 	t.Helper()
 	m := newFileMemory(t)
+	m.mono, m.pause = nil, nil
+	return m
+}
+
+func holdWindowsSessionsLock(t *testing.T) (fileMemory, func()) {
+	t.Helper()
+	m := newWaitingMemory(t)
 	unlock, err := m.lock(0)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +212,7 @@ func TestWindowsSessionsLockWaitClosesFileOnCancelledCompletion(t *testing.T) {
 }
 
 func TestWindowsSessionsLockRejectsLateAcquireOnlyGrant(t *testing.T) {
-	m := newFileMemory(t)
+	m := newWaitingMemory(t)
 	release, err := m.lock(0)
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +248,7 @@ func TestWindowsSessionsLockRejectsLateAcquireOnlyGrant(t *testing.T) {
 }
 
 func TestWindowsTouchSessionsLockThrottlesFromOpenHandle(t *testing.T) {
-	m := newFileMemory(t)
+	m := newWaitingMemory(t)
 	now := time.Unix(1_750_000_000, 0)
 	m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
 	lockPath := filepath.Join(m.dir, sessionsLock)
@@ -362,7 +371,7 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 
 	newAttentionFile := func(t *testing.T, session string, now time.Time) (fileMemory, string) {
 		t.Helper()
-		m := newFileMemory(t)
+		m := newWaitingMemory(t)
 		m.now = func() time.Time { return now }
 		m.mono = func() time.Time { return now }
 		if err := m.updateAttention("claude", session, func(s *toldState) bool {
@@ -705,7 +714,7 @@ func TestWindowsRefreshAttentionKeepsAndReplaces(t *testing.T) {
 
 		t.Run("real symlink when permitted", func(t *testing.T) {
 			now := time.Unix(1_750_000_000, 0)
-			m := newFileMemory(t)
+			m := newWaitingMemory(t)
 			m.now, m.mono = func() time.Time { return now }, func() time.Time { return now }
 			if err := m.directory(); err != nil {
 				t.Fatal(err)

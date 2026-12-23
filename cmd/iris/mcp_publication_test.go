@@ -67,7 +67,7 @@ func TestShimPublicationGuardOffKeepsV0115Bytes(t *testing.T) {
 	mcptest.InstallHookRecord(t, sessions, "codex", sessionID, prior)
 
 	// Read the JSON-RPC result before SDK decoding can reorder structuredContent.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
 	defer cancel()
 	serverSide, clientSide := mcp.NewInMemoryTransports()
 	server, err := mcpserver.New(resolver).Connect(ctx, serverSide, nil)

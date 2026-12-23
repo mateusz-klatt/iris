@@ -67,7 +67,7 @@ func TestCrossLoadedCodexSuppressesWakeWorker(t *testing.T) {
 		if text != binding.ClientMismatchObservation("codex", "cursor") {
 			t.Fatalf("observed %q", text)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("the Codex mismatch was not observed")
 	}
 }
