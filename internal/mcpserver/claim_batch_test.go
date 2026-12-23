@@ -29,6 +29,12 @@ type batchTestClock struct {
 func (c *batchTestClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.wall }
 func (c *batchTestClock) Tick() int64    { c.mu.Lock(); defer c.mu.Unlock(); return c.tick }
 
+func (c *batchTestClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wall, c.tick = c.wall.Add(d), c.tick+d.Milliseconds()
+}
+
 type batchHubConfig struct {
 	url, token string
 }

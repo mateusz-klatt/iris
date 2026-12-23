@@ -34,6 +34,7 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 	if len([]byte(r.Body)) > 16384 || len(r.Subject) > 1024 {
 		return nil, fail("too_large", "body is limited to 16 KiB and subject to 1024 bytes")
 	}
+	first := r
 	if r.Source == "operator" {
 		out, found, err := t.operatorCached(repo, r)
 		if err != nil || found {
@@ -43,8 +44,10 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if first, err = t.asFirstSent(e, r); err != nil {
+		return nil, err
 	}
-	out, found, err := t.cached(e, r.Key, "message", r)
+	out, found, err := t.cached(e, r.Key, "message", first)
 	if err != nil || found {
 		return out, err
 	}
@@ -128,6 +131,21 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 	}
 	out = map[string]any{"message_id": message, "thread_id": thread, "deliveries": deliveries}
 	return out, t.remember(e, r.Key, "message", r, out)
+}
+
+// asFirstSent names the Execution that first sent r, when it was an earlier generation of the same
+// session. A session that lost its lease before a retry has a new Execution, and the saved request
+// names the old one, so the retry would look like a different request. A later session of the same
+// mailbox gets no such help, because it can choose the same key for a message of its own.
+func (t *transaction) asFirstSent(e execution, r Request) (Request, error) {
+	err := t.row(`SELECT x.id,x.generation FROM Operation o
+ JOIN Message m ON m.id=json_extract(o.result_json,'$.message_id')
+ JOIN Execution x ON x.id=m.sender_execution_id
+ WHERE o.principal_agent_id=? AND o.key=? AND x.session_id=?`, e.AgentID, r.Key, e.Session).Scan(&r.ExecutionID, &r.Generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, nil
+	}
+	return r, err
 }
 func boundedLimit(n, def, max int) int {
 	if n <= 0 {

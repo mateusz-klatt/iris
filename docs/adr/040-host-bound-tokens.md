@@ -250,15 +250,14 @@ edit denial. A normal same-host conflict or proof refusal keeps its own behavior
     [internal/store/store.go:276–308](../../internal/store/store.go#L276-L308),
     [SQLite schema table](https://www.sqlite.org/schematab.html).
 
-   **Amended on 2026-12-12 ([#719](https://github.com/mateusz-klatt/iris/issues/719)).** A new,
+   **Amended on 2026-12-23 ([#719](https://github.com/mateusz-klatt/iris/issues/719)).** A new,
    empty database starts in compatibility mode, unless `--require-host-tokens` or the enforcement
-   marker requires enforcement. Migration 034 seeds that mode. A local `iris setup` uses one
-   `hub.token` as the owner credential and as the client's token. An enforced hub refuses the owner
+   marker requires enforcement. Migration 034 seeds that mode. An enforced hub refuses the owner
    credential for sessions, and the hooks then allow edits without a claim. Enforcing by default
-   would therefore leave a new local installation without protection. `iris setup` can later create
-   a separate owner file and a bound token for the host, and then switch enforcement on.
-   Until then, the operator of a shared hub switches it on with the
-   [host-token cutover](../host-token-cutover.md).
+   would therefore leave every hub without protection whose computers still use the owner
+   credential. `iris setup` passes the flag for a new local hub, because it also gets the hub's own
+   computer a bound token ([Local hub setup](#local-hub-setup)). The operator of any other hub
+   switches enforcement on with the [host-token cutover](../host-token-cutover.md).
 2. Mint new tokens with separate `name` and `host_id` inputs on owner-only
    `POST /v1/tokens/host`. Return its label, host ID and one-time secret. The
    issuance command requires a response confirming the requested binding.
@@ -312,13 +311,34 @@ it. Leave an existing healthy client credential in place until the replacement
 can be installed. Remote setup uses an owner-issued host token supplied by the
 user.
 
+**As built, 2026-12-23 ([#719](https://github.com/mateusz-klatt/iris/issues/719)).**
+
+- A local hub is new when no service is installed and there is no database, no client token and no
+  `owner.token`. Anything else can be left from a hub whose database opens only with the shared
+  file, so setup changes nothing there. If there is an `owner.token`, the service uses it again.
+- Setup gets this computer a token whenever the client's token file is missing and the owner's is
+  another file. If it cannot, it says so and exits with 1, and the next run tries again.
+- Setup saves the host ID that the token is bound to in `client.json`, because a new name of the
+  computer would otherwise change the ID and lock the computer out. A name that cannot be a host ID
+  is refused before the first write, and `--host-id` replaces it.
+- Each token gets a new label, `setup-` and eight random characters, instead of a fixed one that
+  setup revokes and issues again. A second client profile on this computer can use the token of an
+  earlier run, and revoking that would stop its sessions. The owner sees the unused ones in
+  `iris token list` and revokes them.
+- `iris serve` and `iris service install` read `owner.token` without `--token-file` if it is there.
+  Otherwise they would take this computer's token for the owner's.
+
+What this cannot do: every process of this OS account can read `owner.token`, an agent's too. The
+separate file keeps the owner credential out of hooks and MCP servers, and it is no barrier against
+a program that looks for it.
+
 An existing service keeps its configured owner path during compatibility
 until the owner migrates it. If the service and client share a file, copy the
 current owner credential to the separate private path, reconfigure the service
 and verify its owner access there before replacing the shared client file
 with the enrolled host token. Rotate the service's owner secret at cutover.
-Setup does not yet create the separate owner file. Until it does, `iris setup
---host-id` on a loopback hub warns, whether or not the ID changes, when the service's owner path and the client
+Setup does not migrate such a service. `iris setup --host-id` on a loopback hub
+warns, whether or not the ID changes, when the service's owner path and the client
 token path name the same file, and deploy.md gives the migration steps. The
 warning is advice: nothing prevents a host token from being written there.
 A service restart or reinstall preserves its owner path and enforcement

@@ -27,13 +27,52 @@ type Config struct {
 	AllowedHosts                                 []string
 }
 
+// OwnerTokenName is the file in the configuration directory that keeps the owner's token of a hub
+// whose own computer has a token of its own in hub.token (ADR 040).
+const OwnerTokenName = "owner.token"
+
+// Default is the hub's configuration without flags. TokenFile is the owner's: owner.token if it is
+// there, otherwise hub.token, which the hub and its computer then share.
 func Default() (Config, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return Config{}, err
 	}
 	dir = filepath.Join(dir, "iris")
-	return Config{Listen: "127.0.0.1:7878", Database: filepath.Join(dir, "hub.db"), TokenFile: filepath.Join(dir, "hub.token")}, nil
+	owner := filepath.Join(dir, OwnerTokenName)
+	if _, err = os.Lstat(owner); err != nil {
+		owner = filepath.Join(dir, "hub.token")
+	}
+	return Config{Listen: "127.0.0.1:7878", Database: filepath.Join(dir, "hub.db"), TokenFile: owner}, nil
+}
+
+// SaveToken replaces filename with token, readable by its owner only. If it fails, the old file stays.
+func SaveToken(filename, token string) error {
+	if info, err := os.Lstat(filename); err == nil && !info.Mode().IsRegular() {
+		return errors.New("token must be a regular file")
+	}
+	dir := filepath.Dir(filename)
+	err := os.MkdirAll(dir, 0700)
+	var f *os.File
+	if err == nil {
+		f, err = os.CreateTemp(dir, ".token-*")
+	}
+	if err != nil {
+		return err
+	}
+	if err = OwnerOnly(f.Name()); err == nil {
+		_, err = f.WriteString(token + "\n")
+	}
+	if err == nil {
+		err = syncTokenFile(f)
+	}
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), filename)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 // ErrListen is the only text a refused listen address produces. It does not quote

@@ -750,9 +750,10 @@ history and must never be used as a substitute.
    using `iris admin contact` first. A source-only contact transfers; an existing
    destination contact remains. These choices are never made by the merge.
 
-5. On the operator's machine, explicitly set `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`
-   to the intended hub and its owner token. Review a fresh dry run there, then run
-   the same command without `--dry-run`. Each call uses one transaction; a refusal
+5. On the operator's machine, explicitly set `IRIS_HUB_URL` to the intended hub, and
+   name its owner token before the subcommand:
+   `iris admin --owner-token-file OWNER-PATH merge ...`. Review a fresh dry run there,
+   then run the same command without `--dry-run`. Each call uses one transaction; a refusal
    or storage failure rolls back every change. A dry run reserves nothing and
    does not expire leases. New claims or contact changes between calls can cause
    the real run to refuse safely.
@@ -988,8 +989,17 @@ removes client-supplied `X-Forwarded-*` and `Forwarded` headers and then sets `X
 
 ## Separating the owner token on a local hub
 
-Unless the service was installed with another `--token-file`, `iris setup` gives the service the
-client token path, so the service and the client share one `hub.token`. The service reads that
+A local hub that `iris setup` installs as a new one needs none of this. The service reads the owner's
+token from `owner.token` in Iris's configuration directory and enforces host tokens, and setup puts a
+token for this computer into `hub.token`. Commands for the owner then need the option:
+`iris token --owner-token-file OWNER-PATH`, and the same for `iris admin` and `iris connector`. Every
+program that runs under your account can read `owner.token`, so this protects no secret from an agent
+that looks for it. If the hub's database is lost, this computer's token is unknown to the next one:
+delete `hub.token` and run `iris setup` again.
+
+If setup finds a database or a client token, it leaves the credentials as they are, because that file
+can be the only one that opens the database. Unless the service was installed with another
+`--token-file`, the service and the client then share one `hub.token`. The service reads that
 file as its owner credential when it starts. A host token installed there becomes the owner
 credential at the next service restart, and the previous owner token stops working. Setup warns
 whenever a local `--host-id` plan finds the service and the client token naming the same file,
@@ -1000,6 +1010,7 @@ separate private file (0600 on Unix or an owner-only DACL on Windows), run
 interruption so the new owner file takes effect), and check owner access there with
 `iris token --owner-token-file OWNER-PATH list`. Then issue and install a bound client token
 using the [cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation).
+The `iris admin` commands that call the hub take the same option, also before the subcommand.
 ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
 in the client file until now.
 

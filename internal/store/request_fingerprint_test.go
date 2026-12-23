@@ -19,7 +19,7 @@ func TestLegacyFingerprintMatchesTheV0113Digest(t *testing.T) {
 	}
 	modern := Request{
 		ExecutionID: "ex_golden", Generation: 1, ToolCallID: "legacy",
-		LastMessageID: "m1", ClaimAutoScope: "worktree",
+		LastMessageID: "m1", MessageIDs: []string{"m1"}, ClaimAutoScope: "worktree",
 		Groups: []ClaimGroup{{
 			Worktree: "/repo/w2", WorktreeID: "dev:editor", CommonDir: "/repo/w2/.git",
 			RemoteURL: "https://example.com/team/project.git", RootCommit: "root", Branch: "release",

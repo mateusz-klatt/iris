@@ -106,8 +106,9 @@ type Request struct {
 	All      bool        `json:"all"`
 	Token    string      `json:"token"`
 	To       []string    `json:"to"`
-	// MessageIDs are the messages a console showed and marks read (ADR 046).
-	MessageIDs []string `json:"-"`
+	// MessageIDs are the messages a console showed and marks read. Only its two read actions use
+	// them, and no retry hash includes them.
+	MessageIDs []string `json:"message_ids,omitempty"`
 	// ToYou keeps only the threads that hold mail naming the reading account (ADR 046).
 	ToYou bool `json:"-"`
 	// People are the accounts a console send names (ADR 046). Only the route that carries them

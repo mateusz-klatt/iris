@@ -114,6 +114,8 @@ Setup shows the hub and client configuration before writing it. For a local hub,
 `iris setup` and `iris service install` restart a running managed hub with a short
 interruption so the current binary and flags take effect. A hub URL must not
 include a user name or password: Iris refuses one and does not print, store or send it.
+A new local hub gets an [owner's token](docs/deploy.md#separating-the-owner-token-on-a-local-hub) in a
+file of its own, and this computer a token that works only for its own sessions.
 To join an existing hub,
 follow [Joining a hub](docs/join-hub.md) for the token location and platform-specific steps.
 `make build` rebuilds the console before compiling the binary. Generated console files

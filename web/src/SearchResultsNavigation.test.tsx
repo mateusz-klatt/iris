@@ -138,7 +138,7 @@ it("shows one row per matching thread with sender, time, and plain-text excerpt,
     expect(scrolled).toHaveBeenCalledWith({ block: "center" });
     expect(topResult).toHaveAttribute("aria-current", "true");
     expect(window.location.hash).toBe("#/messages/thread/ms_root/message/ms_approved?q=decision&sort=relevance");
-    await waitFor(() => expect(reads).toEqual([{ id: "ms_root", body: { repository_id: "", last_message_id: "ms_approved" } }]));
+    await waitFor(() => expect(reads).toEqual([{ id: "ms_root", body: { repository_id: "", last_message_id: "ms_approved", message_ids: ["ms_root", "ms_approved"] } }]));
     expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
 
     // Clicking the already-open result re-scrolls and focuses without extra reads.
@@ -324,7 +324,7 @@ it("opens a thread search result without match metadata and acknowledges unread 
   await user.click(result);
   const title = await screen.findByRole("heading", { name: "Rollout check" });
   expect(title).toHaveFocus();
-  await waitFor(() => expect(reads).toEqual([{ id: "ms_root", body: { repository_id: "", last_message_id: "ms_root" } }]));
+  await waitFor(() => expect(reads).toEqual([{ id: "ms_root", body: { repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] } }]));
   expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
   await user.click(result);
   expect(title).toHaveFocus();

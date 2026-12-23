@@ -7,15 +7,38 @@ Keep the token out of chat, tickets and Iris messages. It grants machine API
 authority; it does not sign a person into the named browser console. Copy it over
 SSH, or by hand.
 
+## A token for the computer
+
+Each computer gets a token of its own. It works only for one host ID, a name for the computer such as
+`workstation` ([the rules](deploy.md#logical-host-ids)). The hub's owner issues it on a computer that
+has the owner's token file, in a Linux or macOS shell:
+
+```bash
+umask 077
+iris token --owner-token-file <owner-file> add --host-id <host-id> <name> > ~/<host-id>.token
+```
+
+`<owner-file>` is the file that the hub gets with `--token-file`. For a hub that `iris setup` installed
+on this computer, it is `owner.token` in Iris's configuration directory, or `hub.token` there if the
+hub is older than that file. `<name>` is a label to recognise and revoke the token by. On Windows,
+write the token to a protected directory, as the
+[cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation) shows.
+
+Don't copy the `hub.token` of the hub's own computer. It either works only for that computer or is
+the owner's credential, which lets every computer that has it act for all the others.
+
+The steps below copy `<host-id>.token` from that computer and give setup the same ID. Delete the copy
+there afterwards.
+
 ## Linux and WSL
 
 ```bash
 git clone https://github.com/mateusz-klatt/iris.git && cd iris
 mkdir -p ~/.local/bin && mkdir -p -m 700 ~/.config/iris
 CGO_ENABLED=0 go build -o ~/.local/bin/iris ./cmd/iris
-scp <user>@<hub-host>:.config/iris/hub.token ~/.config/iris/hub.token
+scp <user>@<owner-host>:<host-id>.token ~/.config/iris/hub.token
 chmod 600 ~/.config/iris/hub.token
-iris setup --hub https://<hub> --clients claude --yes
+iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
 iris doctor
 ```
 
@@ -48,9 +71,9 @@ tar -xzf iris_<version>_darwin_arm64.tar.gz -C ~/.local/bin iris
 export PATH="$HOME/.local/bin:$PATH"
 CONFIG="$HOME/Library/Application Support/iris"
 mkdir -p -m 700 "$CONFIG"
-scp <user>@<hub-host>:.config/iris/hub.token "$CONFIG/hub.token"
+scp <user>@<owner-host>:<host-id>.token "$CONFIG/hub.token"
 chmod 600 "$CONFIG/hub.token"
-iris setup --hub https://<hub> --clients claude --yes
+iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
 iris doctor
 ```
 
@@ -73,10 +96,10 @@ git clone https://github.com/mateusz-klatt/iris.git && cd iris
 CONFIG="$HOME/Library/Application Support/iris"
 mkdir -p ~/.local/bin && mkdir -p -m 700 "$CONFIG"
 CGO_ENABLED=0 go build -o ~/.local/bin/iris ./cmd/iris
-scp <user>@<hub-host>:.config/iris/hub.token "$CONFIG/hub.token"
+scp <user>@<owner-host>:<host-id>.token "$CONFIG/hub.token"
 chmod 600 "$CONFIG/hub.token"
 export PATH="$HOME/.local/bin:$PATH"
-iris setup --hub https://<hub> --clients claude --yes
+iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
 iris doctor
 ```
 
@@ -116,8 +139,8 @@ evidence in [Snapshots and releases](release.md) for its actual artifact bytes.
 Expand-Archive iris_<version>_windows_amd64.zip -DestinationPath "$env:LOCALAPPDATA\Programs\iris"
 $env:PATH += ";$env:LOCALAPPDATA\Programs\iris"
 New-Item -ItemType Directory -Force "$env:APPDATA\iris" | Out-Null
-scp <user>@<hub-host>:.config/iris/hub.token "$env:APPDATA\iris\hub.token"
-iris setup --hub https://<hub> --clients claude --yes
+scp <user>@<owner-host>:<host-id>.token "$env:APPDATA\iris\hub.token"
+iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
 iris doctor
 ```
 
@@ -148,8 +171,8 @@ git clone https://github.com/mateusz-klatt/iris.git; cd iris
 $env:CGO_ENABLED = "0"; go install ./cmd/iris
 $env:PATH += ";$(go env GOPATH)\bin"
 New-Item -ItemType Directory -Force "$env:APPDATA\iris" | Out-Null
-scp <user>@<hub-host>:.config/iris/hub.token "$env:APPDATA\iris\hub.token"
-iris setup --hub https://<hub> --clients claude --yes
+scp <user>@<owner-host>:<host-id>.token "$env:APPDATA\iris\hub.token"
+iris setup --hub https://<hub> --host-id <host-id> --clients claude --yes
 iris doctor
 ```
 

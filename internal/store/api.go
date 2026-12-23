@@ -551,7 +551,8 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 		}
 		out["events"] = events
 	}
-	if r.ConsumerID != "" {
+	// A position that needs a reset is not in this log, so it is not kept as a place to start from.
+	if r.ConsumerID != "" && !reset {
 		// Namespace consumers by Execution, so names do not allow one stream to move another.
 		consumer := fmt.Sprintf("%s:%s", e.ID, r.ConsumerID)
 		if _, err = t.execQuiet("INSERT INTO Cursor VALUES(?,?,?) ON CONFLICT(consumer_id) DO UPDATE SET seq=excluded.seq WHERE excluded.seq>Cursor.seq", consumer, e.ID, r.After); err != nil {

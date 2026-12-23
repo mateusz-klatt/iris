@@ -40,12 +40,13 @@ cannot be protected (on Unix, one owned by another user), reuse of owner-token
 material, or absence of an enabled operator leaves browser authentication
 closed. Startup never creates the key. Agent coordination, authenticated
 `PUT /v1/ui/doctor`, and owner account create/reset/activate remain available.
-Only a missing console key produces `X-Iris-Console-Mode: closed`; an untrusted
-browser transport does not. The frontend reports that the console is unavailable
-and asks the user to contact the owner. An owner or host bearer cannot create a
-browser session. Activation clears the named `ConsoleSession` table. An older
-binary can restore earlier browser authority; that is why rolling back to it
-still needs the proxy boundary below.
+Only a hub that is closed in this way sends `X-Iris-Console-Mode: closed`, and
+it does so over every transport. An open one refuses an untrusted browser
+transport without that header. On the header the frontend reports that the
+console is unavailable and asks the user to contact the owner. An owner or host
+bearer cannot create a browser session. Activation clears the named
+`ConsoleSession` table. An older binary can restore earlier browser authority;
+that is why rolling back to it still needs the proxy boundary below.
 
 The hub OS owner and owner bearer remain trusted. This gate does not prevent an
 OS administrator from replacing key material or editing stopped database files.
@@ -53,7 +54,10 @@ There is no hot key reload.
 
 ## Owner setup and activation
 
-Configure the CLI for the intended hub and its protected owner-token file. The
+Configure the CLI for the intended hub and its protected owner-token file. Where
+the client's own token is bound to its host, leave it in place and name the owner
+file in each command below: `iris admin --owner-token-file PATH console ...`. A new
+local hub from `iris setup` keeps it as `owner.token` in Iris's configuration directory. The
 owner can create and recover accounts while browser authentication is closed.
 Do not let saved client configuration select a different hub.
 

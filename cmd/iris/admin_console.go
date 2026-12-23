@@ -12,7 +12,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/hubclient"
 )
 
-const adminConsoleUsage = "usage: iris admin console (create | reset | activate) <username> < password-file\nOne final LF or CRLF is removed as input line framing; all other password bytes are preserved"
+const adminConsoleUsage = "usage: iris admin [--owner-token-file PATH] console (create | reset | activate) <username> < password-file\nOne final LF or CRLF is removed as input line framing; all other password bytes are preserved"
 
 // adminConsoleCommand sends setup or activation material to owner-only routes.
 // Passwords are never command arguments, printed output or URL components. The
