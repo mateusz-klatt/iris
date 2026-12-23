@@ -1135,7 +1135,9 @@ Changes from the reference schema:
    the final mandatory read as well. All mandatory reads finish before any cleanup, timestamp
    refresh or optional publication. Each step runs once: if the hold runs out before mandatory
    work finishes, the client releases the lock and returns the timeout without repeating (failing
-   open or vetoing as before). Other succession-evidence holds (SessionEnd marker write and
+   open or vetoing as before). Only an MCP tool call, which has ten seconds, then binds again, with
+   growing pauses and for up to two seconds. Each attempt keeps these limits, so no hook waits
+   longer for the lock. Other succession-evidence holds (SessionEnd marker write and
    cleanup, generation writes, opted-in pruning and shim publication) keep one 50 ms deadline from
    entry across wait and hold; after a missed succession-enabled inspection with retained proof,
    the D9 `retainGeneration` fallback enforces one monotonic deadline equal to `min(now + 50 ms,

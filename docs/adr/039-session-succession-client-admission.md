@@ -154,6 +154,11 @@ timestamp refresh or optional publication begins. Each step runs once: if the ho
 mandatory work finishes, the client releases the lock and returns the timeout without repeating
 (failing open or vetoing as before).
 
+An MCP tool call that gets this timeout while it looks for its session binds again, after a pause
+that grows from 50 ms, for up to two seconds. It has ten seconds, and an agent had to repeat the
+call by itself before (#875). Each attempt keeps the limits above, so no hook waits longer for the
+lock. The renewal that `whoami` sends afterwards reads the files once more and isn't repeated.
+
 Other succession-evidence holds (SessionEnd marker write and cleanup, generation memory writes,
 opted-in evidence pruning and shim succession publication) keep one monotonic deadline from entry
 equal to the earlier of the caller's deadline and 50 ms across acquisition, reads, replacements
