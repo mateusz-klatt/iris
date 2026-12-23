@@ -151,7 +151,7 @@ func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (bo
 		var runErr error
 		select {
 		case runErr = <-errCh:
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Error("the hub did not stop")
 		}
 		_ = errW.Close()
@@ -174,7 +174,7 @@ func startServeForHostTest(t *testing.T, listen string, extraArgs ...string) (bo
 		_ = errR.Close()
 		os.Stderr = origStderr
 		t.Fatalf("serve exited before listening: %v", runErr)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("timed out waiting for serve to announce its bound address")
 	}
 	return boundAddr, tokenPath, shutdown
@@ -340,7 +340,7 @@ func TestServeClosesPreflightListenerBeforeOpeningStore(t *testing.T) {
 			if runErr != nil {
 				t.Errorf("serve exited with error: %v", runErr)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Error("the hub did not stop")
 		}
 		_ = errW.Close()
@@ -359,7 +359,7 @@ func TestServeClosesPreflightListenerBeforeOpeningStore(t *testing.T) {
 		_ = errR.Close()
 		os.Stderr = origStderr
 		t.Fatalf("serve exited before listening: %v", runErr)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		stopHub()
 		t.Fatal("timed out waiting for serve to announce its bound address")
 	}
@@ -413,7 +413,7 @@ func TestServeReportsAnUnexpectedListenerFailure(t *testing.T) {
 		if !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("expected the listener failure to reach the caller, got %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("serve did not return after listener failure")
 	}
 }

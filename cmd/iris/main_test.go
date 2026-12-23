@@ -11,7 +11,7 @@ import (
 	"github.com/mateusz-klatt/iris/internal/proc"
 )
 
-// hangLimit ends a test of the MCP command that hangs. It doesn't say how fast Iris is, so it leaves
+// hangLimit ends a test of a command that hangs. It doesn't say how fast Iris is, so it leaves
 // room for a busy computer, where such a test can take several times as long (#788).
 const hangLimit = time.Minute
 

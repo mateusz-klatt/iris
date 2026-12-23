@@ -469,7 +469,7 @@ func TestServeExitsCleanlyWhenItsContextEnds(t *testing.T) {
 			if err != nil {
 				t.Errorf("a hub told to stop did not exit cleanly: %v", err)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Error("the hub did not stop")
 		}
 	})
