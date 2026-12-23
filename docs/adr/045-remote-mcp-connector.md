@@ -52,12 +52,12 @@ restricted further by the grant's scopes.
   When the budget runs out it receives `429`.
   SQLite rechecks every admitted request. Each grant admits at most two concurrent tool calls.
   Four hub-wide response slots each cover reading the request body, dispatch and writing the
-  reply, including a refusal the hub answers before dispatch. One grant can occupy at most
-  three, so a grant that sends bodies slowly holds no more than that. The server's 10-second
-  read timeout bounds each body read. A refusal before the body is read has 31 seconds to be
-  written. The 30-second tool budget starts after the body is read, so a slow upload does not
-  shorten it. Dispatch ends one second after that budget, and the write deadline is one second
-  later. The request body cap is 64 KiB,
+  reply, including a refusal the hub answers before dispatch. The grants of one account share at
+  most three of them, so one person's assistants cannot take every slot by sending bodies slowly,
+  whatever their number. The server's 10-second read timeout bounds each body read. A refusal
+  before the body is read has 31 seconds to be written. The 30-second tool budget starts after the
+  body is read, so a slow upload does not shorten it. Dispatch ends one second after that budget,
+  and the write deadline is one second later. The request body cap is 64 KiB,
   the tool deadline is 30 seconds, the encoded tool text cap is 1,984 KiB, and the whole response
   cap is 4 MiB.
 
@@ -346,6 +346,8 @@ Restore-check reports that production exposure before preparing the scratch rehe
 - OAuth routes and unauthenticated MCP requests share a quota independent of the console's
   anonymous quota. A flood can exhaust OAuth discovery, consent initiation, exchange or
   refresh capacity. Holders of live tokens for multiple grants can still occupy both MCP lookup slots.
+- One account's assistants share three response slots, so a slow one can hold up the others. Two
+  accounts together can hold all four, and a third person's request then gets `429`.
 - The connector write deadline covers the hub's connection to its proxy or client. A proxy
   can keep buffering a response after the hub has finished writing it.
 - While the hub runs, a backward clock correction changes no connector expiry. Across a restart

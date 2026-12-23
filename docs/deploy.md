@@ -954,7 +954,7 @@ check. Refusals include OAuth errors redirected to the callback (`302`), and the
 which answer `200`. A sampled refusal line ends with `suppressed=N`, the
 refusals left out since the previous one, so a refusal flood shows in the log without filling it.
 Every other connector response logs one line, bounded only by the rate windows. The hub caps MCP
-requests at four concurrent response slots, three per grant, from the body read to the last
+requests at four concurrent response slots, three per account, from the body read to the last
 write, and applies a write deadline to every reply. The startup and hourly retention sweeps prune
 connector history in short transactions of up to 256 rows per table, repeating while a batch is
 full, up to 64 per run. Connector expiry uses a clock that follows monotonic time while the hub

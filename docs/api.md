@@ -1962,9 +1962,9 @@ have a 30-second deadline and return `unavailable` if they run out. Tool text ov
 after JSON escaping returns a `response_too_large` tool error. The whole response has a 4 MiB
 cap enforced with JSON-RPC error `-32000`. Four response slots cover reading the body, dispatch and
 writing, early refusals such as `-32600` and `subscriptions/listen` included, with at most three
-per grant. When either limit is reached, the hub returns `429` with `Retry-After` before reading
-the body. The write deadline is 31 seconds after the request starts, and moves to 32 seconds after
-the body is read. A slow upload does not shorten a tool's deadline.
+per account, shared by all of its grants. When either limit is reached, the hub returns `429` with
+`Retry-After` before reading the body. The write deadline is 31 seconds after the request starts,
+and moves to 32 seconds after the body is read. A slow upload does not shorten a tool's deadline.
 
 `send` requires `iris.send`, and `iris.people` too when it names a person. `people` requires
 `iris.read` and `iris.people`, and every other tool `iris.read`. Each call rechecks the approving
