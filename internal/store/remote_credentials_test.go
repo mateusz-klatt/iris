@@ -459,15 +459,49 @@ func TestCachedRefusalCleanupPreservesUnrelatedMessages(t *testing.T) {
 func TestUnaliasRepeatsNoCredential(t *testing.T) {
 	s, _, _ := testStore(t)
 	_, repo := register(t, s, "one", "/work/a@corp", "", "")
-	out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: true, Aliases: []string{
-		"remote:" + oldPrivateRemote + "/repo.git",
-		"checkout:broken:" + oldPrivateRemote,
-		"local:other:/work/a@corp",
-		"checkout:broken",
-	}})
-	want := []string{"remote:" + cleanPrivateRemote + "/repo.git", "checkout:(malformed)", "local:other:/work/a@corp", "checkout:broken"}
-	if got := out["absent"].([]string); !slices.Equal(got, want) {
-		assertCredentialFree(t, out)
-		t.Fatalf("absent = %v, want %v", got, want)
+	const paths = `checkout:"other":"/work/a@corp":"C:/work/a@corp/.git":`
+	var typed, want []string
+	for _, alias := range []struct{ typed, shown string }{
+		// Paths and addresses are repeated as they are, also with an @.
+		{"local", "local"},
+		{"local:other:/work/a@corp", "local:other:/work/a@corp"},
+		{"gitdir:other:C:/work/a@corp/.git", "gitdir:other:C:/work/a@corp/.git"},
+		{"local:other://server/share/a@corp", "local:other://server/share/a@corp"},
+		{"remote:forge.example:8443/team/repo@old", "remote:forge.example:8443/team/repo@old"},
+		{paths + `"literal:https://forge/at@sign.git"`, paths + `"literal:https://forge/at@sign.git"`},
+		{paths + `"remote:forge.example/repo@old"`, paths + `"remote:forge.example/repo@old"`},
+		{"remote:" + oldPrivateRemote + "/repo.git", "remote:" + cleanPrivateRemote + "/repo.git"},
+		{"local:" + oldPrivateRemote, "local:" + cleanPrivateRemote},
+		{"gitdir:other:" + oldPrivateRemote, "gitdir:"},
+		{"root:" + fakeRemoteAuth + "@forge", "root:"},
+		{oldPrivateRemote + "/repo.git", cleanPrivateRemote + "/repo.git"},
+		{"checkout:broken", "checkout:(malformed)"},
+		{"checkout:broken:" + oldPrivateRemote, "checkout:(malformed)"},
+		{"checkout:broken:ext::sshpass -p fake-pass ssh forge", "checkout:(malformed)"},
+		{paths + oldPrivateRemote, "checkout:(malformed)"},
+		{paths + `"` + fakeRemoteAuth + `@forge"`, "checkout:(malformed)"},
+		{`checkout:"` + fakeRemoteAuth + `@forge":"/work/one":"":"literal:"`, "checkout:(malformed)"},
+		{`checkout:"other":"/work/one":"` + fakeRemoteAuth + `@forge":"literal:"`, "checkout:(malformed)"},
+	} {
+		typed, want = append(typed, alias.typed), append(want, alias.shown)
+	}
+	unalias := func(answer string, dryRun bool) {
+		t.Helper()
+		out := call(t, s, "unalias", Request{RepositoryID: repo, DryRun: dryRun, Aliases: typed})
+		if got := out[answer].([]string); !slices.Equal(got, want) {
+			t.Fatalf("%s =\n%s\nwant\n%s", answer, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	unalias("absent", true)
+	own := count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE repository_id=?", repo)
+	for _, alias := range typed {
+		if _, err := s.db.Exec("INSERT INTO RepositoryAlias VALUES(?,?)", alias, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unalias("removed", true)
+	unalias("removed", false)
+	if count(t, s, "SELECT COUNT(*) FROM RepositoryAlias WHERE repository_id=?", repo) != own {
+		t.Fatal("unalias left an alias that it named as removed")
 	}
 }
