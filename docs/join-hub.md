@@ -57,6 +57,10 @@ hub's owner:
   restarts, a running `iris mcp` or `iris watch` sends the new token to the old hub.
 - The new token replaces the one that is in the token file. Setup refuses if that is the owner's token
   of a hub that Iris installed on this computer.
+- To go back to a hub that Iris installed on this computer, delete the token file, `hub.token`, and run
+  `iris setup --hub http://127.0.0.1:7878`, with that hub's address. Setup then gets a new token from it.
+  If the file stays, setup keeps the other hub's token, and your own hub rejects it. The computer keeps
+  the host ID that the other hub gave it, unless you add `--host-id`.
 
 If the hub refuses the code, make a new one. If setup failed after it sent the code, your account can
 list a computer that nobody uses: remove it, because it counts against your ten. If the hub says that

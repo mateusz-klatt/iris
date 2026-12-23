@@ -49,7 +49,9 @@ restricted further by the grant's scopes.
   take turns, so one grant queues for at most one of two read-only lookups with a one-second
   deadline. claude.ai and ChatGPT send tool calls in parallel, so a request waits for its
   grant's turn and then for a lookup within one budget of 200 ms, or until its context ends.
-  When the budget runs out it receives `429`.
+  When the budget runs out it receives `429`. So does a request whose lookup does not finish in
+  time: the console and the tool calls share the hub's four read connections, and long reads can
+  hold all of them.
   SQLite rechecks every admitted request. Each grant admits at most two concurrent tool calls.
   Four hub-wide response slots each cover reading the request body, dispatch and writing the
   reply, including a refusal the hub answers before dispatch. The grants of one account share at

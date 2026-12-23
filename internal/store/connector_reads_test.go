@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,6 +23,39 @@ func traceConnectorReads(t *testing.T, f *connectorFixture) *sqlTracer {
 	}
 	f.s.readDB = reader
 	return tracer
+}
+
+// The console and the assistants share the read connections. The hub tells a check that found none
+// from a token that is not valid and from a broken store by this error.
+func TestConnectorTokenCheckWithoutAReadConnectionEndsWithTheDeadline(t *testing.T) {
+	f := newConnectorFixture(t)
+	tokens := f.tokens(t, ConnectorScopeRead, 0)
+	check := func(timeout time.Duration) error {
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		_, err := f.s.AuthenticateConnectorToken(ctx, tokens.AccessToken, connectorTestResource)
+		return err
+	}
+	var held []*sql.Conn
+	for range f.s.readDB.Stats().MaxOpenConnections {
+		c, err := f.s.readDB.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	var domain *Error
+	if err := check(20 * time.Millisecond); !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &domain) {
+		t.Errorf("a check without a free read connection ended with %v", err)
+	}
+	for _, c := range held {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := check(5 * time.Second); err != nil {
+		t.Errorf("the same token was refused when a connection was free again: %v", err)
+	}
 }
 
 func TestConnectorReadProjectionsBoundSQLRows(t *testing.T) {

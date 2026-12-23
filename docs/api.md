@@ -655,6 +655,10 @@ Execution of the sending agent may ask; for anyone else the message does not exi
 is `not_found`. During a hub restart a recovering recipient's mail stays `inflight` for up to 120
 seconds, then turns `pending` if that session is lost.
 
+With a member's host token, `recipients` leaves out one in a repository that the member can't read,
+as the console does. The member can have lost that access, or a mailbox handover has taken the
+message there. So the list can be empty, and nothing in the answer says that somebody is missing.
+
 An undelivered (`pending` or `inflight`) non-human recipient carries `"unreachable":true` when it
 has no active Execution: its Executions are lost, ended, or absent, using the same definition as
 the delivery-problems query. The field is omitted for reachable recipients and for all `acked` or
@@ -2210,7 +2214,8 @@ candidate never takes a lookup slot. Requests for one grant take turns: one at a
 one of two read-only SQLite lookups, each with a one-second deadline. A request waits up to 200 ms
 within the request's deadline for both its grant's turn and a lookup slot, so parallel tool calls
 on one grant wait for each other instead of failing. A wait that has ended never starts a lookup.
-An exhausted window or slot wait returns `429 temporarily_unavailable` with `Retry-After`.
+An exhausted window, a slot wait that runs out, or a lookup that misses its deadline because other
+reads hold every connection to the database returns `429 temporarily_unavailable` with `Retry-After`.
 At most two tool calls per grant run at a time. An additional call returns a `rate_limited`
 tool error.
 
