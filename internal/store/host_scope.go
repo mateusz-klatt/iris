@@ -92,14 +92,18 @@ func (t *transaction) requireCheckout(r Request) error {
 }
 
 // requireGroups refuses a call that names such a checkout before the call answers or learns anything
-// about any of them. The Execution's own worktree belongs to its repository, which was checked.
+// about any of them. The Execution's own worktree belongs to its repository, which was checked. A
+// group without a worktree is malformed, and the call says so itself.
 func (t *transaction) requireGroups(e execution, groups ...ClaimGroup) error {
+	if t.scope == nil {
+		return nil
+	}
 	for _, g := range groups {
 		r := g.checkout(e.Host)
 		if _, err := t.knownWorktree(&r); err != nil {
 			return err
 		}
-		if sameWorktree(r.Worktree, e.Worktree) {
+		if r.Worktree == "" || sameWorktree(r.Worktree, e.Worktree) {
 			continue
 		}
 		if err := t.requireCheckout(r); err != nil {
@@ -150,10 +154,14 @@ func (t *transaction) endHostAccess(account string, all bool) error {
 }
 
 // endHostSessions ends the host's sessions in the repositories that scope may not write to, and its
-// claims there. A session can hold claims in other repositories than its own (ADR 033).
+// claims there. A session can hold claims in other repositories than its own (ADR 033), and wait for
+// a path there. The waits go first, or the end of the claims would wake the host for them.
 func (t *transaction) endHostSessions(host string, scope hostScope) error {
 	writable, args := scope.sql("repository_id", true)
 	args = append([]any{host}, args...)
+	if _, err := t.exec("DELETE FROM Waiter WHERE execution_id IN (SELECT id FROM Execution WHERE host_id=?) AND NOT ("+writable+")", args...); err != nil {
+		return err
+	}
 	rows, err := t.rows("UPDATE Execution SET state='lost' WHERE state='active' AND host_id=? AND NOT ("+writable+") RETURNING id", args...)
 	if err != nil {
 		return err
