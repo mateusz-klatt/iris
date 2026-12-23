@@ -1640,8 +1640,12 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`
 `--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
-do this either. The owner registers confidential clients. Their secrets are 384 random bits that
-the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+do this either. The owner registers confidential clients, and any person may approve them. A client
+can also belong to one account ([ADR 050](adr/050-self-service-connector-clients.md)). Then only
+that account sees its consent page, approves it or holds its grants, and the hub refuses the client
+everywhere while its owner has no console access. The store checks this in every transaction that
+reads the client, and so do the admission at start and the restore check. Client secrets are 384
+random bits that the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
 SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
 then rechecks the credential in the token transaction. A slow hash would let callers of the
 token endpoint fill the console's password work pool. The authorization endpoint stores nothing: it signs the request

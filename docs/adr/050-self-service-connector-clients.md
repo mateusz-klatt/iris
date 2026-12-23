@@ -1,7 +1,7 @@
 # ADR 050: A signed-in person adds their own remote MCP connector client
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #794. Amends
-[ADR 045](045-remote-mcp-connector.md). Not built.
+[ADR 045](045-remote-mcp-connector.md). Slices 1 and 2 of the [rollout](#rollout) are built.
 
 ## Context
 
@@ -99,7 +99,9 @@ single-element JSON array in `ConnectorClient.redirect_uris`.
 Any enabled account (operator or member) may supply any HTTPS callback URI that satisfies ADR 045's
 `validRedirectURI`: absolute `https://`, at most 2,048 bytes, a host and non-blocked port browsers
 accept, no userinfo, no fragment, and no query keys reserved for OAuth responses (`state`, `iss`,
-`code`, `error`, `error_description`, `error_uri`, checked after percent-decoding). Iris never
+`code`, `error`, `error_description`, `error_uri`, checked after percent-decoding). A new URI also
+has no control characters and no `Bidi_Control`: any person may now choose one, and
+`iris connector client list` prints it to the hub owner's terminal. Iris never
 fetches `redirect_uri` itself; only the browser navigates to it.
 
 Members are not restricted to a hardcoded list of assistant hostnames. ChatGPT and Gemini display
@@ -215,7 +217,7 @@ In the console UI (`web/src/`):
 
 ### 7. Migration and rollback
 
-The next free schema migration (noting that migration `044` is planned for [ADR 047](047-retry-clock.md) / #677) runs:
+Schema migration `045` (`044` is [ADR 047](047-retry-clock.md), #677) runs:
 
 ```sql
 ALTER TABLE ConnectorClient ADD COLUMN owner_account_id TEXT REFERENCES ConsoleAccount(id);
@@ -249,6 +251,12 @@ treat personal clients as hub-wide shared clients that any account could approve
 - **Shared password attempt budget.** Verifying `current_password` shares `passwordRate` (5 per
   15 minutes per account) with login and password change. Adding more than five clients in 15
   minutes hits `429` until the window resets.
+- **A client registered under an old password survives a password change.** The change ends every
+  connection but keeps the clients, so that nobody has to set up each assistant again. Someone who
+  knew the old password can have registered a client of their own and kept its secret. It can do
+  nothing until the person approves it, but approving asks for no password. The person could take it
+  for one of theirs, or someone could approve it at their unlocked browser. So the console asks the
+  person after a password change to remove every assistant that they don't recognise.
 - **Restoring a backup taken before a client was removed.** Restore wipes grants but keeps
   `ConnectorClient` rows from the backup. A client removed after the backup reappears in a restore
   (without grants); a person who removed a client because its secret leaked should check their list

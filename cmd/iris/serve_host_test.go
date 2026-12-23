@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -16,6 +17,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mateusz-klatt/iris/internal/config"
+	"github.com/mateusz-klatt/iris/internal/consoleauth"
+	"github.com/mateusz-klatt/iris/internal/store"
 )
 
 func TestListenAllowedHosts(t *testing.T) {
@@ -202,6 +207,68 @@ func doHostRequest(t *testing.T, client *http.Client, url, hostHeader, bearer st
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+const servePassword = "correct synthetic password"
+
+// openConsole prepares a database with one person and a console key, and returns the arguments that
+// start a hub on them: a hub that finds both opens its console at once.
+func openConsole(t *testing.T) []string {
+	t.Helper()
+	dir := t.TempDir()
+	db, key := filepath.Join(dir, "hub.db"), filepath.Join(dir, "console.key")
+	if _, err := config.ConsoleKey(key); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := consoleauth.CreatePassword(servePassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CreateConsoleAccount(t.Context(), store.ConsoleAccountInput{Username: "Person", PasswordHash: hash, Role: "operator"})
+	if err = errors.Join(err, s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--db", db, "--console-key-file", key}
+}
+
+// signedInSession signs that person in the way the proxy in front of https://host passes a browser
+// on, and returns what the console is told about the session.
+func signedInSession(t *testing.T, client *http.Client, addr, host string) map[string]any {
+	t.Helper()
+	var cookies []*http.Cookie
+	call := func(method, path, body string, header map[string]string) map[string]any {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+addr+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("X-Forwarded-Proto", "https")
+		for name, value := range header {
+			req.Header.Set(name, value)
+		}
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		cookies = resp.Cookies()
+		var out map[string]any
+		if err = json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d %v %v", method, path, resp.StatusCode, out, err)
+		}
+		return out
+	}
+	challenge := call("GET", "/v1/ui/login", "", nil)
+	call("POST", "/v1/ui/login", `{"username":"Person","password":"`+servePassword+`"}`, map[string]string{"Origin": "https://" + host, "X-Iris-CSRF": challenge["csrf"].(string)})
+	return call("GET", "/v1/ui/session", "", nil)
 }
 
 func TestServeUsesItsConfiguredTLSKeyPair(t *testing.T) {
@@ -515,6 +582,21 @@ func TestServeEphemeralPortAllowsBoundAddressAndRejectsDisallowedHosts(t *testin
 			}
 			if strings.Contains(body, "iris.send") {
 				t.Fatalf("sending is offered without --connector-send: %q", body)
+			}
+		})
+	}
+	// A person may register an assistant of their own only with --connector-self-register (ADR 050).
+	for _, on := range []bool{false, true} {
+		t.Run(map[bool]string{false: "connector-self-register-off", true: "connector-self-register-on"}[on], func(t *testing.T) {
+			args := append([]string{"--public-url", "https://iris.example", "--connectors"}, openConsole(t)...)
+			if on {
+				args = append(args, "--connector-self-register")
+			}
+			addr, _, shutdown := startServeForHostTest(t, "127.0.0.1:0", args...)
+			defer shutdown()
+			session := signedInSession(t, client, addr, "iris.example")
+			if session["connector_self_register"] != on || session["connector_mcp_url"] != "https://iris.example/mcp" {
+				t.Fatalf("self-registration %t: the console is told %v at %v", on, session["connector_self_register"], session["connector_mcp_url"])
 			}
 		})
 	}

@@ -111,7 +111,7 @@ func (r *repeater) records(t *testing.T) int {
 // older makes the database one that a hub from before migration 044 has used.
 func (r *repeater) older(t *testing.T) {
 	t.Helper()
-	retentionWrite(t, r.s, removeRetryClockSchema+"PRAGMA user_version=43")
+	retentionWrite(t, r.s, removeConnectorOwnerSchema+removeRetryClockSchema+"PRAGMA user_version=43")
 }
 
 func TestARepeatAfterTheWallClockJumpsForwardSendsNothing(t *testing.T) {

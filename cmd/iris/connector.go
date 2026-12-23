@@ -18,13 +18,15 @@ const connectorUsage = "usage: iris connector [--owner-token-file PATH] client a
 	"       iris connector [--owner-token-file PATH] client list\n" +
 	"       iris connector [--owner-token-file PATH] client remove ID"
 
-// connectorClient is a registered remote MCP connector client as the hub lists it (ADR 045).
+// connectorClient is a registered remote MCP connector client as the hub lists it (ADR 045). A
+// client without an owner is shared: any person may approve it (ADR 050).
 type connectorClient struct {
-	ID           string   `json:"client_id"`
-	Name         string   `json:"name"`
-	AuthMethod   string   `json:"auth_method"`
-	RedirectURIs []string `json:"redirect_uris"`
-	Grants       int      `json:"grants"`
+	ID             string   `json:"client_id"`
+	OwnerAccountID string   `json:"owner_account_id"`
+	Name           string   `json:"name"`
+	AuthMethod     string   `json:"auth_method"`
+	RedirectURIs   []string `json:"redirect_uris"`
+	Grants         int      `json:"grants"`
 }
 
 func runConnector(args []string) error {
@@ -54,7 +56,11 @@ func connectorCommand(ctx context.Context, client *hubclient.Client, args []stri
 			return err
 		}
 		for _, c := range out.Clients {
-			_, _ = fmt.Fprintf(stdout, "%s\t%s\t%s\tgrants=%d\t%s\n", c.ID, c.Name, c.AuthMethod, c.Grants, strings.Join(c.RedirectURIs, " "))
+			use := "shared"
+			if c.OwnerAccountID != "" {
+				use = "owner=" + c.OwnerAccountID
+			}
+			_, _ = fmt.Fprintf(stdout, "%s\t%s\t%s\tgrants=%d\t%s\t%s\n", c.ID, c.Name, c.AuthMethod, c.Grants, use, strings.Join(c.RedirectURIs, " "))
 		}
 		return nil
 	case len(args) == 2 && args[0] == "remove":

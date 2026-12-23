@@ -388,6 +388,9 @@ func TestServeRejectsBadFlagsAndStopsWhenSignalled(t *testing.T) {
 	if err := run([]string{"serve", "--connectors", "--public-url", "https://iris.example", "--connector-people"}); err == nil || !strings.Contains(err.Error(), "--connector-send") {
 		t.Fatal("connector people without connector send", err)
 	}
+	if err := run([]string{"serve", "--public-url", "https://iris.example", "--connector-self-register"}); err == nil || !strings.Contains(err.Error(), "--connector-self-register needs --connectors") {
+		t.Fatal("self-registration without connectors", err)
+	}
 	if err := os.Mkdir(db, 0700); err != nil {
 		t.Fatal(err)
 	}

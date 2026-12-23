@@ -1019,8 +1019,10 @@ key and do not change the process's startup gate.
   only its domain-separated HMAC digest under the independent console key.
   Sessions have a twelve-hour absolute lifetime across restarts and at most
   sixteen active sessions per account. `GET /v1/ui/session` returns the current account,
-  session-bound CSRF token and `connectors` (whether `--connectors` is on), never a password
-  record or session secret.
+  session-bound CSRF token, `connectors` (whether `--connectors` is on) and
+  `connector_self_register` (whether the person can register
+  [an assistant of their own](#a-persons-own-clients)), never a password record or session secret.
+  With `--connectors` it also has `connector_mcp_url`, the server URL to enter in an assistant.
 - Every account mutation requires exact origin and CSRF, including logout,
   password/profile/access changes, sends, shared read/ACK and claim revocation.
   The token belongs in the request header and UI memory, never a URL or browser
@@ -1040,8 +1042,8 @@ key and do not change the process's startup gate.
 - Login attempts are limited before password work to five per normalized login
   key in fifteen minutes and thirty aggregate per minute, with bounded expiring
   digest-keyed buckets. Unknown names consume the same quotas. Across login,
-  change, create, reset and activation, at most two KDF jobs run concurrently
-  with no queue.
+  change, create, reset, activation and [registering one's own
+  client](#a-persons-own-clients), at most two KDF jobs run concurrently with no queue.
   Refusal returns `rate_limited` and `Retry-After`; the limits reset on restart.
   Missing/disabled/unusable accounts and incorrect passwords return the same
   `unauthorized` status and `Invalid username or password`, with bounded dummy
@@ -1755,12 +1757,21 @@ An Execution in a host's context of sessions outside git takes no claim: `POST /
 ## Remote connector clients
 
 A remote MCP connector for claude.ai or ChatGPT acts as the console account that approves it
-([ADR 045](adr/045-remote-mcp-connector.md)). Its OAuth clients are pre-registered by the owner.
-Only the bearer configured on the hub may manage them; a named host bearer gets `403 forbidden`.
+([ADR 045](adr/045-remote-mcp-connector.md)). Its OAuth clients are registered beforehand, by the
+owner with the routes in this section, or by a person [for themselves](#a-persons-own-clients).
+Only the bearer configured on the hub may use these routes; a named host bearer gets `403 forbidden`.
 The OAuth endpoints, the consent API and the MCP endpoint are below.
 `iris connector [--owner-token-file PATH] client add --name NAME --redirect-uri URI
 [--redirect-uri URI]... [--auth-method client_secret_basic|client_secret_post]`, `client list` and
-`client remove ID` call the routes below. `add` prints the client ID and secret once.
+`client remove ID` call the routes below. `add` prints the client ID and secret once. `list` prints
+one line for each client: its ID, name, method and live grants, `shared` or `owner=<account>`, and
+its callbacks.
+
+A client belongs to one console account or is shared. Any person may approve a shared client, and
+every client registered here is shared. If a client has an `owner_account_id`, only that account
+can approve it, and to every other person it is unknown
+([ADR 050](adr/050-self-service-connector-clients.md)). While its owner is disabled or has no role,
+the hub refuses the client everywhere.
 
 `POST /v1/connector/clients` takes
 `{"name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"auth_method":"client_secret_basic"}`
@@ -1771,6 +1782,8 @@ the words. A name stored before this check keeps working, and the console sets e
 with `<bdi>` anyway. Each of the 1–8 redirect URIs is an absolute `https` URI with a
 host and port that browsers accept, without userinfo, a fragment or the reserved OAuth query keys `state`, `iss`, `code`,
 `error`, `error_description` and `error_uri`. This includes percent-encoded spellings of the keys.
+A new URI may not contain control characters or Unicode direction controls either, because
+`client list` prints it to a terminal. One stored before this check keeps working.
 The port is at most 65535 and not one that browsers
 [block](https://fetch.spec.whatwg.org/#port-blocking). Only an IPv6 address without a zone is in
 brackets. A host whose last label is a number is an IPv4 address of four decimal numbers: the hub
@@ -1780,15 +1793,16 @@ Each URI appears once. The hub stores the URIs and compares them
 byte for byte, without normalizing them. `auth_method` is `client_secret_basic`, the default
 when empty or omitted, or `client_secret_post`. The random 384-bit secret is returned only in this
 response, as 64 base64url characters. The database stores only its SHA-256 digest. Invalid input
-returns `400 bad_request`.
+returns `400 bad_request`, whose `details.field` is `name`, `redirect_uri` or `auth_method`.
 
 `GET /v1/connector/clients` returns `clients`. Each entry includes `client_id`, `name`,
 `auth_method`, `redirect_uris`, `created_ms` and `grants`, the number of the client's grants that
-still hold a live access token, refresh token or unused code. Cleanup runs in retention batches,
+still hold a live access token, refresh token or unused code. `owner_account_id` is present only if
+the client belongs to a person. Cleanup runs in retention batches,
 separately from listings and credential requests. The response never contains a secret or its digest. A stored row the hub cannot read fails
 the request rather than being skipped.
 
-`DELETE /v1/connector/clients/{id}` removes the client and every grant it holds, with their codes
+`DELETE /v1/connector/clients/{id}` removes the client, shared or a person's own, and every grant it holds, with their codes
 and tokens. Its authorization requests still in a browser are refused from then on. The response is `{"removed":"<id>"}`. An unknown
 ID returns `404 not_found`.
 
@@ -1919,6 +1933,37 @@ without `--connectors` too, because removing it revokes nothing.
   with `id`, `client_id`, `client_name`, `scopes`, `resource` and `created_ms`.
 - `POST /v1/ui/connector/revoke` takes `{"id":"<grant>"}` with the session CSRF token and the exact
   console `Origin`, revokes that grant and returns `{}`. Another person's grant is `404 not_found`.
+
+### A person's own clients
+
+`iris serve --connector-self-register`, which needs `--connectors`, lets a signed-in person register
+the client for their assistant themselves ([ADR 050](adr/050-self-service-connector-clients.md)).
+Only that person can approve it. These routes need a signed-in session and concern that person's own
+clients only. A `POST` needs the session CSRF token and the exact console `Origin`.
+
+- `GET /v1/ui/connector/clients` returns `{"clients":[...]}`, oldest first, with the fields of the
+  owner's list [above](#remote-connector-clients).
+- `POST /v1/ui/connector/clients` takes
+  `{"name":"Claude","redirect_uri":"https://...","auth_method":"client_secret_post","current_password":"..."}`
+  and returns `{"client":{...},"client_secret":"..."}`. The rules for the name, the URI and the
+  method are the same as for the owner, but there is one URI and the method has no default. The
+  secret is in this response only.
+- `POST /v1/ui/connector/clients/remove` takes `{"id":"<client_id>"}`, removes the client with every
+  grant it holds and returns `{}`. A shared client, another person's and an unknown one are all
+  `404 not_found`.
+
+A new registration is refused with:
+
+| Status | When |
+|---|---|
+| `400 bad_request` | the name, the URI or the method is not allowed: `details.field` is `name`, `redirect_uri` or `auth_method`. This is checked before the password and costs no password attempt |
+| `401 unauthorized` | the password is wrong, and the session stays signed in; or the session has ended |
+| `404 not_found` | self-registration is off |
+| `409 conflict` | the person already has ten clients: `details.limit` is `connector_client_limit`. Shared clients don't count |
+| `429 rate_limited` | the limits on password attempts, which sign-in and password changes share, or on password work. `Retry-After` says when to try again |
+
+Without `--connector-self-register`, or without `--connectors`, only the registration is off. A
+person can still list and remove the clients they have.
 
 ### Token and revocation
 
