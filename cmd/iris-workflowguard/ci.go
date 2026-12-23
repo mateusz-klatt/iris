@@ -3,13 +3,26 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
-// guardCI checks when ci.yml runs and what may cancel a run, then every mutation.
+// checkedWorkflows are the workflows that have a check here.
+var checkedWorkflows = []string{"ci.yml", "macos-signing-proof.yml", "release.yml", "signing-proof.yml"}
+
+// guardCI checks when ci.yml runs and what may cancel a run, then every mutation. It also refuses a
+// workflow file that nothing here checks: it could name the group of a release or of a run on main,
+// or use the signing secrets.
 func guardCI(root string) ([]string, error) {
 	ci, err := load(filepath.Join(root, ".github", "workflows", "ci.yml"))
 	if err != nil {
 		return nil, err
+	}
+	files, _ := filepath.Glob(filepath.Join(root, ".github", "workflows", "*")) // a fixed pattern cannot be malformed
+	for i, file := range files {
+		files[i] = filepath.Base(file)
+	}
+	if !slices.Equal(files, checkedWorkflows) {
+		return nil, fmt.Errorf(".github/workflows holds %v, but only %v have a check here: add one for a new workflow first", files, checkedWorkflows)
 	}
 	mutations := ciMutations()
 	if err := verify("ci.yml", ci, checkCI, mutations); err != nil {
@@ -30,11 +43,7 @@ func checkCI(ci any) error {
 		"group":              "ci-" + expression("github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id"),
 		"cancel-in-progress": expression("github.event_name == 'pull_request'"),
 	}), "only a pull request's runs may share a group and cancel each other")
-	g.need(!anyKey(at(ci, "jobs"), func(k string) bool { return k == "concurrency" }), "no job may have a concurrency group of its own")
-	for _, job := range keys(at(ci, "jobs")) {
-		_, called := fields(at(ci, "jobs", job))["uses"]
-		g.need(!called, "job %s must not call a reusable workflow: its concurrency is not checked here", job)
-	}
+	g.oneGroup(ci)
 	return g.err
 }
 

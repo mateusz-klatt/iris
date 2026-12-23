@@ -86,6 +86,7 @@ func checkRelease(release, config, proof any) error {
 	g.need(equal(at(release, "on"), map[string]any{"push": map[string]any{"tags": []any{"v*"}}}), "the release must run only for a pushed v* tag")
 	g.need(equal(at(release, "permissions"), map[string]any{"contents": "read"}), "the default permission must be contents: read")
 	g.need(equal(at(release, "concurrency"), map[string]any{"group": "certum-signing", "cancel-in-progress": false, "queue": "max"}), "releases must queue on certum-signing, never cancel or drop one that waits")
+	g.oneGroup(release)
 	g.need(at(config, "release", "draft") == true, "goreleaser must make a draft release")
 	g.need(equal(at(config, "builds", 0, "hooks"), map[string]any{"post": []any{map[string]any{"cmd": goreleaserHook}}}), "the build's only post hook must sign Windows binaries outside snapshots")
 	// The credential-bearing archive job must never publish containers.
@@ -238,6 +239,9 @@ func releaseMutations(release any) []mutation {
 		{[]any{"concurrency", "group"}, "other"},
 		{[]any{"concurrency", "cancel-in-progress"}, true},
 		{[]any{"concurrency", "queue"}, "single"},
+		// A job that cancels a running release, its own included.
+		{[]any{"jobs", "web", "concurrency"}, map[string]any{"group": "certum-signing", "cancel-in-progress": true}},
+		{[]any{"jobs", "web", "uses"}, "./.github/workflows/web.yml"},
 		{[]any{"permissions"}, map[string]any{"contents": "write"}},
 		{[]any{"environment"}, "signing"},
 		{[]any{"env"}, map[string]any{"LEAK": expression("secrets.CERTUM_OTP")}},
