@@ -38,10 +38,10 @@ The overview gets one number for the account under a new field name, `visible_ma
 count of the visible mail that has arrived, which the console's watch already sends. What it rose by
 since the last overview is how many of the newest messages are new, and the web client compares only this
 field. `seq` leaves the answer for members. A member's tab that is open during the upgrade keeps its old
-script, which knows only `seq`, so its sound for every message stays silent until a reload. An operator
-sees all mail and keeps `seq`, so their tab goes on. The new name keeps the two kinds of number apart
-after a rollback. The new script accepts an answer without the field, and starts a new baseline when the
-field returns.
+script, which knows only `seq`, so in the mode for every message it stays silent until a reload, also for
+mail to its reader. An operator sees all mail and keeps `seq`, so their tab goes on. The new name keeps
+the two kinds of number apart after a rollback. The new script accepts an answer without the field, and
+starts a new baseline when the field returns.
 
 When access changes between the same two overviews, a new message and one that access reveals look
 the same, so the sound can be that of another visible sender.

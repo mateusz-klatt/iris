@@ -517,8 +517,9 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
   const [fleetAnnouncement, setFleetAnnouncement] = useState("");
   const inboxSoundRef = useRef<SoundMode>("off");
   inboxSoundRef.current = inboxSound;
-  /** The last overview that every-message sound took into account, or null before its baseline. */
-  const heardMail = useRef<{ count: number | undefined } | null>(null);
+  /** What every-message sound took into account last: the count, and the mail that this overview and the
+   * one before it listed. Null before its baseline. */
+  const heardMail = useRef<{ count: number | undefined; listed: string[]; before: string[] } | null>(null);
   const soundBaselineFrom = useRef(0);
   const toneState = useRef(emptyToneThrottle());
   const toneTimers = useRef(new Set<number>());
@@ -824,15 +825,19 @@ function Console({ connect, refreshGap, session, onSession, onSignedOut }: { con
     }
     const { overview } = shown;
     const count = overview.visible_mail;
+    const recent = overview.recent_mail ?? [];
     // The first overview is the baseline. So is the first one with a count after one without, which
     // only an older hub sends.
-    const heard = heardMail.current?.count;
-    heardMail.current = { count };
-    if (count === undefined || heard === undefined || count <= heard || inboxSoundRef.current !== "all") {
+    const heard = heardMail.current;
+    heardMail.current = { count, listed: recent.map((item) => item.id), before: heard?.listed ?? [] };
+    if (count === undefined || heard?.count === undefined || count <= heard.count || inboxSoundRef.current !== "all") {
       return;
     }
-    // Only so many of the newest are arrivals. Older mail that a new grant reveals counts as none.
-    const fresh = (overview.recent_mail ?? []).slice(0, count - heard).reverse();
+    // Only so many of the newest are arrivals. Older mail that a new grant reveals counts as none. Mail
+    // that was listed already is none either: an answer that comes late lowers the count for a moment,
+    // and an older message takes the place of one that `iris admin forget` removed.
+    const known = new Set([...heard.listed, ...heard.before]);
+    const fresh = recent.slice(0, count - heard.count).filter((item) => !known.has(item.id)).reverse();
     scheduleTones(fresh.map((item) => ({
       sender: toneSenderKey(item),
       tone: recentMailTone(item, overview.agents),

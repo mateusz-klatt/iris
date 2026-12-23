@@ -9,7 +9,7 @@ import { toneNameForAgent } from "./notificationSound";
 import * as sounds from "./notificationSound";
 import { soundPreferenceKey } from "./notificationSound";
 import { server, sessionOverview } from "./test/server";
-import { toneGlobalGapMs } from "./toneThrottle";
+import { toneGlobalGapMs, toneSenderGapMs } from "./toneThrottle";
 
 function mail(number: number, sender: string, tone?: string, senderId?: string) {
   return {
@@ -316,9 +316,63 @@ describe("a tone for every visible message", () => {
     expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
 
-    report = arrived([mail(3, "human")]);
+    // Older mail that a grant reveals at the same time shows whether the lost message was counted.
+    report = arrived([mail(3, "human"), mail(0, "codex-sample", "knock", "ag_codex")]);
     act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    await wait(toneGlobalGapMs + 80);
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("does not repeat an older message in place of one that was forgotten", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const first = mail(1, "claude-host", "click", "ag_claude");
+    let report: Partial<Overview> = arrived([first]);
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, ...report })));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+    expect(await screen.findByRole("heading", { name: "My messages" })).toBeVisible();
+
+    report = arrived([mail(3, "human"), first]);
+    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    await wait(toneGlobalGapMs + 80);
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("does not repeat a message when an older answer comes late", async () => {
+    window.localStorage.setItem(soundPreferenceKey, "all");
+    const play = vi.spyOn(sounds, "playNotificationTone");
+    const first = mail(1, "claude-host", "click", "ag_claude");
+    const second = mail(2, "human");
+    let report: Partial<Overview> = arrived([first]);
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, ...report })));
+    let onFrame: ((frame: WatchFrame) => void) | undefined;
+    render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
+    expect(await screen.findByRole("button", { name: "Fleet1" })).toBeVisible();
+
+    report = { ...arrived([second, first]), agents: [] };
+    act(() => onFrame?.({ cursor: 2, kind: "visible_mail" }));
+    expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
     await waitFor(() => expect(play.mock.calls).toEqual([["chime"]]));
+    // Within the sender's gap a repeated tone would be dropped anyway.
+    const later = Date.now() + toneSenderGapMs;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+
+    report = arrived([first]);
+    act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+    expect(await screen.findByRole("button", { name: "Fleet1" })).toBeVisible();
+
+    report = { ...arrived([second, first]), agents: [] };
+    act(() => onFrame?.({ cursor: 2, kind: "changed" }));
+    expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
+
+    report = arrived([mail(3, "claude-host", "bell", "ag_claude"), second, first]);
+    act(() => onFrame?.({ cursor: 3, kind: "visible_mail" }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    await wait(toneGlobalGapMs + 80);
+    expect(play.mock.calls).toEqual([["chime"], ["bell"]]);
   });
 
   it("plays nothing when a hub restored from a backup counts less, and hears the next message", async () => {
@@ -331,12 +385,14 @@ describe("a tone for every visible message", () => {
     render(<App connect={(frame) => { onFrame = frame; return () => {}; }} refreshGap={0} />);
     expect(await screen.findByRole("button", { name: "Fleet1" })).toBeVisible();
 
-    report = { agents: [], visible_mail: 5, recent_mail: older };
+    // The backup still has a grant that was removed later, so it lists mail this page never saw.
+    const revealed = mail(4, "codex-sample", "knock", "ag_codex");
+    report = { agents: [], visible_mail: 5, recent_mail: [revealed, ...older] };
     act(() => onFrame?.({ cursor: 2, kind: "changed" }));
     expect(await screen.findByRole("button", { name: "Fleet0" })).toBeVisible();
     expect(play).not.toHaveBeenCalled();
 
-    report = { visible_mail: 6, recent_mail: [mail(7, "human"), ...older] };
+    report = { visible_mail: 6, recent_mail: [mail(7, "human"), revealed, ...older] };
     act(() => onFrame?.({ cursor: 6, kind: "visible_mail" }));
     await waitFor(() => expect(play).toHaveBeenCalled());
     await wait(toneGlobalGapMs + 80);
