@@ -180,6 +180,37 @@ func TestSetupMovesAUsedComputerToTheHubOfItsCode(t *testing.T) {
 	}
 }
 
+// A running client keeps the hub's address and reads the token file each time. So the person has to stop
+// it before a token of another hub comes into that file.
+func TestSetupAsksToStopTheClientsOfAnotherHub(t *testing.T) {
+	const stop = "Stop every running client before you go on, because this hub replaces https://old.example. "
+	for _, tc := range []struct {
+		name, hub string
+		used      bool
+		want      int
+	}{
+		{"another hub", "https://new.example", true, 1},
+		{"the same hub", "https://old.example/", true, 0},
+		{"no token yet", "https://new.example", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serviceSandbox(t)
+			dir := configDir(t)
+			tokenFile, _ := usedComputer(t, dir)
+			if !tc.used {
+				if err := os.Remove(tokenFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			status := setup([]string{"--hub", tc.hub, "--enroll"}, enrollSetup(t, &out, tokenFile, "n\n"))
+			if got := strings.Count(out.String(), stop); status != 0 || got != tc.want {
+				t.Errorf("setup returned %d and says it %d times, want %d:\n%s", status, got, tc.want, out.String())
+			}
+		})
+	}
+}
+
 // A refused code changes nothing here. The message says what to do next and repeats neither the code
 // nor anything that the hub wrote.
 func TestARefusedCodeChangesNothing(t *testing.T) {
@@ -336,7 +367,7 @@ func TestSetupSendsNoCodeAfterClientJSONChanged(t *testing.T) {
 }
 
 // If the token can't be saved after all, the person hears that the computer must be removed. The address
-// is saved before the token, so the new token never goes to the old hub.
+// is saved before the token, so no client that starts from then on sends the new token to the old hub.
 func TestSetupSaysThatTheTokenIsLost(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -380,7 +411,7 @@ func TestThePlanForACodeNamesTheHostIDOnlyIfItIsKnown(t *testing.T) {
 	tokenFile := sharedToken(t, filepath.Join(t.TempDir(), "hub.token"))
 	for current, want := range map[string]string{"desk": "The new host ID replaces desk.\n", "": "The new host ID replaces the one in use.\n"} {
 		var out bytes.Buffer
-		if printEnrollPlan(&out, tokenFile, current); !strings.Contains(out.String(), want) {
+		if printEnrollPlan(&out, tokenFile, current, "", ""); !strings.Contains(out.String(), want) {
 			t.Errorf("for %q the plan is:\n%s", current, out.String())
 		}
 	}

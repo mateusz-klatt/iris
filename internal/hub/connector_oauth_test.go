@@ -48,12 +48,12 @@ func connectorSetup(t *testing.T, configure ...func(*Hub)) (*Hub, string) {
 	return h, file
 }
 
-// connectorCall sends a request through the hub's trusted loopback proxy.
 // deadlineRecorder takes a write deadline, as the writers of net/http do.
 type deadlineRecorder struct{ *httptest.ResponseRecorder }
 
 func (deadlineRecorder) SetWriteDeadline(time.Time) error { return nil }
 
+// connectorCall sends a request through the hub's trusted loopback proxy.
 func connectorCall(h *Hub, method, target, body string, header http.Header, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://iris.example"+target, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:1234"
