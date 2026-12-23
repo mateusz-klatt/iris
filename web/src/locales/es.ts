@@ -422,7 +422,7 @@ const translation = {
     expired: "Esta solicitud caducó o ya fue respondida. Empiece de nuevo desde el asistente.",
     failed: "Iris no pudo contactar con el hub. Inténtelo de nuevo.",
     badCallback: "Su respuesta quedó registrada, pero el hub devolvió una dirección de retorno que no es https, así que Iris no la abrió. Empiece de nuevo desde el asistente.",
-    unusableCallback: "Este navegador no puede abrir esa dirección, así que no puede aprobar la solicitud. Pida al propietario del hub que compruebe la dirección de retorno del asistente.",
+    unusableCallback: "Este navegador no puede abrir esa dirección, así que no puede aprobar la solicitud. Si añadió usted el asistente, compruebe su dirección de retorno. Si no, pida al propietario del hub que la compruebe.",
     openConsole: "Abrir la consola",
     disabled: "Los conectores están desactivados en este hub. Su propietario puede activarlos con {{command}}.",
   },

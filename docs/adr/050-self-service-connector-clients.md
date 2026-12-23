@@ -259,7 +259,8 @@ treat personal clients as hub-wide shared clients that any account could approve
   knew the old password can have registered a client of their own and kept its secret. It can do
   nothing until the person approves it, but approving asks for no password. The person could take it
   for one of theirs, or someone could approve it at their unlocked browser. So the console asks the
-  person after a password change to remove every assistant that they don't recognise.
+  person to remove every assistant that they don't recognise: on the login page after a password
+  change, if the hub lets people add assistants, and always above the list on the Account page.
 - **Restoring a backup taken before a client was removed.** Restore wipes grants but keeps
   `ConnectorClient` rows from the backup. A client removed after the backup reappears in a restore
   (without grants); a person who removed a client because its secret leaked should check their list

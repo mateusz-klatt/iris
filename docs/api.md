@@ -1552,18 +1552,40 @@ overview requested after the switch, so older mail does not replay.
 
 A `mail_to_you` frame means only that mail naming this person arrived. Its cursor counts such mail for
 this account alone, and it carries no message. It comes before the other frames the same message
-causes, so a console can alert once. A console that does not know the kind ignores it. This one refetches the
-overview as it does for `person_mail`, and alerts for `newest_to_you`. A count that rises with no
-such frame alerts nobody, because regaining access raises it too; nor does mail that arrived while
-the socket was down. When a shared alert counts one message and its `newest_mail.id` matches
-the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
-when the shared count is higher, the IDs differ or an older hub omits the shared message ID.
+causes. A console that does not know the kind ignores it. This one refetches the
+overview as it does for `person_mail`.
+
+The console alerts for `newest_mail` and for `newest_to_you`, each only if that message is new. It is new
+if it is among the rows of `recent_mail` that the rise of `visible_mail` counts as new. A frame only
+starts the refetch, so mail that arrived while the socket was down alerts too. Older mail doesn't: neither
+when it is the newest unread because the new message was read elsewhere first, nor when a grant reveals it.
+
+- **How many:** a shared alert says how many messages came, by the rise of `human_unread`. That is too few
+  when older mail was read meanwhile, and can be too many when a new grant revealed older mail too.
+- **More than `recent_mail` lists:** a message outside the list counts as new if the unread number of its kind
+  hasn't fallen and a member has got no new repository. Otherwise it can be old, and the alert says that
+  mail arrived, without a name or a conversation.
+- **When it goes:** once its message is read, here or elsewhere. If another message that arrived while the
+  page was open is then the newest unread, and still in `recent_mail`, the alert changes to that one without a tone.
+- **Read as the reader's own:** a shared message whose row has a `to_you.read_at` brings no alert, and leaves
+  one for another message as it is. If `human_unread` rose by more than one, other mail came with it, and the
+  alert says that mail arrived, without a name or a conversation.
+- **One message, one alert:** when a shared alert counts one message and its `newest_mail.id` matches
+  the personal alert's `newest_to_you.id`, the console keeps only the personal alert. It keeps both
+  when the shared count is higher or the IDs differ. When the personal alert moves on to a newer message,
+  the shared one can follow without a tone.
+- **An older hub without `visible_mail`:** a personal alert follows a `mail_to_you` frame and a shared one
+  a rise of `human_unread`. Both name the newest unread message, which can be an old one, and stay after it
+  was read. Without `newest_mail.id` both alerts stay for one message.
+
+When a message arrives between the same two overviews as a change of access, an alert can name a still newer
+message that the change revealed ([ADR 048](adr/048-hidden-mail-signals.md)).
 
 The console sound control is remembered on this computer and has three states: off, mail
 addressed to the person, and every visible message. Off is the default. Once sound is on,
 mail addressed to the person is the default, and a value of `on` saved by the earlier switch
-means that. Mail addressed to the person plays the sender's tone or the derived default when
-`human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
+means that. Mail addressed to the person sounds with its alert: shared mail with the sender's tone or the
+derived default, and mail naming the reader with a chime. A shared and personal arrival with
 the same message ID are eligible for one tone. Every visible message queues tones for the senders
 of new `recent_mail` rows, one tone per sender in each refresh. From a hub that sends no
 `visible_mail`, only addressed mail sounds. The tone is the sender's chosen

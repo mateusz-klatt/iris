@@ -187,7 +187,7 @@ describe("a tone for every visible message", () => {
     const play = vi.spyOn(sounds, "playNotificationTone");
     let unread = 1;
     let recent = [mail(1, "claude-host", "click", "ag_claude")];
-    let newest = { thread_id: "th_1", sender: "claude-host", tone: "click" };
+    let newest = { id: "ms_1", thread_id: "th_1", sender: "claude-host", tone: "click" };
     let fetches = 0;
     server.use(http.get("*/v1/ui/overview", () => {
       fetches += 1;
@@ -212,7 +212,7 @@ describe("a tone for every visible message", () => {
     expect(play).not.toHaveBeenCalled();
 
     unread = 2;
-    newest = { thread_id: "th_3", sender: "claude-host", tone: "bell" };
+    newest = { id: "ms_3", thread_id: "th_3", sender: "claude-host", tone: "bell" };
     recent = [mail(3, "claude-host", "bell", "ag_claude"), ...recent];
     act(() => onFrame?.({ cursor: 3, kind: "person_mail" }));
     expect(await screen.findByRole("status")).toHaveTextContent("claude-host wrote");
@@ -259,7 +259,7 @@ describe("a tone for every visible message", () => {
     server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({
       ...sessionOverview,
       human_unread: unread,
-      newest_mail: { thread_id: "th_1", sender: "claude-host", tone: "click" },
+      newest_mail: recent[0],
       ...arrived(recent),
     })));
     let onFrame: ((frame: WatchFrame) => void) | undefined;

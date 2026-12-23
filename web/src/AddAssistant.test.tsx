@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as accountApi from "./accountApi";
 import { getSession, type AccountSession, type OwnAssistant } from "./accountApi";
-import { ApiError } from "./api";
+import { App } from "./App";
+import { ApiError, type WatchFrame, type WatchOptions, type WatchStatus } from "./api";
 import Assistants from "./Assistants";
 import { loadLocale } from "./i18n";
-import { operatorSession, server } from "./test/server";
+import { operatorSession, server, sessionOverview } from "./test/server";
 
 const serverURL = "https://iris.example.test/mcp";
 const callback = "https://chatgpt.com/connector/oauth/a1";
@@ -65,6 +66,8 @@ function held() {
 const form = () => within(screen.getByRole("form", { name: "Add an assistant" }));
 const field = (label: string) => form().getByLabelText<HTMLInputElement>(label);
 const submit = () => form().getByRole("button", { name: /^Add/ });
+/** The form's own status line. Copying the server URL has another one. */
+const status = () => form().getAllByRole("status").at(-1)!;
 const panel = (client: string) => screen.findByRole("group", { name: `${client} was added` });
 
 /** Fills in what a person has to enter for ChatGPT, and sends it. */
@@ -140,6 +143,19 @@ it.each([
   expect(asked).toEqual([{ body: { ...values, current_password: password }, csrf: operatorSession.csrf }]);
   // ChatGPT asks for the method by this name.
   expect(credentials.getByText("Token authentication method").parentElement).toHaveTextContent(values.auth_method);
+});
+
+it("takes the spaces around a copied callback URL away, and changes nothing else", async () => {
+  const { asked } = hub();
+  const { user } = setup();
+  await user.selectOptions(field("Assistant"), "Other");
+  await user.type(field("Name in Iris"), " Notes ");
+  await user.click(field("Callback URL"));
+  await user.paste(`\u00a0${callback}?for=two words \t`);
+  await user.type(field("Current password"), ` ${password} `);
+  await user.click(submit());
+  await waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0]!.body).toMatchObject({ name: " Notes ", redirect_uri: `${callback}?for=two words`, current_password: ` ${password} ` });
 });
 
 it("asks for every field, and leaves the other rules to the hub", async () => {
@@ -227,6 +243,56 @@ it("keeps the secret out of the browser's storage, and forgets it when the perso
   expect(leftBehind()).not.toContain(secret);
 });
 
+/** Adds an assistant on the Account page of the whole console, whose next refresh then fails. */
+async function addThenFailToRefresh() {
+  hub();
+  server.use(http.get("*/v1/ui/session", () => HttpResponse.json(session)));
+  let watch: { frame: (frame: WatchFrame) => void; status: (status: WatchStatus) => void; check: () => Promise<unknown> } | undefined;
+  render(<App refreshGap={0} connect={(frame, status, options?: WatchOptions) => { watch = { frame, status: status!, check: options!.check! }; return () => undefined; }} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Account" }));
+  await send(user);
+  const group = await panel("ChatGPT");
+  expect(group).toHaveTextContent(secret);
+  const refuseRefresh = (status: number) => {
+    server.use(http.get("*/v1/ui/overview", () => HttpResponse.json({}, { status })));
+    act(() => watch!.frame({ cursor: 2, kind: "changed" }));
+  };
+  refuseRefresh(503);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Iris could not load this view.");
+  return { user, group, refuseRefresh, watch: watch! };
+}
+
+it("keeps the credentials when the console cannot refresh, and when it can again", async () => {
+  const { user, group } = await addThenFailToRefresh();
+  expect(group).toBeVisible();
+  expect(group).toHaveTextContent(secret);
+  server.use(http.get("*/v1/ui/overview", () => HttpResponse.json(sessionOverview)));
+  await user.click(within(screen.getByRole("alert")).getByRole("button"));
+  expect(await screen.findByRole("navigation")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(group).toBeVisible();
+  expect(group).toHaveTextContent(secret);
+});
+
+it.each<[string, (console: Awaited<ReturnType<typeof addThenFailToRefresh>>) => Promise<void> | void]>([
+  ["the person signs out", ({ user }) => {
+    server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));
+    return user.click(screen.getByRole("button", { name: "Sign out" }));
+  }],
+  ["the session has ended", ({ refuseRefresh }) => refuseRefresh(401)],
+  ["someone else has signed in with this browser", async ({ watch }) => {
+    server.use(http.get("*/v1/ui/session", () => HttpResponse.json({ ...session, account: { ...session.account, id: "ca_other" }, csrf: "synthetic-other-csrf" })));
+    await expect(watch.check()).rejects.toMatchObject({ status: 401 });
+    act(() => watch.status("unauthorized"));
+  }],
+])("takes the credentials away at once when %s, also while the console cannot refresh", async (_, end) => {
+  await end(await addThenFailToRefresh());
+  expect(await screen.findByLabelText("Username")).toBeVisible();
+  expect(leftBehind()).not.toContain(secret);
+  expect(leftBehind()).not.toContain(password);
+});
+
 it("isolates the name that the person chose", async () => {
   hub();
   const { user } = setup();
@@ -291,6 +357,7 @@ it.each([
   await waitFor(() => expect(field(label)).toHaveFocus());
   expect(field(label)).toBeInvalid();
   expect(field(label)).toHaveAccessibleDescription(text);
+  expect(status()).toHaveTextContent(text);
   for (const other of ["Name in Iris", "Callback URL", "Token authentication method", "Current password"]) {
     if (other !== label) expect(field(other)).toBeValid();
   }
@@ -300,6 +367,7 @@ it.each([
   else await user.type(field(label), "x");
   expect(field(label)).toBeValid();
   expect(field(label)).not.toHaveAccessibleDescription(text);
+  expect(status()).toBeEmptyDOMElement();
 });
 
 it("gives https:// its own direction, because a right-to-left text would move its slashes", async () => {
@@ -307,7 +375,8 @@ it("gives https:// its own direction, because a right-to-left text would move it
   refuse(400, "redirect_uri");
   const { user } = setup();
   await send(user);
-  expect((await form().findByText(/^Iris cannot use this address/)).querySelector("bdi")).toHaveTextContent("https://");
+  const texts = await form().findAllByText(/^Iris cannot use this address/);
+  expect(texts.map((text) => text.querySelector("bdi")?.textContent)).toEqual(["https://", "https://"]);
 });
 
 it.each([
@@ -400,7 +469,7 @@ it.each([
   expect(submit()).toHaveFocus();
 });
 
-it("leaves focus where the person moved it while the hub answered", async () => {
+it("announces a refused field and leaves focus where the person moved it while the hub answered", async () => {
   const answer = held();
   const { user } = setup();
   const elsewhere = document.body.appendChild(document.createElement("input"));
@@ -408,6 +477,7 @@ it("leaves focus where the person moved it while the hub answered", async () => 
   elsewhere.focus();
   await answer(HttpResponse.json({ error: { details: { field: "name" } } }, { status: 400 }));
   expect(field("Name in Iris")).toBeInvalid();
+  expect(status()).toHaveTextContent("Iris cannot use this name.");
   expect(elsewhere).toHaveFocus();
   elsewhere.remove();
 });

@@ -120,11 +120,11 @@ describe("named account lifecycle in the console", () => {
   const assistantsStay = "Assistants you added stay registered. After you sign in, open Account and remove any that you do not recognise.";
 
   it.each([
-    ["sends the person to their assistants after a password change when the hub lets assistants connect", true],
-    ["does not speak of assistants after a password change when the hub lets none connect", false],
+    ["sends the person to their assistants after a password change when people can add assistants", true],
+    ["does not speak of assistants after a password change when nobody can add one", false],
     ["does not speak of assistants after a password change when an older hub does not say", undefined],
-  ])("%s", async (_, connectors) => {
-    installSession().connectors = connectors;
+  ])("%s", async (_, selfRegister) => {
+    Object.assign(installSession(), { connectors: true, connector_self_register: selfRegister });
     server.use(http.post("*/v1/ui/password", () => HttpResponse.json({ login_required: true })));
     render(<App connect={() => () => {}} />);
     expect(await screen.findByRole("heading", { name: "Messages" })).toBeVisible();
@@ -136,11 +136,11 @@ describe("named account lifecycle in the console", () => {
     expect(await screen.findByLabelText("Username")).toBeVisible();
     const status = within(screen.getByRole("status"));
     expect(status.getByText("Password changed. Sign in again.")).toBeVisible();
-    expect(status.queryAllByText(assistantsStay)).toHaveLength(connectors ? 1 : 0);
+    expect(status.queryAllByText(assistantsStay)).toHaveLength(selfRegister ? 1 : 0);
   });
 
   it("does not speak of a password change after a plain sign-out", async () => {
-    installSession().connectors = true;
+    Object.assign(installSession(), { connectors: true, connector_self_register: true });
     server.use(http.post("*/v1/ui/logout", () => new HttpResponse(null, { status: 204 })));
     render(<App connect={() => () => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));

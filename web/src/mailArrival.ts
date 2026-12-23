@@ -1,7 +1,161 @@
 import type { TFunction } from "i18next";
 
-import type { Agent, NewestMail } from "./api";
+import type { Agent, NewestMail, Overview, RecentMail } from "./api";
 import { isNotificationSoundName, toneNameForAgent } from "./notificationSound";
+
+/** What the next overview is compared with. */
+export interface HeardMail {
+  last: Overview;
+  /** The messages that the overview before that one named. */
+  before: (string | undefined)[];
+  /** The listed messages that arrived while the page was open and that the reader has not read as their own. */
+  arrivals: string[];
+}
+
+/** What arrived between two overviews. */
+export interface MailNews {
+  last: Overview;
+  /** What the hub's count rose by. Below 0 after an answer that comes late, or from a restored hub. */
+  rise: number;
+  /** The listed messages that are new, newest first. */
+  fresh: RecentMail[];
+  /** Whether more arrived than the overview lists. */
+  more: boolean;
+  /** The messages that the last two overviews named. */
+  known: Set<string | undefined>;
+  arrivals: string[];
+  /** The listed messages that the reader has read as their own. Their shared copy can still be unread. */
+  seen: string[];
+}
+
+function namedMail({ recent_mail: recent = [], newest_mail: shared, newest_to_you: toYou }: Overview) {
+  return [...recent.map(({ id }) => id), shared?.id, toYou?.id];
+}
+
+/**
+ * Takes an overview into account. There is no news where the hub's count cannot say: at the first
+ * overview, and from an older hub or right after it.
+ *
+ * Only so many of the newest are arrivals. Older mail that a new grant reveals counts as none. Mail
+ * that was listed already is none either: an answer that comes late lowers the count for a moment,
+ * and an older message takes the place of one that `iris admin forget` removed.
+ */
+export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMail, MailNews | null] {
+  const { recent_mail: recent = [], visible_mail: count } = overview;
+  const before = heard === null ? [] : namedMail(heard.last);
+  if (heard === null || heard.last.visible_mail === undefined || count === undefined) {
+    return [{ last: overview, before, arrivals: [] }, null];
+  }
+  const rise = count - heard.last.visible_mail;
+  const known = new Set([...before, ...heard.before]);
+  const fresh = recent.slice(0, Math.max(0, rise)).filter(({ id }) => !known.has(id));
+  // An answer that comes late does not list the newest of them.
+  const arrivals = rise < 0 ? heard.arrivals : recent
+    .filter((mail) => !mail.to_you?.read_at && (fresh.includes(mail) || heard.arrivals.includes(mail.id)))
+    .map(({ id }) => id);
+  const seen = recent.filter((mail) => mail.to_you?.read_at).map(({ id }) => id);
+  return [{ last: overview, before, arrivals }, { last: heard.last, rise, fresh, more: rise > recent.length, known, arrivals, seen }];
+}
+
+/**
+ * What the newest unread message of a kind is to the page: new since the last overview, one that
+ * arrived earlier while the page was open, or old. `unsure` can be new or old, so an alert for it
+ * names nobody. The reader has `seen` a shared message as their own: it needs no alert, and says
+ * nothing about the message that an alert names.
+ */
+export type Novelty = "new" | "unsure" | "arrived" | "seen" | "old";
+
+export interface NewUnread {
+  shared: Novelty;
+  toYou: Novelty;
+  /** How many shared messages an alert for a new one announces. */
+  count: number;
+  /** Whether an alert whose message is no longer the newest unread one goes. */
+  clears: boolean;
+}
+
+/**
+ * Whether the newest unread message of each kind is new. Another tab can read the message that has
+ * just arrived first, and an old one is then the newest unread.
+ */
+export function newUnread({ last, rise, fresh, more, known, arrivals, seen }: MailNews, overview: Overview, member: boolean): NewUnread {
+  // A repository that a member has just got can show old unread mail.
+  const granted = member && overview.repositories.some(({ id }) => last.repositories.every((repository) => repository.id !== id));
+  const judge = (id: string | undefined, unread: number, unreadBefore: number): Novelty => {
+    if (id === undefined) {
+      return "old";
+    }
+    const isFresh = fresh.some((mail) => mail.id === id);
+    if (seen.includes(id)) {
+      // If the number rose by more than this one message, other mail came with it.
+      return isFresh && unread - unreadBefore > 1 ? "unsure" : "seen";
+    }
+    if (known.has(id)) {
+      return arrivals.includes(id) ? "arrived" : "old";
+    }
+    if (isFresh) {
+      return "new";
+    }
+    if (!more) {
+      return "old";
+    }
+    // More arrived than is listed, and this one is not. An older message becomes the newest unread
+    // one only after a newer one was read, and that lowers the unread number.
+    return granted || unread < unreadBefore ? "unsure" : "new";
+  };
+  return {
+    shared: judge(overview.newest_mail?.id, overview.human_unread, last.human_unread),
+    toYou: judge(overview.newest_to_you?.id, overview.unread_to_you!, last.unread_to_you!),
+    count: Math.max(1, Math.min(overview.human_unread - last.human_unread, more ? rise : fresh.length)),
+    clears: rise >= 0,
+  };
+}
+
+/** The alerts on the page: the newest new message to the shared address, and the newest one to the reader. */
+export interface MailAlerts {
+  shared: { id?: string; sender: string; label?: string; count: number; threadId?: string } | null;
+  personal: { id: string; person: string; connector?: string; threadId?: string; repositoryId?: string } | null;
+}
+
+/** Whether something came that the reader has not been alerted to, so that it can also sound. */
+export function announces(novelty: Novelty): boolean {
+  return novelty === "new" || novelty === "unsure";
+}
+
+function followNewest<Alert extends { id?: string }>(alert: Alert | null, id: string | undefined, novelty: Novelty, clears: boolean, raise: () => Alert): Alert | null {
+  if (announces(novelty)) {
+    return raise();
+  }
+  if (!clears || novelty === "seen" || alert?.id === id) {
+    return alert;
+  }
+  return novelty === "arrived" ? raise() : null;
+}
+
+/**
+ * The alerts after an overview. Each one names the newest unread message of its kind that arrived
+ * while the page was open, and goes when that is read, here or elsewhere. One message has one alert
+ * at a time: its shared one can follow when the personal alert moves on to a newer message.
+ */
+export function nextAlerts(alerts: MailAlerts, overview: Overview, unread: NewUnread): MailAlerts {
+  const { newest_mail: mail, newest_to_you: toYou } = overview;
+  const shared = followNewest(alerts.shared, mail?.id, unread.shared, unread.clears, () => {
+    const named = unread.shared === "unsure" ? undefined : mail;
+    return {
+      id: mail?.id,
+      sender: named?.sender ?? "",
+      label: named?.label,
+      count: unread.shared === "new" ? unread.count : 1,
+      threadId: named?.thread_id,
+    };
+  });
+  const personal = followNewest(alerts.personal, toYou?.id, unread.toYou, unread.clears, () => {
+    const { id, sender_display_name: name, sender_username: username, sender_connector: connector, thread_id: threadId, repository_id: repositoryId } = toYou!;
+    return unread.toYou === "unsure" ? { id, person: "" } : { id, person: name || username, connector, threadId, repositoryId };
+  });
+  const same = shared?.count === 1 && shared.id !== undefined && shared.id === personal?.id;
+  return { shared: same ? null : shared, personal };
+}
 
 /**
  * The tone for mail addressed to the person. A chosen tone wins. Otherwise the

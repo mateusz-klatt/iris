@@ -422,7 +422,7 @@ const translation = {
     expired: "Þessi beiðni er útrunnin eða þegar svarað. Byrjaðu aftur í aðstoðarmanninum.",
     failed: "Iris náði ekki sambandi við miðstöðina. Reyndu aftur.",
     badCallback: "Svarið þitt var skráð, en miðstöðin skilaði vefslóð til baka sem er ekki https, svo Iris opnaði hana ekki. Byrjaðu aftur í aðstoðarmanninum.",
-    unusableCallback: "Þessi vafri getur ekki opnað þessa vefslóð, svo þú getur ekki samþykkt. Biddu eiganda miðstöðvarinnar að athuga vefslóð aðstoðarmannsins til baka.",
+    unusableCallback: "Þessi vafri getur ekki opnað þessa vefslóð, svo þú getur ekki samþykkt. Ef þú bættir aðstoðarmanninum við skaltu athuga vefslóð hans til baka. Annars skaltu biðja eiganda miðstöðvarinnar að athuga hana.",
     openConsole: "Opna stjórnborðið",
     disabled: "Slökkt er á tengjum í þessari miðstöð. Eigandinn getur kveikt á þeim með {{command}}.",
   },
