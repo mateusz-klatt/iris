@@ -314,3 +314,36 @@ func TestConfigUpdateMatchesAPreviewOfAnAbsentConfig(t *testing.T) {
 		t.Fatalf("saved host %q (%v), want desk", host, err)
 	}
 }
+
+func TestAPreviewIsCurrentUntilTheFileChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.json")
+	env := EnvConfig{Getenv: func(string) string { return "" }, DefaultTokenFile: filepath.Join(filepath.Dir(path), "hub.token")}
+	write := func(text string) func() error {
+		return func() error { return os.WriteFile(path, []byte(text), 0o600) }
+	}
+	var preview ConfigPreview
+	for _, step := range []struct {
+		name    string
+		change  func() error
+		preview bool // whether to take a new preview after the change
+		want    bool
+	}{
+		{"no file", func() error { return nil }, true, true},
+		{"a new file", write(`{"host_id":"desk"}`), false, false},
+		{"the file as previewed", func() error { return nil }, true, true},
+		{"the same bytes again", write(`{"host_id":"desk"}`), false, true},
+		{"one more space", write(`{"host_id": "desk"}`), false, false},
+		{"no file any more", func() error { return os.Remove(path) }, false, false},
+		{"a directory", func() error { return os.Mkdir(path, 0o700) }, false, false},
+	} {
+		if err := step.change(); err != nil {
+			t.Fatal(step.name, err)
+		}
+		if step.preview {
+			preview = env.Load().Preview()
+		}
+		if got := preview.Current(path); got != step.want {
+			t.Errorf("%s: current is %t, want %t", step.name, got, step.want)
+		}
+	}
+}

@@ -77,6 +77,7 @@ func TestAuthorizationFailureCategoriesAllowlistReasons(t *testing.T) {
 		{"unauthorized", `{"reason":42}`, "hub request failed: unauthorized"},
 		{"unauthorized", ``, "hub request failed: unauthorized"},
 		{"conflict", `{"reason":"host_mismatch"}`, "hub request failed: conflict"},
+		{"forbidden", `{"reason":"private repository"}`, HubForbidden},
 	} {
 		err := &hubclient.Error{Code: tc.code, Message: "private error text", Details: json.RawMessage(tc.details)}
 		if got := failureText(err); got != tc.want || FailureCategory(got) != tc.want {

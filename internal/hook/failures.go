@@ -127,8 +127,12 @@ const (
 	failSessionsLock hookFailure = "sessions directory lock held past its budget"
 )
 
+// HubForbidden is what a hook logs on a member's own computer in a repository where the member may
+// not write (ADR 051).
+const HubForbidden = "hub request failed: forbidden"
+
 // hubCodes are the hub error codes a failure may name; any other code is left out.
-var hubCodes = []string{"unauthorized", "bad_request", "not_found", "conflict", "key_reused", "unbound", "ambiguous", "lost", "too_large"}
+var hubCodes = []string{"unauthorized", "forbidden", "bad_request", "not_found", "conflict", "key_reused", "unbound", "ambiguous", "lost", "too_large"}
 
 // fixedFailures are the failure texts that carry no variable part.
 var fixedFailures = []string{

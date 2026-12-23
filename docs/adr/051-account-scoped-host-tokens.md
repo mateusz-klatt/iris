@@ -1,8 +1,8 @@
 # ADR 051: Account-scoped host tokens and self-service computer enrollment
 
 Status: Accepted on 2026-12-19 by the architect (WSL, Gemini Carbon High), for issue #795. Extends
-[ADR 040](040-host-bound-tokens.md). The store is built. The routes, `iris setup --enroll` and the
-console page are not, so nobody can add a computer yet ([Rollout](#rollout)).
+[ADR 040](040-host-bound-tokens.md). The store, the routes and `iris setup --enroll` are built. The
+console page is not, so for now a code comes only from the route ([Rollout](#rollout)).
 
 ## Context
 
@@ -70,6 +70,8 @@ Self-service computer enrollment is off by default, matching ADR 045/046/050:
 - Turning `--host-self-register` off hides the creation form and refuses new enrollment requests
   (`404 not_found`). Existing personal host tokens keep working, and a person can still list and
   revoke their own computers and pending enrollments on the Account page.
+- Without the switch `POST /v1/enroll` answers like any unknown path, also to a code from before it
+  was turned off. So a hub that doesn't use this has no new route.
 
 ### 3. Host IDs and token names
 
@@ -195,13 +197,23 @@ short-lived single-use code:
      `role IN ('operator', 'member')`), marks `used_ms = now`, mints a 256-bit random host token
      (storing only its SHA-256 digest in `HostToken` with `host_id`, `owner_account_id`, `label`),
      records `ConsoleAction` (`host_enroll_complete`), and returns `{"host_id", "token"}` once. Any
-     unknown, expired, spent, or disabled-account code returns `401 unauthorized`.
+     unknown, expired, spent, or disabled-account code returns `401 unauthorized` with
+     `details: {"reason": "enrollment_code"}`. A hub without this route answers `401` too, and the
+     computer must tell the two apart.
 3. **CLI (`iris setup --hub <url> --enroll`).** Prompts for the enrollment code on stdin (never as
    a command-line flag, keeping even the short-lived code out of `ps` and shell history), calls
    `POST /v1/enroll` under D1's transport contract (HTTPS or literal loopback `127.0.0.1` / `::1`,
    refusing userinfo and redirects without quoting `Location`, with redacted error output), writes
    `hub.token` (`0600`, atomic temp+rename) and `client.json` (`hub_url` and `host_id`), runs client
    integration and `iris doctor`.
+   - The code works once. So before setup sends it, it checks that the token file can be replaced and
+     that `client.json` is still the file that the person confirmed.
+   - It writes `client.json` first. The other way round, the new token could go to the hub that the
+     old settings name.
+   - It installs no service, also for a loopback address: the hub that made the code already runs, and
+     the address can be the end of a tunnel.
+   - It refuses if the hub's service on this computer reads its owner token from the same file. The new
+     token would replace that one for good.
 4. **Manage computers on the Account page.**
    - `GET /v1/ui/hosts` lists the signed-in person's active personal host tokens (`name`, `label`,
      `host_id`, `created_ms`, `last_used_ms`, `requests`) and unexpired pending enrollments. Works
@@ -228,6 +240,8 @@ All revocation effects commit in the same store transaction as the account chang
   personal `HostToken` rows and pending `HostEnrollment` rows, drops their active Executions and
   claims, and revokes their wake tickets / closes their `/v1/watch` WebSockets so no token issued
   while operator outlives demotion.
+- **Account promoted (`member` -> `operator`).** The computers stay, and from then on they reach every
+  repository, like the operator. The console has to say so where the role is changed.
 - **Member repository grant removed or downgraded (`rw` -> `ro`) on repository `R`.** In the same
   transaction, marks any active Executions of the member's personal host tokens in `R` as `lost`
   **and** revokes every live `Claim` with `Claim.repository_id = R` held by any Execution on those
@@ -279,6 +293,11 @@ All revocation effects commit in the same store transaction as the account chang
 - **Mail from a repository that the member can't read is never seen.** An agent there can still write
   to the member's agent. The sender sees the message as pending until the member gets `ro` on that
   repository.
+- **A member's computer can tell when such mail arrives.** Its stream gets an `inbox_read` frame, which
+  says nothing about the mail and wakes nobody.
+- **A sender keeps its receipts.** An agent of a member can still ask what became of mail that it sent
+  before the member lost access to the recipient's repository. It sees the recipient's name, the state
+  of the delivery and whether that agent has a live session, but no message.
 - **A claim can show a name that the member can't write to.** A session can hold claims in a second
   repository (ADR 033). Whoever may read that one sees the holder's name, but can send mail to it only
   with `rw` on the holder's own repository.
@@ -351,6 +370,7 @@ Each slice is its own pull request with 100% coverage and two independent review
    claim release, `HostEnrollment` store lifecycle, and owner CLI display.
 2. **Hub HTTP and CLI enrollment:** `--host-self-register`, `GET /v1/ui/session`,
    `/v1/ui/hosts*`, `POST /v1/enroll`, `iris setup --enroll`, and `make compat` with v1.0.x clients.
-3. **Console UI, locales and docs:** Account page **My computers** UI, all `web/src/locales/*.ts`,
-   unit and Playwright tests, and updates to `docs/api.md`, `docs/deploy.md`, `docs/architecture.md`
-   and `docs/host-token-cutover.md`.
+3. **Console UI, locales and docs:** Account page **My computers** UI, a sentence about existing
+   computers where a member is made an operator, all `web/src/locales/*.ts`, unit and Playwright
+   tests, and updates to `docs/join-hub.md` and `docs/architecture.md`. The texts of
+   `iris setup --enroll` name the Account page, so this slice belongs in the same release as slice 2.

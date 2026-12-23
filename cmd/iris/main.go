@@ -126,6 +126,7 @@ func run(args []string) error {
 	connectorSend := flags.Bool("connector-send", false, "let connectors send mail for a person who allows it (needs --connectors; ADR 045)")
 	connectorPeople := flags.Bool("connector-people", false, "let connectors that send also write to people (needs --connector-send; ADR 046)")
 	connectorSelfRegister := flags.Bool("connector-self-register", false, "let a signed-in person register their own assistant in the console (needs --connectors; ADR 050)")
+	hostSelfRegister := flags.Bool("host-self-register", false, "let a signed-in person add their own computer in the console (ADR 051)")
 	limits := hub.RateLimitFlags(flags)
 	var hosts string
 	flags.StringVar(&hosts, "allowed-hosts", "", "additional allowed Host authorities, including ports")
@@ -225,6 +226,9 @@ func run(args []string) error {
 	}
 	if *connectorSelfRegister {
 		handler.EnableConnectorSelfRegister()
+	}
+	if *hostSelfRegister {
+		handler.EnableHostSelfRegister()
 	}
 	if *connectors {
 		// The public origin was checked above, so this cannot fail.
