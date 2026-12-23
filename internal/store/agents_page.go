@@ -18,7 +18,14 @@ type agentList struct {
 	// visible is the condition on Agent a that keeps the agents the reader may see.
 	visible     string
 	visibleArgs []any
+	// seen is the time that orders the list after live, and the cursor contains it. A list that shows
+	// no time has 0 here. It is then in the order of names, and a heartbeat between two pages moves no
+	// agent past the cursor.
+	seen string
 }
+
+// lastSeenSQL is when the hub last heard from the agent's latest Execution e.
+const lastSeenSQL = "COALESCE(e.last_seen_ms,0)"
 
 // listedAgent is one row of a page. live is 1 or 0, as the cursor keeps it.
 type listedAgent struct {
@@ -51,7 +58,7 @@ func prefixUpperBound(prefix string) (string, bool) {
 }
 
 // agentsPage lists agents with exact/prefix name and state filters applied before keyset cursor
-// paging: live ones first, then the most recently seen, then by name. It touches no Message,
+// paging: live ones first, then the latest time of list.seen, then by name. It touches no Message,
 // Delivery or Claim row. next is empty on the last page.
 func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent, next string, err error) {
 	where := "1=1"
@@ -100,7 +107,7 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 
 	limit := boundedLimit(r.Limit, 50, 100)
 	args = append(append(args, whereArgs...), limit+1)
-	rows, err := t.rows(`WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,COALESCE(p.name,'') AS repository,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,COALESCE(e.last_seen_ms,0) AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,CASE WHEN (`+list.live+`) THEN 1 ELSE 0 END AS live FROM Agent a`+overviewLatestExecutionSQL+` LEFT JOIN Repository p ON p.id=a.repository_id WHERE `+matched+`)
+	rows, err := t.rows(`WITH matched AS (SELECT a.id,a.name,a.client,a.host,a.repository_id,COALESCE(p.name,'') AS repository,a.worktree,COALESCE(e.branch,'') AS branch,COALESCE(e.state,'offline') AS state,`+list.seen+` AS last_seen_ms,COALESCE(e.hook_seen_ms,0) AS hook_seen_ms,COALESCE(e.watch_seen_ms,0) AS watch_seen_ms,a.label,a.tone,CASE WHEN (`+list.live+`) THEN 1 ELSE 0 END AS live FROM Agent a`+overviewLatestExecutionSQL+` LEFT JOIN Repository p ON p.id=a.repository_id WHERE `+matched+`)
  SELECT id,name,client,host,repository_id,repository,worktree,branch,state,last_seen_ms,hook_seen_ms,watch_seen_ms,label,tone,live FROM matched WHERE `+where+` ORDER BY live DESC,last_seen_ms DESC,name ASC,id ASC LIMIT ?`, args...)
 	if err != nil {
 		return nil, "", err
@@ -120,13 +127,14 @@ func (t *transaction) agentsPage(r Request, list agentList) (page []listedAgent,
 	return page, next, rows.Err()
 }
 
-// peersPage is the filtered form of agents and everyAgent, and shows the same fields of a row
-// (ADR 004). Unlike agents it leaves out the repository's human inbox, which is no peer. Expiry has
-// run in this transaction, so here an agent is live exactly when its latest Execution is active.
+// peersPage is the filtered form of agents and everyAgent, and shows the same fields of a row, so
+// neither its order nor its cursor tells when an agent was seen (ADR 004). Unlike agents it leaves
+// out the repository's human inbox, which is no peer. Expiry has run in this transaction, so here an
+// agent is live exactly when its latest Execution is active.
 func (t *transaction) peersPage(r Request) (map[string]any, error) {
-	list := agentList{name: []string{"peers", r.RepositoryID}, live: "e.state='active'", visible: "a.repository_id=?", visibleArgs: []any{r.RepositoryID}}
+	list := agentList{name: []string{"peers by name", r.RepositoryID}, live: "e.state='active'", visible: "a.repository_id=?", visibleArgs: []any{r.RepositoryID}, seen: "0"}
 	if r.All {
-		list.name, list.visible, list.visibleArgs = []string{"all peers"}, "1=1", nil
+		list.name, list.visible, list.visibleArgs = []string{"all peers by name"}, "1=1", nil
 	}
 	page, next, err := t.agentsPage(r, list)
 	if err != nil {
