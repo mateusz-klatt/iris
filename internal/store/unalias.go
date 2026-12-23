@@ -56,22 +56,28 @@ func (t *transaction) unalias(r Request) (map[string]any, error) {
 }
 
 // Only in the form that Iris writes is it clear where the paths end and the remote begins, which
-// cleanRepositoryAlias has cleaned. A host ID can contain an @, but no colon.
-var ownCheckout = regexp.MustCompile(`^checkout:"(?:[^":\\]|\\.)*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
+// cleanRepositoryAlias has cleaned. A host ID can contain an @, but no colon and no backslash.
+var ownCheckout = regexp.MustCompile(`^checkout:"[^":\\]*":(` + quotedCheckoutField + `):(` + quotedCheckoutField + `):"(?:literal|remote):`)
 
 // webDAVPort is what Windows puts after a server's name for a share that it reaches over HTTPS or
-// another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name.
-var webDAVPort = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
+// another port, as in \\server@SSL@8443\share. Behind a host ID, that reads like a login name. Behind
+// what typedAddress matches, it can be one, as in https://token@ssl/repo.
+var (
+	webDAVPort   = regexp.MustCompile(`^[^:/]+://[^:/@]+(@(?i:SSL(?:@[0-9]+)?|[0-9]+))(?:/|$)`)
+	typedAddress = regexp.MustCompile(`^(?i:https?|ssh|git|ftps?|file|svn|[^:]*\+[^:]*):`)
+)
 
 // shownAlias repeats an alias without a credential that someone typed into it or that an older
 // version stored. Paths and addresses may contain an @. An alias that can't be repeated is named by
 // its number in the request.
 func shownAlias(alias string, number int) string {
 	switch kind, value, _ := strings.Cut(alias, ":"); kind {
-	case "local", "gitdir", "root", "isolated", "remote":
-		if port := webDAVPort.FindStringSubmatchIndex(value); port != nil && !holdsCredential(value[:port[2]]+value[port[3]:]) {
+	case "local", "gitdir":
+		if port := webDAVPort.FindStringSubmatchIndex(value); port != nil && !typedAddress.MatchString(value) && !holdsCredential(value[:port[2]]+value[port[3]:]) {
 			return alias
 		}
+		fallthrough
+	case "root", "isolated", "remote":
 		return strings.TrimSuffix(alias, value) + gitinfo.StripRemoteCredentials(value)
 	case "checkout":
 		fields := ownCheckout.FindStringSubmatch(alias)
