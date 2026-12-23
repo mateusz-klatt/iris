@@ -106,7 +106,7 @@ func TestAHandoverBackToASettledCopyDeliversTheMessage(t *testing.T) {
 		t.Fatalf("the later sessions have the mailboxes %s, %s and %s", takesOne, takesTwo, takesOneAgain)
 	}
 	handOverTo(t, s, fallback, hook)
-	expectReceipt(t, s, sender, message, "claude-host-w: pending", "claude-host-w-2: pending")
+	expectReceipt(t, s, sender, message, "claude-host-w: pending", "claude-host-w-2: pending, duplicate of claude-host-w")
 	if unread := attentionOf(t, s, hook)["unread"]; unread != 1 {
 		t.Fatalf("the session is asked to read %v deliveries, want 1", unread)
 	}
@@ -114,5 +114,5 @@ func TestAHandoverBackToASettledCopyDeliversTheMessage(t *testing.T) {
 		t.Fatalf("the session read %s, which is not its copy of the message", got.Key)
 	}
 	acked := ": acked at " + clock.Now().UTC().Format(time.RFC3339Nano)
-	expectReceipt(t, s, sender, message, "claude-host-w"+acked, "claude-host-w-2"+acked)
+	expectReceipt(t, s, sender, message, "claude-host-w"+acked, "claude-host-w-2"+acked+", duplicate of claude-host-w")
 }

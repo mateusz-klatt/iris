@@ -19,6 +19,11 @@ const inboxBudget = 512 << 10
 // Address resolution always uses the stored name or id of a current mailbox.
 const mailAgentLabel = `CASE WHEN a.client='human' THEN 'human' WHEN a.retired_ms IS NOT NULL THEN a.name||' (retired)' ELSE a.name END`
 
+// duplicateOfLabel names the recipient that has the copy which stays, from its Agent joined as r,
+// for a copy that a handover settled (D6). It is empty for every other delivery. Mail is handed over
+// only between the mailboxes of one client process, so it never names a person.
+const duplicateOfLabel = `CASE WHEN r.id=a.id THEN '' WHEN r.retired_ms IS NOT NULL THEN r.name||' (retired)' ELSE r.name END`
+
 func (t *transaction) send(r Request) (map[string]any, error) {
 	var e execution
 	var err error
@@ -280,6 +285,8 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 // receipts is what the sender of message may see of it: each recipient's name, repository
 // and delivery state, and when it was acked or said handled (ADR 005). No subject or body.
 // Undelivered mail flags a non-human recipient with no active Execution, as in delivery problems.
+// A copy that a handover settled has the state and the flag of the copy that stays, and names that
+// one's recipient, so the sender doesn't count one reader twice.
 // Any Execution of the sending agent may ask; to anyone else the message does not exist. It lies in
 // that agent's own repository, so a member's token needs no further check (ADR 051).
 func (t *transaction) receipts(r Request, message string) (map[string]any, error) {
@@ -295,19 +302,20 @@ func (t *transaction) receipts(r Request, message string) (map[string]any, error
 		return nil, fail("not_found", "unknown message")
 	}
 	rows, err := t.rows(`SELECT `+mailAgentLabel+`,a.repository_id,d.state,COALESCE(d.handled_ms,d.acked_ms),
- a.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active')
- FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
+ r.client<>'human' AND d.state IN ('pending','inflight') AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=r.id AND x.state='active'),`+duplicateOfLabel+`
+ FROM DeliveryState d JOIN Agent a ON a.id=d.recipient_agent_id JOIN Agent r ON r.id=d.reader_agent_id WHERE d.message_id=? ORDER BY a.name`, message)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	recipients := []map[string]any{}
 	for rows.Next() {
-		var name, repo, state string
+		var name, repo, state, duplicateOf string
 		var at sql.NullInt64
 		var unreachable bool
-		rows.Scan(&name, &repo, &state, &at, &unreachable)
+		rows.Scan(&name, &repo, &state, &at, &unreachable, &duplicateOf)
 		recipient := map[string]any{"recipient": name, "repository_id": repo, "state": state, "at": timestamp(at)}
+		putText(recipient, "duplicate_of", duplicateOf)
 		if unreachable {
 			recipient["unreachable"] = true
 		}

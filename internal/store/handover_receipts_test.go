@@ -38,8 +38,8 @@ func handOverTo(t *testing.T, s *Store, from, to Request) {
 	call(t, s, "end", from)
 }
 
-// expectReceipt compares the states and times that the sender's receipt of a message gives with one
-// line for each recipient.
+// expectReceipt compares all that the sender's receipt of a message says with one line for each
+// recipient.
 func expectReceipt(t *testing.T, s *Store, sender Request, message string, want ...string) {
 	t.Helper()
 	sender.Key = message
@@ -48,6 +48,12 @@ func expectReceipt(t *testing.T, s *Store, sender Request, message string, want 
 		line := r["recipient"].(string) + ": " + r["state"].(string)
 		if r["at"] != nil {
 			line += " at " + r["at"].(string)
+		}
+		if r["duplicate_of"] != nil {
+			line += ", duplicate of " + r["duplicate_of"].(string)
+		}
+		if r["unreachable"] == true {
+			line += ", unreachable"
 		}
 		got = append(got, line)
 	}
@@ -60,7 +66,7 @@ func expectReceipt(t *testing.T, s *Store, sender Request, message string, want 
 // handed over to its second.
 func expectHandedOver(t *testing.T, s *Store, sender Request, message, state string) {
 	t.Helper()
-	expectReceipt(t, s, sender, message, "claude-host-w: "+state, "claude-host-w-2: "+state)
+	expectReceipt(t, s, sender, message, "claude-host-w: "+state+", duplicate of claude-host-w-2", "claude-host-w-2: "+state)
 }
 
 // ackOnly acknowledges the one delivery in an Execution's inbox.
@@ -140,10 +146,10 @@ func TestAReceiptFollowsAChainOfHandovers(t *testing.T) {
 		t.Fatalf("the later sessions have the mailboxes %s, %s and %s", takesOne, takesTwo, takesThree)
 	}
 	handOverTo(t, s, next, last)
-	expectReceipt(t, s, sender, message, "claude-host-w: pending", "claude-host-w-2: pending", "claude-host-w-3: pending")
+	expectReceipt(t, s, sender, message, "claude-host-w: pending, duplicate of claude-host-w-3", "claude-host-w-2: pending, duplicate of claude-host-w-3", "claude-host-w-3: pending")
 	ackOnly(t, s, last)
 	acked := ": acked at " + clock.Now().UTC().Format(time.RFC3339Nano)
-	expectReceipt(t, s, sender, message, "claude-host-w"+acked, "claude-host-w-2"+acked, "claude-host-w-3"+acked)
+	expectReceipt(t, s, sender, message, "claude-host-w"+acked+", duplicate of claude-host-w-3", "claude-host-w-2"+acked+", duplicate of claude-host-w-3", "claude-host-w-3"+acked)
 }
 
 // A settled copy stands for the one that stays. With that one forgotten the hub no longer knows
@@ -335,6 +341,74 @@ func TestReceiptsLookUpOnlyTheCopiesOfTheirMessage(t *testing.T) {
 		}
 		if views != 1 {
 			t.Errorf("%s read the states %d times", op, views)
+		}
+	}
+}
+
+// Whether the message can reach a reader is asked where its copy stays. The stray mailbox doesn't
+// deliver it any more, whoever works there next.
+func TestASettledDuplicateIsAsReachableAsTheCopyThatStays(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, _ := session(t, s, 9)
+	fallback, stray := mcpFallback(t, s, 4242)
+	hook, name := hookSession(t, s, 4242)
+	message := call(t, s, "messages", sendTo(sender, "both", "b", stray, name))["message_id"].(string)
+	handOverTo(t, s, fallback, hook)
+	expectHandedOver(t, s, sender, message, "pending")
+
+	call(t, s, "end", hook)
+	if _, mailbox := hookSession(t, s, 5151); mailbox != stray {
+		t.Fatalf("the next session has the mailbox %s, want %s", mailbox, stray)
+	}
+	expectReceipt(t, s, sender, message, "claude-host-w: pending, duplicate of claude-host-w-2, unreachable", "claude-host-w-2: pending, unreachable")
+
+	// The name is the one that the receipt gives the other recipient, also for a retired mailbox.
+	if _, err := s.db.Exec("UPDATE Agent SET retired_ms=1 WHERE name=?", name); err != nil {
+		t.Fatal(err)
+	}
+	expectReceipt(t, s, sender, message, "claude-host-w: pending, duplicate of claude-host-w-2 (retired), unreachable", "claude-host-w-2 (retired): pending, unreachable")
+}
+
+// A session's mailboxes can be in two repositories, since its hook reports the checkout it runs in.
+// The state of a settled copy is the state of the other one, so an account that can't read the other
+// one's repository gets neither: not in the receipts and not in the thread.
+func TestAnAccountSeesASettledCopyOnlyWithTheOneThatStays(t *testing.T) {
+	s, _, _ := testStore(t)
+	sender, out := session(t, s, 9)
+	origin := out["repository_id"].(string)
+	fallback, stray := mcpFallback(t, s, 4242)
+	elsewhere := call(t, s, "sessions", Request{Client: "claude", Host: "host", SessionID: "session-4242", Cwd: "/repo/other", Worktree: "/repo/other",
+		RemoteURL: "https://example.com/team/other.git", RootCommit: "other", Source: "hook", ClientPID: 4242, ClientPIDStartMS: 77})
+	hook := Request{ExecutionID: elsewhere["execution_id"].(string), Generation: elsewhere["generation"].(int64)}
+	sent := call(t, s, "messages", sendTo(sender, "both", "b", stray, agentName(elsewhere)))
+	handOverTo(t, s, fallback, hook)
+	call(t, s, "inbox", hook)
+
+	one := createTestConsoleAccount(t, s, "One repository", "member")
+	giveReadGrant(t, s, one, origin, "ro")
+	both := createTestConsoleAccount(t, s, "Both repositories", "member")
+	giveReadGrant(t, s, both, origin, "ro")
+	giveReadGrant(t, s, both, elsewhere["repository_id"].(string), "ro")
+	line := func(recipient map[string]any, name string) string {
+		return fmt.Sprintf("%v: %v, duplicate of %v", recipient[name], recipient["state"], recipient["duplicate_of"])
+	}
+	for _, c := range []struct {
+		reader ConsoleAccount
+		want   []string
+	}{
+		{one, nil},
+		{both, []string{"claude-host-other: inflight, duplicate of <nil>", "claude-host-w: inflight, duplicate of claude-host-other"}},
+	} {
+		principal := readConsolePrincipal(t, s, c.reader)
+		var receipts, thread []string
+		for _, r := range accountRead(t, s, principal, "ui_receipts", Request{Key: sent["message_id"].(string)})["recipients"].([]map[string]any) {
+			receipts = append(receipts, line(r, "recipient"))
+		}
+		for _, r := range accountRead(t, s, principal, "ui_thread", Request{Key: sent["thread_id"].(string)})["messages"].([]map[string]any)[0]["recipients"].([]map[string]any) {
+			thread = append(thread, line(r, "name"))
+		}
+		if !slices.Equal(receipts, c.want) || !slices.Equal(thread, c.want) {
+			t.Errorf("%s reads %q in the receipts and %q in the thread, want %q", c.reader.Username, receipts, thread, c.want)
 		}
 	}
 }

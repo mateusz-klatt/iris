@@ -20,6 +20,15 @@ func (t *transaction) visibleIn(alias, repo string) (string, []any) {
 	return "(" + filter + ") AND (" + origin + " OR EXISTS(SELECT 1 FROM Delivery dv JOIN Agent av ON av.id=dv.recipient_agent_id WHERE dv.message_id=" + alias + ".id AND " + recipient + "))", append(append(filterArgs, originArgs...), recipientArgs...)
 }
 
+// recipientVisibleSQL limits a message's delivery states to the recipients that the account can
+// read. A copy that a handover settled has the state of another recipient's copy, so the account must
+// be able to read both. The recipient's Agent is joined as a, and the one with that state as r.
+func (t *transaction) recipientVisibleSQL() (string, []any) {
+	recipient, args := t.repositoryVisibleSQL("a.repository_id")
+	reader, readerArgs := t.repositoryVisibleSQL("r.repository_id")
+	return recipient + " AND " + reader, append(args, readerArgs...)
+}
+
 // Account searches filter search and participant matches before selecting a
 // thread. Internal unscoped observations retain the store's search contract;
 // they do not create a browser principal.
