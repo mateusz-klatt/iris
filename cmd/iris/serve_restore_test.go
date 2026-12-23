@@ -198,7 +198,7 @@ func TestServeSaysWhenItStartsOnARestoredBackup(t *testing.T) {
 				if err != nil {
 					t.Errorf("the hub did not exit cleanly: %v", err)
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(hangLimit):
 				t.Error("the hub did not stop")
 			}
 		})

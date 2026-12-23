@@ -36,7 +36,7 @@ func serveFor(t *testing.T, db string, up time.Duration) string {
 		select {
 		case <-listening:
 			time.Sleep(up)
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Error("the hub did not listen")
 		}
 		stop()
@@ -45,7 +45,7 @@ func serveFor(t *testing.T, db string, up time.Duration) string {
 			if err != nil {
 				t.Errorf("the hub did not stop cleanly: %v", err)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangLimit):
 			t.Error("the hub did not stop")
 		}
 	})
