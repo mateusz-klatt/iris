@@ -35,6 +35,7 @@ var (
 	endMarkerStat           = os.Stat
 	endMarkerOpen           = openEndMarkerDirectory
 	endMarkerReadGeneration = readEndMarkerGeneration
+	endMarkerScanAfter      = time.After
 	endMarkerScanFlight     = make(chan struct{}, 1)
 )
 
@@ -155,12 +156,10 @@ func scanDamagedEndMarkers(ctx context.Context, tokenFile, fallbackTokenFile str
 		<-endMarkerScanFlight
 		done <- result
 	}()
-	timer := time.NewTimer(endMarkerScanWait(ctx, config.timeout))
-	defer timer.Stop()
 	select {
 	case result := <-done:
 		return result
-	case <-timer.C:
+	case <-endMarkerScanAfter(endMarkerScanWait(ctx, config.timeout)):
 		return progress.snapshot(endMarkerScanTimeoutReason(ctx))
 	case <-ctx.Done():
 		return progress.snapshot("context cancelled")

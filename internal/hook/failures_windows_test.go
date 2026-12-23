@@ -37,7 +37,7 @@ func TestFailureLogPreservesAFileHeldWithoutSharing(t *testing.T) {
 				return token
 			}
 			return ""
-		}, after: never, logAfter: never}).Run()
+		}, after: never, logAfter: never, lockClock: stands}).Run()
 		assertAllow(t, ClientKimi, out)
 	})
 	if entries, err := ReadRecentFailures(token, 10); err != nil || len(entries) != 1 || entries[0].Stage != "session" {

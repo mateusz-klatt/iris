@@ -74,7 +74,7 @@ func TestHookSharesItsProfileWithSuccessionAndFailureLogging(t *testing.T) {
 				Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
 				Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
 				Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-				after: never, logAfter: never, configAfter: never,
+				after: never, logAfter: never, lockClock: stands, configAfter: never,
 			}
 			assertAllow(t, ClientClaude, r.Run())
 			if reads != 1 || requests != 1 {
@@ -122,7 +122,7 @@ func TestHookSendsSuccessionProofFromARegularClientJSON(t *testing.T) {
 		Stdin: strings.NewReader(`{"session_id":"s","cwd":` + quote(root) + `}`),
 		Hub:   &hubclient.Client{Config: hubclient.EnvConfig{Getenv: env, DefaultTokenFile: token}, HTTP: &http.Client{Transport: transport}},
 		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: root}, nil },
-		after: never, logAfter: never, configAfter: never,
+		after: never, logAfter: never, lockClock: stands, configAfter: never,
 	}
 	assertAllow(t, ClientClaude, r.Run())
 	if len(proofs) != 1 || !proofs[0] {
@@ -184,7 +184,7 @@ func TestHookUsesOneHubProfileForHostURLAndToken(t *testing.T) {
 						Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 							return map[string]string{}, nil
 						},
-						after: never, logAfter: never, shellTimeout: handTimeout,
+						after: never, logAfter: never, lockClock: stands, shellTimeout: handTimeout,
 					}
 					out := r.Run()
 					wantRequests := 0
@@ -242,7 +242,7 @@ func TestHookRefusesToRegisterWithoutAMachineName(t *testing.T) {
 		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 			return map[string]string{}, nil
 		},
-		after: never, logAfter: never, shellTimeout: handTimeout,
+		after: never, logAfter: never, lockClock: stands, shellTimeout: handTimeout,
 	}.Run()
 	if requests != 0 {
 		t.Fatalf("registered %d times without a machine name", requests)
@@ -336,7 +336,7 @@ func TestHookKeepsSessionProofInItsResolvedProfile(t *testing.T) {
 		Status: func(context.Context, string, gitinfo.Scope, *gitinfo.Attempt) (map[string]string, error) {
 			return map[string]string{}, nil
 		},
-		after: never, logAfter: never, shellTimeout: handTimeout,
+		after: never, logAfter: never, lockClock: stands, shellTimeout: handTimeout,
 	}
 	runShell := func() {
 		t.Helper()
@@ -374,7 +374,7 @@ func TestHookCanConsumeAnExplicitPathWakeWithoutLoadingTheProfile(t *testing.T) 
 		ClientName: "codex", EventName: "UserPromptSubmit", Stdin: bytes.NewReader(payload), Getenv: env,
 		Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
 		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, errors.New("repo discovery failed") },
-		after: never, logAfter: never,
+		after: never, logAfter: never, lockClock: stands,
 	}
 	assertAllow(t, ClientCodex, r.Run())
 	if got := newestAttempt(wakeOf(t, mem, session))["consumed_ms"]; got == nil {
@@ -404,7 +404,7 @@ func TestNoNetworkCanarySkipsTheHubProfile(t *testing.T) {
 		},
 		Hub:   &hubclient.Client{Config: cfg, HTTP: &http.Client{Transport: transport}},
 		Find:  func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo },
-		after: never, logAfter: never,
+		after: never, logAfter: never, lockClock: stands,
 	}
 	out := r.Run()
 	assertAllow(t, ClientClaude, out)

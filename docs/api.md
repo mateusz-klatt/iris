@@ -687,6 +687,10 @@ the recipient whose copy stays:
 `handled` before that copy's reader has said so. Count the two entries as one recipient. Once the
 mailbox with the copy that stays is forgotten, the duplicate's entry is left out as well.
 
+A later handover can open the settled copy again. Its entry then has no `duplicate_of` and goes back
+to `pending`, also from `acked` or `handled`, because nobody had read that copy. The other recipient
+keeps its state.
+
 The hub can't tell which copies were settled before it knew `duplicate_of`, or by an older hub after
 a rollback. Their entries have no `duplicate_of` and say `acked`, although nobody may have read the
 message.
@@ -761,8 +765,9 @@ age.
 | `limit` | this many agents in a page, 50 by default and 100 at most |
 | `before` | the next page. Pass the `next` of the page before and the same other parameters. A cursor of another list is `bad_request` |
 
-Live agents come first, then the most recently seen, then by name. A row has the same fields as in the
-whole list, and the repository's human inbox is left out. The last page has no `next`. An
+Live agents come first, and both groups are in the order of names. The pages are no snapshot: an agent
+whose session starts or ends between two calls can be missing or be listed twice. A row has the same
+fields as in the whole list, and the repository's human inbox is left out. The last page has no `next`. An
 `execution_id` is checked for every token here, also with `all=1`. A hub up to 1.1 doesn't have this
 route and answers `404 not_found`, "unknown API route".
 

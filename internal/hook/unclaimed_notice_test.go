@@ -69,7 +69,7 @@ func TestOtherClientsAnswerAnUnusablePathAsBefore(t *testing.T) {
 				},
 				Host:     func() string { return "testhost" },
 				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-				after:    never, logAfter: never,
+				after:    never, logAfter: never, lockClock: stands,
 			}.Run()
 			assertAllow(t, c, out)
 			if len(out.Stderr) != 0 || len(files)+len(plain) != 0 {
@@ -191,7 +191,7 @@ func runNoticePatch(t *testing.T, h Hub, paths ...string) Output {
 		Find:     func(string) (gitinfo.Repo, error) { return repo, nil },
 		Host:     func() string { return "testhost" },
 		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-		after:    never, logAfter: never,
+		after:    never, logAfter: never, lockClock: stands,
 	}.Run()
 }
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -306,15 +307,22 @@ func TestDoctorMarkerScanDeadlineAndSingleFlight(t *testing.T) {
 		<-release
 		return 4, nil
 	}
+	// The time ends when the scan has reached the marker, however slow the machine is.
+	originalAfter := endMarkerScanAfter
+	var waits []time.Duration
+	endMarkerScanAfter = func(wait time.Duration) <-chan time.Time {
+		waits = append(waits, wait)
+		<-started
+		return time.After(0)
+	}
 	defer func() {
 		releaseRead()
-		endMarkerReadGeneration = original
+		endMarkerReadGeneration, endMarkerScanAfter = original, originalAfter
 		endMarkerScanFlight <- struct{}{}
 		<-endMarkerScanFlight
 	}()
 
 	res, upload := runEndedMarkerDoctorWithOptions(t, layout, Options{TokenFile: token, markerScanTimeout: 20 * time.Millisecond}, now)
-	<-started
 	assertIncompleteMarkerScan(t, res, "time budget exceeded", 1, 0)
 	if report := res.Format(); !strings.Contains(report, "not rechecked") || !strings.Contains(report, "current state of an observed damaged end marker is unknown") {
 		t.Fatalf("unreached observation was given a verdict:\n%s", report)
@@ -325,19 +333,18 @@ func TestDoctorMarkerScanDeadlineAndSingleFlight(t *testing.T) {
 		HubUp: true, TokenOK: true,
 		Report: Report{Clients: []ClientReport{{Client: integrate.Claude, Status: StatusOK}}},
 	}
-	secondStart := time.Now()
 	if err := applyFailures(&second, token, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(secondStart); elapsed >= 100*time.Millisecond {
-		t.Fatalf("second scan did not return immediately: %s", elapsed)
+	if !slices.Equal(waits, []time.Duration{20 * time.Millisecond}) {
+		t.Fatalf("the scans waited %v, want only the first one to wait", waits)
 	}
 	assertIncompleteMarkerScan(t, second, "previous end-marker scan still running", 0, 0)
 
 	releaseRead()
 	endMarkerScanFlight <- struct{}{}
 	<-endMarkerScanFlight
-	endMarkerReadGeneration = original
+	endMarkerReadGeneration, endMarkerScanAfter = original, originalAfter
 	later := Result{
 		HubUp: true, TokenOK: true,
 		Report: Report{Clients: []ClientReport{{Client: integrate.Claude, Status: StatusOK}}},

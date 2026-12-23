@@ -33,7 +33,7 @@ func runSingleEdit(t *testing.T, hub Hub, find func(string) (gitinfo.Repo, error
 		ClientName: "claude", EventName: "PreToolUse", Stdin: bytes.NewReader(body), Getenv: getenv,
 		Hub: hub, Find: find, Host: func() string { return "testhost" },
 		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-		after:    never, logAfter: never,
+		after:    never, logAfter: never, lockClock: stands,
 	}.Run()
 	if len(unclaimed) == 0 {
 		assertAllow(t, ClientClaude, out)

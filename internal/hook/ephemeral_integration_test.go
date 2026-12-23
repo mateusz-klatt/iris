@@ -63,7 +63,7 @@ func TestEphemeralHooksUseHostContextAndLeaveEditsUnclaimed(t *testing.T) {
 			t.Errorf("ephemeral hook attempted to read git status in %q", dir)
 			return gitinfo.StatusScope(ctx, dir, scope, attempt)
 		},
-		ShellDeadline: time.Hour, after: never, logAfter: never,
+		ShellDeadline: time.Hour, after: never, logAfter: never, lockClock: stands,
 	}
 	run := func(r Runner, event, payload string) Output {
 		t.Helper()

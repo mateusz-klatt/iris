@@ -47,7 +47,7 @@ func TestThePromptHookSaysEachNewEventOnce(t *testing.T) {
 	prompt := func() string {
 		t.Helper()
 		event, payload := promptPayload(ClientClaude, root)
-		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 		if out.Exit != 0 {
 			t.Fatalf("exit %d: %s", out.Exit, out.Stderr)
 		}
@@ -94,9 +94,9 @@ func TestSessionStartCountsAsSaid(t *testing.T) {
 	calls := 0
 	hub := attentionHub{now: now, calls: &calls}
 	start := `{"session_id":"s","cwd":` + quote(root) + `,"hook_event_name":"SessionStart"}`
-	Runner{ClientName: "claude", EventName: "SessionStart", Stdin: strings.NewReader(start), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+	Runner{ClientName: "claude", EventName: "SessionStart", Stdin: strings.NewReader(start), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	event, payload := promptPayload(ClientClaude, root)
-	out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 	if strings.Contains(string(out.Stdout), "Iris:") {
 		t.Fatalf("SessionStart's count repeated: %s", out.Stdout)
 	}
@@ -114,7 +114,7 @@ func TestSessionStartStatesTheFreedPathsItCountsAsSaid(t *testing.T) {
 	hub := attentionHub{now: now, calls: &calls}
 	run := func(event, payload string) string {
 		t.Helper()
-		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never}.Run()
+		out := Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: env, after: never, logAfter: never, lockClock: stands}.Run()
 		if out.Exit != 0 {
 			t.Fatalf("exit %d: %s", out.Exit, out.Stderr)
 		}
@@ -140,7 +140,7 @@ func TestOnlyClientsWithPromptContextAsk(t *testing.T) {
 		calls := 0
 		hub := attentionHub{now: &hubclient.Attention{Unread: 1}, calls: &calls}
 		event, payload := promptPayload(c, root)
-		out := Runner{ClientName: string(c), EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: failureEnv(t), after: never, logAfter: never}.Run()
+		out := Runner{ClientName: string(c), EventName: event, Stdin: strings.NewReader(payload), Hub: hub, Getenv: failureEnv(t), after: never, logAfter: never, lockClock: stands}.Run()
 		want := carriesPromptContext(c)
 		if (calls == 1) != want {
 			t.Errorf("%s: %d calls, carries context %v", c, calls, want)
@@ -155,7 +155,7 @@ func TestOnlyClientsWithPromptContextAsk(t *testing.T) {
 func TestAPromptHookThatCannotReachTheHubStaysQuiet(t *testing.T) {
 	root := gitRepo(t)
 	event, payload := promptPayload(ClientCodex, root)
-	out := Runner{ClientName: "codex", EventName: event, Stdin: strings.NewReader(payload), Hub: scriptHub{regErr: context.DeadlineExceeded}, Getenv: failureEnv(t), after: never, logAfter: never}.Run()
+	out := Runner{ClientName: "codex", EventName: event, Stdin: strings.NewReader(payload), Hub: scriptHub{regErr: context.DeadlineExceeded}, Getenv: failureEnv(t), after: never, logAfter: never, lockClock: stands}.Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "Iris:") {
 		t.Fatalf("exit %d: %s", out.Exit, out.Stdout)
 	}
@@ -293,7 +293,7 @@ func TestAnAllowedEditSaysNewEventsOnClientsThatShowIt(t *testing.T) {
 		calls := 0
 		at := &hubclient.Attention{Unread: 1}
 		hub := attentionTouchHub{attentionHub: attentionHub{now: &hubclient.Attention{}, calls: &calls}, touchAt: at}
-		out := Runner{ClientName: string(c), EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(c, root)), Hub: hub, Getenv: failureEnv(t), after: never, logAfter: never}.Run()
+		out := Runner{ClientName: string(c), EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(c, root)), Hub: hub, Getenv: failureEnv(t), after: never, logAfter: never, lockClock: stands}.Run()
 		said := strings.Contains(string(out.Stdout)+string(out.Stderr), "1 unread message")
 		if said != carriesToolContext(c) {
 			t.Fatalf("%s: said %v, carries %v: %s", c, said, carriesToolContext(c), out.Stdout)

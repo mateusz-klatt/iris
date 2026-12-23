@@ -971,7 +971,15 @@ assistant to send mail ([connectors.md](connectors.md#sending)). It needs `--con
 ten assistants of their own on the console's Account page, with any HTTPS callback
 ([connectors.md](connectors.md#in-the-console), [ADR 050](adr/050-self-service-connector-clients.md)).
 Without it only the owner registers clients. Removing it stops new registrations and keeps the
-existing ones; `iris connector client list` shows whose each client is.
+existing ones; `iris connector client list` shows whose each client is. Two consequences to know before
+you turn it on:
+
+- **Links that leave the hub.** Whoever can add an assistant with a callback of their choice can make
+  a link to this hub that sends a browser on to that address, without a sign-in.
+- **A restored backup brings removed assistants back,** without their connections. Ask people to look
+  through **Assistants you added** after a restore, above all anyone who removed one because its secret
+  had leaked.
+
 Discovery routes are registered only when enabled, so `/.well-known` behaves like any unknown
 path while connectors are off. Migration 040 keeps issued grants and rotates the key for pending
 consent. Start a fresh authorization for any consent page left open during the upgrade.

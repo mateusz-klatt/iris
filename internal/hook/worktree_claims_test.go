@@ -82,7 +82,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 		return (Runner{
 			ClientName: "claude", EventName: "PreToolUse", Stdin: bytes.NewReader(body),
 			Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
-			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 		}).Run()
 	}
 	register := func(checkout, session string) hubclient.SessionResponse {
@@ -184,7 +184,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 		return (Runner{
 			ClientName: "claude", EventName: event, Stdin: bytes.NewReader(body), ShellDeadline: time.Minute,
 			Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
-			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 		}).Run()
 	}
 	assertAllow(t, ClientClaude, shell("PreToolUse"))
@@ -217,7 +217,7 @@ func TestLinkedWorktreesUseTheOwnerPolicyThroughTheHookAndGuard(t *testing.T) {
 	ended := (Runner{
 		ClientName: "claude", EventName: "SessionEnd", Stdin: bytes.NewReader(endBody),
 		Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return host },
-		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 	}).Run()
 	assertAllow(t, ClientClaude, ended)
 	if err := client.Do(ctx, "GET", "/v1/claims?repository_id="+url.QueryEscape(holder.RepositoryID), nil, &listed); err != nil {

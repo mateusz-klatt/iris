@@ -81,7 +81,7 @@ func TestCapturedPowerShellWriteIsReconciledLikeBash(t *testing.T) {
 		// This checks the captured tool's reconciliation, not the speed of git or the
 		// test hub. after: never disables the outer timer, but not the shell's own
 		// context deadline. Budget tests separately assert the production fail-open limit.
-		out := Runner{ClientName: string(ClientClaude), EventName: event, Stdin: bytes.NewReader(raw), Getenv: getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, ShellDeadline: time.Hour, after: never, logAfter: never}.Run()
+		out := Runner{ClientName: string(ClientClaude), EventName: event, Stdin: bytes.NewReader(raw), Getenv: getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, ShellDeadline: time.Hour, after: never, logAfter: never, lockClock: stands}.Run()
 		failures, err := ReadRecentFailures(token, 10)
 		if err != nil || len(failures) != 0 {
 			t.Fatalf("%s hook failed: failures=%+v log error=%v stdout=%s stderr=%s", event, failures, err, out.Stdout, out.Stderr)
