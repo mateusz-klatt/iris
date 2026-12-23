@@ -17,11 +17,13 @@ test:
 	CGO_ENABLED=0 $(GO) test -timeout 20m ./...
 	CGO_ENABLED=0 $(GO) test $(GITHUB_TOOLS)
 
-# The detector leaves out the modernc.org packages, which are SQLite as Go code: it spent most of its
-# time there. So it finds no race inside SQLite, and none on memory of Iris that SQLite reads, such as
-# the bytes of an argument. It watches Iris and every other package. CI runs this target too.
+# The detector leaves out one package, modernc.org/sqlite/lib. That is SQLite itself as Go code, where it
+# spent most of its time. So it finds no race inside SQLite. It watches everything else, and it must watch
+# the other modernc.org packages: they use sync.Map, and the linker can take their copy of that code for
+# the whole program. An unwatched copy hides the order that a sync.Map gives, and correct code is then
+# reported as a race. CI runs this target too.
 race:
-	CGO_ENABLED=1 $(GO) test -race -gcflags='modernc.org/...=-race=false' -timeout=45m ./...
+	CGO_ENABLED=1 $(GO) test -race -gcflags='modernc.org/sqlite/lib=-race=false' -timeout=45m ./...
 
 compat:
 	$(GO) vet -tags compat ./...
