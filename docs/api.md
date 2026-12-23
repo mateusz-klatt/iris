@@ -408,9 +408,9 @@ The hub may shorten an unusually long first conflict or message to keep the deci
 for an allowed edit too. `granted_omitted`, `ignored_omitted`, `unclaimed_omitted` and
 `advisories_omitted` count the rest and appear only when something was left out. Every grant
 stands whether or not it is listed. A message shortens a conflict's path and holder to 256 bytes
-each, counted before control characters are escaped, and describes at most 20 advisories. The
-same conflict budget applies to explicit claim refusals, where the count appears inside
-`error.details`.
+each inside a JSON string, escaped control characters included, and describes at most 20
+advisories. The same conflict budget applies to explicit claim refusals, where the count appears
+inside `error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its

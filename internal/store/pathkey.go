@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 
+	"github.com/mateusz-klatt/iris/internal/budget"
 	"github.com/mateusz-klatt/iris/internal/display"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -78,6 +79,20 @@ func heldBy(c map[string]any) string {
 	return fmt.Sprintf("%s is held by %s as %s", path, holder, claimed)
 }
 
-// inlineShort is a value as a message names it: on one line and at most guardStringBudget
-// bytes before escaping.
-func inlineShort(v any) string { return display.Inline(boundGuardText(fmt.Sprint(v))) }
+// inlineShort is a value as a message names it: on one line and at most guardStringBudget bytes
+// inside a JSON string. It counts the text as written, because one DEL byte becomes an escape of
+// seven. A cut falls between two characters of the value, so no escape is left half written.
+func inlineShort(v any) string {
+	const mark = "…"
+	s := fmt.Sprint(v)
+	used, end := 0, 0
+	for i, r := range s {
+		if used <= guardStringBudget-budget.Encoded(mark) {
+			end = i
+		}
+		if used += budget.Encoded(display.Inline(string(r))); used > guardStringBudget {
+			return display.Inline(s[:end]) + mark
+		}
+	}
+	return display.Inline(s)
+}
