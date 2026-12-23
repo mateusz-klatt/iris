@@ -242,5 +242,10 @@ func (t *transaction) migrateSchema(now func() time.Time) error {
 			return err
 		}
 	}
+	if version < connectorOwnerVersion {
+		if _, err := t.exec(connectorOwnerSchema); err != nil {
+			return err
+		}
+	}
 	return nil
 }

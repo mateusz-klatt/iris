@@ -158,9 +158,9 @@ type Runner struct {
 	// opened is when the current stream opened. A drop after a stream that stayed up for
 	// at least the cap starts the backoff again; one that closes at once keeps backing off.
 	opened time.Time
-	// acked and ackedStream are the cursor last saved at the hub. received, when set,
-	// sees each frame once it is counted and any save it allowed is done; tests use it
-	// to know what the monitor holds.
+	// acked and ackedStream are the cursor last saved at the hub, or nothing since a reset.
+	// received, when set, sees each frame once it is counted and any save it allowed is
+	// done; tests use it to know what the monitor holds.
 	acked       int64
 	ackedStream string
 	received    func(Frame)
@@ -494,6 +494,10 @@ func (r *Runner) connect(ctx context.Context, b binding.Bound, cursor *int64, st
 				}
 				*cursor = snapshot.High
 				*stream = snapshot.Stream
+				// Nothing saved before the reset still counts. A hub restored from an unmarked copy
+				// keeps the stream but holds only the cursor saved before the backup, so this
+				// position must be saved although it is below the last one.
+				r.acked, r.ackedStream = 0, ""
 				waiting := snapshot.Snapshot.Unread
 				if snapshot.Pending != nil { // an older hub does not send it
 					waiting = *snapshot.Pending

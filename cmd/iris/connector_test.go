@@ -63,13 +63,15 @@ func TestConnectorClientListAndRemove(t *testing.T) {
 	var path string
 	client := tokenClient(t, func(w http.ResponseWriter, r *http.Request) {
 		path = r.Method + " " + r.URL.EscapedPath()
-		_, _ = w.Write([]byte(`{"clients":[{"client_id":"cc_1","name":"Claude","auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb","https://b.example/cb"],"grants":2}]}`))
+		_, _ = w.Write([]byte(`{"clients":[{"client_id":"cc_1","name":"Claude","auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb","https://b.example/cb"],"grants":2},
+ {"client_id":"cc_2","owner_account_id":"ca_1","name":"ChatGPT","auth_method":"client_secret_post","redirect_uris":["https://c.example/cb"],"grants":0}]}`))
 	})
 	var out bytes.Buffer
 	if err := connectorCommand(context.Background(), client, []string{"client", "list"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if path != "GET /v1/connector/clients" || out.String() != "cc_1\tClaude\tclient_secret_basic\tgrants=2\thttps://a.example/cb https://b.example/cb\n" {
+	if path != "GET /v1/connector/clients" || out.String() != "cc_1\tClaude\tclient_secret_basic\tgrants=2\tshared\thttps://a.example/cb https://b.example/cb\n"+
+		"cc_2\tChatGPT\tclient_secret_post\tgrants=0\towner=ca_1\thttps://c.example/cb\n" {
 		t.Fatalf("%s %q", path, out.String())
 	}
 	out.Reset()

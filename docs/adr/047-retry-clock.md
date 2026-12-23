@@ -116,10 +116,10 @@ That clock keeps a jump that was corrected before the start, so the hub could se
 
 ## What this cannot do
 
-- **A client's own clock.** For `send`, `iris mcp` derives a key from the call, the Execution, its
-  generation and a ten-minute window on the client's wall clock. A repeat in a new session or across
-  the window's edge, or a jump of that clock, makes a new key, and the hub sends again. An explicit key
-  avoids the last two. The window is in the client, so it needs a change of its own.
+- **A client's own clock.** For `send`, `iris mcp` derives a key from the call, the session and a
+  ten-minute window on the client's wall clock. A repeat in another session or across the window's edge,
+  or a jump of that clock, makes a new key, and the hub sends again. An explicit key avoids the last
+  two. The window is in the client, so it needs a change of its own.
 - **Reading.** The record proves that the hub stored the message once, not that somebody read it once.
 - **A restored backup.** The clock resumes from the backup's value, and records made after the backup
   are gone with the messages they describe.

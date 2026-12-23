@@ -136,6 +136,45 @@ func TestConsoleObjectRoutingUsesPathIDsAndReturnsOperationResults(t *testing.T)
 	consoleRoute(t, h, server, cookie, csrf, "GET", "/v1/ui/messages/unknown/status", "", 404)
 }
 
+// Two repositories are merged while the console shows a thread. The read names the message that
+// was on the screen, and the one the merge added stays unread. A console opened before the hub
+// took names sends only the watermark, which marks everything up to it, as before.
+func TestConsoleReadMarksOnlyTheMessagesItNames(t *testing.T) {
+	h, server := setup(t)
+	h.console = newConsoleAuth(make([]byte, 32))
+	_, cookie, csrf := routeConsoleAccount(t, h, "Operator", "operator")
+	into := register(t, server, 1)["repository_id"].(string)
+	source := request(t, server, "POST", "/v1/sessions", map[string]any{"client": "codex", "session_id": "source", "host": "host", "cwd": "/source", "worktree": "/source", "remote_url": "https://example.com/source.git", "root_commit": "source", "source": "hook"}, 200)
+	send := func(key, replyTo, to string) string {
+		message := authority(source)
+		message["key"], message["reply_to"], message["to"], message["subject"], message["body"] = key, replyTo, []string{to}, key, key
+		return request(t, server, "POST", "/v1/messages", message, 200)["message_id"].(string)
+	}
+	thread := send("to the source's operator", "", "human")
+	shown := send("to the destination's operator", thread, "human:"+into)
+	detail := consoleRoute(t, h, server, cookie, csrf, "GET", "/v1/ui/threads/"+thread+"?repository_id="+into, "", 200)
+	if messages := detail["messages"].([]any); len(messages) != 1 || messages[0].(map[string]any)["id"] != shown || detail["high_water_message_id"] != shown {
+		t.Fatalf("the destination shows %v, want only %s", detail, shown)
+	}
+	request(t, server, "POST", "/v1/admin/merge", map[string]any{"from_repository_id": source["repository_id"], "into_repository_id": into}, 200)
+
+	path := "/v1/ui/threads/" + thread + "/read/" + shown
+	for _, step := range []struct {
+		name, body string
+		status     int
+		read       any
+	}{
+		{"the message shown", `{"repository_id":"` + into + `","message_ids":["` + shown + `"]}`, 200, 1.0},
+		{"the same again", `{"repository_id":"` + into + `","message_ids":["` + shown + `"]}`, 200, 0.0},
+		{"a list that names nothing", `{"repository_id":"` + into + `","message_ids":[]}`, 400, nil},
+		{"an older console", `{"repository_id":"` + into + `","last_message_id":"` + shown + `"}`, 200, 1.0},
+	} {
+		if out := consoleRoute(t, h, server, cookie, csrf, "POST", path, step.body, step.status); out["read"] != step.read {
+			t.Fatalf("%s: %v, want %v marked", step.name, out, step.read)
+		}
+	}
+}
+
 func TestConsoleRouteInputFailuresCannotFallThroughToLegacyAuthority(t *testing.T) {
 	h, server := setup(t)
 	h.console = newConsoleAuth(make([]byte, 32))

@@ -691,6 +691,28 @@ func TestMonitorCursorAnnouncesWaitingMailUntilTheMonitorSavesItsCursor(t *testi
 	}
 }
 
+// The hub only ever moves a saved cursor forward. A monitor can send a position that a restored
+// log does not have. If the hub kept it, every later monitor would start beyond the end of the
+// log and be reset again, until the log gets there.
+func TestAPositionThatNeedsAResetIsNotSaved(t *testing.T) {
+	s, _, _ := testStore(t)
+	a, _ := session(t, s, 1)
+	read := func(after int64) map[string]any {
+		t.Helper()
+		r := a
+		r.ConsumerID, r.After = "iris-watch", after
+		return call(t, s, "events", r)
+	}
+	end := number(read(0)["high_water"])
+	read(end)
+	if out := read(end + 100); out["reset"] != true {
+		t.Fatalf("a position beyond the log got %v", out)
+	}
+	if start := number(call(t, s, "monitor_cursor", a)["cursor"]); start != end {
+		t.Fatalf("the next monitor starts at %d, and the log ends at %d", start, end)
+	}
+}
+
 func TestEventsMarkMailAlreadyFetched(t *testing.T) {
 	s, _, _ := testStore(t)
 	a, _ := session(t, s, 1)

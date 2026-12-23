@@ -57,6 +57,11 @@ func (h *Hub) EnableConnectorPeople() {
 	h.store.EnableConnectorPeople()
 }
 
+// EnableConnectorSelfRegister lets a signed-in person register a connector client of their own in
+// the console (iris serve --connector-self-register, ADR 050). Configure it before serving. It has
+// no effect without EnableConnectors.
+func (h *Hub) EnableConnectorSelfRegister() { h.connectorSelfRegister = true }
+
 // EnableConnectors serves the connector's OAuth routes and consent API (iris serve --connectors).
 // Configure it after SetPublicURL and before serving.
 func (h *Hub) EnableConnectors() error {

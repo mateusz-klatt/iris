@@ -39,8 +39,8 @@ func (s *Store) RetainConnectorAccess(resource string) {
 
 // loadConnectorAccess seeds admission after migration and any restore revocation.
 func (t *transaction) loadConnectorAccess() error {
-	rows, err := t.rows(`SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant g
- JOIN ConsoleAccount a ON a.id=g.account_id WHERE g.access_expires_ms>? AND `+connectorAccountEligibleSQL, t.connectorNow())
+	rows, err := t.rows(`SELECT g.id,g.access_digest,g.resource,g.access_expires_ms FROM ConnectorGrant g`+connectorGrantPartiesSQL+`
+ WHERE g.access_expires_ms>? AND `+connectorGrantEligibleSQL, t.connectorNow())
 	if err != nil {
 		return err
 	}

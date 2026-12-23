@@ -750,9 +750,10 @@ history and must never be used as a substitute.
    using `iris admin contact` first. A source-only contact transfers; an existing
    destination contact remains. These choices are never made by the merge.
 
-5. On the operator's machine, explicitly set `IRIS_HUB_URL` and `IRIS_TOKEN_FILE`
-   to the intended hub and its owner token. Review a fresh dry run there, then run
-   the same command without `--dry-run`. Each call uses one transaction; a refusal
+5. On the operator's machine, explicitly set `IRIS_HUB_URL` to the intended hub, and
+   name its owner token before the subcommand:
+   `iris admin --owner-token-file OWNER-PATH merge ...`. Review a fresh dry run there,
+   then run the same command without `--dry-run`. Each call uses one transaction; a refusal
    or storage failure rolls back every change. A dry run reserves nothing and
    does not expire leases. New claims or contact changes between calls can cause
    the real run to refuse safely.
@@ -1000,6 +1001,7 @@ separate private file (0600 on Unix or an owner-only DACL on Windows), run
 interruption so the new owner file takes effect), and check owner access there with
 `iris token --owner-token-file OWNER-PATH list`. Then issue and install a bound client token
 using the [cutover runbook](host-token-cutover.md#4-issue-and-install-one-token-per-installation).
+The `iris admin` commands that call the hub take the same option, also before the subcommand.
 ADR 040 also asks for the owner secret to be rotated at cutover, since a copy of it stayed
 in the client file until now.
 

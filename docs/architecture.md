@@ -285,9 +285,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    This is safe only where no two calls in a conversation share an ID. If two did, an identical
    later edit would be taken for a retry of the first, and get `lost` once that claim had ended. The
    `PreToolUse-*-repeat-*` and `-shell-*` captures show a new ID for each repeat, from Claude Code
-   2.1.346 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID, or a
-   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed,
-   not a promise by either vendor. So the denial needs all four:
+   2.1.346 and 2.1.357 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a
+   random UUID, or a bare version 7 UUID for a patch that Codex takes out of a shell command). That is
+   what was observed, not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
    - the ID comes from `tool_use_id`, and no other ID field disagrees;
@@ -942,8 +942,9 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   and every use rechecks that the account can read the message's current repository.
 - **Event**: the ordered log and outbox. **Cursor** per consumer. **Operation** for idempotent
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
-  different request returns 409. Console accounts and connectors have a table of their own for
-  this, `ConsoleOperation`.
+  different request returns 409. A send repeated by a later generation of the same session is the
+  same request. Console accounts and connectors have a table of their own for this,
+  `ConsoleOperation`.
 - **RetryClock**: the saved value of the clock that dates these retry records and decides their
   age ([ADR 047](adr/047-retry-clock.md)). It counts only the time that the hub has been running,
   so no jump of the wall clock makes a record older. A record lives for 24 hours of that time. Each
@@ -1644,8 +1645,12 @@ grant's scopes narrow it further: `iris.read` allows `ui_overview`, `ui_threads`
 `--connector-send`, `iris.people` adds `ui_people` and `ui_mail` with `--connector-people`, and every other operation is
 `insufficient_scope`. A connector never acts as an Execution and has no machine authority. Only a
 signed-in console session approves or denies a request, and no bearer can. A connector token cannot
-do this either. The owner registers confidential clients. Their secrets are 384 random bits that
-the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
+do this either. The owner registers confidential clients, and any person may approve them. A client
+can also belong to one account ([ADR 050](adr/050-self-service-connector-clients.md)). Then only
+that account sees its consent page, approves it or holds its grants, and the hub refuses the client
+everywhere while its owner has no console access. The store checks this in every transaction that
+reads the client, and so do the admission at start and the restore check. Client secrets are 384
+random bits that the hub generates. Codes, access tokens, refresh tokens and client secrets are stored only as
 SHA-256 digests. Client authentication compares digests in constant time in a read snapshot,
 then rechecks the credential in the token transaction. A slow hash would let callers of the
 token endpoint fill the console's password work pool. The authorization endpoint stores nothing: it signs the request
@@ -2190,10 +2195,12 @@ admission serializes with revocation, and access changes wake idle sockets to
 close. A previously admitted frame may already be in transit. The frontend
 distinguishes an ordinary signed-out named session from `X-Iris-Console-Mode:
 closed`, which is set only when the console key is missing. The frontend
-reports that sign-in is unavailable and asks the user to contact the owner. An
-untrusted browser transport does not set that marker. Browser authentication
-uses named accounts only. Account creation on a fresh hub or explicit owner
-activation prepares a key for the next process; neither hot-opens a console.
+reports that sign-in is unavailable and asks the user to contact the owner. The
+marker describes the hub and not the request: a closed hub also sends it over an
+untrusted browser transport, and an open one refuses such a transport without
+it. Browser authentication uses named accounts only. Account creation on a fresh
+hub or explicit owner activation prepares a key for the next process; neither
+hot-opens a console.
 
 The transferred account forms retain the owner's export provenance (ADR 014's
 inventory). Named-account locale choices are saved with profile revisions and
@@ -2233,8 +2240,12 @@ with the greatest Message `rowid`, not the last message in display order. It pos
 a path segment, `POST /v1/ui/threads/{id}/read/{message_id}`. The hub requires that message to
 belong to the thread and be visible in the requested view, then acknowledges human deliveries
 whose Message `rowid` is no greater than its `rowid`. This insertion-order bound excludes later
-commits even if their wall-clock timestamps or random ids sort earlier. Thread detail orders
-messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
+commits even if their wall-clock timestamps or random ids sort earlier. The console also names the
+messages of that response with unread operator mail, and the hub acknowledges only those. The
+watermark alone cannot tell what was shown: a merge can bring the source repository's mail below it,
+in a thread the console already shows for the destination, and that mail stays unread until it is
+shown. A console opened before this names none and acknowledges up to its watermark. Thread detail
+orders messages by `(created_ms, rowid)`, and list titles select the first message in that same order.
 The snapshot's high water is that response's maximum `rowid`, so a wall-clock step back does
 not leave a message from the snapshot unread. A snapshot that omits `high_water_message_id` is
 not acknowledged; the console asks the operator to reload and keeps that hint for the opening

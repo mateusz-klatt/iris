@@ -107,7 +107,7 @@ it("acknowledges an in-flight opening once when saving the language emits a revi
   });
   const detail = within(await screen.findByRole("article", { name: "Rollout check" }));
   expect(detail.getByRole("textbox", { name: pl.operator.subject })).toHaveValue("Odp: Rollout check");
-  await waitFor(() => expect(readBodies).toEqual([{ repository_id: "", last_message_id: "ms_root" }]));
+  await waitFor(() => expect(readBodies).toEqual([{ repository_id: "", last_message_id: "ms_root", message_ids: ["ms_root"] }]));
   await act(async () => {
     finishOriginal(threadDetail);
     await original;

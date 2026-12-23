@@ -198,7 +198,7 @@ func TestConnectorRecordsFromBeforeTheUpgradeCount(t *testing.T) {
 		t.Run(at.String(), func(t *testing.T) {
 			f := newConnectorFixture(t)
 			p := f.sender(t, 1)
-			retentionWrite(t, f.s, removeRetryClockSchema+"DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42")
+			retentionWrite(t, f.s, removeConnectorOwnerSchema+removeRetryClockSchema+"DROP INDEX console_operation_connector_account; DROP INDEX console_operation_connector_time; PRAGMA user_version=42")
 			grant := f.grant(t)
 			for i := range connectorSendLimit {
 				request := f.fingerprint(fmt.Sprint("before ", i))

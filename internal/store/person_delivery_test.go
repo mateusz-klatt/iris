@@ -153,7 +153,7 @@ func everyStorageFault(t *testing.T, fault *storageFault, invoke func() error, c
 func TestPersonDeliveryMigrationStartsEveryAccountUnannounced(t *testing.T) {
 	s, clock, file := testStore(t)
 	account := createTestConsoleAccount(t, s, "Before", "operator")
-	if _, err := s.db.Exec(removePersonDeliverySchema + "PRAGMA user_version=41"); err != nil {
+	if _, err := s.db.Exec(removeConnectorOwnerSchema + removePersonDeliverySchema + "PRAGMA user_version=41"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

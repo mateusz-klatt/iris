@@ -76,6 +76,35 @@ func (r *restoringHub) stop() {
 	r.streams = nil
 }
 
+// restore stops the hub, closes its store and serves a copy of the backup at the same address, still
+// paused. An unmarked copy is one made some other way than `iris admin backup`.
+func (r *restoringHub) restore(t *testing.T, live *store.Store, backup string, marked bool) realHub {
+	t.Helper()
+	r.stop()
+	_ = live.Close()
+	path := filepath.Join(t.TempDir(), "restored.db")
+	raw, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !marked {
+		unmark(t, path)
+	}
+	restored, err := store.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	if restored.Restored() != marked {
+		t.Fatalf("restored %v, marked %v", restored.Restored(), marked)
+	}
+	r.serve(restored)
+	return realHub{restored, r.server.URL}
+}
+
 func within(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
@@ -171,29 +200,7 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			R := remembered.Load()
 
 			// The restore: the hub stops, the backup's copy goes in its place, sessions reattach.
-			rh.stop()
-			_ = live.Close()
-			restoredPath := filepath.Join(dir, "restored.db")
-			raw, err := os.ReadFile(saved)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(restoredPath, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if !marked {
-				unmark(t, restoredPath)
-			}
-			restored, err := store.Open(restoredPath, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = restored.Close() })
-			if restored.Restored() != marked {
-				t.Fatalf("restored %v, marked %v", restored.Restored(), marked)
-			}
-			rh.serve(restored)
-			hb := realHub{restored, rh.server.URL}
+			hb := rh.restore(t, live, saved, marked)
 			for _, s := range []struct {
 				id  string
 				gen int64
@@ -219,6 +226,120 @@ func TestARestoredHubAnnouncesMailBelowAMonitorsCursor(t *testing.T) {
 			want := map[bool]string{true: "Iris: 2 new messages. Use the inbox tool.\n", false: "Iris: 1 new message. Use the inbox tool.\n"}[marked]
 			if said := out.String()[before:]; said != want {
 				t.Fatalf("after the restore the monitor said %q, want %q", said, want)
+			}
+		})
+	}
+}
+
+// An unmarked copy keeps the stream and takes the sequence back. A monitor that reconnects while its
+// cursor is still ahead of that history is reset below it. It must save its positions from there on:
+// the restored hub knows only the cursor saved before the backup, so a monitor started later for the
+// same session would otherwise announce again everything that came after it.
+//
+// A monitor also saves a position as soon as its line is out, and a line it held when the hub
+// stopped comes out during the outage. That save can reach the restored hub before the reset
+// reaches the monitor, and it must not hide the positions saved after it.
+func TestAMonitorResetBelowItsCursorStillSavesWhatItAnnounces(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprint("old position saved first=", early), func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			livePath := filepath.Join(dir, "live.db")
+			live, err := store.Open(livePath, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = live.Close() })
+			rh := newRestoringHub(t, live)
+			h := realHub{live, rh.server.URL}
+			// register starts a session in a checkout, or reattaches it when it names its generation.
+			register := func(at realHub, id string, gen int64) (string, int64) {
+				out := at.call(t, "sessions", store.Request{Client: "claude", Host: "host", SessionID: id, Cwd: "/repo", Worktree: "/repo", Generation: gen})
+				return out["execution_id"].(string), out["generation"].(int64)
+			}
+			sender, senderGen := register(h, "sender", 0)
+			reader, readerGen := register(h, "reader", 0)
+			name, senderName := h.agentName(t, reader), h.agentName(t, sender)
+			clock := &testClock{at: time.Unix(1_800_000_000, 0)}
+			mail := func(at realHub, key string) {
+				// Past the window of the line before, so the monitor announces this mail as its frame arrives.
+				clock.Add(time.Minute)
+				at.call(t, "messages", store.Request{ExecutionID: sender, Generation: senderGen, Key: key, To: []string{name}, Body: key})
+			}
+			type monitor struct {
+				out   lines
+				saved atomic.Int64
+				seen  atomic.Pointer[Frame] // its line is out, and any save it allowed is done
+				stop  func()
+			}
+			// start runs `iris watch` for the reader's session, as its client does each time it starts one.
+			start := func() *monitor {
+				m := &monitor{}
+				r := &Runner{
+					Resolver: &binding.Resolver{Hub: &hubclient.Client{Config: testConfig{url: rh.server.URL}}, Client: "claude", Host: "host", Getenv: func(key string) string {
+						if key == "IRIS_EXECUTION" {
+							return reader
+						}
+						return ""
+					}},
+					Output:       &m.out,
+					Backoff:      5 * time.Millisecond,
+					Now:          clock.Now,
+					received:     func(f Frame) { m.seen.Store(&f) },
+					checkpointed: func(cursor int64) { m.saved.Store(cursor) },
+				}
+				runCtx, cancel := context.WithCancel(ctx)
+				done := make(chan struct{})
+				go func() { defer close(done); _ = r.Run(runCtx) }()
+				m.stop = func() { cancel(); <-done }
+				t.Cleanup(m.stop)
+				return m
+			}
+			first := start()
+			mail(h, "m0")
+			within(t, "the first announcement and its save", func() bool { return first.saved.Load() > 0 })
+			inBackup := first.saved.Load()
+			saved := filepath.Join(dir, "backup.db")
+			if err := backup.Run(ctx, livePath, saved, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			// After the backup: unrelated mail first, so that the monitor's next cursor stays ahead of
+			// everything this test commits after the restore.
+			for i := range 10 {
+				h.call(t, "messages", store.Request{ExecutionID: reader, Generation: readerGen, Key: fmt.Sprint("u", i), To: []string{senderName}, Body: "x"})
+			}
+			mail(h, "m1")
+			within(t, "the second announcement and its save", func() bool { return first.saved.Load() > inBackup })
+			ahead := first.saved.Load()
+
+			hb := rh.restore(t, live, saved, false)
+			register(hb, "sender", senderGen)
+			register(hb, "reader", readerGen)
+			clock.Add(time.Minute)
+			if early {
+				hb.call(t, "events", store.Request{ExecutionID: reader, Generation: readerGen, ConsumerID: "iris-watch", After: ahead})
+			}
+			rh.paused.Store(false)
+			const line = "Iris: 1 new message. Use the inbox tool.\n"
+			within(t, "the reset's announcement of m0", func() bool { return first.out.String() == strings.Repeat(line, 3) })
+			mail(hb, "m2")
+			within(t, "m2's frame", func() bool { return first.seen.Load().Cursor < ahead })
+			if said := first.out.String(); said != strings.Repeat(line, 4) {
+				t.Fatalf("the monitor said %q", said)
+			}
+			first.stop()
+
+			// Nothing new for the reader. The release is an event the next monitor is sent, but no wake, so
+			// once that monitor has dealt with it, it has said everything it is going to say.
+			hb.call(t, "touch", store.Request{ExecutionID: sender, Generation: senderGen, ToolCallID: "edit", Paths: []string{"a.go"}})
+			hb.call(t, "release", store.Request{ExecutionID: sender, Generation: senderGen, All: true})
+			second := start()
+			within(t, "the release's frame", func() bool {
+				f := second.seen.Load()
+				return f != nil && f.Kind == "claim_released" || second.out.String() != ""
+			})
+			if said := second.out.String(); said != "" {
+				t.Fatalf("a monitor started after the restore repeated %q", said)
 			}
 		})
 	}
