@@ -162,7 +162,8 @@ func (t *transaction) changeConsolePassword(accountID, hash string, recoverOpera
 		return err
 	}
 	t.notify = true
-	return nil
+	// It also ends the codes that the old one asked for. The computers themselves stay (ADR 051).
+	return t.dropEnrollments("owner_account_id=?", accountID)
 }
 
 func (s *Store) ChangeConsolePassword(ctx context.Context, p Principal, before ConsoleAccount, hash string) error {

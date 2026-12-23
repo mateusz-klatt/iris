@@ -12,6 +12,9 @@ func (t *transaction) check(r Request) (map[string]any, error) {
 	if r.Host == "" || r.Worktree == "" {
 		return nil, fail("bad_request", "host and worktree are required")
 	}
+	if err := t.requireCheckout(r); err != nil {
+		return nil, err
+	}
 	// A commit from another path to the same directory is from the same worktree (D6).
 	if err := t.canonicalWorktree(&r); err != nil {
 		return nil, err

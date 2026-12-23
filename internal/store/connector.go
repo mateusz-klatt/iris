@@ -757,15 +757,17 @@ func (t *transaction) scanConnectorGrants(cursor *connectorGrantCursor, stale *[
 	return scanned, rows.Err()
 }
 
-// revokeAllConnectorGrantsSQL forgets every connector credential. A restored database runs it:
+// dropRestoredCredentialsSQL forgets every connector credential. A restored database runs it:
 // it cannot know which grants were revoked after its backup was made (D13). It also forgets the
 // request signing key, so no request signed before the backup can be decided again, and the
-// next start makes a new key (ensureConnectorKeySQL).
-const revokeAllConnectorGrantsSQL = `DELETE FROM ConnectorCode;
+// next start makes a new key (ensureConnectorKeySQL). A copied enrollment code goes too, as it may
+// have been used or cancelled since (ADR 051).
+const dropRestoredCredentialsSQL = `DELETE FROM ConnectorCode;
 DELETE FROM ConnectorRefresh;
 DELETE FROM ConnectorRequestUsed;
 DELETE FROM ConnectorGrant;
-DELETE FROM ConnectorKey;`
+DELETE FROM ConnectorKey;
+DELETE FROM HostEnrollment;`
 
 // ensureConnectorKeySQL makes the request signing key if the database has none. Each start
 // runs it with newConnectorKey, so the authorization endpoint itself never writes.

@@ -492,6 +492,11 @@ func (t *transaction) explicitIn(r Request, route string) (map[string]any, error
 	if e.Outside {
 		return nil, noClaims()
 	}
+	if r.Checkout != nil {
+		if err = t.requireGroups(e, *r.Checkout); err != nil {
+			return nil, err
+		}
+	}
 	out, found, err := t.cached(e, r.Key, route, r)
 	if err != nil {
 		return nil, err

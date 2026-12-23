@@ -427,7 +427,14 @@ func (t *transaction) adoptRepository(r Request, repo string) error {
 // a repeated registration of an existing Execution. It never changes a known root.
 // An isolated repository takes no alias that another repository holds (ADR 032). A known
 // root ends its isolation, and it then publishes its aliases as any repository does.
+//
+// A member's token teaches the hub only where its own host keeps the repository. The remote and the
+// root place other hosts' checkouts too, so a member could name them for a repository that nobody
+// has opened yet, and its first session would then join the member's (ADR 051).
 func (t *transaction) rememberRepository(r Request, repo string) error {
+	if t.scope != nil {
+		r.RemoteURL, r.RootCommit = "", ""
+	}
 	aliases := localRepositoryAliases(r)
 	if remote := remoteAlias(r.RemoteURL); remote != "" {
 		aliases = append(aliases, remote)
@@ -544,18 +551,29 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	if r.Worktree == "" {
 		r.Worktree = r.Cwd
 	}
-	if err := t.canonicalWorktree(&r); err != nil {
+	// Nothing is learned from a checkout that the token may not write to (ADR 051). The session can
+	// still have its place elsewhere: an agent's shell can stand in such a checkout.
+	writable, err := t.writableCheckout(r)
+	if err != nil {
 		return nil, err
 	}
-	// A hook reads the checkout for each event. The other sources can repeat what they read once, and
-	// a session outside git has read no checkout, even where its directory is one.
-	if r.Source == "hook" && !outside {
-		if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
+	if writable {
+		if err := t.canonicalWorktree(&r); err != nil {
 			return nil, err
+		}
+		// A hook reads the checkout for each event. The other sources can repeat what they read once,
+		// and a session outside git has read no checkout, even where its directory is one.
+		if r.Source == "hook" && !outside {
+			if err := t.observeBranch(r.Host, "", r.WorktreeID, r.Worktree, r.Branch); err != nil {
+				return nil, err
+			}
 		}
 	}
 	e, err := scanExecution(t.row(executionSelect+"WHERE e.host_id=? AND e.client=? AND e.session_id=? AND e.state='active'", r.Host, r.Client, r.SessionID))
 	if err == nil {
+		if err := t.scope.requireWrite(e.Repo); err != nil {
+			return nil, err
+		}
 		if r.Generation != 0 && e.Generation != r.Generation {
 			return nil, fail("lost", "session generation no longer exists")
 		}
@@ -604,11 +622,13 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 			if root != "" && r.RootCommit != "" && root != r.RootCommit {
 				return nil, fail("conflict", "this active Execution belongs to another repository history; end the session or ask the owner to repair the split with iris admin merge")
 			}
-			if err := t.rememberRepository(r, e.Repo); err != nil {
-				return nil, err
-			}
-			if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {
-				return nil, err
+			if writable {
+				if err := t.rememberRepository(r, e.Repo); err != nil {
+					return nil, err
+				}
+				if _, err := t.adoptExecutionKey(&e, r.Worktree, r.WorktreeID); err != nil {
+					return nil, err
+				}
 			}
 		}
 		// A hook speaks for the client process that runs the session now. A session resumed in a
@@ -668,8 +688,11 @@ func (t *transaction) register(r Request, outside bool) (map[string]any, error) 
 	case place != nil:
 		// The request describes the checkout the shell stood in, so nothing is learned from it.
 		repo, worktreeKey, r.Worktree, r.Branch = place.Repo, place.WorktreeKey, place.Worktree, place.Branch
+		err = t.scope.requireWrite(repo)
 	case outside:
 		repo, err = t.outsideContext(r.Host)
+	case !writable:
+		err = t.scope.requireWrite("")
 	default:
 		repo, err = t.repository(r)
 	}
@@ -742,8 +765,8 @@ func (t *transaction) sessionResponse(e execution, lease int64, classified, omit
 		}
 		addSessionLists(out, e.Name, peers, claims)
 	}
-	var unread int
-	if err := t.row("SELECT COUNT(*) FROM Delivery WHERE recipient_agent_id=? AND id NOT IN (SELECT delivery_id FROM Ack)", e.AgentID).Scan(&unread); err != nil {
+	unread, err := t.unreadMail(e.AgentID)
+	if err != nil {
 		return nil, err
 	}
 	out["unread"] = unread
@@ -817,6 +840,9 @@ func (t *transaction) bind(r Request) (map[string]any, error) {
 	}
 	if len(matches) > 1 {
 		return nil, fail("ambiguous", "multiple sessions match; provide an explicit execution handle")
+	}
+	if err = t.scope.requireWrite(matches[0].Repo); err != nil {
+		return nil, err
 	}
 	if isHooklessSuccessionChild(matches[0]) && !r.SuccessionProof {
 		return nil, fail("lost", "hookless succession child requires succession_proof opt-in")
@@ -1086,21 +1112,31 @@ func (t *transaction) hooksSeen(host string) (map[string]any, error) {
 // commit, folds into the first one; another repository under that id replaces it. Without an
 // id, as from an older client or on Windows, the path stands, as before.
 func (t *transaction) canonicalWorktree(r *Request) error {
+	known, err := t.knownWorktree(r)
+	if err != nil || known {
+		return err
+	}
+	_, err = t.exec("INSERT OR REPLACE INTO WorktreeAlias(host_id,worktree_id,worktree,remote_url,root_commit) VALUES(?,?,?,?,?)", r.Host, r.WorktreeID, r.Worktree, r.RemoteURL, r.RootCommit)
+	return err
+}
+
+// knownWorktree is canonicalWorktree without the write. It is false for a directory that the hub
+// has yet to name.
+func (t *transaction) knownWorktree(r *Request) (bool, error) {
 	if r.WorktreeID == "" || r.Host == "" || r.Worktree == "" {
-		return nil
+		return true, nil
 	}
 	var first, remote, root string
 	err := t.row("SELECT worktree,remote_url,root_commit FROM WorktreeAlias WHERE host_id=? AND worktree_id=?", r.Host, r.WorktreeID).Scan(&first, &remote, &root)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (remote != r.RemoteURL || root != r.RootCommit)) {
-		_, err = t.exec("INSERT OR REPLACE INTO WorktreeAlias(host_id,worktree_id,worktree,remote_url,root_commit) VALUES(?,?,?,?,?)", r.Host, r.WorktreeID, r.Worktree, r.RemoteURL, r.RootCommit)
-		return err
+		return false, nil
 	}
 	if err != nil || first == r.Worktree {
-		return err
+		return true, err
 	}
 	if rest, ok := strings.CutPrefix(r.Cwd, r.Worktree); ok && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
 		r.Cwd = first + rest
 	}
 	r.Worktree = first
-	return nil
+	return true, nil
 }
