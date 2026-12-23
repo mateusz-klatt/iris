@@ -271,12 +271,12 @@ describe("more new messages than an overview lists", () => {
     const play = listen();
     hub.store("ms_old", "otto", { shared: "unread", toYou: "unread" });
     await open();
-    hub.arrive("ms_shared_1", "codex-peer", { shared: "unread" });
-    hub.arrive("ms_shared_2", "claude-host", { shared: "unread" });
+    for (let index = 0; index < 34; index++) hub.arrive(`ms_shared_${index}`, "codex-peer", { shared: "unread" });
+    hub.arrive("ms_shared_last", "claude-host", { shared: "unread" });
     hub.arrive("ms_own", "anna", { toYou: "unread" });
     hub.arriveMany(40, "ms_others");
     await refresh("changed");
-    expect(alert()).toBe("To you: anna wroteOpen the conversationclaude-host wrote, 2 newOpen the conversation");
+    expect(alert()).toBe("To you: anna wroteOpen the conversationclaude-host wrote, 35 newOpen the conversation");
     await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
   });
 

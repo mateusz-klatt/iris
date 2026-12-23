@@ -77,7 +77,7 @@ export function newUnread({ last, rise, fresh, more, known, arrivals }: MailNews
   // A repository that a member has just got can show old unread mail.
   const granted = member && overview.repositories.some(({ id }) => last.repositories.every((repository) => repository.id !== id));
   const judge = (id: string | undefined, unread: number, unreadBefore: number): Novelty => {
-    if (id === undefined || rise < 0) {
+    if (id === undefined) {
       return "old";
     }
     if (known.has(id)) {
