@@ -80,6 +80,7 @@ func TestHookUnusablePathIsObservedNotSilent(t *testing.T) {
 				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			assertAllowNaming(t, out, tc.path)
 			if hubCalls != 0 {
@@ -149,6 +150,7 @@ func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
 				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			if len(tc.caps) == 2 {
 				if len(files) != 1 || !slices.Equal(files[0].Groups[0].Paths, []string{"held.go"}) {
@@ -206,10 +208,11 @@ func TestHookMixedUsableAndUnusablePathsStillProtectsAndObserves(t *testing.T) {
 			}
 			return gitinfo.Find(dir)
 		},
-		Host:     func() string { return "testhost" },
-		Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-		after:    never,
-		logAfter: never,
+		Host:      func() string { return "testhost" },
+		Ancestor:  func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 	assertAllowNaming(t, out, "rel.go")
 	if len(plain) != 0 || len(files) != 0 {
@@ -281,6 +284,7 @@ func TestHookPOSIXBackslashAndDriveLikePathsFailOpenVisiblyAgainstRealHub(t *tes
 				Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			assertAllowNaming(t, out, tc.path)
 			obs, err := ReadRecentObservations(token, 10)
@@ -349,6 +353,7 @@ func TestHookPOSIXMultiFileEditClaimsSiblingsAndObservesOddNameAgainstRealHub(t 
 					Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 					after:      never,
 					logAfter:   never,
+					lockClock:  stands,
 				}.Run()
 			}
 
@@ -436,6 +441,7 @@ func TestHookWindowsADSClaimsAndBlocksRealFileAgainstRealHub(t *testing.T) {
 			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 			after:      never,
 			logAfter:   never,
+			lockClock:  stands,
 		}.Run()
 	}
 
@@ -534,6 +540,7 @@ func TestHookRefusedPathsAreRecordedOnTheChosenTouchRoute(t *testing.T) {
 		Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}.Run()
 	if len(plain) != 1 || !slices.Equal(plain[0].Paths, []string{"sub/ok.go"}) {
 		t.Fatalf("plain touch = %+v, want [sub/ok.go]", plain)
@@ -572,6 +579,7 @@ func TestHookRefusedPathsAreRecordedOnTheChosenTouchRoute(t *testing.T) {
 		Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}.Run()
 	if len(files2) != 1 || !slices.Equal(files2[0].Groups[0].Paths, []string{"ok.go"}) {
 		t.Fatalf("grouped touch = %+v, want [ok.go]", files2)

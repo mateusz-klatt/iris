@@ -53,7 +53,7 @@ func (h *kimiHarness) runner(event, session, extra string) Runner {
 		Find:            func(string) (gitinfo.Repo, error) { return gitinfo.Find(h.repo) },
 		PinnedConfigDir: func() (string, error) { return h.pinned, h.pinErr },
 		Now:             func() time.Time { return h.now },
-		after:           never, logAfter: never,
+		after:           never, logAfter: never, lockClock: stands,
 	}
 }
 

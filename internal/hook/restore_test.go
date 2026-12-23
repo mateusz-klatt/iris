@@ -88,7 +88,7 @@ func (h *restoredHook) run(event, payload string) string {
 }
 
 func (h *restoredHook) runner(event, payload string, client Hub) Runner {
-	return Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Getenv: h.getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, ShellDeadline: time.Hour, after: never, logAfter: never}
+	return Runner{ClientName: "claude", EventName: event, Stdin: strings.NewReader(payload), Getenv: h.getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, ShellDeadline: time.Hour, after: never, logAfter: never, lockClock: stands}
 }
 
 func (h *restoredHook) prompt() string {

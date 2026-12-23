@@ -101,7 +101,7 @@ func TestFailureLogStagesAndPrivacy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			getenv := failureEnv(t)
 			token := getenv("IRIS_TOKEN_FILE")
-			r := Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientClaude, "/repo")), Getenv: getenv, Hub: failureHub{}, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/repo"}, nil }, after: never, logAfter: never}
+			r := Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(editPayload(ClientClaude, "/repo")), Getenv: getenv, Hub: failureHub{}, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{Worktree: "/repo"}, nil }, after: never, logAfter: never, lockClock: stands}
 			tc.change(&r)
 			out := r.Run()
 			assertAllow(t, ClientClaude, out)
@@ -169,14 +169,14 @@ func TestUnwritableFailureLogStillAllows(t *testing.T) {
 			return token
 		}
 		return ""
-	}, after: never, logAfter: never}).Run()
+	}, after: never, logAfter: never, lockClock: stands}).Run()
 	assertAllow(t, ClientKimi, out)
 }
 
 func TestNormalAllowsDoNotLogFailures(t *testing.T) {
 	getenv := failureEnv(t)
 	for _, payload := range []string{`{"session_id":"s","cwd":"/outside","tool_name":"Read"}`, `{"session_id":"s","cwd":"/outside","tool_name":"Write","tool_input":{"path":"file"}}`} {
-		out := (Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(payload), Getenv: getenv, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }, after: never}).Run()
+		out := (Runner{ClientName: "claude", EventName: "PreToolUse", Stdin: strings.NewReader(payload), Getenv: getenv, Find: func(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }, after: never, lockClock: stands}).Run()
 		assertAllow(t, ClientClaude, out)
 	}
 	entries, err := ReadRecentFailures(getenv("IRIS_TOKEN_FILE"), 10)
@@ -440,7 +440,7 @@ func TestMalformedClientConfigStillLogsTheFailure(t *testing.T) {
 			return token
 		}
 		return ""
-	}, after: never, logAfter: never}).Run()
+	}, after: never, logAfter: never, lockClock: stands}).Run()
 	assertAllow(t, ClientKimi, out)
 	entries, err := ReadRecentFailures(token, 10)
 	if err != nil {
@@ -477,6 +477,7 @@ func TestRecordFailureUsesRelocatedTokenFileFromClientConfig(t *testing.T) {
 		Getenv:     func(string) string { return "" },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		// The recorder must read the whole client.json; the 15 ms budget has its own test.
 		configAfter: never,
 	}).Run()
@@ -695,6 +696,7 @@ func TestHookLogsTooLargeLimitsAndAllows(t *testing.T) {
 				ShellDeadline: time.Minute,
 				after:         never,
 				logAfter:      never,
+				lockClock:     stands,
 			}
 			out := r.Run()
 			assertAllow(t, ClientClaude, out)
@@ -741,6 +743,7 @@ func TestHookLogsOverCapGitStatusAndAllows(t *testing.T) {
 		ShellDeadline: time.Minute,
 		after:         never,
 		logAfter:      never,
+		lockClock:     stands,
 	}.Run()
 	wantAllow := Encode(Event{Client: ClientAntigravity, Kind: KindPostTool}, Decision{Action: ActionAllow})
 	if out.Exit != wantAllow.Exit || string(out.Stdout) != string(wantAllow.Stdout) {

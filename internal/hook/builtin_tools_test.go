@@ -109,6 +109,7 @@ func TestClaudeAndCodexBuiltinsAllowWithoutObservation(t *testing.T) {
 				Hub:        &countingHub{fn: func() { calls++ }},
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			assertToolEventAllow(t, Canonical(client), event, out)
 			if len(out.Stderr) != 0 || calls != 0 {
@@ -182,6 +183,7 @@ func TestAntigravityAndKimiBuiltinsAllowWithoutObservation(t *testing.T) {
 					Hub:        &countingHub{fn: func() { calls++ }},
 					after:      never,
 					logAfter:   never,
+					lockClock:  stands,
 				}.Run()
 				assertToolEventAllow(t, tc.client, argvEvent(client, name+".json"), out)
 				if len(out.Stderr) != 0 || calls != 0 {
@@ -275,6 +277,7 @@ func grokToolCalls(t *testing.T, env func(string) string, event string, payload 
 		shellTimeout:  noShellWallTimeout,
 		after:         never,
 		logAfter:      never,
+		lockClock:     stands,
 	}.Run()
 	if string(out.Stdout) != "{}\n" || out.Exit != 0 {
 		t.Fatalf("stdout %q, stderr %q, exit %d", out.Stdout, out.Stderr, out.Exit)
@@ -385,6 +388,7 @@ func TestAntigravityManageTaskStaysUnknownAndAllows(t *testing.T) {
 					Hub:        &countingHub{fn: func() { calls++ }},
 					after:      never,
 					logAfter:   never,
+					lockClock:  stands,
 				}.Run()
 				assertToolEventAllow(t, ClientAntigravity, eventName, out)
 				if string(out.Stderr) != "iris: unknown tool manage_task\n" || calls != 0 {
@@ -448,6 +452,7 @@ func TestAntigravityCallMCPToolMatchesOrdinaryMCP(t *testing.T) {
 						Hub:        &countingHub{fn: func() { calls++ }},
 						after:      never,
 						logAfter:   never,
+						lockClock:  stands,
 					}.Run()
 					observations, err := ReadRecentObservations(env("IRIS_TOKEN_FILE"), 10)
 					if err != nil || len(observations) != 0 {
@@ -509,6 +514,7 @@ func TestCapturedToolNamesStayUnknownForOtherClients(t *testing.T) {
 				Hub:        &countingHub{fn: func() { calls++ }},
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			assertAllow(t, ClientClaude, out)
 			wantStderr := "iris: unknown tool " + tc.tool + "\n"
@@ -550,6 +556,7 @@ func TestClaudeCronToolsStayUnknownAndAllow(t *testing.T) {
 					Hub:        &countingHub{fn: func() { calls++ }},
 					after:      never,
 					logAfter:   never,
+					lockClock:  stands,
 				}.Run()
 				assertAllow(t, ClientClaude, out)
 				wantStderr := "iris: unknown tool " + tc.tool + "\n"
@@ -606,6 +613,7 @@ func TestUnknownToolLineRedactsAndBoundsName(t *testing.T) {
 				Hub:        &countingHub{fn: func() {}},
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 			assertAllow(t, ClientClaude, out)
 			if want := "iris: unknown tool " + tc.want + "\n"; string(out.Stderr) != want {

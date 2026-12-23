@@ -53,7 +53,7 @@ func TestAShellCallRegistersAndReconcilesInOneCall(t *testing.T) {
 		statuses++
 		return map[string]string{"a.txt": "??"}, nil
 	}
-	m := fileMemory{dir: t.TempDir(), now: time.Now, restrict: func(string) error { return nil }}
+	m := fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }}
 	m.Remember(string(ev.Client), ev.SessionID, 3)
 	r.Memory = m
 	if out := r.reconcile(context.Background(), ev, &runState{}); !isAllow(out) {

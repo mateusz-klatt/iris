@@ -138,6 +138,7 @@ func TestV0115HookRunnerUnlocksHooklessSuccessionChildOnStage1bHub(t *testing.T)
 		Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{PID: 901, StartMS: 9901, Name: "claude"}, nil },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}.Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "deny") {
 		t.Fatalf("unexpected hook output: %+v", out)

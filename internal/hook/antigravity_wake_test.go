@@ -155,9 +155,10 @@ func TestAntigravitySessionStartRecordsAFailedStateReplace(t *testing.T) {
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
 		},
-		Host:     func() string { return "testhost" },
-		after:    never,
-		logAfter: never,
+		Host:      func() string { return "testhost" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 
 	if out.Exit != 0 || string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 {
@@ -244,6 +245,7 @@ func TestAntigravityConversationWriteFailuresAreRecorded(t *testing.T) {
 				Host:       func() string { return "testhost" },
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}.Run()
 
 			if out.Exit != 0 || string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 {
@@ -323,9 +325,10 @@ func TestAntigravitySessionStartRecordsOneFailureForBothStateWrites(t *testing.T
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: pid, StartMS: startMS, Name: "agy"}, nil
 		},
-		Host:     func() string { return "testhost" },
-		after:    never,
-		logAfter: never,
+		Host:      func() string { return "testhost" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}.Run()
 
 	if out.Exit != 0 || string(out.Stdout) != "{}\n" || len(out.Stderr) != 0 {
@@ -437,6 +440,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	r := Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -459,6 +463,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"conversationId": CanarySession}),
@@ -470,7 +475,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	}
 
 	// 3. Nil Getenv and broken TokenPath fail open.
-	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("nil getenv = %q", out.Stdout)
 	}
 	origHome, origXDG, origAppData := os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("APPDATA")
@@ -480,6 +485,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -496,6 +502,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -507,6 +514,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"fullyIdle": false}),
@@ -521,6 +529,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"terminationReason": "USER_CANCELLED"}),
@@ -532,6 +541,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"executionNum": 1}),
@@ -543,6 +553,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(map[string]any{"continuationActive": true}),
@@ -554,6 +565,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 		ClientName: "antigravity",
 		EventName:  "Stop",
 		Stdin:      baseStop(nil),
@@ -568,7 +580,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origExe := irisExecutablePath
 	t.Cleanup(func() { irisExecutablePath = origExe })
 	irisExecutablePath = func() (string, error) { return "", errors.New("no exe") }
-	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("exe err = %q", out.Stdout)
 	}
 	irisExecutablePath = origExe
@@ -577,7 +589,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origProtect := protectPath
 	t.Cleanup(func() { protectPath = origProtect })
 	protectPath = func(string) error { return errors.New("acl err") }
-	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("protect err = %q", out.Stdout)
 	}
 	protectPath = origProtect
@@ -587,7 +599,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out = (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
+	out = (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
 	unlock()
 	if string(out.Stdout) != "{}\n" {
 		t.Fatalf("locked = %q", out.Stdout)
@@ -596,7 +608,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origCreate := createAntigravityTemp
 	t.Cleanup(func() { createAntigravityTemp = origCreate })
 	createAntigravityTemp = func(string, string) (*os.File, error) { return nil, errors.New("disk full") }
-	out = (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
+	out = (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run()
 	createAntigravityTemp = origCreate
 	if string(out.Stdout) != "{}\n" {
 		t.Fatalf("write fail = %q", out.Stdout)
@@ -608,7 +620,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	origPinned := pinnedAntigravityConfigDir
 	t.Cleanup(func() { pinnedAntigravityConfigDir = origPinned })
 	pinnedAntigravityConfigDir = hubclient.PinnedConfigDir
-	if out := (Runner{after: never, logAfter: never, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
+	if out := (Runner{after: never, logAfter: never, lockClock: stands, ClientName: "antigravity", EventName: "Stop", Stdin: baseStop(nil), Getenv: getenv, Ancestor: anc}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("mismatched default pinned dir = %q", out.Stdout)
 	}
 	pinnedAntigravityConfigDir = origPinned
@@ -616,6 +628,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:           never,
 		logAfter:        never,
+		lockClock:       stands,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
@@ -628,6 +641,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	if out := (Runner{
 		after:           never,
 		logAfter:        never,
+		lockClock:       stands,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
@@ -640,6 +654,7 @@ func TestAntigravityStopGatesAndFailOpen(t *testing.T) {
 	winOut := (Runner{
 		after:           never,
 		logAfter:        never,
+		lockClock:       stands,
 		ClientName:      "antigravity",
 		EventName:       "Stop",
 		Stdin:           baseStop(nil),
@@ -686,7 +701,7 @@ func TestAntigravityStopArmsAfterSlowSuccessfulSync(t *testing.T) {
 		IrisPath: func() string { return "/usr/local/bin/iris" },
 		// The slow rename alone takes most of the hook's deadline. This test is about the lock
 		// budget, so neither deadline runs.
-		after: never, logAfter: never,
+		after: never, logAfter: never, lockClock: stands,
 	}).Run()
 	if out.Exit != 0 || len(out.Stderr) != 0 || !strings.Contains(string(out.Stdout), `"decision":"continue"`) ||
 		!strings.Contains(string(out.Stdout), `watch --client antigravity --wake`) {
@@ -744,6 +759,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if cur, live := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-1" || live {
 		t.Fatalf("after SessionStart: cur=%q live=%v", cur, live)
@@ -760,12 +776,13 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		GOOS:     "windows",
-		IrisPath: func() string { return `C:\Program Files\Iris\iris.exe` },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		GOOS:      "windows",
+		IrisPath:  func() string { return `C:\Program Files\Iris\iris.exe` },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if !strings.Contains(string(stopOut.Stdout), `"decision":"continue"`) || !strings.Contains(string(stopOut.Stdout), `\"C:\\Program Files\\Iris\\iris.exe\" watch --client antigravity --wake`) {
 		t.Fatalf("Stop continue = %s", stopOut.Stdout)
@@ -785,11 +802,12 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       1,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		IrisPath: func() string { return "/usr/local/bin/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/usr/local/bin/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if string(stopOut2.Stdout) != "{}\n" {
 		t.Fatalf("ignored ask Stop = %s", stopOut2.Stdout)
@@ -805,11 +823,12 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		IrisPath: func() string { return "/usr/local/bin/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/usr/local/bin/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if string(stopOut3.Stdout) != "{}\n" {
 		t.Fatalf("failed latch Stop = %s", stopOut3.Stdout)
@@ -848,11 +867,12 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 				"args": map[string]any{"CommandLine": "/usr/local/bin/iris watch --client antigravity --wake"},
 			},
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		IrisPath: func() string { return "/usr/local/bin/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/usr/local/bin/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if err := FailAntigravityHelper(configDir, agyPID, agyStart, "conv-1", nil); err != nil {
 		t.Fatal(err)
@@ -872,11 +892,12 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		IrisPath: func() string { return "/usr/local/bin/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/usr/local/bin/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if string(stopLive.Stdout) != "{}\n" {
 		t.Fatalf("Stop with live helper = %s", stopLive.Stdout)
@@ -891,6 +912,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if cs, _ := ReadAntigravityConvState(configDir, "conv-1"); cs.Idle || cs.TranscriptPath != "/tmp/t1b.jsonl" {
 		t.Fatalf("after PreInvocation = %+v", cs)
@@ -903,6 +925,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if cs, _ := ReadAntigravityConvState(configDir, "conv-1"); cs.TranscriptPath != "/tmp/t1c.jsonl" {
 		t.Fatalf("after PostInvocation = %+v", cs)
@@ -917,6 +940,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if VerifyAntigravityHelper(configDir, owner1, nil) {
 		t.Fatal("superseded helper still verified after /clear")
@@ -937,11 +961,12 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		Ancestor: anc,
-		IrisPath: func() string { return "/usr/local/bin/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/usr/local/bin/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if string(staleOut.Stdout) != "{}\n" {
 		t.Fatalf("stale conv-1 Stop = %s", staleOut.Stdout)
@@ -961,12 +986,13 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		GOOS:     "linux",
-		Ancestor: anc,
-		IrisPath: func() string { return "/opt/my iris/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		GOOS:      "linux",
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/opt/my iris/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if !strings.Contains(string(conv2Stop.Stdout), `'/opt/my iris/iris' watch --client antigravity --wake`) || len(terminated) != 1 || terminated[0] != 6101 {
 		t.Fatalf("conv-2 Stop = %s, terminated=%v", conv2Stop.Stdout, terminated)
@@ -984,12 +1010,13 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 				"args": map[string]any{"CommandLine": "'/opt/my iris/iris' watch --client antigravity --wake"},
 			},
 		}),
-		Getenv:   getenv,
-		GOOS:     "linux",
-		Ancestor: anc,
-		IrisPath: func() string { return "/opt/my iris/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		GOOS:      "linux",
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/opt/my iris/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	// Next Stop for conv-2 sees failed and allows {}.
 	if out := (Runner{
@@ -1002,12 +1029,13 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 			"executionNum":       0,
 			"continuationActive": false,
 		}),
-		Getenv:   getenv,
-		GOOS:     "linux",
-		Ancestor: anc,
-		IrisPath: func() string { return "/opt/my iris/iris" },
-		after:    never,
-		logAfter: never,
+		Getenv:    getenv,
+		GOOS:      "linux",
+		Ancestor:  anc,
+		IrisPath:  func() string { return "/opt/my iris/iris" },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run(); string(out.Stdout) != "{}\n" {
 		t.Fatalf("after PostToolUse denial Stop = %s", out.Stdout)
 	}
@@ -1022,6 +1050,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if cur, _ := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-1" {
 		t.Fatalf("resumed conv-1 = %q", cur)
@@ -1034,6 +1063,7 @@ func TestAntigravityArmingLifecycleSupersededSessionsAndRearm(t *testing.T) {
 		Ancestor:   anc,
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if cur, _ := ReadAntigravitySession(configDir, agyPID, agyStart, nil); cur != "conv-3" {
 		t.Fatalf("unseen conv-3 = %q", cur)
@@ -1764,6 +1794,7 @@ func TestAntigravityHooksSkipFsyncAndRedundantPreInvocationWrites(t *testing.T) 
 			Ancestor:   anc,
 			after:      never,
 			logAfter:   never,
+			lockClock:  stands,
 		}).Run()
 	}
 	if syncCalls != 0 {
@@ -1787,6 +1818,7 @@ func TestAntigravityHooksSkipFsyncAndRedundantPreInvocationWrites(t *testing.T) 
 			Ancestor:   anc,
 			after:      never,
 			logAfter:   never,
+			lockClock:  stands,
 		}).Run()
 	}
 	preRun("/tmp/t.jsonl")
@@ -1834,6 +1866,7 @@ func TestAntigravityPreInvocationReplacesUnreadableIdleState(t *testing.T) {
 			Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, errors.New("no agy") },
 			after:      never,
 			logAfter:   never,
+			lockClock:  stands,
 		}).Run()
 		if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
 			t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
@@ -1926,6 +1959,7 @@ func TestAntigravitySessionStartPrunesOrphanedTempAndStaleHelperFiles(t *testing
 			Now:        func() time.Time { return now },
 			after:      never,
 			logAfter:   never,
+			lockClock:  stands,
 		}).Run()
 	}
 	startHook("conv-prune-1")
@@ -2030,9 +2064,10 @@ func TestAntigravitySessionStartKeepsStaleStateForLiveProcessIdentity(t *testing
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: 6202, StartMS: 90000, Name: "agy"}, nil
 		},
-		Now:      func() time.Time { return now },
-		after:    never,
-		logAfter: never,
+		Now:       func() time.Time { return now },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
 		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)
@@ -2111,9 +2146,10 @@ func TestAntigravitySessionStartKeepsStaleConversationsForLiveProcesses(t *testi
 		Ancestor: func() (proc.Ancestor, error) {
 			return proc.Ancestor{PID: newPID, StartMS: newStart, Name: "agy"}, nil
 		},
-		Now:      func() time.Time { return now },
-		after:    never,
-		logAfter: never,
+		Now:       func() time.Time { return now },
+		after:     never,
+		logAfter:  never,
+		lockClock: stands,
 	}).Run()
 	if out.Exit != 0 || string(out.Stdout) != "{\"decision\":\"allow\"}\n" || len(out.Stderr) != 0 {
 		t.Fatalf("allow output = exit %d stdout %q stderr %q", out.Exit, out.Stdout, out.Stderr)

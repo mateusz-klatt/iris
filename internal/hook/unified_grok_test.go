@@ -148,9 +148,10 @@ func TestUnifiedGrokClaudeHooksStayNeutral(t *testing.T) {
 							name, _ := proc.ClientNameOf(proc.Snapshot{Name: launch, Exe: host}, nil)
 							return proc.Ancestor{PID: 4242, StartMS: 1700000000000, Name: name, Exe: host}, nil
 						},
-						Hub:      &countingHub{fn: func() { calls++ }},
-						after:    never,
-						logAfter: never,
+						Hub:       &countingHub{fn: func() { calls++ }},
+						after:     never,
+						logAfter:  never,
+						lockClock: stands,
 					}.Run()
 					if string(out.Stdout) != "{}\n" || out.Exit != 0 {
 						t.Fatalf("%s: output %q exit %d", launch, out.Stdout, out.Exit)

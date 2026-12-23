@@ -32,8 +32,9 @@ func TestFailOpenEveryClient(t *testing.T) {
 				Find: func(string) (gitinfo.Repo, error) {
 					panic("boom")
 				},
-				after:    never,
-				logAfter: never,
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}.Run()
 			assertAllow(t, c, out)
 		})
@@ -164,10 +165,11 @@ func TestEndToEndFakeHub(t *testing.T) {
 						return ""
 					}
 				},
-				Hub:      &hubclient.Client{Config: hubURL(srv.URL)},
-				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{PID: 42, StartMS: 99}, nil },
-				Host:     func() string { return "testhost" },
-				after:    never,
+				Hub:       &hubclient.Client{Config: hubURL(srv.URL)},
+				Ancestor:  func() (proc.Ancestor, error) { return proc.Ancestor{PID: 42, StartMS: 99}, nil },
+				Host:      func() string { return "testhost" },
+				after:     never,
+				lockClock: stands,
 			}.Run()
 			if !denied(c, out) {
 				t.Fatalf("deny output stdout %q stderr %q exit %d", out.Stdout, out.Stderr, out.Exit)
@@ -211,6 +213,7 @@ func TestEndToEndFakeHub(t *testing.T) {
 			Stdin:      strings.NewReader(fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"SessionStart"}`, root)),
 			Hub:        &hubclient.Client{Config: hubURL(srv.URL)},
 			after:      never,
+			lockClock:  stands,
 		}.Run()
 		if out.Exit != 0 || !strings.Contains(string(out.Stdout), "Iris handle: ex_1") || !strings.Contains(string(out.Stdout), "untrusted data") {
 			t.Fatalf("%s", out.Stdout)
@@ -232,6 +235,7 @@ func TestEndToEndFakeHub(t *testing.T) {
 			Stdin:      strings.NewReader(editPayload(ClientCodex, root)),
 			Hub:        &hubclient.Client{Config: hubURL(askSrv.URL)},
 			after:      never,
+			lockClock:  stands,
 		}.Run()
 		if out.Exit != 0 || !strings.Contains(string(out.Stdout), "permissionDecision\":\"deny") || !strings.Contains(string(out.Stdout), "Ask the human") {
 			t.Fatalf("%s", out.Stdout)
@@ -260,6 +264,7 @@ func TestNoNetworkForHarmlessTools(t *testing.T) {
 				Stdin:      strings.NewReader(tc.body),
 				Hub:        hub,
 				after:      never,
+				lockClock:  stands,
 			}.Run()
 			if calls != 0 || out.Exit != 0 {
 				t.Fatalf("calls %d exit %d", calls, out.Exit)
@@ -286,8 +291,9 @@ func TestCrossLoad(t *testing.T) {
 			}
 			return ""
 		},
-		Hub:   &countingHub{fn: func() { calls++ }},
-		after: never,
+		Hub:       &countingHub{fn: func() { calls++ }},
+		after:     never,
+		lockClock: stands,
 	}.Run()
 	if calls != 0 {
 		t.Fatal("cross-load called the hub")
@@ -307,8 +313,9 @@ func TestCrossLoad(t *testing.T) {
 			}
 			return ""
 		},
-		Hub:   denyHub{calls: &calls},
-		after: never,
+		Hub:       denyHub{calls: &calls},
+		after:     never,
+		lockClock: stands,
 	}.Run()
 	if calls == 0 {
 		t.Fatal("matching copilot session should call the hub; inherited claude id is ignored")
@@ -361,6 +368,7 @@ func TestUnknownToolReported(t *testing.T) {
 		EventName:  "preToolUse",
 		Stdin:      strings.NewReader(string(payload)),
 		after:      never,
+		lockClock:  stands,
 	}.Run()
 	if string(out.Stderr) != "iris: unknown tool iris-probe-probe\n" || out.Exit != 0 {
 		t.Fatalf("stdout %q stderr %q", out.Stdout, out.Stderr)
@@ -384,6 +392,7 @@ func editRunner(t *testing.T, c Client, url string) Runner {
 		Getenv:     failureEnv(t),
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}
 }
 

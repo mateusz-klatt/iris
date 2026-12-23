@@ -35,7 +35,7 @@ func TestShellReconciliationCarriesTheRecoveryProof(t *testing.T) {
 	t.Run("with proof", func(t *testing.T) {
 		hub, reconciled := newHub()
 		r, ev := shellRunner(hub, root)
-		m := fileMemory{dir: t.TempDir(), now: time.Now, restrict: func(string) error { return nil }}
+		m := fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }}
 		m.Remember(string(ev.Client), ev.SessionID, 3)
 		r.Memory = m
 		if out := r.reconcile(context.Background(), ev, &runState{}); !isAllow(out) || *reconciled != 1 {

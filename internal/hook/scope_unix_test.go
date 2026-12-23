@@ -71,7 +71,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	}
 	f := &scopeFixture{
 		repo: gitinfo.Repo{Worktree: root, GitDir: gitDir, CommonDir: gitDir, WorktreeID: "1:2"},
-		m:    fileMemory{dir: t.TempDir(), now: time.Now, restrict: func(string) error { return nil }},
+		m:    fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }},
 		hub:  &scopeHub{generation: 2},
 		env:  map[string]string{"IRIS_HUB_URL": scopeHubURL},
 	}
@@ -1115,7 +1115,7 @@ func TestAReducedReconcileAgainstTheRealHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := fileMemory{dir: t.TempDir(), now: time.Now, restrict: func(string) error { return nil }}
+	m := fileMemory{dir: t.TempDir(), now: time.Now, mono: stands, restrict: func(string) error { return nil }}
 	r := Runner{Hub: client, Memory: m, ShellDeadline: time.Hour, Getenv: func(key string) string {
 		if key == "IRIS_HUB_URL" {
 			return server.URL
