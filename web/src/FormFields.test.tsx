@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import { server, sessionOverview } from "./test/server";
+import { operatorSession, server, sessionOverview } from "./test/server";
 
 function assertEveryFormControlHasUniqueIdAndName(container: HTMLElement) {
   const controls = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")];
@@ -49,6 +49,22 @@ describe("console form controls", () => {
     await user.click(screen.getByRole("button", { name: "Access" }));
     await user.click(await screen.findByRole("button", { name: /alice/i }));
     expect(await screen.findByRole("combobox", { name: /iris/i })).toBeVisible();
+    assertEveryFormControlHasUniqueIdAndName(container);
+  });
+
+  it("gives the fields that add an assistant their own ids beside the other account forms", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("*/v1/ui/session", () =>
+        HttpResponse.json({ ...operatorSession, connectors: true, connector_self_register: true, connector_mcp_url: "https://iris.example.test/mcp" }),
+      ),
+    );
+    const { container } = render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Account" }));
+    // Only "Other" shows every field.
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Assistant" }), "Other");
+    expect(screen.getByRole("combobox", { name: "Token authentication method" })).toBeVisible();
+    expect(screen.getAllByLabelText("Current password")).toHaveLength(2);
     assertEveryFormControlHasUniqueIdAndName(container);
   });
 

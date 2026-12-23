@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, getOverview, type Repository } from "./api";
 import { decideConnectorRequest, getConnectorRequest, type AccountSession, type ConnectorConsent } from "./accountApi";
+import { callbackHost } from "./callbackHost";
 import { loadLocale } from "./i18n";
 import { isSupportedLocale } from "./preferences";
 import { recordName } from "./recordName";
@@ -24,15 +25,6 @@ type Loaded =
 
 function failure(error: unknown): Loaded {
   return error instanceof ApiError && error.status === 404 ? { kind: "expired" } : { kind: "failed" };
-}
-
-/** The host a decision returns to, in its ASCII form, or null if the browser cannot read the address. */
-function callbackHost(redirectURI: string): string | null {
-  try {
-    return new URL(redirectURI).host;
-  } catch {
-    return null;
-  }
 }
 
 /** A list longer than this starts closed, so Approve and Deny stay near. */

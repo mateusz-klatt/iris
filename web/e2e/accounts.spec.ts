@@ -62,6 +62,11 @@ const detail = {
   ],
 };
 
+const mcpURL = "https://iris.example.test/mcp";
+const clientSecret = "0123456789abcdef".repeat(4); // gitleaks:allow (a made-up test value)
+const connected = (id: string, name: string, scopes: string[]) => ({ id, client_id: `cc_${id}`, client_name: name, scopes, resource: mcpURL, created_ms: Date.UTC(2026, 11, 12, 9, 30) });
+const registered = (id: string, name: string, redirect: string, method: string, grants: number) => ({ client_id: id, name, auth_method: method, redirect_uris: [redirect], created_ms: Date.UTC(2026, 11, 12, 9, 0), grants, owner_account_id: account.id });
+
 async function installAccounts(page: Page, signedIn = true) {
   const state = {
     signedIn,
@@ -77,7 +82,10 @@ async function installAccounts(page: Page, signedIn = true) {
     deniedRequests: [] as string[],
     sockets: [] as WebSocketRoute[],
     sent: [] as Record<string, unknown>[],
-    assistants: [] as Record<string, unknown>[],
+    assistants: [] as ReturnType<typeof connected>[],
+    clients: [] as ReturnType<typeof registered>[],
+    // What the hub's session says about connectors. An older hub says nothing.
+    connectors: {} as Record<string, unknown>,
   };
   await page.routeWebSocket("**/v1/ui/watch", (socket) => { state.sockets.push(socket); });
   await page.route("**/v1/ui/**", async (route) => {
@@ -87,7 +95,7 @@ async function installAccounts(page: Page, signedIn = true) {
       state.mutations.push({ path, csrf: request.headers()["x-iris-csrf"], origin: request.headers().origin, body: request.postDataJSON() as Record<string, unknown> });
     }
     if (path === "/v1/ui/session") {
-      await route.fulfill(state.failSession ? { status: 503 } : state.signedIn ? { json: { account: state.account, csrf, created_ms: 1, expires_ms: 99_999_999_999_999 } } : { status: 401 });
+      await route.fulfill(state.failSession ? { status: 503 } : state.signedIn ? { json: { account: state.account, csrf, created_ms: 1, expires_ms: 99_999_999_999_999, ...state.connectors } } : { status: 401 });
       return;
     }
     if (path === "/v1/ui/login") {
@@ -129,6 +137,22 @@ async function installAccounts(page: Page, signedIn = true) {
     if (path === "/v1/ui/connector/revoke") {
       const { id } = request.postDataJSON() as { id: string };
       state.assistants = state.assistants.filter((assistant) => assistant.id !== id);
+      await route.fulfill({ json: {} });
+      return;
+    }
+    if (path === "/v1/ui/connector/clients" && request.method() === "GET") { await route.fulfill(state.signedIn ? { json: { clients: state.clients } } : { status: 401 }); return; }
+    if (path === "/v1/ui/connector/clients") {
+      const { name, redirect_uri: redirect, auth_method: method } = request.postDataJSON() as Record<string, string>;
+      if (!redirect!.startsWith("https://")) { await route.fulfill({ status: 400, json: { error: { details: { field: "redirect_uri" } } } }); return; }
+      const client = registered("cc_added_by_the_person", name!, redirect!, method!, 0);
+      state.clients = [...state.clients, client];
+      await route.fulfill({ json: { client, client_secret: clientSecret } });
+      return;
+    }
+    if (path === "/v1/ui/connector/clients/remove") {
+      const { id } = request.postDataJSON() as { id: string };
+      state.clients = state.clients.filter((client) => client.client_id !== id);
+      state.assistants = state.assistants.filter((assistant) => assistant.client_id !== id);
       await route.fulfill({ json: {} });
       return;
     }
@@ -455,10 +479,9 @@ test("account language overrides browser storage and preserves the correspondenc
 
 test("a person lists their connected assistants and disconnects one after confirming", async ({ page }) => {
   const state = await installAccounts(page);
-  const assistant = (id: string, name: string, scopes: string[]) => ({ id, client_id: `cc_${id}`, client_name: name, scopes, resource: "https://iris.example.test/mcp", created_ms: Date.UTC(2026, 11, 12, 9, 30) });
   state.assistants = [
-    assistant("cg_first", "Claude", ["iris.read", "iris.send", "iris.people", "offline_access"]),
-    assistant("cg_second", "A very long assistant name that has to wrap on a narrow phone screen".repeat(2), ["iris.read"]),
+    connected("cg_first", "Claude", ["iris.read", "iris.send", "iris.people", "offline_access"]),
+    connected("cg_second", "A very long assistant name that has to wrap on a narrow phone screen".repeat(2), ["iris.read"]),
   ];
   await page.goto("/");
   await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
@@ -475,6 +498,92 @@ test("a person lists their connected assistants and disconnects one after confir
   await expect(card.getByRole("heading", { name: "Claude", exact: true })).toHaveCount(0);
   await expect(card.getByRole("heading", { name: "Connected assistants", exact: true })).toBeFocused();
   expect(state.mutations).toEqual([{ path: "/v1/ui/connector/revoke", csrf, origin: "http://127.0.0.1:4173", body: { id: "cg_first" } }]);
+  await page.locator("#iris-account-language").selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await fitsScreen(page);
+});
+
+test("a person adds an assistant, copies what it needs and closes the secret for good", async ({ page }) => {
+  const state = await installAccounts(page);
+  state.connectors = { connectors: true, connector_self_register: true, connector_mcp_url: mcpURL };
+  // A test cannot give WebKit permission to use the clipboard, so the page fills a list instead.
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.assign(window, { copied });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { copied.push(text); } } });
+  });
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
+  const card = page.getByRole("region", { name: "Assistants you added", exact: true });
+  const form = card.getByRole("form", { name: "Add an assistant", exact: true });
+  await expect(card.getByText("You have no added assistants.", { exact: true })).toBeVisible();
+  await form.getByRole("button", { name: "Copy Server URL", exact: true }).click();
+  await expect(form.getByRole("status").filter({ hasText: "Copied." })).toBeVisible();
+  await fitsScreen(page);
+  const callback = form.getByLabel("Callback URL", { exact: true });
+  await callback.fill("chatgpt.com/connector/oauth/a-callback-for-this-connector-only");
+  await form.getByLabel("Current password", { exact: true }).fill("existing password");
+  await form.getByRole("button", { name: "Add assistant", exact: true }).click();
+  await expect(callback).toBeFocused();
+  await expect(callback).toHaveAttribute("aria-invalid", "true");
+  await expect(callback).toHaveAccessibleDescription(/^Iris cannot use this address\./);
+  await fitsScreen(page);
+  await callback.fill("https://chatgpt.com/connector/oauth/a-callback-for-this-connector-only");
+  await page.keyboard.press("Enter");
+  const credentials = card.getByRole("group", { name: "ChatGPT was added", exact: true });
+  await expect(credentials).toBeFocused();
+  await expect(credentials).toHaveAccessibleDescription("Iris shows the client secret only this once. Copy it now.");
+  await expect(form).toHaveCount(0);
+  await fitsScreen(page);
+  for (const value of ["Server URL", "Client ID", "Client secret"]) await credentials.getByRole("button", { name: `Copy ${value}`, exact: true }).click();
+  await expect(credentials.getByRole("status").filter({ hasText: "Copied." })).toHaveCount(3);
+  expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([mcpURL, mcpURL, "cc_added_by_the_person", clientSecret]);
+  await expect(credentials.getByText("client_secret_basic", { exact: true })).toBeVisible();
+  await expect(page.getByText(clientSecret)).toHaveCount(1);
+  expect(await page.evaluate(() => JSON.stringify([location.href, document.title, { ...localStorage }, { ...sessionStorage }]))).not.toContain(clientSecret);
+  await credentials.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "Assistants you added", exact: true })).toBeFocused();
+  await expect(page.getByText(clientSecret)).toHaveCount(0);
+  await expect(card.getByRole("listitem").filter({ hasText: "ChatGPT" })).toContainText("Callback host: chatgpt.com");
+  await expect(form.getByLabel("Current password", { exact: true })).toHaveValue("");
+  const request = { path: "/v1/ui/connector/clients", csrf, origin: "http://127.0.0.1:4173" };
+  const body = { name: "ChatGPT", auth_method: "client_secret_basic", current_password: "existing password" };
+  expect(state.mutations).toEqual([
+    { ...request, body: { ...body, redirect_uri: "chatgpt.com/connector/oauth/a-callback-for-this-connector-only" } },
+    { ...request, body: { ...body, redirect_uri: "https://chatgpt.com/connector/oauth/a-callback-for-this-connector-only" } },
+  ]);
+  await page.locator("#iris-account-language").selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await fitsScreen(page);
+});
+
+test("a person removes an assistant they added after confirming, and its connection goes with it", async ({ page }) => {
+  const state = await installAccounts(page);
+  state.assistants = [connected("cg_first", "Claude", ["iris.read"])];
+  state.clients = [
+    registered("cc_cg_first", "Claude", "https://claude.ai/api/mcp/auth_callback", "client_secret_post", 1),
+    registered("cc_second", "A very long assistant name that has to wrap on a narrow phone screen".repeat(2), "https://an-assistant-with-a-long-host-name.example.test/callback", "client_secret_basic", 0),
+  ];
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Account", exact: true }).click();
+  const card = page.getByRole("region", { name: "Assistants you added", exact: true });
+  const connections = page.getByRole("region", { name: "Connected assistants", exact: true });
+  await expect(card.getByText("Active connections: 1", { exact: true })).toBeVisible();
+  await expect(connections.getByRole("heading", { name: "Claude", exact: true })).toBeVisible();
+  // The hub takes no new assistants, which hides the form but not what the person has.
+  await expect(card.getByRole("form")).toHaveCount(0);
+  await fitsScreen(page);
+  await card.getByRole("button", { name: "Remove Claude", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("button", { name: "Keep", exact: true })).toBeFocused();
+  await fitsScreen(page);
+  expect(state.mutations).toEqual([]);
+  await card.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(card.getByRole("status").filter({ hasText: "Claude was removed." })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Claude", exact: true })).toHaveCount(0);
+  await expect(card.getByRole("heading", { name: "Assistants you added", exact: true })).toBeFocused();
+  await expect(connections.getByText("No assistant is connected.", { exact: true })).toBeVisible();
+  expect(state.mutations).toEqual([{ path: "/v1/ui/connector/clients/remove", csrf, origin: "http://127.0.0.1:4173", body: { id: "cc_cg_first" } }]);
   await page.locator("#iris-account-language").selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await fitsScreen(page);
