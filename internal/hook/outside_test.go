@@ -45,7 +45,7 @@ func (h contextHub) EndExecution(context.Context, string, int) error {
 }
 
 func outsideRun(h Hub, getenv func(string) string, client, event, payload string, find func(string) (gitinfo.Repo, error)) Output {
-	return Runner{ClientName: client, EventName: event, Stdin: strings.NewReader(payload), Hub: h, Getenv: getenv, Find: find, after: never, logAfter: never}.Run()
+	return Runner{ClientName: client, EventName: event, Stdin: strings.NewReader(payload), Hub: h, Getenv: getenv, Find: find, after: never, logAfter: never, lockClock: stands}.Run()
 }
 
 func notRepo(string) (gitinfo.Repo, error) { return gitinfo.Repo{}, gitinfo.ErrNotRepo }
@@ -88,7 +88,7 @@ func TestAHookOutsideGitAllowsOnAnOlderHub(t *testing.T) {
 	assertAllow(t, ClientClaude, out)
 	// An interactive Cursor's stop registers too, and on an older hub stays quiet.
 	interactiveCursor(t)
-	stop := Runner{ClientName: "cursor", EventName: "stop", Stdin: strings.NewReader(cursorStopPayload("/home/u/tmp", 0)), Hub: older, Getenv: getenv, Find: notRepo, Ancestor: cursorAncestor, after: never, logAfter: never}.Run()
+	stop := Runner{ClientName: "cursor", EventName: "stop", Stdin: strings.NewReader(cursorStopPayload("/home/u/tmp", 0)), Hub: older, Getenv: getenv, Find: notRepo, Ancestor: cursorAncestor, after: never, logAfter: never, lockClock: stands}.Run()
 	if strings.Contains(string(stop.Stdout), "followup_message") || routes[len(routes)-1] != "outside" {
 		t.Fatalf("cursor stop: %s, routes %v", stop.Stdout, routes)
 	}

@@ -106,7 +106,7 @@ func (h *codexSessionHub) hook(t *testing.T, fixture, event, session string) Out
 	out := (Runner{
 		ClientName: "codex", EventName: event, Stdin: bytes.NewReader(raw), Hub: h.client, Getenv: h.getenv,
 		Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return h.anc, nil },
-		after: never, logAfter: never, ShellDeadline: time.Minute,
+		after: never, logAfter: never, lockClock: stands, ShellDeadline: time.Minute,
 	}).Run()
 	if failures, err := ReadRecentFailures(h.getenv("IRIS_TOKEN_FILE"), 20); err != nil || len(failures) != 0 {
 		t.Fatalf("hook failed open: %+v %v; stdout=%s stderr=%s", failures, err, out.Stdout, out.Stderr)

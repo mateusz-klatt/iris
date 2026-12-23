@@ -40,7 +40,7 @@ func TestCursorPrintModeGetsNoFollowUp(t *testing.T) {
 			Hub:      attentionHub{now: &now, calls: &calls},
 			Getenv:   env,
 			Ancestor: cursorAncestor,
-			after:    never, logAfter: never,
+			after:    never, logAfter: never, lockClock: stands,
 		}.Run()
 		if out.Exit != 0 || strings.Contains(string(out.Stdout), "followup_message") || calls != before {
 			t.Fatalf("%v: calls %d->%d %s", tc.args, before, calls, out.Stdout)
@@ -52,7 +52,7 @@ func TestCursorPrintModeGetsNoFollowUp(t *testing.T) {
 			Ancestor: func() (proc.Ancestor, error) {
 				return proc.Ancestor{PID: 1, StartMS: 1, Name: "node"}, nil
 			},
-			after: never, logAfter: never,
+			after: never, logAfter: never, lockClock: stands,
 		}.Run()
 		if strings.Contains(string(notCursor.Stdout), "followup_message") {
 			t.Fatal("a process that is not cursor-agent followed up")
@@ -214,7 +214,7 @@ func TestCursorStopFollowsANewerIdentityOnceAndNeverAFollowUp(t *testing.T) {
 		out := Runner{
 			ClientName: "cursor", EventName: "stop",
 			Stdin: strings.NewReader(cursorStopPayload(root, loop)),
-			Hub:   hub, Getenv: env, Ancestor: cursorAncestor, after: never, logAfter: never,
+			Hub:   hub, Getenv: env, Ancestor: cursorAncestor, after: never, logAfter: never, lockClock: stands,
 		}.Run()
 		if out.Exit != 0 {
 			t.Fatalf("exit %d: %s", out.Exit, out.Stderr)
@@ -276,7 +276,7 @@ func TestCursorStopStaysQuietWhenWakeIsOffOrTheHubFails(t *testing.T) {
 	out := Runner{
 		ClientName: "cursor", EventName: "stop",
 		Stdin: strings.NewReader(cursorStopPayload(root, 0)),
-		Hub:   attentionHub{now: now, calls: &calls}, Getenv: env, after: never, logAfter: never,
+		Hub:   attentionHub{now: now, calls: &calls}, Getenv: env, after: never, logAfter: never, lockClock: stands,
 	}.Run()
 	if out.Exit != 0 || strings.Contains(string(out.Stdout), "followup_message") || calls != 0 {
 		t.Fatalf("off: exit %d calls %d %s", out.Exit, calls, out.Stdout)
@@ -288,7 +288,7 @@ func TestCursorStopStaysQuietWhenWakeIsOffOrTheHubFails(t *testing.T) {
 		Hub:      failureHub{stage: "session"},
 		Getenv:   failureEnv(t),
 		Ancestor: cursorAncestor,
-		after:    never, logAfter: never,
+		after:    never, logAfter: never, lockClock: stands,
 	}.Run()
 	if !cursorWakeOn(nil) || !cursorWakeOn(func(string) string { return "" }) {
 		t.Fatal("an empty home turned wake off")

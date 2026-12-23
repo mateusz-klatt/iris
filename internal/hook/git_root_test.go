@@ -32,6 +32,7 @@ func TestAShellCommandWhereGitCannotWorkIsLogged(t *testing.T) {
 		Ancestor:   func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	assertAllow(t, ClientClaude, out)
 	if reconciled != "" {

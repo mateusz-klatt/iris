@@ -59,7 +59,7 @@ func TestHookRegistrationWithLargeClaimList(t *testing.T) {
 	run := func(name, payload string) Output {
 		return Runner{
 			ClientName: "claude", EventName: name, Stdin: strings.NewReader(payload),
-			Hub: client, Getenv: getenv, after: never, Host: func() string { return "testhost" },
+			Hub: client, Getenv: getenv, after: never, lockClock: stands, Host: func() string { return "testhost" },
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
 		}.Run()
 	}

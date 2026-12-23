@@ -216,6 +216,7 @@ func TestAntigravityStopAsksOnlyAnInteractiveSession(t *testing.T) {
 				IrisPath:   func() string { return "/usr/local/bin/iris" },
 				after:      never,
 				logAfter:   never,
+				lockClock:  stands,
 			}).Run()
 			asked := strings.Contains(string(out.Stdout), `"decision":"continue"`)
 			state := readAntigravityProcState(antigravityHelpersMemory(configDir).dir, pid, start)
@@ -260,6 +261,7 @@ func TestAntigravityStopWithoutAnAgyProcessSaysWhy(t *testing.T) {
 		IrisPath:   func() string { return "/usr/local/bin/iris" },
 		after:      never,
 		logAfter:   never,
+		lockClock:  stands,
 	}).Run()
 	if strings.Contains(string(out.Stdout), `"decision":"continue"`) {
 		t.Fatalf("asked without an agy process: %s", out.Stdout)
@@ -418,8 +420,9 @@ func TestGrokStopAsksOnlyAnInteractiveSession(t *testing.T) {
 					a.Name = tc.process
 					return a, err
 				},
-				after:    never,
-				logAfter: never,
+				after:     never,
+				logAfter:  never,
+				lockClock: stands,
 			}).Run()
 			wantOutput := "{}\n"
 			if tc.block {

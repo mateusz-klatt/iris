@@ -109,7 +109,7 @@ func TestCapturedEditsAgainstRealHub(t *testing.T) {
 						}
 					}
 
-					out := (Runner{ClientName: string(tc.client), EventName: tc.event, Stdin: bytes.NewReader(raw), Getenv: getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never}).Run()
+					out := (Runner{ClientName: string(tc.client), EventName: tc.event, Stdin: bytes.NewReader(raw), Getenv: getenv, Hub: client, Host: func() string { return "testhost" }, Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands}).Run()
 					var listed struct {
 						Claims []struct{ Path, Kind, Origin, Holder string }
 					}
@@ -198,7 +198,7 @@ func TestHookChecksLiteralBracketedPathsAgainstRealHub(t *testing.T) {
 			out := (Runner{
 				ClientName: "codex", EventName: "PreToolUse", Stdin: bytes.NewReader(body),
 				Getenv: func(string) string { return "" }, Hub: client, Host: func() string { return "testhost" },
-				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never,
+				Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil }, after: never, logAfter: never, lockClock: stands,
 			}).Run()
 			assertRealDeny(t, ClientCodex, out, test.conflict, holder.Agent.Name)
 		})
@@ -317,7 +317,7 @@ func TestTouchRetryKeysAreNamespacedPerConversation(t *testing.T) {
 					ClientName: string(tc.client), EventName: tc.event, Stdin: bytes.NewReader(raw),
 					Getenv: getenv, Hub: client, Host: func() string { return "testhost" },
 					Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-					after:    never, logAfter: never,
+					after:    never, logAfter: never, lockClock: stands,
 				}.Run()
 			}
 			nextKey := func() string {
@@ -484,7 +484,7 @@ func TestHostIDCutoverRefusesAResumedSessionAndAdmitsAFreshOne(t *testing.T) {
 			Stdin:    strings.NewReader(`{"session_id":` + quote(session) + `,"cwd":` + quote(root) + `,"hook_event_name":"SessionStart","source":` + quote(source) + `}`),
 			Hub:      &hubclient.Client{Config: hubclient.EnvConfig{Getenv: getenv}},
 			Ancestor: func() (proc.Ancestor, error) { return proc.Ancestor{}, nil },
-			after:    never, logAfter: never,
+			after:    never, logAfter: never, lockClock: stands,
 		}.Run()
 	}
 	mem := sessionsFor(getenv)
