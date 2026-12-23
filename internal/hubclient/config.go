@@ -49,6 +49,10 @@ func (p ConfigPreview) matches(current configSnapshot) bool {
 	return p.present != current.absent && bytes.Equal(p.raw, current.raw)
 }
 
+// Current reports whether the client.json at path is still the previewed one. It is for an update that
+// must not stop later, because it depends on something that can be used only once.
+func (p ConfigPreview) Current(path string) bool { return p.matches(readConfigSnapshot(path)) }
+
 var errConfigUnreadable = errors.New("client config could not be read safely")
 var errConfigTooLarge = errors.New("client config exceeds 64 KiB")
 

@@ -305,6 +305,10 @@ const EndedThroughReason = "ended_through"
 // missing at the hub or belongs to another host. A legacy credential is told lost instead.
 const ExecutionUnavailableReason = "execution_unavailable"
 
+// EnrollmentCodeReason says that the hub refused an enrollment code. A hub that adds no computers with
+// a code answers unauthorized or not_found without it.
+const EnrollmentCodeReason = "enrollment_code"
+
 // Reason returns details.reason, or empty when it is absent or malformed.
 func (e *Error) Reason() string {
 	raw, _ := e.Details.(json.RawMessage)

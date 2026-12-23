@@ -47,7 +47,13 @@ func Default() (Config, error) {
 }
 
 // SaveToken replaces filename with token, readable by its owner only. If it fails, the old file stays.
-func SaveToken(filename, token string) error {
+func SaveToken(filename, token string) error { return saveToken(filename, token, true) }
+
+// CheckTokenFile reports why SaveToken could not replace filename. It is for a caller that can get the
+// token only once: it does all that SaveToken does, except for giving the new file its place.
+func CheckTokenFile(filename string) error { return saveToken(filename, "", false) }
+
+func saveToken(filename, token string, replace bool) error {
 	if info, err := os.Lstat(filename); err == nil && !info.Mode().IsRegular() {
 		return errors.New("token must be a regular file")
 	}
@@ -66,10 +72,10 @@ func SaveToken(filename, token string) error {
 	if err == nil {
 		err = syncTokenFile(f)
 	}
-	if err = errors.Join(err, f.Close()); err == nil {
+	if err = errors.Join(err, f.Close()); err == nil && replace {
 		err = os.Rename(f.Name(), filename)
 	}
-	if err != nil {
+	if err != nil || !replace {
 		_ = os.Remove(f.Name())
 	}
 	return err
