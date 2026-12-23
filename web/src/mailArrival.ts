@@ -51,7 +51,7 @@ export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMai
   const fresh = recent.slice(0, Math.max(0, rise)).filter(({ id }) => !known.has(id));
   // An answer that comes late does not list the newest of them.
   const arrivals = rise < 0 ? heard.arrivals : recent
-    .filter((mail) => !mail.to_you?.read_at && (fresh.includes(mail) || heard.arrivals.includes(mail.id)))
+    .filter((mail) => fresh.includes(mail) || heard.arrivals.includes(mail.id))
     .map(({ id }) => id);
   const seen = recent.filter((mail) => mail.to_you?.read_at).map(({ id }) => id);
   return [{ last: overview, before, arrivals }, { last: heard.last, rise, fresh, more: rise > recent.length, known, arrivals, seen }];
@@ -61,9 +61,10 @@ export function hearMail(heard: HeardMail | null, overview: Overview): [HeardMai
  * What the newest unread message of a kind is to the page: new since the last overview, one that
  * arrived earlier while the page was open, or old. `unsure` can be new or old, so an alert for it
  * names nobody. The reader has `seen` a shared message as their own: it needs no alert, and says
- * nothing about the message that an alert names.
+ * nothing about the message that an alert names. With `none`, that is the only unread one, so no
+ * alert is left to show.
  */
-export type Novelty = "new" | "unsure" | "arrived" | "seen" | "old";
+export type Novelty = "new" | "unsure" | "arrived" | "seen" | "none" | "old";
 
 export interface NewUnread {
   shared: Novelty;
@@ -87,8 +88,11 @@ export function newUnread({ last, rise, fresh, more, known, arrivals, seen }: Ma
     }
     const isFresh = fresh.some((mail) => mail.id === id);
     if (seen.includes(id)) {
-      // If the number rose by more than this one message, other mail came with it.
-      return isFresh && unread - unreadBefore > 1 ? "unsure" : "seen";
+      if (unread === 1) {
+        return "none";
+      }
+      // Other mail that came with it can be for the shared address too. The overview does not say.
+      return isFresh && fresh.length > 1 ? "unsure" : "seen";
     }
     if (known.has(id)) {
       return arrivals.includes(id) ? "arrived" : "old";
@@ -126,7 +130,7 @@ function followNewest<Alert extends { id?: string }>(alert: Alert | null, id: st
   if (announces(novelty)) {
     return raise();
   }
-  if (!clears || novelty === "seen" || alert?.id === id) {
+  if (!clears || novelty === "seen" || (novelty !== "none" && alert?.id === id)) {
     return alert;
   }
   return novelty === "arrived" ? raise() : null;

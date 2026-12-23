@@ -274,6 +274,60 @@ describe("an alert whose message was read", () => {
     expect(play.mock.calls).toEqual([["chime"]]);
   });
 
+  it("does not come when such mail went to two shared mailboxes", async () => {
+    const play = listen();
+    signInAsMember();
+    await open();
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "read", mailboxes: 2 });
+    await refresh();
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("comes for other new mail behind such a message, also when older mail was read meanwhile", async () => {
+    const play = listen();
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    hub.arrive("ms_other", "claude-host", { shared: "unread" });
+    hub.arrive("ms_newer", "anna", { shared: "unread", toYou: "read" });
+    hub.read("shared", "ms_old");
+    await refresh();
+    // The number rose by one, as if only the newer message had come.
+    expect(document.body.dataset.humanUnread).toBe("2");
+    expect(alert()).toBe("New mail arrived");
+    expect(play.mock.calls).toEqual([["chime"]]);
+  });
+
+  it("goes when the only unread shared mail left is mail that the reader has read as their own", async () => {
+    signInAsMember();
+    await open();
+    hub.arrive("ms_other", "claude-host", { shared: "unread" });
+    await refresh();
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "read" });
+    await refresh();
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    // An operator reads the other one. A member can't, and the newest shared message stays unread.
+    hub.read("shared", "ms_other");
+    await refresh("changed");
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBeNull();
+  });
+
+  it("goes in the same way when it named that message", async () => {
+    signInAsMember();
+    await open();
+    hub.arrive("ms_other", "claude-host", { shared: "unread" });
+    hub.arrive("ms_new", "anna", { shared: "unread", toYou: "unread" });
+    await refresh();
+    expect(alert()).toBe("To you: anna wroteOpen the conversationanna wrote, 2 newOpen the conversation");
+    hub.read("toYou", "ms_new");
+    hub.read("shared", "ms_other");
+    await refresh("changed");
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBeNull();
+  });
+
   it("stays when the shared copy of mail comes that the reader has read elsewhere", async () => {
     const play = listen();
     signInAsMember();
@@ -289,6 +343,10 @@ describe("an alert whose message was read", () => {
     for (const id of ["ms_revealed_1", "ms_revealed_2"]) hub.mail.push({ id, sender: "otto", shared: "unread", toYou: undefined, mailboxes: 1 });
     await refresh("changed");
     expect(document.body.dataset.humanUnread).toBe("4");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
+    // Mail between agents leaves the seen message the newest shared one, which isn't new any more.
+    hub.arriveMany(2, "ms_others");
+    await refresh("changed");
     expect(alert()).toBe("claude-host wroteOpen the conversation");
     expect(play).toHaveBeenCalledTimes(1);
   });
@@ -331,6 +389,17 @@ describe("more new messages than an overview lists", () => {
     await refresh("changed");
     expect(alert()).toBe("To you: anna wroteOpen the conversationclaude-host wrote, 35 newOpen the conversation");
     await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+  });
+
+  it("names it too when as much old mail was read meanwhile as new mail came", async () => {
+    hub.store("ms_old", "otto", { shared: "unread" });
+    await open();
+    hub.arrive("ms_new", "claude-host", { shared: "unread" });
+    hub.arriveMany(40, "ms_others");
+    hub.read("shared", "ms_old");
+    await refresh("changed");
+    expect(document.body.dataset.humanUnread).toBe("1");
+    expect(alert()).toBe("claude-host wroteOpen the conversation");
   });
 
   it("names nobody where the message can be old, and offers no conversation", async () => {
