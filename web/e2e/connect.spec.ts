@@ -8,7 +8,10 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
 const callback = "https://claude.ai/api/mcp/auth_callback";
-const test = base.extend<{ hub: { origin: string; clientID: string } }>({
+const password = "correct synthetic password";
+const verifier = "v".repeat(43);
+type Hub = { origin: string; clientID: string };
+const test = base.extend<{ hub: Hub }>({
   hub: async ({ context }, runWithHub, info) => {
     // The assistant's callback is the only external service in the flow.
     await context.route(`${callback}**`, (route) => route.fulfill({ contentType: "text/html", body: "<title>assistant</title>" }));
@@ -40,8 +43,8 @@ const test = base.extend<{ hub: { origin: string; clientID: string } }>({
 
 test.use({ ignoreHTTPSErrors: true, trace: "off" });
 
-/** Asks for the scope as an assistant would, signs in and returns the consent card. */
-async function openConsent(page: Page, request: APIRequestContext, hub: { origin: string; clientID: string }, scope: string) {
+/** The address to which an assistant sends the browser when it connects. */
+function authorizeURL(hub: Hub, scope: string): string {
   const issuer = `${hub.origin}/mcp`;
   const authorize = new URL(`${issuer}/authorize`);
   authorize.search = new URLSearchParams({
@@ -49,12 +52,23 @@ async function openConsent(page: Page, request: APIRequestContext, hub: { origin
     redirect_uri: callback,
     response_type: "code",
     code_challenge_method: "S256",
-    code_challenge: createHash("sha256").update("v".repeat(43)).digest("base64url"),
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     resource: issuer,
     scope,
     state: "browser-test",
   }).toString();
-  const response = await request.get(authorize.toString(), { maxRedirects: 0 });
+  return authorize.toString();
+}
+
+async function signIn(page: Page) {
+  await page.getByLabel("Username", { exact: true }).fill("person");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+/** Asks for the scope as an assistant would, signs in and returns the consent card. */
+async function openConsent(page: Page, request: APIRequestContext, hub: Hub, scope: string) {
+  const response = await request.get(authorizeURL(hub, scope), { maxRedirects: 0 });
   expect(response.status()).toBe(302);
   const location = response.headers().location;
   if (!location) throw new Error("Authorize did not send the browser to the console");
@@ -62,14 +76,12 @@ async function openConsent(page: Page, request: APIRequestContext, hub: { origin
   expect(new URL(location).hash.startsWith("#/connect?request=")).toBe(true);
 
   await page.goto(location);
-  await page.getByLabel("Username", { exact: true }).fill("person");
-  await page.getByLabel("Password", { exact: true }).fill("correct synthetic password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn(page);
   const card = page.getByRole("region", { name: "Connect an assistant" });
   await expect(card).toBeVisible();
   await expect(card.getByText("Claude asks to use Iris as A person (person).")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
-  return { issuer, card };
+  return { issuer: `${hub.origin}/mcp`, card };
 }
 
 test("a person approves a connector and the browser goes back to the assistant", async ({ page, request, hub }) => {
@@ -97,6 +109,55 @@ test("a person approves a connector and the browser goes back to the assistant",
   expect(returned.searchParams.get("iss")).toBe(issuer);
   expect(returned.searchParams.get("state")).toBe("browser-test");
   expect(Boolean(returned.searchParams.get("code"))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a person adds an assistant, which connects with the secret on the page until the person removes it", async ({ page, request, hub }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => { errors.push(error.message); });
+  const issuer = `${hub.origin}/mcp`;
+
+  await page.goto(`${hub.origin}/#/account`);
+  await signIn(page);
+  const card = page.getByRole("region", { name: "Assistants you added" });
+  await expect(card.getByText("You have no added assistants.", { exact: true })).toBeVisible();
+  const form = card.getByRole("form", { name: "Add an assistant" });
+  // The callback URL of Claude is known, so the person need not enter it.
+  await form.getByLabel("Assistant", { exact: true }).selectOption("Claude");
+  await form.getByLabel("Name in Iris", { exact: true }).fill("My Claude");
+  await form.getByLabel("Current password", { exact: true }).fill(password);
+  await form.getByRole("button", { name: "Add assistant", exact: true }).click();
+  const issued = card.getByRole("group", { name: "My Claude was added" });
+  const value = (label: string) => issued.locator(`dt:text-is("${label}") + dd code`).innerText();
+  expect(await value("Server URL")).toBe(issuer);
+  const credentials = { client_id: await value("Client ID"), client_secret: await value("Client secret") };
+  // The long values stay inside the page, on a phone and right to left too.
+  for (const direction of ["ltr", "rtl"]) {
+    await page.evaluate((value) => { document.documentElement.dir = value; }, direction);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), direction).toBe(true);
+  }
+  await issued.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText(credentials.client_secret)).toHaveCount(0);
+
+  // The assistant sends the browser to Iris, where the person is signed in already.
+  await page.goto(authorizeURL({ ...hub, clientID: credentials.client_id }, "iris.read offline_access"));
+  const consent = page.getByRole("region", { name: "Connect an assistant" });
+  await expect(consent.getByText("My Claude asks to use Iris as A person (person).")).toBeVisible();
+  await consent.getByRole("button", { name: "Approve" }).click();
+  await expect(page).toHaveTitle("assistant");
+  const token = (fields: Record<string, string>) => request.post(`${issuer}/token`, { form: { ...credentials, ...fields } });
+  const connected = await token({
+    grant_type: "authorization_code", code: new URL(page.url()).searchParams.get("code")!, code_verifier: verifier, redirect_uri: callback, resource: issuer,
+  });
+  expect(connected.status()).toBe(200);
+  const { refresh_token: refresh } = await connected.json() as { refresh_token: string };
+
+  await page.goto(`${hub.origin}/#/account`);
+  await expect(card.getByText("Active connections: 1", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "Remove My Claude", exact: true }).click();
+  await card.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(card.getByText("My Claude was removed.", { exact: true })).toBeVisible();
+  expect((await token({ grant_type: "refresh_token", refresh_token: refresh })).status()).toBe(401);
   expect(errors).toEqual([]);
 });
 
