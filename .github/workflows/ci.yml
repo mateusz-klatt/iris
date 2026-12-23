@@ -155,10 +155,8 @@ jobs:
           name: coverage-${{ matrix.os }}
           path: coverage-${{ matrix.os }}.out
           retention-days: 1
-      - run: go test -race -timeout=45m ./...
+      - run: make race
         if: runner.os != 'Windows'
-        env:
-          CGO_ENABLED: "1"
       # The sonar job's gate credits a statement covered on any system. This one holds each system
       # to its own profile, which is what `make cov-check` reports on a machine of that system.
       - name: Every statement this system builds is covered
