@@ -304,36 +304,36 @@ func TestConnectorAgentsFiltersBeforeCursorAndLimit(t *testing.T) {
 	}
 
 	// Literal prefix lookup (SQL LIKE wildcards % and _ stay literal).
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "wild%_"}); !slices.Equal(names, []string{"wild%_hit"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "wild%_"}); !slices.Equal(names, []string{"wild%_hit"}) {
 		t.Fatalf("prefix treated SQL wildcards non-literally: %v", names)
 	}
 	// Multi-byte / 0xff boundary prefix checks.
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "a\xff"}); !slices.Equal(names, []string{"a\xff-hit"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "a\xff"}); !slices.Equal(names, []string{"a\xff-hit"}) {
 		t.Fatalf("a\\xff prefix wrong: %v", names)
 	}
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "\xff"}); !slices.Equal(names, []string{"\xff-agent"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "\xff"}); !slices.Equal(names, []string{"\xff-agent"}) {
 		t.Fatalf("all-0xff prefix wrong: %v", names)
 	}
 
 	// State filters: live, inactive, lost, ended, offline.
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "target-", ConnectorAgentState: "live"}); !slices.Equal(names, []string{"target-live"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "target-", AgentState: "live"}); !slices.Equal(names, []string{"target-live"}) {
 		t.Fatalf("state=live wrong: %v", names)
 	}
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "target-", ConnectorAgentState: "inactive"}); !slices.Equal(names, []string{"target-lost", "target-lapsed", "target-offline"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "target-", AgentState: "inactive"}); !slices.Equal(names, []string{"target-lost", "target-lapsed", "target-offline"}) {
 		t.Fatalf("state=inactive wrong (must include lapsed active and no-exec offline): %v", names)
 	}
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "target-", ConnectorAgentState: "lost"}); !slices.Equal(names, []string{"target-lost"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "target-", AgentState: "lost"}); !slices.Equal(names, []string{"target-lost"}) {
 		t.Fatalf("state=lost wrong (must not include lapsed active before expiry): %v", names)
 	}
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "wild", ConnectorAgentState: "ended"}); !slices.Equal(names, []string{"wild%_hit", "wildXYhit"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "wild", AgentState: "ended"}); !slices.Equal(names, []string{"wild%_hit", "wildXYhit"}) {
 		t.Fatalf("state=ended wrong: %v", names)
 	}
-	if names, _ := namesOf(Request{ConnectorAgentPrefix: "target-", ConnectorAgentState: "offline"}); !slices.Equal(names, []string{"target-offline"}) {
+	if names, _ := namesOf(Request{AgentPrefix: "target-", AgentState: "offline"}); !slices.Equal(names, []string{"target-offline"}) {
 		t.Fatalf("state=offline wrong: %v", names)
 	}
 	// Invalid and retired/disallowed 'active' state filters are refused.
 	for _, bad := range []string{"active", "bogus"} {
-		_, err := f.s.CallAuthorized(t.Context(), p, "ui_agents", Request{ConnectorAgentState: bad})
+		_, err := f.s.CallAuthorized(t.Context(), p, "ui_agents", Request{AgentState: bad})
 		consoleError(t, err, "bad_request")
 	}
 
@@ -345,7 +345,7 @@ func TestConnectorAgentsFiltersBeforeCursorAndLimit(t *testing.T) {
 
 	// Revoking access between pages:
 	// (a) multi-repo paging drops newly revoked repo's agents on page 2.
-	page1Names, page1 := namesOf(Request{ConnectorAgentState: "live", Limit: 1})
+	page1Names, page1 := namesOf(Request{AgentState: "live", Limit: 1})
 	if !slices.Equal(page1Names, []string{"repo-b-live"}) && !slices.Equal(page1Names, []string{"target-live"}) {
 		t.Fatalf("unexpected page 1 live agent: %v", page1Names)
 	}
@@ -357,7 +357,7 @@ func TestConnectorAgentsFiltersBeforeCursorAndLimit(t *testing.T) {
 	if _, err := f.s.db.Exec("DELETE FROM ConsoleRepositoryAccess WHERE account_id=? AND repository_id=?", f.account.ID, revokeRepo); err != nil {
 		t.Fatal(err)
 	}
-	page2Names, page2 := namesOf(Request{ConnectorAgentState: "live", Limit: 1, Before: firstCursor})
+	page2Names, page2 := namesOf(Request{AgentState: "live", Limit: 1, Before: firstCursor})
 	if len(page2Names) != 0 || page2["next"] != nil {
 		t.Fatalf("revoked repo leaked on page 2: %v %v", page2Names, page2)
 	}
@@ -384,11 +384,11 @@ func TestConnectorAgentsCursorScopeAndValidation(t *testing.T) {
 	}
 
 	raw, _ := base64.RawURLEncoding.DecodeString(validCursor)
-	var decoded connectorAgentsCursor
+	var decoded agentsCursor
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	encode := func(c connectorAgentsCursor) string {
+	encode := func(c agentsCursor) string {
 		b, _ := json.Marshal(c)
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
@@ -416,8 +416,8 @@ func TestConnectorAgentsCursorScopeAndValidation(t *testing.T) {
 		"empty id":          {p, Request{Before: encode(badID)}},
 		"changed repo":      {p, Request{RepositoryID: f.repo, Before: validCursor}},
 		"changed name":      {p, Request{Agent: "someone", Before: validCursor}},
-		"changed prefix":    {p, Request{ConnectorAgentPrefix: "a", Before: validCursor}},
-		"changed state":     {p, Request{ConnectorAgentState: "live", Before: validCursor}},
+		"changed prefix":    {p, Request{AgentPrefix: "a", Before: validCursor}},
+		"changed state":     {p, Request{AgentState: "live", Before: validCursor}},
 		"different account": {pOther, Request{Before: validCursor}},
 	} {
 		if _, err := f.s.CallAuthorized(t.Context(), tc.principal, "ui_agents", tc.req); err == nil {
@@ -467,7 +467,7 @@ func TestConnectorAgentsBoundsSQLAndAuthorization(t *testing.T) {
 		want string
 	}{
 		"exact name": {Request{Agent: "x"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name=?)"},
-		"prefix":     {Request{ConnectorAgentPrefix: "x-"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name>? AND name<?)"},
+		"prefix":     {Request{AgentPrefix: "x-"}, "SEARCH a USING INDEX sqlite_autoindex_Agent_2 (name>? AND name<?)"},
 		"repository": {Request{RepositoryID: f.repo}, "SEARCH a USING INDEX agent_repository (repository_id=?)"},
 	} {
 		rec := tracedQuery(tc.req)

@@ -725,7 +725,24 @@ restore forgotten messages or freeze a changing conversation (ADR 011).
 
 ## Peers and status
 
-`GET /v1/agents?repository_id=...` lists agents and their current state.
+`GET /v1/agents?repository_id=...` lists agents and their current state, and with `all=1` those of
+every repository. It returns every agent that the hub still keeps, so the answer grows with the hub's
+age.
+
+`GET /v1/agents/page` takes the same parameters and lists only the agents that match, a page at a time:
+
+| Parameter | Lists |
+|---|---|
+| `state` | `live`: agents whose latest Execution is active. `inactive`: all others. `ended`, `lost` and `offline` are kinds of inactive, and `offline` means that the hub has no Execution of the agent |
+| `name` | the agent with exactly this name |
+| `name_prefix` | agents whose name begins with this text, taken literally |
+| `limit` | this many agents in a page, 50 by default and 100 at most |
+| `before` | the next page. Pass the `next` of the page before and the same other parameters. A cursor of another list is `bad_request` |
+
+Live agents come first, then the most recently seen, then by name. A row has the same fields as in the
+whole list, and the repository's human inbox is left out. The last page has no `next`. An
+`execution_id` is checked for every token here, also with `all=1`. A hub up to 1.1 doesn't have this
+route and answers `404 not_found`, "unknown API route".
 
 `GET /v1/hooks/seen?host=...` says, for each client on that host, when its hooks last reached the
 hub: `{"clients":{"codex":"2026-11-07T21:00:00Z"}}`. A hook counts when it registers a session,
@@ -753,9 +770,9 @@ snapshot.
 
 The bearer-authenticated GET routes listed below accept `generation` in the query and reject
 malformed or negative values. A positive value is checked by `GET /v1/events`,
-`GET /v1/watch` and `GET /v1/messages/{id}/status`, and by `GET /v1/claims` and `GET /v1/agents`
-when they name `execution_id` (but not `GET /v1/agents` with `all=1`, except for a host-bound
-token, ADR 040); if it is stale, the hub answers `lost`.
+`GET /v1/watch` and `GET /v1/messages/{id}/status`, and by `GET /v1/claims`, `GET /v1/agents` and
+`GET /v1/agents/page` when they name `execution_id` (but not `GET /v1/agents` with `all=1`, except
+for a host-bound token, ADR 040); if it is stale, the hub answers `lost`.
 
 The following reads check Execution liveness but ignore a valid `generation`:
 `GET /v1/inbox`, `GET /v1/messages/history`, `GET /v1/threads/{id}`,
@@ -885,7 +902,7 @@ hooks to different hubs.
 | Tool | Does |
 |---|---|
 | `whoami` | Own agent, Execution, repository, binding rung |
-| `peers` | Who else is working here |
+| `peers` | Who else is working here. `state`, `name`, `name_prefix`, `before` and `limit` list only some agents, in pages, as `GET /v1/agents/page` does. Without them the list holds every agent the hub keeps. A hub up to 1.1 can't filter, and the tool then answers `unsupported` instead of listing everything |
 | `send` | Send a message |
 | `inbox` | Fetch messages |
 | `ack` | Acknowledge a delivery; with `handled`, say it was acted on |
@@ -924,8 +941,8 @@ text differently:
   keeps its `code`, `message` and `details` beside the leading `notice`. If the claim operation
   reports a conflict, `details` includes `key` and `hub_details`. A conflict during binding
   precedes the operation and carries no claim retry key.
-  The hub's HTTP answers (`GET /v1/agents`, `GET /v1/claims` and `POST /v1/claims*`) do not add
-  this `notice`.
+  The hub's HTTP answers (`GET /v1/agents`, `GET /v1/agents/page`, `GET /v1/claims` and
+  `POST /v1/claims*`) do not add this `notice`.
 - **Remote connector.** Each successful tool result leads with a top-level `notice` and puts all
   externally supplied text inside `untrusted_data`. Generated IDs and structural fields stay
   outside it. Argument and operation refusals return only error text.

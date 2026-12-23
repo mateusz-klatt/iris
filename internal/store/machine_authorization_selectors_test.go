@@ -155,7 +155,7 @@ func TestBoundMachineDiscoveryValidatesOptionalActor(t *testing.T) {
 	discovery := []struct {
 		operation string
 		actor     Request
-	}{{"agents", all}, {"claims", actor}}
+	}{{"agents", all}, {"agents_page", all}, {"claims", actor}}
 	for _, tc := range discovery {
 		missing := tc.actor
 		missing.ExecutionID = "ex_missing"

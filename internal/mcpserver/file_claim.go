@@ -38,6 +38,14 @@ func olderHubBatchError() error {
 	}
 }
 
+func olderHubPeersError() error {
+	return &hubclient.Error{
+		Code:    "unsupported",
+		Message: "this hub is older and cannot filter or page the list of agents, so nothing is listed. Upgrade the hub, or call peers without state, name, name_prefix, before and limit: that lists every agent and can be very long",
+		Details: map[string]any{},
+	}
+}
+
 func placeCheckout(b binding.Bound, raw string, places map[string]gitinfo.Repo) (gitinfo.Repo, string, bool, error) {
 	if b.Outside {
 		return gitinfo.Repo{}, "", false, outsideGitError()
