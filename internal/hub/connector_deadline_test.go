@@ -545,6 +545,12 @@ func TestConnectorWriteDeadlineCoversOnlyItsReply(t *testing.T) {
 	if len(c.hub.started()) == 0 {
 		t.Error("the hub sent two connector replies without a write deadline")
 	}
+	// Other routes set no deadline and clear none. They rely on net/http, which ends the one of a
+	// reply once it is written.
+	c.ask(t, http.StatusOK, "GET /v1/status HTTP/1.1\r\nHost: iris.example\r\n\r\n")
+	if !c.hub.running().IsZero() {
+		t.Error("the deadline of a connector's reply reaches a request on another route")
+	}
 }
 
 // /mcp sets its own write deadlines: 31 seconds from the request, then 32 seconds from its body. The
