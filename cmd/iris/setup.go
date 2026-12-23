@@ -119,7 +119,9 @@ func setup(args []string, env setupEnv) int {
 			return 2
 		}
 	}
+	again := "iris setup"
 	if *enroll {
+		again = enrollCommand(hubURL)
 		// The hub that made the code already runs. A loopback address can be the end of a tunnel to it.
 		local = false
 		plan, err := setupServiceSettings("", tokenFile, "")
@@ -256,7 +258,7 @@ func setup(args []string, env setupEnv) int {
 	}
 	if localService.enroll {
 		// Nothing is installed yet. Afterwards this computer could not use the hub without its token.
-		if err := checkTokenFile(tokenFile); err != nil {
+		if err := checkTokenFile(tokenFile, again); err != nil {
 			_, _ = fmt.Fprintln(env.errw, err)
 			return 1
 		}
@@ -267,7 +269,7 @@ func setup(args []string, env setupEnv) int {
 	switch {
 	case *enroll:
 		var code string
-		if code, saveErr = askForCode(env.out, reader, tokenFile); saveErr == nil && !*yes && !resolved.Preview().Current(configFile) {
+		if code, saveErr = askForCode(env.out, reader, tokenFile, again); saveErr == nil && !*yes && !resolved.Preview().Current(configFile) {
 			saveErr = hubclient.ErrPreviewChanged
 		}
 		if saveErr == nil {
@@ -279,7 +281,7 @@ func setup(args []string, env setupEnv) int {
 		saveErr = hubclient.UpdateConfigIfPreviewed(configFile, update, resolved.Preview())
 	}
 	if errors.Is(saveErr, hubclient.ErrPreviewChanged) {
-		_, _ = fmt.Fprintln(env.out, "client.json changed while setup was waiting for confirmation. Run iris setup again to review the current settings.")
+		_, _ = fmt.Fprintf(env.out, "client.json changed while setup was waiting for confirmation. Run %s again to review the current settings.\n", again)
 		return 1
 	}
 	if saveErr != nil {
