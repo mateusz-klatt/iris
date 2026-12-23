@@ -244,9 +244,11 @@ func (t *transaction) ack(r Request, delivery string) (map[string]any, error) {
 	var recipient string
 	var assigned sql.NullString
 	var attempt int64
+	// A handover's duplicate is settled, but nobody has acknowledged it, so it can't be handled
+	// either. The Execution that it is assigned to has ended, so it gets the conflict below.
 	var acked bool
 	visible, args := t.scope.mail()
-	if err = t.row("SELECT recipient_agent_id,execution_id,attempt,EXISTS(SELECT 1 FROM Ack WHERE delivery_id=Delivery.id) FROM Delivery WHERE id=?"+visible, append([]any{delivery}, args...)...).Scan(&recipient, &assigned, &attempt, &acked); err != nil {
+	if err = t.row("SELECT recipient_agent_id,execution_id,attempt,EXISTS(SELECT 1 FROM Ack WHERE delivery_id=Delivery.id AND duplicate_of IS NULL) FROM Delivery WHERE id=?"+visible, append([]any{delivery}, args...)...).Scan(&recipient, &assigned, &attempt, &acked); err != nil {
 		return nil, missing(err, "unknown delivery")
 	}
 	if acked && r.Handled {
