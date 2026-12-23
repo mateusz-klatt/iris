@@ -174,6 +174,63 @@ describe("named console", () => {
     expect(within(compose).queryByRole("checkbox", { name: /^human/ })).toBeNull();
   });
 
+  it("lets a member write a message and a reply before they choose a repository", async () => {
+    serveAccount("rw");
+    const sent: unknown[] = [];
+    server.use(
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: threadDetail.messages.map((message) => ({ ...message, repository_id: "rp_iris" })) })),
+      http.post("*/v1/ui/messages", async ({ request }) => { sent.push(await request.json()); return new HttpResponse(null, { status: 204 }); }),
+    );
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+    const filter = screen.getByRole("combobox", { name: "Repository" });
+    expect(filter).toHaveValue("");
+    const reply = within((await screen.findByRole("heading", { name: "Reply" })).closest("form")!);
+    await user.type(reply.getByRole("textbox", { name: "Message" }), "An answer");
+    await user.click(reply.getByRole("button", { name: "Review" }));
+    await user.click(within(reply.getByRole("region", { name: "Check before sending" })).getByRole("button", { name: "Reply" }));
+    await waitFor(() => expect(sent).toMatchObject([{ to: ["ag_claude"], repository_id: "rp_iris", reply_to: "ms_root", body: "An answer" }]));
+
+    await user.click(screen.getByRole("button", { name: "+ New message" }));
+    const compose = within(document.getElementById("compose")!);
+    expect(compose.getByRole("combobox", { name: "Send from repository" })).toHaveValue("rp_iris");
+    await user.click(compose.getByRole("checkbox", { name: /claude-host/ }));
+    await user.type(compose.getByRole("textbox", { name: "Subject" }), "New");
+    await user.type(compose.getByRole("textbox", { name: "Message" }), "A question");
+    await user.click(compose.getByRole("button", { name: "Review" }));
+    await user.click(compose.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ to: ["ag_claude"], repository_id: "rp_iris", body: "A question" });
+    // Writing chooses no repository for the list.
+    expect(filter).toHaveValue("");
+  });
+
+  it("starts a member's message where they may write, and offers no reply to what they may only read", async () => {
+    serveAccount("ro");
+    let from: string | undefined = "rp_iris";
+    server.use(
+      http.get("*/v1/ui/overview", () => HttpResponse.json({ ...sessionOverview, repositories: [
+        { ...sessionOverview.repositories[0]!, console_access: "ro" }, { id: "rp_second", name: "second", aliases: [], console_access: "rw" }, { id: "rp_third", name: "third", aliases: [], console_access: "rw" },
+      ] })),
+      http.get("*/v1/ui/threads/:id", () => HttpResponse.json({ ...threadDetail, messages: threadDetail.messages.map((message) => ({ ...message, repository_id: from })) })),
+    );
+    const user = userEvent.setup();
+    render(<App connect={() => () => {}} />);
+    for (from of ["rp_iris", undefined]) {
+      await user.click(await screen.findByRole("button", { name: /Open thread: Rollout check/ }));
+      expect(await screen.findByText("All checks passed.", { exact: false })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Reply" })).toBeNull();
+    }
+    for (const [chosen, start] of [["", "rp_second"], ["rp_iris", "rp_second"], ["rp_third", "rp_third"]] as const) {
+      await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), chosen);
+      await user.click(screen.getByRole("button", { name: "+ New message" }));
+      expect(within(document.getElementById("compose")!).getByRole("combobox", { name: "Send from repository" })).toHaveValue(start);
+      await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: /^Messages/ }));
+      expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue(chosen);
+    }
+  });
+
   it.each(["At-send person", ""])("shows at-send authors in the thread list (%s)", async (displayName) => {
     serveAccount();
     server.use(http.get("*/v1/ui/threads", () => HttpResponse.json({ ...threadsPage, threads: threadsPage.threads.map((thread) => ({ ...thread, authors: [{ sender_account_id: "ca_author", sender_username: "at-send-name", sender_display_name: displayName }] })) })));

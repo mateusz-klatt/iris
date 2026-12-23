@@ -29,6 +29,7 @@ let hub: {
   people: Record<string, Person[]>;
   thread: ThreadDetail;
   rows: ThreadSummary[];
+  asked: string[];
   sent: { route: string; body: Record<string, unknown> }[];
   marked: { thread: string; body: unknown }[];
   acknowledged: number;
@@ -49,12 +50,14 @@ beforeEach(() => {
     people: { rp_iris: [me, anna, bob], rp_other: [me] },
     thread: { id: "ms_root", high_water_message_id: "ms_root", messages: [message(fromAnna)] },
     rows: [{ id: "ms_root", subject: "Lunch", participants: ["human"], count: 1, last_at: "2026-12-11T10:00:00Z", unread: 0 }],
-    sent: [], marked: [], acknowledged: 0, listed: [], shown: 0, refuseMark: false,
+    asked: [], sent: [], marked: [], acknowledged: 0, listed: [], shown: 0, refuseMark: false,
   };
   server.use(
     http.get("*/v1/ui/overview", () => HttpResponse.json(hub.overview)),
     http.get("*/v1/ui/people", ({ request }) => {
-      const people = hub.people[new URL(request.url).searchParams.get("repository_id")!];
+      const repository = new URL(request.url).searchParams.get("repository_id")!;
+      hub.asked.push(repository);
+      const people = hub.people[repository];
       return people === undefined ? HttpResponse.json({}, { status: 404 }) : HttpResponse.json({ people });
     }),
     http.get("*/v1/ui/threads", ({ request }) => {
@@ -457,14 +460,22 @@ describe("replying to people", () => {
 
   it("offers a member people where they can write, and no reply elsewhere", async () => {
     signInAsMember();
-    hub.overview.repositories = [{ ...sessionOverview.repositories[0]!, console_access: "rw" }];
+    hub.overview.repositories = [{ ...sessionOverview.repositories[0]!, console_access: "rw" }, { id: "rp_other", name: "other", aliases: [], console_access: "ro" }];
+    hub.thread.messages = [message({ ...fromAnna })];
     const user = userEvent.setup();
     open();
     const thread = await openThread(user);
-    expect(thread.queryByRole("group", { name: "People" })).toBeNull();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_iris");
-    const inRepository = await openThread(user);
-    await waitFor(() => expect(inRepository.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    await waitFor(() => expect(thread.getByRole("checkbox", { name: /^Anna/ })).toBeChecked());
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repository" }), "rp_other");
+    const readOnly = await openThread(user);
+    expect(readOnly.getByText("At noon?")).toBeVisible();
+    expect(readOnly.queryByRole("heading", { name: "Reply" })).toBeNull();
+    expect(readOnly.queryByRole("group", { name: "People" })).toBeNull();
+    // A new message starts where they can write, with that repository's people.
+    await user.click(screen.getByRole("button", { name: "+ New message" }));
+    const { picker } = await composePeople();
+    expect(await picker.findByRole("checkbox", { name: /^Anna/ })).toBeVisible();
+    expect(hub.asked).not.toContain("rp_other");
   });
 
   it("names nobody when the parent's repository is unknown", async () => {
