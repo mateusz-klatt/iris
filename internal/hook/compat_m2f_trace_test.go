@@ -79,15 +79,15 @@ func TestCompatM2fV0115FullHookTraceReplay(t *testing.T) {
 	})
 	t.Run("captured_fixtures", func(t *testing.T) {
 		TestDecodeFixtures(t)
-		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 152, 93)
+		peers, branches := replayHookTraces(t, old, current, hub, proxy, direct, db, parent, replayHookFixtures(t, repo), 155, 99)
 		reviewedPeerOutputs += peers
 		reviewedBranchEntries += branches
 	})
 	if reviewedPeerOutputs != 17 {
 		t.Errorf("checked %d #482 peer outputs, want 17", reviewedPeerOutputs)
 	}
-	if reviewedBranchEntries != 19 {
-		t.Errorf("checked %d #480 claim group branch entries, want 19", reviewedBranchEntries)
+	if reviewedBranchEntries != 22 {
+		t.Errorf("checked %d #480 claim group branch entries, want 22", reviewedBranchEntries)
 	}
 	t.Logf("Checked %d #482 peer outputs and %d #480 claim group branch entries.", reviewedPeerOutputs, reviewedBranchEntries)
 }
