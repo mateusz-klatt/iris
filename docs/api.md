@@ -1669,6 +1669,14 @@ machine access. A bound token uses the same API with host-local actor authority.
 an acting Execution and ordinary cross-host recipient addressing remain available under the
 existing rules.
 
+On a machine whose client uses a bound token, `--owner-token-file PATH` before the subcommand gives
+the owner bearer to `iris token`, to `iris connector` and to the `iris admin` commands that call the
+hub: `forget`, `merge`, `unalias`, `contact`, `policy` and `console`. It replaces the bearer only.
+The hub still comes from `IRIS_HUB_URL` or the client configuration. A file that cannot be read, or
+holds no usable token, stops the command before any request. Without the option these commands send
+the client's configured token. `iris admin backup`, `restore-check` and `mark-restored` work on
+local files, call no hub and refuse the option.
+
 `POST /v1/tokens/host` takes `{"name":"workstation-december","host_id":"workstation"}` and returns
 the name, host ID and new token. The host ID is case-sensitive and follows the
 [ADR 040 host ID rules](adr/040-host-bound-tokens.md#host-ids-and-reserved-identities). The bound
