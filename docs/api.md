@@ -408,9 +408,9 @@ The hub may shorten an unusually long first conflict or message to keep the deci
 for an allowed edit too. `granted_omitted`, `ignored_omitted`, `unclaimed_omitted` and
 `advisories_omitted` count the rest and appear only when something was left out. Every grant
 stands whether or not it is listed. A message shortens a conflict's path and holder to 256 bytes
-each, counted before control characters are escaped, and describes at most 20 advisories. The
-same conflict budget applies to explicit claim refusals, where the count appears inside
-`error.details`.
+each inside a JSON string, escaped control characters included, and describes at most 20
+advisories. The same conflict budget applies to explicit claim refusals, where the count appears
+inside `error.details`.
 
 `POST /v1/claims/touch/files` is the same check-and-claim for paths grouped by the checkout each
 file lies in (ADR 033). A hub that takes it names `file_claims` in the `capabilities` of its
@@ -945,7 +945,8 @@ a reply parent visible in that origin. The batch commits atomically. Both
 operators and members use `(account ID, retry key)` across sessions/restarts;
 changed requests return `key_reused`. Exact retries reauthorize the moved message
 and saved current recipients, without resolving addresses again. Deleted results
-retain tombstones for 24 hours, and retired repository IDs cannot start sends.
+retain tombstones for 24 hours of the hub's running time
+([ADR 047](adr/047-retry-clock.md)), and retired repository IDs cannot start sends.
 New sends are limited to 120 a minute per account, with a separate limit of 120
 cross-repository recipients a minute per account. These in-memory quotas reset
 on restart; exact retries do not consume either quota, and a send that one of these
@@ -1169,17 +1170,28 @@ message ID, thread ID and sender's hub name. `newest_mail` itself is absent when
 
 The overview may also carry `recent_mail`: the newest messages in repositories this
 account can read, at most 32, newest first. A burst larger than that between two
-refetches keeps only the newest. Each row has `id`, `thread_id`, `seq` and `sender`.
-`seq` is the message rowid, so a console can tell a new arrival from older mail that
-a new grant reveals. `sender_id`, `label` and `tone` are included only when they have
+refetches keeps only the newest. Each row has `id`, `thread_id` and `sender`.
+`sender_id`, `label` and `tone` are included only when they have
 a value and the sender's repository is visible to this account. `sender_id` is also
 omitted for the human mailbox, so that mailbox's agent id is not a tone key. A row
-whose sender is in a repository this account cannot read still has `id`, `thread_id`,
-`seq` and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
+whose sender is in a repository this account cannot read still has `id`, `thread_id`
+and the sender's hub name, and omits `sender_id`, `label` and `tone`. The row
 never includes a subject or a body. The list itself is absent when it is empty. An
-older console ignores it. For a member, those rows are the newest message rowids
+older console ignores it. For a member, those rows are the newest messages
 that account can read. When little of the mail is in such a repository, finding
 them can walk the whole message table.
+
+`visible_mail` is how many messages have arrived that this account could see, the same number as in
+the watch's `visible_mail` frame. What it rose by since the last overview is how many of the first
+rows of `recent_mail` are new. Older mail that a new grant reveals doesn't raise it. When access
+changes between the same two overviews, the newest rows can be other visible messages than the ones
+that arrived. A row that an earlier overview listed isn't new either: `iris admin forget` removes
+messages and leaves the count. A hub up to 1.1 omits the field and gives every row a `seq`, the
+message's row number in the database, whose gaps show a member roughly how much mail is hidden from
+them. Only an operator still gets `seq`, for a page that was open during the upgrade
+([ADR 048](adr/048-hidden-mail-signals.md)). A member's page that was open then and plays a sound for
+every message goes silent until it is reloaded, also for mail to its reader. A page that plays only
+mail to its reader isn't affected.
 
 A repository's `claim_auto_scope` is `repository` or `worktree` (ADR 037). A host's context of
 sessions outside git (`kind` `outside`) omits it: no scope is in force there. Claim rows carry
@@ -1473,7 +1485,8 @@ mail addressed to the person is the default, and a value of `on` saved by the ea
 means that. Mail addressed to the person plays the sender's tone or the derived default when
 `human_unread` grows, and a chime for mail naming the reader. A shared and personal arrival with
 the same message ID are eligible for one tone. Every visible message queues tones for the senders
-of new `recent_mail` rows, one tone per sender in each refresh. The tone is the sender's chosen
+of new `recent_mail` rows, one tone per sender in each refresh. From a hub that sends no
+`visible_mail`, only addressed mail sounds. The tone is the sender's chosen
 tone when this account can read the sender's repository. Otherwise, when `sender_id` is present,
 it is the stable tone derived
 from that id, including for a retired agent who is no longer on the fleet list. Otherwise
@@ -2097,15 +2110,23 @@ account IDs and `me`, the approving person, as well. `body` is at most 16 KiB an
 account's own limits, and gets `rate_limited` past that. The hub counts them from the grant's stored
 sends, so a restart does not reset the count. A send that this limit or one of the account's
 refuses counts toward none of them. The same call from the same grant within ten minutes returns
-the first result, subject to the account's current rights. Both periods are measured on the
-connector clock. There is no key argument.
+the first result, subject to the account's current rights. There is no key argument.
 
-Hubs from v0.12.0 on store retry records alike. After an upgrade or a rollback, the running hub
-reads those that survive, for requests its version supports and under the same check of current
-rights. v0.12.0 and v0.13.0 delete retry records by the wall clock, so a clock correction can remove
-one early, and a retry then sends again. A record that one of them stored around a clock correction
-can likewise be deleted by age at the upgrade, so a retry may send again. They also count a grant's sends in memory only, so on those
-versions a restart resets the count.
+Both periods, and the 24 hours that a retry record lives, count only the time that the hub has been
+running ([ADR 047](adr/047-retry-clock.md)). A jump of the wall clock changes none of them. Time
+that the hub does not count makes them longer: while it is stopped, and after a crash also the time
+since its last sweep or record, about an hour at most. So the same words can be held back for longer than ten
+minutes after a restart, and the answer then names the first message. Different words always send
+a new one.
+
+Hubs from v0.12.0 on read each other's retry records, after an upgrade and after a rollback, for
+requests that their version supports and under the same check of current rights. A hub from before
+the retry clock leaves no time on its records. The next start of a newer hub counts them as new:
+within the next ten minutes the same words are a retry, and each such send uses one of the grant's
+ten in the first minute. After a rollback, the older hub ages all records by the wall clock and the
+connector clock again, so a clock that jumps can remove one early, and a retry then sends again.
+v0.12.0 and v0.13.0 also count a grant's sends in memory only, so on those versions a restart resets
+the count.
 
 `thread` selects its page in SQL before fetching bodies or recipients. It returns up to 50
 messages and 256 KiB of subjects and bodies, oldest first, and fewer if their recipients would make

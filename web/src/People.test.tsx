@@ -871,10 +871,10 @@ describe("the alert for mail to you", () => {
 
   it("leaves the tone to the sound for every message, which hears this one too", async () => {
     const play = listen("all");
-    hub.overview.recent_mail = [];
+    hub.overview.visible_mail = 0;
     open();
     await arrive({
-      unread_to_you: 1, newest_to_you: newest, recent_mail: [{ id: "ms_new", thread_id: "ms_root", seq: 7, sender: "human" }],
+      unread_to_you: 1, newest_to_you: newest, visible_mail: 1, recent_mail: [{ id: "ms_new", thread_id: "ms_root", sender: "human" }],
     }, ["mail_to_you", "visible_mail"]);
     expect(await screen.findByRole("status")).toHaveTextContent("To you: Anna wrote");
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1));

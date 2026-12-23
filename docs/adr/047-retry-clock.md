@@ -1,6 +1,6 @@
 # ADR 047: A clock for retry records that no wall-clock step can move
 
-Status: Accepted, not built (issue #677). Amends decision 2 of
+Status: Accepted and built (issue #677, migration 044). Amends decision 2 of
 [ADR 006](006-retention-and-restore.md) and the retries of
 [ADR 045](045-remote-mcp-connector.md#sending).
 

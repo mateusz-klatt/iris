@@ -408,7 +408,8 @@ the limits below hold whatever the assistant does.
 - **Retries.** An assistant cannot be trusted to keep a retry key. The store derives one from the
   grant and the request, on the connector clock, and the same call within ten minutes returns the
   first result. The same
-  words ten minutes later are a new message.
+  words ten minutes later are a new message. [ADR 047](047-retry-clock.md) amends this: these ten
+  minutes and the minute of the limit above count only the time that the hub has been running.
 - **Attribution.** Migration 041 adds `Message.sender_connector`: the client's name when the
   message was sent, which never changes afterwards. The console shows "Anna via ChatGPT", and
   agents get it as `sender_connector` with the other sender fields. It is a label, not a safeguard.

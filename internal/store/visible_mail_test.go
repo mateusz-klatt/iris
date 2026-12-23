@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -82,7 +83,7 @@ func TestVisibleMailFollowsGrantsAndIgnoresTheBody(t *testing.T) {
 	}
 	for key := range crossRow {
 		switch key {
-		case "id", "thread_id", "seq", "sender", "sender_id", "label", "tone":
+		case "id", "thread_id", "sender", "sender_id", "label", "tone":
 		default:
 			t.Fatalf("arrival field %s is not sender identity", key)
 		}
@@ -182,6 +183,55 @@ func TestRecentVisibleMailKeepsTheNewestInsertionWindow(t *testing.T) {
 		if strings.Contains(string(encoded), "window-body") {
 			t.Fatal("arrival window carried a message body")
 		}
+	}
+}
+
+// A member's overview says nothing about mail that they may not see, not even how much of it lies
+// between two messages that they do see (ADR 048). An operator sees all mail and keeps the row number,
+// for a page still open from before visible_mail.
+func TestOverviewNumbersCountOnlyVisibleMail(t *testing.T) {
+	s, irisAgent, irisOut, sampleAgent, _ := crossRepo(t)
+	operator := createTestConsoleAccount(t, s, "Number operator", "operator")
+	member := createTestConsoleAccount(t, s, "Number member", "member")
+	giveReadGrant(t, s, member, irisOut["repository_id"].(string), "ro")
+	read := func(account ConsoleAccount) map[string]any {
+		t.Helper()
+		return accountRead(t, s, readConsolePrincipal(t, s, account), "ui_overview", Request{})
+	}
+	const hidden = 3
+
+	first := call(t, s, "messages", sendTo(irisAgent, "first", "visible", "human"))["message_id"]
+	before, operatorBefore := read(member), read(operator)
+	for i := range hidden {
+		call(t, s, "messages", sendTo(sampleAgent, fmt.Sprintf("hidden-%d", i), "hidden", "human"))
+	}
+	if after := read(member); !reflect.DeepEqual(after, before) {
+		t.Errorf("hidden mail changed a member's overview:\nbefore %v\nafter  %v", before, after)
+	}
+
+	// This one comes from the other repository to an agent, so only its recipient makes it visible.
+	second := call(t, s, "messages", sendTo(sampleAgent, "second", "visible", agentName(irisOut)))["message_id"]
+	after := read(member)
+	if after["visible_mail"] != before["visible_mail"].(int64)+1 {
+		t.Errorf("one visible message moved a member's count from %v to %v", before["visible_mail"], after["visible_mail"])
+	}
+	rows := after["recent_mail"].([]map[string]any)
+	if len(rows) != 2 || rows[0]["id"] != second || rows[1]["id"] != first {
+		t.Fatalf("member's recent mail is %v, want %v and %v", rows, second, first)
+	}
+	for _, row := range rows {
+		if _, ok := row["seq"]; ok {
+			t.Errorf("a member got a message's row number: %v", row)
+		}
+	}
+
+	all := read(operator)
+	if all["visible_mail"] != operatorBefore["visible_mail"].(int64)+hidden+1 {
+		t.Errorf("%d messages moved an operator's count from %v to %v", hidden+1, operatorBefore["visible_mail"], all["visible_mail"])
+	}
+	rows = all["recent_mail"].([]map[string]any)
+	if len(rows) != hidden+2 || rows[0]["seq"].(int64)-rows[hidden+1]["seq"].(int64) != hidden+1 {
+		t.Errorf("an operator's recent mail lost the row numbers: %v", rows)
 	}
 }
 

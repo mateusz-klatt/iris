@@ -280,9 +280,9 @@ Hard rules for `iris hook`, because failure semantics differ between clients:
    This is safe only where no two calls in a conversation share an ID. If two did, an identical
    later edit would be taken for a retry of the first, and get `lost` once that claim had ended. The
    `PreToolUse-*-repeat-*` and `-shell-*` captures show a new ID for each repeat, from Claude Code
-   2.1.346 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a random UUID, or a
-   bare version 7 UUID for a patch that Codex takes out of a shell command). That is what was observed,
-   not a promise by either vendor. So the denial needs all four:
+   2.1.346 and 2.1.357 (`toolu_` and 24 letters or digits) and Codex CLI 0.177.3 (`exec-` and a
+   random UUID, or a bare version 7 UUID for a patch that Codex takes out of a shell command). That is
+   what was observed, not a promise by either vendor. So the denial needs all four:
    - the client is Claude Code or Codex;
    - its conversation is verified (rule 7);
    - the ID comes from `tool_use_id`, and no other ID field disagrees;
@@ -937,7 +937,14 @@ in Python. The Go implementation must repeat them on `modernc.org/sqlite`. The m
   and every use rechecks that the account can read the message's current repository.
 - **Event**: the ordered log and outbox. **Cursor** per consumer. **Operation** for idempotent
   retries, keyed by principal and client-chosen key, with a request hash so a reused key with a
-  different request returns 409.
+  different request returns 409. Console accounts and connectors have a table of their own for
+  this, `ConsoleOperation`.
+- **RetryClock**: the saved value of the clock that dates these retry records and decides their
+  age ([ADR 047](adr/047-retry-clock.md)). It counts only the time that the hub has been running,
+  so no jump of the wall clock makes a record older. A record lives for 24 hours of that time. Each
+  retention sweep and a clean stop save the clock. After a crash it resumes from the newest record
+  or the last save, whichever is later. At each start the hub dates the records that an older hub
+  left without a time, as new.
 
 Every state change happens in one `BEGIN IMMEDIATE` transaction under `Store.mu`. Marking a thread
 read is an exception: it takes one transaction for each batch of messages. An OS file lock
@@ -2169,7 +2176,8 @@ The ADR 014 named account path applies repository visibility before search,
 grouping, counts and pagination. Cross-repository envelopes retain the sender
 name and body while hiding outside recipient state and repository metadata.
 Authorship is immutable message metadata, not a continuing access grant. Named
-sends retain account-scoped retry results for 24 hours and reauthorize current
+sends retain account-scoped retry results for 24 hours of the hub's running time
+and reauthorize current
 objects before replay; repository repair refuses member grants of either mode.
 Per-account persisted revisions exclude hidden repository activity and global
 event cursors. Account sockets validate their session before each frame; frame

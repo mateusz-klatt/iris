@@ -59,11 +59,6 @@ func compatBuildBinary(t *testing.T, root string, ref compatHistoricalRef) strin
 	return compattest.BuildHistorical(t, root, ref)
 }
 
-func compatHistoricalWorktree(t *testing.T, root string, ref compatHistoricalRef) (string, func()) {
-	t.Helper()
-	return compattest.HistoricalWorktree(t, root, ref)
-}
-
 func compatBuildCurrentBinary(t *testing.T) string {
 	t.Helper()
 	return compattest.BuildCurrent(t)
