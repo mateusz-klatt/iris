@@ -46,7 +46,7 @@ func connectMCPCommand(t *testing.T, args []string, version string) (*mcp.Client
 		defer close(done)
 		done <- runMCP(args)
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hangLimit)
 	t.Cleanup(cancel)
 	// Codex's captured handshake uses initialize. The SDK's newer default discovery flow does
 	// not send that handshake or its initialized notification.
@@ -68,7 +68,7 @@ func waitMCPCommand(t *testing.T, done <-chan error) {
 		if err != nil {
 			t.Fatalf("MCP stopped with error: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("MCP did not join its background workers")
 	}
 }
@@ -190,13 +190,13 @@ func TestMCPWakeDefaultsOnForCodexSharesInitializeVersionAndJoinsItsWorker(t *te
 		if got != "0.167.0" {
 			t.Fatalf("worker version = %q", got)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("the initialize version did not reach the worker")
 	}
 	_ = session.Close()
 	select {
 	case <-canceled:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("MCP EOF did not cancel its worker")
 	}
 	select {
@@ -235,7 +235,7 @@ func TestMCPWakeInvalidTokenPathIsObservedAndLeavesToolsAvailable(t *testing.T) 
 		if got != "wake_invalid_state" {
 			t.Fatalf("invalid-state observation = %q", got)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangLimit):
 		t.Fatal("the unusable token path was not observed")
 	}
 	tools, err := session.ListTools(t.Context(), nil)

@@ -96,7 +96,10 @@ func TestCompatM2dONResolverRestartBeforeTick(t *testing.T) {
 			req := hubclient.SessionRequest{Client: "cursor", Host: "compat-host", SessionID: "cursor-session",
 				Source: "hook", CWD: t.TempDir(), ClientPID: ancestor.PID, ClientPIDStartMS: ancestor.StartMS, SingleSession: true}
 			reg := compatSeedProcessSession(t, h, req, tokenPath)
-			sessions := NewSessions(tokenPath)
+			// The clock of the sessions directory's lock stands still, so a slow computer cannot end a
+			// hold of 50 ms (#788).
+			evidenceTime := time.Now()
+			sessions := NewTestSessions(tokenPath, func() time.Time { return evidenceTime }, nil)
 			resolver := &binding.Resolver{
 				Hub: compatClient(get, nil), Client: req.Client, Host: req.Host, CWD: req.CWD,
 				Getenv: get, Ancestor: func() (proc.Ancestor, error) { return ancestor, nil },
