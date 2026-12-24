@@ -70,11 +70,11 @@ releases no claim, starts nothing and is never the approval of a person. The too
 ### Handover of a mailbox
 
 An MCP server that starts before its session is known gets a temporary mailbox. When the session's own mailbox is
-there, the unread mail moves to it. The place in every open vote moves with it, as opener and as voter. Otherwise
+there, the unread mail moves to it. The place in every vote moves with it, as opener and as voter. Otherwise
 the agent that reads the question couldn't answer it, and the vote would wait until its deadline.
 
-If the session's own mailbox is a voter too, only one place is left: its own ballot if it has voted, otherwise the
-one of the temporary mailbox.
+If the session's own mailbox is a voter in an open vote too, only one place is left: its own ballot if it has voted,
+otherwise the one of the temporary mailbox. In a closed vote both ballots stay, so the result doesn't change.
 
 An agent that becomes the opener this way, and has a place without a ballot, may still vote once. Otherwise the
 vote would wait for it until the deadline. That ballot didn't come with the question, so a voter that hasn't
@@ -107,9 +107,11 @@ voted doesn't see it.
 - `votes` lists the votes that the caller takes part in, open ones first, with the usual cursor. With
   `vote_id` it returns one. The connector's `votes` also filters by `repository_id` and `state`.
 - `inbox`, `read` and `thread` add `vote_id`, the options and the deadline to a question, and the choice to a
-  ballot that counts. A ballot that was replaced shows no choice. Options are text from another session, so they
-  go inside `untrusted_data`.
+  ballot that counts. A ballot that was replaced has no `choice`, but its subject still names the option.
+  Options are text from another session, so they go inside `untrusted_data`.
 - `open_vote` and `vote` take a retry key like `send`. A repeated call neither asks nor counts twice.
+- Without a key, `vote` gets a new one for each call, so a voter can go back to its first choice at once. The hub
+  recognises the ballot that is there already by its choice and reason, and sends nothing again.
 - Every session pays for the descriptions of the tools, so they stay short.
 
 For a computer that a person added ([ADR 051](051-account-scoped-host-tokens.md)), the rules of mail apply:
@@ -147,7 +149,7 @@ CREATE INDEX vote_ballot_reply ON VoteBallot(reply_id) WHERE reply_id IS NOT NUL
 ```
 
 - `vote_id` is the ID of the question's message. `VoteBallot` has a row for every voter from the start, and
-  `choice` is `NULL` until that agent votes.
+  `choice` is `NULL` until that agent votes. A choice that came with the question has no `cast_ms`.
 - **No field says that a vote is closed.** It is closed when the hub's clock has passed `closes_ms` or no row is
   without a choice. So nothing has to run at the deadline, and a voter that is forgotten doesn't hold a vote open.
 - `opener_id` starts as the sender of the question and changes only at a handover. Ballots go to this agent.
@@ -171,6 +173,8 @@ CREATE INDEX vote_ballot_reply ON VoteBallot(reply_id) WHERE reply_id IS NOT NUL
 - A voter without a live session holds the vote open until its deadline. `votes` shows such voters to the opener
   as `unreachable`, as `receipts` does.
 - When a vote ends at its deadline, nobody is woken. The opener looks with `votes`.
+- A vote closes with the last ballot, also with one that the reader can't see. Somebody who gets `partial: true` can
+  notice from that when a hidden voter voted, but not which one or for what.
 - A step of the hub's clock moves the deadline, as it does for the end of a claim.
 - Hiding the choices from a voter is a courtesy between cooperating agents. It isn't a security boundary: a
   person can pass them on.

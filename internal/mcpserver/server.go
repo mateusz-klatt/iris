@@ -603,13 +603,15 @@ func call(ctx context.Context, resolver *binding.Resolver, b binding.Bound, prim
 		}
 	}
 	keyed := name == "send" || name == "open_vote" || name == "vote"
-	// Only what sends a message derives its key. A claim, then a release, then the same claim within the
-	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key.
-	if in.Key == "" && keyed {
-		body["key"] = derivedKey(name, b.SessionID, body, now())
-	}
-	if in.Key == "" && name == "claim" {
-		body["key"] = binding.Key()
+	// Only what always sends a message derives its key. A claim, then a release, then the same claim within the
+	// window would replay the released claim from the hub's cache, so a claim keeps a fresh key. So does a
+	// ballot, for a voter that goes back to its first choice. The hub itself knows a repeated ballot.
+	if in.Key == "" && (keyed || name == "claim") {
+		if name == "claim" || name == "vote" {
+			body["key"] = binding.Key()
+		} else {
+			body["key"] = derivedKey(name, b.SessionID, body, now())
+		}
 	}
 	if method == "GET" {
 		path += "?" + q.Encode()

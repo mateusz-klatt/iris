@@ -730,7 +730,9 @@ optional reason:
 
 The opener gets a reply with the subject `Vote 2: green` and the reason. The answer has the fields of a
 sent message, and in `vote` what the voter may now see. Until the vote closes, a later ballot of the
-same agent replaces the earlier one.
+same agent replaces the earlier one. The same choice with the same reason, sent again under another key,
+is no new ballot, also after the vote closed. The answer then has the `message_id` of the first reply
+and empty `deliveries`.
 
 | Refusal | When |
 |---|---|
