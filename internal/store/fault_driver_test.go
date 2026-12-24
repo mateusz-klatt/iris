@@ -126,7 +126,7 @@ func installFaultDriver(t *testing.T, s *Store, file string) *storageFault {
 }
 
 func TestStorageFailuresRollBackAndRetry(t *testing.T) {
-	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
+	for _, op := range []string{"sessions", "succeed", "succeed-replay", "session-resume", "session-resume-new-process", "session-adopt-key", "session-lost-place", "session-resume-learns-root", "session-remote-learns-root", "session-checkout-continuity", "session-checkout-rewrite", "session-isolated", "heartbeat-recovery", "session-new-slot", "session-learns-root", "touch-cached", "touch-conflict", "claim-conflict", "check-known", "policy", "bind", "heartbeat", "end", "end-handover", "touch", "claim", "claim-reuse", "claim-cached", "release", "claims", "claims-foreign", "messages", "vote-open", "vote-open-cached", "vote-cast", "vote-cast-cached", "vote-result", "agent_presence", "message-repo", "contact", "message-cached", "inbox", "ack", "ack-handled", "inbox-receipt", "receipt-sweep", "receipts", "read_body", "agents", "agents-all", "agents-page", "hooks_seen", "events", "events-reset", "status", "validate", "monitor_cursor", "check", "check-alias", "session-alias", "reconcile", "reconcile-release", "reconcile-session", "reconcile-scoped", "reconcile-scoped-compare", "reconcile-full-after-scoped", "reconcile-shared", "ui_overview", "ui_deliveries", "ui_threads", "ui_threads-human", "ui_threads-relevance", "ui_thread", "ui_read", "ui_messages", "ui_messages-existing-human", "ui_messages-cached", "ui_messages-merged-cached", "ui_messages-retired-cached", "ui_revoke", "ui_doctor_get", "ui_doctor_put", "ui_events", "expire", "sweep", "forget", "forget-repository", "history", "thread", "read_message_body", "merge", "merge-dry-run", "unalias", "unalias-dry-run", "touch-files", "touch-files-known", "touch-files-conflict", "touch-files-cached", "release-foreign", "reconcile-foreign", "reconcile-worktree-shell", "claim-files", "claim-files-reuse", "claim-batch", "claim-batch-reuse", "claim-batch-conflict", "claim-batch-cached", "claim-batch-worktree-fold", "sessions-outside", "sessions-outside-known", "merge-outside", "merge-outside-dry-run", "claim-scope", "touch-worktree", "claim-worktree-fold", "touch-scoped-replay", "touch-files-scoped-replay", "touch-reused-scoped", "touch-files-reused-scoped", "reconcile-checkout-replaced", "monitor-legacy-rewind"} {
 		t.Run(op, func(t *testing.T) {
 			s, clock, file := testStore(t)
 			a, ar := session(t, s, 1)
@@ -386,6 +386,11 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				note.Key, note.To, note.Body = "handover", []string{stray["agent"].(map[string]any)["name"].(string)}, "stray mail"
 				call(t, s, "messages", note)
 				// One to both mailboxes, whose stray copy is settled rather than moved.
+				// And a vote with both as voters.
+				vote := note
+				vote.Key, vote.Options = "handover-vote", []string{"yes", "no"}
+				vote.To = append(vote.To, hook["agent"].(map[string]any)["name"].(string))
+				call(t, s, "vote_open", vote)
 				both := a
 				both.Key, both.To, both.Body = "handover-both", []string{stray["agent"].(map[string]any)["name"].(string), hook["agent"].(map[string]any)["name"].(string)}, "to both"
 				call(t, s, "messages", both)
@@ -498,6 +503,23 @@ func TestStorageFailuresRollBackAndRetry(t *testing.T) {
 				r.Key = sent["thread_id"].(string)
 			case "read_message_body":
 				r.Key = sent["message_id"].(string)
+			case "vote-open", "vote-open-cached":
+				route = "vote_open"
+				r.Key, r.To, r.Body, r.Options, r.Choice = "vote", []string{name}, "Which one?", []string{"yes", "no"}, 1
+				if op == "vote-open-cached" {
+					call(t, s, route, r)
+				}
+			case "vote-cast", "vote-cast-cached", "vote-result":
+				asked := a
+				asked.Key, asked.To, asked.Body, asked.Options = "vote", []string{name}, "Which one?", []string{"yes", "no"}
+				r = ballot(b, "ballot", call(t, s, "vote_open", asked)["vote_id"].(string), 1)
+				route = "vote_cast"
+				if op != "vote-cast" {
+					call(t, s, route, r)
+				}
+				if op == "vote-result" {
+					route = "vote_result"
+				}
 			case "receipts":
 				r = a
 				r.Key = sent["message_id"].(string)
