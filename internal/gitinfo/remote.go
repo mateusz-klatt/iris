@@ -13,10 +13,12 @@ var (
 	// A name with another character is not read as one: older hubs took it for a host, and what
 	// they stored still matches only if the remote counts as absent.
 	remoteHelpers = regexp.MustCompile(`^(?:[A-Za-z0-9-]+::)+`)
-	// A URL and an @ behind it, each character as it is or percent-encoded, also more than once.
+	// A URL and an @ behind it, each character as it is or percent-encoded, also when the % is
+	// encoded again. An encoded digit, as in %25%33A, is not read.
 	innerLogin   = regexp.MustCompile(`(?i)(?s)(?::|%(?:25)*3a)(?:/|%(?:25)*2f){2}.*(?:@|%(?:25)*40)`)
 	remoteScheme = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9+.-]*):)?//`)
 	localPath    = regexp.MustCompile(`^(?:/|\\\\|[A-Za-z]:[\\/])`)
+	httpClient   = regexp.MustCompile(`^(?:https?|ftps?)$`)
 	numericPort  = regexp.MustCompile(`^(?:[^:]*|\[[^\]]*\])(?::[0-9]*)?$`)
 )
 
@@ -83,8 +85,8 @@ func stripURL(address, prefix, scheme string) string {
 	at := strings.LastIndexByte(authority, '@')
 	if at < 0 {
 		// Git's HTTP client skips a third slash, so https:///user:password@host is an address that
-		// works. A file has no host there.
-		if authority == "" && scheme != "" && scheme != "file" && strings.Contains(rest, "@") {
+		// works. With another scheme, such as file, this is a path.
+		if authority == "" && httpClient.MatchString(scheme) && strings.Contains(rest, "@") {
 			return ""
 		}
 		// An unescaped delimiter in a password ends the authority early. The @ comes after it.

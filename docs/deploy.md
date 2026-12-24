@@ -710,9 +710,10 @@ Four more kinds of remote are treated as absent:
 - An address with another URL inside it and an `@` after that URL's `://`, also when these characters
   are percent-encoded. Examples are a mirror's address in front of the real one, a remote helper whose
   name has a `.`, `+` or `_`, and a comment after the URL in the Git configuration, because Iris
-  reads the whole line.
-- An address with three slashes and an `@`, such as `https:///user:password@host/repo.git`. Git skips
-  the third slash and logs in. A `file:///` address stays.
+  reads the whole line. Iris also reads these characters when the `%` is encoded again (`%253A`), but
+  not when a digit is encoded (`%25%33A`).
+- An HTTP or FTP address with three slashes and an `@`, such as `https:///user:password@host/repo.git`.
+  Git skips the third slash and logs in. With another scheme, such as `file:///`, the address stays.
 - `host:repo@old.git`, because it reads like `user:password@host`. Write `git@host:repo@old.git` or
   `ssh://host/repo@old.git`, and it counts.
 

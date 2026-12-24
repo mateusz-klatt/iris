@@ -103,6 +103,10 @@ func TestStripRemoteCredentials(t *testing.T) {
 		"https://" + login + "@/" + login + ":" + secret + "@forge/": "",
 		"https://" + login + "@/srv/repo.git":                        "https:///srv/repo.git",
 		"https:///srv/repo.git":                                      "https:///srv/repo.git",
+		"dropbox:///team/a@b/repo":                                   "dropbox:///team/a@b/repo",
+		"FTPS:///" + login + ":" + secret + "@forge/repo.git":        "",
+		"ftp:///" + secret + "@forge/repo.git":                       "",
+		"http:///" + secret + "@forge/repo.git":                      "",
 		"///srv/a@b/repo.git":                                        "///srv/a@b/repo.git",
 		// The rest is judged like a remote that never had a userinfo.
 		"https://" + login + "@forge/repo.git # ask a@corp": "",
