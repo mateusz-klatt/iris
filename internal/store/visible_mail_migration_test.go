@@ -22,11 +22,17 @@ var removeRetryClockOnly string
 //go:embed testdata/remove-host-token-owner.sql
 var removeHostTokenOwnerSchema string
 
-// removeDuplicateCopySchema undoes the migration that marks a handover's duplicate copies. The view
-// names the column, so it goes back to its earlier text first.
-//
+// removeDuplicateCopySchema undoes the migration that marks a handover's duplicate copies and, before
+// it, the newer one for votes. The view names the column, so it goes back to its earlier text first.
+var removeDuplicateCopySchema = removeVoteSchema + removeDuplicateCopyOnly
+
 //go:embed testdata/remove-duplicate-copy.sql
-var removeDuplicateCopySchema string
+var removeDuplicateCopyOnly string
+
+// removeVoteSchema undoes migration 048.
+//
+//go:embed testdata/remove-votes.sql
+var removeVoteSchema string
 
 // The file also undoes the mail-to-a-person migration, ConsoleRevision's other counter. The
 // historical-driver tests of other packages read it, and need that too.

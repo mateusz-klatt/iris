@@ -36,8 +36,8 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len([]byte(r.Body)) > 16384 || len(r.Subject) > 1024 {
-		return nil, fail("too_large", "body is limited to 16 KiB and subject to 1024 bytes")
+	if err = mailFits(r); err != nil {
+		return nil, err
 	}
 	first := r
 	if r.Source == "operator" {
@@ -61,31 +61,14 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 	}
 	// Addresses are resolved after the retry check, so a retry returns the deliveries
 	// it made the first time even if a repository's contact has changed since (ADR 004).
-	recipients := []recipient{}
-	seen := map[string]bool{}
-	for _, name := range r.To {
-		a, err := t.resolve(e, name)
-		if err != nil {
-			return nil, err
-		}
-		if !seen[a.id] {
-			recipients = append(recipients, a)
-			seen[a.id] = true
-		}
+	recipients, err := t.recipients(e, r.To)
+	if err != nil {
+		return nil, err
 	}
-	cross := 0
-	for _, a := range recipients {
-		if a.repo != e.Repo {
-			cross++
-		}
+	if err = t.limitCross(e, recipients); err != nil {
+		return nil, err
 	}
-	// Counted before the inserts, so a send that then fails on storage still uses its
-	// share. That errs on the side of the limit, and the count is in memory, not rolled back.
-	if cross > 0 && !t.s.allowCross(principalOf(t.ctx), cross, t.s.clock.Now()) {
-		return nil, crossRefused()
-	}
-	message := id("ms_")
-	thread, replyTo := message, r.ReplyTo
+	thread, replyTo := "", r.ReplyTo
 	if r.ReplyTo != "" {
 		// A reply follows its thread across repositories, but only someone who wrote or
 		// received the message may reply to it. The operator oversees a repository, so it
@@ -108,19 +91,74 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 			return nil, err
 		}
 		if private {
-			thread, replyTo = message, ""
+			thread, replyTo = "", ""
 		}
 	}
-	if _, err = t.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to) VALUES(?,?,?,?,?,?,?,NULLIF(?,''))", message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), e.Repo, thread, replyTo); err != nil {
+	out, err = t.deliver(e, r, thread, replyTo, recipients)
+	if err != nil {
+		return nil, err
+	}
+	return out, t.remember(e, r.Key, "message", r, out)
+}
+
+// mailFits refuses a message that is too large to store.
+func mailFits(r Request) error {
+	if len(r.Body) > 16384 || len(r.Subject) > 1024 {
+		return fail("too_large", "body is limited to 16 KiB and subject to 1024 bytes")
+	}
+	return nil
+}
+
+// recipients resolves addresses to mailboxes and names each mailbox once.
+func (t *transaction) recipients(e execution, addresses []string) ([]recipient, error) {
+	recipients := []recipient{}
+	seen := map[string]bool{}
+	for _, name := range addresses {
+		a, err := t.resolve(e, name)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[a.id] {
+			recipients = append(recipients, a)
+			seen[a.id] = true
+		}
+	}
+	return recipients, nil
+}
+
+// limitCross counts recipients in other repositories against the credential's limit.
+func (t *transaction) limitCross(e execution, recipients []recipient) error {
+	cross := 0
+	for _, a := range recipients {
+		if a.repo != e.Repo {
+			cross++
+		}
+	}
+	// Counted before the inserts, so a send that then fails on storage still uses its
+	// share. That errs on the side of the limit, and the count is in memory, not rolled back.
+	if cross > 0 && !t.s.allowCross(principalOf(t.ctx), cross, t.s.clock.Now()) {
+		return crossRefused()
+	}
+	return nil
+}
+
+// deliver stores e's message with r's subject and body, and wakes its recipients. An empty thread
+// begins a new one.
+func (t *transaction) deliver(e execution, r Request, thread, replyTo string, recipients []recipient) (map[string]any, error) {
+	message := id("ms_")
+	if thread == "" {
+		thread = message
+	}
+	if _, err := t.exec("INSERT INTO Message(id,sender_execution_id,subject,body,created_ms,repository_id,thread_id,reply_to) VALUES(?,?,?,?,?,?,?,NULLIF(?,''))", message, e.ID, r.Subject, r.Body, t.s.clock.Now().UnixMilli(), e.Repo, thread, replyTo); err != nil {
 		return nil, err
 	}
 	deliveries := []map[string]any{}
 	for _, a := range recipients {
 		delivery := id("dl_")
-		if _, err = t.exec("INSERT INTO Delivery(id,message_id,recipient_agent_id,attention) VALUES(?,?,?,1)", delivery, message, a.id); err != nil {
+		if _, err := t.exec("INSERT INTO Delivery(id,message_id,recipient_agent_id,attention) VALUES(?,?,?,1)", delivery, message, a.id); err != nil {
 			return nil, err
 		}
-		if err = t.event(a.id, "", "inbox_changed", delivery); err != nil {
+		if err := t.event(a.id, "", "inbox_changed", delivery); err != nil {
 			return nil, err
 		}
 		d := map[string]any{"id": delivery, "recipient": a.name, "repository_id": a.repo}
@@ -134,8 +172,7 @@ func (t *transaction) send(r Request) (map[string]any, error) {
 		}
 		deliveries = append(deliveries, d)
 	}
-	out = map[string]any{"message_id": message, "thread_id": thread, "deliveries": deliveries}
-	return out, t.remember(e, r.Key, "message", r, out)
+	return map[string]any{"message_id": message, "thread_id": thread, "deliveries": deliveries}, nil
 }
 
 // asFirstSent names the Execution that first sent r, when it was an earlier generation of the same

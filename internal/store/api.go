@@ -68,7 +68,7 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		registersShell := shellSession(operation, r)
 		var err error
 		switch operation {
-		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
+		case "delegate_invite", "delegate_accept", "delegate_release", "touch", "touch_files", "claim", "claim_files", "claim_batch", "release", "messages", "vote_open", "vote_cast", "ack", "end", "heartbeat", "reconcile", "reconcile_scoped", "inbox_receipt", "agent_presence":
 			// A shell reconcile that names its session registers it first, and a first
 			// registration has no generation to give.
 			if r.Generation <= 0 && !registersShell {
@@ -150,6 +150,12 @@ func (s *Store) Call(ctx context.Context, operation string, raw Request) (map[st
 		case "messages":
 			r.Source = ""
 			out, err = t.send(r)
+		case "vote_open":
+			out, err = t.openVote(r)
+		case "vote_cast":
+			out, err = t.castBallot(r)
+		case "vote_result":
+			out, err = t.readVote(r)
 		case "inbox":
 			out, err = t.inbox(r)
 		case "inbox_receipt":

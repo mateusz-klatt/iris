@@ -1,0 +1,326 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// The limits of a vote (ADR 052).
+const (
+	maxVoters        = 20
+	minVoteOptions   = 2
+	maxVoteOptions   = 6
+	maxVoteOption    = 200
+	minVoteMinutes   = 5
+	maxVoteMinutes   = 7 * 24 * 60
+	usualVoteMinutes = 24 * 60
+)
+
+// openVote sends a question with a short list of options. Every agent that gets it has one ballot, and
+// so has the opener if it gives its own choice here. Iris counts the ballots and decides nothing.
+func (t *transaction) openVote(r Request) (map[string]any, error) {
+	e, err := t.live(r.ExecutionID, r.Generation)
+	if err != nil {
+		return nil, err
+	}
+	if r.ClosesInMinutes == 0 {
+		r.ClosesInMinutes = usualVoteMinutes
+	}
+	if err = validVote(r); err != nil {
+		return nil, err
+	}
+	first, err := t.asFirstSent(e, r)
+	if err != nil {
+		return nil, err
+	}
+	out, found, err := t.cached(e, r.Key, "vote_open", first)
+	if err != nil || found {
+		return out, err
+	}
+	voters, err := t.recipients(e, r.To)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(voters, func(a recipient) bool { return a.id == e.AgentID }) {
+		return nil, fail("bad_request", "you open this vote: give your own choice with it instead of naming yourself as a voter")
+	}
+	if err = t.limitCross(e, voters); err != nil {
+		return nil, err
+	}
+	if out, err = t.deliver(e, r, "", "", voters); err != nil {
+		return nil, err
+	}
+	now := t.s.clock.Now()
+	closes := now.Add(time.Duration(r.ClosesInMinutes) * time.Minute).UnixMilli()
+	options, _ := json.Marshal(r.Options) // strings always encode
+	if _, err = t.exec("INSERT INTO Vote(message_id,opener_id,options,closes_ms) VALUES(?,?,?,?)", out["message_id"], e.AgentID, string(options), closes); err != nil {
+		return nil, err
+	}
+	for _, a := range voters {
+		if _, err = t.exec("INSERT INTO VoteBallot(vote_id,agent_id) VALUES(?,?)", out["message_id"], a.id); err != nil {
+			return nil, err
+		}
+	}
+	if r.Choice != 0 {
+		if _, err = t.exec("INSERT INTO VoteBallot(vote_id,agent_id,choice,cast_ms) VALUES(?,?,?,?)", out["message_id"], e.AgentID, r.Choice, now.UnixMilli()); err != nil {
+			return nil, err
+		}
+	}
+	out["vote_id"], out["closes_at"] = out["message_id"], time.UnixMilli(closes).UTC().Format(time.RFC3339Nano)
+	return out, t.remember(e, r.Key, "vote_open", r, out)
+}
+
+func validVote(r Request) error {
+	if err := mailFits(r); err != nil {
+		return err
+	}
+	if len(r.To) == 0 || len(r.To) > maxVoters {
+		return fail("bad_request", fmt.Sprintf("name 1 to %d agents as voters", maxVoters))
+	}
+	for _, address := range r.To {
+		if address == "human" || strings.HasPrefix(address, "human:") || strings.HasPrefix(address, "repo:") {
+			return fail("bad_request", "only agents vote: name each one, not a person or a repository")
+		}
+	}
+	if len(r.Options) < minVoteOptions || len(r.Options) > maxVoteOptions {
+		return fail("bad_request", fmt.Sprintf("give %d to %d options", minVoteOptions, maxVoteOptions))
+	}
+	directs := func(c rune) bool { return unicode.Is(unicode.Bidi_Control, c) }
+	for i, option := range r.Options {
+		if strings.TrimSpace(option) == "" || !connectorText(option, maxVoteOption) || strings.IndexFunc(option, directs) >= 0 {
+			return fail("bad_request", fmt.Sprintf("option %d must be 1 to %d bytes of text without control or direction characters", i+1, maxVoteOption))
+		}
+		if slices.Contains(r.Options[:i], option) {
+			return fail("bad_request", fmt.Sprintf("option %d repeats an earlier one", i+1))
+		}
+	}
+	if r.ClosesInMinutes < minVoteMinutes || r.ClosesInMinutes > maxVoteMinutes {
+		return fail("bad_request", fmt.Sprintf("closes_in_minutes must be %d to %d", minVoteMinutes, maxVoteMinutes))
+	}
+	if r.Choice < 0 || r.Choice > len(r.Options) {
+		return noSuchOption(len(r.Options))
+	}
+	return nil
+}
+
+func noSuchOption(options int) error {
+	return fail("bad_request", fmt.Sprintf("choice must be the number of an option, 1 to %d", options))
+}
+
+// vote is one agent's place in a vote.
+type vote struct {
+	id, thread, opener string
+	options            []string
+	closes             int64
+	// voter is whether this agent has a ballot, and own is its choice, or 0 before it votes.
+	voter bool
+	own   int
+	// missing is how many voters have not voted.
+	missing int
+}
+
+// closed is whether v takes no more ballots at now. A vote whose last missing voter was forgotten or
+// handed over is closed too, so nothing has to run when that happens or at the deadline.
+func (v vote) closed(now time.Time) bool { return v.missing == 0 || now.UnixMilli() >= v.closes }
+
+// voteOf finds a vote in which the agent takes part, as opener or voter. To anyone else it does not
+// exist, and neither does one whose question a member's token may not see (ADR 051).
+func (t *transaction) voteOf(agent, id string) (vote, error) {
+	visible, args := t.scope.sql("m.repository_id", false)
+	v := vote{id: id}
+	var options string
+	err := t.row(`SELECT m.thread_id,v.opener_id,v.options,v.closes_ms,b.agent_id IS NOT NULL,COALESCE(b.choice,0),
+ (SELECT COUNT(*) FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL)
+ FROM Vote v JOIN Message m ON m.id=v.message_id LEFT JOIN VoteBallot b ON b.vote_id=v.message_id AND b.agent_id=?
+ WHERE v.message_id=? AND (b.agent_id IS NOT NULL OR v.opener_id=?) AND `+visible,
+		append([]any{agent, id, agent}, args...)...).Scan(&v.thread, &v.opener, &options, &v.closes, &v.voter, &v.own, &v.missing)
+	if err != nil {
+		return v, missing(err, "you take part in no such vote")
+	}
+	return v, json.Unmarshal([]byte(options), &v.options)
+}
+
+// castBallot stores an agent's choice together with a reply that tells the opener. A later ballot
+// replaces an earlier one until the vote closes. Only the opener's own ballot stays as it is, because
+// the voters have seen it.
+func (t *transaction) castBallot(r Request) (map[string]any, error) {
+	e, err := t.live(r.ExecutionID, r.Generation)
+	if err != nil {
+		return nil, err
+	}
+	if err = mailFits(r); err != nil {
+		return nil, err
+	}
+	first, err := t.asFirstSent(e, r)
+	if err != nil {
+		return nil, err
+	}
+	out, found, err := t.cached(e, r.Key, "vote_cast", first)
+	if err != nil || found {
+		return out, err
+	}
+	v, err := t.voteOf(e.AgentID, r.VoteID)
+	if err != nil {
+		return nil, err
+	}
+	if v.closed(t.s.clock.Now()) {
+		return nil, fail("conflict", "this vote is closed")
+	}
+	if r.Choice < 1 || r.Choice > len(v.options) {
+		return nil, noSuchOption(len(v.options))
+	}
+	if !v.voter {
+		return nil, fail("forbidden", "you opened this vote without a choice of your own, so you have no ballot in it")
+	}
+	if v.opener == e.AgentID && v.own != 0 {
+		return nil, fail("conflict", "the opener's own ballot can't be changed")
+	}
+	opener, err := t.resolve(e, v.opener)
+	if err != nil {
+		return nil, err
+	}
+	if err = t.limitCross(e, []recipient{opener}); err != nil {
+		return nil, err
+	}
+	reply := r
+	reply.Subject = fmt.Sprintf("Vote %d: %s", r.Choice, v.options[r.Choice-1])
+	if out, err = t.deliver(e, reply, v.thread, v.id, []recipient{opener}); err != nil {
+		return nil, err
+	}
+	if _, err = t.exec("UPDATE VoteBallot SET choice=?,reply_id=?,cast_ms=? WHERE vote_id=? AND agent_id=?", r.Choice, out["message_id"], t.s.clock.Now().UnixMilli(), v.id, e.AgentID); err != nil {
+		return nil, err
+	}
+	if out["vote"], err = t.voteResult(e.AgentID, v.id); err != nil {
+		return nil, err
+	}
+	return out, t.remember(e, r.Key, "vote_cast", r, out)
+}
+
+// readVote shows one vote to an agent that takes part in it.
+func (t *transaction) readVote(r Request) (map[string]any, error) {
+	e, err := t.live(r.ExecutionID, r.Generation)
+	if err != nil {
+		return nil, err
+	}
+	return t.voteResult(e.AgentID, r.VoteID)
+}
+
+// voteResult is what the agent may see of a vote in which it takes part. The opener sees each voter's
+// choice. A voter sees the numbers for each option only after its own ballot or when the vote is
+// closed, so that the first ballots don't pull the others along. Before that it sees the opener's
+// ballot, which came with the question.
+// A member's token doesn't learn of a voter in a repository that it may not read. The numbers then
+// don't show the whole vote, so partial says so and no option leads.
+func (t *transaction) voteResult(agent, id string) (map[string]any, error) {
+	v, err := t.voteOf(agent, id)
+	if err != nil {
+		return nil, err
+	}
+	visible, args := t.scope.sql("a.repository_id", false)
+	rows, err := t.rows(`SELECT a.id,`+mailAgentLabel+`,a.repository_id,COALESCE(b.choice,0),b.reply_id IS NULL,
+ b.choice IS NULL AND NOT EXISTS(SELECT 1 FROM Execution x WHERE x.agent_id=a.id AND x.state='active'),`+visible+`
+ FROM VoteBallot b JOIN Agent a ON a.id=b.agent_id WHERE b.vote_id=? ORDER BY a.name`, append(args, id)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	counts := make([]int, len(v.options))
+	ballots := []map[string]any{}
+	voted, openerChoice, partial := 0, 0, false
+	for rows.Next() {
+		var voter, name, repo string
+		var choice int
+		var withQuestion, unreachable, seen bool
+		rows.Scan(&voter, &name, &repo, &choice, &withQuestion, &unreachable, &seen)
+		if !seen {
+			partial = true
+			continue
+		}
+		ballot := map[string]any{"voter": name, "repository_id": repo}
+		if choice != 0 {
+			voted++
+			counts[choice-1]++
+			ballot["choice"] = choice
+		}
+		if unreachable {
+			ballot["unreachable"] = true
+		}
+		if voter == v.opener && withQuestion {
+			openerChoice = choice
+		}
+		ballots = append(ballots, ballot)
+	}
+	closed := v.closed(t.s.clock.Now())
+	out := map[string]any{"vote_id": v.id, "options": v.options, "closes_at": time.UnixMilli(v.closes).UTC().Format(time.RFC3339Nano),
+		"closed": closed, "voters": len(ballots), "voted": voted, "missing": len(ballots) - voted}
+	if v.own != 0 {
+		out["your_choice"] = v.own
+	}
+	if openerChoice != 0 {
+		out["opener_choice"] = openerChoice
+	}
+	if partial {
+		out["partial"] = true
+	}
+	if v.opener == agent {
+		out["ballots"] = ballots
+	}
+	if closed || v.own != 0 || v.opener == agent {
+		out["counts"] = counts
+	}
+	if most := slices.Max(counts); closed && !partial && most > 0 {
+		leading := []int{}
+		for i, n := range counts {
+			if n == most {
+				leading = append(leading, i+1)
+			}
+		}
+		out["leading"] = leading
+	}
+	return out, rows.Err()
+}
+
+// handOverVotes moves an agent's place in every open vote, as opener and as voter, to the agent that
+// gets its mail. Otherwise the one that reads the question couldn't answer it. If both are voters,
+// one place is left: to's own ballot if it has voted, otherwise the one of from.
+func (t *transaction) handOverVotes(from, to string) error {
+	// The list is fixed first, because a place that goes can close its vote.
+	open := `SELECT v.message_id FROM Vote v WHERE v.closes_ms>?
+ AND v.message_id IN (SELECT message_id FROM Vote WHERE opener_id=? UNION SELECT vote_id FROM VoteBallot WHERE agent_id=?)
+ AND EXISTS(SELECT 1 FROM VoteBallot WHERE vote_id=v.message_id AND choice IS NULL)`
+	rows, err := t.rows(open, t.s.clock.Now().UnixMilli(), from, from)
+	if err != nil {
+		return err
+	}
+	votes := []string{}
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		votes = append(votes, id)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	list, _ := json.Marshal(votes) // strings always encode
+	const these = "vote_id IN (SELECT value FROM json_each(?))"
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{"UPDATE Vote SET opener_id=? WHERE opener_id=? AND message_id IN (SELECT value FROM json_each(?))", []any{to, from, string(list)}},
+		{"DELETE FROM VoteBallot WHERE agent_id=? AND choice IS NULL AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{to, string(list), from}},
+		{"DELETE FROM VoteBallot WHERE agent_id=? AND " + these + " AND EXISTS(SELECT 1 FROM VoteBallot o WHERE o.vote_id=VoteBallot.vote_id AND o.agent_id=?)", []any{from, string(list), to}},
+		{"UPDATE VoteBallot SET agent_id=? WHERE agent_id=? AND " + these, []any{to, from, string(list)}},
+	} {
+		if _, err = t.exec(q.sql, q.args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}

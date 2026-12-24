@@ -281,7 +281,7 @@ func TestTheUpgradeKeepsEarlierReceipts(t *testing.T) {
 	handOverTo(t, s, fallback, hook)
 	call(t, s, "end", sender)
 	// Without the column, the handover has left what an older hub leaves.
-	if _, err := s.db.Exec(removeDuplicateCopySchema + fmt.Sprintf("PRAGMA user_version=%d", latestVersion-1)); err != nil {
+	if _, err := s.db.Exec(removeDuplicateCopySchema + "PRAGMA user_version=46"); err != nil {
 		t.Fatal(err)
 	}
 	before := append(olderReceipt(t, s, read), olderReceipt(t, s, both)...)

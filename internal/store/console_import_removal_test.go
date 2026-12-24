@@ -82,6 +82,10 @@ func historicalStore(t *testing.T, version int) (*Store, *fakeClock, string) {
 	if _, err = db.Exec(duplicateCopySchema); err != nil {
 		t.Fatal(err)
 	}
+	// Today's handover and sweep look for votes (ADR 052).
+	if _, err = db.Exec(voteSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("PRAGMA user_version=23"); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +116,7 @@ func TestFreshDatabaseHasVersion24WithoutImportLedgers(t *testing.T) {
 }
 
 // latestVersion is the schema version a store reaches when it opens: the last migration's.
-const latestVersion = 47
+const latestVersion = 48
 
 func assertImportRemoval(t *testing.T, db *sql.DB) {
 	t.Helper()
