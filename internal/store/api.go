@@ -553,9 +553,10 @@ func (t *transaction) events(r Request) (map[string]any, error) {
 	}
 	// A position that needs a reset is not in this log, so it is not kept as a place to start from.
 	if r.ConsumerID != "" && !reset {
-		// Namespace consumers by Execution, so names do not allow one stream to move another.
+		// Namespace consumers by Execution, so names do not allow one stream to move another. A saved
+		// position beyond the log is from before a restore. It would reset every new monitor.
 		consumer := fmt.Sprintf("%s:%s", e.ID, r.ConsumerID)
-		if _, err = t.execQuiet("INSERT INTO Cursor VALUES(?,?,?) ON CONFLICT(consumer_id) DO UPDATE SET seq=excluded.seq WHERE excluded.seq>Cursor.seq", consumer, e.ID, r.After); err != nil {
+		if _, err = t.execQuiet("INSERT INTO Cursor VALUES(?,?,?) ON CONFLICT(consumer_id) DO UPDATE SET seq=excluded.seq WHERE excluded.seq>Cursor.seq OR Cursor.seq>?", consumer, e.ID, r.After, high); err != nil {
 			return nil, err
 		}
 	}

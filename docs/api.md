@@ -837,8 +837,9 @@ If `after` is older than the log keeps, it returns `{"reset":true,"high_water":2
 client must take a snapshot. The response includes `snapshot` with live `claims` and
 `unread` count captured in the same transaction as `high_water`. Optional `stream` detects
 a changed stream identity. Optional `consumer_id` persists a monotonic cursor; lower
-`after` values never move that stored cursor backwards. A read answered with a `reset` stores
-nothing, because its position is not in the log. These parameters also apply to
+`after` values don't move that stored cursor backwards, unless it is ahead of the log, as an older hub
+could store it after a restore. A read answered with a `reset` stores nothing, because its position is
+not in the log. These parameters also apply to
 watch; a reset frame instructs the consumer to fetch the events snapshot.
 
 `GET /v1/watch?execution_id=...&after=123` upgrades to a WebSocket. Authentication is the bearer
