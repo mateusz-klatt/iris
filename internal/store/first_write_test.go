@@ -100,3 +100,43 @@ func writeFiles(t *testing.T, path, database, journal string) {
 		t.Fatal(err)
 	}
 }
+
+// Until its first checkpoint a database has one page, and all its content is in the write-ahead log.
+func TestAReturnedFirstJournalDoesNotEmptyAYoungDatabase(t *testing.T) {
+	path, copied := filepath.Join(t.TempDir(), "hub.db"), filepath.Join(t.TempDir(), "hub.db")
+	db, err := openSQLite("sqlite", sqlitefile.URI(path), 1, "PRAGMA journal_mode=WAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("CREATE TABLE Young(id INTEGER); INSERT INTO Young VALUES(1),(2),(3)"); err != nil {
+		t.Fatal(err)
+	}
+	content := map[string]string{"-journal": journalHeader(0)}
+	for _, suffix := range []string{"", "-wal"} {
+		raw, err := os.ReadFile(path + suffix)
+		if err != nil || len(raw) == 0 {
+			t.Fatalf("read %q: %d bytes, %v", suffix, len(raw), err)
+		}
+		content[suffix] = string(raw)
+	}
+	if len(content[""]) != 4096 {
+		t.Fatalf("the young database has %d bytes", len(content[""]))
+	}
+	for suffix, raw := range content {
+		if err := os.WriteFile(copied+suffix, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Open(copied, nil); err == nil {
+		_ = s.Close()
+		t.Fatal("the database opened")
+	} else if !strings.Contains(err.Error(), "nonempty rollback journal") {
+		t.Fatal(err)
+	}
+	for suffix, want := range content {
+		if raw, err := os.ReadFile(copied + suffix); err != nil || string(raw) != want {
+			t.Errorf("the refused start changed %q: %v", suffix, err)
+		}
+	}
+}

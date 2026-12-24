@@ -605,15 +605,15 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 	if err != nil {
 		return err
 	}
-	// The immutable probe cannot recover a rollback journal. Even a cold
-	// nonempty journal is ambiguous here; require offline recovery of the copy.
-	// The one exception is a new database whose very first write broke off: nothing was committed.
-	if journal != nil && journal.Size() != 0 && !firstWriteBrokeOff(abs) {
-		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
-	}
 	wal, err := startupSidecar(abs + "-wal")
 	if err != nil {
 		return err
+	}
+	// The immutable probe cannot recover a rollback journal. Even a cold
+	// nonempty journal is ambiguous here; require offline recovery of the copy.
+	// The one exception is a new database whose very first write broke off: nothing was committed.
+	if journal != nil && journal.Size() != 0 && !firstWriteBrokeOff(abs, wal) {
+		return errors.New("cannot establish the committed schema with a nonempty rollback journal; recover the database offline")
 	}
 	dsn := sqlitefile.URI(abs) + "?immutable=1&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)"
 	if wal != nil {
@@ -638,10 +638,17 @@ func probeStartupSchema(ctx context.Context, abs, driverName string, newVFS func
 // pages before the write, and that write makes only the first page. A larger file has other content,
 // so there the journal stays ambiguous. SQLite fills in the start of the header, its magic number,
 // once the journal is on the disk, and writes to the database only after that. Until then it is zero.
-func firstWriteBrokeOff(abs string) bool {
+//
+// A young database keeps everything in its write-ahead log, and a power cut can bring its deleted
+// first journal back. Undoing that write would delete the log, so with one the journal is refused. The
+// first write itself never has a log: WAL mode begins with it.
+func firstWriteBrokeOff(abs string, wal fs.FileInfo) bool {
 	const magic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" // https://sqlite.org/fileformat2.html#the_rollback_journal
 	const unsynced = "\x00\x00\x00\x00\x00\x00\x00\x00"
 	const pageSize = 4096
+	if wal != nil && wal.Size() != 0 {
+		return false
+	}
 	var header [28]byte // magic, record count, nonce, pages before the write, sector size, page size
 	info, err := os.Lstat(abs)
 	file, openErr := os.Open(abs + "-journal")
